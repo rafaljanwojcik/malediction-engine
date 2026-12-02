@@ -53,6 +53,18 @@ def session():
     return MP.MirrorSession(root=ROOT, runtime="52", world="botmatch", det="1")
 
 
+def replay_before(ms, r):
+    """Load the fixture's decisions before `r`, in order, into the session `ms`. A session that saw the game's
+    decisions in order builds each body as the mod did (0 differences in the fixture's 100 rows); one dropped into
+    the middle of a game may list other bot move points, as the first run on Linux showed (its seeded game is another
+    game, and its first action menu is such a row)."""
+    for x in fixture():
+        if x is r:
+            break
+        ms.load(x["text"], stamp=STAMP)
+        ms.payload()
+
+
 def plant(text: str) -> str:
     """The snapshot with a marker in a State field (a root the mirror restores and no build reads)."""
     g = json.loads(text)
@@ -316,6 +328,7 @@ class TestAdapterSnapshot(unittest.TestCase):
             if any(x["type"] == "action_choose_action" for x in fx)
             else fx[-1]
         )
+        replay_before(self.ad.mirror, r)
         code, rep = self.snapshot(r)
         self.assertEqual(code, 200)
         self.assertTrue(rep["ok"], rep)

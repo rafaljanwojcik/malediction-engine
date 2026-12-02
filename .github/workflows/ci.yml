@@ -65,7 +65,8 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # the connector tests play whole headless games: about 40 minutes on a 4-core PC
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -80,15 +81,11 @@ jobs:
         with:
           luaVersion: "5.4"
       - name: connector tests
-        env:
-          # On Linux the LuaJIT mirror and the Lua 5.2 control differ in a last digit of a few positions (first seen
-          # in this workflow; on Windows they agree). Until that is understood the tests run the mirror on Lua 5.2.
-          AGENT_BRIDGE_MIRROR_LUA: "52"
         run: |
           # the connector reads the rules text in docs/reference, so its tests wait for the docs layer
           if [ -d scripts/agent_bridge/tests ] && [ -f docs/reference/game_rules.md ]; then
             pip install lupa
-            python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"
+            python -m unittest discover -v -s scripts/agent_bridge/tests -p "test_*.py"
           else
             echo "connector not in this layer yet"
           fi
