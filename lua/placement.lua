@@ -1,0 +1,2947 @@
+-- Placement: setup-phase state machine for terrain and husk placement.
+-- Depends on: Geometry, Terrain, State, Events, Config.
+
+Placement = {}
+
+---Lock a husk `frames` frames from now, unless it has been destroyed by then.
+---S46 fix round 1 (F8): the new-game teardown destroys husks, and a deferred
+---`setLock` on a dead handle from a later frame throws a CLR
+---NullReferenceException that bypasses pcall (measured 2026-09-26, m1), while
+---`isDestroyed()` is safe on it and answers true at once (m1, m3). So the
+---deferred body asks `isDestroyed()` first and touches nothing else when it
+---says yes. Mirrors `Bridge._lock_after_frames` (whose doc block says why not a
+---GUID re-resolve); duplicated because placement's specs do not all load Bridge.
+---@param obj table
+---@param frames integer
+local function _lock_after_frames(obj, frames)
+    Wait.frames(function()
+        local ok_d, dead = pcall(function()
+            return obj.isDestroyed()
+        end)
+        if ok_d and dead == true then
+            return
+        end
+        if obj.setLock then
+            obj.setLock(true)
+        end
+    end, frames)
+end
+
+---Alias of `Config.PLACEMENT_AUTOCORRECT_TOLERANCE` (D13). The value lives in
+---config.lua so bridge.lua's deploy clamp and movement.lua's move clamp can
+---share it — placement.lua loads at build position 26 and cannot be the home
+---for a constant modules 11 and 12 have to read. Kept as a field for external
+---readers; engine code inside this file calls `Placement._tolerance()`, which
+---re-reads Config on every call so a runtime change actually takes effect.
+Placement.AUTOCORRECT_TOLERANCE = Config.PLACEMENT_AUTOCORRECT_TOLERANCE
+Placement.HUSK_BASE_RADIUS = 0.4
+
+---Live read of the auto-correct tolerance.
+---@return number
+function Placement._tolerance()
+    return (Config and Config.PLACEMENT_AUTOCORRECT_TOLERANCE) or Placement.AUTOCORRECT_TOLERANCE or 0.5
+end
+
+-- TTS Nicknames don't always match the card_database.json `name` field.
+-- Map alternate-spelling Nicknames seen in saves to their canonical card
+-- name so CARD_DB lookups (skills + texture_variants regions) succeed.
+-- Mirrors the alias map in scripts/extract_terrain_textures.py.
+Placement.NICKNAME_ALIASES = {
+    ["Noxious Fleshgarden"] = "Noxious Fleshgardens",
+}
+-- Rules cap: each player places at most this many terrain pieces, even if the
+-- terrain bag holds more. Astarian Pathways ships 5; the rule book caps at 4
+-- (the 5th piece stays in the tray as visual choice). Tune per-mod if needed.
+Placement.PIECES_PER_PLAYER = 4
+-- 3" minimum spacing between placed terrain pieces (rule). Used by validation
+-- and by the keep-out visualization.
+Placement.MIN_TERRAIN_SPACING = 3
+
+---Minimum husk-to-husk separation (rule). RIM-to-rim per G6, like every other
+---"within N inches" measurement in the game — see `husk_min_center_distance`.
+---
+---This used to be a file-LOCAL read only by the keep-out visualization while
+---`validate_husk_placement` carried its own hardcoded `10`, and
+---`project_husk_to_legal` a third copy (`10.01`). That is exactly how the
+---overlay and the validator drifted apart. One constant, three readers.
+Placement.HUSK_HUSK_DISTANCE = 10
+
+---Minimum CENTRE-to-centre distance between two husks: the rim-to-rim rule
+---plus BOTH bases' radii (10 + 2 x 0.4 = 10.8"). D11: the terrain 3" check was
+---already rim-to-rim (`Geometry.polygon_min_distance` is edge-to-edge) while
+---the husk check was raw centre-to-centre — and inconsistently so within one
+---function, whose deployment-zone check DOES add HUSK_BASE_RADIUS.
+---
+---A function rather than a derived constant so it cannot go stale if either
+---input is retuned at runtime.
+---@return number
+function Placement.husk_min_center_distance()
+    return Placement.HUSK_HUSK_DISTANCE + 2 * Placement.HUSK_BASE_RADIUS
+end
+
+---Relative tie band for the D3 large -> medium -> small ordering gate.
+---
+---Compared on AREA (scale x * scale z), so 0.30 here is ~16% on the linear
+---scale. Chosen from the real shipped scales in `data/terrain_textures.json`,
+---which put every terrain card's five pieces in three clean tiers
+---(large 2.1-2.4, medium 1.6-1.8, small 1.0-1.15):
+---
+---  * it must be >= 0.247 to merge the WIDEST small cluster — Noxious
+---    Fleshgardens ships smalls at 1.1524 / 1.05 / 0.9998, an area ratio of
+---    0.753 between the smallest and largest "small". Below that the player is
+---    told to eyeball a 13% linear difference between interchangeable pieces.
+---  * it must be < 0.353 to keep the TIGHTEST medium/large pair distinct —
+---    Astarian Pathways at 2.1176 / 1.7032 is an area ratio of 0.647. Above
+---    that, medium-before-large stops being refused.
+---
+---0.30 sits in the middle of [0.247, 0.353) and satisfies all four cards.
+Placement.SIZE_ORDER_TIE_BAND = 0.30
+
+---Does this terrain region block a husk? (D10)
+---
+---Rules say husks go "outside obstacles" (`game_rules.md:433`) and define
+---short = <1", tall = >=1" (`:81`, `:367-368`) — both are obstacles. The
+---engine admitted only `tall`, so a husk could be locked inside a low wall.
+---
+---ONE predicate on purpose: `validate_husk_placement` and
+---`_build_husk_keepout_lines` both call it, and when they carried separate
+---copies of `region.kind == "tall"` the overlay lied about where a husk could
+---go. Anything else (nil kind, "concealing", "difficult", ...) is
+---pass-through and does not block.
+---@param region table|nil
+---@return boolean
+function Placement._is_obstacle_region(region)
+    if not region then
+        return false
+    end
+    return region.kind == "tall" or region.kind == "short"
+end
+
+-- Default 4-piece stage list (large/medium/small/small) preserved for unit tests
+-- that don't go through `set_terrain_count`. Live setup re-derives this from
+-- the actual bag contents via `Placement.set_terrain_count(n)`.
+Placement.DEFAULT_STAGES = {
+    "terrain_size_large",
+    "terrain_size_medium",
+    "terrain_size_small_1",
+    "terrain_size_small_2",
+    "husks",
+    "done",
+}
+
+---Build a fresh copy of the default stage list.
+---
+---A COPY, not the shared `DEFAULT_STAGES` table: every writer of
+---`Placement.STAGES` today is a rebind (never an in-place `table.insert`), so
+---aliasing would be safe right now -- but the invariant is unenforced, and a
+---single future in-place edit would corrupt the defaults themselves and
+---silently defeat `reset()`. Copying costs 6 array slots per reset.
+---@return string[]
+function Placement.default_stages()
+    local out = {}
+    for i, stage in ipairs(Placement.DEFAULT_STAGES) do
+        out[i] = stage
+    end
+    return out
+end
+
+---Live stage list. `set_terrain_count` REBINDS this (and `_terrain_count`) as
+---module state, so `Placement.reset()` must put both back or a later game
+---inherits the previous one's terrain count -- see the comment on reset().
+Placement.STAGES = Placement.default_stages()
+
+---Recompute STAGES for `n` terrain pieces per player. Stages become
+---`terrain_1` … `terrain_K` + `husks` + `done`, where K = min(n,
+---PIECES_PER_PLAYER). Resets `placement.stage` to the first terrain stage so
+---the flow is consistent whether or not the count was discovered before
+---`start()` ran.
+---@param n number
+function Placement.set_terrain_count(n)
+    n = math.max(1, math.floor(n or 1))
+    local k = math.min(n, Placement.PIECES_PER_PLAYER)
+    local stages = {}
+    for i = 1, k do
+        table.insert(stages, "terrain_" .. i)
+    end
+    table.insert(stages, "husks")
+    table.insert(stages, "done")
+    Placement.STAGES = stages
+    Placement._terrain_count = k
+    if State.placement then
+        State.placement.stage = stages[1]
+        State.placement._stage_placements = 0
+    end
+end
+
+---Reset placement state to defaults (used at session start and from tests).
+---
+---S24 Stage 4: this used to leave `Placement.STAGES` and `Placement._terrain_count`
+---at whatever `set_terrain_count` last rebound them to, then seed
+---`State.placement.stage` FROM the stale list -- so "reset to defaults" quietly
+---kept the previous game's terrain count.
+---
+---Not just a test artifact. `Placement.activate()` calls reset() and only
+---re-derives the count `if count > 0` (placement.lua ~:1149), so a second game
+---whose terrain trays read empty at that moment inherits the first game's
+---STAGES. `ui.lua`'s `(Placement and Placement._terrain_count) or 4` has the
+---same exposure -- a stale count shadows the fallback -- and `setup.lua` is a
+---third reset() caller with no set_terrain_count() after it.
+---
+---Found by the busted --shuffle isolation work: `set_terrain_count` in one spec
+---leaked into every later test in the file.
+function Placement.reset()
+    Placement.STAGES = Placement.default_stages()
+    Placement._terrain_count = nil
+    State.placement = {
+        stage = Placement.STAGES[1],
+        turn = 1,
+        pending_drop = nil,
+        skip_request = { p1 = false, p2 = false },
+        _stage_placements = 0,
+        -- Explicit rather than merely absent: `completed` is the reload guard
+        -- in Placement.activate, so if reset() ever stopped clearing it a
+        -- second real game could never place terrain at all.
+        completed = false,
+        -- The drop channel is SHUT until Placement.start() opens it. See
+        -- Placement.drops_open() for why this exists: `stage` alone is not a
+        -- usable gate because reset() and set_terrain_count() both write a
+        -- terrain stage BEFORE the asynchronous D2 roll has been answered.
+        -- Explicit `false` rather than absent so the field is present in the
+        -- serialized table and a reload is never ambiguous.
+        _drops_open = false,
+        -- first_turn deliberately left unset: `_first_turn()` degrades to the
+        -- initiative holder until the D2 roll-off writes it.
+    }
+    Placement._keepout_visible = false
+    Placement._halos_visible = false
+    -- A reset means no placement is in progress, so the four-corner keep-out
+    -- arcs must not be left hanging over a board nobody is placing on. Safe
+    -- inside activate(), which calls reset() and then start() -- start() puts
+    -- them straight back up.
+    if Bridge and Bridge.show_placement_keepout_zones then
+        Bridge.show_placement_keepout_zones(false)
+    end
+    if Placement._register_event_handlers then
+        Placement._register_event_handlers()
+    end
+end
+
+---Resolve which player number (1 or 2) holds the initiative token, from
+---`State.initiative` -- the ONE initiative field (G13; the dead
+---`initiative_player` alias was removed in S66, G8).
+---@return number
+local function _initiative_turn()
+    local key = State.initiative
+    if key == "player2" or key == 2 then
+        return 2
+    end
+    return 1
+end
+
+---Who leads terrain placement (D2). Rules `game_rules.md:73`/`:713`: a die
+---roll decides, not initiative — and under the S25 Stage B setup reorder
+---placement runs BEFORE the setup bid, so initiative genuinely does not exist
+---yet at this point.
+---
+---`State.placement.first_turn` is written by `Placement._roll_first_turn` and
+---is part of `State.placement`, which `state.lua` deep-copies wholesale, so it
+---survives save/load with no serializer change.
+---
+---Falls back to `_initiative_turn()` when absent. That fallback is load
+---bearing in two ways: it keeps every pre-D2 placement spec (and any restored
+---save written before this field existed) behaving exactly as before, and it
+---is what a `Bidding`-less build degrades to.
+---@return number 1 or 2
+local function _first_turn()
+    local ft = State.placement and State.placement.first_turn
+    if ft == 2 or ft == "player2" then
+        return 2
+    end
+    if ft == 1 or ft == "player1" then
+        return 1
+    end
+    return _initiative_turn()
+end
+
+---Hot-seat support: keep all "active player" indicators in sync with the
+---engine's `State.placement.turn`. Mirrors into the canonical
+---`State.active_player` (which the engine HUD's "P1 Turn"/"P2 Turn" indicator
+---reads) and TTS's built-in `Turns.turn_color`. Single-machine hot-seat uses
+---one TTS seat for both players, so the HUD label is the primary cue.
+---No-op when placement isn't active or HUD isn't available (test environment).
+function Placement._set_tts_turn_indicator()
+    if not State.placement or not State.placement.turn then
+        return
+    end
+    local turn = State.placement.turn
+    local pk = (turn == 2) and "player2" or "player1"
+    -- Mirror into the engine's canonical active-player field; HUD reads this.
+    State.active_player = pk
+    -- Hot-seat: also flip TTS's built-in Turns indicator (small but useful for
+    -- highlighting whose name is "up" in the seated-players panel).
+    if Turns then
+        local color = (turn == 2) and "Blue" or "Red"
+        -- Wrap in pcall — Turns may be disabled or read-only in some sessions.
+        pcall(function()
+            Turns.turn_color = color -- luacheck: ignore
+        end)
+    end
+    -- Repaint the engine HUD so the "P1 Turn"/"P2 Turn" indicator updates.
+    if UI_Engine and UI_Engine.update then
+        pcall(function()
+            UI_Engine.update()
+        end)
+    end
+    -- Hot-seat: physically swap the human's seat (Player.changeColor) so the
+    -- TTS camera pivots to the new active player's perspective. Reuses the
+    -- same handoff that other phases (deploy/action) trigger via
+    -- _on_pending_decision in main.lua.
+    if Bridge and Bridge.switch_seat_for_player then
+        pcall(function()
+            Bridge.switch_seat_for_player(pk)
+        end)
+    end
+end
+
+---Start the placement flow. The roll-off winner goes first (D2).
+function Placement.start()
+    -- FIRST statement, deliberately. This is the single instant at which the
+    -- placement state machine becomes real: before it, `Placement.activate`
+    -- has already written a terrain stage into `State.placement.stage` and
+    -- unlocked the tray pieces, but the D2 roll deciding who places first is
+    -- still in flight. `Placement._handle_drop` refuses everything until this
+    -- runs -- see Placement.drops_open().
+    State.placement._drops_open = true
+    -- S92 (owner ruling 2): a new game forgets every cached terrain probe.
+    if Geometry and Geometry.clear_footprint_cache then
+        Geometry.clear_footprint_cache()
+    end
+    State.placement.stage = Placement.STAGES[1]
+    State.placement.turn = _first_turn()
+    State.placement.pending_drop = nil
+    State.placement.skip_request = { p1 = false, p2 = false }
+    State.placement._stage_placements = 0
+    Placement._set_tts_turn_indicator()
+    -- Raise Bridge's four-corner keep-out arcs for the whole placement window
+    -- (contract G3: the engine half of a rule ships with the UI half). Since
+    -- D1 placement runs BEFORE the setup bid, so no deployment zone is
+    -- assigned while pieces are dropped -- yet validate_terrain_placement and
+    -- validate_husk_placement both reject all four Config.DEPLOYMENT_CORNERS.
+    -- Without this the player meets those 6" keep-outs only by being refused.
+    --
+    -- Here rather than in Placement.activate() because activate() is
+    -- asynchronous (the D2 terrain-order roll runs first) and start() is the
+    -- single point where placement actually begins -- including for the
+    -- callers that drive start() directly. Taken down in Placement.complete()
+    -- and Placement.reset(). Guarded: many specs run without Bridge loaded.
+    if Bridge and Bridge.show_placement_keepout_zones then
+        Bridge.show_placement_keepout_zones(true)
+    end
+    Events.fire("on_placement_started", { stage = State.placement.stage, turn = State.placement.turn })
+end
+
+---Mark placement complete and fire the unblocking event. Also clears the
+---tray and the empty terrain bags so they don't sit in the deploy zone.
+function Placement.complete()
+    State.placement.stage = "done"
+    State.placement._activated = false
+    -- Shut the drop channel with the same statement that ends placement, so
+    -- the "done" stage and the closed channel can never disagree. main.lua's
+    -- drop router already stops calling _handle_drop at stage == "done"; this
+    -- is the half that survives someone loosening that gate.
+    State.placement._drops_open = false
+    -- Serialized (State.placement is deep-copied wholesale). Read by
+    -- Placement.activate as the reload guard: under the S25 Stage B order,
+    -- placement is already finished when a mid-mulligan / mid-bid reload
+    -- re-raises setup_ready → Setup.commit_start_game → Phases.start_game,
+    -- and a second activate() would Terrain.reset() every placed piece out of
+    -- engine state while the physical pieces stay locked on the mat.
+    State.placement.completed = true
+    Placement._hide_keepout_lines()
+    -- Take the four-corner keep-out arcs down BEFORE the event fires: the
+    -- `on_placement_complete` listener chain repaints the board. Under the S25
+    -- Stage B order that chain is the mulligan → setup bid continuation
+    -- (`phases.lua:199` registers it as `activate`'s on_complete), and the bid
+    -- is where the deployment corner is claimed — so the real per-player zone
+    -- arcs go up two decisions later, not in this callback. Two zone overlays
+    -- at once still reads worse than none, and the ordering is cheap to keep.
+    -- (Bridge also self-suppresses once a zone is assigned; this is the
+    -- explicit half of that belt-and-braces.)
+    if Bridge and Bridge.show_placement_keepout_zones then
+        Bridge.show_placement_keepout_zones(false)
+    end
+    Placement._destruct_unplaced_and_bags()
+    Placement._show_contested_halos()
+    Events.fire("on_placement_complete", {})
+end
+
+---Destroy any tray terrain pieces that weren't placed, plus the now-empty
+---terrain bags. Idempotent: safe to call again — already-destroyed objects
+---resolve to nil via getObjectFromGUID.
+function Placement._destruct_unplaced_and_bags()
+    if not getObjectFromGUID then
+        return
+    end
+    local placed = {}
+    for _, entry in ipairs(State.terrain_pieces or {}) do
+        if entry.guid then
+            placed[entry.guid] = true
+        end
+    end
+    local function destruct_guid(g)
+        if not g then
+            return
+        end
+        local obj = getObjectFromGUID(g)
+        if obj and obj.destruct then
+            pcall(function()
+                obj.destruct()
+            end)
+        end
+    end
+    for _, player_key in ipairs({ "player1", "player2" }) do
+        local tray = State.terrain_trays[player_key] or {}
+        for _, e in pairs(tray) do
+            if e.guid and not placed[e.guid] then
+                destruct_guid(e.guid)
+            end
+        end
+        State.terrain_trays[player_key] = {}
+    end
+    if Placement.discover_terrain_bags then
+        local b1, b2 = Placement.discover_terrain_bags()
+        if b1 and b1.destruct then
+            pcall(function()
+                b1.destruct()
+            end)
+        end
+        if b2 and b2.destruct then
+            pcall(function()
+                b2.destruct()
+            end)
+        end
+    end
+end
+
+-- =========================================================
+-- Vector-line visualization
+--
+-- Two independent layers share Global.setVectorLines:
+--   * keep-out (transient): 3" rings around placed terrain during the
+--     terrain stages, or the husk-stage no-go set (10" husk rings,
+--     tall-terrain expansion, deployment-zone corner circles).
+--   * contested halos (persistent): 1" alpha-50 rings around each placed
+--     husk during gameplay, painted at Placement.complete and refreshed
+--     on husk spawn/remove.
+--
+-- Because TTS only stores one line set globally, every show/hide writes
+-- the union of currently-visible layers via _apply_lines().
+-- =========================================================
+
+local KEEPOUT_Y = 1.6
+local KEEPOUT_COLOR = { 1, 0.35, 0.35 }
+local KEEPOUT_THICKNESS = 0.12
+local HALO_Y = 1.4
+local HALO_COLOR = { 1, 0.85, 0.2, 0.5 } -- gold, alpha 0.5 (off-terrain default)
+local HALO_COLOR_ON_TERRAIN = { 1, 0.85, 0.2, 0.7 } -- alpha 0.7 — terrain art
+-- darkens / blends with the gold ring; bumping opacity keeps it readable.
+local HALO_THICKNESS = 0.4
+local HALO_SEGMENTS = 36
+local HUSK_KEEPOUT_SEGMENTS = 48
+
+-- --- Deployment keep-out hatch ---------------------------------------------
+-- The four corner keep-outs shipped as ONE thin amber polyline each, and the
+-- 2026-08-09 table verification came back with "it reads as someone's
+-- territory, not as forbidden ground -- grey it out with stripes, like the
+-- forbidden part of terrain". The mod's terrain art does that with a grey wash
+-- plus red diagonal stripes. Stripes went in; the 2026-08-10 look was
+-- "they are better, but the whole AREA should be tinted dark grey" and "the
+-- opacity of the stripes and greyed area should be higher".
+--
+-- TTS vector lines have NO fill, so the wash cannot be a polygon -- it is a
+-- SECOND hatch field, of dark grey lines laid tight enough that adjacent
+-- ribbons touch, run perpendicular to the red so the two read as "stripes on
+-- a tint" rather than one muddled direction. Three fields, drawn bottom-up:
+--
+--   wash (grey, y 1.50)  ->  stripes (red, y 1.55)  ->  boundary arc (y 1.55)
+--
+-- Order is load-bearing twice over: TTS draws one global line set in ARRAY
+-- ORDER, and the y values back the order up. Everything clears the mat and
+-- terrain tops (y = 1.15) by at least 0.35", so nothing z-fights, and the
+-- whole stack stays inside the 0.25-0.45" band the other overlays already
+-- occupy -- a layer floating higher would parallax off the board at an
+-- oblique camera angle.
+--
+-- SPACING AND THICKNESS. A ribbon of width T covers T/2 either side of its
+-- centreline, so two ribbons T apart share an edge exactly:
+--     wash   0.5" thick / 0.5" spacing  -> 0.25 + 0.25 = 0.5 = the gap. Abuts.
+-- Exactly abutting, NOT overlapping: the wash is translucent, so an overlap
+-- band would composite twice (0.78 -> 0.95) and stripe the "fill" it is
+-- supposed to flatten. Fewer, thicker lines beat many thin ones here -- 0.5"
+-- is the coarsest spacing that still closes, and it is what keeps the count
+-- at 52 instead of the ~136 a 0.25" wash would cost.
+--     stripes 0.09" thick / 0.9" spacing -> 10% duty cycle.
+-- 0.18" was the first shipped value and read as too heavy at the table
+-- (live, 2026-08-10: "stripes should be 50% narrower"). The earlier worry that
+-- 0.09" would vanish was measured against BARE BOARD; over the 0.78-alpha wash
+-- at alpha 0.95 a hairline still reads, because the contrast it needs now comes
+-- from the tint under it rather than from stone texture. 0.9" spacing stays
+-- clear of the 0.8" standee base either way, so a stripe never hides exactly
+-- under a model.
+--
+-- OPACITY. Wash 0.78: clearly darker than bare board, but 22% of the terrain
+-- art still reads through, so the wedge does not become an opaque hole in a
+-- board the player still has to reason about. Stripes 0.95: at 0.5 they
+-- composite with the dark wash into a muddy maroon. Arc 1.0: the boundary is
+-- where legality flips, it is one line per corner, and it costs nothing to
+-- make it the crispest thing in the layer.
+--
+-- COUNT MATTERS: TTS holds ONE global line set and every overlay shares it
+-- (see the block comment above), so each field is hard-capped at
+-- 2 * max_lines + 1 candidates per corner no matter what radius or spacing it
+-- is handed. Measured at the shipped tuning: wash 15/15/11/11 = 52, stripes
+-- 9/9/6/6 = 30, 4 arcs -> 86 lines for the whole corner layer (was 34). The
+-- caps are not binding today (12 and 7 candidates per side); they exist so a
+-- future retune cannot quietly turn one overlay into three hundred lines.
+local ZONE_HATCH_Y = 1.55
+local ZONE_WASH_Y_DROP = 0.05 -- wash sits this far under the stripes
+local ZONE_ARC_COLOR = { 0.62, 0.62, 0.66, 1 } -- grey: "not yours to use"
+local ZONE_WASH_COLOR = { 0.16, 0.16, 0.19, 0.78 } -- dark grey area tint
+local ZONE_HATCH_COLOR = { 0.9, 0.12, 0.12, 0.95 } -- red diagonal stripes
+local ZONE_ARC_THICKNESS = 0.2
+local ZONE_HATCH_THICKNESS = 0.09
+local ZONE_WASH_THICKNESS = 0.5
+-- No step count here: the boundary arc's resolution comes from
+-- Bridge.corner_arc_points along with the rest of the corner geometry.
+local ZONE_HATCH_SPACING = 0.9
+local ZONE_WASH_SPACING = 0.5
+-- Chords shorter than this are the near-tangent slivers at the ends of the
+-- sweep; they read as specks and cost a line each. The wash keeps almost all
+-- of them: its "specks" are 0.5"-wide blobs that fill the corner tip, and
+-- dropping them left a visible untinted notch at the board corner.
+local ZONE_HATCH_MIN_LENGTH = 0.35
+local ZONE_WASH_MIN_LENGTH = 0.02
+local ZONE_HATCH_MAX_STRIPES = 16
+local ZONE_WASH_MAX_LINES = 20
+
+-- The keep-out ring for "within `distance` of this polygon": the polygon's
+-- true outward offset (Geometry.offset_polygon), which is where the
+-- validators' edge-to-edge tests (polygon_min_distance for terrain,
+-- circle_overlaps_footprint for husks) start accepting.
+--
+-- S98: this used to push each vertex `distance` radially from the centroid.
+-- That keeps a convex vertex the right distance from its own corner but cuts
+-- in BETWEEN vertices -- on a 12" x 1" piece the ring crossed the long edge's
+-- midline 0.25" out, not 3" -- so the overlay drew legal ground where the
+-- validator refuses a drop.
+--
+-- When offset_polygon refuses (nil -- a hand-traced region's sharp jags, 17 of
+-- the 69 authored regions at table scale), S98 round 4 traces the TRUE
+-- dilation instead (Geometry.dilation_rings): the owner saw those rings drawn
+-- as the bounding box, "plain rectangles" around a curved wall. The box stays
+-- only as the last resort when nothing can be traced (it is a superset, so it
+-- can only forbid more than the validator does, never less).
+---@return table[] rings { {{x,z}, ...}, ... }
+local function _dilated_rings(poly, distance)
+    if type(poly) ~= "table" or #poly < 3 then
+        return {}
+    end
+    local grown = Geometry and Geometry.offset_polygon and Geometry.offset_polygon(poly, distance)
+    if grown and #grown >= 3 then
+        return { grown }
+    end
+    local traced = Geometry and Geometry.dilation_rings and Geometry.dilation_rings(poly, distance)
+    if traced and #traced > 0 then
+        return traced
+    end
+    local min_x, min_z, max_x, max_z = math.huge, math.huge, -math.huge, -math.huge
+    for _, v in ipairs(poly) do
+        min_x, max_x = math.min(min_x, v[1]), math.max(max_x, v[1])
+        min_z, max_z = math.min(min_z, v[2]), math.max(max_z, v[2])
+    end
+    return {
+        {
+            { min_x - distance, min_z - distance },
+            { max_x + distance, min_z - distance },
+            { max_x + distance, max_z + distance },
+            { min_x - distance, max_z + distance },
+        },
+    }
+end
+
+local function _circle_polyline(cx, cz, radius, segments, y)
+    local pts = {}
+    for i = 0, segments do
+        local a = (i / segments) * 2 * math.pi
+        table.insert(pts, { cx + radius * math.cos(a), y, cz + radius * math.sin(a) })
+    end
+    return pts
+end
+
+---The keep-out line(s) of `poly` grown by `distance`: one per ring (a traced
+---concave region can have a hole ring as well). Appended to `into`.
+local function _polygon_lines(into, poly, distance, color, thickness, y)
+    for _, expanded in ipairs(_dilated_rings(poly, distance)) do
+        if #expanded >= 3 then
+            local points = {}
+            for _, p in ipairs(expanded) do
+                table.insert(points, { p[1], y, p[2] })
+            end
+            -- Close the polygon explicitly (some TTS versions ignore `loop`).
+            table.insert(points, { expanded[1][1], y, expanded[1][2] })
+            table.insert(into, {
+                points = points,
+                color = color,
+                thickness = thickness,
+                rotation = { 0, 0, 0 },
+                loop = true,
+                square = false,
+            })
+        end
+    end
+    return into
+end
+
+local function _circle_line(cx, cz, radius, segments, color, thickness, y)
+    return {
+        points = _circle_polyline(cx, cz, radius, segments, y),
+        color = color,
+        thickness = thickness,
+        rotation = { 0, 0, 0 },
+        loop = true,
+        square = false,
+    }
+end
+
+---Clip the parameter interval [t0, t1] to the half-plane `a + b * t >= 0`.
+---
+---Returns nil (not an empty interval) when the constraint rejects the whole
+---line, so the caller stops testing rather than carrying a negative-length
+---segment through five more constraints and emitting an inverted chord.
+---@param t0 number
+---@param t1 number
+---@param a number constant term
+---@param b number coefficient of t
+---@return number|nil t0, number|nil t1
+local function _clip_half_plane(t0, t1, a, b)
+    if math.abs(b) < 1e-9 then
+        -- Parallel to the boundary: the whole line is in or out.
+        if a < 0 then
+            return nil
+        end
+        return t0, t1
+    end
+    local hit = -a / b
+    if b > 0 then
+        return math.max(t0, hit), t1
+    end
+    return t0, math.min(t1, hit)
+end
+
+---One field of parallel chords filling a corner's quarter-disc: every chord
+---clipped against the circle, the two quadrant edges and the four tile edges.
+---Both the red stripes and the grey wash are built from this -- they differ
+---only in direction, spacing, colour and thickness -- so there is exactly one
+---copy of the six-half-plane clip. See THE CLIPPING CONTRACT on
+---`Placement.build_keepout_hatch`.
+---
+---`cfg.inset` shrinks all six half-planes AND the disc by that many inches
+---before clipping. A TTS vector line is a ribbon of finite width: its painted
+---footprint reaches half its thickness sideways from the centreline and, with
+---rounded caps, half its thickness past each endpoint. A 0.09" hairline could
+---ignore that; a 0.5"-wide wash cannot, because 0.25" of dark grey spilling
+---past the arc paints "forbidden" onto ground a drop is perfectly legal on --
+---the exact lie the clipping contract exists to prevent. Inset by half the
+---thickness and the PAINTED edge lands on the boundary instead of the
+---centreline.
+---@param cx number corner x (TTS world)
+---@param cz number corner z (TTS world)
+---@param radius number quarter-disc radius in inches
+---@param bounds table battlefield tile { min_x, max_x, min_z, max_z }
+---@param dir table { dx, dz } unit chord direction in the XZ plane
+---@param cfg table { spacing, color, thickness, y, min_length, max_lines, inset }
+---@return table[] vector lines
+local function _hatch_field(cx, cz, radius, bounds, dir, cfg)
+    local dx, dz = dir[1], dir[2]
+    local nx, nz = -dz, dx -- unit normal: the chord-to-chord offset direction
+    local ix, iz = Bridge.corner_inward_signs(cx, cz)
+    local inset = cfg.inset or 0
+    local r = radius - inset
+    local lines = {}
+    if r <= 0 then
+        return lines
+    end
+    local steps = math.min(math.ceil(r / cfg.spacing), cfg.max_lines)
+
+    for k = -steps, steps do
+        local s = k * cfg.spacing
+        local half = r * r - s * s
+        if half > 0 then
+            half = math.sqrt(half)
+            -- p(t) = corner + s * n + t * d, clipped from the circle's chord.
+            local ox, oz = s * nx, s * nz
+            local t0, t1 = -half, half
+            local constraints = {
+                { ox * ix - inset, dx * ix }, -- quadrant edge, x
+                { oz * iz - inset, dz * iz }, -- quadrant edge, z
+                { cx + ox - bounds.min_x - inset, dx },
+                { bounds.max_x - (cx + ox) - inset, -dx },
+                { cz + oz - bounds.min_z - inset, dz },
+                { bounds.max_z - (cz + oz) - inset, -dz },
+            }
+            for _, c in ipairs(constraints) do
+                if not t0 then
+                    break
+                end
+                t0, t1 = _clip_half_plane(t0, t1, c[1], c[2])
+            end
+            if t0 and (t1 - t0) >= cfg.min_length then
+                table.insert(lines, {
+                    points = {
+                        { cx + ox + t0 * dx, cfg.y, cz + oz + t0 * dz },
+                        { cx + ox + t1 * dx, cfg.y, cz + oz + t1 * dz },
+                    },
+                    color = cfg.color,
+                    thickness = cfg.thickness,
+                    rotation = { 0, 0, 0 },
+                })
+            end
+        end
+    end
+    return lines
+end
+
+---Hatched keep-out wedge for one deployment corner: a dark grey wash, red
+---45 degrees stripes across it, and a grey boundary arc on top.
+---
+---THE CLIPPING CONTRACT (what `placement_spec` pins): every chord endpoint, in
+---BOTH fields, lies inside the quarter-disc AND inside the battlefield tile. A
+---chord is straight, so it has to be cut against six half-planes -- circle,
+---two quadrant edges, four tile edges -- and dropping any one of them paints
+---"forbidden" over ground where a drop is perfectly legal. That is the same
+---class of lie as an overlay that omits a region the validator rejects, and it
+---binds the wash harder than the stripes because the wash is the field that
+---covers area. `_hatch_field` owns the clip; see the `inset` note there for
+---why a 0.5"-wide ribbon has to be cut short of the boundary, not on it.
+---
+---Both fields share ONE world-space direction each (+x+z for the stripes,
+----x+z for the wash) rather than mirroring per corner, so the four wedges read
+---as one hatch field across the table instead of four unrelated chevrons. The
+---cost is that the corners whose diagonal runs ALONG the stripes get 9 of them
+---and the other two get 6 (and the wash, being perpendicular, splits the other
+---way at 11 / 15) -- but those are the DIAGONAL-OPPOSITE pairs
+---(`bidding.lua`), so each player's own two corners always match, and the
+---layer as a whole is symmetric under the 180 degrees rotation that separates
+---the two seats.
+---
+---The boundary arc and the quadrant the chords are clipped to both come from
+---`Bridge.corner_arc_points` / `Bridge.corner_inward_signs`, the same geometry
+---the per-player assigned-zone arcs are struck from -- see the note there.
+---This file kept its own copy until the corner anchors were retuned and the
+---two nearly drifted apart.
+---@param cx number corner x (TTS world)
+---@param cz number corner z (TTS world)
+---@param radius number keep-out radius in inches
+---@param opts table|nil { y, wash_y, spacing, wash_spacing, arc_color, hatch_color, wash_color, bounds }
+---@return table[] vector lines -- wash first, then stripes, boundary arc last
+function Placement.build_keepout_hatch(cx, cz, radius, opts)
+    opts = opts or {}
+    local y = opts.y or ZONE_HATCH_Y
+    local bounds = opts.bounds or (Config and Config.BATTLEFIELD_BOUNDS)
+    bounds = bounds or { min_x = -15, max_x = 15, min_z = -15, max_z = 15 }
+
+    local diag = 1 / math.sqrt(2)
+    local lines = {}
+
+    -- 1. The wash, FIRST and lowest, so both the stripes and the arc land on
+    --    top of it rather than being painted over by it.
+    for _, ln in
+        ipairs(_hatch_field(cx, cz, radius, bounds, { -diag, diag }, {
+            spacing = opts.wash_spacing or ZONE_WASH_SPACING,
+            color = opts.wash_color or ZONE_WASH_COLOR,
+            thickness = ZONE_WASH_THICKNESS,
+            y = opts.wash_y or (y - ZONE_WASH_Y_DROP),
+            min_length = ZONE_WASH_MIN_LENGTH,
+            max_lines = ZONE_WASH_MAX_LINES,
+            inset = ZONE_WASH_THICKNESS / 2,
+        }))
+    do
+        table.insert(lines, ln)
+    end
+
+    -- 2. The red stripes, running across the wash.
+    for _, ln in
+        ipairs(_hatch_field(cx, cz, radius, bounds, { diag, diag }, {
+            spacing = opts.spacing or ZONE_HATCH_SPACING,
+            color = opts.hatch_color or ZONE_HATCH_COLOR,
+            thickness = ZONE_HATCH_THICKNESS,
+            y = y,
+            min_length = ZONE_HATCH_MIN_LENGTH,
+            max_lines = ZONE_HATCH_MAX_STRIPES,
+            inset = ZONE_HATCH_THICKNESS / 2,
+        }))
+    do
+        table.insert(lines, ln)
+    end
+
+    -- 3. The boundary arc LAST, so the edge -- the only line here that says
+    --    where legality actually flips -- stays crisp over both fields.
+    table.insert(lines, {
+        points = Bridge.corner_arc_points(cx, cz, radius, y, bounds),
+        color = opts.arc_color or ZONE_ARC_COLOR,
+        thickness = ZONE_ARC_THICKNESS,
+        rotation = { 0, 0, 0 },
+    })
+    return lines
+end
+
+---Is the four-corner keep-out layer up?
+---
+---Mirrors Bridge's own gate (`_placement_keepout_zones_visible` AND no zone
+---assigned) rather than `Placement._keepout_visible`, because the corners are
+---shown for the WHOLE placement window, not just while a piece is held --
+---and they must yield the instant the bid hands out real zones, or the hatch
+---would paint over the per-player arcs.
+---@return boolean
+function Placement._zone_keepout_visible()
+    if not (Bridge and Bridge._placement_keepout_zones_visible) then
+        return false
+    end
+    if Bridge._zone_id_for then
+        if Bridge._zone_id_for("player1") or Bridge._zone_id_for("player2") then
+            return false
+        end
+    end
+    return true
+end
+
+---Hatch every deployment corner. Reads `Config` live so it follows any
+---retune of the corner anchors or the zone radius.
+---@return table[]
+function Placement._build_zone_keepout_lines()
+    local lines = {}
+    for _, corner in ipairs((Config and Config.DEPLOYMENT_CORNERS) or {}) do
+        for _, ln in ipairs(Placement.build_keepout_hatch(corner[1], corner[3], Config.DEPLOYMENT_ZONE_RADIUS)) do
+            table.insert(lines, ln)
+        end
+    end
+    return lines
+end
+
+---Build keep-out lines for the terrain stages: 3" rings around placed terrain.
+---@return table[]
+function Placement._build_terrain_keepout_lines()
+    local lines = {}
+    for _, entry in ipairs(State.terrain_pieces or {}) do
+        if entry.footprint and entry.footprint.polygons then
+            for _, poly in ipairs(entry.footprint.polygons) do
+                _polygon_lines(lines, poly, Placement.MIN_TERRAIN_SPACING, KEEPOUT_COLOR, KEEPOUT_THICKNESS, KEEPOUT_Y)
+            end
+        end
+    end
+    return lines
+end
+
+---Build keep-out lines for the husks stage: husk-husk rings + expanded
+---rings around each authored obstacle region of every terrain piece. Mirrors
+---two of the three rejection paths in `validate_husk_placement`; the region
+---filter here and the one in that function are the SAME predicate
+---(`_is_obstacle_region`) precisely so the overlay cannot tell the player they
+---may drop where the validator will refuse them. Pass-through areas are
+---omitted — husks may sit on plain ground. Deployment-zone exclusion is left
+---to Bridge's four-corner keep-out layer
+---(`Bridge.show_placement_keepout_zones`, raised in `Placement.start` and
+---dropped in `Placement.complete`/`reset`) so we don't paint over it.
+---
+---It is NOT the per-player deployment-zone arcs any more: since D1 placement
+---runs BEFORE the setup bid, so no zone is assigned while pieces are being
+---dropped and `Bridge._deployment_zone_outline` returns nil for both players.
+---The keep-out layer is what shows all four corners during that window.
+---
+---The ring radius is the CENTRE threshold (10.8"), not the rim-to-rim 10":
+---the player is positioning a husk centre, so the ring has to be where a
+---centre becomes legal.
+---@return table[]
+function Placement._build_husk_keepout_lines()
+    local lines = {}
+    for _, husk in pairs(State.husks or {}) do
+        if husk.position then
+            local cx, cz = husk.position[1], husk.position[3]
+            table.insert(
+                lines,
+                _circle_line(
+                    cx,
+                    cz,
+                    Placement.husk_min_center_distance(),
+                    HUSK_KEEPOUT_SEGMENTS,
+                    KEEPOUT_COLOR,
+                    KEEPOUT_THICKNESS,
+                    KEEPOUT_Y
+                )
+            )
+        end
+    end
+    for _, entry in ipairs(State.terrain_pieces or {}) do
+        if entry.regions then
+            for _, region in ipairs(entry.regions) do
+                if Placement._is_obstacle_region(region) and region.polygon and #region.polygon >= 3 then
+                    _polygon_lines(
+                        lines,
+                        region.polygon,
+                        Placement.HUSK_BASE_RADIUS,
+                        KEEPOUT_COLOR,
+                        KEEPOUT_THICKNESS,
+                        KEEPOUT_Y
+                    )
+                end
+            end
+        end
+    end
+    return lines
+end
+
+---S98 round 4: trace the husk keep-out outline of every obstacle region that
+---needs it (Geometry.dilation_rings; offset_polygon refuses it), ONE REGION PER
+---FRAME, as the husk stage begins -- so the first husk pick-up finds them
+---cached. Measured live: building them all inside that pick-up stalled TTS
+---~7 s before the tracing was made cheaper, and still costs a visible hitch.
+---No Wait.frames (busted, the harness): nothing; the pick-up builds them.
+function Placement._warm_husk_outlines()
+    if not (Wait and Wait.frames and Geometry and Geometry.dilation_rings) then
+        return
+    end
+    local todo = {}
+    for _, entry in ipairs(State.terrain_pieces or {}) do
+        for _, region in ipairs(entry.regions or {}) do
+            local poly = region.polygon
+            if Placement._is_obstacle_region(region) and poly and #poly >= 3 then
+                local grown = Geometry.offset_polygon(poly, Placement.HUSK_BASE_RADIUS)
+                if not (grown and #grown >= 3) then
+                    table.insert(todo, poly)
+                end
+            end
+        end
+    end
+    local k = 0
+    local function step()
+        k = k + 1
+        local poly = todo[k]
+        if poly then
+            pcall(Geometry.dilation_rings, poly, Placement.HUSK_BASE_RADIUS)
+            Wait.frames(step, 1)
+        end
+    end
+    if #todo > 0 then
+        Wait.frames(step, 1)
+    end
+end
+
+---Build the persistent 1"-radius contested halo around each placed husk.
+---Drawn at alpha 0.5 normally; bumped to alpha 0.8 when the husk sits on
+---top of a terrain piece's footprint, where the textured art darkens the
+---ring and the lower opacity becomes hard to see.
+---@return table[]
+function Placement._build_contested_halo_lines()
+    local lines = {}
+    -- Halo radius = base radius + 1" claim range. Rules §12 measures
+    -- "nearby a husk (within 1\")" rim-to-rim, not center-to-center, so a
+    -- ring at HUSK_CLAIM_RANGE alone would underdraw by HUSK_BASE_RADIUS.
+    for _, husk in pairs(State.husks or {}) do
+        -- S113: per husk, the claim check's own radius (Endgame.husk_radius).
+        local hr = (Endgame and Endgame.husk_radius and Endgame.husk_radius(husk)) or Placement.HUSK_BASE_RADIUS or 0.4
+        local r = hr + (Config.HUSK_CLAIM_RANGE or 1)
+        if husk.position then
+            local cx, cz = husk.position[1], husk.position[3]
+            -- Prefer the live TTS object position so the halo stays
+            -- centered on the visible base after physics settle / model
+            -- origin offsets. Recorded `husk.position` is the drop
+            -- position, which can drift slightly once setLock takes hold.
+            if husk.guid and getObjectFromGUID then
+                local ok, obj = pcall(getObjectFromGUID, husk.guid)
+                if ok and obj and obj.getPosition then
+                    local ok2, lp = pcall(function()
+                        return obj.getPosition()
+                    end)
+                    if ok2 and lp then
+                        cx = lp.x or lp[1] or cx
+                        cz = lp.z or lp[3] or cz
+                    end
+                end
+            end
+            local on_terrain = false
+            for _, entry in ipairs(State.terrain_pieces or {}) do
+                if
+                    entry.footprint
+                    and Geometry.circle_overlaps_footprint({ cx, cz }, Placement.HUSK_BASE_RADIUS, entry.footprint)
+                then
+                    on_terrain = true
+                    break
+                end
+            end
+            local color = on_terrain and HALO_COLOR_ON_TERRAIN or HALO_COLOR
+            table.insert(lines, _circle_line(cx, cz, r, HALO_SEGMENTS, color, HALO_THICKNESS, HALO_Y))
+        end
+    end
+    return lines
+end
+
+---Active line set Placement contributes to the global vector-line channel.
+---Pulled by `Bridge._render_overlays` so Placement's lines compose with
+---bid-zone outlines, deployment-zone arcs, movement rings, etc. instead of
+---clobbering them.
+---@return table[]
+function Placement._render_active_lines()
+    local out = {}
+    if Placement._halos_visible then
+        for _, ln in ipairs(Placement._build_contested_halo_lines()) do
+            table.insert(out, ln)
+        end
+    end
+    if Placement._keepout_visible then
+        local stage = State.placement and State.placement.stage
+        local keep = (stage == "husks") and Placement._build_husk_keepout_lines()
+            or Placement._build_terrain_keepout_lines()
+        for _, ln in ipairs(keep) do
+            table.insert(out, ln)
+        end
+    end
+    -- The four corner wedges. NOT gated on `_keepout_visible`: they are up for
+    -- the whole placement window, the same window Bridge's arcs use.
+    if Placement._zone_keepout_visible() then
+        for _, ln in ipairs(Placement._build_zone_keepout_lines()) do
+            table.insert(out, ln)
+        end
+    end
+    return out
+end
+
+local function _apply_lines()
+    -- Compose with Bridge's overlay channel so deployment-zone arcs, bid-zone
+    -- outlines, etc. stay visible under our keep-out rings and halos. Bridge
+    -- pulls Placement._render_active_lines() inside _render_overlays.
+    if Bridge and Bridge._render_overlays then
+        Bridge._render_overlays()
+    elseif Global and Global.setVectorLines then
+        Global.setVectorLines(Placement._render_active_lines())
+    end
+end
+
+---Paint keep-out rings appropriate to the current placement stage. Called
+---when a tray piece (terrain or husk) is picked up. No-op outside placement
+---or when Global isn't available (test environment).
+function Placement._show_keepout_lines()
+    if not Global or not Global.setVectorLines then
+        return
+    end
+    Placement._keepout_visible = true
+    _apply_lines()
+end
+
+---Clear keep-out rings. Halos (if visible) remain. Called on
+---confirm/cancel/snap-back/complete.
+function Placement._hide_keepout_lines()
+    if not Global or not Global.setVectorLines then
+        return
+    end
+    Placement._keepout_visible = false
+    _apply_lines()
+end
+
+---Paint persistent 1" contested-area halos around each placed husk.
+---Called from `Placement.complete` and refreshed on husk spawn/remove.
+function Placement._show_contested_halos()
+    if not Global or not Global.setVectorLines then
+        return
+    end
+    Placement._halos_visible = true
+    _apply_lines()
+end
+
+---Clear contested-area halos. Keep-out (if visible) remains.
+function Placement._hide_contested_halos()
+    if not Global or not Global.setVectorLines then
+        return
+    end
+    Placement._halos_visible = false
+    _apply_lines()
+end
+
+---Re-emit the line set if halos are currently visible. Called from
+---`on_husk_spawned` / `on_husk_removed` so per-husk rings update live.
+function Placement._refresh_contested_halos()
+    if Placement._halos_visible then
+        _apply_lines()
+    end
+end
+
+-- Keep halos in sync with State.husks lifecycle. Re-registered in
+-- Placement.reset so spec setup (Events.reset → Placement.reset) recovers
+-- the subscriptions.
+function Placement._register_event_handlers()
+    if not (Events and Events.on) then
+        return
+    end
+    if Events.off then
+        Events.off("placement_halo_spawn")
+        Events.off("placement_halo_remove")
+    end
+    Events.on("on_husk_spawned", function()
+        Placement._refresh_contested_halos()
+    end, { source_id = "placement_halo_spawn", priority = 1 })
+    Events.on("on_husk_removed", function()
+        Placement._refresh_contested_halos()
+    end, { source_id = "placement_halo_remove", priority = 1 })
+end
+
+Placement._register_event_handlers()
+
+---Internal: index of current stage in STAGES.
+---@return number
+function Placement._stage_index()
+    for i, s in ipairs(Placement.STAGES) do
+        if s == State.placement.stage then
+            return i
+        end
+    end
+    return 1
+end
+
+---Number of placements that complete the current stage. For terrain stages
+---this is the count of non-skipped players (2 normally, 1 when one player
+---has already skipped, 0 when both — though "both skipped" jumps directly to
+---husks via request_skip and never reaches this code path).
+---@return number
+function Placement._placements_needed_in_stage()
+    local stage = State.placement.stage
+    if stage == "husks" then
+        return 4
+    end
+    local sk = State.placement and State.placement.skip_request or {}
+    local active = (sk.p1 and 0 or 1) + (sk.p2 and 0 or 1)
+    return active
+end
+
+---Skip past players who have requested to end terrain placement. If the
+---given turn-holder has a pending skip flag, return the other player's
+---turn number; otherwise return turn unchanged. Caller must independently
+---handle the both-skipped case (which advances the stage entirely).
+---@param turn number 1 or 2
+---@return number
+local function _skip_past_skipped(turn)
+    local sk = State.placement and State.placement.skip_request or {}
+    local key = (turn == 2) and "p2" or "p1"
+    if sk[key] then
+        local other = (turn == 1) and 2 or 1
+        local other_key = (other == 2) and "p2" or "p1"
+        if not sk[other_key] then
+            return other
+        end
+    end
+    return turn
+end
+
+---Advance to the next stage. The roll-off winner starts each terrain
+---sub-stage; the player who placed *second* in terrain leads the husk stage.
+---Skip flags persist across terrain sub-stages — they only reset on the
+---terrain → husks transition (where skip semantics no longer apply).
+function Placement._enter_next_stage()
+    local idx = Placement._stage_index()
+    local next_stage = Placement.STAGES[idx + 1]
+    State.placement._stage_placements = 0
+    if next_stage == "husks" then
+        State.placement.stage = "husks"
+        State.placement.skip_request = { p1 = false, p2 = false }
+        local first_terrain_turn = _first_turn()
+        State.placement.turn = (first_terrain_turn == 1) and 2 or 1
+        Placement._set_tts_turn_indicator()
+        -- Terrain phase done; remove unplaced pieces + bags now (rather than
+        -- waiting for husks to finish) so the deploy zone is clear sooner.
+        Placement._destruct_unplaced_and_bags()
+        Placement._warm_husk_outlines()
+        Events.fire("on_placement_stage_change", { stage = "husks" })
+    elseif next_stage == "done" then
+        Placement.complete()
+    else
+        State.placement.stage = next_stage
+        State.placement.turn = _skip_past_skipped(_first_turn())
+        Placement._set_tts_turn_indicator()
+        Events.fire("on_placement_stage_change", { stage = next_stage })
+    end
+end
+
+---Within a stage, has each non-skipped player placed once? Tracked via a
+---per-stage counter. Skip flags persist across stages (rules §3.3
+---intent: a skip is "I'm done with terrain placement"), so a placement by
+---the still-active player does NOT undo the other's skip — the previous
+---design reset the flag and re-prompted a player who'd already opted out.
+function Placement._advance_turn()
+    State.placement._stage_placements = (State.placement._stage_placements or 0) + 1
+    local needed = Placement._placements_needed_in_stage()
+    if State.placement._stage_placements < needed then
+        local nxt = (State.placement.turn == 1) and 2 or 1
+        State.placement.turn = _skip_past_skipped(nxt)
+        Placement._set_tts_turn_indicator()
+    else
+        Placement._enter_next_stage()
+    end
+end
+
+-- =========================================================
+-- Tray capture
+-- =========================================================
+
+---Compute the tray slot positions for a player's terrain set. Slots run along
+---the player's outer edge (north for player2, south for player1). When `bag_x`
+---is supplied the tray is laid out on the **opposite x-half** so it doesn't
+---overlap the bag (or the echo tracker, which sits beside it). When omitted
+---the tray spans the full battlefield width (legacy unit-test default).
+---Keys are size-named when 4 pieces are present and `bag_x` is omitted
+---(large/medium/small_1/small_2 — preserved for legacy tests) and otherwise
+---indexed (`terrain_1` … `terrain_N`).
+---@param player "player1"|"player2"
+---@param count number|nil Number of pieces to lay out (defaults to legacy 4)
+---@param bag_x number|nil X-position of the source bag; tray placed on the opposite half.
+---@return table {[key] = {x,y,z}}
+function Placement.compute_terrain_tray_slots(player, count, bag_x)
+    local bb = Config.BATTLEFIELD_BOUNDS
+    -- Bags ship in at z = ±19.5; trays sit just inside that, on the player's
+    -- side of the battlefield (south = player1, north = player2).
+    local strip_z = (player == "player2") and (bb.max_z + 4) or (bb.min_z - 4)
+    local table_y = 1.0
+    local n = count or 4
+    if n == 4 and bag_x == nil then
+        -- Preserve the legacy 4-slot layout used by unit tests (full-width strip).
+        local xs = { -10, -3.33, 3.33, 10 }
+        return {
+            large = { xs[1], table_y, strip_z },
+            medium = { xs[2], table_y, strip_z },
+            small_1 = { xs[3], table_y, strip_z },
+            small_2 = { xs[4], table_y, strip_z },
+        }
+    end
+    -- Determine which x-half the tray belongs on. Bag at +x → tray on -x half;
+    -- bag at -x → tray on +x half. Live setup extends the outer edge **past**
+    -- the battlefield bounds (the table is wider than the mat) so 5 pieces
+    -- fit with comfortable spacing. The inner edge stops just shy of the
+    -- centerline. Without bag_x (legacy unit tests) fall back to a strip
+    -- that spans the battlefield exactly.
+    -- 16" past the battlefield outer edge gives a strip of ~30" for 5 pieces
+    -- (step ≈ 7.5" between centers — wider than the largest Astarian Pathways
+    -- piece). Increase if newer terrain sets ship larger ruins.
+    local TRAY_OUTER_OVERHANG = 16
+    local half_min, half_max
+    if bag_x ~= nil then
+        if bag_x >= 0 then
+            half_min, half_max = bb.min_x - TRAY_OUTER_OVERHANG, -0.5
+        else
+            half_min, half_max = 0.5, bb.max_x + TRAY_OUTER_OVERHANG
+        end
+    else
+        half_min, half_max = bb.min_x + 2, bb.max_x - 2
+    end
+    local span = half_max - half_min
+    local step = (n > 1) and (span / (n - 1)) or 0
+    local slots = {}
+    for i = 1, n do
+        slots["terrain_" .. i] = { half_min + (i - 1) * step, table_y, strip_z }
+    end
+    return slots
+end
+
+---Take every terrain piece out of the player's terrain bag and lay them on a
+---side-of-table tray. Locks each piece. Records guid + tray position. Works
+---for both legacy 4-piece bags (slots get `large`/`medium`/`small_1`/`small_2`
+---keys for the unit tests) and dynamic N-piece bags (`terrain_1` … `terrain_N`).
+---@param bag table TTS bag object
+---@param player "player1"|"player2"
+function Placement.capture_terrain_tray(bag, player)
+    -- Determine how many pieces are in the bag without removing them.
+    local count
+    if bag.getObjects then
+        local objs = bag.getObjects() or {}
+        count = #objs
+    end
+    if (not count or count == 0) and bag.getData then
+        local data = bag.getData()
+        if data and data.ContainedObjects then
+            count = #data.ContainedObjects
+        end
+    end
+    count = count or 4
+    -- Lay out every piece the bag contains so the player can choose which 4
+    -- to place. The rules cap (PIECES_PER_PLAYER) is enforced by STAGES, not
+    -- by the tray; the unused piece simply stays in the tray.
+
+    -- Use the bag's x-position to put the tray on the opposite x-half (so it
+    -- doesn't overlap with the bag itself or the echo tracker that sits next
+    -- to it). Falls back to a full-width strip when getPosition is unavailable.
+    local bag_x
+    if bag.getPosition then
+        local bp = bag.getPosition()
+        if bp then
+            bag_x = bp.x or bp[1]
+        end
+    end
+
+    local slots = Placement.compute_terrain_tray_slots(player, count, bag_x)
+    State.terrain_trays[player] = {}
+
+    -- Slot keys depend on the layout chosen by compute_terrain_tray_slots:
+    -- legacy size-named when count==4 and no bag_x; indexed terrain_K otherwise.
+    local order = {}
+    if count == 4 and bag_x == nil then
+        order = { "large", "medium", "small_1", "small_2" }
+    else
+        for i = 1, count do
+            table.insert(order, "terrain_" .. i)
+        end
+    end
+
+    local sizes_4 = { large = "large", medium = "medium", small_1 = "small", small_2 = "small" }
+    ---Measured size of a tray prefab, for the D3 ordering gate. The mod's
+    ---terrain prefabs encode their size purely in `Transform.scale` (the
+    ---per-piece values are recorded in `data/terrain_textures.json`, sourced
+    ---from the mod JSON's `scaleX`), so `getScale()` is the only real size
+    ---signal available at capture time. Area, not linear scale, so a piece
+    ---that is scaled non-uniformly still compares sensibly.
+    ---@param obj table|nil
+    ---@return number|nil
+    local function measure_size_area(obj)
+        if not (obj and obj.getScale) then
+            return nil
+        end
+        local ok, sc = pcall(function()
+            return obj.getScale()
+        end)
+        if not ok or not sc then
+            return nil
+        end
+        local sx = sc.x or sc[1]
+        local sz = sc.z or sc[3]
+        if type(sx) ~= "number" or type(sz) ~= "number" then
+            return nil
+        end
+        return sx * sz
+    end
+    for i, key in ipairs(order) do
+        local pos = slots[key]
+        local taken = bag.takeObject({
+            position = pos,
+            smooth = true,
+            callback_function = function(obj)
+                -- Tray pieces stay UNlocked so the player can drag them to
+                -- the battlefield without first right-clicking → Unlock.
+                -- Final lock-down happens in confirm_pending() once the
+                -- piece is registered in State.terrain_pieces.
+                if obj and obj.setLock then
+                    obj.setLock(false)
+                end
+            end,
+        })
+        if taken then
+            if taken.setPositionSmooth then
+                taken.setPositionSmooth(pos)
+            end
+            -- Capture the prefab's Nickname so confirm_pending can pass it
+            -- to Terrain.register_terrain → CARD_DB.texture_variants lookup.
+            -- Some sets ship with singular Nicknames that don't match the
+            -- card DB entry; aliases below normalise those.
+            local nick = (taken.getName and taken.getName()) or ""
+            local card_name = Placement.NICKNAME_ALIASES[nick] or nick
+            State.terrain_trays[player][key] = {
+                guid = taken.getGUID(),
+                card_name = card_name,
+                tray_pos = pos,
+                -- `size` stays the ORDINAL label. Do not "improve" it into
+                -- large/medium/small: those strings match
+                -- Terrain.LEGACY_SIZE_RADIUS and would silently swap the
+                -- probed footprint for a 3.5"/6.5"/8.5" square.
+                size = sizes_4[key] or ("piece_" .. i),
+                -- D3's ordering signal — a NEW field, deliberately separate.
+                size_area = measure_size_area(taken),
+                index = i,
+            }
+        end
+    end
+end
+
+---Record each husk's home position+rotation. Does not move the husks; only locks them.
+---@param husks table[] TTS husk objects
+function Placement.capture_husk_tray(husks)
+    State.husk_tray = {}
+    for _, h in ipairs(husks) do
+        local pos = h.getPosition()
+        local rot = h.getRotation()
+        State.husk_tray[h.getGUID()] = {
+            position = { x = pos.x, y = pos.y, z = pos.z },
+            rotation_y = rot.y or 0,
+        }
+        -- Husks stay unlocked at the tray position so the player can drag
+        -- them onto the battlefield. Confirmation locks them in place.
+        if h.setLock then
+            h.setLock(false)
+        end
+    end
+end
+
+-- =========================================================
+-- Live discovery + activation
+-- =========================================================
+
+---Scan the table for the two terrain bags and map them to player1/player2.
+---Vanilla bags (tag = "Bag", name = "Terrain") map by z-position (negative
+---z = player1, positive z = player2). v14.2.2 Deck-Importer bags keep the
+---terrain card's own name but carry a "Red Terrain"/"Blue Terrain" TTS tag;
+---the tag is authoritative (Red = player1) and outranks z, since an import
+---bag may have been dragged anywhere. Returns nil for any bag that can't be
+---located.
+---@return table|nil bag_p1
+---@return table|nil bag_p2
+function Placement.discover_terrain_bags()
+    if not getAllObjects then
+        return nil, nil
+    end
+    local p1, p2
+    local untagged = {}
+    for _, o in ipairs(getAllObjects()) do
+        if o.tag == "Bag" or o.type == "Bag" then
+            local name = (o.getName and o.getName()) or ""
+            if o.hasTag and o.hasTag("Red Terrain") then
+                p1 = p1 or o
+            elseif o.hasTag and o.hasTag("Blue Terrain") then
+                p2 = p2 or o
+            elseif name == "Terrain" then
+                table.insert(untagged, o)
+            end
+        end
+    end
+    for _, b in ipairs(untagged) do
+        local pos = b.getPosition()
+        if pos.z < 0 and not p1 then
+            p1 = b
+        elseif pos.z >= 0 and not p2 then
+            p2 = b
+        end
+    end
+    return p1, p2
+end
+
+---Scan the table for husk standees on or near the battlefield. Husks far
+---off-table (templates / spawn sources) are filtered out by an x/z radius.
+---@return table[] husks
+function Placement.discover_husks()
+    if not getAllObjects then
+        return {}
+    end
+    local husks = {}
+    for _, o in ipairs(getAllObjects()) do
+        local name = (o.getName and o.getName()) or ""
+        if name == "Husk" then
+            local pos = o.getPosition()
+            if math.abs(pos.x) < 50 and math.abs(pos.z) < 50 then
+                table.insert(husks, o)
+            end
+        end
+    end
+    return husks
+end
+
+---D2: roll off for who places terrain first, then hand back.
+---
+---Delegates to `Bidding.roll_off`, which owns the physical-d20 prompt flow,
+---the seat handoff between the two prompts, the re-roll-on-tie loop and the
+---deterministic `_die_roll_fn` test hook. Reused rather than rebuilt — a
+---second copy of that flow is a second copy of every bug in it.
+---
+---Guarded for a `Bidding`-less build (many specs, and the same guard
+---`phases.lua:89` carries): fall straight through, leaving `first_turn`
+---unset so `_first_turn()` degrades to the initiative holder.
+---@param callback function Called once the winner has been recorded.
+function Placement._roll_first_turn(callback)
+    if not (Bidding and Bidding.roll_off and State.placement) then
+        callback()
+        return
+    end
+    Bidding.roll_off("player1", "player2", { label = "TERRAIN ORDER" }, function(winner)
+        if State.placement then
+            State.placement.first_turn = (winner == "player2") and 2 or 1
+        end
+        if printToAll then
+            local color = (State.players[winner] and State.players[winner].color) or winner
+            printToAll(color .. " won the roll and places terrain first.", { r = 0.7, g = 0.9, b = 1 })
+        end
+        callback()
+    end)
+end
+
+---Run the full setup-time placement bootstrap: reset engine state, discover
+---bags + husks, dump the bags onto the trays, lock the husks, roll for who
+---goes first, fire `on_placement_started`. Subscribes a listener that calls
+---`opts.on_complete()` when `on_placement_complete` fires.
+---
+---**Asynchronous since S25 Stage B** — the D2 roll-off prompts both players
+---for a physical d20 before `Placement.start()` runs, so nothing after the
+---call may assume placement has begun.
+---@param opts table|nil {on_complete = fn}
+function Placement.activate(opts)
+    opts = opts or {}
+    -- Reload guard. Under the Stage B order (placement → mulligan → bid), a
+    -- reload during mulligan or the bid re-raises setup_ready →
+    -- Setup.commit_start_game → Phases.start_game with placement ALREADY
+    -- complete: the phases.lua:133 guard passes because the stage really is
+    -- "done", and the reset()/Terrain.reset() pair below would then wipe
+    -- State.terrain_pieces while the physical pieces stay locked on the mat.
+    -- Belt-and-braces with the matching guard in phases.lua — this half is
+    -- self-sufficient, so a caller that forgets the other one is still safe.
+    if State.placement and State.placement.completed then
+        if printToAll then
+            printToAll("Terrain and husk placement is already complete — continuing.", { r = 0.7, g = 0.9, b = 1 })
+        end
+        if opts.on_complete then
+            opts.on_complete()
+        end
+        return
+    end
+    Placement.reset()
+    State.placement._activated = true
+    -- Clear terrain pieces from any previous run so validation has a clean
+    -- slate. Setup.start_standard doesn't touch this; activation does.
+    if Terrain and Terrain.reset then
+        Terrain.reset()
+    end
+
+    local bag_p1, bag_p2 = Placement.discover_terrain_bags()
+    -- Trays are normally unpacked at Veteran Setup time (see setup.lua's
+    -- is_terrain_bag handler), so skip the take step when a tray is already
+    -- populated. Fall through to the legacy in-place unpack for tests or
+    -- restored saves that didn't unpack early.
+    local p1_has_tray = State.terrain_trays.player1 and next(State.terrain_trays.player1) ~= nil
+    local p2_has_tray = State.terrain_trays.player2 and next(State.terrain_trays.player2) ~= nil
+    if bag_p1 and not p1_has_tray then
+        Placement.capture_terrain_tray(bag_p1, "player1")
+    end
+    if bag_p2 and not p2_has_tray then
+        Placement.capture_terrain_tray(bag_p2, "player2")
+    end
+
+    -- Recompute STAGES from the per-player count (both bags are assumed equal).
+    local count = 0
+    if State.terrain_trays.player1 then
+        for _ in pairs(State.terrain_trays.player1) do
+            count = count + 1
+        end
+    end
+    if count == 0 and State.terrain_trays.player2 then
+        for _ in pairs(State.terrain_trays.player2) do
+            count = count + 1
+        end
+    end
+    if count > 0 then
+        Placement.set_terrain_count(count)
+    end
+
+    local husks = Placement.discover_husks()
+    if #husks > 0 then
+        Placement.capture_husk_tray(husks)
+    end
+
+    -- Subscribe BEFORE the (asynchronous) roll so the completion path is
+    -- armed no matter how long the players take over their dice.
+    --
+    -- Events.on appends unconditionally and does NOT dedupe on source_id
+    -- (events.lua:17-40), so this used to leak one live handler per
+    -- activate() call and a second activation fired _enter_deploy twice.
+    -- Unsubscribing here rather than teaching Events.on to dedupe: dedupe
+    -- would silently change the semantics of every other source_id in the
+    -- engine, several of which legitimately register more than one handler
+    -- under one id. Events.off(source_id) is already this module's idiom
+    -- (see _register_event_handlers).
+    if Events and Events.off then
+        Events.off("placement:activate_callback")
+    end
+    if opts.on_complete then
+        Events.on("on_placement_complete", function()
+            opts.on_complete()
+        end, { source_id = "placement:activate_callback" })
+    end
+
+    Placement._roll_first_turn(function()
+        Placement.start()
+
+        if printToAll then
+            printToAll(
+                "Terrain placement started. Drag pieces from your tray onto the battlefield.",
+                { r = 0.7, g = 0.9, b = 1 }
+            )
+        end
+    end)
+end
+
+---Lookup helper: is `guid` a known husk-tray entry?
+---@param guid string
+---@return boolean
+function Placement._is_tray_husk(guid)
+    return State.husk_tray and State.husk_tray[guid] ~= nil
+end
+
+---Reload recovery for a placement that was in flight when the save was
+---written. Called from `main.lua`'s onLoad; returns true when it did
+---something, so the caller can tell "placement was live" from "nothing to do".
+---
+---Two things never survive a save/load, and both bite exactly here:
+---
+---  * `Bridge._placement_keepout_zones_visible` is module state, not
+---    serialized, and onLoad clears the whole vector layer with
+---    `Global.setVectorLines({})`. The deployment-arc rehydration next to it
+---    cannot cover for it either: that is gated on `State.deployment_zone`,
+---    which under D1 is nil for the entire placement window by construction
+---    (the corner is claimed in the setup bid, which now runs AFTER
+---    placement). Without this call the player comes back dropping pieces
+---    against four invisible 6" keep-outs — the exact defect the overlay
+---    exists to remove, at what is now the likeliest reload point in the game.
+---
+---  * `State.pending_decision` (callbacks cannot be serialized). A save taken
+---    during the asynchronous D2 roll therefore loses the prompt whose
+---    callback runs `Placement.start()`.
+---
+---`_drops_open` itself DOES survive — `State.placement` is deep-copied
+---wholesale — which is what makes a reload after `start()` come back
+---correctly open, and a reload inside the roll window come back shut with
+---nothing left to open it. Re-running the roll is what stops that shut state
+---from being permanent; in a `Bidding`-less build `_roll_first_turn` calls
+---straight through to `start()`, so the channel can never latch.
+---@return boolean rehydrated
+function Placement.rehydrate_after_reload()
+    local p = State.placement
+    if not (p and p._activated and p.stage and p.stage ~= "done") then
+        return false
+    end
+    if Bridge and Bridge.show_placement_keepout_zones then
+        Bridge.show_placement_keepout_zones(true)
+    end
+    if not p._drops_open then
+        if printToAll then
+            printToAll("Reloaded mid-setup: re-rolling for terrain order.", { r = 0.7, g = 0.9, b = 1 })
+        end
+        Placement._roll_first_turn(function()
+            Placement.start()
+        end)
+    end
+    return true
+end
+
+---Is the drop channel open? `Placement.start()` opens it; `Placement.reset()`
+---and `Placement.complete()` shut it.
+---
+---`State.placement.stage` is NOT a usable substitute and never was. Both
+---`reset()` and `set_terrain_count()` write a terrain stage, and `activate()`
+---calls both BEFORE the asynchronous D2 roll — so between `activate()` and
+---`start()` the stage says "terrain_1" while `turn` is still reset()'s seeded
+---1, `first_turn` is unset and nobody has won the right to place anything.
+---main.lua's drop router gates on `stage ~= "done"`, which is exactly why the
+---channel used to be live for the width of two physical d20 rolls.
+---@return boolean
+function Placement.drops_open()
+    return (State.placement and State.placement._drops_open) and true or false
+end
+
+---Refuse a placement drop that arrived while the channel was shut, or out of
+---its stage. Sends the piece home so it cannot be left standing on the
+---battlefield unregistered (the orphan-tile failure: physically placed,
+---absent from `State.terrain_pieces`, invisible to every later spacing /
+---keep-out / line-of-sight check), tells the player why, and reports the drop
+---as CONSUMED so no other router touches it.
+---A module function rather than a file-scope `local`: the build concatenates
+---every module into ONE chunk, and the shared top-level local budget is
+---already near 200 (`grep -h "^local " lua/*.lua | wc -l`). Also matches the
+---module's other `_`-prefixed helpers, and lets a spec drive it directly.
+---@param guid string
+---@param home_pos table|nil {x,y,z} to send the piece back to
+---@param reason string Player-facing explanation
+---@param keep_lines boolean|nil S85: leave the keep-out rings up (they belong
+---  to a bot carry or a pending drop that this refusal does not touch)
+---@return boolean handled always true
+function Placement._refuse_drop(guid, home_pos, reason, keep_lines)
+    if home_pos and getObjectFromGUID then
+        local obj = getObjectFromGUID(guid)
+        if obj and obj.setPositionSmooth then
+            obj.setPositionSmooth(home_pos)
+        end
+    end
+    if printToAll then
+        printToAll(reason, { r = 1, g = 0.7, b = 0.3 })
+    end
+    if not keep_lines then
+        Placement._hide_keepout_lines()
+    end
+    return true
+end
+
+---S85 (M3 stage 2, ruling BOT3-s; a G47 amendment): the placement SEAT gate.
+---While a BOT seat holds the placement turn, the only drop that counts is the
+---bot's own carry -- `Bot._carrying` names the piece, and the carry drops it
+---with the bot seat's colour. Anything else a coloured seat drops (the bot's
+---terrain dragged by the human, a husk dropped on the bot's husk turn, the
+---human's own piece out of turn) is refused before it can set `pending_drop`.
+---
+---Before this, `_handle_drop` gated terrain on the TRAY OWNER against `turn`
+---and husks on nothing at all (a husk has no owner), so a human could place
+---the bot's piece for it, or put a husk down that counted as the bot's.
+---
+---A drop with NO colour is a script (the S68 drivers, the test harness) and is
+---let through, the same convention as G47's `_drop_owner_ok` / BOT-l. A human
+---seat's drop on a HUMAN seat's turn never reaches the refusal: the gate only
+---bites when `State.is_bot` says the turn's seat is a bot.
+---@param guid string
+---@param player_color string|nil
+---@return boolean refuse
+---@return string|nil seat_label "Blue (Bot)" when refusing
+function Placement._bot_turn_refuses(guid, player_color)
+    if player_color == nil then
+        return false
+    end
+    local pl = State.placement
+    local turn_pk = (pl and pl.turn == 2) and "player2" or "player1"
+    if not (State.is_bot and State.is_bot(turn_pk)) then
+        return false
+    end
+    local c = Bot and Bot._carrying
+    if c and c.guid == guid and c.colour == player_color then
+        return false
+    end
+    if Bot and Bot.seat_label then
+        return true, Bot.seat_label(turn_pk)
+    end
+    local seat = State.players and State.players[turn_pk]
+    return true, ((seat and seat.color) or turn_pk) .. " (Bot)"
+end
+
+---S85: refuse a drop the seat gate caught. One chat line, the piece goes home.
+---The keep-out rings stay up when the bot is mid-carry or its drop awaits the
+---confirm: they are the bot's, not the refused human's.
+---@param guid string
+---@param home_pos table|nil
+---@param seat_label string
+---@return boolean handled always true
+function Placement._refuse_bot_turn_drop(guid, home_pos, seat_label)
+    local pd = State.placement and State.placement.pending_drop
+    local keep = (Bot and Bot._carrying ~= nil) or (pd ~= nil)
+    -- S85 fix round 1 (F1): the piece the human grabbed may be the bot's own
+    -- PENDING piece. Sending it home would leave `pending_drop` naming a spot
+    -- the piece is no longer on, and the bot's confirm a second later would
+    -- register a phantom. It goes back to where the pending drop says it is.
+    local back = home_pos
+    if pd and pd.guid == guid and type(pd.position) == "table" then
+        back = pd.position
+        if pd.rotation_y and getObjectFromGUID then
+            local obj = getObjectFromGUID(guid)
+            if obj and obj.setRotation then
+                pcall(function()
+                    obj.setRotation({ 0, pd.rotation_y, 0 })
+                end)
+            end
+        end
+    end
+    return Placement._refuse_drop(
+        guid,
+        back,
+        "[Bot] It is " .. seat_label .. "'s placement turn, and it places its own pieces. Your drop was sent back.",
+        keep
+    )
+end
+
+---S85 fix round 3: do keep-out rings on screen belong to someone other than
+---the drop being refused -- a bot carry, or a drop awaiting its confirm? A
+---refusal then leaves them up (BOT3-w's ring rationale, now for every gate).
+---@return boolean
+function Placement._rings_owned_elsewhere()
+    return (Bot and Bot._carrying ~= nil) or (State.placement and State.placement.pending_drop ~= nil) or false
+end
+
+---S85 fix round 3 (v2 finding 1, ruling BOT3-z): the PENDING piece was dropped
+---off the battlefield -- dragged back to its tray, typically: a change of mind.
+---The drop is withdrawn (the HUD prompt with it, through the UI's own cancel
+---path when the UI is loaded, which also hands an arbitration seat back), so
+---the next piece can be dropped without a Cancel click first. Before this, the
+---envelope early-out left `pending_drop` naming a piece that was back in the
+---tray, and F6 then refused every other piece until Cancel.
+---
+---Not the dropper's to withdraw when the seat gate would refuse them (a human
+---dragging the BOT's pending piece on the bot's turn): the piece goes back to
+---its pending spot instead, and the bot's confirm stands.
+---@param guid string
+---@param player_color string|nil
+---@return boolean handled true when `guid` was the pending piece
+function Placement._pending_left_the_mat(guid, player_color)
+    local pd = State.placement and State.placement.pending_drop
+    if not (pd and pd.guid == guid) then
+        return false
+    end
+    if Placement._bot_turn_refuses(guid, player_color) then
+        if getObjectFromGUID and type(pd.position) == "table" then
+            local obj = getObjectFromGUID(guid)
+            if obj then
+                pcall(function()
+                    if pd.rotation_y then
+                        obj.setRotation({ 0, pd.rotation_y, 0 })
+                    end
+                    obj.setPositionSmooth(pd.position)
+                end)
+            end
+        end
+        return true
+    end
+    if printToAll then
+        printToAll("Placement withdrawn: the piece left the battlefield.", { r = 0.7, g = 0.9, b = 1 })
+    end
+    if UI_Decision and UI_Decision.resolve_placement_confirm and UI_Decision._placement_pending then
+        UI_Decision.resolve_placement_confirm("cancel")
+    else
+        Placement.cancel_pending()
+    end
+    return true
+end
+
+---S85 fix round 1 (F6, a pre-existing engine hole, ruling BOT3-u): while a
+---drop of piece A awaits its confirm, a drop of a DIFFERENT piece B is refused
+---on any turn -- B goes home with one line and A's pending drop (and its
+---rings) stay. Before this, B's drop overwrote `pending_drop`, orphaning A on
+---the mat: physically placed, unlocked, absent from every validator. Re-dropping
+---A itself is still allowed (it re-runs `on_drop_*` and moves the pending drop).
+---@param guid string
+---@param home_pos table|nil
+---@return boolean refused
+function Placement._refuse_second_drop(guid, home_pos)
+    local pd = State.placement and State.placement.pending_drop
+    if not pd or pd.guid == guid then
+        return false
+    end
+    Placement._refuse_drop(
+        guid,
+        home_pos,
+        "Another piece is already waiting to be confirmed -- confirm or cancel it before dropping a second one.",
+        true
+    )
+    return true
+end
+
+---onObjectDrop dispatcher. Recognises pieces that belong to a placement tray
+---(terrain or husk) and routes them through validation + auto-correct +
+---confirm. Returns true when the drop was consumed by Placement so the caller
+---can short-circuit other phase handlers.
+---@param dropped_obj table TTS object
+---@param player_color string|nil S85: the colour of the seat that let go of
+---  the piece (main.lua's onObjectDrop); nil for a script. Read only by the
+---  bot-turn seat gate (`Placement._bot_turn_refuses`).
+---@return boolean handled
+function Placement._handle_drop(dropped_obj, player_color)
+    if not dropped_obj or not dropped_obj.getGUID then
+        return false
+    end
+    local guid = dropped_obj.getGUID()
+    local pos = dropped_obj.getPosition()
+    -- Position can come back as either an array or a vector — normalise.
+    local x = pos.x or pos[1]
+    local y = pos.y or pos[2]
+    local z = pos.z or pos[3]
+
+    local tray_entry, owner = Placement._find_tray_entry(guid)
+    if tray_entry then
+        -- Only honour drops that land on the battlefield (otherwise the user
+        -- is just nudging the piece around their tray; ignore).
+        local bb = Config.BATTLEFIELD_BOUNDS
+        if x < bb.min_x - 0.5 or x > bb.max_x + 0.5 or z < bb.min_z - 0.5 or z > bb.max_z + 0.5 then
+            -- S85 fix round 3: the pending piece taken back off the mat.
+            return Placement._pending_left_the_mat(guid, player_color)
+        end
+        -- Channel gate. Checked AFTER the envelope early-out so a player
+        -- shuffling pieces around their own tray while waiting for the D2 roll
+        -- is not lectured about it, and BEFORE anything that can mutate state.
+        if not Placement.drops_open() then
+            return Placement._refuse_drop(
+                guid,
+                tray_entry.tray_pos,
+                "Terrain placement hasn't started — finish the TERRAIN ORDER die roll first."
+            )
+        end
+        -- S85 seat gate: on a bot seat's turn only the bot's own carry counts.
+        local bot_refuses, bot_label = Placement._bot_turn_refuses(guid, player_color)
+        if bot_refuses then
+            return Placement._refuse_bot_turn_drop(guid, tray_entry.tray_pos, bot_label)
+        end
+        -- Ownership gate: each terrain piece belongs to its owning player; the
+        -- non-active player can't drop the active player's piece on the
+        -- battlefield. Hot-seat plays both sides from the same TTS seat, so
+        -- gate by engine turn rather than TTS clicker color.
+        local stage = State.placement and State.placement.stage
+        if stage and stage ~= "husks" and stage ~= "done" then
+            local current_player = (State.placement.turn == 2) and "player2" or "player1"
+            if owner and owner ~= current_player then
+                local snap_obj = getObjectFromGUID(guid)
+                if snap_obj and snap_obj.setPositionSmooth then
+                    snap_obj.setPositionSmooth(tray_entry.tray_pos)
+                end
+                if printToAll then
+                    local owner_label = (owner == "player1") and "Player 1 (Red)" or "Player 2 (Blue)"
+                    printToAll(
+                        "Not your terrain piece — wait for " .. owner_label .. "'s turn.",
+                        { r = 1, g = 0.5, b = 0.5 }
+                    )
+                end
+                -- S85 fix round 3: the rings of a pending drop / bot carry stay.
+                if not Placement._rings_owned_elsewhere() then
+                    Placement._hide_keepout_lines()
+                end
+                return true
+            end
+        end
+        -- S85 F6: one pending drop at a time, on any turn. AFTER the ownership
+        -- gate (fix round 3) so a non-owned piece gets that gate's message.
+        if Placement._refuse_second_drop(guid, tray_entry.tray_pos) then
+            return true
+        end
+        -- Build a footprint at the drop position. Probe first; on miss, fall
+        -- back to OBB derived from the piece's bounds.
+        local fp = Geometry.probe_footprint(guid, { resolution = 0.25 })
+        if not fp then
+            local bounds = dropped_obj.getBoundsNormalized and dropped_obj.getBoundsNormalized()
+            local rot = dropped_obj.getRotation and dropped_obj.getRotation() or { y = 0 }
+            if bounds and bounds.size then
+                fp = Geometry.obb_footprint({ x = x, y = y, z = z }, bounds.size, rot.y or 0)
+            end
+        end
+        if not fp then
+            return false
+        end
+        Placement.on_drop_terrain(guid, { x, y, z }, fp)
+        return true
+    end
+
+    if Placement._is_tray_husk(guid) then
+        -- Same battlefield-envelope early-out the terrain branch has above.
+        -- Ships WITH the D9 bounds check, not after it: once husk validation
+        -- enforces bounds, every nudge of a husk inside its own off-mat tray
+        -- would otherwise print a red rejection and snap the husk home.
+        local bb = Config.BATTLEFIELD_BOUNDS
+        if x < bb.min_x - 0.5 or x > bb.max_x + 0.5 or z < bb.min_z - 0.5 or z > bb.max_z + 0.5 then
+            -- S85 fix round 3: the pending piece taken back off the mat.
+            return Placement._pending_left_the_mat(guid, player_color)
+        end
+        local husk_home = State.husk_tray[guid] and State.husk_tray[guid].position
+        if husk_home then
+            husk_home = { husk_home.x, husk_home.y, husk_home.z }
+        end
+        -- Same channel gate as the terrain branch. Without it all four husks
+        -- could go down during the D2 roll window, when nothing has been
+        -- decided yet.
+        if not Placement.drops_open() then
+            return Placement._refuse_drop(
+                guid,
+                husk_home,
+                "Husk placement hasn't started — finish the TERRAIN ORDER die roll first."
+            )
+        end
+        -- S85 seat gate: the one signal a husk drop does carry is the colour
+        -- of the seat that let go of it (see the stage-gate note below), and
+        -- on a bot seat's turn only the bot's own carry may place a husk.
+        local bot_refuses, bot_label = Placement._bot_turn_refuses(guid, player_color)
+        if bot_refuses then
+            return Placement._refuse_bot_turn_drop(guid, husk_home, bot_label)
+        end
+        -- Stage gate. The terrain branch above carries one too; without it a
+        -- husk could be placed during any terrain sub-stage, which inverts the
+        -- rules order (§3.2 Place Terrain then §3.3 Place Husks,
+        -- `game_rules.md:72`/`:78`, and `:79` makes the dependency explicit —
+        -- the first husk goes to whoever placed terrain SECOND) and lets a
+        -- husk claim ground before the terrain that would have blocked it
+        -- exists.
+        --
+        -- What this branch deliberately does NOT carry, and why, since the
+        -- comment above once claimed blanket parity with the terrain branch:
+        -- there is no owner-vs-`turn` check, because a husk has no owner.
+        -- Terrain pieces come out of a per-player tray, so `_find_tray_entry`
+        -- returns who the piece belongs to and the engine can refuse a drop
+        -- made out of turn. Husks are a common pool (`State.husk_tray`) and
+        -- hot-seat plays both sides from one TTS seat, so nothing in a husk
+        -- drop identifies which of the two HOT-SEAT players dragged it — the
+        -- seat colour is the same for both. (S85: on a BOT seat's turn the
+        -- colour does tell the bot's carry from a human drag, which is what
+        -- the seat gate above uses.) `State.placement.turn` still decides whose placement it COUNTS
+        -- as (`on_drop_husk` stamps `placing_player` from it) and still drives
+        -- the alternation; it just cannot be validated against the dragger.
+        if State.placement and State.placement.stage ~= "husks" then
+            return Placement._refuse_drop(
+                guid,
+                husk_home,
+                "Husks go down after all terrain — finish terrain first.",
+                Placement._rings_owned_elsewhere()
+            )
+        end
+        -- S85 F6: one pending drop at a time, on any turn (after the stage
+        -- gate, fix round 3, so an early husk gets the stage message).
+        if Placement._refuse_second_drop(guid, husk_home) then
+            return true
+        end
+        Placement.on_drop_husk(guid, { x, y, z })
+        return true
+    end
+
+    return false
+end
+
+-- =========================================================
+-- Validation
+-- =========================================================
+
+---D3: enforce "alternate placing terrain: large → medium → small"
+---(`game_rules.md:74`).
+---
+---Stated as an ORDERING, never as a stage-name match, because neither of the
+---two obvious signals survives live play:
+---  * `Placement.STAGES` is rebound to `terrain_1 … terrain_K` by
+---    `set_terrain_count`, erasing the size-named stages that
+---    `DEFAULT_STAGES` still carries as a test fixture;
+---  * `entry.size` is derived from BAG ORDINAL POSITION, and the size-named
+---    branch of `capture_terrain_tray` needs `count == 4 and bag_x == nil`,
+---    which live capture never satisfies — so every live entry is `piece_N`.
+---
+---So the rule is simply: the piece you drop must be the largest still
+---unplaced **in your own tray**, within a relative tie band. That degrades
+---correctly for Astarian Pathways' 5-piece bag, for a 1M-1S demo bag, and for
+---any number of skipped stages, with no extra bookkeeping.
+---
+---Fails OPEN when the entry carries no measured size (legacy trays, restored
+---saves, and unit-test fixtures that seed tray entries by hand).
+---@param guid string
+---@return boolean ok
+---@return string|nil reason
+function Placement.check_size_order(guid)
+    local entry, owner = Placement._find_tray_entry(guid)
+    if not entry or not owner or not entry.size_area then
+        return true
+    end
+    local placed = {}
+    for _, e in ipairs(State.terrain_pieces or {}) do
+        if e.guid then
+            placed[e.guid] = true
+        end
+    end
+    local largest
+    for _, e in pairs(State.terrain_trays[owner] or {}) do
+        if e.size_area and not (e.guid and placed[e.guid]) then
+            if largest == nil or e.size_area > largest then
+                largest = e.size_area
+            end
+        end
+    end
+    if not largest then
+        return true
+    end
+    if entry.size_area >= largest * (1 - Placement.SIZE_ORDER_TIE_BAND) then
+        return true
+    end
+    return false, "place your largest remaining terrain piece first (large, then medium, then small)"
+end
+
+---Validate a candidate terrain footprint. Returns (true) or (false, reason_string).
+---@param fp Footprint
+---@return boolean ok
+---@return string|nil reason
+function Placement.validate_terrain_placement(fp)
+    local bb = Config.BATTLEFIELD_BOUNDS
+    if not Geometry.footprint_inside_rect(fp, bb) then
+        return false, "must be fully on battlefield"
+    end
+    local zone_radius = Config.DEPLOYMENT_ZONE_RADIUS
+    for _, corner in ipairs(Config.DEPLOYMENT_CORNERS) do
+        if Geometry.circle_overlaps_footprint({ corner[1], corner[3] }, zone_radius, fp) then
+            return false, "overlaps deployment zone"
+        end
+    end
+    for _, entry in ipairs(State.terrain_pieces) do
+        -- S98: the box gap is a lower bound on the edge distance, so a piece
+        -- whose box is already the spacing away cannot refuse; skip its edge walk
+        -- (measured ~10 ms a validation live; the bot's search runs thousands).
+        local gap = entry.footprint and Geometry.bounds_gap(fp, entry.footprint)
+        if entry.footprint and not (gap and gap >= Placement.MIN_TERRAIN_SPACING) then
+            -- Already rim-to-rim: polygon_min_distance is edge-to-edge (G6).
+            local d = Geometry.polygon_min_distance(fp, entry.footprint)
+            if d < Placement.MIN_TERRAIN_SPACING then
+                return false,
+                    "must be at least "
+                        .. tostring(Placement.MIN_TERRAIN_SPACING)
+                        .. '" from '
+                        .. (entry.card_name or "other terrain")
+            end
+        end
+    end
+    return true
+end
+
+---@param pos table {x, y, z}
+---@return boolean ok
+---@return string|nil reason
+function Placement.validate_husk_placement(pos)
+    local p = { pos[1], pos[3] }
+    local zone_radius = Config.DEPLOYMENT_ZONE_RADIUS
+    -- Deployment zones are tested BEFORE bounds on purpose: a husk dropped
+    -- straight on a corner violates both -- the corner IS a battlefield corner
+    -- (Config.DEPLOYMENT_CORNERS, +/-15) so the husk's base overhangs two edges
+    -- while sitting dead centre of the zone -- and "overlaps deployment zone"
+    -- is the more useful of the two messages. (Until 2026-08-08 the corners sat
+    -- at +/-15.7, off the mat entirely, which is what this comment used to
+    -- claim; the ordering rationale survives the move, the geometry does not.)
+    for _, corner in ipairs(Config.DEPLOYMENT_CORNERS) do
+        local dx, dz = p[1] - corner[1], p[2] - corner[3]
+        if math.sqrt(dx * dx + dz * dz) < zone_radius + Placement.HUSK_BASE_RADIUS then
+            return false, "overlaps deployment zone"
+        end
+    end
+    -- D9: husks are markers "on the battlefield" (game_rules.md:433). This
+    -- check did not exist — a husk could be locked 20" off the mat, and the
+    -- only thing standing between a player and that was the drag itself.
+    -- Rim-aware, mirroring Bridge.clamp_to_deployment_zone's edge clamp.
+    local bb = Config.BATTLEFIELD_BOUNDS
+    local r = Placement.HUSK_BASE_RADIUS
+    if p[1] - r < bb.min_x or p[1] + r > bb.max_x or p[2] - r < bb.min_z or p[2] + r > bb.max_z then
+        return false, "must be fully on battlefield"
+    end
+    for _, entry in ipairs(State.terrain_pieces) do
+        if entry.regions then
+            for _, region in ipairs(entry.regions) do
+                -- D10: short obstacles block a husk too, not just tall ones.
+                if Placement._is_obstacle_region(region) and region.polygon and #region.polygon >= 3 then
+                    local rfp = Terrain._ensure_region_footprint(region)
+                    if rfp and Geometry.circle_overlaps_footprint(p, Placement.HUSK_BASE_RADIUS, rfp) then
+                        return false, "inside obstacle " .. (entry.card_name or "")
+                    end
+                end
+            end
+        end
+    end
+    -- D11: rim-to-rim (G6). Two husks, so BOTH base radii come off the 10".
+    local min_center = Placement.husk_min_center_distance()
+    for _, husk in pairs(State.husks) do
+        if husk.position then
+            local dx = pos[1] - husk.position[1]
+            local dz = pos[3] - husk.position[3]
+            if math.sqrt(dx * dx + dz * dz) < min_center then
+                return false, "must be at least " .. tostring(Placement.HUSK_HUSK_DISTANCE) .. '" from another husk'
+            end
+        end
+    end
+    return true
+end
+
+-- =========================================================
+-- Auto-correct (single-pass projection within tolerance)
+-- =========================================================
+
+---@param fp Footprint
+---@param rotation_y number
+---@return Footprint|nil
+function Placement.project_terrain_to_legal(fp, rotation_y)
+    local dx, dz = 0, 0
+    local bb = Config.BATTLEFIELD_BOUNDS
+    for _, poly in ipairs(fp.polygons) do
+        for _, v in ipairs(poly) do
+            if v[1] > bb.max_x then
+                dx = math.min(dx, bb.max_x - v[1])
+            end
+            if v[1] < bb.min_x then
+                dx = math.max(dx, bb.min_x - v[1])
+            end
+            if v[2] > bb.max_z then
+                dz = math.min(dz, bb.max_z - v[2])
+            end
+            if v[2] < bb.min_z then
+                dz = math.max(dz, bb.min_z - v[2])
+            end
+        end
+    end
+    local zone_radius = Config.DEPLOYMENT_ZONE_RADIUS
+    for _, corner in ipairs(Config.DEPLOYMENT_CORNERS) do
+        local cp = { corner[1], corner[3] }
+        if Geometry.circle_overlaps_footprint(cp, zone_radius, fp) then
+            local cx, cz = fp.origin[1] - cp[1], fp.origin[2] - cp[2]
+            local dist = math.sqrt(cx * cx + cz * cz)
+            if dist > 1e-6 then
+                local push = math.max(0, (zone_radius + 0.5) - dist)
+                dx = dx + (cx / dist) * push
+                dz = dz + (cz / dist) * push
+            end
+        end
+    end
+    for _, entry in ipairs(State.terrain_pieces) do
+        if entry.footprint then
+            local d = Geometry.polygon_min_distance(fp, entry.footprint)
+            if d < Placement.MIN_TERRAIN_SPACING then
+                local cx = fp.origin[1] - entry.footprint.origin[1]
+                local cz = fp.origin[2] - entry.footprint.origin[2]
+                local dist = math.sqrt(cx * cx + cz * cz)
+                if dist > 1e-6 then
+                    local push = (Placement.MIN_TERRAIN_SPACING + 0.05) - d
+                    dx = dx + (cx / dist) * push
+                    dz = dz + (cz / dist) * push
+                end
+            end
+        end
+    end
+    local mag = math.sqrt(dx * dx + dz * dz)
+    if mag > Placement._tolerance() then
+        return nil
+    end
+    local new_pos = { fp.origin[1] + dx, fp.origin[2] + dz }
+    local corrected = Geometry.transform_footprint(fp, new_pos, rotation_y)
+    local ok = Placement.validate_terrain_placement(corrected)
+    if not ok then
+        return nil
+    end
+    return corrected
+end
+
+---@param pos table {x, y, z}
+---@return table|nil corrected_pos
+function Placement.project_husk_to_legal(pos)
+    local dx, dz = 0, 0
+    -- D9: battlefield edge first — bounds are authoritative, and the arc /
+    -- husk pushes below are then applied on top. Mirrors the ordering (and the
+    -- comment) in Bridge.clamp_to_deployment_zone. The 0.01 slack keeps the
+    -- corrected rim strictly inside the edge under float rounding, matching
+    -- the +0.01 already used by the deployment-corner push below.
+    local bb = Config.BATTLEFIELD_BOUNDS
+    local r = Placement.HUSK_BASE_RADIUS
+    if pos[1] - r < bb.min_x then
+        dx = dx + ((bb.min_x + r) - pos[1]) + 0.01
+    elseif pos[1] + r > bb.max_x then
+        dx = dx + ((bb.max_x - r) - pos[1]) - 0.01
+    end
+    if pos[3] - r < bb.min_z then
+        dz = dz + ((bb.min_z + r) - pos[3]) + 0.01
+    elseif pos[3] + r > bb.max_z then
+        dz = dz + ((bb.max_z - r) - pos[3]) - 0.01
+    end
+    local zone_radius = Config.DEPLOYMENT_ZONE_RADIUS
+    for _, corner in ipairs(Config.DEPLOYMENT_CORNERS) do
+        local cdx = pos[1] - corner[1]
+        local cdz = pos[3] - corner[3]
+        local dist = math.sqrt(cdx * cdx + cdz * cdz)
+        local needed = zone_radius + Placement.HUSK_BASE_RADIUS
+        if dist < needed and dist > 1e-6 then
+            local push = needed - dist + 0.01
+            dx = dx + (cdx / dist) * push
+            dz = dz + (cdz / dist) * push
+        end
+    end
+    -- D11: the FOURTH copy of the husk-spacing number used to live here as a
+    -- bare `10.01`. It now reads the same rim-aware threshold as validation,
+    -- or an auto-correct could hand back a position validation still refuses.
+    local min_center = Placement.husk_min_center_distance()
+    for _, husk in pairs(State.husks) do
+        if husk.position then
+            local cdx = pos[1] - husk.position[1]
+            local cdz = pos[3] - husk.position[3]
+            local dist = math.sqrt(cdx * cdx + cdz * cdz)
+            if dist < min_center and dist > 1e-6 then
+                local push = (min_center + 0.01) - dist
+                dx = dx + (cdx / dist) * push
+                dz = dz + (cdz / dist) * push
+            end
+        end
+    end
+    local mag = math.sqrt(dx * dx + dz * dz)
+    if mag > Placement._tolerance() then
+        return nil
+    end
+    local new_pos = { pos[1] + dx, pos[2], pos[3] + dz }
+    local ok = Placement.validate_husk_placement(new_pos)
+    if not ok then
+        return nil
+    end
+    return new_pos
+end
+
+-- =========================================================
+-- Drag-drop dispatchers
+-- =========================================================
+
+---Find the tray entry for a guid in either player's tray.
+---@param guid string
+---@return table|nil entry
+---@return string|nil player
+function Placement._find_tray_entry(guid)
+    for _, player in ipairs({ "player1", "player2" }) do
+        local tray = State.terrain_trays[player] or {}
+        for _, e in pairs(tray) do
+            if e.guid == guid then
+                return e, player
+            end
+        end
+    end
+    return nil, nil
+end
+
+---Handle a terrain drag-drop. Validates, auto-corrects if near, raises pending prompt or snaps.
+---@param guid string
+---@param drop_pos table {x, y, z}
+---@param fp Footprint Candidate footprint at the drop position.
+function Placement.on_drop_terrain(guid, drop_pos, fp)
+    -- D3: size ordering is checked before geometry. It is a rule about WHICH
+    -- piece you may place, not about where — reporting "too close to other
+    -- terrain" for a piece the player wasn't allowed to pick up yet would send
+    -- them hunting for a different spot.
+    local size_ok, size_reason = Placement.check_size_order(guid)
+    if not size_ok then
+        local entry = Placement._find_tray_entry(guid)
+        if entry then
+            local obj = getObjectFromGUID(guid)
+            if obj and obj.setPositionSmooth then
+                obj.setPositionSmooth(entry.tray_pos)
+            end
+        end
+        if printToAll then
+            printToAll("Placement rejected: " .. (size_reason or "wrong size order"), { 1, 0.5, 0.5 })
+        end
+        Placement._hide_keepout_lines()
+        return
+    end
+    local ok, reason = Placement.validate_terrain_placement(fp)
+    local final_fp, final_pos = fp, drop_pos
+    if not ok then
+        local corrected = Placement.project_terrain_to_legal(fp, fp.rotation_y)
+        if corrected then
+            final_fp = corrected
+            final_pos = { corrected.origin[1], drop_pos[2], corrected.origin[2] }
+            local obj = getObjectFromGUID(guid)
+            if obj and obj.setPositionSmooth then
+                obj.setPositionSmooth(final_pos)
+            end
+            -- D13: the nudge is a kept affordance, but it used to be silent
+            -- here and in on_drop_husk while the deploy site announced its
+            -- own (ui.lua resolve_place_confirm). Same wording shape and the
+            -- same pale-blue colour so the three read as one feature.
+            if printToAll then
+                printToAll("Terrain placement nudged to a legal position", { r = 0.7, g = 0.9, b = 1 })
+            end
+        else
+            local entry = Placement._find_tray_entry(guid)
+            if entry then
+                local obj = getObjectFromGUID(guid)
+                if obj and obj.setPositionSmooth then
+                    obj.setPositionSmooth(entry.tray_pos)
+                end
+            end
+            if printToAll then
+                printToAll("Placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
+            end
+            Placement._hide_keepout_lines()
+            return
+        end
+    end
+    local placing_player = (State.placement.turn == 2) and "player2" or "player1"
+    State.placement.pending_drop = {
+        guid = guid,
+        position = final_pos,
+        rotation_y = final_fp.rotation_y,
+        footprint = final_fp,
+        kind = "terrain",
+        placing_player = placing_player,
+    }
+    Events.fire("on_pending_drop", State.placement.pending_drop)
+end
+
+---@param guid string
+---@param drop_pos table {x, y, z}
+function Placement.on_drop_husk(guid, drop_pos)
+    local ok, reason = Placement.validate_husk_placement(drop_pos)
+    local final_pos = drop_pos
+    if not ok then
+        local corrected = Placement.project_husk_to_legal(drop_pos)
+        if corrected then
+            final_pos = corrected
+            local obj = getObjectFromGUID(guid)
+            if obj and obj.setPositionSmooth then
+                obj.setPositionSmooth(final_pos)
+            end
+            -- D13: announce, matching the terrain and deploy sites.
+            if printToAll then
+                printToAll("Husk placement nudged to a legal position", { r = 0.7, g = 0.9, b = 1 })
+            end
+        else
+            local home = State.husk_tray[guid]
+            if home then
+                local obj = getObjectFromGUID(guid)
+                if obj and obj.setPositionSmooth then
+                    obj.setPositionSmooth({ home.position.x, home.position.y, home.position.z })
+                end
+            end
+            if printToAll then
+                printToAll("Husk placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
+            end
+            Placement._hide_keepout_lines()
+            return
+        end
+    end
+    -- Unauthored-terrain arbitration: if the drop overlaps a terrain piece
+    -- with no card-DB regions and no TTS-tag synthetic region (the "we
+    -- don't know" state), prompt the OPPONENT to allow or reject.
+    -- Since D10, pieces with EITHER `tall` or `short` regions were already
+    -- rejected by validate_husk_placement, so arbitration now covers exactly
+    -- the unknown-piece case and nothing else.
+    local needs_arbitration = false
+    local arb_terrain_name
+    local p = { final_pos[1], final_pos[3] }
+    for _, entry in ipairs(State.terrain_pieces or {}) do
+        if entry.footprint and (not entry.regions or #entry.regions == 0) then
+            if Geometry.circle_overlaps_footprint(p, Placement.HUSK_BASE_RADIUS, entry.footprint) then
+                needs_arbitration = true
+                arb_terrain_name = entry.card_name
+                break
+            end
+        end
+    end
+    local placing_player = (State.placement.turn == 2) and "player2" or "player1"
+    State.placement.pending_drop = {
+        guid = guid,
+        position = final_pos,
+        kind = "husk",
+        requires_arbitration = needs_arbitration,
+        placing_player = placing_player,
+        arbitration_terrain = arb_terrain_name,
+    }
+    Events.fire("on_pending_drop", State.placement.pending_drop)
+end
+
+-- =========================================================
+-- Confirm / cancel pending drop
+-- =========================================================
+
+---S85 F1 (fix round 4: a verdict, not a flag): where is the pending piece
+---now, against the pending (release) position?
+---  "here"  -- within the auto-correct tolerance in x/z, or unknowable (a
+---             headless stub with no `getPosition`: nothing to compare);
+---  "moved" -- farther than the tolerance (the live object and its x, y, z are
+---             returned for the re-validation);
+---  "gone"  -- no object at all, or a destroyed one: nothing to register.
+---@param p table pending_drop
+---@return string verdict
+---@return table|nil obj
+---@return number|nil x
+---@return number|nil y
+---@return number|nil z
+function Placement._pending_piece_state(p)
+    if not (getObjectFromGUID and type(p.position) == "table") then
+        return "here"
+    end
+    local obj = getObjectFromGUID(p.guid)
+    if obj == nil then
+        return "gone"
+    end
+    local okd, dead = pcall(function()
+        return obj.isDestroyed()
+    end)
+    if okd and dead == true then
+        return "gone"
+    end
+    if not obj.getPosition then
+        return "here"
+    end
+    local ok, pos = pcall(function()
+        return obj.getPosition()
+    end)
+    if not ok or type(pos) ~= "table" then
+        return "here"
+    end
+    local x, y, z = pos.x or pos[1], pos.y or pos[2], pos.z or pos[3]
+    local px, pz = p.position[1] or p.position.x, p.position[3] or p.position.z
+    if type(x) ~= "number" or type(z) ~= "number" or type(px) ~= "number" or type(pz) ~= "number" then
+        return "here"
+    end
+    local dx, dz = x - px, z - pz
+    if math.sqrt(dx * dx + dz * dz) > Placement._tolerance() + 1e-9 then
+        return "moved", obj, x, y, z
+    end
+    -- S85 fix round 5 (v2 finding 4): a TERRAIN piece turned in place is
+    -- "moved" too -- registering the pending footprint with the live yaw would
+    -- desync the registry from the piece. No symmetry is assumed. Husks are
+    -- round, so their yaw carries no geometry.
+    if p.kind == "terrain" and type(p.rotation_y) == "number" and obj.getRotation then
+        local okr, rot = pcall(function()
+            return obj.getRotation()
+        end)
+        local ry = okr and type(rot) == "table" and (rot.y or rot[2]) or nil
+        if type(ry) == "number" and Placement._yaw_delta(ry, p.rotation_y) > Placement.PENDING_YAW_TOLERANCE then
+            return "moved", obj, x, y, z
+        end
+    end
+    return "here"
+end
+
+---S85 fix round 5: how far a pending terrain piece may turn in place (degrees)
+---before the confirm re-judges it. 3 degrees: a TTS rest wobble is well under
+---it, and 3 degrees swings the corner of the largest shipped piece (about 7.6"
+---square, a 5.4" half-diagonal) by 5.4 x sin(3) = 0.28" -- inside the 0.3" bot
+---jitter and the 0.5" position tolerance, so a turn this small cannot change a
+---verdict the position check would not also have caught.
+Placement.PENDING_YAW_TOLERANCE = 3
+
+---The smallest angle between two yaws, in degrees (0..180), across the 0/360
+---wrap: 359 and 1 are 2 degrees apart.
+---@param a number
+---@param b number
+---@return number
+function Placement._yaw_delta(a, b)
+    return math.abs(((a - b + 180) % 360) - 180)
+end
+
+---S85 fix round 4 (ruling BOT3-ctl-5): a pending piece that came to rest
+---beyond the tolerance -- a hand drop released with momentum slides on, and
+---`pending_drop.position` is the RELEASE point -- is judged again where it
+---now lies, with the same validator the drop path uses, at its CURRENT yaw:
+---terrain by its footprint (probe, else the OBB, exactly as `_handle_drop`
+---builds it) and `validate_terrain_placement`; a husk by
+---`validate_husk_placement`. STRICT: no auto-correct nudge here (the confirm
+---is the player's "yes, there"; a silent move after it would be a surprise).
+---Legal -> `pending_drop` is updated to where the piece lies, and the caller
+---registers it there. Not legal, off the mat (the `_handle_drop` envelope),
+---not at rest, a husk that was arbitrated (the opponent allowed the OLD spot)
+---or one that now needs arbitration -> false, and the caller cancels.
+---@param p table pending_drop
+---@param obj table the live piece
+---@param x number
+---@param y number
+---@param z number
+---@return boolean repended
+function Placement._repend_where_it_rests(p, obj, x, y, z)
+    local bb = Config.BATTLEFIELD_BOUNDS
+    if x < bb.min_x - 0.5 or x > bb.max_x + 0.5 or z < bb.min_z - 0.5 or z > bb.max_z + 0.5 then
+        return false
+    end
+    local okr, resting = pcall(function()
+        return obj.resting
+    end)
+    if not (okr and resting == true) then
+        return false
+    end
+    if p.kind == "terrain" then
+        local okp, fp = pcall(Geometry.probe_footprint, p.guid, { resolution = 0.25 })
+        fp = okp and fp or nil
+        if not fp then
+            pcall(function()
+                local bounds = obj.getBoundsNormalized and obj.getBoundsNormalized()
+                local rot = obj.getRotation and obj.getRotation() or { y = 0 }
+                if bounds and bounds.size then
+                    fp = Geometry.obb_footprint({ x = x, y = y, z = z }, bounds.size, rot.y or 0)
+                end
+            end)
+        end
+        if not fp then
+            return false
+        end
+        local okv, legal = pcall(Placement.validate_terrain_placement, fp)
+        if not (okv and legal == true) then
+            return false
+        end
+        p.position = { x, y, z }
+        p.footprint = fp
+        p.rotation_y = fp.rotation_y
+        return true
+    elseif p.kind == "husk" then
+        if p.requires_arbitration then
+            return false
+        end
+        local at = { x, y, z }
+        local okv, legal = pcall(Placement.validate_husk_placement, at)
+        if not (okv and legal == true) then
+            return false
+        end
+        for _, entry in ipairs(State.terrain_pieces or {}) do
+            if entry.footprint and (not entry.regions or #entry.regions == 0) then
+                if Geometry.circle_overlaps_footprint({ x, z }, Placement.HUSK_BASE_RADIUS, entry.footprint) then
+                    return false
+                end
+            end
+        end
+        p.position = at
+        return true
+    end
+    return false
+end
+
+---Confirm the pending drop: register the piece, lock it, advance turn.
+function Placement.confirm_pending()
+    local p = State.placement.pending_drop
+    if not p then
+        return
+    end
+    -- S85 fix round 1 (F1, ruling BOT3-t): the physical piece must still be
+    -- where the pending drop says. A piece knocked or dragged away between the
+    -- drop and the confirm (off the mat, onto another spot, back to its tray)
+    -- would otherwise be registered at a spot it is not on -- terrain every
+    -- later spacing / LoS / husk check reads, or an active husk nobody can
+    -- see. The threshold is the engine's own auto-correct tolerance: a nudge
+    -- still landing is within it by construction. Engine-side, so a human's
+    -- confirm gets the same protection as the bot's.
+    -- Fix round 4 (BOT3-ctl-5): a piece that slid on but rests legally on the
+    -- mat is registered where it lies; everything else that is not "here"
+    -- cancels as before.
+    local where, mobj, mx, my, mz = Placement._pending_piece_state(p)
+    if where == "moved" and Placement._repend_where_it_rests(p, mobj, mx, my, mz) then
+        where = "here"
+        if printToAll then
+            printToAll("Placement confirmed where the piece came to rest.", { r = 0.7, g = 0.9, b = 1 })
+        end
+    end
+    if where ~= "here" then
+        if printToAll then
+            printToAll(
+                "Placement cancelled: the piece is no longer where it was dropped. Drop it again.",
+                { r = 1, g = 0.7, b = 0.3 }
+            )
+        end
+        Placement.cancel_pending()
+        -- S85 fix round 3 (v2 finding 2): an arbitration Allow that this turns
+        -- into a cancel must hand the seat back to the placer, exactly as an
+        -- explicit Cancel does (ui.lua resolve_placement_confirm); the turn
+        -- itself never moved.
+        if p.requires_arbitration and p.placing_player and Bridge and Bridge.switch_seat_for_player then
+            pcall(Bridge.switch_seat_for_player, p.placing_player)
+        end
+        return
+    end
+    if p.kind == "terrain" then
+        local entry = Placement._find_tray_entry(p.guid)
+        local obj = getObjectFromGUID(p.guid)
+        -- Resolve card_name. Tray entries set this at capture time, but
+        -- legacy trays (saved before 2H-30) may not, so fall back to a
+        -- live Nickname read off the TTS object. Apply the alias map in
+        -- both paths so singular/plural mismatches resolve to the
+        -- canonical CARD_DB name.
+        local card_name = entry and entry.card_name or ""
+        if (card_name == "" or card_name == nil) and obj and obj.getName then
+            local live_nick = obj.getName() or ""
+            card_name = Placement.NICKNAME_ALIASES[live_nick] or live_nick
+        end
+        -- Region resolution priority handled inside Terrain.register_terrain:
+        --   1. Card-DB `regions` for this piece's texture variant (authored
+        --      via scripts/terrain_region_editor.py).
+        --   2. Synthetic full-footprint region from `tag_kind` if the TTS
+        --      object carries a `tall_obstacle` / `short_obstacle` tag.
+        --   3. None — pass-through; the husk arbitration prompt covers it.
+        local tag_kind
+        if obj and obj.hasTag then
+            if obj.hasTag("tall_obstacle") then
+                tag_kind = "tall"
+            elseif obj.hasTag("short_obstacle") then
+                tag_kind = "short"
+            end
+        end
+        local texture_url
+        if obj and obj.getCustomObject then
+            local ok, custom = pcall(function()
+                return obj.getCustomObject()
+            end)
+            if ok and custom then
+                texture_url = custom.image or custom.image_url
+            end
+        end
+        local rotation_y = 0
+        if obj and obj.getRotation then
+            local rot = obj.getRotation()
+            if rot then
+                rotation_y = rot.y or 0
+            end
+        end
+        Terrain.register_terrain({
+            guid = p.guid,
+            card_name = card_name,
+            owner = entry and entry.owner or "",
+            position = p.position,
+            footprint = p.footprint,
+            size = entry and entry.size or nil,
+            rotation_y = rotation_y,
+            tag_kind = tag_kind,
+            texture_url = texture_url,
+        })
+        if obj and obj.setLock then
+            obj.setLock(true)
+        end
+    elseif p.kind == "husk" then
+        -- S35 MG-1: the ONE generator. Minting inline here (as this did) is
+        -- what let a reload -- which resets the counter but restores the
+        -- husks -- re-mint a live id.
+        local husk_id = State.next_husk_id()
+        -- `active = true` is the gate `Endgame.get_active_husks` filters
+        -- by; without it end-phase claim flow finds zero husks and skips.
+        State.husks[husk_id] = { guid = p.guid, position = p.position, relic_name = nil, active = true }
+        local obj = getObjectFromGUID(p.guid)
+        if obj and obj.setLock then
+            obj.setLock(true)
+        end
+        -- Surface the contested halo immediately so the placing player can
+        -- see the 1" claim radius growing as each husk lands, not just at
+        -- Placement.complete. _show_contested_halos is idempotent.
+        Placement._show_contested_halos()
+    end
+    State.placement.pending_drop = nil
+    Placement._hide_keepout_lines()
+    Placement._advance_turn()
+end
+
+---Cancel the pending drop: return piece to tray; do not advance turn.
+function Placement.cancel_pending()
+    local p = State.placement.pending_drop
+    if not p then
+        return
+    end
+    if p.kind == "terrain" then
+        local entry = Placement._find_tray_entry(p.guid)
+        if entry then
+            local obj = getObjectFromGUID(p.guid)
+            if obj and obj.setPositionSmooth then
+                obj.setPositionSmooth(entry.tray_pos)
+            end
+        end
+    elseif p.kind == "husk" then
+        local home = State.husk_tray[p.guid]
+        if home then
+            local obj = getObjectFromGUID(p.guid)
+            if obj and obj.setPositionSmooth then
+                obj.setPositionSmooth({ home.position.x, home.position.y, home.position.z })
+            end
+        end
+    end
+    State.placement.pending_drop = nil
+    Placement._hide_keepout_lines()
+end
+
+-- =========================================================
+-- Skip on agreement
+-- =========================================================
+
+---Request to skip remaining terrain placements. The first skip switches the
+---turn so the other player can decide; the second (matching) skip jumps to
+---the husks stage. Idempotent on repeat calls from the same player.
+---@param player "player1"|"player2"
+function Placement.request_skip(player)
+    local key = (player == "player2") and "p2" or "p1"
+    if State.placement.skip_request[key] then
+        return -- already flagged; wait for the other player
+    end
+    State.placement.skip_request[key] = true
+    if State.placement.skip_request.p1 and State.placement.skip_request.p2 then
+        -- Both players agreed → end terrain placement, jump to husks.
+        State.placement.stage = "husks"
+        State.placement._stage_placements = 0
+        State.placement.skip_request = { p1 = false, p2 = false }
+        -- Duplicate of the terrain → husks transition in _enter_next_stage.
+        -- Both writers must read the SAME turn source or they drift.
+        local first_terrain = _first_turn()
+        State.placement.turn = (first_terrain == 1) and 2 or 1
+        Placement._set_tts_turn_indicator()
+        if printToAll then
+            printToAll("Both players skipped remaining terrain. Moving to husk placement.", { r = 0.7, g = 0.9, b = 1 })
+        end
+        -- Same cleanup that runs on the normal (all-placed) terrain → husks
+        -- transition: destruct unplaced tray pieces + the empty bags.
+        Placement._destruct_unplaced_and_bags()
+        Placement._warm_husk_outlines()
+        Events.fire("on_placement_stage_change", { stage = "husks" })
+    else
+        -- Only one player has skipped — switch turn so the other can decide.
+        State.placement.turn = (State.placement.turn == 1) and 2 or 1
+        Placement._set_tts_turn_indicator()
+        if printToAll then
+            local p_label = (player == "player1") and "Player 1 (Red)" or "Player 2 (Blue)"
+            local other = (player == "player1") and "Player 2 (Blue)" or "Player 1 (Red)"
+            printToAll(
+                p_label
+                    .. " wishes to end terrain placement. "
+                    .. other
+                    .. ": click Skip rest to confirm, or place a piece to continue.",
+                { r = 1, g = 1, b = 0.6 }
+            )
+        end
+        Events.fire("on_placement_stage_change", { stage = State.placement.stage })
+    end
+end
+
+---Pop an unused tray husk and smooth-move it to a battlefield position.
+---"Unused" = a `State.husk_tray` GUID that doesn't appear as `guid` on any
+---active `State.husks` entry. Returns the GUID of the spawned husk, or nil
+---if every tray husk is already on the battlefield (which under §3.3 means
+---an upstream bug — caller hard-errors). Headless / test environments
+---without `getObjectFromGUID` skip the physical move and still return the
+---chosen GUID so the engine path stays exercisable.
+---@param position table {x, y, z} world position
+---@return string|nil husk_guid
+-- =========================================================
+-- Debug: auto-place 4 husks during husks stage
+-- =========================================================
+
+---Preset positions used by `Placement.auto_place_husks`. 2x2 grid centred on
+---the battlefield; the closest pair is 12" apart, clear of the rim-to-rim
+---centre threshold (`husk_min_center_distance()` = 10.8"), and every position
+---is inside bounds and outside all four deployment arcs.
+Placement.AUTO_HUSK_POSITIONS = {
+    { x = -6, y = 1, z = -6 },
+    { x = 6, y = 1, z = -6 },
+    { x = -6, y = 1, z = 6 },
+    { x = 6, y = 1, z = 6 },
+}
+
+---Test helper: snap all 4 tray husks onto preset battlefield positions,
+---register them in `State.husks`, and jump placement to "done". Only valid
+---during the husks-placement stage. Bypasses validation + confirm dialog
+---so the player can skip the manual drag-and-drop for faster live testing.
+---@return boolean ok, string|nil reason
+function Placement.auto_place_husks()
+    if not State.placement or State.placement.stage ~= "husks" then
+        return false, "auto-husks only available during husks-placement stage"
+    end
+    if not State.husk_tray then
+        return false, "husk tray not captured — setup not advanced far enough"
+    end
+
+    local tray_guids = {}
+    for guid, _ in pairs(State.husk_tray) do
+        table.insert(tray_guids, guid)
+    end
+    table.sort(tray_guids) -- deterministic ordering for repeatable test layouts
+    if #tray_guids < 4 then
+        return false, "expected 4 husks in tray, found " .. #tray_guids
+    end
+
+    -- Skip any husks already registered (e.g. player placed one then clicked
+    -- the button); only place the remaining ones into the remaining slots.
+    local placed_guids = {}
+    for _, husk in pairs(State.husks or {}) do
+        if husk.guid then
+            placed_guids[husk.guid] = true
+        end
+    end
+
+    local slot_idx = 1
+    for _, guid in ipairs(tray_guids) do
+        if not placed_guids[guid] and slot_idx <= #Placement.AUTO_HUSK_POSITIONS then
+            local pos = Placement.AUTO_HUSK_POSITIONS[slot_idx]
+            slot_idx = slot_idx + 1
+
+            -- Physical move + lock.
+            if getObjectFromGUID then
+                local obj = getObjectFromGUID(guid)
+                if obj then
+                    if obj.setLock then
+                        obj.setLock(false)
+                    end
+                    if obj.setPositionSmooth then
+                        obj.setPositionSmooth({ pos.x, pos.y, pos.z })
+                    end
+                    if obj.setRotationSmooth then
+                        obj.setRotationSmooth({ 0, 0, 0 })
+                    end
+                    if Wait and Wait.frames then
+                        _lock_after_frames(obj, 20)
+                    elseif obj.setLock then
+                        obj.setLock(true)
+                    end
+                end
+            end
+
+            -- Engine bookkeeping mirroring `Placement.confirm_pending` for husks.
+            -- S35 MG-1: through the ONE generator (see State.next_husk_id).
+            local husk_id = State.next_husk_id()
+            State.husks[husk_id] = {
+                guid = guid,
+                position = { pos.x, pos.y, pos.z },
+                relic_name = nil,
+                active = true,
+            }
+        end
+    end
+
+    -- Refresh contested halos and jump straight to "done".
+    Placement._show_contested_halos()
+    Placement._hide_keepout_lines()
+    State.placement.pending_drop = nil
+    State.placement.stage = "done"
+    Events.fire("on_placement_stage_change", { stage = "done" })
+    Placement.complete()
+    if printToAll then
+        printToAll(
+            "[Auto-Husks] Placed " .. (slot_idx - 1) .. " husks at preset positions; placement complete.",
+            { 0.5, 1, 0.5 }
+        )
+    end
+    return true
+end
+
+function Placement.spawn_husk_at(position)
+    if not State.husk_tray then
+        return nil
+    end
+    local in_use = {}
+    for _, husk in pairs(State.husks or {}) do
+        if husk.guid then
+            in_use[husk.guid] = true
+        end
+    end
+    local chosen
+    for guid, _ in pairs(State.husk_tray) do
+        if not in_use[guid] then
+            chosen = guid
+            break
+        end
+    end
+    if not chosen then
+        return nil
+    end
+    if getObjectFromGUID then
+        local obj = getObjectFromGUID(chosen)
+        if obj then
+            if obj.setLock then
+                obj.setLock(false)
+            end
+            if obj.setPositionSmooth then
+                obj.setPositionSmooth({ position[1], position[2], position[3] })
+            end
+            if obj.setRotation then
+                obj.setRotation({ 0, 0, 0 })
+            end
+            if Wait and Wait.frames then
+                _lock_after_frames(obj, 30)
+            elseif obj.setLock then
+                obj.setLock(true)
+            end
+        end
+    end
+    return chosen
+end
+
+---Return a husk to its home tray position (used by the stage 2 claiming flow,
+---and by relic-carrier defeat). Not called from this phase.
+---@param husk_guid string
+function Placement.return_husk_to_tray(husk_guid)
+    local entry = State.husk_tray[husk_guid]
+    if not entry then
+        return
+    end
+    local obj = getObjectFromGUID(husk_guid)
+    if not obj then
+        return
+    end
+    if obj.setLock then
+        obj.setLock(false)
+    end
+    if obj.setPositionSmooth then
+        obj.setPositionSmooth({ entry.position.x, entry.position.y, entry.position.z })
+    end
+    if obj.setRotationSmooth then
+        obj.setRotationSmooth({ 0, entry.rotation_y, 0 })
+    end
+    if Wait and Wait.frames then
+        _lock_after_frames(obj, 20)
+    elseif obj.setLock then
+        obj.setLock(true)
+    end
+end

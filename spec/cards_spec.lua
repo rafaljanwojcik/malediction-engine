@@ -1,0 +1,316 @@
+-- Tests for lua/cards.lua (auto-generated card and skill databases)
+require("spec.tts_mock")
+require("lua.cards")
+
+-- S35 item 6: the Spell Recall exclusion spec below drives the real picker
+-- (Phases._prompt_skill_discard_spell), so it needs the engine chain.
+-- Same load order as spec/effects/s28_spell_recall_spec.lua.
+require("lua.config")
+require("lua.state")
+require("lua.events")
+require("lua.effects.registry")
+require("lua.effects.stat_mods")
+require("lua.movement")
+require("lua.geometry")
+require("lua.engagement")
+require("lua.hud_compat")
+require("lua.combat")
+require("lua.effects.templates")
+require("lua.actions")
+require("lua.effects.spells")
+require("lua.effects.resolution")
+require("lua.effects.spells_swift")
+require("lua.effects.skills")
+require("lua.terrain")
+require("lua.bridge")
+require("lua.phases")
+
+-- Test isolation. busted insulates spec FILES from one another but not the
+-- individual tests inside a file, and every engine module is a mutable _G
+-- table. Without these two hooks a stub left on Combat/Bridge/State/... by one
+-- test survives into every later test in this file, and `busted
+-- --shuffle-tests` goes red on most seeds. Contract: spec/tts_mock.lua.
+before_each(function()
+    _tts_mock.snapshot()
+end)
+
+after_each(function()
+    _tts_mock.restore()
+end)
+
+describe("CARD_DB", function()
+    it("has 212 entries", function()
+        -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34)
+        local count = 0
+        for _ in pairs(CARD_DB) do
+            count = count + 1
+        end
+        assert.are.equal(212, count)
+    end)
+
+    it("Tarok Beast has accuracy 2", function()
+        local card = CARD_DB["Tarok Beast"]
+        assert.is_not_nil(card)
+        assert.are.equal(2, card.stats.accuracy)
+    end)
+
+    it("Tarok Beast is a basic unit", function()
+        local card = CARD_DB["Tarok Beast"]
+        assert.are.equal("unit", card.card_type)
+        assert.are.equal("basic", card.rank)
+        assert.are.equal("Primal Blood", card.faction)
+    end)
+
+    it("Sigrith Andravos skills[1] is Aura of Fortitude", function()
+        local card = CARD_DB["Sigrith Andravos"]
+        assert.is_not_nil(card)
+        assert.are.equal("Aura of Fortitude", card.skills[1].name)
+        assert.are.equal(1, card.skills[1].level)
+    end)
+
+    it("Sigrith Andravos is a seeker with stats and subtypes", function()
+        local card = CARD_DB["Sigrith Andravos"]
+        assert.are.equal("seeker", card.card_type)
+        assert.is_not_nil(card.stats)
+        assert.are.equal(5, card.stats.accuracy)
+        assert.is_not_nil(card.subtypes)
+    end)
+
+    it("channel card has ability_text and no stats", function()
+        local card = CARD_DB["Adrenaline Rush"]
+        assert.is_not_nil(card)
+        assert.are.equal("channel", card.card_type)
+        assert.is_not_nil(card.ability_text)
+        assert.is_nil(card.stats)
+    end)
+
+    it("swift card has ability_text and echo_cost", function()
+        local found = false
+        for _, card in pairs(CARD_DB) do
+            if card.card_type == "swift" then
+                assert.is_not_nil(card.ability_text)
+                assert.is_not_nil(card.echo_cost)
+                assert.is_nil(card.stats)
+                found = true
+                break
+            end
+        end
+        assert.is_true(found, "no swift card found")
+    end)
+
+    it("relic card has no echo_cost", function()
+        local found = false
+        for _, card in pairs(CARD_DB) do
+            if card.card_type == "relic" then
+                assert.is_nil(card.echo_cost)
+                found = true
+                break
+            end
+        end
+        assert.is_true(found, "no relic card found")
+    end)
+
+    it("terrain card has skills and no echo_cost", function()
+        local found = false
+        for _, card in pairs(CARD_DB) do
+            if card.card_type == "terrain" then
+                assert.is_not_nil(card.skills)
+                assert.is_nil(card.echo_cost)
+                found = true
+                break
+            end
+        end
+        assert.is_true(found, "no terrain card found")
+    end)
+
+    it("all cards have name and card_type", function()
+        for name, card in pairs(CARD_DB) do
+            assert.is_not_nil(card.name, name .. " missing name")
+            assert.is_not_nil(card.card_type, name .. " missing card_type")
+        end
+    end)
+
+    it("most unit/seeker cards have full stats", function()
+        local with_stats = 0
+        local total = 0
+        for _, card in pairs(CARD_DB) do
+            if card.card_type == "unit" or card.card_type == "seeker" then
+                total = total + 1
+                if card.stats and card.stats.accuracy and card.stats.health then
+                    with_stats = with_stats + 1
+                end
+            end
+        end
+        -- Allow a few incomplete entries from newer card batches
+        assert.is_true(with_stats >= total - 3, "too many units missing stats: " .. with_stats .. "/" .. total)
+    end)
+
+    it("every card with subtype Unique carries rank == 'unique' (S35 item 6)", function()
+        -- "Unique" is a RANK (game_rules.md:47-52, Config.RANK_ORDER unique=3),
+        -- but the scraper encoded it as a subtype-only marker and left `rank`
+        -- unset. S35 item 6 truths the data, keyed on `specifications` OR
+        -- `subtypes` containing "Unique" (the CENSUS GAP RULING, 2026-09-05,
+        -- extended the original 36 by 8 cards whose "Unique" sat in
+        -- specifications only). gen_card_db.py emits `subtypes` only for
+        -- unit/seeker cards and never emits `specifications`, so this walk
+        -- sees the 12 Unique-subtype units; the named walk below re-keys the
+        -- 8 extension cards by NAME (the merge key is invisible to Lua), and
+        -- the census pins all 44 (18 channel + 6 swift + 16 unit +
+        -- 4 attachment).
+        local seen = 0
+        for name, card in pairs(CARD_DB) do
+            if card.subtypes then
+                for _, st in ipairs(card.subtypes) do
+                    if st == "Unique" then
+                        seen = seen + 1
+                        assert.are.equal(
+                            "unique",
+                            card.rank,
+                            name .. " has subtype Unique but rank " .. tostring(card.rank)
+                        )
+                    end
+                end
+            end
+        end
+        assert.are.equal(12, seen, "expected the 12 Unique-subtype units in CARD_DB")
+
+        -- The 8 census-gap cards ("Unique" in specifications only, so the
+        -- subtype walk above cannot see them): pinned BY NAME so a data
+        -- reversion goes red on the card, not just on a count. 4 units +
+        -- 4 channels; the channels are what the spell_plunder deny-list
+        -- door refuses only BECAUSE of this rank.
+        local extension = {
+            "Athan, Prime Decimator",
+            "Siro, Hand of Law",
+            "Champion of Drav",
+            "Irynia and Aratan",
+            "Liastrum Decimation",
+            "Triumvirate Liturgy",
+            "Choice of Malady",
+            "Ymirian Rage",
+        }
+        for _, name in ipairs(extension) do
+            local card = CARD_DB[name]
+            assert.is_not_nil(card, name .. " missing from CARD_DB")
+            assert.are.equal("unique", card.rank, name .. " must carry rank 'unique' (S35 census-gap extension)")
+        end
+
+        local unique_ranked = 0
+        for _, card in pairs(CARD_DB) do
+            if card.rank == "unique" then
+                unique_ranked = unique_ranked + 1
+            end
+        end
+        assert.are.equal(44, unique_ranked, "expected all 44 Unique cards to carry rank 'unique'")
+    end)
+
+    it("covers all 8 card types", function()
+        local types = {}
+        for _, card in pairs(CARD_DB) do
+            types[card.card_type] = true
+        end
+        local expected = { "unit", "seeker", "channel", "swift", "attachment", "legacy", "relic", "terrain" }
+        for _, t in ipairs(expected) do
+            assert.is_true(types[t] ~= nil, "missing type: " .. t)
+        end
+    end)
+end)
+
+describe("SKILL_DB", function()
+    it("has 130 entries", function()
+        -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34)
+        local count = 0
+        for _ in pairs(SKILL_DB) do
+            count = count + 1
+        end
+        assert.are.equal(130, count)
+    end)
+
+    it("Ambush has ap_cost 0 and level descriptions", function()
+        local skill = SKILL_DB["Ambush"]
+        assert.is_not_nil(skill)
+        assert.are.equal(0, skill.ap_cost)
+        assert.is_not_nil(skill.levels)
+        assert.is_not_nil(skill.levels[1])
+        assert.are.equal("string", type(skill.levels[1]))
+    end)
+
+    it("Heal has ap_cost 1", function()
+        local skill = SKILL_DB["Heal"]
+        assert.is_not_nil(skill)
+        assert.are.equal(1, skill.ap_cost)
+    end)
+
+    it("Onslaught has ap_cost 2", function()
+        local skill = SKILL_DB["Onslaught"]
+        assert.is_not_nil(skill)
+        assert.are.equal(2, skill.ap_cost)
+    end)
+
+    it("all skills have ap_cost and levels", function()
+        for name, skill in pairs(SKILL_DB) do
+            assert.is_not_nil(skill.ap_cost, name .. " missing ap_cost")
+            assert.is_not_nil(skill.levels, name .. " missing levels")
+        end
+    end)
+end)
+
+describe("Spell Recall and unique-rank spells (S35 item 6)", function()
+    -- Pins the phases.lua `_valid_discard_spells` rank gate outcome as
+    -- INTENTIONAL: "Play basic/elite spell from any discard" — a unique-rank
+    -- spell stays out BY RANK, no longer by its rank happening to be nil.
+    -- No gate amendment; this is the behavioral half of the data truthing.
+    before_each(function()
+        State.init()
+        State.current_phase = "action"
+        Events.reset()
+        EffectRegistry.reset()
+        Engagement.reset()
+        Combat.reset()
+        Actions.reset()
+        Spells.reset()
+        SpellsSwift.reset()
+        Phases._action_mode = nil
+        Phases._pending_discard_spell_skill = nil
+        State._decision_auto_resolver = nil
+    end)
+
+    after_each(function()
+        Phases._action_mode = nil
+        Phases._pending_discard_spell_skill = nil
+    end)
+
+    it("still excludes a unique-rank spell in the discard", function()
+        -- Precondition that makes this S35's spec: the exclusion must be the
+        -- rank gate rejecting "unique", not a nil rank falling through.
+        assert.are.equal("channel", CARD_DB["Rites of Healing"].card_type)
+        assert.are.equal("unique", CARD_DB["Rites of Healing"].rank)
+
+        State.players.player1.discard = { "Rites of Healing", "Twin Flames" }
+        local uid = State.add_test_unit({
+            unit_id = "recaller",
+            owner = "player1",
+            position = { 0, 1, 0 },
+            skills = { { name = "Spell Recall", level = 1 } },
+        })
+        EffectRegistry.register_unit_skills(uid)
+        State.activation_order = {
+            last_player = "player2",
+            player1_done = false,
+            player2_done = false,
+        }
+        Actions.begin_activation(uid)
+
+        Phases._prompt_skill_discard_spell(uid, "Spell Recall")
+
+        local pending = State.pending_decision
+        assert.is_table(pending)
+        assert.are.equal("action_select_skill_discard_spell", pending.type)
+        local names = {}
+        for _, e in ipairs(pending.context.valid_spells) do
+            names[e.name] = true
+        end
+        assert.is_nil(names["Rites of Healing"], "unique-rank spell must stay out of Spell Recall")
+        assert.is_true(names["Twin Flames"], "control: a basic spell is still listed")
+    end)
+end)
