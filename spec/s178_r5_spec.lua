@@ -969,7 +969,9 @@ describe("R5 G-H -- the VM token", function()
         local b = AgentLink.vm_token()
         assert.are_not.equal(a, b)
         assert.is_truthy(a:match("^%-?[%d%.]+%-[%d%.]+%-%d+$"), a)
-        assert.is_nil(AgentSnapshot.VM:find("0x", 1, true))
+        -- AgentLink's own token, not AgentSnapshot.VM: a spec that reloads agent_snapshot after agent_link leaves
+        -- the snapshot module on its load-time fallback, and a table address prints "0x" on Linux only.
+        assert.is_truthy(tostring(AgentLink.VM):match("^%-?[%d%.]+%-[%d%.]+%-%d+$"), tostring(AgentLink.VM))
     end)
 end)
 

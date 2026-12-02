@@ -69,10 +69,15 @@ describe("learned policy: the intent seat's inputs", function()
             assert.are.equal(m.K, #m.classes)
             local tmp = os.tmpname()
             os.remove(tmp)
-            local dir = (os.getenv("TEMP") or "."):gsub("\\", "/")
+            local is_win = package.config:sub(1, 1) == "\\"
+            local dir = (os.getenv("TEMP") or os.getenv("TMPDIR") or "/tmp"):gsub("\\", "/")
                 .. "/intent_spec_"
                 .. tostring(math.floor(os.clock() * 1e6))
-            os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
+            if is_win then
+                os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" 2>nul')
+            else
+                os.execute('mkdir -p "' .. dir .. '" 2>/dev/null')
+            end
             local model = assert(io.open(FIX .. "/model.lua")):read("a")
             local meta = assert(io.open(FIX .. "/meta.json")):read("a")
             write(dir, "model.lua", model)
@@ -88,7 +93,11 @@ describe("learned policy: the intent seat's inputs", function()
             assert.has_error(function()
                 I.load(dir, P, V, TAGS)
             end)
-            os.execute('rmdir /s /q "' .. dir:gsub("/", "\\") .. '" 2>nul')
+            if is_win then
+                os.execute('rmdir /s /q "' .. dir:gsub("/", "\\") .. '" 2>nul')
+            else
+                os.execute('rm -rf "' .. dir .. '"')
+            end
         end
     )
 
