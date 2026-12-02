@@ -6886,6 +6886,9 @@ do
     function AB.first_strike_facts(pk)
         local sides = {}
         local saved = {}
+        -- the reach memo is a build's scratch: put back as found (left switched on, the mirror's later builds read
+        -- reach contexts of an older board; spec K3b)
+        local rc0 = AB._rc
         local ok, err = pcall(function()
             for _, side in ipairs({ opp_of(pk), pk }) do
                 local rows = {}
@@ -6943,7 +6946,7 @@ do
         for aid, v in pairs(saved) do
             State.units[aid].exhausted = v
         end
-        AB._rc = {}
+        AB._rc = rc0
         if not ok then
             error(err, 0)
         end

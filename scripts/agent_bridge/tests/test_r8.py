@@ -19,7 +19,7 @@ sys.path.insert(0, HERE)
 
 import http_adapter  # noqa: E402
 import mirror as MP  # noqa: E402
-from test_mirror import STAMP, fixture, session  # noqa: E402
+from test_mirror import STAMP, fixture, replay_before, session  # noqa: E402
 from test_r6c import Base  # noqa: E402
 
 
@@ -31,6 +31,7 @@ class TestR8MirrorResolveCount(unittest.TestCase):
         r = next(x for x in fixture() if x["type"] == "action_choose_action")
         self.assertNotIn('"State._decision_resolve_count"', r["text"])
         ms = session()
+        replay_before(ms, r)
         read = None
         values = []
         for _ in range(3):

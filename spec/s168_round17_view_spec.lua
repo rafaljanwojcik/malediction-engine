@@ -745,6 +745,24 @@ describe("S168 agent bridge round 17 (Lua view facts)", function()
         assert.truthy(s:find("| yours can attack: ", 1, true), s)
     end)
 
+    it("K3b. the first-strike facts leave the reach memo as they found it", function()
+        -- (found by the first Linux run of the connector tests) the builder left AgentView._rc switched on: in the
+        -- mirror's long-lived VM the next decisions' builds then read reach contexts of an older board
+        base()
+        card_unit("M", "player1", { 0, 1, 0 }, MAULER)
+        card_unit("X", "player2", { 0, 1, 8 }, CROSSBOW)
+        local AV = av("player1")
+        AV._rc = nil
+        AV.first_strike_facts("player1")
+        assert.is_nil(AV._rc)
+        local mine = { kept = true }
+        AV._rc = mine
+        AV.first_strike_facts("player1")
+        assert.are.equal(mine, AV._rc)
+        assert.are.same({ kept = true }, mine)
+        AV._rc = nil
+    end)
+
     it("K1. a Dash route whose free leg the move check refuses is not offered", function()
         base()
         card_unit("M", "player1", { 0, 1, 0 }, MAULER)

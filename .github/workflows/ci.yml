@@ -81,10 +81,6 @@ jobs:
         with:
           luaVersion: "5.4"
       - name: connector tests
-        env:
-          # On Linux the LuaJIT mirror and the Lua 5.2 control differ in a last digit of a few positions (first seen
-          # in this workflow; on Windows they agree). Until that is understood the tests run the mirror on Lua 5.2.
-          AGENT_BRIDGE_MIRROR_LUA: "52"
         run: |
           # the connector reads the rules text in docs/reference, so its tests wait for the docs layer
           if [ -d scripts/agent_bridge/tests ] && [ -f docs/reference/game_rules.md ]; then
