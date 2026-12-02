@@ -1,0 +1,447 @@
+"""Agent bridge: an MCP server over stdio (hand-written JSON-RPC 2.0, standard library only).
+
+    python scripts/agent_bridge/mcp_server.py
+
+Dual-era (modelcontextprotocol.io, checked 2026-11-19): a legacy client opens with `initialize` (protocol
+versions 2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05) and `notifications/initialized`; a modern client
+(2026-07-28) sends `server/discover` and carries `io.modelcontextprotocol/protocolVersion` in every request's
+`_meta`; an unsupported modern version gets UnsupportedProtocolVersionError (-32022). One message per line on
+stdout, nothing else on stdout (logs go to stderr); the server exits when stdin closes.
+
+Tools: start_game, start_mod_game and pair (Blue in a live TTS game), wait_for_turn, act, state, reach, orders, the helpers (threats, odds, combos, husks,
+kill_plan), deck, rules, handbook, concede. Resources: the handbook and the deck
+guides. Prompt: `briefing` (how to play a turn).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from session import SEEKERS, WHY_MAX, Session, with_why  # noqa: E402
+
+MODERN = ("2026-07-28",)
+LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+SERVER_INFO = {"name": "malediction-agent-bridge", "title": "Malediction agent bridge", "version": "0.1.0"}
+INSTRUCTIONS = (
+    "You play one seat of a Malediction game against the player (or the Hard bot in the harness). Read the "
+    "handbook once. Then loop: wait_for_turn (it blocks up to 50 s; call it again while it says waiting), decide, "
+    'act with a whole activation\'s plan (e.g. ["cast Valorous Command on M2", "move 3.5,-2", "attack E1", '
+    '"end"]). act stops early and tells you why when something needs a new choice. At the start, ask the player '
+    "once whether they want narration (acknowledging their moves and describing yours, never your hand, bids or "
+    "plans); the EVENTS lines give their actions since your last view. A live TTS game starts with start_mod_game. "
+    "From round 1 read the deck clock: if your deck runs short first (or both at once "
+    "while you are not ahead on mastery), you are the side that must score; the handbook's 'scoreless middle' section "
+    "says how to push, and what a waiting position must still do."
+)
+
+TOOLS = [
+    {
+        "name": "start_game",
+        "title": "Start a game (harness)",
+        "description": "Start a new headless game: your seat against the bot. For a live TTS game use "
+        "start_mod_game instead.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "me": {"type": "string", "enum": ["player1", "player2"]},
+                "my_seeker": {"type": "string", "enum": list(SEEKERS)},
+                "bot_seeker": {"type": "string", "enum": list(SEEKERS)},
+                "seed": {"type": "integer"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "start_mod_game",
+        "title": "Play Blue in TTS",
+        "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: give it to the "
+        "player to type in TTS. See the handbook's 'Live TTS games'.",
+        "inputSchema": {"type": "object", "additionalProperties": False},
+    },
+    {
+        "name": "pair",
+        "title": "New pairing code",
+        "description": "A fresh pairing code for the TTS game (the last one expired, was used, or TTS reloaded).",
+        "inputSchema": {"type": "object", "additionalProperties": False},
+    },
+    {
+        "name": "wait_for_turn",
+        "title": "Wait for your decision",
+        "description": "Block until your seat has a decision (at most timeout_s, 50 at most). Returns the view (the "
+        "first one full, later ones only what changed), what happened since, and the options with short codes. "
+        "Returns 'waiting' if the opponent is still playing: call again. Play proactively and aggressively: make "
+        "something happen every round; hold back only when the risk is really too high or to set up a better attack, "
+        "never to wait the opponent out. Low odds are no reason to pass (dice, a new card or an enemy mistake can "
+        "turn an attack; waiting turns nothing), and a lead is pressed, not sat on.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"timeout_s": {"type": "number", "minimum": 1, "maximum": 50}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "act",
+        "title": "Play a plan",
+        "description": "Play an ordered plan for the current activation, or one answer to any other prompt. Steps: "
+        "an option code ('3'), 'move X,Z', 'shift X,Z', 'attack E2', 'charge E2', 'cast <card> [on E2 | at X,Z]', "
+        "'skill <name> [on] M1', 'place [<card>] near M3', 'end', or {'value': <raw engine answer>} (a granted "
+        "action takes the attack / move / charge / shift / skill steps its prompt lists). Runs step by step and stops "
+        "early on a refusal (with the reason and the legal options), an unexpected prompt, or a decision the plan "
+        "does not cover; in a two-agent game it goes on through the opponent's declined reaction window and stops "
+        "when the opponent casts or acts. Returns what happened (rolls, damage, defeats) and the next decision. Play "
+        "proactively and aggressively: make something happen every round; hold back only when the risk is really too "
+        "high or to set up a better attack, never to wait the opponent out. Low odds are no reason to pass (dice, a "
+        "new card or an enemy mistake can turn an attack; waiting turns nothing), and a lead is pressed, not sat on.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "type": "array",
+                    "items": {"anyOf": [{"type": "string"}, {"type": "object"}]},
+                    "description": "the steps, in order",
+                }
+            },
+            "required": ["plan"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "state",
+        "title": "The board now",
+        "description": "Your seat's public view now: detail 'full' (everything; the terrain once a game), 'brief' (what changed) or 'terrain' (the terrain list). A 'full' "
+        "unchanged since your last one is one line; force true sends it all again.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "detail": {"type": "string", "enum": ["full", "brief", "terrain"]},
+                "force": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "reach",
+        "title": "What a unit can do",
+        "description": "For one of your units (default: the active one): each enemy it can attack now, or after a "
+        "move (with the spot and the AP it leaves), or why not (engaged, no line of effect, out of range by N, no AP); "
+        "which enemies can reach it next activation.",
+        "inputSchema": {"type": "object", "properties": {"unit": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "orders",
+        "title": "Standing orders",
+        "description": "Set your reaction policy (replaces nothing: add lines; 'clear' resets). One order per line: "
+        "'absorb never|always|if prevents defeat|if saves N on cost M', 'andravon never|if prevents defeat|if saves N', "
+        "'swift <card> vs seeker|carrier|any [M3]' (reaction windows), 'swift <card> if lethal|carrier|seeker|dmg>=N' "
+        "(asks you only then, else declines), 'swift <card> when <E5|seeker|carrier|any> "
+        "activates [and can attack <M3|seeker|carrier|any>]' (activation-start windows), 'swift <card> at quiet points' "
+        "(be asked there; else quiet points are passed), 'reserve N' (echo floor for swifts), 'retaliate always|never [M3]', "
+        "'push max|none', 'claim first|second'. Uncovered prompts, game-deciding ones and a decline of a lethal hit "
+        "still wake you ('never!' keeps a never order silent).",
+        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "threats",
+        "title": "Threats",
+        "description": "Per unit, each enemy the reach check says can attack it this round (now / charge / after a "
+        "move) with the odds of one attack, and the same for your units against theirs; says what it does not count. "
+        "args: optional unit id.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "odds",
+        "title": "Attack odds",
+        "description": "args: '<attacker> <target> [with <skill> + <skill>]': hit / graze / crit chances, damage, "
+        "this one attack's mean damage and kill chance, retaliation, the mastery at stake; the unit's attack skills "
+        "compared.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "combos",
+        "title": "Combos",
+        "description": "What the active (or named) unit can add now: castable spells, usable skills, relic and legacy "
+        "verbs with text and cost, its best target's odds, and the order to play them.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "husks",
+        "title": "Husk race",
+        "description": "Per husk: who claims it at the end phase as things stand, who can get there this round and next; where a husk "
+        "appears if a relic carrier falls and who is nearest.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "kill_plan",
+        "title": "Kill plan",
+        "description": "args: '<enemy unit>': your units that can still attack it this round, best order first, with the "
+        "cumulative kill chance, what each needs (a move, a charge, a card) and the enemies that could attack it there.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "deck",
+        "title": "Your deck",
+        "description": "Your own remaining deck as a sorted list with counts (the order is never shown); side "
+        "'enemy': the enemy Seeker's standard deck list as printed (not what is left; not for a custom deck).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"side": {"type": "string", "enum": ["mine", "enemy"]}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "rules",
+        "title": "Rules lookup",
+        "description": "The rules digest: with no topic the section list; a card, skill or relic name returns its "
+        "full text; any other word the matching rule sections.",
+        "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "handbook",
+        "title": "Playing handbook",
+        "description": "The playing briefing and your Seeker's deck guide (read once at the start).",
+        "inputSchema": {"type": "object", "properties": {"seeker": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "concede",
+        "title": "Concede / stop",
+        "description": "End the game now (the harness) and return the session's counters. In a TTS game it only "
+        "disconnects (the player can switch Blue to the bot).",
+        "inputSchema": {"type": "object", "additionalProperties": False},
+    },
+]
+
+RESOURCES = [
+    {
+        "uri": "malediction://handbook",
+        "name": "handbook",
+        "title": "Playing handbook",
+        "mimeType": "text/markdown",
+        "file": "HANDBOOK.md",
+    },
+    {
+        "uri": "malediction://decks",
+        "name": "decks",
+        "title": "Seeker deck guides",
+        "mimeType": "text/markdown",
+        "file": "DECKS.md",
+    },
+]
+
+# S183 (battle reports): with the recording switch (`mcp_server.py --record-why`) the act tool takes an optional `why`
+# and the handbook gains one sentence asking for it; without the switch the tool list and the handbook are unchanged.
+WHY_PROPERTY = {
+    "type": "string",
+    "maxLength": WHY_MAX,
+    "description": "recording runs: your one-line reason for this plan or choice (the recording only; never shown to "
+    "the opponent)",
+}
+
+
+def tools_for(record_why: bool) -> list:
+    """The tool list as served: TOOLS itself without the switch; with it, a copy whose act takes `why`."""
+    if not record_why:
+        return TOOLS
+    out = []
+    for t in TOOLS:
+        if t["name"] == "act":
+            t = json.loads(json.dumps(t))
+            t["inputSchema"]["properties"]["why"] = dict(WHY_PROPERTY)
+        out.append(t)
+    return out
+
+
+PROMPTS = [
+    {
+        "name": "briefing",
+        "title": "How to play your seat",
+        "description": "The turn loop and the handbook, as a starting message.",
+    }
+]
+
+
+class Server:
+    def __init__(self, out=sys.stdout, record_why: bool = False):
+        self.out = out
+        self.record_why = bool(record_why)
+        self.session = Session(record_why=self.record_why)
+        self.tools = tools_for(self.record_why)
+        self.legacy_version: str | None = None
+
+    def send(self, msg: dict) -> None:
+        self.out.write(json.dumps(msg, separators=(",", ":")) + "\n")
+        self.out.flush()
+
+    def error(self, mid, code: int, message: str, data=None) -> None:
+        e = {"code": code, "message": message}
+        if data is not None:
+            e["data"] = data
+        self.send({"jsonrpc": "2.0", "id": mid, "error": e})
+
+    def result(self, mid, res: dict) -> None:
+        res = dict(res)
+        res.setdefault("resultType", "complete")
+        self.send({"jsonrpc": "2.0", "id": mid, "result": res})
+
+    def start_mod_game(self, args: dict) -> str:
+        """S-D: the agent's seat (Blue) in a live TTS game, as the CLI's `serve --mod`; the mod's port is fixed."""
+        if args:
+            raise ValueError("start_mod_game takes no arguments")
+        s = self.session
+        with s.lock:
+            try:
+                text = s.start_mod_game()
+            except OSError as e:
+                raise RuntimeError(
+                    f"the TTS link could not listen on 127.0.0.1 ({e}); is another agent bridge running?"
+                ) from e
+            s._trail("start_mod_game", args, text)
+        return text
+
+    def capabilities(self) -> dict:
+        return {"tools": {"listChanged": False}, "resources": {}, "prompts": {"listChanged": False}}
+
+    def handle(self, msg: dict) -> None:
+        method, mid = msg.get("method"), msg.get("id")
+        params = msg.get("params") or {}
+        if method is None:
+            return  # a response from the client: none expected
+        if mid is None:
+            return  # a notification (notifications/initialized, cancelled ...): nothing to do
+        meta = params.get("_meta") or {}
+        ver = meta.get("io.modelcontextprotocol/protocolVersion")
+        if method == "initialize":
+            want = params.get("protocolVersion")
+            v = want if want in LEGACY else LEGACY[0]
+            self.legacy_version = v
+            self.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": mid,
+                    "result": {
+                        "protocolVersion": v,
+                        "capabilities": self.capabilities(),
+                        "serverInfo": SERVER_INFO,
+                        "instructions": INSTRUCTIONS,
+                    },
+                }
+            )
+            return
+        if ver is not None and ver not in MODERN:
+            self.error(
+                mid, -32022, "Unsupported protocol version", {"supported": list(MODERN + LEGACY), "requested": ver}
+            )
+            return
+        if method == "server/discover":
+            self.result(
+                mid,
+                {
+                    "supportedVersions": list(MODERN),
+                    "capabilities": self.capabilities(),
+                    "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
+                    "instructions": INSTRUCTIONS,
+                },
+            )
+            return
+        if method == "ping":
+            self.result(mid, {})
+            return
+        if method == "tools/list":
+            self.result(mid, {"tools": self.tools})
+            return
+        if method == "tools/call":
+            name, args = params.get("name"), params.get("arguments") or {}
+            if name not in {t["name"] for t in self.tools}:
+                self.error(mid, -32602, f"Unknown tool: {name}")
+                return
+            if name == "deck":
+                # round 12b: served by core.state's "deck" detail (round 13, ruling 24: "deck enemy")
+                name, args = "state", {"detail": "deck enemy" if args.get("side") == "enemy" else "deck"}
+            elif name == "state" and "force" in args:
+                # round 13: a forced full state is the detail "full!" (session.py passes the detail through)
+                args = dict(args)
+                args["detail"] = str(args.get("detail") or "full") + ("!" if args.pop("force") is True else "")
+            try:
+                if name == "start_mod_game":
+                    text = self.start_mod_game(args)
+                elif name == "pair" and self.session.core is None:
+                    text = "no TTS game: call start_mod_game first"
+                else:
+                    text = self.session.call("concede" if name == "concede" else name, args)
+                self.result(mid, {"content": [{"type": "text", "text": text}], "isError": False})
+            except Exception as e:  # a tool execution error the model can read
+                traceback.print_exc(file=sys.stderr)
+                self.result(mid, {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True})
+            return
+        if method == "resources/list":
+            self.result(mid, {"resources": [{k: v for k, v in r.items() if k != "file"} for r in RESOURCES]})
+            return
+        if method == "resources/read":
+            uri = params.get("uri")
+            r = next((x for x in RESOURCES if x["uri"] == uri), None)
+            if r is None:
+                self.error(mid, -32002, "Resource not found", {"uri": uri})
+                return
+            text = (HERE / r["file"]).read_text(encoding="utf-8")
+            if self.record_why and r["file"] == "HANDBOOK.md":
+                text = with_why(text)
+            self.result(mid, {"contents": [{"uri": uri, "mimeType": r["mimeType"], "text": text}]})
+            return
+        if method == "prompts/list":
+            self.result(mid, {"prompts": PROMPTS})
+            return
+        if method == "prompts/get":
+            if params.get("name") != "briefing":
+                self.error(mid, -32602, f"Unknown prompt: {params.get('name')}")
+                return
+            hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+            if self.record_why:
+                hb = with_why(hb)
+            self.result(
+                mid,
+                {
+                    "description": PROMPTS[0]["description"],
+                    "messages": [{"role": "user", "content": {"type": "text", "text": INSTRUCTIONS + "\n\n" + hb}}],
+                },
+            )
+            return
+        self.error(mid, -32601, f"Method not found: {method}")
+
+    def serve(self, inp=sys.stdin) -> None:
+        for line in inp:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                self.error(None, -32700, "Parse error")
+                continue
+            if isinstance(msg, list):  # JSON-RPC batches are not part of MCP
+                self.error(None, -32600, "Invalid Request: batches are not supported")
+                continue
+            try:
+                self.handle(msg)
+            except Exception as e:
+                traceback.print_exc(file=sys.stderr)
+                if isinstance(msg, dict) and msg.get("id") is not None:
+                    self.error(msg.get("id"), -32603, f"Internal error: {e}")
+        if self.session.core is not None:
+            self.session.core.stop()
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    sys.stdin.reconfigure(encoding="utf-8")
+    # S183: `--record-why`, the recording switch (battle reports)
+    Server(record_why="--record-why" in argv).serve()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

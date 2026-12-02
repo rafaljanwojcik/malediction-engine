@@ -42,5 +42,8 @@ test_harness.lua
 mod_integrity.lua
 flow.lua
 bot.lua
+agent_view.lua
+agent_snapshot.lua
+agent_link.lua
 tutorial.lua
 main.lua

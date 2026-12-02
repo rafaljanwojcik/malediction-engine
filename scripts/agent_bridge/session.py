@@ -1,0 +1,792 @@
+"""Agent bridge: one session = at most one game, shared by both transports (mcp_server.py, cli.py).
+
+A two-agent game (two_seats.py) has one Session per seat: each with its own Core (standing orders, plan, helpers),
+its own trail file (agent_trail_<seat>.jsonl) and its own summary; the seat is fixed when the session is made.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from adapter import ConsoleAdapter
+from core import Core
+
+SEEKERS = ("auric", "griza", "ingor", "liena", "londriel", "morrida", "polinore", "sigrith", "thundersteps", "vorendal")
+
+
+# the start_game arguments a transport may pass (any other is refused)
+START_ARGS = {
+    "me": lambda v: v in ("player1", "player2"),
+    "my_seeker": lambda v: v in SEEKERS,
+    "bot_seeker": lambda v: v in SEEKERS,
+    "seed": lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2**31,
+}
+
+
+GAMES = Path(__file__).resolve().parents[1] / "cache" / "bridge_games"
+PAIRING_CODE = re.compile(r"(PAIRING CODE )\d{6}")
+HELPERS = ("threats", "odds", "combos", "husks", "kill_plan")
+# LD3-2: the CLI client's HTTP timeout, and the bound every reply keeps safely below it. A pilot runs each CLI call as
+# a shell command under a 120 s tool timeout, so the client stops first (CLIENT_TIMEOUT_S, start-up included) and the
+# bridge answers every call within CALL_BOUND_S of its arrival (75 s by default; AGENT_BRIDGE_CALL_S or
+# `serve --call-s`). A call whose work is not done by then is answered "STILL RUNNING" and goes on in the background;
+# its reply is owed to the seat's next wait or act. The core's own waits (a wait, an act's fold, a paused 'end all') are
+# capped below the bound (WAIT_SLACK_S), so they end with their own replies first.
+CLIENT_TIMEOUT_S = 100.0
+CALL_BOUND_S = float(os.environ.get("AGENT_BRIDGE_CALL_S") or 75.0)
+WAIT_SLACK_S = 15.0
+STILL_RUNNING = "STILL RUNNING:"
+SUPERSEDED = "SUPERSEDED:"
+# the calls that block on the game (a newer call of the same seat releases them); every other call is read-only
+BLOCKING = ("wait_for_turn", "act")
+
+
+# S183 (battle reports): the agent's one-line reason on `act`, asked for only when the bridge is started with the
+# recording switch (`serve --record-why`, `mcp_server.py --record-why`). It is stored in the seat's own trail and in the
+# markers, never handed to the core, the mod or the other seat. Too long or several lines: trimmed, never refused.
+WHY_MAX = 160
+WHY_SENTENCE = (
+    "- Recording run: give each activation plan and each important choice a one-line reason in `why` (CLI: "
+    '`act --why "..."`), at most 160 characters; only the recording sees it, never the opponent.'
+)
+
+
+def clean_why(v) -> str | None:
+    """The `why` as stored: one line (every run of white space, newlines included, is one space), at most WHY_MAX
+    characters; None when empty."""
+    if v is None:
+        return None
+    # (S183 review F1, F4) control characters are dropped and anything that cannot be written as UTF-8 (a lone
+    # surrogate from a JSON body) is replaced, so the trail and the markers can always store it
+    s = "".join(ch if ch.isprintable() or ch.isspace() else " " for ch in str(v))
+    s = " ".join(s.split())
+    s = s.encode("utf-8", "replace").decode("utf-8")
+    return s[:WHY_MAX].rstrip() or None
+
+
+def with_why(text: str) -> str:
+    """The handbook as a recording run reads it: WHY_SENTENCE as the first bullet of 'The turn loop' (one sentence
+    more, nothing else changed)."""
+    head = "\n## The turn loop\n"
+    i = text.find(head)
+    if i < 0:
+        return text + "\n" + WHY_SENTENCE + "\n"
+    j = i + len(head)
+    return text[:j] + WHY_SENTENCE + "\n" + text[j:]
+
+
+SCORE_YOU = re.compile(r"\byou \(player\d\) mastery (\d+)/(\d+)")
+SCORE_ENEMY = re.compile(r"\benemy mastery (\d+)/(\d+)")
+OUTCOME = re.compile(r"(?m)^((?:AFTER YOUR|GONE \(|STOPPED|REFUSED|NOT CARRIED OUT|GAME OVER)[^\n]*|plan done[^\n]*)$")
+# the prompt types' phase, for a decision body that names none (the mod's body carries `round`, not the phase)
+PHASE_OF = (
+    ("turn:placement", "setup"),
+    ("placement", "setup"),
+    ("mulligan", "setup"),
+    ("setup_", "setup"),
+    ("deployment_zone", "setup"),
+    ("deploy", "deploy"),
+    ("initiative", "deploy"),
+    ("end_phase", "end_phase"),
+    ("relic_claim", "end_phase"),
+    ("action", "action"),
+)
+
+
+def reply_score(text: str) -> dict | None:
+    """The mastery a reply's head line shows ({"you", "enemy", "win"}); None when the reply shows neither side."""
+    you, enemy = SCORE_YOU.search(text or ""), SCORE_ENEMY.search(text or "")
+    if not you and not enemy:
+        return None
+    win = (you or enemy).group(2)
+    return {
+        "you": int(you.group(1)) if you else None,
+        "enemy": int(enemy.group(1)) if enemy else None,
+        "win": int(win),
+    }
+
+
+def reply_outcome(text: str) -> str | None:
+    """The first line of a reply that states what came of it (an AFTER YOUR / GONE / STOPPED / REFUSED / GAME OVER
+    line, else 'plan done'), at most 200 characters; None when it states none."""
+    lines = OUTCOME.findall(text or "")
+    if not lines:
+        return None
+    pick = next((s for s in lines if not s.startswith("plan done")), lines[0])
+    return pick[:200]
+
+
+class Markers:
+    """S183: <game folder>/markers.jsonl, one line per decision this seat's side answered (the agent's own step, a
+    plan's inner step, a routine answer of the bridge) or the mod's built-in bot took for it, and one `end` line. Fed
+    by the HttpAdapter's `rec` hook (its observations, as they happen) and by the session (the call around them).
+    Every time is time.time() (rec.py's and the mod's clock); a time not observed stays None. Never raises into the
+    game: the adapter calls it under suppress()."""
+
+    def __init__(self, path: Path, seat: str | None, wall=time.time):
+        self.path = Path(path)
+        self.seat = seat
+        self.wall = wall
+        self.lock = threading.Lock()
+        self.caps: dict = {}  # (id, gen) -> what the capture of that decision said, and when it arrived
+        self.shown: dict = {}  # (id, gen) -> (shown number, t_shown)
+        self.open: list = []  # answered, not yet written
+        self.pending: dict | None = None  # the answer whose settle is still to come
+        self.ctx: dict | None = None  # the session call running now
+        self.calls = 0
+        self.written = 0
+        # (S183 review F3) the adapter calls this hook while it holds its own lock: nothing here touches the disk.
+        # Finished rows wait in `out` and are written by drain(), which the session calls outside that lock and a
+        # small daemon thread calls about once a second (so a killed server loses at most that second)
+        self.out: list = []
+        self.io_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._pump, name="markers-writer", daemon=True)
+        self._thread.start()
+
+    def _pump(self) -> None:
+        while not self._stop.wait(1.0):
+            self.drain()
+
+    def drain(self) -> None:
+        """Write the finished rows (never under the adapter's lock; never raises)."""
+        with self.io_lock:
+            with self.lock:
+                rows, self.out = self.out, []
+            if not rows:
+                return
+            try:
+                with open(self.path, "a", encoding="utf-8", newline="\n") as f:
+                    for row in rows:
+                        try:
+                            line = json.dumps(row, ensure_ascii=False)
+                            line.encode("utf-8")
+                        except (ValueError, TypeError):
+                            # (review F2) one row that cannot be written never blocks the rows after it
+                            line = json.dumps(row, ensure_ascii=True, default=str)
+                        f.write(line + "\n")
+                        self.written += 1
+            except OSError:
+                pass
+
+    # ---- the adapter's observations
+    def __call__(self, event: str, **f) -> None:
+        with self.lock:
+            getattr(self, "_on_" + event, lambda **_k: None)(**f)
+            self._flush()
+
+    def _on_capture(self, id=None, gen=None, epoch=None, type=None, round=None, phase=None, t_post=None, refused=False):
+        t = t_post if t_post is not None else self.wall()
+        key = (id, gen)
+        if key not in self.caps:
+            self.caps[key] = {"t_snapshot": t, "type": type, "round": round, "phase": phase, "epoch": epoch}
+        p = self.pending
+        if p is not None and (p["_key"] != key or refused):
+            self._settle(p, t, "refused" if refused and p["_key"] == key else "next")
+            if refused and p["_key"] == key:
+                p["refused"] = True
+
+    def _on_answer(self, id=None, gen=None, epoch=None, seq=None, auto=None, t=None, type=None):
+        key = (id, gen)
+        cap = self.caps.get(key, {})
+        ctx = self.ctx or {}
+        by = auto if auto else ("agent" if ctx.get("fn") == "act" else "bridge")
+        no, t_shown = self.shown.get(key, (None, None))
+        m = {
+            "kind": "decision",
+            "seat": self.seat,
+            "no": no,
+            "id": id,
+            "gen": gen,
+            "type": type or cap.get("type"),
+            "round": cap.get("round"),
+            "phase": cap.get("phase") or phase_of(type or cap.get("type")),
+            "by": by,
+            "t_snapshot": cap.get("t_snapshot"),
+            "t_shown": t_shown,
+            "t_answer": ctx.get("t_answer") if by == "agent" else None,
+            "t_sent": t if t is not None else self.wall(),
+            "t_delivered": None,
+            "t_settled": None,
+            "settled_by": None,
+            "refused": False,
+            "reason": None,
+            "plan": ctx.get("plan") if by == "agent" else None,
+            "why": ctx.get("why") if by == "agent" else None,
+            "outcome": None,
+            "score": None,
+            "seq": seq,
+            "_call": ctx.get("n"),
+            "_key": key,
+        }
+        if self.pending is not None:
+            self._settle(self.pending, m["t_sent"], "next")
+        self.pending = m
+        self.open.append(m)
+
+    def _on_delivered(self, seq=None, id=None, gen=None, ok=True, reason=None, t=None):
+        t = t if t is not None else self.wall()
+        m = next((x for x in reversed(self.open) if x["seq"] == seq and (x["id"], x["gen"]) == (id, gen)), None)
+        if m is None:
+            return
+        m["t_delivered"] = t
+        if not ok:
+            m["refused"], m["reason"] = True, reason
+            self._settle(m, t, "refused")
+
+    def _on_bot(self, id=None, gen=None, reason=None, t=None):
+        t = t if t is not None else self.wall()
+        cap = self.caps.get((id, gen), {})
+        no, t_shown = self.shown.get((id, gen), (None, None))
+        self.open.append(
+            {
+                "kind": "decision",
+                "seat": self.seat,
+                "no": no,
+                "id": id,
+                "gen": gen,
+                "type": cap.get("type"),
+                "round": cap.get("round"),
+                "phase": cap.get("phase") or phase_of(cap.get("type")),
+                "by": "bot",
+                "t_snapshot": cap.get("t_snapshot"),
+                "t_shown": t_shown,
+                "t_answer": None,
+                "t_sent": None,
+                "t_delivered": None,
+                "t_settled": t,
+                "settled_by": "bot",
+                "refused": False,
+                "reason": reason,
+                "plan": None,
+                "why": None,
+                "outcome": None,
+                "score": None,
+                "seq": None,
+                "_call": None,
+                "_done": True,
+            }
+        )
+
+    def _on_ended(self, t=None, reason=None, result=None):
+        t = t if t is not None else self.wall()
+        if self.pending is not None:
+            self._settle(self.pending, t, "end")
+        for m in self.open:
+            m["_done"] = True
+        self._flush()
+        res = result if isinstance(result, dict) else {}
+        self._write(
+            {
+                "kind": "end",
+                "seat": self.seat,
+                "t": t,
+                "reason": reason,
+                **{k: res.get(k) for k in ("winner", "round", "mastery")},
+                "why_end": res.get("reason"),
+            }
+        )
+
+    def _settle(self, m: dict, t: float, by: str) -> None:
+        if m.get("t_settled") is None:
+            m["t_settled"], m["settled_by"] = t, by
+        if self.pending is m:
+            self.pending = None
+
+    # ---- the session's call around them
+    def begin(self, fn: str, args: dict, t_wall: float | None) -> None:
+        with self.lock:
+            self.calls += 1
+            plan = args.get("plan") if fn == "act" else None
+            if isinstance(plan, str):
+                plan = [plan]
+            self.ctx = {
+                "fn": fn,
+                "n": self.calls,
+                "t_answer": t_wall if fn == "act" else None,
+                "plan": [s if isinstance(s, str) else json.dumps(s, sort_keys=True) for s in plan] if plan else None,
+                "why": args.get("why") if fn == "act" else None,
+            }
+
+    def end(self, fn: str, out: str | None, core) -> None:
+        with self.lock:
+            n = (self.ctx or {}).get("n")
+            sn = getattr(core, "shown_no", None) if core is not None else None
+            if isinstance(sn, tuple) and len(sn) == 2 and isinstance(sn[0], tuple):
+                key = (sn[0][0], sn[0][1])
+                if key not in self.shown:
+                    self.shown[key] = (sn[1], self.wall())
+            score = reply_score(out or "") if fn == "act" else None
+            outcome = reply_outcome(out or "") if fn == "act" else None
+            for m in self.open:
+                if m.get("_call") == n:
+                    m["_done"] = True
+                    if fn == "act":
+                        m["score"], m["outcome"] = score, outcome
+            self.ctx = None
+            self._flush()
+        self.drain()
+
+    def close(self) -> None:
+        """The session stops: whatever is open is written (its missing times stay None)."""
+        with self.lock:
+            for m in self.open:
+                m["_done"] = True
+            self.pending = None
+            self._flush(force=True)
+        self._stop.set()
+        self.drain()
+
+    def _flush(self, force: bool = False) -> None:
+        keep = []
+        for m in self.open:
+            if force or (m.get("_done") and m.get("t_settled") is not None):
+                self._write({k: v for k, v in m.items() if not k.startswith("_")})
+            else:
+                keep.append(m)
+        self.open = keep
+
+    def _write(self, row: dict) -> None:
+        self.out.append(row)
+
+
+def phase_of(dtype) -> str | None:
+    t = str(dtype or "")
+    for prefix, phase in PHASE_OF:
+        if t.startswith(prefix):
+            return phase
+    return None
+
+
+def carry_numbering(old: Core | None, new: Core) -> None:
+    """S180 fix round (REVIEW180B m3): a second start_mod_game builds a new Core; when its first decision comes from
+    the same TTS game (the mod's game id, kept across a re-pairing) the seat's decision numbering goes on from the old
+    Core's (the same decision keeps its number, the next one is the next number); a new game starts at 1."""
+    if old is not None and getattr(old, "game_seen", None) is not None and getattr(old, "shown_no", None) is not None:
+        new._carry_no = (old.game_seen, old.shown_no)
+
+
+class _Job:
+    """One call's work, run on its own thread so the transport can answer within the bound (LD3-2)."""
+
+    def __init__(self, fn: str, args: dict):
+        self.fn, self.args = fn, args
+        self.done = threading.Event()
+        self.out: str | None = None
+        self.exc: BaseException | None = None
+        self.t0 = time.monotonic()
+        self.t_wall = time.time()  # S183: the request's arrival on rec.py's clock (a marker's t_answer)
+        self.t1: float | None = None
+        self.parked = False  # its caller was answered STILL RUNNING: the reply is owed to the next wait / act
+        self.superseded = False  # a newer call of the seat released its waits: its caller is answered SUPERSEDED
+
+
+class Session:
+    def __init__(
+        self,
+        workdir: str | Path | None = None,
+        seat: str | None = None,
+        game=None,
+        call_bound_s: float | None = None,
+        record_why: bool = False,
+    ):
+        self.core: Core | None = None
+        # S183: the recording switch (the `why` is asked for, kept in the trail and the markers) and the markers of a
+        # TTS mod game (markers.jsonl in the game folder)
+        self.record_why = bool(record_why)
+        self.markers: Markers | None = None
+        self.cfg: dict = {}
+        self.workdir = workdir  # None: scripts/cache/bridge_games/<name>/
+        self.seat = seat  # a two-agent game's seat (fixed); None: the single-seat harness
+        self.game = game  # the two-agent game (two_seats.TwoSeatGame) this seat plays in
+        self.lock = threading.Lock()  # one call of this seat at a time (the seat timeout waits for it too)
+        self.calls = 0
+        # LD3-2: the reply bound; the call running now; the finished calls whose replies are owed (their callers were
+        # answered STILL RUNNING or SUPERSEDED); the event that releases a blocked wait (the adapters and core read it)
+        self.call_bound_s = float(call_bound_s if call_bound_s is not None else CALL_BOUND_S)
+        self.gate = threading.Lock()
+        self.job: _Job | None = None
+        self.owed: list[_Job] = []
+        self.interrupt = threading.Event()
+
+    def _trail(self, kind: str, args, reply: str) -> None:
+        """Every agent-facing request and reply, as sent and as shown, in <game folder>/agent_trail.jsonl (a
+        two-agent game: agent_trail_<seat>.jsonl, one per seat)."""
+        d = self.cfg.get("workdir")
+        if not d:
+            return
+        # fix round B7: a pairing code is a secret for its 5 minutes: never in the trail file
+        reply = PAIRING_CODE.sub(r"\1******", reply) if isinstance(reply, str) else reply
+        row = {"t": round(time.time(), 3), "kind": kind, "args": args, "reply": reply}
+        if self.seat:
+            row["seat"] = self.seat
+        if self.core is not None and self.core.orders.lines:
+            row["orders"] = list(self.core.orders.lines)
+        name = f"agent_trail_{self.seat}.jsonl" if self.seat else "agent_trail.jsonl"
+        try:
+            with open(Path(d) / name, "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except (OSError, ValueError):
+            pass
+
+    def start_game(self, me="player1", my_seeker="sigrith", bot_seeker="thundersteps", seed=1, bot_level="hard", **kw):
+        """Harness only: a play-console game, the agent's seat against the bot."""
+        if self.game is not None:
+            return "this is a two-agent game: its host started it, and start_game is refused"
+        if my_seeker not in SEEKERS or bot_seeker not in SEEKERS:
+            return f"unknown seeker; choose from {', '.join(SEEKERS)}"
+        if self.core is not None:
+            self.core.stop()
+        mine, theirs = f"{my_seeker}:hard", f"{bot_seeker}:{bot_level}"
+        p1, p2 = (mine, theirs) if me == "player1" else (theirs, mine)
+        wd = Path(self.workdir) if self.workdir else GAMES / time.strftime(f"g%Y%m%d_%H%M%S_{my_seeker}_{seed}")
+        wd.mkdir(parents=True, exist_ok=True)
+        ad = ConsoleAdapter(p1=p1, p2=p2, me=me, seed=int(seed), pilot=kw.get("pilot", "agent"), workdir=wd)
+        ad.start()
+        self.core = Core(ad, **({"routine": kw["routine"]} if kw.get("routine") else {}))
+        self.cfg = dict(me=me, my_seeker=my_seeker, bot_seeker=bot_seeker, seed=seed, workdir=str(ad.dir))
+        self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        return (
+            f"game started: you are {me} ({my_seeker}) against the {bot_level} bot ({bot_seeker}), seed {seed}. "
+            "Read handbook() once, then call wait_for_turn."
+        )
+
+    def start_mod_game(self, port: int | None = None, seat: str = "player2", **kw) -> str:
+        """Stage 2 S-D: the agent's seat in a live TTS game. The mod (lua/agent_link.lua) connects to the HttpAdapter's
+        server on 127.0.0.1 (http_adapter.py); the player pairs it with the code this reply shows."""
+        from http_adapter import MOD_PORT, HttpAdapter, ModServer
+
+        if self.game is not None:
+            return "this is a two-agent game: its host started it, and start_mod_game is refused"
+        if "mirror" not in kw:
+            # S178 phase I: with lupa installed the bridge builds the agent's bodies and queries itself (the mod sends
+            # a snapshot when its code stamp is ours); without it the mod builds them, as before
+            import mirror as _mirror
+
+            if _mirror.available() and os.environ.get("AGENT_BRIDGE_MIRROR", "1") != "0":
+                kw["mirror"] = lambda: _mirror.MirrorSession(runtime=_mirror.default_runtime(), world="facts")
+        ad = HttpAdapter(seat=seat, **kw)
+        want = MOD_PORT if port is None else int(port)
+        # fix round B7: bind the new port BEFORE the old game is stopped, so a port that cannot be bound leaves the
+        # old game as it was; only a TTS game of this session on the same port is stopped first (it holds the port)
+        old = self.core
+        old_core = old  # S180 fix round (REVIEW180B m3): its numbering carries over to the same game
+        old_srv = getattr(getattr(old, "adapter", None), "server", None)
+        if old is not None and want != 0 and getattr(old_srv, "port", None) == want:
+            old.stop()
+            old = None
+        ModServer(ad, want)  # raises OSError when the port is taken
+        if old is not None:
+            old.stop()
+        wd = Path(self.workdir) if self.workdir else GAMES / time.strftime("g%Y%m%d_%H%M%S_mod")
+        wd.mkdir(parents=True, exist_ok=True)
+        ad.start()
+        self.core = Core(ad)
+        carry_numbering(old_core, self.core)
+        if self.markers is not None:
+            self.markers.close()
+        # S183: the adapter's observations of each decision (capture, answer, ack, settle) as markers; a seat other
+        # than Blue (the developer-only second agent seat) writes its own file, so two bridges may share a folder
+        self.markers = Markers(Path(wd) / ("markers.jsonl" if seat == "player2" else f"markers_{seat}.jsonl"), seat)
+        ad.rec = self.markers
+        self.cfg = dict(me=seat, my_seeker=None, bot_seeker=None, seed=None, workdir=str(wd), mod_port=ad.server.port)
+        self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        # (round 5, L1) the bridge's own records (a decision the mod's bot took, and why) in the same trail
+        ad.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        ad.on_relink = self._relink
+        return (
+            f"waiting for the TTS mod on 127.0.0.1:{ad.server.port}: you will play {seat} (Blue). "
+            + " | ".join(ad.notices())
+            + ". Read handbook() once, then call wait_for_turn."
+        )
+
+    def _relink(self) -> None:
+        """Fix round B6: the TTS mod connected again (HttpAdapter.on_relink, called before the decision is returned):
+        the codes may have been renumbered, so the next view is a full one (what core.state("full") resets). The
+        proper home is core.py, reading the decision's `link_epoch` (docs/progress/phase_4f.md section 7)."""
+        c = self.core
+        if c is not None:
+            c.last = {}
+            c.terrain_shown = False
+
+    def need(self) -> Core:
+        if self.core is None:
+            raise RuntimeError("no game: call start_game first")
+        return self.core
+
+    def call(self, fn: str, args: dict | None = None, deadline: float | None = None) -> str:
+        """One agent call, answered by `deadline` (default: now + call_bound_s; LD3-2). The work runs on its own
+        thread; past the deadline the reply is a one-line STILL RUNNING and the work goes on, its reply owed.
+
+        A newer call of the same seat never queues behind an older blocked one (a pilot killed its client during a
+        wait): it releases the older call's waits (`interrupt`: the adapters' and the core's wait loops return), so
+        the older call ends at once and its caller is answered SUPERSEDED. An owed reply is delivered by the seat's
+        next wait (as its own reply) or act (first, the act not run: it was sent before its sender read that reply);
+        a read-only call runs and says the reply is owed. An owed plain "waiting" of a released wait is dropped (the
+        next wait reads the game afresh). An exception of a call answered in time is raised as before."""
+        args = args or {}
+        if fn == "act" and "why" in args:
+            # S183: the `why` is the recording's alone: kept (trimmed to one line) only with the recording switch, and
+            # never part of what the core is handed
+            args = dict(args)
+            why = clean_why(args.pop("why"))
+            if why and self.record_why:
+                args["why"] = why
+        if deadline is None:
+            deadline = time.monotonic() + self.call_bound_s
+        while True:
+            with self.gate:
+                prev = self.job
+                if prev is None:
+                    if self.owed and fn in BLOCKING:
+                        owed, self.owed = self.owed, []
+                        return self._earlier(owed, fn, args)
+                    self.interrupt.clear()
+                    job = self.job = _Job(fn, args)
+                    note = self._owed_note() if self.owed else ""
+                    break
+                if not prev.done.is_set():
+                    prev.superseded = True
+                    self.interrupt.set()
+            if not prev.done.wait(max(0.0, deadline - time.monotonic())):
+                return self._still_running(prev, fn, args, same=False)
+        threading.Thread(target=self._run, args=(job,), name=f"bridge-{fn}", daemon=True).start()
+        finished = job.done.wait(max(0.0, deadline - time.monotonic()))
+        with self.gate:
+            if not finished and not job.done.is_set():
+                job.parked = True
+                return self._still_running(job, fn, args, same=True)
+            if job.superseded:
+                text = (
+                    f"{SUPERSEDED} a newer call of this seat took over; this {self._label(fn)} call's reply goes to it"
+                )
+                self._trail(fn, args, text)
+                return text
+        if job.exc is not None:
+            raise job.exc
+        return note + (job.out or "")
+
+    def _run(self, job: _Job) -> None:
+        try:
+            job.out = self._locked_call(job.fn, job.args, job.t_wall)
+        except BaseException as e:  # handed to the caller (or owed as an error line)
+            job.exc = e
+        finally:
+            with self.gate:
+                job.t1 = time.monotonic()
+                job.done.set()
+                if self.job is job:
+                    self.job = None
+                if (job.parked or job.superseded) and not self._droppable(job):
+                    self.owed.append(job)
+
+    @staticmethod
+    def _droppable(job: _Job) -> bool:
+        """A released wait that read nothing (its reply a bare STATUS waiting line): nothing in it is news."""
+        return (
+            job.fn == "wait_for_turn"
+            and job.exc is None
+            and str(job.out or "").startswith("STATUS: waiting")
+            and "\n" not in str(job.out or "").strip()
+        )
+
+    def _owed_note(self) -> str:
+        names = ", ".join(self._label(j.fn) for j in self.owed)
+        return f"NOTICE: the reply of your earlier {names} call is waiting for you: call wait for it\n"
+
+    @staticmethod
+    def _label(fn: str) -> str:
+        return {"wait_for_turn": "wait", "kill_plan": "kill-plan"}.get(fn, fn)
+
+    def _still_running(self, job: _Job, fn: str, args: dict, same: bool) -> str:
+        secs = int(time.monotonic() - job.t0)
+        if same:
+            text = (
+                f"{STILL_RUNNING} your {self._label(fn)} call is still being carried out ({secs} s so far: the game is "
+                "slow or the opponent is playing); nothing is lost: call wait for its reply"
+            )
+        else:
+            text = (
+                f"{STILL_RUNNING} your earlier {self._label(job.fn)} call is still being carried out ({secs} s so "
+                f"far); this {self._label(fn)} call was not run: call wait for the earlier reply"
+            )
+        self._trail(fn, args, text)
+        return text
+
+    def _earlier(self, jobs: list, fn: str, args: dict) -> str:
+        parts = []
+        for job in jobs:
+            secs = int((job.t1 or time.monotonic()) - job.t0)
+            body = f"error: {job.exc}" if job.exc is not None else (job.out or "")
+            parts.append(
+                f"(the reply of your earlier {self._label(job.fn)} call, which finished after {secs} s)\n{body}"
+            )
+        text = "\n".join(parts)
+        if fn != "wait_for_turn":
+            text += (
+                f"\n(this {self._label(fn)} call was not run: the earlier reply above came first; send it again if "
+                "it still applies)"
+            )
+        self._trail(fn, args, text)
+        return text
+
+    def _bound_core(self) -> None:
+        """LD3-2 (a): the core's own waits end below the reply bound, with their own replies; the adapter's wait loops
+        read the session's release event."""
+        c = self.core
+        if c is None:
+            return
+        cap = max(1.0, self.call_bound_s - WAIT_SLACK_S)
+        base = getattr(c, "_bound_base", None)
+        if base is None:
+            base = c._bound_base = {
+                "max_wait": getattr(c, "max_wait", cap),
+                "act_fold_s": getattr(c, "act_fold_s", 0),
+                "end_all_budget_s": getattr(c, "end_all_budget_s", cap),
+            }
+        c.max_wait = min(base["max_wait"], cap)
+        c.act_fold_s = min(base["act_fold_s"], cap) if base["act_fold_s"] else base["act_fold_s"]
+        c.end_all_budget_s = min(base["end_all_budget_s"], cap)
+        c.call_s = max(1.0, self.call_bound_s - WAIT_SLACK_S / 2)
+        c.interrupt = self.interrupt
+        ad = getattr(c, "adapter", None)
+        if ad is not None:
+            with contextlib.suppress(AttributeError, TypeError):
+                ad.interrupt = self.interrupt
+
+    def _locked_call(self, fn: str, args: dict, t_wall: float | None = None) -> str:
+        with self.lock:
+            self._bound_core()
+            self.calls += 1
+            mk = self.markers
+            if mk is not None:
+                mk.begin(fn, args, t_wall if t_wall is not None else time.time())
+            try:
+                out = self._call(fn, args)
+            except BaseException:
+                if mk is not None:
+                    with contextlib.suppress(Exception):
+                        mk.end(fn, None, self.core)
+                raise
+            # S-D: the mod adapter's lines for the agent (a pairing code, a reconnect, a switch, a long wait)
+            notes = getattr(getattr(self.core, "adapter", None), "notices", None)
+            if callable(notes) and fn in ("wait_for_turn", "act", "state", "pair"):
+                # fix round B7: `pair` shows the pending lines too (its own code line is the reply itself)
+                lines = [s for s in notes() if not (fn == "pair" and s == out)]
+                if lines:
+                    out = "\n".join(f"NOTICE: {s}" for s in lines) + "\n" + out
+            self._trail(fn, args, out)
+            if mk is not None:
+                with contextlib.suppress(Exception):
+                    mk.end(fn, out, self.core)
+                    if fn in ("stop", "concede"):
+                        mk.close()
+        return out
+
+    def summary(self) -> dict:
+        s = self.need().summary()
+        if self.game is not None:
+            s = {"seat": self.seat, "calls": self.calls, **self.game.seat_summary(self.seat), **s}
+        return s
+
+    def _call(self, fn: str, args: dict) -> str:
+        if fn == "start_game":
+            for k, v in args.items():
+                if k not in START_ARGS or not START_ARGS[k](v):
+                    raise ValueError(f"start_game: argument {str(k)[:40]!r} is not allowed or has a bad value")
+            return self.start_game(**args)
+        if fn == "handbook":
+            from core import handbook_text
+
+            text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"))
+            return with_why(text) if self.record_why else text
+        if fn == "rules":
+            from core import rules_text
+
+            topic = str(args.get("topic", ""))
+            return self.core.rules(topic) if self.core is not None else rules_text(topic)
+        core = self.need()
+        if fn == "pair":
+            # S-D: a fresh pairing code for the TTS mod (after a reload, or when the last one expired)
+            new_code = getattr(core.adapter, "new_code", None)
+            return new_code() if callable(new_code) else "pairing is for a TTS mod game only"
+        if fn == "wait_for_turn":
+            return core.wait_for_turn(float(args.get("timeout_s", getattr(core, "max_wait", 50))))
+        if fn == "act":
+            plan = args.get("plan")
+            if isinstance(plan, str):
+                try:
+                    plan = json.loads(plan)
+                except ValueError:
+                    plan = [p.strip() for p in plan.split(";") if p.strip()]
+            return core.act(plan)
+        if fn == "reach":
+            return core.reach(args.get("unit"))
+        if fn == "orders":
+            t = args.get("text", "")
+            return core.set_orders(t if isinstance(t, list) else str(t))
+        if fn in HELPERS:
+            parts = [p for p in re.split(r"\s+", str(args.get("args", "")).strip()) if p]
+            return core.helper(fn, *parts)
+        if fn == "state":
+            return core.state(args.get("detail", "full"))
+        if fn == "summary":
+            return json.dumps(self.summary())
+        if fn in ("concede", "stop"):
+            if self.game is not None:
+                if fn == "concede":
+                    self.game.concede(self.seat)
+                out = json.dumps(self.summary())
+                self.game.leave(self.seat, json.loads(out))
+                self.core = None
+                return ("conceded; " if fn == "concede" else "stopped; ") + out
+            out = json.dumps(core.summary())
+            core.stop()
+            self.core = None
+            return ("conceded; " if fn == "concede" else "stopped; ") + out
+        raise KeyError(f"unknown function {fn}")
+
+
+def two_seat_sessions(
+    p1_seeker: str = "sigrith",
+    p2_seeker: str = "thundersteps",
+    seed: int = 1,
+    workdir: str | Path | None = None,
+    seat_timeout: float = 0.0,
+    pilots: dict | None = None,
+    record_why: bool = False,
+):
+    """A two-agent game, started: (the game, {seat: Session}). Both seats are piloted; no seat is the bot's."""
+    from two_seats import SEATS, SeatAdapter, TwoSeatGame
+
+    if p1_seeker not in SEEKERS or p2_seeker not in SEEKERS:
+        raise ValueError(f"unknown seeker; choose from {', '.join(SEEKERS)}")
+    wd = Path(workdir) if workdir else GAMES / time.strftime(f"g%Y%m%d_%H%M%S_two_{p1_seeker}_{p2_seeker}_{seed}")
+    wd.mkdir(parents=True, exist_ok=True)
+    game = TwoSeatGame(
+        p1=f"{p1_seeker}:hard",
+        p2=f"{p2_seeker}:hard",
+        seed=int(seed),
+        workdir=wd,
+        pilots=pilots,
+        seat_timeout=seat_timeout,
+    )
+    seekers = {"player1": p1_seeker, "player2": p2_seeker}
+    sessions = {}
+    for seat in SEATS:
+        s = Session(workdir=wd, seat=seat, game=game, record_why=record_why)
+        s.core = Core(SeatAdapter(game, seat), two_seat=True)
+        s.core.seat = seat
+        s.core.trail = lambda kind, a, reply, s=s: s._trail(kind, a, reply)
+        opp = "player2" if seat == "player1" else "player1"
+        s.cfg = dict(me=seat, my_seeker=seekers[seat], bot_seeker=seekers[opp], seed=seed, workdir=str(wd))
+        sessions[seat] = s
+    game.sessions = sessions
+    game.start()
+    return game, sessions

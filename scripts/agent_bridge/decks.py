@@ -1,0 +1,336 @@
+"""Agent bridge: write DECKS.md, a short guide per Seeker deck, from the card data (data/card_database.json:
+card text, stats, skills) and the effect tags (data/card_effect_tags.json: the standard decks, tags).
+
+    python scripts/agent_bridge/decks.py
+
+The card text is quoted, never paraphrased into new behaviour; a card without text is marked "(no text in the
+data: read the card)". Round 13 (review10b N15): no tag-derived "when" hints any more (advice); a fact from a card's
+text where one matters.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+TAGS = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8"))
+DB = {c["name"]: c for c in json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8"))["cards"]}
+SKILLS = json.loads((ROOT / "data" / "skill_taxonomy.json").read_text(encoding="utf-8"))
+# round 16: the notes that only restated the skill text are gone (Wild Strike, Sweep, Battle Cry, Heal, Teleport,
+# Reforge, Overrun). When an AP skill pays, in one line (a coaching note; the skill text and `odds` / `combos`
+# decide each case)
+AP_WHEN = {
+    "Smite": "instead of a plain melee attack when its +2 ACC / +5 damage turns a likely graze into a kill "
+    "(compare: odds <unit> <target> with Smite)",
+    "Onslaught": "against one wounded enemy or a relic carrier in base contact: three attacks for 2 AP beat one "
+    "move + one attack (odds ... with Onslaught)",
+    "Focused Blast": "for a long shot (+6 RNG) at a carrier or a wounded unit out of normal range",
+    "Fervor": "when spare echo turns the hit into a kill",
+    "Pray": 'when two or more allies stand within 6" and the echo will be spent this round or next',
+    "Necromancy": "to replay a basic Fallen unit for free next to a husk or a fight",
+    "Overwhelm": "to exhaust an enemy of its rank before it activates",
+    "Curse": 'with three or more enemies within 6" before they cast',
+    "Spell Focus": "the activation you cast an expensive channel",
+    "Soul Tithe": "when echo now is worth the health of an ally out of danger",
+    "Relocate": 'to jump 12" onto a husk or out of a trap',
+    "Spirit Master": "to give a Spirit this unit's attack profile",
+    "Feign Opening": "against an enemy whose retaliation is weak: its damage becomes your bonus",
+    "Spell Recall": "to replay the best basic / elite spell in any discard pile for free",
+    "Swap Spellbound": "to move a Spellbound ally onto a husk or out of reach",
+}
+
+GOOD_AT = {
+    "damage_direct": "direct damage from spells",
+    "damage_area": "area damage",
+    "attack_buff": "boosting attacks",
+    "defence_buff": "protecting allies",
+    "heal": "healing",
+    "free_action": "extra actions for allies",
+    "free_move": "extra movement",
+    "reposition_own": "moving its own units around",
+    "reposition_enemy": "pushing / pulling enemies",
+    "control_enemy": "controlling enemy units",
+    "hex_debuff": "weakening enemies",
+    "card_advantage": "drawing cards",
+    "echo_advantage": "gaining echo",
+    "summon": "putting extra units on the board",
+    "objective": "husks and relics",
+    "counter": "punishing enemy plays",
+    "ranged_trait": "ranged units",
+    "mobility_trait": "fast or flying units",
+    "retaliation_trait": "units that hit back",
+}
+# round 12c (review9b N15): the "play it early, while the echo is spare" hints of card_advantage / echo_advantage are
+# gone (advice, and wrong for Hunter's Sense, which shortens the deck clock); a card fact from its text where one
+# matters
+CARD_FACT = {
+    "Barter": "it gives nothing unless you return an item in play of the same rank or higher",
+    "Spell Plunder": "it does nothing while no opponent's discard pile holds a basic or elite spell",
+    # round 15 (review12b B20(7)): one card off moves the short Refresh only past the clock's "after N extra draws"
+    "Hunter's Sense": "it takes one card off your deck, as a draw does; the menu's DECK line says whether that moves "
+    "your short Refresh",
+}
+# an AP skill's fact in place of a "When:" hint
+AP_FACT = {
+    "Call Spellbound": "it takes one card off your deck (the deck clock)",
+}
+
+
+# A card whose text hides a requirement: the fact, from its card text and the engine's target slots
+# (lua/effects/spells.lua)
+SPELL_FACT = {
+    "Rebounding Throw": "the spell IS the attack: it needs an ally with a non-relic item AND RNG above 0, with line "
+    "of sight to an enemy within 6 inches and within its RNG; the item then returns to your hand",
+}
+
+# Combos per deck, written from the card text (data/card_database.json, SKILL_DB in lua/cards.lua) and the rules
+# (docs/reference/game_rules.md). "(unverified)" marks what the text does not settle.
+COMBOS = {
+    "auric": [
+        "Feral Gauntlets (2) on a Twinblades Skirmisher or Battlemaster, then Onslaught (2 AP): three melee attacks, "
+        "the second hit on one enemy adds Rend 3; a Twinblades kill gives Hit and Run's free move.",
+        "Item loop: while an ally attacks, Caldera's Fist destroys its item for +2 damage; Hammerhaft's Heritage "
+        "refunds the item's cost in echo; Auric's Reforge (2 AP, provokes retaliation) plays it again free on an ally "
+        'within 6", and Hammerhaft draws a card for playing it.',
+        "Barter (1) gives nothing unless you return an item in play of the same rank or higher; then the revealed "
+        "item is equipped free. Call to Arms (2) plays the first item revealed free.",
+        "Valorous Command (2): an ally attacks for 0 AP, also one that already activated (rules 6.7).",
+        "Rebounding Throw: no unit or item in this deck has RNG, so it needs a relic with Range (Veilpiercer, Tempest "
+        "Scepter, Trapjaw Chain) on an item bearer.",
+    ],
+    "griza": [
+        "Soul Sacrifice: in Griza's activation pay a spell's cost with her health instead of echo.",
+        'Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, '
+        "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.",
+        "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "
+        "one of them: Dilemma of Fate's heal (3), Somber Surrender (3, swift: hurt one ally, heal another).",
+        "Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both "
+        "defeated; each side gains the other's cost (unverified): sacrifice a cheap unit for a dearer one of its rank.",
+        "Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge "
+        "or a shift (a skill of up to 2 AP too); it ends after that action.",
+    ],
+    "ingor": [
+        'Gift of Flesh (1) on a Cursehost Boar standing among enemies: Death Throes 3 hits every unit within 3" (yours '
+        "too), the enemy gains 1, you gain 1 echo. An ally was defeated this activation, so Ravenous Swarm gains "
+        "Quicken (3: 4 to an enemy, 2 to an ally; offered at the quiet point right after the defeat, which wakes "
+        "you) and is not your one channel; the Boar entering your discard "
+        "triggers Chaotic Impulse (reveal; a spell may be played, echo paid; a revealed non-spell is discarded from "
+        "your deck, one card off your deck clock).",
+        'Heartstab Blast (2): choose an ally inside the enemy group: 3 to every unit within 1" of it (not the ally, '
+        'your units included), pushed 2".',
+        'Cataclysmic Blast (4): 5 to all units within 3" of a point, yours included.',
+        "Adrenaline Rush (3): any ally, also one already activated, takes a 1 AP action (an attack, Wild Strike).",
+        "Essence Binder 3 (In'Gor, Soulwhisperer): +3 echo per enemy defeated in their activation.",
+        # round 16 (review13c G12: this deck's ways to break a husk denial and its activation-damage unit were missing)
+        'Husk deniers: Heartstab Blast pushes them 2"; Entrap the Mind (6) takes a non-Seeker enemy (an exhausted one '
+        "too) for up to 2 AP of its own actions: walk it off the husk or into Hazardous terrain.",
+        "Bloodfeast Raptor (8): Dire 3 (each enemy engaged with it suffers 3 as it activates) and Hit and Run (a free "
+        "move after it defeats an enemy, a Dire defeat too). Chaotic Bargain (2): odd, discard and draw (Cursed "
+        "Resolve +2 echo); even, draw two.",
+    ],
+    "liena": [
+        "Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack "
+        "(+1 POW this activation).",
+        "Liastrum Transmuter: once per activation, after you defeat an enemy, play a spell for 2 less echo.",
+        "Spell damage: Woe-Caster Shaman's Witchcraft (+1, +2 at half health) or Seal of the Nexi's Empower Spell "
+        "(+1) adds to each unit your spell damages in that unit's activation; Seal's Spell Focus (1 AP) cuts the next "
+        "spell by 1 echo. Trample Through (3) cast then deals 3 (+1) to each unit its shifting ally passes over.",
+        "Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on "
+        'another unit within 6" (Trial of Stone, Trample Through on Kar-Mamok: unverified in the engine).',
+        "Nariev: Call Spellbound (2 AP) fetches a Spellbound unit (Uncaged Experiment, Arcane Sentinel); Swap "
+        'Spellbound swaps places with one within 10".',
+    ],
+    "londriel": [
+        "Look-and-draw engine: Rewrite Destiny (2) looks at the top two cards, so Ark's Vision reveals one: a spell is "
+        "drawn, anything else stays on top and gives 2 echo. Warding Insight: each spell of yours that prevents or "
+        "cancels (Neutralizing Ward, Reversion, Resonant Guard) looks at the top card, which triggers Ark's Vision "
+        "again.",
+        "Spell Strike (Warden's Lancer, Conclave Artillerist, Virtahn Battlecaster): +1 POW after you played a spell "
+        "this activation; Liastrum Stride (1) moves the unit without retaliation and turns it on.",
+        "Resonant Guard (3, swift): prevents and pays echo equal to the spells in your discard; it grows late.",
+        "Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery: "
+        "unverified). The engine offers it only at the quiet point right after your unit's defeat, in the same "
+        "activation (proactive_swift_window): that window always wakes you.",
+        "Valcarist Priest: Pray (1 AP) up to 3 echo, Heal 2.",
+    ],
+    "morrida": [
+        "Necromancy (Morrida, 2 AP, provokes retaliation): play a basic Fallen unit (Umberland Shade, Stitched Corpse, "
+        "Deadeye Archer, Dead-at-Arms) from your discard nearby for free; cheap losses come back.",
+        "Call the Fallen: each enemy you defeat may fetch a basic / elite Fallen unit from your deck to hand (one card "
+        "off your deck clock). Soul Tethering: once per "
+        "activation discard a basic Fallen unit from hand to give a basic Fallen ally one of its skills (Shade's "
+        "Flying or Phasing, Archer's Persist).",
+        "Swarm: Stitched Corpse +2 POW, Dead-at-Arms +1 against an enemy engaged with another of your units: engage "
+        "with one, hit with the next.",
+        "Writhing Pain (2): Frailty 2 for this activation, +2 on every damage instance; follow with several attacks.",
+        'Telekinesis (3): place a unit within 5" ignoring obstacles: an enemy off a husk or yours beside it; an '
+        "enemy that has not activated this round then acts from where you put it.",
+        'Curse 4 (1 AP, provokes retaliation): the enemy loses 1 echo per enemy within 6" of Morrida, up to 4.',
+    ],
+    "polinore": [
+        "Polinore's turn: a ranged attack (1 AP, RNG 12, Pinpoint through units); on a hit Liastrum Discharge (3) "
+        "deals 4, +1 Empower Spell = 5; Dual Spell then plays a second channel from hand, Twin Flames (2) for 3 + 3. "
+        "Five echo, up to 11 spell damage.",
+        "Conclave Scholar has Empower Spell too: cast damage spells in its activation; Essence Binder 2 echo per kill.",
+        "Runefold Acquisition: replay a basic / elite spell from the discard (Liastrum Discharge, Twin Flames, "
+        "Liastrum Stride) for +1 echo, then it is banished; Molech's Augury then reveals the top card and draws it if "
+        "it is a spell (a non-spell kept on top is revealed again by the next Augury). `runefold <card>` names any "
+        "card the pick offers.",
+        "Momentum Weaver: Knockback 5 on any hit, Pull 5 on a ranged hit: push an enemy off a husk or pull a carrier "
+        "into your guns.",
+        "Demanifest (6): an enemy carrier returns to hand: no mastery for you, but it loses 10 and leaves a husk.",
+    ],
+    "sigrith": [
+        "Smite (Sigrith, 2 AP): melee attack, +2 ACC, +5 damage, the +5 also on a graze (rules 6.3). "
+        "Cast Rites of Might (2) first: +X more, X = your engaged units (the engine counts Sigrith).",
+        "Andravon's Protection: discard a card to prevent up to 3 from one source; when an enemy attack's damage is "
+        "fully prevented (a graze, or with Ward of Valcaris 5 / Shield of Andravos 10), Divine Retribution lets that "
+        "ally attack the attacker.",
+        "Answer the Call (2 + the unit's cost): a unit deploys next to an engaged ally mid-round and enters refreshed, "
+        "so it activates this round.",
+        "Great Shield (1) on a Knight of Astaris: Shield Wall 2 (+2 DEF to nearby allies) and Defense +1; Aura of "
+        'Fortitude (+1 DEF within 6") stacks with it (different names, rules 5).',
+        'Warfront Commander: Battle Cry (1 AP): an ally of its rank or lower within 6" attacks or moves.',
+    ],
+    "thundersteps": [
+        "Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and "
+        "attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by "
+        "rules 6.3 (unverified in the engine), and a push up to the damage dealt.",
+        "Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or "
+        "a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); "
+        "Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.",
+        "Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up "
+        'to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: '
+        '"While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).',
+        "Consume Carcass (2): after a unit card hit a discard this activation it is Quicken, offered at the quiet "
+        "point right after (that window wakes you); banish a unit card from any discard to heal 3.",
+        "Primal Totem: Pray (1 AP) up to 3 echo; Rally: calls reinforcements while engaged. It has no SPD: it never "
+        "moves, so a way it closes stays closed.",
+    ],
+    "vorendal": [
+        "Dreadful Command (Heartlock): in any activation of yours, each damage-dealing spell you play lets a "
+        "non-Seeker Fallen ally attack or move after it (once per ally per activation): Forced March (2: 2 damage, "
+        "+3 SPD) on an enemy, then a Fallen ally attacks it.",
+        'Corpse Explosion (2): your ally is defeated (the enemy gains its cost) and every other unit within 3" takes '
+        "3; best on a Stitched Corpse (2) inside the enemy group.",
+        "Undying Will: your Fallen units have Persist (exhaust it to survive at 1 health); an exhausted unit cannot "
+        "be exhausted again (rules 6.1), so it saves only units that have not activated yet.",
+        "Death's Call (5): 3 to every non-Fallen unit, a card per kill (your Disciples and Sestinar are hit).",
+        "Ambush (Shadow Shroud, Duskwood Prowler, Sestinar): +POW against refreshed enemies; strike before they "
+        "activate; an Ambush unit may deploy anywhere wholly inside Concealing terrain (Deathshroud Mire), engaged "
+        "too (FAQ p18). Dark Bindings (2) exhausts a basic enemy before it acts.",
+    ],
+}
+
+
+def _skills(c: dict) -> str:
+    return ", ".join(
+        f"{s['name']}{'' if s.get('level') in (None, 1) else ' ' + str(s['level'])}" for s in c.get("skills") or []
+    )
+
+
+def text_of(name: str) -> str:
+    # The skills and the printed text are separate fields: Great Shield's text is the SECOND half of its card
+    # ("If this unit already had Shield Wall ..."), its first half being the skills Shield Wall 1 and Defense 1.
+    # Show both, and in full: a cut card text reads as a different card.
+    c = DB.get(name) or {}
+    sk, t = _skills(c), (c.get("ability_text") or "").strip()
+    parts = ([f"skills: {sk}"] if sk else []) + ([f"text: {t}" if sk else t] if t else [])
+    return " ".join("; ".join(parts).split()) or "(no text in the data: read the card)"
+
+
+def guide(seeker: str, deck: dict) -> str:
+    tc: Counter = Counter()
+    types: Counter = Counter()
+    for name, n in deck.items():
+        info = TAGS["cards"].get(name) or {}
+        types[info.get("type") or (DB.get(name) or {}).get("card_type") or "?"] += n
+        for t in info.get("tags") or []:
+            tc[t] += n
+    seeker_card = next((n for n in deck if (DB.get(n) or {}).get("card_type") == "seeker"), None)
+    good = [GOOD_AT.get(t, t) for t, _ in tc.most_common(4)]
+    lines = [f"## {seeker}", ""]
+    if seeker_card:
+        st = (DB.get(seeker_card) or {}).get("stats") or {}
+        lines.append(
+            f"Seeker: **{seeker_card}** (hp {st.get('health')}, spd {st.get('speed')}, rng {st.get('range')}, def "
+            f"{st.get('defense')}): {text_of(seeker_card)}"
+        )
+    lines.append(
+        "Deck: "
+        + ", ".join(f"{n} {t}" for t, n in types.most_common())
+        + ". By its tags it is good at "
+        + ", ".join(good)
+        + "."
+    )
+    lines.append("")
+    lines.append("Key cards (card text quoted from the data; the card itself is the authority):")
+    spells = [n for n in deck if (DB.get(n) or {}).get("card_type") in ("channel", "swift")]
+    units = [n for n in deck if (DB.get(n) or {}).get("card_type") == "unit"]
+    others = [n for n in deck if (DB.get(n) or {}).get("card_type") not in ("channel", "swift", "unit", "seeker")]
+    pick = sorted(spells, key=lambda n: -deck[n])[:3] + sorted(units, key=lambda n: -deck[n])[:2] + others[:1]
+    for n in pick:
+        c = DB.get(n) or {}
+        fact = CARD_FACT.get(n) or SPELL_FACT.get(n)
+        lines.append(
+            f"- {n} (x{deck[n]}, {c.get('card_type')}, cost {c.get('echo_cost')}): {text_of(n)}"
+            + (f" (Fact: {fact}.)" if fact else "")
+        )
+    ap = {}
+    for name in deck:
+        for sk in (DB.get(name) or {}).get("skills") or []:
+            info = SKILLS.get(sk.get("name")) or {}
+            if (info.get("ap_cost") or 0) > 0:
+                # each unit's own level: Heal 2 on a Priest is not Heal 3
+                lv = str(sk.get("level") or 1)
+                key = sk["name"] + ("" if lv == "1" else " " + lv)
+                ap.setdefault(key, (info, [], lv))[1].append(name)
+    if ap:
+        lines.append("")
+        lines.append("AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):")
+        for n, (info, who, lvl) in sorted(ap.items()):
+            levels = info.get("levels") or {}
+            lv = levels.get(lvl) or next(iter(levels.values()), "")
+            lines.append(
+                f"- {n} ({info['ap_cost']} AP; {', '.join(sorted(set(who)))}): {lv.rstrip('.')}."
+                + (
+                    f" When: {AP_WHEN[n.rsplit(' ', 1)[0] if n[-1].isdigit() else n]}."
+                    if (n.rsplit(" ", 1)[0] if n[-1].isdigit() else n) in AP_WHEN
+                    else ""
+                )
+                + (f" Fact: {AP_FACT[n]}." if n in AP_FACT else "")
+            )
+    if COMBOS.get(seeker):
+        lines.append("")
+        lines.append("Combos (from the card text; AP / echo costs in brackets):")
+        lines.extend(f"- {c}" for c in COMBOS[seeker])
+    return "\n".join(lines)
+
+
+HEADER = (
+    "The standard deck of each Seeker, from data/card_effect_tags.json. Card texts are quoted from the data (the card "
+    "itself is the authority); the AP skills' 'When:' notes are coaching from earlier games, not rules, and where any "
+    "line here and a fact the bridge shows disagree (the deck clock, a NOT OFFERED line), the fact holds."
+)
+
+
+def main() -> int:
+    out = ["# Seeker deck guides", "", HEADER, ""]
+    for seeker, deck in sorted(TAGS["decks"].items()):
+        out.append(guide(seeker, deck))
+        out.append("")
+    (HERE / "DECKS.md").write_text("\n".join(out), encoding="utf-8", newline="\n")
+    words = [len(g.split()) for g in "\n".join(out).split("\n## ")[1:]]
+    combo = [len(" ".join(c).split()) for c in COMBOS.values()]
+    print(
+        f"wrote {HERE / 'DECKS.md'}: {len(words)} guides, words per guide {min(words)} to {max(words)}, "
+        f"combo blocks {min(combo)} to {max(combo)} words"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
