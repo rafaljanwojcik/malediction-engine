@@ -1,0 +1,17 @@
+# StyLua configuration for Malediction TTS engine
+# https://github.com/JohnnyMorganz/StyLua
+
+column_width = 120
+line_endings = "Unix"
+indent_type = "Spaces"
+indent_width = 4
+quote_style = "AutoPreferDouble"
+call_parentheses = "Always"
+
+[sort_requires]
+enabled = false
+
+# Target Lua 5.2 (TTS runtime)
+# Note: StyLua doesn't have an explicit lua_version setting for 5.2,
+# but the defaults handle 5.2 syntax correctly. If goto/label formatting
+# issues arise, revisit this.

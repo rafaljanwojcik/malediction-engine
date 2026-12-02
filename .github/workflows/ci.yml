@@ -1,0 +1,86 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: leafo/gh-actions-lua@35bcb06abec04ec87df82e08caa84d545348536e # v10
+        with:
+          luaVersion: "5.4"
+      - uses: leafo/gh-actions-luarocks@e65774a6386cb4f24e293dca7fc4ff89165b64c5 # v4
+      - name: Install busted and luacheck
+        run: |
+          luarocks install busted 2.3.0-1
+          luarocks install luacheck 1.2.0-1
+      - uses: JohnnyMorganz/stylua-action@479972f01e665acfcba96ada452c36608bdbbb5e # v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          version: "2.4.0"
+          args: --version
+      - name: stylua
+        run: |
+          dirs=""
+          for d in lua spec; do
+            if [ -d "$d" ]; then dirs="$dirs $d/"; fi
+          done
+          if [ -n "$dirs" ]; then stylua --check $dirs; else echo "no Lua yet"; fi
+      - name: luacheck
+        run: |
+          dirs=""
+          for d in lua spec scripts/bot_match scripts/play_console scripts/agent_bridge; do
+            if [ -d "$d" ]; then dirs="$dirs $d"; fi
+          done
+          if [ -n "$dirs" ]; then luacheck $dirs; else echo "no Lua yet"; fi
+      - name: busted
+        run: |
+          if ls spec/*_spec.lua >/dev/null 2>&1; then python scripts/busted_parallel.py; else echo "no specs yet"; fi
+      - name: busted, shuffled
+        run: |
+          if ls spec/*_spec.lua >/dev/null 2>&1; then python scripts/busted_parallel.py --shuffle; else echo "no specs yet"; fi
+      - name: build
+        run: |
+          # the build stamps the connector's mirror sources, so it needs that layer too
+          if [ -f lua/main.lua ] && [ -f scripts/agent_bridge/mirror_host.lua ]; then
+            python scripts/build_lua.py --build-dir
+          else
+            echo "engine not complete yet"
+          fi
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ruff
+        run: |
+          pip install ruff==0.7.0
+          ruff check scripts
+          ruff format --check scripts
+      - name: connector tests
+        run: |
+          if [ -d scripts/agent_bridge/tests ]; then
+            pip install lupa
+            python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"
+          else
+            echo "connector not in this layer yet"
+          fi

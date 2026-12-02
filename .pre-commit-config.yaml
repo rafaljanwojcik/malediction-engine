@@ -1,0 +1,49 @@
+# mod_extracts/ holds verbatim copies of the mod author's Global script, XML UI
+# and per-object scripts. They are a diff baseline for reconciling Workshop
+# updates (see docs/dev/mod_patches.md), NOT our code — formatting or
+# whitespace-fixing them destroys their fidelity, so every content-mutating or
+# style-checking hook skips that directory.
+repos:
+  - repo: local
+    hooks:
+      - id: stylua
+        name: stylua
+        entry: stylua --check
+        language: system
+        types: [lua]
+        # The bot_match fixtures are GENERATED (gen_seeker_decks.py,
+        # gen_terrain_fixture.py); formatting them breaks byte-identical regeneration.
+        exclude: ^(mod_extracts/|data/play_tests/|scripts/bot_match/(seeker_decks|terrain_fixture)\.lua$)
+
+      - id: luacheck
+        name: luacheck
+        entry: luacheck
+        language: system
+        types: [lua]
+        exclude: ^(mod_extracts/|data/play_tests/)
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(mod_extracts/|data/play_tests/)
+      - id: end-of-file-fixer
+        exclude: ^(mod_extracts/|data/play_tests/)
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: ["--maxkb=2000"]
+      - id: name-tests-test
+        args: ["--pytest-test-first"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.0
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.7.13
+    hooks:
+      - id: uv-lock
