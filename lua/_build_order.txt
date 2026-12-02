@@ -41,5 +41,6 @@ setup_compat.lua
 test_harness.lua
 mod_integrity.lua
 flow.lua
+bot.lua
 tutorial.lua
 main.lua
