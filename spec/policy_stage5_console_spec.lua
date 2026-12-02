@@ -154,15 +154,20 @@ describe("play console: the bot's dead fallbacks are never offered at an action 
     end)
 
     it("a live console lists none at a menu where the bot's own list has them", function()
-        local tmp = ((os.getenv("TEMP") or "."):gsub("\\", "/"))
+        local is_win = package.config:sub(1, 1) == "\\"
+        local tmp = ((os.getenv("TEMP") or os.getenv("TMPDIR") or "/tmp"):gsub("\\", "/"))
             .. "/console_dead_"
             .. tostring(os.time())
             .. "_"
             .. tostring(math.floor(os.clock() * 1e6))
         local function win(path)
-            return (path:gsub("/", "\\"))
+            return is_win and (path:gsub("/", "\\")) or path
         end
-        os.execute('mkdir "' .. win(tmp .. "/out") .. '" 2>nul')
+        if is_win then
+            os.execute('mkdir "' .. win(tmp .. "/out") .. '" 2>nul')
+        else
+            os.execute('mkdir -p "' .. tmp .. '/out" 2>/dev/null')
+        end
         local chunk = tmp .. "/1.lua"
         local fh = assert(io.open(chunk, "w"))
         fh:write([[
@@ -216,7 +221,11 @@ p("RESULT " .. menus .. " " .. raw_dead .. " " .. listed_dead)
         if rf then
             rf:close()
         end
-        os.execute('rmdir /s /q "' .. win(tmp) .. '" 2>nul')
+        if is_win then
+            os.execute('rmdir /s /q "' .. win(tmp) .. '" 2>nul')
+        else
+            os.execute('rm -rf "' .. tmp .. '"')
+        end
         local menus, raw_dead, listed_dead = text:match("RESULT (%d+) (%d+) (%d+)")
         assert.is_not_nil(menus, "console output: " .. text:sub(1, 600))
         assert.is_true(tonumber(raw_dead) > 0, "precondition: the bot's list held a dead fallback")
