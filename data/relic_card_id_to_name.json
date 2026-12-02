@@ -1,0 +1,18 @@
+{
+  "_comment": "Maps physical TTS Card.CardID to relic name for the 15 cards in the template relic deck (GUID 05485f). Captured 2026-05-06 by visual inspection; persisted so that the source-of-truth survives a save reload without re-identifying. Used by tooling that edits the save file to set Nicknames on the template's ContainedObjects.",
+  "13500": "Tempest Scepter",
+  "13600": "Ring of Time",
+  "13700": "Veilpiercer",
+  "13800": "Everlasting Heart",
+  "13900": "Umbral Cloak",
+  "14000": "Helm of Wrath",
+  "14100": "Everkeep Reliquary",
+  "14200": "Martyr's Vexillum",
+  "14300": "Guardian's Aegis",
+  "14400": "Reaper's Edge",
+  "14500": "Trapjaw Chain",
+  "14600": "Boots of Celerity",
+  "14700": "Fang of the Damned",
+  "14800": "Spelleater Mask",
+  "14900": "Vengeance and Retribution"
+}

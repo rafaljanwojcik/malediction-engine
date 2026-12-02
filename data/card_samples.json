@@ -1,0 +1,1328 @@
+{
+  "summary": {
+    "total_cards": 910,
+    "categories": {
+      "Relic": 26,
+      "Precon Card": 13,
+      "Faction Card (unit/spell/item)": 515,
+      "Terrain": 6,
+      "Seeker": 6,
+      "Legacy": 6,
+      "Unknown": 334,
+      "Named Card": 4
+    },
+    "models_with_description": 505,
+    "stats_location": "IMAGE ONLY - no machine-readable stats in JSON fields"
+  },
+  "card_samples": [
+    {
+      "GUID": "ffc5cd",
+      "Name": "CardCustom",
+      "Nickname": "Sigrith Andravos",
+      "Description": "Seeker",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 7600,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "76": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436686088/43EA74D2053343DCD393FF9EC66EAB9BD3C3D91F/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Throne Precon Bag (06b434)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Seeker"
+    },
+    {
+      "GUID": "6a5165",
+      "Name": "CardCustom",
+      "Nickname": "Thundersteps",
+      "Description": "Seeker",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 10500,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "105": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436736304/FB28EE61F11CC75D3F98067B8EF24116B8DE5FDB/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Precon Bag (236998)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Seeker"
+    },
+    {
+      "GUID": "f33022",
+      "Name": "CardCustom",
+      "Nickname": "Polinore, Prime Archivist",
+      "Description": "Seeker",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 100,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "1": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436484949/8E3E7D0879CBBC3F46981B68A706826DC37C1A85/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Spheres Precon Bag (389a5a)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Seeker"
+    },
+    {
+      "GUID": "bf680a",
+      "Name": "CardCustom",
+      "Nickname": "Astarian Pathways",
+      "Description": "Terrain",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 15800,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "158": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436791877/346A2203C1BAF4C3E122DA3432B8D9D838CC8776/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436791877/346A2203C1BAF4C3E122DA3432B8D9D838CC8776/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Throne Precon Bag (06b434)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Terrain"
+    },
+    {
+      "GUID": "17e2f7",
+      "Name": "CardCustom",
+      "Nickname": "Noxious Fleshgardens",
+      "Description": "Terrain",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 16000,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "160": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436790935/2E1F59E6C389D89DC862A1E11AC0CB7D17A97A11/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436790935/2E1F59E6C389D89DC862A1E11AC0CB7D17A97A11/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Precon Bag (236998)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Terrain"
+    },
+    {
+      "GUID": "6d9df4",
+      "Name": "CardCustom",
+      "Nickname": "Andravon",
+      "Description": "Legacy",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 7700,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "77": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436686267/21AA8F12AC290813D71A3A53EA232390A838DD61/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Throne Precon Bag (06b434)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Legacy"
+    },
+    {
+      "GUID": "ff2515",
+      "Name": "CardCustom",
+      "Nickname": "Storm's Eye",
+      "Description": "Legacy",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 10600,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "106": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436736646/A88DE821A9064CAAC2C9B78A5E26B39F6E1E1D6C/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Precon Bag (236998)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Legacy"
+    },
+    {
+      "GUID": "dedd99",
+      "Name": "CardCustom",
+      "Nickname": "Tarok Beast",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 10900,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "109": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436737414/C8B9AFEA0B9D5F9A120F8C69C04230DA91E5EA27/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "9c4800",
+      "Name": "CardCustom",
+      "Nickname": "Cabra Mauler",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 11300,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "113": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436738908/DF8C5AB766B632F497F81211B39BF508F2AADE5D/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "180216",
+      "Name": "CardCustom",
+      "Nickname": "Bloodfrenzy Berserker",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 11600,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "116": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436741535/306A4C000171C480B738085F320D41BFB031C3C3/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "b4ed8a",
+      "Name": "CardCustom",
+      "Nickname": "Muq'Tovar, Bodybreaker",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 11700,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "117": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436741820/E5B73C47D56091E803AAE128BAA5A66ED2146750/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "75cfe4",
+      "Name": "CardCustom",
+      "Nickname": "Adrenaline Rush",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 12400,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "124": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436743710/69573DC5D31F590198F7AD885FFF07DCE5B9DAC6/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "135ee5",
+      "Name": "CardCustom",
+      "Nickname": "Retribution",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 12600,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "126": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436745015/7ED92E15C56F710EE307FBE0C40B6F86C22848D8/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Primal Bag Intro (826b33) > Primal Intro Deck (21bded)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Faction Card (unit/spell/item)"
+    },
+    {
+      "GUID": "6dc949",
+      "Name": "CardCustom",
+      "Nickname": "Knight of Astaris",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 8000,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "80": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436686937/C0FC40C1645EB0A423344D315B43710A9CBA8CAA/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0) > Throne Intro Deck (3b20c1)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Precon Card"
+    },
+    {
+      "GUID": "33ab3e",
+      "Name": "CardCustom",
+      "Nickname": "Valcarist Priest",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 8100,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "81": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436687102/E225979DB16722A724ABBC01D32CCBE067DBD780/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0) > Throne Intro Deck (3b20c1)",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Precon Card"
+    },
+    {
+      "GUID": "c9ae3b",
+      "Name": "CardCustom",
+      "Nickname": "cropse 1",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 4700,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "47": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436635489/04CB651A69C90CF189B975CD717033A49978110C/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Named Card"
+    },
+    {
+      "GUID": "923b83",
+      "Name": "CardCustom",
+      "Nickname": "corpse 2",
+      "Description": "",
+      "GMNotes": "",
+      "Tags": [],
+      "CardID": 4700,
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": "",
+      "States": [],
+      "CustomDeck_ImageURLs": {
+        "47": {
+          "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436635489/04CB651A69C90CF189B975CD717033A49978110C/",
+          "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+          "NumWidth": 1,
+          "NumHeight": 1
+        }
+      },
+      "ContainerPath": "top-level",
+      "HideWhenFaceDown": true,
+      "Hands": true,
+      "_sample_category": "Named Card"
+    }
+  ],
+  "model_description_samples": [
+    {
+      "GUID": "80dd5a",
+      "Nickname": "Husk",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level"
+    },
+    {
+      "GUID": "f47c55",
+      "Nickname": "Husk",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level"
+    },
+    {
+      "GUID": "689cd5",
+      "Nickname": "Husk",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level"
+    },
+    {
+      "GUID": "191117",
+      "Nickname": "Husk",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level"
+    },
+    {
+      "GUID": "a4307a",
+      "Nickname": "Valcarist Priest 1",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0)"
+    },
+    {
+      "GUID": "e98fe1",
+      "Nickname": "Knight of Astaris 1",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0)"
+    },
+    {
+      "GUID": "5cf539",
+      "Nickname": "Warfront Commander 1",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0)"
+    },
+    {
+      "GUID": "f00ff5",
+      "Nickname": "Herald of Salvation",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0)"
+    },
+    {
+      "GUID": "8407c1",
+      "Nickname": "Sigrith Andravos",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Throne Bag Intro (60f6d0)"
+    },
+    {
+      "GUID": "b34d3e",
+      "Nickname": "Bloodfrenzy Berserker 1",
+      "Description": "RSS_Model",
+      "GMNotes": "",
+      "ContainerPath": "top-level > Primal Bag Intro (826b33)"
+    }
+  ],
+  "all_unique_image_urls": {
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436781852/A9456D7AA997217E8C769D96FF98D209EC87D59F/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436782447/C7A3718CF7BB20CF38BAAEEC4ACFD8C6C008A310/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436780596/01AE2261458B21242A061761F2E869574D50A3C9/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436779364/A5776430584B555FEC21E1A97D04191016A26B86/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436780401/B3C7CF8FEF64A28AE6C86CBE02071E6823335C0C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436779997/BF5BACB99BE00557762660BD06615F0D26FCB0FD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436781368/7E9710FAF0E397CB63C006E91A14C52E8E9A1A6C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436781581/FA1C1E94723BE126E0908ED9399962E0D58671FA/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436780963/5512F675B2DF495BE81323790DEF33045205BACE/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436780786/A6EF198BA2C3D9631876EE7755E7AC0CB48F1305/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436781210/F6AD7F22AD9F3C5C95A187B070D43A049E2D1594/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436782214/7ED6A4A26AF72979A407E40EB5AF4EDC0CFEA0C3/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436782672/978D753D8144CA9AED09FC855F23CCDDAD9C74EA/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436782047/5356E712724AD61FE13AF1950E419EF79189AFB4/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 14600"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436779652/410BA1AB364ABE3566AB45FFB55B84646E24825C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13600"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436686937/C0FC40C1645EB0A423344D315B43710A9CBA8CAA/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Knight of Astaris"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436687102/E225979DB16722A724ABBC01D32CCBE067DBD780/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Valcarist Priest"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436688092/FBDE0241F3863EC0C0BA052034F204F750C17E50/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Warfront Commander"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436689025/B051BB522AE659AD54CEEAFBA40492E3D8544AB2/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Herald of Salvation"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436689706/1E2302E9455FB279E745EADF684AF2F98231332F/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Valorous Command"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436689997/0D142EB065666BDB06DA09A3D0EE941AD6C5FA82/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Healing Light"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436691209/824E18B0F82B1694B297D8861C8CF79D09D0642E/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Second Wind"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436692549/1B8F09E8BD0F555A3015FA5B58E7ADBD16B76F47/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Ward of Valcaris"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436693876/ECC4ED0997D74139A6F4762846E63796B55F07D8/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Shield of Andravos"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436619250/43A1C8F46DDE8A3C5C111453E0FD4A5CD7E7BBBF/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Great Shield"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436622824/046AE10E88C04CAAEA9AD73C6F6E1EC185C2955A/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Reinforced Plate"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/16423272769984621/7DC53EBAE2FAFFF878471D3FCFD7C7637519D643/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Astarian Pathways"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436686088/43EA74D2053343DCD393FF9EC66EAB9BD3C3D91F/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Sigrith Andravos"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436737414/C8B9AFEA0B9D5F9A120F8C69C04230DA91E5EA27/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Tarok Beast"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436738908/DF8C5AB766B632F497F81211B39BF508F2AADE5D/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Cabra Mauler"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436741535/306A4C000171C480B738085F320D41BFB031C3C3/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Bloodfrenzy Berserker"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436741820/E5B73C47D56091E803AAE128BAA5A66ED2146750/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Muq'Tovar, Bodybreaker"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436743710/69573DC5D31F590198F7AD885FFF07DCE5B9DAC6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Adrenaline Rush"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436745015/7ED92E15C56F710EE307FBE0C40B6F86C22848D8/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Retribution"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436746295/F1FE50B3DE71E4B303297145174F509770DB0F53/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Thunderous Devastation"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436742857/32FCEFF4B2C4BF094EA3A1B499FFC2F789DB9EB4/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Heartstab Blast"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436743352/4C35435CFAF992D866FD8F45691F79034CC095D1/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Nature's Wrath"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436622259/C7244F46DB393334690C36E4D98F121152CD2C0A/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Winged Sandals"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436621012/F787DC50194598BB28550F5B852C827B0E88E96D/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Feral Gauntlets"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436736304/FB28EE61F11CC75D3F98067B8EF24116B8DE5FDB/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Thundersteps"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/16423272769984696/EECC00F9B552D9188B0E70C98315F4B3A7873645/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Noxious Fleshgardens"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436687271/132D1AB4938CA3FDE999CD944BB261FE494A4104/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 8200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436687556/6F1C7ABDEBC506E3D6D1FEEAB0C8F54D271C2A25/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 8300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436690246/E50F6FA8D1C92FC3AE7197853A9B0A3C1D2BD75E/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 9200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436691719/39A6CA352BE77909E5F822734673795E5A2801B5/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 9600"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436694321/484D3149DFC4974D813B72980B017E9B8FE7FBA7/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Enforce Balance"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436791877/346A2203C1BAF4C3E122DA3432B8D9D838CC8776/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Astarian Pathways"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436686267/21AA8F12AC290813D71A3A53EA232390A838DD61/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Andravon"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436739212/B4DD33BFF0CE6F94C163B0ADCF276EBBB5A3A5DB/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 11400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436742588/F654BAA20D60539C8A603CB199155B50961260AB/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 12100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436746037/8AF4A8BD3925B1EE8917DB18427233413EF48FA6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Unstoppable Rush"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436737992/CD3093F7EFEAB69C60484773DFA27EDFCCA5C16C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 11200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436742380/3A1D0B0EFBD2F2D8E5A772D7C61414426DC17001/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 12000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436740050/0171F6CB67D535E9DC4A480AFA1B110836311A61/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 11500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436736646/A88DE821A9064CAAC2C9B78A5E26B39F6E1E1D6C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Storm's Eye"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436790935/2E1F59E6C389D89DC862A1E11AC0CB7D17A97A11/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Noxious Fleshgardens"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436485591/A872E3715E87622D5C42857F4A4F0B0A3A41BB09/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Runefold Gauntlet"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436791364/1588C510FB8650E829DC4C501C7FE7B9FA1D48F6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Starcast Halls"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436484949/8E3E7D0879CBBC3F46981B68A706826DC37C1A85/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Polinore, Prime Archivist"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436490087/CC5669A5DD8504B6B0028BD4906D9EC2841CF187/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436486897/82E06472D2D7B79F953B7D77AAFD1EDF063EA15E/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436487669/EF51AB0B05611D4878D9C0EFC998CE9D48D19542/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436491040/C15E14D03CCA4A5565F9249FBF8FAE13880F757B/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436488404/9F5BE0B38F7D9D0E38670D9D83F5FA11BD68A3C1/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436493645/8B3D58570DBE1AF6C42E17C81C35F3E1BC1DF0E2/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Runefold Ward"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436492783/292C3EBF0E85203122FB789E0995FCED8D891732/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Demanifest"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436490629/1031EE5687C44729D09EEE44E8EB65521A2977BC/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436488090/CF1549E9F898552492B40A200B2493BC8971F326/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436492575/220F48EB8ECA165D3EAD77783E98D7B0D4C8172F/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Amblis Transposition"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436489161/5E915B8D8544642CCCA9A5CCA5261D723E04B6C2/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Spellbound Devourer"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436487339/C9B989F9720B7CDC2D50A7439A7237641A3851BD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 600"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436621316/9D466ED5F4A49E278D05DCF2C92734D10CD00A79/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436492145/674C80AA1F1E13D26F737081DA81F6CF7DEE0FC4/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436643653/A3C26C4F0B6989922B02347C0A9ABC990D63B689/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436643939/CDC62D224B04AFC0EB12787796517E685DA00786/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436635823/02BF41F2EC5B4648D271465266BBB20711B18E51/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 4800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436636007/6ED75F3BC105AD8AD6147978A64C79570EDA94D8/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 4900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436635489/04CB651A69C90CF189B975CD717033A49978110C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 4700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436641554/9AA4967DFDC77F0B3FAD03A99CB1389A24C42F38/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436642646/247CC88F0F013623F9E295D48796A8BD553A984C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Sestinar, the Silent"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436644296/60B98D98538F492F797CED791F0822312212A142/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436636314/B5E7C096F8770E233DFCEA91E4216F901E391864/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436620688/326BD502EBBDC0B15CCA333584F75CA1240B7863/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436657182/1FE6EDDAA30FEDD6A18C9205239178135A720349/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436656970/2C93FED98AF7D517A18A7299291D8C8713E2EDCB/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436658293/8B137CAF462CEEFBD28FEC5B94752FD47FAF8CA5/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Dreadheart's Presence"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436657629/0F0232A4761210C872097F73ED47C37B3D77291A/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Death's Call"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436783603/01FFBA6CA48977DCF11F5523E73A07B991522294/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Deathshroud Mire"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436634739/B4475D01FB0B0B0B593CBEDC238F6A9753684C48/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Heartlock"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436634289/C2363AF81FA6F4B21BFC6434C82311F7579B0B22/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Vorendal, the Dreadheart"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/11445276602185261703/9C9BA08E4112E8C0B521AEAD9B5821F6EB308BA0/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17005"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/15340981244177217786/3296294AB9DC483DB4530F9B3C8F01912732A5C3/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17507"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/10534120854746937127/B5CA4F6F877DD53C0589ECCB29EAA8E25481065C/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17407"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/12590362932319609568/B9B834AEBE87E150F432DCE6E18C5FCA38B01121/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17606"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/17257111713026640776/0F1B82A3CF8BDAD71B270BC08BED6B5E296373AC/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17205"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/15904444586420741941/0E0F502744239A27787A615430DA71064E10E3F1/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17302"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/13278622160744994744/EAF83AF77C86092EBFF00BB7029A63D574D83537/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 18002"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/12631828491062758277/C5CB91382E10B71DA2EF75D770E486B8E0B3C520/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17707"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/16145395398175853547/F64A350631886123B9A93A646C565539B833B60D/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17905"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/9916076458418319463/887A182C42A31B183D684D5BEA835A25F40E72BA/": {
+      "NumWidth": 8,
+      "NumHeight": 4,
+      "sample_card": "CardID 17803"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436643099/EDC9E40CD128097460C2644FB49860B05239D0E6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5700"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436656073/4562B7C6E0DEBC78B9B286905F9131A19D67CAD9/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 166500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436644102/99BD10ACF00D7753F4719CA4E694CB8A966F288A/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436635200/872DF4A6BFEDF1ABE4D20FF98C9CB066E80B978D/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Soul-Stitcher"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436619500/08D13514AB1376C79758ABD2D5EDB5F158629127/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436620371/21129374DC68C3EB5DE9119D54E452071FC48AFC/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436636733/483D40D514CABD9708A5C6A8DD81D3A8F22BCEA9/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436643323/FE0B49A0FEDA770B28F7E0048A79867041FF2DD2/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436622631/34B208A5C60AA14ECDEEBACA47ED429D92C2DE69/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Ring of Vitality"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436659227/08A06C6088B897F0109098E00971FE21499CE6A0/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 7500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436621991/DBE9B0FFD92F72CC44EF7C74DA06F4CD4EF91FB0/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Sacred Prayerbook"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436643465/C904CD6E5277BFC9B1071FD104144191C8808A50/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436619808/B8F02658581CB32D96ED6DD8A20D770D7B4F97FA/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436621585/E45B59FB286E2B8041D825CAE5D55AF4D00296AB/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436637034/B17F8F82171293669D6B0599FEE9AED1D6624CA0/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 5200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436657441/BF4F9CE540451D7213D89A337DE734ED29650001/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Entrap the Mind"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436658031/CBDA8D4672654E121A165B86CFF08750EA13F8AC/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Unmake"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436658882/2A2B462825CAD8052DC80DCFAE77643ADF5B25C2/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 7400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436642900/14F9FB59E7B7645DC3C21C135F3D1EA5F5A1707B/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Thrice Murdered"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436635006/3FF64525E1EB3DE6D7DBC4770EC39A569BE36B5E/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Countess Morrida Umberland"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436655732/383648AC7941CCEB63BF5EB3F1338C6BCF02556E/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6500"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436655346/3555E50566107E33CC5B610033D341AAD9A17BBD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 6400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436491705/4379B4CB4F6BA7C442D8F29F95231E7C9B214F11/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436486258/E085929FFAEA4368EB385F28038FB76A464EF81C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Ark of Lamentation"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436494250/A1C23D98974AF7B489B43ADC3982C29D004AF3AD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 3000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436493351/1EB23946748DC83147E04E5587FD28E311B033CF/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Duplicate"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436493974/64DAF50090C9BBCF17D91C76F06612BD5884D7FD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436488909/52797D2AB09CAA818F6ED8D610F7612D9235C2BC/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1100"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436491965/B0DA8B375295C2E75BBFAF3D99770F7F25555BDF/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2200"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436487852/C25D9227F330B5244F5CB5A56F6956DFD161E3DF/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436490848/068A6BC1404FA2E711CB00A949E1FBCCF575FE90/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1800"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436490360/2516310BDEC52AD1A115D62D5D38C6A3161358E0/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1600"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436485879/501A59E6EFD19EBEE9E0598E7C0E3FE31EF0FA7A/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Londriel, Spellwarden"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436492330/507C1AE03DA9146C107F518C6D4027CEF5810CB7/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436491308/7DE56D1A2F5F4A2A32B16DB0B5841CBCD0537720/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 2000"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436489545/5FC8867028C5181919AA23B13F8A7B60DCE5BDED/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Gateway Guardian"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436489848/E11DD083B5402C8B38530F67DFDB1FBF070FEF92/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 1400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436744053/D2B4907E14F72B7DDB8EBE34C820D2A2F84CF410/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Fortune's Favor"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436745296/F305F09C3D8AD7272FE154AAA12CA862E2EEA324/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Diehard"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436746867/F6E72494BA0D4F82D87C9AA104C571E129AA1225/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13300"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436745534/CB0DED64D8938B3A2D53A648106F52F75CD4A070/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Seize the Initiative"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436742203/6D83C90A608D7F8C582C431F6D13522AC0FB8C37/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 11900"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436747250/23FB281E993A10CDA205D59737E71312729B7636/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "CardID 13400"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436746548/D5EF73C57D34A3D852600BD752BAAAB3E079C520/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Endless Rage"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436737047/90BABE7123A36817CB6FD673B8E35014DA20A2CD/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Efigy of Chaos"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436737815/85B76718A0EE5D890E5734E0B55AA19B22743210/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Spirit Shaman"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436745806/0784E9093F8A51EE197FA2E72649D7E114AB0A62/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Cataclysmic Blast"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436742041/E402555DD8A76DBF02D54713B392E2D6A7F13D42/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Bloodfeast Raptor"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436736792/EA479D056D74B81DB6E6CEB2FF0004C114BAF84D/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "In'Gor, the Spiritbound"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436694541/E0F5BA17B132C471CEDA6B25FB5F104663F09BE9/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Call to Arms"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436686498/E8161F6D561B9F3E07D6EB19A4906951A36273FF/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Auric Evenhand"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436690996/3229E361F4939E98F07B06644C81811D0980AAC3/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Barter"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436688726/EA8760C8BDE61D43AF54217C004EDC03B34A1622/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Astaris Battlemaster"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436687753/F1BAEBA82D8FA14AE1268EBE561F3B1DE84FE055/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Truestone Exemplar"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436694780/C83D58A8B919354E1907454F9B86D5C4EA729DA6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Rebounding Throw"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436689453/3D2AA00DE13B2E4B336CAC73C58F73B7A8710E63/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Twinblade Skirmisher"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436693400/B415867B996631E05A948B20C147693FB585EEC6/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Decree of Valcaris"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436690431/CC09094AFF9BAA851466972D76C90F4C25269A82/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Convoke"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436689249/86FB1326A68391DB065338F4704C51B9888B0E1C/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Rogarth, the Breaker"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436693116/B181442629BDC8081FCD37A67DEA7E98139ACF5F/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Rites of Healing"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436686740/2A9A2C6EEA3CD4DDB6CDD9E21AA7BD8B165CEAB0/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Will of the Forge"
+    },
+    "https://steamusercontent-a.akamaihd.net/ugc/61457201436692153/CC2CA385B97619808C9FC98C7DADF067146F8912/": {
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "sample_card": "Death Undone"
+    }
+  }
+}

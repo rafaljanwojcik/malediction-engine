@@ -1,0 +1,2023 @@
+{
+ "tags": [
+  "damage_direct",
+  "damage_area",
+  "attack_buff",
+  "defence_buff",
+  "heal",
+  "reposition_own",
+  "reposition_enemy",
+  "control_enemy",
+  "free_move",
+  "free_action",
+  "hex_debuff",
+  "card_advantage",
+  "echo_advantage",
+  "counter",
+  "summon",
+  "objective",
+  "mobility_trait",
+  "ranged_trait",
+  "retaliation_trait"
+ ],
+ "cards": {
+  "Adrenaline Rush": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "An ally performs an action or uses an ability that costs 1AP"
+   }
+  },
+  "Akhenzan Shieldmage": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "defence_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "defence_buff": "absorb damage that would be dealt to a nearby ally",
+    "ranged_trait": "stats: range 8"
+   }
+  },
+  "Amblis Transposition": {
+   "type": "channel",
+   "cost": 4,
+   "tags": [
+    "reposition_own",
+    "reposition_enemy"
+   ],
+   "why": {
+    "reposition_own": "Swap the positions of two units",
+    "reposition_enemy": "Swap the positions of two units"
+   }
+  },
+  "Andravon": {
+   "type": "legacy",
+   "cost": 25,
+   "tags": [
+    "defence_buff",
+    "free_action",
+    "retaliation_trait"
+   ],
+   "why": {
+    "defence_buff": "discard a card to prevent up to 3 damage",
+    "free_action": "that ally may perform an attack against that enemy",
+    "retaliation_trait": "that ally may perform an attack against that enemy"
+   }
+  },
+  "Answer the Call": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "summon"
+   ],
+   "why": {
+    "summon": "Play a unit and deploy it as a reinforcement to an engaged ally"
+   }
+  },
+  "Arcane Mirroring": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "an ally performs that same action or ability"
+   }
+  },
+  "Arcane Sentinel": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "free_action",
+    "ranged_trait"
+   ],
+   "why": {
+    "free_action": "it performs an attack with +2 POW against that enemy",
+    "ranged_trait": "stats: range 10"
+   }
+  },
+  "Ark of Lamentation": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "If it is a spell, draw that card",
+    "echo_advantage": "gain 2 echo"
+   }
+  },
+  "Armored Revenant": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "free_action",
+    "retaliation_trait"
+   ],
+   "why": {
+    "free_action": "it may perform a free melee attack",
+    "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Astaris Battlemaster": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "This unit performs up to three separate melee attacks"
+   }
+  },
+  "Auric Evenhand": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "card_advantage",
+    "echo_advantage",
+    "retaliation_trait"
+   ],
+   "why": {
+    "card_advantage": "Choose an item of this unit's rank or lower from your discard pile",
+    "echo_advantage": "without spending echo",
+    "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Barrow Defiler": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "echo_advantage"
+   ],
+   "why": {
+    "echo_advantage": "This unit costs 2 fewer echo"
+   }
+  },
+  "Barter": {
+   "type": "channel",
+   "cost": 1,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "Search your deck for an item",
+    "echo_advantage": "play the revealed item without spending echo"
+   }
+  },
+  "Bloodfeast Raptor": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "damage_direct",
+    "free_move",
+    "mobility_trait"
+   ],
+   "why": {
+    "damage_direct": "that enemy suffers 3 damage",
+    "free_move": "it may perform a free move",
+    "mobility_trait": "While moving, this unit can pass over any obstacle"
+   }
+  },
+  "Bloodfrenzy Berserker": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "it gets +2 POW"
+   }
+  },
+  "Boneclaw Raider": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "free_move",
+    "mobility_trait"
+   ],
+   "why": {
+    "free_move": "it may perform a free move",
+    "mobility_trait": "This unit can move without provoking retaliation"
+   }
+  },
+  "Brighthold Custodian": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "defence_buff",
+    "retaliation_trait"
+   ],
+   "why": {
+    "defence_buff": "that hit becomes a critical graze instead",
+    "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Brutal Outburst": {
+   "type": "swift",
+   "cost": 2,
+   "tags": [
+    "damage_direct",
+    "attack_buff"
+   ],
+   "why": {
+    "damage_direct": "Deal 2 damage to a unit",
+    "attack_buff": "it gets +3 ACC"
+   }
+  },
+  "Cabra Mauler": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "attack_buff",
+    "reposition_enemy"
+   ],
+   "why": {
+    "attack_buff": "On a hit, this attack deals 2 extra damage",
+    "reposition_enemy": "it may push the defender up to 4 inches"
+   }
+  },
+  "Call to Arms": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "Reveal one card at a time from the top of your deck until you reveal an item",
+    "echo_advantage": "You may play it without spending echo"
+   }
+  },
+  "Cataclysmic Blast": {
+   "type": "channel",
+   "cost": 4,
+   "tags": [
+    "damage_direct",
+    "damage_area"
+   ],
+   "why": {
+    "damage_direct": "Deal 5 damage",
+    "damage_area": "all units within 3 inches of that point"
+   }
+  },
+  "Chaotic Bargain": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "draw two cards"
+   }
+  },
+  "Choice of Brutality": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "damage_direct",
+    "card_advantage"
+   ],
+   "why": {
+    "damage_direct": "Deal damage to an enemy equal to the cost of the banished card",
+    "card_advantage": "Add one to your hand"
+   }
+  },
+  "Citadel Crossbowman": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "attack_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 POW on ranged attacks",
+    "ranged_trait": "stats: range 8"
+   }
+  },
+  "Conclave Artillerist": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "attack_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "this unit gets +1 POW until the end of the activation",
+    "ranged_trait": "stats: range 10"
+   }
+  },
+  "Conclave Scholar": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "echo_advantage": "you gain 2 echo",
+    "ranged_trait": "stats: range 6"
+   }
+  },
+  "Consume Carcass": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "an ally recovers 3 health"
+   }
+  },
+  "Corpse Explosion": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "damage_direct",
+    "damage_area"
+   ],
+   "why": {
+    "damage_direct": "Deal 3 damage",
+    "damage_area": "all other units within 3 inches"
+   }
+  },
+  "Countess Morrida Umberland": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "heal",
+    "echo_advantage",
+    "summon",
+    "ranged_trait"
+   ],
+   "why": {
+    "heal": "Choose a basic Fallen unit from your discard pile",
+    "echo_advantage": "their owner loses 1 echo",
+    "summon": "Play and deploy it nearby without spending echo",
+    "ranged_trait": "stats: range 8"
+   }
+  },
+  "Curse of Lethargy": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "control_enemy"
+   ],
+   "why": {
+    "control_enemy": "That enemy loses 1 AP"
+   }
+  },
+  "Cursehost Boar": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "damage_direct",
+    "damage_area"
+   ],
+   "why": {
+    "damage_direct": "units within 3 inches suffer 3 damage",
+    "damage_area": "units within 3 inches suffer 3 damage"
+   }
+  },
+  "Dark Bindings": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "control_enemy"
+   ],
+   "why": {
+    "control_enemy": "Exhaust a basic enemy"
+   }
+  },
+  "Dead-at-Arms": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "attack_buff",
+    "defence_buff"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW on attacks against enemies engaged with another ally",
+    "defence_buff": "it survives with 1 health"
+   }
+  },
+  "Deadeye Archer": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "attack_buff",
+    "defence_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "+1 POW on ranged attacks within half RNG",
+    "defence_buff": "it survives with 1 health",
+    "ranged_trait": "stats: range 8"
+   }
+  },
+  "Deadly Bargain": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "heal",
+    "card_advantage",
+    "summon"
+   ],
+   "why": {
+    "heal": "return one unit from your discard to your hand",
+    "card_advantage": "return one unit from your discard to your hand",
+    "summon": "You may play one Spirit unit, deploying it in place of the banished ally"
+   }
+  },
+  "Death Undone": {
+   "type": "swift",
+   "cost": 2,
+   "tags": [
+    "heal",
+    "card_advantage"
+   ],
+   "why": {
+    "heal": "Return an ally that has been defeated this activation from a discard pile",
+    "card_advantage": "to its owner's hand"
+   }
+  },
+  "Death's Call": {
+   "type": "channel",
+   "cost": 5,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "card_advantage"
+   ],
+   "why": {
+    "damage_direct": "Deal 3 damage to each non-Fallen unit",
+    "damage_area": "each non-Fallen unit on the battlefield",
+    "card_advantage": "draw a card"
+   }
+  },
+  "Demanifest": {
+   "type": "channel",
+   "cost": 6,
+   "tags": [],
+   "why": {}
+  },
+  "Dilemma of Fate": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "heal"
+   ],
+   "why": {
+    "damage_direct": "Deal 4 damage to each of them",
+    "damage_area": "Choose up to two enemies",
+    "heal": "It recovers 8 health"
+   }
+  },
+  "Disciple of Anush-Vah": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "echo_advantage": "you gain 2 echo",
+    "ranged_trait": "stats: range 6"
+   }
+  },
+  "Disembody": {
+   "type": "swift",
+   "cost": 2,
+   "tags": [
+    "defence_buff",
+    "free_move"
+   ],
+   "why": {
+    "defence_buff": "treat that hit as a graze",
+    "free_move": "that ally may perform a move without provoking retaliation"
+   }
+  },
+  "Disgraced Kinship": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "This unit performs up to three separate melee attacks"
+   }
+  },
+  "Dreadheart's Presence": {
+   "type": "swift",
+   "cost": 4,
+   "tags": [
+    "control_enemy"
+   ],
+   "why": {
+    "control_enemy": "that enemy cannot perform attacks"
+   }
+  },
+  "Duplicate": {
+   "type": "channel",
+   "cost": 5,
+   "tags": [
+    "card_advantage",
+    "summon"
+   ],
+   "why": {
+    "card_advantage": "Search your deck for a copy of an ally you own",
+    "summon": "Play and deploy this copy nearby that ally without spending echo"
+   }
+  },
+  "Duskwood Prowler": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "attack_buff",
+    "mobility_trait"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 POW on attacks against refreshed enemies",
+    "mobility_trait": "This unit can move without provoking retaliation"
+   }
+  },
+  "Echo of Sarstan": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "search your deck for a basic or elite spell",
+    "echo_advantage": "Play the revealed spell without spending echo"
+   }
+  },
+  "Effigy of Chaos": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "If it is a spell, you may play it",
+    "echo_advantage": "Whenever you discard a card, you gain 2 echo"
+   }
+  },
+  "Endless Rage": {
+   "type": "swift",
+   "cost": 5,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "Refresh an ally"
+   }
+  },
+  "Enforce Balance": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "An opponent must discard one card at a time"
+   }
+  },
+  "Entrap the Mind": {
+   "type": "channel",
+   "cost": 6,
+   "tags": [
+    "control_enemy"
+   ],
+   "why": {
+    "control_enemy": "choose a non-Seeker enemy to control"
+   }
+  },
+  "Epher, the Setting Sun": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "damage_area",
+    "free_action"
+   ],
+   "why": {
+    "damage_area": "two separate melee attacks with -2 ACC against two different enemies",
+    "free_action": "This unit performs two separate melee attacks"
+   }
+  },
+  "Farsight Ambusher": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "attack_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW on attacks against refreshed enemies",
+    "ranged_trait": "stats: range 12"
+   }
+  },
+  "Feral Gauntlets": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 ACC"
+   }
+  },
+  "Fleshripper": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "heal"
+   ],
+   "why": {
+    "damage_direct": "units within 3 inches suffer 4 damage",
+    "damage_area": "units within 3 inches suffer 4 damage",
+    "heal": "it recovers 2 health"
+   }
+  },
+  "Forced March": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "damage_direct"
+   ],
+   "why": {
+    "damage_direct": "Deal 2 damage to a unit"
+   }
+  },
+  "Gateway Guardian": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "it suffers 1 fewer damage"
+   }
+  },
+  "Gift of Flesh": {
+   "type": "channel",
+   "cost": 1,
+   "tags": [
+    "echo_advantage",
+    "objective"
+   ],
+   "why": {
+    "echo_advantage": "You gain echo equal to that amount",
+    "objective": "your opponents gain half the mastery"
+   }
+  },
+  "Goredrinker Axe": {
+   "type": "attachment",
+   "cost": 1,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "it gets +2 POW"
+   }
+  },
+  "Great Shield": {
+   "type": "attachment",
+   "cost": 1,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "This unit gets +1 DEF"
+   }
+  },
+  "Griza, Lingering Wound": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "attack_buff",
+    "free_action",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "using this unit's ACC, POW, and abilities",
+    "free_action": "Another Spirit ally within 6 inches performs a melee attack",
+    "echo_advantage": "deal damage to this unit equal to the spell's cost instead of spending echo"
+   }
+  },
+  "Healing Light": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "An ally recovers 5 health"
+   }
+  },
+  "Heartlock": {
+   "type": "legacy",
+   "cost": 25,
+   "tags": [
+    "defence_buff",
+    "free_move",
+    "free_action"
+   ],
+   "why": {
+    "defence_buff": "Fallen allies you own gain Persist Level 1 skill",
+    "free_move": "may perform an attack or a move after that spell resolves",
+    "free_action": "may perform an attack or a move after that spell resolves"
+   }
+  },
+  "Heartstab Blast": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "reposition_enemy"
+   ],
+   "why": {
+    "damage_direct": "Deal 3 damage",
+    "damage_area": "all units nearby that ally",
+    "reposition_enemy": "Push damaged units 2 inches away from it"
+   }
+  },
+  "Herald of Salvation": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "defence_buff",
+    "heal",
+    "mobility_trait"
+   ],
+   "why": {
+    "defence_buff": "absorb damage that would be dealt to a nearby ally",
+    "heal": "allies within 3 inches recover 5 health",
+    "mobility_trait": "While moving, this unit can pass over any obstacle"
+   }
+  },
+  "Horned Helmet": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "reposition_enemy"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW",
+    "reposition_enemy": "it may push the defender up to 4 inches"
+   }
+  },
+  "Hunter's Bow": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW on ranged attacks",
+    "ranged_trait": "This unit gets +3 RNG"
+   }
+  },
+  "Hunter's Sense": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "Add one to your hand"
+   }
+  },
+  "Ihreniv": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "damage_direct",
+    "free_action"
+   ],
+   "why": {
+    "damage_direct": "deal damage equal to that spell's cost to one enemy",
+    "free_action": "you may have it perform an action that costs up to 2 AP"
+   }
+  },
+  "In'Gor, the Spiritbound": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "heal",
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "heal": "it recovers 2 health",
+    "echo_advantage": "you gain 3 echo",
+    "ranged_trait": "stats: range 6"
+   }
+  },
+  "Kar-Mamok": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "it suffers 2 fewer damage"
+   }
+  },
+  "Knight of Astaris": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "they get +1 DEF"
+   }
+  },
+  "Liastrum Discharge": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "damage_direct"
+   ],
+   "why": {
+    "damage_direct": "Deal 2 damage to an enemy"
+   }
+  },
+  "Liastrum Stride": {
+   "type": "channel",
+   "cost": 1,
+   "tags": [
+    "free_move"
+   ],
+   "why": {
+    "free_move": "An ally performs a move without provoking retaliation"
+   }
+  },
+  "Liena, Who Dreams": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "attack_buff",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "Non-Seeker allies you own gain Spell Strike 1",
+    "echo_advantage": "it costs 2 fewer echo"
+   }
+  },
+  "Londriel, Spellwarden": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "defence_buff",
+    "ranged_trait",
+    "retaliation_trait"
+   ],
+   "why": {
+    "defence_buff": "it may ignore that spell",
+    "ranged_trait": "stats: range 8",
+    "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Mind Harvest": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "echo_advantage"
+   ],
+   "why": {
+    "echo_advantage": "you gain echo equal to its cost"
+   }
+  },
+  "Momentum Weaver": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "reposition_enemy",
+    "ranged_trait"
+   ],
+   "why": {
+    "reposition_enemy": "it may pull the defender up to 5 inches",
+    "ranged_trait": "stats: range 10"
+   }
+  },
+  "Muq'Tovor, Bodybreaker": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "attack_buff",
+    "heal"
+   ],
+   "why": {
+    "attack_buff": "it deals 5 extra damage",
+    "heal": "it recovers 3 health"
+   }
+  },
+  "Nariev, Master of the Grotesque": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "reposition_own",
+    "card_advantage",
+    "summon",
+    "ranged_trait"
+   ],
+   "why": {
+    "reposition_own": "Swap the position of this unit with a Spellbound ally",
+    "card_advantage": "Search your deck for a Spellbound unit",
+    "summon": "You may play it and deploy it within 6 inches",
+    "ranged_trait": "stats: range 10"
+   }
+  },
+  "Neutralizing Ward": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "counter"
+   ],
+   "why": {
+    "counter": "As a channel is played, cancel it"
+   }
+  },
+  "Pact of Demise": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [],
+   "why": {}
+  },
+  "Paxos Gorehorn": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [],
+   "why": {}
+  },
+  "Polinore, Prime Archivist": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "free_action",
+    "ranged_trait"
+   ],
+   "why": {
+    "free_action": "you may play a second one from your hand",
+    "ranged_trait": "stats: range 12"
+   }
+  },
+  "Price of Devotion": {
+   "type": "swift",
+   "cost": 2,
+   "tags": [
+    "defence_buff",
+    "heal"
+   ],
+   "why": {
+    "defence_buff": "Prevent the damage that would be dealt to the original target",
+    "heal": "it recovers 5 health"
+   }
+  },
+  "Primal Totem": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "they get +1 ACC",
+    "echo_advantage": "gain 1 echo (up to 3 echo per activation)"
+   }
+  },
+  "Ravenous Swarm": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "damage_direct"
+   ],
+   "why": {
+    "damage_direct": "Deal 4 damage to an enemy"
+   }
+  },
+  "Rebounding Throw": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "free_action"
+   ],
+   "why": {
+    "attack_buff": "+2 POW",
+    "free_action": "performs a ranged attack with +2 POW"
+   }
+  },
+  "Reckless Researcher": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "control_enemy",
+    "ranged_trait"
+   ],
+   "why": {
+    "control_enemy": "exhaust the defender",
+    "ranged_trait": "stats: range 4"
+   }
+  },
+  "Resonant Guard": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "echo_advantage"
+   ],
+   "why": {
+    "defence_buff": "Prevent up to X damage",
+    "echo_advantage": "You gain echo equal to that amount"
+   }
+  },
+  "Retribution": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "damage_direct",
+    "counter"
+   ],
+   "why": {
+    "damage_direct": "deal that same amount of damage back to the attacker",
+    "counter": "As a unit suffers damage from an attack"
+   }
+  },
+  "Revalis Penitent": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "heal"
+   ],
+   "why": {
+    "damage_direct": "Whenever an enemy within 6 inches activates, deal 2 damage to it",
+    "damage_area": "Whenever an enemy within 6 inches activates",
+    "heal": "Other allies within 6 inches gain Regeneration 2"
+   }
+  },
+  "Reversion": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "counter"
+   ],
+   "why": {
+    "counter": "As a spell is played, cancel it"
+   }
+  },
+  "Rewrite Destiny": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [],
+   "why": {}
+  },
+  "Ring of Vitality": {
+   "type": "attachment",
+   "cost": 3,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "it recovers 3 health"
+   }
+  },
+  "Rippling Potential": {
+   "type": "channel",
+   "cost": 5,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "Search your deck for up to two different basic or elite channels",
+    "echo_advantage": "Play one of the revealed spells without spending echo"
+   }
+  },
+  "Rites of Healing": {
+   "type": "channel",
+   "cost": 4,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "Up to three allies each recover 5 health"
+   }
+  },
+  "Rites of Might": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "an ally's next attack deals X extra damage"
+   }
+  },
+  "Rogarth, the Breaker": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "attack_buff",
+    "free_move",
+    "free_action"
+   ],
+   "why": {
+    "attack_buff": "This unit deals 2 extra damage on critical hits",
+    "free_move": "it may perform a free move",
+    "free_action": "it may perform a free melee attack"
+   }
+  },
+  "Runefold Gauntlet": {
+   "type": "legacy",
+   "cost": 25,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "You may play basic or elite spells from your discard pile"
+   }
+  },
+  "Runefold Ward": {
+   "type": "swift",
+   "cost": 4,
+   "tags": [
+    "counter"
+   ],
+   "why": {
+    "counter": "As a spell is played, cancel it"
+   }
+  },
+  "Rush of Salvation": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "free_move",
+    "counter"
+   ],
+   "why": {
+    "defence_buff": "it absorbs the damage that would be dealt to the defender",
+    "free_move": "another ally may perform a move with twice its SPD",
+    "counter": "it absorbs the damage that would be dealt to the defender"
+   }
+  },
+  "Sacred Prayerbook": {
+   "type": "attachment",
+   "cost": 3,
+   "tags": [
+    "attack_buff",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "they get +2 ACC",
+    "echo_advantage": "gain 1 echo (up to 4 echo per activation)"
+   }
+  },
+  "Seal of the Nexi": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "echo_advantage"
+   ],
+   "why": {
+    "echo_advantage": "The next spell you play this activation costs 1 fewer echo"
+   }
+  },
+  "Sek'Takar, Scarred Arsonist": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "damage_area",
+    "ranged_trait"
+   ],
+   "why": {
+    "damage_area": "it deals 3 damage to each other unit within 3 inches of the defender",
+    "ranged_trait": "stats: range 8"
+   }
+  },
+  "Sestinar, the Silent": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "attack_buff",
+    "defence_buff",
+    "free_move"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 POW on attacks against refreshed enemies",
+    "defence_buff": "it may ignore that spell",
+    "free_move": "it may perform a free move"
+   }
+  },
+  "Shadow Shroud": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW on attacks against refreshed enemies"
+   }
+  },
+  "Shield of Andravos": {
+   "type": "swift",
+   "cost": 4,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "Prevent up to 10 damage"
+   }
+  },
+  "Sigrith Andravos": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "attack_buff",
+    "defence_buff",
+    "heal"
+   ],
+   "why": {
+    "attack_buff": "melee atack with +2 ACC that deals 5 extra damage",
+    "defence_buff": "they get +1 DEF",
+    "heal": "recovers 3 health"
+   }
+  },
+  "Somber Surrender": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "Another ally recovers health equal to the damage suffered this way"
+   }
+  },
+  "Soul-Stitcher": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "search your deck for a basic or elite Fallen unit"
+   }
+  },
+  "Soulwhisperer": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "echo_advantage": "you gain 3 echo",
+    "ranged_trait": "stats: range 12"
+   }
+  },
+  "Spell Plunder": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "card_advantage": "Play a basic or elite spell from an opponent's discard pile",
+    "echo_advantage": "without spending echo"
+   }
+  },
+  "Spellbound Bahig'udjin": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "absorb damage that would be dealt to a nearby ally"
+   }
+  },
+  "Spellbound Devourer": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "attack_buff",
+    "reposition_enemy",
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 POW on melee attacks",
+    "reposition_enemy": "it may pull the defender up to 4 inches",
+    "echo_advantage": "you gain 3 echo",
+    "ranged_trait": "stats: range 4"
+   }
+  },
+  "Spellbound Gargoyle": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "mobility_trait"
+   ],
+   "why": {
+    "mobility_trait": "While moving, this unit can pass over any obstacle"
+   }
+  },
+  "Spirit Shaman": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "heal",
+    "free_move",
+    "free_action",
+    "ranged_trait"
+   ],
+   "why": {
+    "heal": "recovers 2 health",
+    "free_move": "performs an attack or a move",
+    "free_action": "performs an attack or a move",
+    "ranged_trait": "stats: range 6"
+   }
+  },
+  "Stitched Corpse": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "defence_buff"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +2 POW on attacks against enemies engaged with another ally",
+    "defence_buff": "it suffers 1 fewer damage"
+   }
+  },
+  "Storm's Eye": {
+   "type": "legacy",
+   "cost": 25,
+   "tags": [
+    "attack_buff",
+    "reposition_enemy",
+    "free_move"
+   ],
+   "why": {
+    "attack_buff": "allies you own get +2 POW",
+    "reposition_enemy": "gain Knockback Level 5 skill",
+    "free_move": "that ally moves up to 3 inches"
+   }
+  },
+  "Tarok Beast": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "This unit gets +1 POW on attacks against enemies engaged with another ally"
+   }
+  },
+  "Tear of Gold": {
+   "type": "attachment",
+   "cost": 1,
+   "tags": [
+    "heal"
+   ],
+   "why": {
+    "heal": "it recovers 1 extra health"
+   }
+  },
+  "Telekinesis": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "reposition_own",
+    "reposition_enemy"
+   ],
+   "why": {
+    "reposition_own": "Place a unit anywhere within 5 inches",
+    "reposition_enemy": "Place a unit anywhere within 5 inches"
+   }
+  },
+  "Thrice Murdered": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "defence_buff",
+    "heal",
+    "mobility_trait"
+   ],
+   "why": {
+    "defence_buff": "it prevents the damage",
+    "heal": "it recovers 3 health",
+    "mobility_trait": "While moving, this unit can pass over any obstacle"
+   }
+  },
+  "Thunderous Devastation": {
+   "type": "channel",
+   "cost": 4,
+   "tags": [
+    "attack_buff",
+    "reposition_enemy"
+   ],
+   "why": {
+    "attack_buff": "If it scores a hit, it becomes a critical hit instead",
+    "reposition_enemy": "You may push the defender up to X inches"
+   }
+  },
+  "Thundersteps": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "attack_buff",
+    "free_action"
+   ],
+   "why": {
+    "attack_buff": "This unit deals 3 extra damage on critical hits",
+    "free_action": "it may perform a free melee attack"
+   }
+  },
+  "Tragedy of Greed": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "each opponent discards a card"
+   }
+  },
+  "Tragedy of the Wronged": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "defence_buff",
+    "control_enemy"
+   ],
+   "why": {
+    "defence_buff": "it prevents the damage",
+    "control_enemy": "it cannot spend more than 1 AP"
+   }
+  },
+  "Trample Through": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "damage_direct",
+    "damage_area",
+    "reposition_own"
+   ],
+   "why": {
+    "damage_direct": "Deal 3 damage to each unit it passes over",
+    "damage_area": "each unit it passes over",
+    "reposition_own": "An ally performs a shift"
+   }
+  },
+  "Trial of Stone": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "free_action",
+    "card_advantage"
+   ],
+   "why": {
+    "free_action": "An ally performs a melee attack",
+    "card_advantage": "draws a card"
+   }
+  },
+  "Truestone Exemplar": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "This unit gets +2 DEF against ranged attacks"
+   }
+  },
+  "Twin Flames": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "damage_direct",
+    "damage_area"
+   ],
+   "why": {
+    "damage_direct": "Deal 2 damage to each of them",
+    "damage_area": "Choose up to two enemies"
+   }
+  },
+  "Twinblades Skirmisher": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "free_move",
+    "free_action"
+   ],
+   "why": {
+    "free_move": "it may perform a free move",
+    "free_action": "This unit performs up to three separate melee attacks"
+   }
+  },
+  "Umberland Lantern": {
+   "type": "attachment",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "mobility_trait"
+   ],
+   "why": {
+    "defence_buff": "it also gains Phasing skill",
+    "mobility_trait": "it gains Flying skill"
+   }
+  },
+  "Umberland Shade": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "mobility_trait"
+   ],
+   "why": {
+    "defence_buff": "it prevents the damage",
+    "mobility_trait": "While moving, this unit can pass over any obstacle"
+   }
+  },
+  "Uncaged Experiment": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "free_action",
+    "mobility_trait"
+   ],
+   "why": {
+    "free_action": "It may perform a free action of that kind",
+    "mobility_trait": "This unit can move without provoking retaliation"
+   }
+  },
+  "Unmake": {
+   "type": "channel",
+   "cost": 5,
+   "tags": [
+    "damage_direct"
+   ],
+   "why": {
+    "damage_direct": "Deal 10 damage to a unit"
+   }
+  },
+  "Unstoppable Rush": {
+   "type": "channel",
+   "cost": 4,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "An ally performs an action or uses an ability that costs up to 2AP"
+   }
+  },
+  "Valcarist Priest": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "heal",
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "heal": "recovers 2 health",
+    "echo_advantage": "gain 1 echo (up to 3 echo per activation)",
+    "ranged_trait": "stats: range 6"
+   }
+  },
+  "Valorous Command": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "An ally performs an attack"
+   }
+  },
+  "Virtahn Battlecaster": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "this unit gets +1 POW until the end of the activation"
+   }
+  },
+  "Vorendal, the Dreadheart": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "heal",
+    "free_action",
+    "hex_debuff"
+   ],
+   "why": {
+    "heal": "it recovers 2 health",
+    "free_action": "This unit performs up to three separate melee attacks",
+    "hex_debuff": "they get -2 ACC"
+   }
+  },
+  "Ward of Valcaris": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "defence_buff"
+   ],
+   "why": {
+    "defence_buff": "Prevent up to 5 damage"
+   }
+  },
+  "Warden's Lancer": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "attack_buff",
+    "retaliation_trait"
+   ],
+   "why": {
+    "attack_buff": "this unit gets +1 POW until the end of the activation",
+    "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Warfront Commander": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "attack_buff",
+    "free_move",
+    "free_action"
+   ],
+   "why": {
+    "attack_buff": "they get +2 ACC",
+    "free_move": "performs an attack or a move",
+    "free_action": "performs an attack or a move"
+   }
+  },
+  "Will of the Forge": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "attack_buff",
+    "defence_buff",
+    "card_advantage",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "This attack deals 2 extra damage",
+    "defence_buff": "This attack deals 2 fewer damage",
+    "card_advantage": "you may draw a card",
+    "echo_advantage": "gain echo equal to its cost"
+   }
+  },
+  "Winged Sandals": {
+   "type": "attachment",
+   "cost": 3,
+   "tags": [
+    "mobility_trait"
+   ],
+   "why": {
+    "mobility_trait": "This unit gets +2 SPD"
+   }
+  },
+  "Woe-Caster Shaman": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "ranged_trait"
+   ],
+   "why": {
+    "ranged_trait": "stats: range 4"
+   }
+  },
+  "Writhing Pain": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "hex_debuff"
+   ],
+   "why": {
+    "hex_debuff": "that enemy gains Frailty 2"
+   }
+  }
+ },
+ "decks": {
+  "sigrith": {
+   "Great Shield": 3,
+   "Answer the Call": 3,
+   "Healing Light": 3,
+   "Rites of Might": 2,
+   "Ward of Valcaris": 2,
+   "Enforce Balance": 1,
+   "Shield of Andravos": 1,
+   "Citadel Crossbowman": 3,
+   "Valcarist Priest": 3,
+   "Knight of Astaris": 3,
+   "Armored Revenant": 3,
+   "Warfront Commander": 2,
+   "Herald of Salvation": 1,
+   "Andravon": 1,
+   "Sigrith Andravos": 1
+  },
+  "auric": {
+   "Horned Helmet": 2,
+   "Feral Gauntlets": 2,
+   "Ring of Vitality": 1,
+   "Rebounding Throw": 2,
+   "Call to Arms": 2,
+   "Barter": 3,
+   "Valorous Command": 3,
+   "Endless Rage": 1,
+   "Twinblades Skirmisher": 3,
+   "Primal Totem": 3,
+   "Cabra Mauler": 3,
+   "Astaris Battlemaster": 2,
+   "Truestone Exemplar": 2,
+   "Rogarth, the Breaker": 1,
+   "Will of the Forge": 1,
+   "Auric Evenhand": 1
+  },
+  "thundersteps": {
+   "Winged Sandals": 1,
+   "Hunter's Sense": 3,
+   "Consume Carcass": 3,
+   "Adrenaline Rush": 3,
+   "Retribution": 2,
+   "Unstoppable Rush": 1,
+   "Thunderous Devastation": 1,
+   "Tarok Beast": 3,
+   "Primal Totem": 3,
+   "Cabra Mauler": 3,
+   "Farsight Ambusher": 2,
+   "Boneclaw Raider": 2,
+   "Bloodfrenzy Berserker": 2,
+   "Muq'Tovor, Bodybreaker": 1,
+   "Storm's Eye": 1,
+   "Thundersteps": 1
+  },
+  "ingor": {
+   "Chaotic Bargain": 2,
+   "Ravenous Swarm": 2,
+   "Gift of Flesh": 3,
+   "Entrap the Mind": 1,
+   "Heartstab Blast": 3,
+   "Adrenaline Rush": 3,
+   "Cataclysmic Blast": 1,
+   "Cursehost Boar": 3,
+   "Fleshripper": 2,
+   "Soulwhisperer": 2,
+   "Spirit Shaman": 3,
+   "Boneclaw Raider": 2,
+   "Bloodfrenzy Berserker": 2,
+   "Bloodfeast Raptor": 1,
+   "Effigy of Chaos": 1,
+   "In'Gor, the Spiritbound": 1
+  },
+  "vorendal": {
+   "Shadow Shroud": 2,
+   "Corpse Explosion": 3,
+   "Price of Devotion": 2,
+   "Forced March": 2,
+   "Dark Bindings": 2,
+   "Brutal Outburst": 2,
+   "Death's Call": 1,
+   "Dreadheart's Presence": 1,
+   "Stitched Corpse": 3,
+   "Deadeye Archer": 3,
+   "Dead-at-Arms": 3,
+   "Disciple of Anush-Vah": 3,
+   "Duskwood Prowler": 2,
+   "Sestinar, the Silent": 1,
+   "Heartlock": 1,
+   "Vorendal, the Dreadheart": 1
+  },
+  "morrida": {
+   "Sacred Prayerbook": 1,
+   "Spell Plunder": 2,
+   "Disembody": 2,
+   "Telekinesis": 2,
+   "Neutralizing Ward": 2,
+   "Duplicate": 1,
+   "Writhing Pain": 2,
+   "Curse of Lethargy": 2,
+   "Unmake": 1,
+   "Umberland Shade": 3,
+   "Stitched Corpse": 3,
+   "Deadeye Archer": 3,
+   "Dead-at-Arms": 3,
+   "Fleshripper": 2,
+   "Thrice Murdered": 1,
+   "Soul-Stitcher": 1,
+   "Countess Morrida Umberland": 1
+  },
+  "polinore": {
+   "Hunter's Bow": 2,
+   "Liastrum Stride": 3,
+   "Twin Flames": 3,
+   "Liastrum Discharge": 3,
+   "Neutralizing Ward": 2,
+   "Runefold Ward": 1,
+   "Amblis Transposition": 1,
+   "Demanifest": 1,
+   "Spellbound Bahig'udjin": 3,
+   "Spellbound Gargoyle": 3,
+   "Conclave Scholar": 3,
+   "Momentum Weaver": 2,
+   "Akhenzan Shieldmage": 2,
+   "Spellbound Devourer": 1,
+   "Runefold Gauntlet": 1,
+   "Polinore, Prime Archivist": 1
+  },
+  "londriel": {
+   "Reversion": 2,
+   "Resonant Guard": 2,
+   "Death Undone": 2,
+   "Rites of Healing": 1,
+   "Liastrum Stride": 3,
+   "Rewrite Destiny": 3,
+   "Neutralizing Ward": 2,
+   "Runefold Ward": 1,
+   "Warden's Lancer": 3,
+   "Valcarist Priest": 3,
+   "Conclave Artillerist": 3,
+   "Virtahn Battlecaster": 2,
+   "Akhenzan Shieldmage": 2,
+   "Gateway Guardian": 1,
+   "Ark of Lamentation": 1,
+   "Londriel, Spellwarden": 1
+  },
+  "griza": {
+   "Tear of Gold": 3,
+   "Umberland Lantern": 2,
+   "Somber Surrender": 2,
+   "Dilemma of Fate": 2,
+   "Rush of Salvation": 2,
+   "Echo of Sarstan": 1,
+   "Deadly Bargain": 2,
+   "Pact of Demise": 1,
+   "Tragedy of Greed": 3,
+   "Brighthold Custodian": 3,
+   "Revalis Penitent": 2,
+   "Epher, the Setting Sun": 1,
+   "Disgraced Kinship": 3,
+   "Tragedy of the Wronged": 2,
+   "Barrow Defiler": 1,
+   "Ihreniv": 1,
+   "Griza, Lingering Wound": 1
+  },
+  "liena": {
+   "Goredrinker Axe": 3,
+   "Seal of the Nexi": 2,
+   "Trample Through": 2,
+   "Arcane Mirroring": 2,
+   "Mind Harvest": 2,
+   "Rippling Potential": 1,
+   "Trial of Stone": 2,
+   "Choice of Brutality": 1,
+   "Uncaged Experiment": 3,
+   "Arcane Sentinel": 3,
+   "Reckless Researcher": 2,
+   "Nariev, Master of the Grotesque": 1,
+   "Paxos Gorehorn": 3,
+   "Woe-Caster Shaman": 2,
+   "Sek'Takar, Scarred Arsonist": 1,
+   "Liena, Who Dreams": 1,
+   "Kar-Mamok": 1
+  }
+ },
+ "doubts": [
+  {
+   "card": "Onslaught (Astaris Battlemaster, Disgraced Kinship, Twinblades Skirmisher, Vorendal)",
+   "text": "This unit performs up to three separate melee attacks.",
+   "decision": "tagged free_action: 3 attacks for 2 AP is read as an extra attack; it is not literally free"
+  },
+  {
+   "card": "Sweep (Epher, the Setting Sun)",
+   "text": "This unit performs two separate melee attacks with -2 ACC against two different enemies.",
+   "decision": "tagged damage_area and free_action (two attacks for 1 AP)"
+  },
+  {
+   "card": "Overwatch (Arcane Sentinel)",
+   "text": "you may exhaust this unit. If you do, it performs an attack with +2 POW against that enemy.",
+   "decision": "tagged free_action only; it punishes movers, not attackers, so not retaliation_trait"
+  },
+  {
+   "card": "Curse (Morrida, Disciple of Anush-Vah, Soulwhisperer)",
+   "text": "For each enemy within 6 inches, their owner loses 1 echo",
+   "decision": "tagged echo_advantage (an echo swing against the opponent), not hex_debuff"
+  },
+  {
+   "card": "Dual Spell (Polinore)",
+   "text": "if you played a channel from your hand you may play a second one from your hand",
+   "decision": "tagged free_action (an extra spell play)"
+  },
+  {
+   "card": "Empower Spell / Witchcraft (Conclave Scholar, Polinore, Seal of the Nexi, Virtahn Battlecaster, Woe-Caster Shaman)",
+   "text": "whenever a unit suffers damage from a spell you play, it suffers 1 extra damage",
+   "decision": "untagged: boosts spell damage, which fits neither attack_buff (attacks) nor damage_direct (deals no damage itself)"
+  },
+  {
+   "card": "Demanifest",
+   "text": "Return a non-Seeker unit and any of its equipped non-relic attachments to its owner's hand. It loses any equipped relic.",
+   "decision": "untagged: bounce removal has no tag; arguably control_enemy, and 'loses any equipped relic' is arguably objective"
+  },
+  {
+   "card": "Pact of Demise",
+   "text": "Defeat a non-Seeker ally you own and an enemy of the same rank or lower that are engaged with each other.",
+   "decision": "untagged: removal by defeat, not damage; no tag fits"
+  },
+  {
+   "card": "Rewrite Destiny / Death's Whisper / Warding Insight",
+   "text": "Look at the top two cards of your deck. You may place any number of them on the bottom",
+   "decision": "deck filtering left untagged (not a draw); Rewrite Destiny carries no tag; Death's Whisper (In'Gor) and Warding Insight (Ark) add nothing beyond their other tags"
+  },
+  {
+   "card": "Necrophage (Barrow Defiler) / Soul Tethering (Soul-Stitcher)",
+   "text": "This unit gains all the abilities of the banished unit until the end of its activation.",
+   "decision": "ability borrowing left untagged: what it gives depends on the discard"
+  },
+  {
+   "card": "Mystic Reverberation (Kar-Mamok)",
+   "text": "you may repeat its effects on another unit within 6 inches",
+   "decision": "untagged: copies a spell's effect, whatever that is"
+  },
+  {
+   "card": "Mind Harvest",
+   "text": "Look at an opponent's hand. You may choose a unit from their hand. If you do, your opponent must deploy it exhausted without spending echo. Then you gain echo equal to its cost.",
+   "decision": "tagged echo_advantage only; the hand look and forced deploy is disruption with no tag"
+  },
+  {
+   "card": "Answer the Call",
+   "text": "Play a unit and deploy it as a reinforcement to an engaged ally.",
+   "decision": "tagged summon: an off-turn deploy to a reinforcement point, though the unit is still played from hand"
+  },
+  {
+   "card": "Arcane Mirroring",
+   "text": "After an enemy resolves an action or ability by spending 1 AP, an ally performs that same action or ability.",
+   "decision": "tagged free_action, not counter: it copies rather than cancels"
+  },
+  {
+   "card": "Hunter's Bow",
+   "text": "This unit gets +3 RNG",
+   "decision": "tagged ranged_trait (gives a unit range) and attack_buff"
+  },
+  {
+   "card": "Forced March",
+   "text": "During this activation, it gets +3 SPD",
+   "decision": "the SPD boost on a target unit is untagged (mobility_trait is for the unit's own trait); only damage_direct kept"
+  },
+  {
+   "card": "Reach (Epher)",
+   "text": "This unit's melee attacks can target enemies within 3 inches.",
+   "decision": "untagged: melee reach is neither ranged_trait nor a stat buff"
+  },
+  {
+   "card": "Revalis Penitent - Noxious Fumes",
+   "text": "Whenever an enemy within 6 inches activates, deal 2 damage to it.",
+   "decision": "tagged damage_area as well as damage_direct (an aura hitting every enemy that activates near it)"
+  },
+  {
+   "card": "Retribution / Rush of Salvation",
+   "text": "deal that same amount of damage back to the attacker / it absorbs the damage",
+   "decision": "tagged counter (answers an attack as a reaction / redirects damage); prevention swifts Ward of Valcaris and Shield of Andravos are defence_buff only"
+  },
+  {
+   "card": "Echo of Sarstan",
+   "text": "If an ally would suffer damage from an attack, search your deck for a basic or elite spell",
+   "decision": "triggered by an attack but tagged card_advantage + echo_advantage, not counter: the counter-effect depends on which spell is fetched"
+  },
+  {
+   "card": "Death Undone / Deadly Bargain / Necromancy",
+   "text": "Return an ally that has been defeated this activation from a discard pile to its owner's hand.",
+   "decision": "returns from discard counted under heal (per the tag definition) and card_advantage / summon as applicable"
+  },
+  {
+   "card": "Frenzied (Paxos Gorehorn), Clumsy, Reload, Ranged Only, Recoil, Decaying, Man-at-Arms, Pinpoint, Rally",
+   "text": "This unit must be activated before allies you own without Frenzied.",
+   "decision": "drawbacks and utility keywords carry no tag; Paxos Gorehorn has no tag at all"
+  }
+ ]
+}
