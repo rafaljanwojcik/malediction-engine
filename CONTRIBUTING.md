@@ -1,0 +1,99 @@
+# Contributing
+
+Thanks for looking. This is a fan project built in spare time; small, focused pull requests are the easiest to take.
+
+## What you need
+
+- Python 3.11 or newer.
+- Lua 5.4 with [busted](https://lunarmodules.github.io/busted/) and
+  [luacheck](https://github.com/lunarmodules/luacheck) (both through LuaRocks).
+- [StyLua](https://github.com/JohnnyMorganz/StyLua).
+- For live testing only: Tabletop Simulator and the mod.
+
+The build, the tests, the bot matches and the connector need no Python packages. Optional groups in
+`pyproject.toml`:
+
+| Group | For |
+|---|---|
+| `connector` | `lupa`: lets the connector build the AI's view of the board outside the game, so the game does not stall while the AI thinks |
+| `editors` | the card editor and the terrain region editor (Streamlit) |
+| `cards` | rebuilding the card ID map from card images |
+
+Install one with `uv sync --extra connector` (or `pip install lupa`).
+
+## The engine runs inside Tabletop Simulator
+
+That shapes the code, so it is worth knowing before you read it:
+
+- **Lua 5.2, sandboxed** (MoonSharp): no `require`, no file I/O, no `os`. Every module is a global table, and
+  `scripts/build_lua.py` joins the files listed in `lua/_build_order.txt` into one script.
+- **The official mod's own Global script is shipped unchanged beside the engine** (`mod_extracts/global_script.lua`).
+  With the rules engine switched off, the author's code runs untouched. Do not edit anything under `mod_extracts/`.
+- **The tests run outside the game** against a mock of the Tabletop Simulator API (`spec/tts_mock.lua`). The mock is
+  good but it is not the game: a change to anything a player sees also needs a look in a live game.
+
+`docs/index.md` is the table of contents. Good first reads: `docs/architecture/game_sequence.md` (the order of a
+game and which prompt is raised when), `docs/architecture/engine_contracts.md`, `docs/reference/game_rules.md`.
+
+## Checks a change must pass
+
+Run them from the repo root, in this order:
+
+```bash
+stylua lua/ spec/
+luacheck lua/ spec/ scripts/bot_match scripts/play_console scripts/agent_bridge
+python scripts/busted_parallel.py
+python scripts/busted_parallel.py --shuffle
+python scripts/build_lua.py --build-dir
+uvx ruff@0.7.0 check scripts
+uvx ruff@0.7.0 format --check scripts
+python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"
+```
+
+`busted_parallel.py` splits the suite across your cores (about six minutes on four). A shuffled pass prints its seed;
+`--seed N` replays it. Plain `busted` in one process is the reference when a result looks order-dependent.
+
+`pre-commit install` runs the formatter and the linters on every commit.
+
+GitHub runs the same checks on every pull request, except the in-game suite, which needs the game itself.
+
+## Testing in a live game
+
+1. Start Tabletop Simulator and load the mod.
+2. `python scripts/build_lua.py --build-dir` writes `build/global.lua` and `build/global.xml`.
+3. `python scripts/tts_test_bridge.py push --script build/global.lua` reloads the game with your build.
+4. `python scripts/tts_test_bridge.py run_test all --timeout 600` runs the in-game suite;
+   `python scripts/tts_test_bridge.py exec "<lua>"` runs a snippet and prints its result.
+
+Start a game the way a player does (game mode, seekers, confirm, start): the steps place objects no later step will.
+`docs/dev/driving_the_game.md` has the programmatic driver for each step and the traps.
+
+A few maintainer tools read the game's own files and expect this checkout to sit inside Tabletop Simulator's data
+folder (`Documents/My Games/Tabletop Simulator`): `gen_card_spawn_db.py`, `build_card_id_map.py`,
+`extract_terrain_textures.py`, `extract_card_samples.py`, `catalog_objects.py`, `sync_save_xmlui.py`. You do not
+need them for ordinary changes. The mod patchers (`fix_*.py`, `disable_standee_hp_clicks.py`) and
+`make_release.py` take the mod file as an argument; `docs/dev/mod_patches.md` is the runbook for a new version of
+the official mod.
+
+## Rules questions
+
+The order of authority is: card text, then the official rulebook and FAQ (`docs/reference/`), then rulings recorded
+in the docs. When the text is silent, keep the standing behaviour and open an issue rather than deciding it in code.
+
+## Code style
+
+- `local` by default; globals only for Tabletop Simulator callbacks and the engine's module tables (whitelisted in
+  `.luacheckrc`).
+- Four-space indents, double quotes, no semicolons (StyLua enforces it). No pipe-lambda syntax.
+- Type annotations (`---@param`, `---@return`) on public functions.
+- New behaviour comes with a spec that failed before the change.
+
+## Hidden information
+
+Nothing a seat reads may contain the opponent's hand, the deck order, a face-down bid or a secret choice. That holds
+for prompts, logs, and everything the connector sends to an AI opponent.
+
+## Licence
+
+By contributing you agree that your contribution is licensed under the GPL-3.0, like the rest of the code (see
+`LICENSE` and `NOTICE`).

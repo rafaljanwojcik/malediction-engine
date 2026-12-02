@@ -1,0 +1,18 @@
+Malediction Engine
+Copyright (C) 2026 Rafal Wojcik
+
+The code in this repository is licensed under the GNU General Public License, version 3 (see LICENSE).
+
+This is a fan project. It is not an official Malediction product.
+
+Not covered by that licence, and not owned by this project:
+
+- Malediction, its name, its card names and card texts, its rules and FAQ texts and its artwork. They belong to
+  their respective owners. Card data (data/) and rules and FAQ text (docs/reference/) are included with the
+  permission of Malediction's representatives.
+- The official Malediction mod for Tabletop Simulator. The files under mod_extracts/ are unchanged copies of that
+  mod's own scripts and UI and belong to the mod's author. They are included with permission, so that the build
+  can ship the author's script beside the engine.
+- Tabletop Simulator, which belongs to Berserk Games.
+- Claude, which belongs to Anthropic. The connector in scripts/agent_bridge/ is unofficial and is not an Anthropic
+  product.
