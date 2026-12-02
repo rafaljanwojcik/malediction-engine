@@ -65,7 +65,8 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # the connector tests play whole headless games: about 40 minutes on a 4-core PC
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -88,7 +89,7 @@ jobs:
           # the connector reads the rules text in docs/reference, so its tests wait for the docs layer
           if [ -d scripts/agent_bridge/tests ] && [ -f docs/reference/game_rules.md ]; then
             pip install lupa
-            python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"
+            python -m unittest discover -v -s scripts/agent_bridge/tests -p "test_*.py"
           else
             echo "connector not in this layer yet"
           fi
