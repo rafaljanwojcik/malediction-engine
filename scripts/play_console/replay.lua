@@ -34,7 +34,11 @@ local Game = C.game
 
 local files = {}
 do
-    local p = io.popen('dir /b "' .. cmd_dir:gsub("/", "\\") .. '"')
+    local list = 'ls -1 "' .. cmd_dir .. '"'
+    if package.config:sub(1, 1) == "\\" then
+        list = 'dir /b "' .. cmd_dir:gsub("/", "\\") .. '"'
+    end
+    local p = io.popen(list)
     for name in p:lines() do
         local n = name:match("^(%d+)%.lua$")
         if n then

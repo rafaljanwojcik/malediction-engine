@@ -1,0 +1,1406 @@
+"""Agent bridge, game side for the TTS mod: the HttpAdapter (stage 2 S-D, docs/progress/phase_4f.md).
+
+The mod (lua/agent_link.lua) can only make outbound HTTP calls, so it is the CLIENT and this module the server, on
+127.0.0.1 only. The agent-facing core (core.py) sees an ordinary GameAdapter (adapter.py): decision(), answer(),
+view(), query(), stop(). The mod feeds it:
+
+    POST /pair          {code}                      -> {ok, token}       (no token yet; 403 / 410 / 423 / 400)
+    POST /pair_request  {}                          -> {ok, issued}      (no token; a fresh code in the agent's chat)
+    POST /hello         {game_id, seat, protocol}   -> {ok, agent, resumed}  (409: another game is connected)
+    POST /decision      {game_id, <AgentView.payload>}  -> {ok}
+    POST /poll          {game_id, last_id}          -> held up to POLL_HOLD_S:
+                            {kind: "answer", id, gen, code | value} | {kind: "query", qid, req}
+                            | {kind: "idle", agent_seen_s} | {kind: "bye", reason}
+    POST /delivered     {game_id, id, ok, reason}   -> {ok}   (Bot.remote_answer's verdict on an answer)
+    POST /query_result  {game_id, qid, result}      -> {ok}
+    POST /bye           {game_id, reason: "switched" | "over" | "cancel", waited_s, result} -> {ok}
+    POST /snapshot      {game_id, id, gen, snapshot: <lua/agent_snapshot.lua's graph>}  (S178 phase I, the mirror)
+                            -> {ok, writeback, terrain} | {ok: false, fallback: true, why}
+                        The bridge builds the decision's body itself (scripts/agent_bridge/mirror.py) and serves it as if
+                        the mod had posted it; queries for that decision are answered from the same mirror state; every
+                        build's write-back reaches the mod in this reply or in a later poll reply ("writebacks").
+                        `fallback`: the mod builds that decision itself (POST /decision).
+
+Every route is POST with a JSON object body (one check for all: a browser's cross-site JSON POST is preflighted and
+carries an Origin). Every route but /pair and /pair_request needs `Authorization: Bearer <token>`, the token /pair
+returned (a fresh secrets.token_urlsafe(32), compared in constant time; a new pairing replaces it). A request with an
+`Origin` header is refused (403), a body that is not application/json (415), a body too large (413), a game id other
+than the connected one (409).
+
+Pairing: a 6-digit code (secrets.randbelow), shown in the agent's chat (the next reply's notices) and on stderr, valid
+for CODE_TTL_S, usable once; CODE_TRIES wrong codes lock pairing until the bridge restarts. /pair_request issues a new
+code only when none is live, at most one per CODE_REISSUE_S.
+
+No timeout answer (owner decision 3): nothing here ever answers for the agent. A player who switched Blue to the
+built-in bot sends /bye "switched"; the agent's next call says so.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hmac
+import json
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from adapter import SAFE_STR, BadValue, ConsoleAdapter, GameAdapter, check_value
+
+MOD_PORT = 8766
+# (S178 round 8, M-E) 2: the mod echoes each answer's sequence number (round 7 K-C: /delivered `seq`, a refusing
+# re-send's `answer_seq`). A mod of protocol 1 echoes none: its acks are matched the old way (link epoch, id, gen)
+PROTOCOL = 2
+POLL_HOLD_S = 20.0
+CODE_TTL_S = 300.0
+CODE_TRIES = 5
+CODE_REISSUE_S = 10.0
+# LD3-3: a query is computed by TTS inside one frame (MoonSharp: a full view or `kill-plan all` mid-game measured 1.2 s
+# and 2 s in plain Lua headless, 27 s for a `state full` live), then posted back behind the poll. The bound fits a slow
+# table and stays under the session's reply bound (session.CALL_BOUND_S, 110 s): a query not answered by then is "still
+# being computed": asked again (the same query, no new decision since), it waits for that same result and the game is
+# not asked twice.
+QUERY_TIMEOUT_S = 75.0
+MAX_MOD_BODY = 1024 * 1024
+# S178 phase I: a snapshot may be bigger than a decision body
+MAX_SNAPSHOT_BODY = 4 * 1024 * 1024
+# the query ops the mod's AgentLink.QUERY_OPS answers (a mirrored query is checked against the same list): the
+# console's read-only questions without "orders" (the mod's orders are its option list), plus the view
+# (tests/test_mirror.py checks it against lua/agent_link.lua)
+MIRROR_QUERY_OPS = (frozenset(ConsoleAdapter.QUERY_OPS) - {"orders"}) | {"view"}
+WAITED_NOTICE_S = 90.0
+GAME_ID = re.compile(r"^[A-Za-z0-9]{4,40}$")
+NO_TOKEN_ROUTES = ("/pair", "/pair_request")
+ROUTES = (
+    "/pair",
+    "/pair_request",
+    "/hello",
+    "/decision",
+    "/poll",
+    "/delivered",
+    "/query_result",
+    "/bye",
+    "/snapshot",
+    "/decided_by_bot",
+)
+
+
+def clock_text(s: float) -> str:
+    s = max(0, int(s))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def local_host(host) -> bool:
+    """Is a Host header this computer (127.0.0.1 / localhost, any port)? No header is local: a browser always sends
+    one, so only a non-browser client (the mod, a test) omits it."""
+    if host is None:
+        return True
+    name = str(host).strip().lower()
+    m = re.fullmatch(r"([^:]+)(:\d{1,5})?", name)
+    return bool(m) and m.group(1) in LOCAL_HOSTS
+
+
+class ExclusiveHTTPServer(ThreadingHTTPServer):
+    """A threading HTTP server that owns its port alone (fix round B1): no SO_REUSEADDR (on Windows it lets a second
+    socket bind the same port and take requests meant for this one) and, on Windows, SO_EXCLUSIVEADDRUSE."""
+
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+HANDLER_TIMEOUT_S = 60.0  # fix round B7: a client that stops sending mid-request frees its thread
+
+
+class Pairing:
+    """The 6-digit code: issued, verified once, expired, locked after CODE_TRIES wrong codes."""
+
+    def __init__(self, clock=time.monotonic, ttl_s: float = CODE_TTL_S, tries: int = CODE_TRIES):
+        self.clock = clock
+        self.ttl_s = float(ttl_s)
+        self.tries = int(tries)
+        self.code: str | None = None
+        self.issued_at = 0.0
+        self.wrong = 0
+        self.locked = False
+
+    def live(self) -> bool:
+        return self.code is not None and self.clock() - self.issued_at < self.ttl_s
+
+    def issue(self) -> str | None:
+        if self.locked:
+            return None
+        # fix round B7: a live code replaced by a newer one (the agent's `pair` while the player was typing) is
+        # remembered until it would have expired, so typing it is "replaced", never a wrong try
+        self.prev = (self.code, self.issued_at) if self.live() else None
+        self.code = f"{secrets.randbelow(10**6):06d}"
+        self.issued_at = self.clock()
+        return self.code
+
+    prev: tuple | None = None
+
+    def _replaced(self, code: str) -> bool:
+        p = self.prev
+        return (
+            p is not None
+            and self.clock() - p[1] < self.ttl_s
+            and code != self.code
+            and hmac.compare_digest(code.encode(), p[0].encode())
+        )
+
+    def verify(self, code) -> tuple[int, dict]:
+        if self.locked:
+            return 423, {"error": "pairing is locked after too many wrong codes: restart the agent bridge"}
+        if not (isinstance(code, str) and re.fullmatch(r"\d{6}", code)):
+            return 400, {"error": "a code is six digits"}
+        if self._replaced(code):
+            return 410, {"error": "that code was replaced by a newer one: type the newest code the agent shows"}
+        if not self.live():
+            self.code = None
+            return 410, {"error": "no live code: it expired or was used; ask the agent for a new one"}
+        if hmac.compare_digest(code.encode(), self.code.encode()):
+            self.code = None  # once
+            self.prev = None
+            self.wrong = 0  # fix round B7: the count is of wrong codes in a row
+            return 200, {"ok": True}
+        self.wrong += 1
+        left = self.tries - self.wrong
+        if left <= 0:
+            self.locked = True
+            self.code = None
+            return 423, {"error": "pairing is locked after too many wrong codes: restart the agent bridge"}
+        return 403, {"error": "wrong code", "tries_left": left}
+
+
+class HttpAdapter(GameAdapter):
+    """One agent seat of one TTS game, fed by the mod's requests (handle()); see the module doc."""
+
+    def __init__(
+        self,
+        seat: str = "player2",
+        clock=time.monotonic,
+        poll_hold_s: float = POLL_HOLD_S,
+        code_ttl_s: float = CODE_TTL_S,
+        code_tries: int = CODE_TRIES,
+        query_timeout_s: float = QUERY_TIMEOUT_S,
+        reissue_s: float = CODE_REISSUE_S,
+        log=None,
+        mirror=None,
+        mirror_stamp: str | None = None,
+    ):
+        if seat not in ("player1", "player2"):
+            raise ValueError("not a seat")
+        self.seat = seat
+        self.clock = clock
+        self.poll_hold_s = float(poll_hold_s)
+        self.query_timeout_s = float(query_timeout_s)
+        self.reissue_s = float(reissue_s)
+        self.pairing = Pairing(clock, code_ttl_s, code_tries)
+        self.log = log if log is not None else (lambda s: print(s, file=sys.stderr, flush=True))
+        self.cv = threading.Condition()
+        self.token: str | None = None
+        self.fresh_pair = False
+        self.game_id: str | None = None
+        self.cur: dict | None = None  # the decision the mod posted last
+        self.cur_open = False  # posted and not yet answered
+        self.cur_at = 0.0
+        self.cur_events: list = []  # events of posts the agent has not read yet
+        self.posts = 0
+        self.outbox: deque = deque()
+        self.results: dict = {}
+        self.qseq = 0
+        # LD3-3: the queries asked and not yet answered: {request key: (qid, posts when asked, clock when asked)}, and
+        # each one's link epoch (a reconnect ends them)
+        self.q_pending: dict = {}
+        self.q_epoch: dict = {}
+        self.over: dict | None = None
+        self.switched: str | None = None
+        self.notes: list[str] = []
+        self.agent_seen: float | None = None
+        self.mod_seen: float | None = None
+        self.last_code_at = -1e9
+        self.waited_told: set = set()
+        self.stopped = False
+        self.server = None
+        # fix round B3-B6: the link's epoch (bumped by every hello), the decision the agent was last handed
+        # (id, gen, epoch), the answer on its way to the mod, and the agent side's "show the next view in full" hook
+        self.link_epoch = 0
+        # (round 8, M-E) the protocol the connected mod's hello named (None: before any hello)
+        self.mod_protocol = None
+        self._old_protocol_said = False
+        self.ended_id: str | None = None
+        self.served: tuple | None = None
+        self.epoch_served: int | None = None
+        self.ans: dict | None = None
+        # (round 6 part three, P1) the refusals the agent was told by a /delivered ack. (round 7, REVIEW7B K-C / C8) a
+        # map {(epoch, id, gen): count}, cleared with the other per-link memories at every hello
+        self.refusals_told: dict = {}
+        self.aseq = 0
+        self.on_relink = None
+        self.silent_told: float | None = None
+        self.stats = {"decisions": 0, "answers": 0, "queries": 0, "refused": 0, "polls": 0}
+        # S178 phase I: the mirror (a factory of mirror.MirrorSession, or None), its code stamp, whether the connected
+        # mod sends snapshots (its hello's stamp equals ours), the decision the mirror holds, the write-backs owed
+        self.mirror_factory = mirror
+        self.mirror = None
+        self.mirror_stamp = mirror_stamp
+        if mirror is not None and mirror_stamp is None:
+            try:
+                import mirror as _mirror_mod
+
+                self.mirror_stamp = _mirror_mod.code_stamp()
+            except Exception:
+                self.mirror_factory = None
+        self.mirror_on = False
+        self._stamp_said: str | None = None
+        # (round 3) a build of the mod's decision (rows and body) past this many seconds is logged (never cut: the mod
+        # holds its clock and waits; a local build in TTS would freeze it far longer)
+        self.mirror_build_log_s = 60.0
+        # the decision the mirror holds: its id and the mod's capture serial (write-backs are matched by both)
+        self.mirror_id = None
+        self.mirror_serial = None
+        # (S178 round 8, M-D) the open decision the mod KEPT shown after its re-send had no build here (round 7 K-D:
+        # the mod keeps the rows it installed): (link epoch, id). Its queries go to the mod, as with the mirror off
+        self.mirror_kept: tuple | None = None
+        self.wb_out: list = []
+        # (round 4, F-B) the highest capture serial the mod has named (a hello, a /decision, a /snapshot): a build of
+        # a lower one is never shown; and the build of each /snapshot serial, so a retry of it is answered from it
+        self.mod_serial = None
+        self.snap_builds: dict = {}
+        # (round 4, F-A) the decisions the built-in bot took for the agent seat. (round 5, REVIEW5A G-B) keyed by
+        # (link epoch, id, gen) and cleared by every hello: a load of an earlier save or a new game whose ids start
+        # again never meets an old entry: {(epoch, id, gen): reason}
+        self.bot_decided: dict = {}
+        self.mod_vm = None
+        # one lock over a load and its build, and over each query: a query never runs between them
+        self.mirror_lock = threading.Lock()
+        # (round 5) the session's trail hook (Session.start_mod_game): bridge-side records, never the agent's text
+        self.trail = None
+        # S183 (battle reports): the session's markers hook, rec(event, **fields) -- what this adapter observes of each
+        # decision, when (time.time(), rec.py's clock): "capture" (the mod's post of a decision arrived and was taken),
+        # "answer" (an answer queued for the mod), "delivered" (the mod's ack of it), "bot" (the built-in bot took a
+        # decision), "ended" (the game's /bye). Never part of anything the agent or the mod reads.
+        self.rec = None
+        # the arrival time of the /decision or /snapshot post being handled (one per handler thread)
+        self._tl = threading.local()
+        # S178 E2: the query recorded agent games ask first after a decision (scripts/cache/bridge_games: `view`,
+        # 621 of 1160 first requests, and again as the second), built right after the body, before it is asked.
+        # Exact: a view writes nothing back (measured) and the same view gives the same text, so the warm result is
+        # the one a query on demand would give; any other query first drops it.
+        self.mirror_warm = None
+        self.stats["mirror_warm_hits"] = 0
+        self.stats.update({"snapshots": 0, "mirrored": 0, "fallbacks": 0, "mirror_queries": 0, "bot_decided": 0})
+
+    # ------------------------------------------------------------------ pairing
+    def new_code(self) -> str:
+        """Issue a fresh code (the agent's `pair`, the start, a /pair_request) and say it in the next reply."""
+        with self.cv:  # an RLock: /pair_request holds it across its due-check and this call
+            code = self.pairing.issue()
+            self.last_code_at = self.clock()
+        if code is None:
+            text = "PAIRING is locked after too many wrong codes: restart the agent bridge"
+        else:
+            text = (
+                f"PAIRING CODE {code}: ask the player to type it into the TTS pairing panel (Rules engine ON, "
+                f"Clash vs Bot, Hard); it works once, for {int(self.pairing.ttl_s // 60)} minutes"
+            )
+        self.log(f"[agent bridge] {text}")
+        with self.cv:
+            self.notes.append(text)
+        return text
+
+    def notices(self) -> list[str]:
+        """Lines for the agent's next reply (pairing codes, connections, a switch, a long wait); drained."""
+        with self.cv:
+            out, self.notes = self.notes, []
+        return out
+
+    def connected(self) -> bool:
+        return self.token is not None and self.game_id is not None and not self.stopped
+
+    # ------------------------------------------------------------------ the mod's requests
+    def handle(self, path: str, headers, body_bytes: bytes) -> tuple[int, dict]:
+        """One mod request: (status, reply object). Never raises."""
+        try:
+            return self._handle(path, headers, body_bytes)
+        except Exception as e:  # a bad request is the mod's problem, never the server's
+            return 400, {"error": f"bad request ({type(e).__name__})"}
+
+    def _handle(self, path: str, headers, body_bytes: bytes) -> tuple[int, dict]:
+        route = path.split("?", 1)[0]
+        if headers.get("Origin") is not None:
+            return 403, {"error": "requests from a web page are refused"}
+        if not local_host(headers.get("Host")):
+            # fix round B7: a DNS-rebinding page reaches 127.0.0.1 under its own host name
+            return 403, {"error": "requests addressed to another host are refused"}
+        if route not in ROUTES:
+            return 404, {"error": "no such route"}
+        if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return 415, {"error": "the body must be application/json"}
+        if len(body_bytes or b"") > (MAX_SNAPSHOT_BODY if route == "/snapshot" else MAX_MOD_BODY):
+            return 413, {"error": "body too large"}
+        try:
+            # fix round B7: a stray byte in a card label must not refuse a whole decision
+            # (S178: a snapshot keeps its bytes -- the mirror decodes exactly what the mod wrote: surrogateescape)
+            errs = "surrogateescape" if route == "/snapshot" else "replace"
+            body = json.loads((body_bytes or b"{}").decode("utf-8", errors=errs))
+        except ValueError:
+            return 400, {"error": "the body is not JSON"}
+        if not isinstance(body, dict):
+            return 400, {"error": "the body must be a JSON object"}
+        if route not in NO_TOKEN_ROUTES:
+            auth = headers.get("Authorization") or ""
+            got = auth[7:].encode() if auth.startswith("Bearer ") else b""
+            tok = self.token
+            if not (tok and got and hmac.compare_digest(got, tok.encode())):
+                return 401, {"error": "missing or wrong token"}
+        with self.cv:
+            self.mod_seen = self.clock()
+        if route == "/pair":
+            return self._pair(body)
+        if route == "/pair_request":
+            return self._pair_request()
+        if route == "/hello":
+            return self._hello(body)
+        if self.game_id is None or body.get("game_id") != self.game_id:
+            return 409, {"error": "not the connected game (say hello first)"}
+        if self._other_vm(body):
+            # (round 7, REVIEW7A L-B) EVERY post of another Lua VM than the latest hello's (a TTS load replaced it) is
+            # dropped: never an answer handed to it, never its ack, result, bye or bot notice read
+            if route == "/poll":
+                return 200, {"kind": "idle", "moved_on": True}
+            return 200, {"ok": False, "moved_on": True, "why": "a post of the mod before it was loaded again"}
+        return getattr(self, "_r_" + route[1:])(body)
+
+    def _pair(self, body: dict) -> tuple[int, dict]:
+        with self.cv:
+            status, reply = self.pairing.verify(body.get("code"))
+            if status != 200:
+                return status, reply
+            self.token = secrets.token_urlsafe(32)
+            self.fresh_pair = True  # the next hello may start a NEW game (the player typed this bridge's code)
+            return 200, {"ok": True, "token": self.token, "protocol": PROTOCOL}
+
+    def _pair_request(self) -> tuple[int, dict]:
+        with self.cv:  # fix round B7: the due-check and the issue under one lock (two requests, one code)
+            due = (
+                not self.pairing.live()
+                and not self.pairing.locked
+                and self.clock() - self.last_code_at >= self.reissue_s
+            )
+            if due:
+                self.new_code()
+        return 200, {"ok": True, "issued": bool(due)}
+
+    def _hello(self, body: dict) -> tuple[int, dict]:
+        gid, seat = body.get("game_id"), body.get("seat")
+        if not (isinstance(gid, str) and GAME_ID.match(gid)):
+            return 400, {"error": "a game id is 4 to 40 letters and digits"}
+        if seat != self.seat:
+            return 400, {"error": f"this bridge plays {self.seat}"}
+        with self.cv:
+            # (round 4, F-B) a hello starts the mod's serials again for this link (a TTS load restarts them at 1); a
+            # build begun on the old link is never shown (the link epoch below)
+            hs = body.get("serial")
+            self.mod_serial = hs if isinstance(hs, int) and not isinstance(hs, bool) else None
+            # (round 5, REVIEW5B H-F) the mod's Lua VM token: only posts of this VM count from now on (a late post of
+            # the VM before a TTS load never moves the serials of the new one)
+            vm = body.get("vm")
+            self.mod_vm = vm if isinstance(vm, str) else None
+            # (round 8, M-E) the mod's protocol: one of protocol 1 echoes no answer number
+            pr = body.get("protocol")
+            self.mod_protocol = pr if isinstance(pr, int) and not isinstance(pr, bool) else None
+            old_mod = self.mod_protocol is not None and self.mod_protocol < 2
+            say_old = old_mod and not self._old_protocol_said
+            self._old_protocol_said = self._old_protocol_said or old_mod
+            self.snap_builds = {}
+            fresh, self.fresh_pair = self.fresh_pair, False
+            if self.game_id is not None and gid != self.game_id:
+                if not fresh:
+                    return 409, {"error": "another game is connected: end it first (bye) or restart the bridge"}
+                # a new pairing and a new game id: the player started another game at the table (the old one was
+                # left without a bye); it replaces the old one, and the agent is told
+                self.notes.append(f"a NEW game replaced game {self.game_id} (it was left without an end)")
+                self.game_id = None
+                self.cur, self.cur_open, self.cur_events = None, False, []
+                self.over, self.switched = None, None
+            resumed = self.game_id == gid
+            self.game_id = gid
+            if not resumed and (gid != self.ended_id or fresh):
+                # fix round B2: a new game (after a /bye, or the first one): nothing of an earlier game is left.
+                # Verifier round V1: so is the game that ended saying hello again after a fresh pairing -- the player
+                # loaded a save of it (after a /bye the mod has no token, so its every later hello follows a pairing).
+                # A save from before the end goes on; a reloaded FINISHED game re-sends its own bye "over".
+                if gid == self.ended_id:
+                    self.notes.append(f"game {gid}, which had ended, was loaded again from a save")
+                self.over, self.switched, self.ended_id = None, None, None
+                self.cur, self.cur_events = None, []
+            # whatever was on its way to the old connection is stale: answers are refused by the engine anyway,
+            # a query is told the mod reconnected
+            for item in list(self.outbox):
+                if item.get("kind") == "query":
+                    self.results[item["qid"]] = {"error": "the mod reconnected; ask again"}
+            # LD3-3: a query the old connection was computing is never answered on this one
+            for k, (q, _p, _t) in list(self.q_pending.items()):
+                if q not in self.results:
+                    self.results[q] = {"error": "the mod reconnected; ask again"}
+                del self.q_pending[k]
+            self.outbox.clear()
+            self.cur_open = False
+            # (round 5, REVIEW5A G-B) the per-decision memories of the old link are never read on the new one: the
+            # bot-taken decisions, the mod's acks, the "waited" notices (each keyed by an id the mod may reuse)
+            self.bot_decided = {}
+            self.refusals_told = {}
+            self.waited_told = set()
+            # fix round B4/B5: an answer not yet confirmed by the mod did not reach this connection (or is unknown):
+            # its answer() says so; and the decision the agent read is no longer answerable until it reads again
+            if self.ans is not None and self.ans.get("ack") is None:
+                self.ans["lost"] = True
+            self.served = None
+            self.link_epoch += 1
+            seen = self.agent_seen is not None and self.clock() - self.agent_seen < 120
+            self.notes.append(
+                "the TTS mod reconnected (after a reload or a new pairing): your unit codes may have been renumbered"
+                if resumed
+                else f"the TTS mod connected: you play {self.seat}"
+            )
+            self.cv.notify_all()
+        if say_old:
+            self.log(
+                f"[agent bridge] the TTS mod speaks protocol {self.mod_protocol} (this bridge: {PROTOCOL}): its "
+                "answers are acknowledged by decision only (update the mod for the answer numbers)"
+            )
+        reply = {"ok": True, "agent": "connected" if seen else "none", "resumed": resumed}
+        # S178 phase I: snapshots only from a mod whose code is ours (its build's stamp), with a mirror to load them
+        said = False
+        with self.cv:
+            self.mirror_on = bool(
+                self.mirror_factory is not None and self.mirror_stamp and body.get("stamp") == self.mirror_stamp
+            )
+            if not resumed:
+                # a new link to a new game: nothing the mirror held is owed; a resumed link keeps the write-backs
+                # still owed for the decision the mod holds (review B minor)
+                self.mirror_id, self.mirror_serial = None, None
+                self.wb_out = []
+            need_new = self.mirror_on and (self.mirror is None or not resumed)
+        if need_new:
+            # (round 6, REVIEW6B J-E) the new mirror replaces the old one only between builds: under mirror_lock
+            # (taken before cv, the order of every other path), so a build under way finishes on the mirror it loaded
+            with self.mirror_lock:
+                try:
+                    new = self.mirror_factory()
+                except Exception:
+                    new = None
+                with self.cv:
+                    self.mirror = new
+                    # (a late close of the old mirror's build never reaches the new one: _close_own)
+                    self.mirror_loaded = None
+                    if new is None:
+                        self.mirror_on = False
+        with self.cv:
+            if self.mirror_on:
+                reply["mirror"] = {"stamp": self.mirror_stamp}
+            elif self.mirror_factory is not None and self.mirror_stamp and isinstance(body.get("stamp"), str):
+                # (round 3) another code: the mod is told (one chat line there) and the bridge says so once
+                reply["mirror"] = {"stamp": self.mirror_stamp, "mismatch": True}
+                said = body.get("stamp") != self._stamp_said
+                self._stamp_said = body.get("stamp")
+        if said:
+            self.log(
+                "[agent bridge] the TTS mod runs other game code than this bridge (stamp "
+                f"{str(body.get('stamp'))[:16]} vs {str(self.mirror_stamp)[:16]}): it builds every decision itself"
+            )
+        return 200, reply
+
+    def _note_serial(self, serial) -> None:
+        """(round 4, F-B) the mod's rising capture serial, as a hello, a /decision or a /snapshot names it (under cv)."""
+        if (
+            isinstance(serial, int)
+            and not isinstance(serial, bool)
+            and (self.mod_serial is None or serial > self.mod_serial)
+        ):
+            self.mod_serial = serial
+
+    def _other_vm(self, body: dict) -> bool:
+        """(round 5, H-F) a post of another Lua VM than the latest hello's (under cv or not: one read)."""
+        return self.mod_vm is not None and body.get("vm") != self.mod_vm
+
+    def _r_decision(self, body: dict) -> tuple[int, dict]:
+        self._tl.t_post = time.time()  # S183: a marker's t_snapshot
+        if self._other_vm(body):
+            return 200, {"ok": False, "moved_on": True}
+        d = {k: v for k, v in body.items() if k not in ("game_id", "protocol", "serial", "vm")}
+        with self.cv:
+            # a decision the mod built itself (its mirror is off): the mirror holds nothing for it
+            self._note_serial(body.get("serial"))
+            self.mirror_id, self.mirror_serial = None, None
+        return self._accept_decision(d)
+
+    def _r_decided_by_bot(self, body: dict) -> tuple[int, dict]:
+        """(round 4, F-A) the mod could not have this decision built by the mirror: the built-in bot took it. Counted,
+        one log line; the agent's answer to it gets one plain sentence; the agent keeps the next decisions."""
+        did = body.get("id")
+        why = body.get("reason") if isinstance(body.get("reason"), str) else "the bridge could not build it"
+        why = why[:160]
+        # (round 5, L1) what the mod refused (a rule or a path name): the log and the trail, never the agent's text
+        detail = body.get("detail") if isinstance(body.get("detail"), str) else None
+        detail = re.sub(r"[^ -~]", "?", detail[:200]) if detail else None
+        with self.cv:
+            self.stats["bot_decided"] += 1
+            gen = body.get("gen")
+            if isinstance(did, int) and not isinstance(did, bool):
+                self.bot_decided[(self.link_epoch, did, gen)] = why
+                if self.cur is not None and self.cur.get("id") == did:
+                    self.cur_open = False
+                if self.mirror_id == did:
+                    self.mirror_id, self.mirror_serial = None, None
+            if body.get("mirror_off") is True:
+                # (round 5, REVIEW5B H-B) the mod builds every decision itself from now on: so does this bridge's
+                # query path (queries go to the mod, as before the mirror) until a hello turns the mirror on again
+                self.mirror_on = False
+                self.mirror_id, self.mirror_serial = None, None
+                self.notes.append(
+                    "the game could not have several decisions in a row built here: it builds them itself from now on "
+                    "(it may pause briefly); a reconnect turns this back"
+                )
+            self.cv.notify_all()
+        self.log(
+            f"[agent bridge] decision {did} was taken by the built-in bot: {why}" + (f" ({detail})" if detail else "")
+        )
+        # (round 5, REVIEW5B H-E) the bot may have acted against the mirror's plans for the seat: they start again
+        mi = self.mirror
+        ah = getattr(mi, "after_handover", None) if mi is not None else None
+        if callable(ah):
+            with self.mirror_lock, contextlib.suppress(Exception):
+                ah()
+        self._trail("decided_by_bot", {"id": did, "reason": why, "detail": detail})
+        self._rec("bot", id=did, gen=body.get("gen"), reason=why, t=time.time())
+        return 200, {"ok": True}
+
+    def _rec(self, event: str, **fields) -> None:
+        """S183: one observation for the session's markers (never raises into the game)."""
+        fn = self.rec
+        if callable(fn):
+            with contextlib.suppress(Exception):
+                fn(event, **fields)
+
+    def _trail(self, kind: str, args: dict, reply: str = "") -> None:
+        """(round 5) a bridge-side record in the session's trail (agent_trail.jsonl; never what the agent reads)."""
+        fn = self.trail
+        if callable(fn):
+            with contextlib.suppress(Exception):
+                fn(kind, args, reply)
+
+    # (round 5, REVIEW5A G-C) the reason CODE the mod maps to its own sentence (lua/agent_link.lua AL.BOT_REASONS);
+    # the mod never shows or stores the bridge's text
+    FALLBACK_CODES = {
+        "the mirror is off": "off",
+        "a snapshot is a JSON object with its decision id and serial": "bad_snapshot",
+        "the build of this snapshot failed": "build_failed",
+        "the mirror could not build this decision": "build_failed",
+        "stale code": "stale_code",
+        "the mirror could not load the snapshot": "load_failed",
+        "the mirror could not load it": "load_failed",
+        "this decision needs the live engine": "needs_engine",
+        "the mirror built another decision": "other_decision",
+        "the decision was refused": "refused",
+    }
+
+    def _snapshot_fallback(self, why: str, decision: bool = False) -> tuple[int, dict]:
+        with self.cv:
+            self.stats["fallbacks"] += 1
+            self.mirror_id, self.mirror_serial = None, None
+        out = {"ok": False, "fallback": True, "why": why, "code": self.FALLBACK_CODES.get(why, "other")}
+        if decision:
+            # (REVIEW3B m5) this decision needs the live engine: not a sign of a broken bridge
+            out["decision"] = True
+        return 200, out
+
+    def _r_snapshot(self, body: dict) -> tuple[int, dict]:
+        """S178: build the decision's body (phase II: and its rows) from the mod's snapshot. Privacy: the snapshot
+        is a local here, never stored, logged or echoed; a failure is told in fixed words. Every failure is a 200
+        fallback (the mod builds it itself), never an error status: a 4xx would have the mod send it again."""
+        self._tl.t_post = time.time()  # S183: a marker's t_snapshot (the post's arrival, before its build)
+        snap = body.pop("snapshot", None)
+        sid, sgen, serial = body.get("id"), body.get("gen"), body.get("serial")
+        if self._other_vm(body):
+            return 200, {"ok": False, "moved_on": True, "why": "a post of the mod before it was loaded again"}
+        body = None
+        if not self.mirror_on or self.mirror is None:
+            return self._snapshot_fallback("the mirror is off")
+        if not isinstance(snap, dict) or not isinstance(sid, int) or not isinstance(serial, int):
+            return self._snapshot_fallback("a snapshot is a JSON object with its decision id and serial")
+        with self.cv:
+            # (round 4, F-B) a retry (status 0 / 5xx) of a capture whose build is under way or done: answered from
+            # that build, never built twice; a capture older than one the mod named since: never built
+            got = self.snap_builds.get(serial)
+            build = got is None
+            epoch0 = self.link_epoch
+            if build:
+                if self.mod_serial is not None and serial < self.mod_serial:
+                    return 200, {"ok": False, "moved_on": True, "why": "a newer post of the mod replaced it"}
+                self._note_serial(serial)
+                got = {"done": threading.Event(), "reply": None}
+                self.snap_builds = {serial: got}
+        if not build:
+            got["done"].wait(self.mirror_build_log_s * 3)
+            rep_ = got["reply"]
+            return (200, rep_) if rep_ is not None else self._snapshot_fallback("the build of this snapshot failed")
+        try:
+            code, rep_ = self._build_snapshot(snap, sid, sgen, serial, epoch0)
+        except Exception:
+            code, rep_ = self._snapshot_fallback("the mirror could not build this decision")
+        self._note_kept(sid, rep_)
+        got["reply"] = rep_
+        got["done"].set()
+        return code, rep_
+
+    def _note_kept(self, sid, rep_) -> None:
+        """(round 8, M-D) a /snapshot of the decision the agent was shown fell back (no build here): the mod keeps that
+        decision open on the rows it installed (or hands it to the bot, and says so: /decided_by_bot closes it). Until
+        a build of it is shown again, its queries are the mod's (design call H-B, as the mirror-off bridge)."""
+        if not (isinstance(rep_, dict) and rep_.get("fallback")):
+            return
+        with self.cv:
+            if self.cur_open and self.cur is not None and self.cur.get("id") == sid:
+                self.mirror_kept = (self.link_epoch, sid)
+
+    def _build_snapshot(self, snap, sid, sgen, serial, epoch0=None) -> tuple[int, dict]:
+        """One /snapshot's build (_r_snapshot): load, rows and body; shown only while its serial is still the mod's
+        newest (round 4, F-B)."""
+        try:
+            # (the mod's own bytes are what the mirror decodes: the adapter's JSON reader kept every character)
+            text = json.dumps(snap, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogateescape")
+            snap = None
+            with self.mirror_lock:
+                t_build = time.monotonic()
+                # (round 6, REVIEW6B J-E) one mirror object for the whole build (bound once, under the lock)
+                mi = self.mirror
+                if mi is None:
+                    return self._snapshot_fallback("the mirror is off")
+                r = mi.load(text, stamp=self.mirror_stamp)
+                # (round 5, REVIEW5B H-J) the serial the mirror holds now: a late close names its own
+                self.mirror_loaded = serial
+                text = None
+                if not r.get("ok"):
+                    return self._snapshot_fallback(r.get("why") or "the mirror could not load it")
+                pj, wb, stubs, _rows = mi.payload_rows()
+                took = time.monotonic() - t_build
+                if took > self.mirror_build_log_s:
+                    self.log(f"[agent bridge] a slow decision build: {took:.0f} s (the mod waited for it)")
+            d = json.loads(pj)
+            # (phase II: the rows' recipes ride inside the write-back's graph)
+            wbo = json.loads(wb) if wb else None
+        except Exception:
+            return self._snapshot_fallback("the mirror could not build this decision")
+        if stubs or not isinstance(d, dict) or d.get("status") != "decision":
+            self._close_own(serial)
+            # (round 5, L2) why, in the bridge's log: the stub calls and the build's own refusal (the mirror's state is
+            # a seat-redacted snapshot; its words are the engine's refusal reason, never a value of the snapshot)
+            what = (d.get("none") or d.get("fault") or d.get("error") or "") if isinstance(d, dict) else ""
+            what = re.sub(r"[^ -~]", "?", str(what))[:160]
+            self.log(
+                f"[agent bridge] decision {sid} needs the live engine: {int(stubs or 0)} call(s) of the live engine"
+                + (f"; {what}" if what else "")
+            )
+            return self._snapshot_fallback("this decision needs the live engine", decision=True)
+        if d.get("id") != sid or d.get("gen") != sgen:
+            # the body the mirror built is not the decision the mod posted
+            self._close_own(serial)
+            return self._snapshot_fallback("the mirror built another decision")
+        late = False
+        with self.cv:
+            late = (self.mod_serial is not None and serial < self.mod_serial) or (
+                epoch0 is not None and epoch0 != self.link_epoch
+            )
+            if not late:
+                # (round 3) named before the accept: a query that arrives right after the agent sees the decision is
+                # the mirror's (never routed to the mod); unnamed again if the accept fails
+                self.mirror_id, self.mirror_serial = sid, serial
+                self.mirror_warm = None
+                code, rep_ = self._accept_decision_locked(d)
+        if late:
+            # (round 4, F-B, M-2) the mod posted something newer (or said hello) while this was built: never shown,
+            # logged; (round 5, H-J) its close is its own decision's, under the mirror's lock (never inside cv)
+            self._close_own(serial)
+            self.log(f"[agent bridge] a late build of decision {sid} was dropped (the mod had moved on)")
+            return 200, {"ok": False, "moved_on": True, "why": "a newer post of the mod replaced it"}
+        if code != 200:
+            return self._snapshot_fallback("the decision was refused")
+        with self.cv:
+            self.stats["snapshots"] += 1
+            self.stats["mirrored"] += 1
+        threading.Thread(target=self._warm_view, args=(sid, serial), daemon=True).start()
+        out = {"ok": True, "id": sid, "serial": serial, "terrain": r.get("terrain")}
+        if wbo is not None:
+            out["writeback"] = wbo
+        return 200, out
+
+    def _close_own(self, serial) -> None:
+        """(round 5, REVIEW5B H-J) close the mirror's decision only if it is still this build's (under mirror_lock: a
+        newer build may have loaded its own meanwhile)."""
+        with self.mirror_lock:
+            if getattr(self, "mirror_loaded", None) == serial and self.mirror is not None:
+                self.mirror.close_decision()
+                # (round 5, REVIEW5B H-D) the build the agent never saw leaves no memory behind
+                rb = getattr(self.mirror, "rollback_build", None)
+                if callable(rb):
+                    rb()
+
+    def _accept_decision(self, d: dict) -> tuple[int, dict]:
+        with self.cv:
+            return self._accept_decision_locked(d)
+
+    def _accept_decision_locked(self, d: dict) -> tuple[int, dict]:
+        """(under cv)"""
+        if d.get("status") != "decision" or not isinstance(d.get("id"), int) or not isinstance(d.get("options"), list):
+            return 400, {"error": "a decision has status, id and options"}
+        ev = list(d.pop("events", None) or [])
+        a = self.ans
+        told = self._refusal_told(d)
+        # (round 7, REVIEW7B K-C) a re-send names the answer it refuses (answer_seq, the number this bridge gave it):
+        # a refusal of an EARLIER answer than the one out now is not that answer's outcome
+        rs = self._int(d.get("answer_seq"))
+        earlier = a is not None and rs is not None and rs != a.get("seq")
+        if (
+            a is not None
+            and (not d.get("refused") or told or earlier)
+            and a.get("epoch") == self.link_epoch  # (a hello, which marks an answer lost, starts a new epoch)
+            and a["ack"] is not False
+            and (a["item"].get("id"), a["item"].get("gen")) == (d["id"], d.get("gen"))
+        ):
+            # verifier round V2: the decision the agent answered, sent again on this link (the mod's retry of a
+            # post that was processed, or its stall recovery): its answer is on its way or confirmed, so it is
+            # not open again. A refusal, a new generation or a new link (a reload) is news.
+            # (round 6 part three, P1) a refusal the agent was already told by its /delivered ack is not news: with
+            # the mirror on, the mod posts a refused answer's /delivered in the tick it refuses it and the re-sent
+            # decision frames later, so an answer the agent sent meanwhile is not refused by that re-send (its own
+            # outcome is still to come); the re-send's events are kept for the next reply
+            if told or earlier:
+                self.cur_events += [str(e) for e in ev]
+            return 200, {"ok": True}
+        if self.over is not None or self.switched is not None:
+            # verifier round V1: the mod posts a decision only while its game is live: an end recorded for this
+            # game is stale (a hello without a fresh pairing kept it; the save predates the end)
+            self.over, self.switched, self.ended_id = None, None, None
+        if self.cur_open and self.cur is not None and self.cur.get("id") == d["id"] and not d.get("refused"):
+            # the same decision sent again (a re-pairing, a stale answer): its events are not news twice
+            ev = []
+        self.cur_events += [str(e) for e in ev]
+        self.cur = d
+        self.cur_open = True
+        self.cur_at = self.clock()
+        self.posts += 1
+        self.stats["decisions"] += 1
+        view = d.get("view") if isinstance(d.get("view"), dict) else {}
+        self._rec(
+            "capture",
+            id=d.get("id"),
+            gen=d.get("gen"),
+            epoch=self.link_epoch,
+            type=d.get("type"),
+            round=d.get("round", view.get("round")),
+            phase=d.get("phase", view.get("phase")),
+            t_post=getattr(self._tl, "t_post", None),
+            refused=bool(d.get("refused")),
+        )
+        self.cv.notify_all()
+        return 200, {"ok": True}
+
+    def _r_poll(self, _body: dict) -> tuple[int, dict]:
+        deadline = time.monotonic() + self.poll_hold_s
+        with self.cv:
+            self.stats["polls"] += 1
+            while not self.outbox and not self.stopped:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.cv.wait(min(left, 1.0))
+            wbs, self.wb_out = self.wb_out, []
+            if self.outbox:
+                item = self.outbox.popleft()
+                if self.ans is not None and item is self.ans["item"]:
+                    self.ans["served"] = True  # handed to a poll reply (which may still be lost: answer() re-opens)
+                if wbs:
+                    # S178 phase I: the mirror's write-backs, applied by the mod before the item
+                    item = dict(item, writebacks=wbs)
+                return 200, item
+            if self.stopped:
+                return 200, {"kind": "bye", "reason": "the bridge stopped"}
+            seen = None if self.agent_seen is None else int(self.clock() - self.agent_seen)
+            reply = {"kind": "idle", "agent_seen_s": seen}
+            if wbs:
+                reply["writebacks"] = wbs
+            return 200, reply
+
+    def _refusal_told(self, d: dict) -> bool:
+        """(under cv; round 6 part three, P1) is decision body `d` a refusal the agent was already told by a /delivered
+        ack (the same link epoch, id and generation, and no more refusals than that ack counted)?"""
+        n = self._int(d.get("refusals"))
+        if not d.get("refused") or n is None:
+            return False
+        t = self.refusals_told.get((self.link_epoch, d.get("id"), d.get("gen")))
+        return t is not None and n <= t
+
+    @staticmethod
+    def _int(v) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    def _ack_is_ans(self, body: dict) -> bool:
+        """(under cv; round 7, REVIEW7B K-C / REVIEW7A L-B) is this /delivered the ack of the answer out now: the same
+        link epoch, decision id, generation AND the answer's own sequence number (never the id alone)?"""
+        a = self.ans
+        if self.mod_protocol is not None and self.mod_protocol < 2:
+            # (round 8, M-E) a mod of protocol 1 echoes no answer number: the old way, (link epoch, id, gen) -- never
+            # the id alone (REVIEW7A L-B)
+            return (
+                a is not None
+                and a.get("epoch") == self.link_epoch
+                and body.get("id") == a["item"].get("id")
+                and body.get("gen") == a["item"].get("gen")
+            )
+        return (
+            a is not None
+            and a.get("epoch") == self.link_epoch
+            and self._int(body.get("seq")) is not None
+            and body.get("seq") == a.get("seq")
+            and body.get("id") == a["item"].get("id")
+            and body.get("gen") == a["item"].get("gen")
+        )
+
+    def _r_delivered(self, body: dict) -> tuple[int, dict]:
+        with self.cv:
+            if self._ack_is_ans(body):
+                a = self.ans
+                a["ack"] = bool(body.get("ok"))
+                a["reason"] = body.get("reason")
+                # (round 6 part three, P1) a refusal ack names the decision's refusal count after it (the mod's
+                # item): that refusal is told to the agent here, so its re-send, when it comes later, is not news
+                n = self._int(body.get("refusals"))
+                if not body.get("ok") and n is not None:
+                    key = (a.get("epoch"), a["item"].get("id"), a["item"].get("gen"))
+                    self.refusals_told[key] = max(n, self.refusals_told.get(key, n))
+                self._rec(
+                    "delivered",
+                    seq=a.get("seq"),
+                    id=a["item"].get("id"),
+                    gen=a["item"].get("gen"),
+                    ok=bool(body.get("ok")),
+                    reason=body.get("reason") if isinstance(body.get("reason"), str) else None,
+                    t=time.time(),
+                )
+            if not body.get("ok"):
+                self.stats["refused"] += 1
+            self.cv.notify_all()
+        return 200, {"ok": True}
+
+    def _r_query_result(self, body: dict) -> tuple[int, dict]:
+        res = body.get("result")
+        with self.cv:
+            qid = body.get("qid")
+            # LD3-3: only a query still asked for is kept (a late result of a stale one is dropped, never held)
+            if any(q == qid for q, _p, _t in self.q_pending.values()):
+                self.results[qid] = res if isinstance(res, dict) else {"error": "no result"}
+            self.cv.notify_all()
+        return 200, {"ok": True}
+
+    def _r_bye(self, body: dict) -> tuple[int, dict]:
+        reason = body.get("reason")
+        perf = body.get("perf")
+        if isinstance(perf, str) and perf:
+            # (round 5, L5) the mod's per-step timers at the game's end (step names, counts and milliseconds)
+            perf = re.sub(r"[^\x20-\x7e\n]", "?", perf[:16000])
+            self.log("[agent bridge] the mod's timers at the end of the game:\n" + perf)
+            self._trail("mod_perf", {"report": perf})
+        with self.cv:
+            if reason == "switched":
+                w = body.get("waited_s")
+                after = f" after {clock_text(w)}" if isinstance(w, int | float) and not isinstance(w, bool) else ""
+                self.switched = (
+                    f"the player switched {self.seat} to the built-in bot (Normal){after}; the game goes on without "
+                    "you. Call stop."
+                )
+                self.notes.append("SWITCHED: " + self.switched)
+            elif reason == "over":
+                res = body.get("result") if isinstance(body.get("result"), dict) else {}
+                self.over = {"status": "over", **{k: res.get(k) for k in ("winner", "reason", "round", "mastery")}}
+            else:
+                self.switched = "the player ended the agent game in TTS. Call stop."
+                self.notes.append(self.switched)
+            self.ended_id = self.game_id
+            self.game_id = None  # a new game may say hello now
+            self.cur_open = False
+            self.cv.notify_all()
+        res = body.get("result") if isinstance(body.get("result"), dict) else None
+        self._rec("ended", t=time.time(), reason=reason if isinstance(reason, str) else None, result=res)
+        return 200, {"ok": True}
+
+    # ------------------------------------------------------------------ GameAdapter
+    def _seen(self) -> None:
+        with self.cv:
+            self.agent_seen = self.clock()
+
+    def _ended(self) -> dict | None:
+        if self.over is not None:
+            return dict(self.over)
+        if self.switched is not None:
+            return {"status": "over", "winner": None, "reason": self.switched, "switched": True}
+        return None
+
+    def start(self) -> None:
+        if self.server is not None:
+            self.server.start()
+        self.new_code()
+
+    def _decision_locked(self) -> dict:
+        d = dict(self.cur)
+        d["events"] = self.cur_events
+        d["link_epoch"] = self.link_epoch
+        self.cur_events = []
+        did = d.get("id")
+        if self.clock() - self.cur_at >= WAITED_NOTICE_S and (self.link_epoch, did) not in self.waited_told:
+            self.waited_told.add((self.link_epoch, did))
+            self.notes.append(f"the game waited {clock_text(self.clock() - self.cur_at)} for you")
+        # fix round B4/B6: what the agent was handed (an answer must be to exactly this); a new link since the last
+        # decision handed out: the agent side shows this one in full (unit codes may have been renumbered)
+        self.served = (did, d.get("gen"), self.link_epoch)
+        if self.epoch_served is not None and self.epoch_served != self.link_epoch and callable(self.on_relink):
+            with contextlib.suppress(Exception):  # the agent side's hook never breaks a decision
+                self.on_relink()
+        self.epoch_served = self.link_epoch
+        return d
+
+    def _silence_note(self) -> None:
+        """Fix round B6: a NOTICE (once per silence) when the mod has not been heard from for 3 poll holds."""
+        if self.mod_seen is None or self.game_id is None:
+            return
+        quiet = self.clock() - self.mod_seen
+        if quiet >= 3 * self.poll_hold_s and self.silent_told != self.mod_seen:
+            self.silent_told = self.mod_seen
+            self.notes.append(
+                f"not heard from the TTS mod for {clock_text(quiet)}: TTS may be closed, reloading or paused; the "
+                "player may need to pair again (call pair for a fresh code)"
+            )
+
+    def decision(self, timeout_s: float = 50.0) -> dict:
+        self._seen()
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        with self.cv:
+            while not self.cur_open and self._ended() is None and not self.stopped:
+                left = deadline - time.monotonic()
+                # LD3-2 (b): a newer call of the agent's seat releases the wait
+                if left <= 0 or self.released():
+                    break
+                self.cv.wait(min(left, 1.0))
+            ended = self._ended()
+            if ended is not None:
+                return dict(ended, events=self._drain_events())
+            if self.cur_open and self.cur is not None:
+                return self._decision_locked()
+            if not self.connected():
+                self.notes.append(
+                    "the TTS mod is not connected yet: the player pairs it with the code shown (call pair for a new "
+                    "one); the game waits for you"
+                )
+            else:
+                self._silence_note()
+        return {"status": "waiting"}
+
+    def _drain_events(self) -> list:
+        ev, self.cur_events = self.cur_events, []
+        return ev
+
+    def _bot_why(self, dec_id) -> str | None:
+        """(round 5, REVIEW5A G-B) the reason the mod's bot took decision `dec_id` of THIS link, for the generation the
+        agent holds (the open decision's, else the one it was served); None when it did not (under cv)."""
+        if not str(dec_id).isdigit():
+            return None
+        did = int(dec_id)
+        gen = None
+        if self.cur is not None and self.cur.get("id") == did:
+            gen = self.cur.get("gen")
+        elif self.served is not None and self.served[0] == did:
+            gen = self.served[1]
+        return self.bot_decided.get((self.link_epoch, did, gen))
+
+    def answer(
+        self, dec_id: int, code: str | None = None, value=None, timeout_s: float = 50.0, auto: str | None = None
+    ) -> dict:
+        self._seen()
+        ended = self._ended()
+        if ended is not None:
+            return {"error": "the game is over for this seat", "next": ended}
+        if value is not None:
+            value = check_value(value)
+        elif not (isinstance(code, str) and re.fullmatch(r"\d{1,3}", code)):
+            raise BadValue("an option code is a number")
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        with self.cv:
+            if not self.connected():
+                return {"error": "the TTS mod is not connected", "next": {"status": "waiting"}}
+            why = self._bot_why(dec_id)
+            if why is not None:
+                # (round 4, F-A) the built-in bot took this decision: one plain sentence
+                return {
+                    "error": f"this decision was taken by the built-in bot: {why}; read the next one",
+                    "bot_decided": True,
+                    "next": {"status": "waiting"},
+                }
+            if not (self.cur_open and self.cur is not None and self.cur.get("id") == int(dec_id)):
+                # S180 fix round (REVIEW180B M2): only what is true -- another decision is open, or none is (the
+                # one answered is closed: an answer to it on its way, released, or the game moved on); core.py
+                # names the decision by the number the seat was shown (Core._shown_ids)
+                newer = self.cur_open and self.cur is not None and self.cur.get("id") != int(dec_id)
+                why = "a newer decision is pending" if newer else "it is no longer pending"
+                return {"error": f"stale decision id {dec_id} ({why})", "next": {"status": "waiting"}}
+            if self.served != (int(dec_id), self.cur.get("gen"), self.link_epoch):
+                # fix round B4: the decision under this id is not the one the agent read (the mod re-sent it after a
+                # reload or a reconnect: a new generation, and maybe renumbered codes); nothing is sent
+                return {
+                    "error": f"decision {dec_id} changed since you read it (the TTS mod re-sent it): read it again "
+                    "and answer the new one",
+                    "next": {"status": "waiting"},
+                }
+            # (round 7, REVIEW7B K-C) the answer's sequence number: the mod echoes it in its /delivered and in a re-send
+            # that refuses it; only those are this answer's outcome
+            self.aseq += 1
+            item = {"kind": "answer", "id": int(dec_id), "gen": self.served[1], "seq": self.aseq}
+            if value is not None:
+                item["value"] = value
+            else:
+                item["code"] = code
+            posts0 = self.posts
+            self.cur_open = False
+            ans = {
+                "item": item,
+                "seq": self.aseq,
+                "served": False,
+                "ack": None,
+                "reason": None,
+                "lost": False,
+                "epoch": self.link_epoch,
+            }
+            self.ans = ans
+            self.outbox.append(item)
+            self.stats["answers"] += 1
+            self._rec(
+                "answer",
+                id=item["id"],
+                gen=item["gen"],
+                epoch=self.link_epoch,
+                seq=self.aseq,
+                auto=auto,
+                t=time.time(),
+                type=self.cur.get("type"),
+            )
+            self.cv.notify_all()
+            label = "value"
+            for o in self.cur.get("options") or []:
+                if value is None and o.get("code") == code:
+                    label = o.get("label") or code
+            while True:
+                if ans["lost"]:
+                    # fix round B5: the mod reconnected before it confirmed this answer: it may never have arrived
+                    return {
+                        "error": "the TTS mod reconnected before your answer was confirmed: it did not reach the "
+                        "game; read the decision again (unit codes may have changed)",
+                        "next": {"status": "waiting"},
+                    }
+                if self.posts > posts0 and self.cur_open:
+                    nxt = self._decision_locked()
+                    ev = nxt.pop("events", [])
+                    out = {"delivered": label, "events": ev, "next": nxt}
+                    # the engine marks only a refusal of the agent's own answer: the same id sent again ("unchanged",
+                    # a bad answer) or the same question raised again straight off it ("reraised", a new id)
+                    rs = self._int(nxt.get("answer_seq"))
+                    if nxt.get("refused") and (rs is None or rs == ans["seq"]):
+                        out["refused"], out["reason"] = True, nxt.get("reason")
+                    return out
+                ack = (ans["ack"], ans["reason"]) if ans["ack"] is not None else None
+                bwhy = self._bot_why(dec_id)
+                if ack is not None and not ack[0] and bwhy is not None:
+                    # (round 5, L4; live04 #19) the mod's built-in bot took this decision before the answer was used:
+                    # never the stale decision re-opened ("ap left 2" after the bot moved); the next decision is built
+                    # from the state after the bot's action, so the caller waits for it
+                    return {
+                        "error": f"this decision was taken by the built-in bot: {bwhy}; read the next one",
+                        "bot_decided": True,
+                        "events": self._drain_events(),
+                        "next": {"status": "waiting"},
+                    }
+                if ack is not None and not ack[0]:
+                    # refused before delivery: the same decision is still the one to answer
+                    self.cur_open = True
+                    nxt = self._decision_locked()
+                    ev = nxt.pop("events", [])
+                    return {"delivered": label, "refused": True, "reason": ack[1], "events": ev, "next": nxt}
+                ended = self._ended()
+                if ended is not None:
+                    return {"delivered": label, "events": self._drain_events(), "next": ended}
+                left = deadline - time.monotonic()
+                if self.released() and left > 0 and not self.stopped:
+                    # LD3-2 (b): released by a newer call of the seat: the answer is on its way, nothing re-opened
+                    return {"delivered": label, "events": [], "next": {"status": "waiting"}}
+                if left <= 0 or self.stopped:
+                    if not self.stopped and ans["ack"] is None and self.ans is ans:
+                        if not ans["served"]:
+                            self.notes.append(
+                                "your answer is queued: the TTS mod has not picked it up yet (it is sent when it does)"
+                            )
+                        elif self.posts == posts0 and self.cur is not None and self.cur.get("id") == int(dec_id):
+                            # fix round B3: handed to a poll reply, never confirmed: the reply was probably lost.
+                            # The same decision is open again; the engine refuses a second delivery of one answer
+                            self.cur_open = True
+                            self.ans = None
+                            # verifier round V3: not "delivered": nothing says it reached the game
+                            return {
+                                "error": f"your answer ({label}) was not confirmed by the game: decision {dec_id} is "
+                                "open again; read it and answer it again",
+                                "not_confirmed": label,
+                                "events": [],
+                                "next": {"status": "waiting"},
+                            }
+                    return {"delivered": label, "events": [], "next": {"status": "waiting"}}
+                self.cv.wait(min(left, 1.0))
+
+    def query(self, op: str, **kw) -> dict:
+        self._seen()
+        if op == "orders":
+            # the console's proactive flag for its own chooser wrap; in the mod a proactive window is a prompt
+            return {"ok": True}
+        req = ConsoleAdapter.query_request(op, **kw)
+        return self._ask(req)
+
+    WARM_REQ = {"op": "view", "active": None, "full": False}
+
+    def _warm_view(self, mid, mser) -> None:
+        """Build the decision's view now (E2): kept for the agent's first `view` of this decision."""
+        try:
+            with self.mirror_lock:
+                with self.cv:
+                    if self.mirror_id != mid or self.mirror_serial != mser or self.mirror_warm is not None:
+                        return
+                res, wb, stubs = self.mirror.query(self.WARM_REQ, self.seat)
+                with self.cv:
+                    if self.mirror_id == mid and self.mirror_serial == mser and not stubs:
+                        self.mirror_warm = (mid, mser, res, wb)
+        except Exception:
+            return
+
+    def _mirror_ask(self, req: dict) -> dict | None:
+        """S178 phase I: a query for the decision the mirror holds, answered there (no round trip to TTS); its
+        write-back is owed to the mod. None: not the mirror's to answer (the mod answers it)."""
+        with self.cv:
+            mid, mser = self.mirror_id, self.mirror_serial
+            ok = (
+                self.mirror_on
+                and self.mirror is not None
+                and mid is not None
+                and self.cur_open
+                and self.cur is not None
+                and self.cur.get("id") == mid
+            )
+        if not ok:
+            return None
+        if req.get("op") not in MIRROR_QUERY_OPS:
+            return {"error": "unknown query"}
+        try:
+            with self.mirror_lock:
+                with self.cv:
+                    if self.mirror_id != mid or self.mirror_serial != mser:
+                        return None  # another decision was loaded meanwhile: the mod answers this one
+                    warm = self.mirror_warm
+                    if not (warm and warm[0] == mid and warm[1] == mser and req == self.WARM_REQ):
+                        # another query changes what a later view reads: the warm one is dropped
+                        warm = None
+                        self.mirror_warm = None
+                if warm:
+                    res, wb, stubs = warm[2], warm[3], 0
+                    with self.cv:
+                        self.stats["mirror_warm_hits"] += 1
+                else:
+                    res, wb, stubs = self.mirror.query(req, self.seat)
+        except Exception:
+            res, wb, stubs = None, None, 1
+        if stubs:
+            # the query needed the live engine: this decision's queries go to the mod from here on
+            with self.cv:
+                if self.mirror_id == mid:
+                    self.mirror_id, self.mirror_serial = None, None
+            return None
+        with self.cv:
+            # owed only while the mirror still holds this decision (checked again under the lock)
+            if wb and self.mirror_id == mid and self.mirror_serial == mser:
+                with contextlib.suppress(ValueError):
+                    # (round 4, M-4) each write-back of a capture is cumulative (everything its builds changed since
+                    # the load): only the latest is owed, never a pile
+                    w = json.loads(wb)
+                    self.wb_out = [x for x in self.wb_out if (x.get("id"), x.get("serial")) != (mid, mser)]
+                    self.wb_out.append({"id": mid, "serial": mser, "wb": w})
+                self.cv.notify_all()
+            self.stats["mirror_queries"] += 1
+        try:
+            out = json.loads(res)
+        except ValueError:
+            return {"error": "the query failed"}
+        return out if isinstance(out, dict) else {"error": "the query failed"}
+
+    UNAVAILABLE = (
+        "this query cannot be answered right now (the game is between decisions, or this decision was built in the "
+        "game): ask again at the next decision"
+    )
+
+    def _ask(self, req: dict) -> dict:
+        got = self._mirror_ask(req)
+        if got is not None:
+            return got
+        with self.cv:
+            mirrored = self.mirror_on and self.mirror is not None
+            kept = self.mirror_kept
+            if (
+                mirrored
+                and kept is not None
+                and kept == (self.link_epoch, self.cur.get("id") if self.cur is not None else None)
+                and self.cur_open
+                and self.mirror_id != kept[1]
+            ):
+                # (round 8, M-D) the open decision is shown from the mod's own rows (its re-send had no build here):
+                # its queries go to the mod, as with the mirror off (H-B), never "unavailable"
+                mirrored = False
+            if mirrored:
+                # (round 3, group 3 d) with the mirror on, a query is never computed in TTS (one call there would
+                # freeze the game for seconds): a fixed sentence, counted
+                self.stats["queries_unavailable"] = self.stats.get("queries_unavailable", 0) + 1
+        if mirrored:
+            return {"error": self.UNAVAILABLE, "unavailable": True}
+        deadline = time.monotonic() + self.query_timeout_s
+        key = json.dumps(req, sort_keys=True, default=str)
+        with self.cv:
+            if not self.connected():
+                return {"error": "the TTS mod is not connected"}
+            # LD3-3: a query still being computed (asked before, past its bound): the same query asked again with no
+            # new decision since waits for that result; after a new decision it is stale and asked afresh
+            for k, (q, posts, _t0) in list(self.q_pending.items()):
+                if posts != self.posts or self.link_epoch != self.q_epoch.get(q):
+                    del self.q_pending[k]
+                    self.results.pop(q, None)
+            hit = self.q_pending.get(key)
+            if hit is not None:
+                qid, t_asked = hit[0], hit[2]
+            else:
+                self.qseq += 1
+                qid, t_asked = self.qseq, self.clock()
+                self.q_pending[key] = (qid, self.posts, t_asked)
+                self.q_epoch[qid] = self.link_epoch
+                self.outbox.append({"kind": "query", "qid": qid, "req": req})
+                self.stats["queries"] += 1
+                self.cv.notify_all()
+            while qid not in self.results:
+                left = deadline - time.monotonic()
+                if left <= 0 or self.stopped:
+                    if self.stopped:
+                        self.q_pending.pop(key, None)
+                        return {"error": "the game did not answer the query: the bridge stopped"}
+                    return {
+                        "error": f"the game is still computing this query ({int(self.clock() - t_asked)} s so far: TTS "
+                        "is slow); ask the same again for its result (the game is not asked twice)",
+                        "still_computing": True,
+                    }
+                self.cv.wait(min(left, 1.0))
+            if self.q_pending.get(key, (None,))[0] == qid:
+                del self.q_pending[key]
+            self.q_epoch.pop(qid, None)
+            return self.results.pop(qid)
+
+    def view(self, active: str | None = None, full: bool = False) -> dict:
+        self._seen()
+        if active is not None and not (isinstance(active, str) and SAFE_STR.match(active)):
+            raise BadValue("active must be a unit id")
+        r = self._ask({"op": "view", "active": active, "full": bool(full)})
+        v = r.get("view") if isinstance(r, dict) else None
+        if isinstance(v, dict):
+            return v
+        with self.cv:
+            v = dict((self.cur or {}).get("view") or {})
+            if v and not self.cur_open:
+                # S190 (live11: 'state brief' while waiting showed "ACTIVE M2 ap 0" during the enemy's turn): the view
+                # of a decision already answered; which unit was active then is no fact now
+                v.pop("active", None)
+                # fix round (review m8): the rest is that decision's too (health, positions, counts): the reply says so
+                v["as_of_last_decision"] = True
+                if isinstance(v.get("units"), list):
+                    v["units"] = [
+                        dict(u, active=None) if isinstance(u, dict) and u.get("active") else u for u in v["units"]
+                    ]
+            return v
+
+    def stop(self) -> None:
+        with self.cv:
+            self.stopped = True
+            self.cv.notify_all()
+        if self.server is not None:
+            self.server.close()
+
+
+class ModServer:
+    """The HTTP server the mod talks to: 127.0.0.1 only, one thread per request (a held poll beside a post)."""
+
+    def __init__(self, adapter: HttpAdapter, port: int = MOD_PORT):
+        self.adapter = adapter
+        ad = adapter
+
+        class H(BaseHTTPRequestHandler):
+            timeout = HANDLER_TIMEOUT_S
+
+            def log_message(self, *a):
+                pass
+
+            def _reply(self, code: int, obj: dict):
+                data = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self._reply(405, {"error": "POST only"})
+
+            def do_POST(self):
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > max(MAX_MOD_BODY, MAX_SNAPSHOT_BODY):
+                    self._reply(413, {"error": "body too large"})
+                    return
+                code, obj = ad.handle(self.path, self.headers, self.rfile.read(n))
+                self._reply(code, obj)
+
+        self.httpd = ExclusiveHTTPServer(("127.0.0.1", int(port)), H)
+        self.port = self.httpd.server_address[1]
+        self.thread: threading.Thread | None = None
+        adapter.server = self
+
+    def start(self) -> ModServer:
+        if self.thread is None:
+            self.thread = threading.Thread(target=self.httpd.serve_forever, name="mod-server", daemon=True)
+            self.thread.start()
+        return self
+
+    def close(self) -> None:
+        if self.thread is not None:
+            self.httpd.shutdown()
+            self.thread = None
+        self.httpd.server_close()

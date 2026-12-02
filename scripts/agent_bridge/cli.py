@@ -1,0 +1,394 @@
+"""Agent bridge: a CLI over the same core, for pilots measured through Bash.
+
+    python scripts/agent_bridge/cli.py serve [--port 8765] [--me player1] [--my-seeker sigrith]
+                                             [--bot-seeker thundersteps] [--seed 1] [--no-game]
+    python scripts/agent_bridge/cli.py wait [--timeout 100]
+    python scripts/agent_bridge/cli.py act "move 3,-2" "attack E1" "end"      (or one JSON list)
+    python scripts/agent_bridge/cli.py state [full | brief | terrain]            (--brief = brief)
+    python scripts/agent_bridge/cli.py reach [M3]
+    python scripts/agent_bridge/cli.py rules [topic | card / skill / relic name]
+    python scripts/agent_bridge/cli.py handbook
+    python scripts/agent_bridge/cli.py summary | stop
+    python scripts/agent_bridge/cli.py serve --mod [--mod-port 8766]            (Blue in a live TTS game)
+    python scripts/agent_bridge/cli.py pair                                      (a fresh pairing code)
+
+`serve` runs the game host (one game) on 127.0.0.1 only; every other command is one HTTP request to it and
+prints the reply text.
+
+Two-agent games (both seats piloted, no bot seat):
+
+    python scripts/agent_bridge/cli.py serve --two-seats [--p1-seeker sigrith] [--p2-seeker thundersteps]
+                                             [--seed 1] [--seat-timeout 0] [--pilot1 NAME] [--pilot2 NAME]
+    python scripts/agent_bridge/cli.py --token-file <token file>_player1 wait      (each pilot its own file)
+
+One port, one token per seat (<token file>_player1, <token file>_player2): the token names the seat, so a pilot
+reaches only its own seat; a request body never names a seat (a `seat` field is refused).
+
+Security: any web page in the player's browser can send a request to 127.0.0.1, so the host accepts a request
+only when it carries `Authorization: Bearer <token>` (a fresh secrets.token_urlsafe(32) per serve and seat, written
+to a token file only the user can read, which the client commands read), no `Origin` header (browsers always send
+one on a cross-site POST; this CLI never does) and `Content-Type: application/json`; only the functions in
+FUNCTIONS may be called, and start_game only with the arguments in START_ARGS.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hmac
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from http_adapter import HANDLER_TIMEOUT_S, ExclusiveHTTPServer, local_host  # noqa: E402
+from session import (  # noqa: E402
+    CLIENT_TIMEOUT_S,
+    SEEKERS,
+    START_ARGS,
+    Session,
+    two_seat_sessions,
+)
+
+DEFAULT_PORT = 8765
+TOKEN_FILE = Path(os.environ.get("AGENT_BRIDGE_TOKEN_FILE") or (Path.home() / ".malediction_agent_bridge" / "token"))
+FUNCTIONS = {
+    "wait_for_turn",
+    "act",
+    "state",
+    "reach",
+    "orders",
+    "threats",
+    "odds",
+    "combos",
+    "husks",
+    "kill_plan",
+    "rules",
+    "handbook",
+    "summary",
+    "stop",
+    "concede",
+    "start_game",
+    "pair",  # S-D: a fresh pairing code for the TTS mod
+}
+MAX_BODY = 64 * 1024
+
+
+def write_token(path: Path) -> str:
+    token = secrets.token_urlsafe(32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # created for the user only (POSIX mode 600; on Windows the file inherits the user profile's ACL)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)
+    return token
+
+
+def token_seat(auth: str, tokens: dict) -> tuple[bool, str | None]:
+    """(accepted, seat) for an Authorization header: `tokens` maps each seat (None: the single-seat host) to its
+    token; every token is compared (constant time each), and the seat is the one whose token matched."""
+    got = auth[7:].encode() if auth.startswith("Bearer ") else b""
+    hit, seat = False, None
+    for s, tok in tokens.items():
+        if hmac.compare_digest(got, tok.encode()) and got:
+            hit, seat = True, s
+    return hit, seat
+
+
+def check_request(headers, body_bytes: bytes, tokens) -> tuple[int, str, dict | None, str | None]:
+    """(status, error, body, seat) for one request: 200, the parsed body and the token's seat when it may run.
+    `tokens` is one token (the single-seat host) or {seat: token} (a two-agent host)."""
+    if isinstance(tokens, str):
+        tokens = {None: tokens}
+    ok, seat = token_seat(headers.get("Authorization") or "", tokens)
+    if not ok:
+        return 401, "missing or wrong token", None, None
+    if headers.get("Origin") is not None:
+        return 403, "requests from a web page are refused", None, None
+    if not local_host(headers.get("Host")):
+        # S-D fix round B7: a DNS-rebinding page reaches 127.0.0.1 under its own host name
+        return 403, "requests addressed to another host are refused", None, None
+    if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+        return 415, "the body must be application/json", None, None
+    try:
+        body = json.loads(body_bytes or b"{}")
+    except ValueError:
+        return 400, "the body is not JSON", None, None
+    if not isinstance(body, dict):
+        return 400, "the body must be a JSON object", None, None
+    fn, args = body.get("fn"), body.get("args") or {}
+    if fn not in FUNCTIONS:
+        return 400, f"unknown function {str(fn)[:40]!r}", None, None
+    if not isinstance(args, dict):
+        return 400, "args must be an object", None, None
+    if "seat" in body or "seat" in args:
+        # the seat is the token's: a request never names one
+        return 400, "a request never names a seat (the token does)", None, None
+    if fn == "start_game":
+        if seat is not None:
+            return 400, "start_game is refused in a two-agent game (the host started it)", None, None
+        for k, v in args.items():
+            if k not in START_ARGS:
+                return 400, f"start_game takes no argument {str(k)[:40]!r}", None, None
+            if not START_ARGS[k](v):
+                return 400, f"start_game: bad {k}", None, None
+    return 200, "", body, seat
+
+
+def seat_token_file(base: Path, seat: str) -> Path:
+    return Path(f"{base}_{seat}")
+
+
+def make_httpd(port: int, handler):
+    """The host's server on 127.0.0.1, owning its port alone (S-D fix round B1: no co-bound second server on
+    Windows), its handler threads with a socket timeout."""
+    if getattr(handler, "timeout", None) is None:
+        handler.timeout = HANDLER_TIMEOUT_S
+    return ExclusiveHTTPServer(("127.0.0.1", int(port)), handler)
+
+
+def serve(args) -> int:
+    two = args.two_seats or args.me == "both"
+    if two:
+        if args.no_game:
+            raise SystemExit("--two-seats starts its game: --no-game does not apply")
+        tokens = {seat: write_token(seat_token_file(Path(args.token_file), seat)) for seat in ("player1", "player2")}
+        game, sessions = two_seat_sessions(
+            p1_seeker=args.p1_seeker or args.my_seeker,
+            p2_seeker=args.p2_seeker or args.bot_seeker,
+            seed=args.seed,
+            workdir=args.workdir,
+            seat_timeout=args.seat_timeout,
+            pilots={"player1": args.pilot1, "player2": args.pilot2},
+            record_why=args.record_why,
+        )
+        if args.call_s is not None:
+            for sess in sessions.values():
+                sess.call_bound_s = float(args.call_s)
+        print(
+            f"two-agent game started: player1 ({args.p1_seeker or args.my_seeker}) against player2 "
+            f"({args.p2_seeker or args.bot_seeker}), seed {args.seed}, seat timeout "
+            f"{(str(args.seat_timeout) + ' s') if args.seat_timeout else 'off'}; game folder {game.dir}; token files "
+            + ", ".join(str(seat_token_file(Path(args.token_file), s)) for s in ("player1", "player2")),
+            flush=True,
+        )
+    else:
+        session = Session(workdir=args.workdir, call_bound_s=args.call_s, record_why=args.record_why)
+        sessions = {None: session}
+        # LD3-2 (b): no host lock: the session runs one call at a time itself, and a newer call releases a blocked one
+        # (a lock here kept every later call behind the handler of a killed client)
+        tokens = {None: write_token(Path(args.token_file))}
+        if args.mod:
+            # S-D: the agent's seat is Blue in a live TTS game; the mod connects to its own port (127.0.0.1 only)
+            print(session.start_mod_game(port=args.mod_port), flush=True)
+        elif not args.no_game:
+            print(
+                session.start_game(me=args.me, my_seeker=args.my_seeker, bot_seeker=args.bot_seeker, seed=args.seed),
+                flush=True,
+            )
+        else:
+            print("no game started", flush=True)
+    left: set = set()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code: int, text: str):
+            data = text.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.reply(405, "POST only")
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                self.reply(413, "body too large")
+                return
+            code, err, body, seat = check_request(self.headers, self.rfile.read(n), tokens)
+            if code != 200:
+                self.reply(code, "refused: " + err)
+                return
+            # the token's own seat: the session is chosen by the token, never by anything in the body
+            sess = sessions[seat]
+            # LD3-2: the reply is due within the session's bound from the request's arrival (the session serialises
+            # the seat's calls; a newer one releases an older blocked one)
+            deadline = time.monotonic() + sess.call_bound_s
+            try:
+                text, code = sess.call(body["fn"], body.get("args") or {}, deadline=deadline), 200
+            except Exception as e:
+                text, code = f"error: {e}", 400
+            self.reply(code, text)
+            if body["fn"] in ("stop", "concede") and two:
+                left.add(seat)
+            if (body["fn"] == "stop" and not two) or (two and left >= {"player1", "player2"}):
+                threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    httpd = make_httpd(args.port, H)
+    print(f"serving on 127.0.0.1:{args.port}", flush=True)
+    httpd.serve_forever()
+    if two:
+        # round 10: the host's own record of the result, a draw said as a draw (owner ruling 2026-11-20)
+        print(game.result_line(), flush=True)
+    return 0
+
+
+def call(port: int, fn: str, a: dict, token_file: Path = TOKEN_FILE) -> str:
+    token = Path(token_file).read_text(encoding="utf-8").strip()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/",
+        data=json.dumps({"fn": fn, "args": a}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=CLIENT_TIMEOUT_S) as r:
+            return r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.read().decode("utf-8")
+    except TimeoutError as e:
+        return timeout_line(fn, e)
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            return timeout_line(fn, e)
+        return f"error: the agent bridge on 127.0.0.1:{port} cannot be reached ({e.reason})"
+    except (ConnectionError, OSError) as e:
+        # a reply cut off mid-read (the bridge stopped, a reset): one line, never a traceback
+        return f"error: the agent bridge connection broke ({type(e).__name__}: {e})"
+
+
+def timeout_line(fn: str, _err=None) -> str:
+    """LD3-2: the client's own timeout as one clean line (the call goes on in the bridge; its reply is the next
+    call's)."""
+    name = {"wait_for_turn": "wait", "kill_plan": "kill-plan"}.get(fn, fn)
+    return (
+        f"still waiting: the bridge did not answer your {name} call within {int(CLIENT_TIMEOUT_S)} s (it goes on "
+        "there): call wait again"
+    )
+
+
+def clean_steps(steps: list) -> list:
+    """The act command's steps: one argument per step, or one JSON list. Round 16 (v27 p2 report 4: a shell kept a
+    step's own quotes, '"move 3.4,5"'): quotes around a whole step are dropped."""
+    if len(steps) == 1 and steps[0].lstrip().startswith("["):
+        steps = json.loads(steps[0])
+    out = []
+    for s in steps:
+        t = str(s).strip()
+        out.append(t[1:-1].strip() if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else s)
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--token-file", default=str(TOKEN_FILE))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--me", default="player1", choices=("player1", "player2", "both"))
+    s.add_argument("--two-seats", action="store_true", help="a two-agent game: both seats piloted, one token each")
+    s.add_argument("--p1-seeker", default=None, choices=SEEKERS, help="two seats: player1's seeker")
+    s.add_argument("--p2-seeker", default=None, choices=SEEKERS, help="two seats: player2's seeker")
+    s.add_argument(
+        "--seat-timeout",
+        type=float,
+        default=0.0,
+        help="two seats: seconds a decision may wait before the Hard bot answers it (0: off)",
+    )
+    s.add_argument("--pilot1", default="agent", help="two seats: player1's pilot name in the records")
+    s.add_argument("--pilot2", default="agent", help="two seats: player2's pilot name in the records")
+    s.add_argument("--my-seeker", default="sigrith", choices=SEEKERS)
+    s.add_argument("--bot-seeker", default="thundersteps", choices=SEEKERS)
+    s.add_argument("--seed", type=int, default=1)
+    s.add_argument("--no-game", action="store_true", help="serve without starting a game (start_game starts one)")
+    s.add_argument("--mod", action="store_true", help="play Blue in a live TTS game (the mod pairs with a code)")
+    s.add_argument("--mod-port", type=int, default=8766, help="the port the TTS mod connects to (127.0.0.1)")
+    s.add_argument("--workdir", default=None, help="the game folder (default scripts/cache/bridge_games/<name>/)")
+    s.add_argument(
+        "--call-s",
+        type=float,
+        default=None,
+        help="every reply within this many seconds (default 75, AGENT_BRIDGE_CALL_S); keep it well under the "
+        "pilot's tool timeout",
+    )
+    # S183 (battle reports): a recording run asks the agent for a one-line reason with each plan (`act --why`); it is
+    # kept in the trail and the markers only. Not in the help text: without the switch nothing the agent reads changes.
+    s.add_argument("--record-why", action="store_true", help=argparse.SUPPRESS)
+    o = sub.add_parser("orders")
+    o.add_argument("text", nargs="*")
+    for h in ("threats", "odds", "combos", "husks", "kill-plan"):
+        hp = sub.add_parser(h)
+        hp.add_argument("args", nargs="*")
+    w = sub.add_parser("wait")
+    # round 18 (R11), S174: the server clamps it (a two-seat game up to 60 s, a single seat 50 s; every reply within 75 s)
+    w.add_argument("--timeout", type=float, default=60)
+    a = sub.add_parser("act")
+    a.add_argument("steps", nargs="+")
+    a.add_argument("--why", default=None, help=argparse.SUPPRESS)
+    st = sub.add_parser("state")
+    # round 11 (review8 B10): `state full` (the handbook's form) and `state brief`, as MCP's detail
+    # round 13: `state full!` sends the whole view even when it is unchanged since the last `state full`
+    st.add_argument("detail", nargs="?", default="full", choices=["full", "full!", "brief", "terrain"])
+    st.add_argument("--brief", action="store_true")
+    rc = sub.add_parser("reach")
+    rc.add_argument("unit", nargs="?", default=None)
+    r = sub.add_parser("rules")
+    # round 14 (review11a Y14): an unquoted name of several words ('rules Horned Helmet') is joined
+    r.add_argument("topic", nargs="*", default=[])
+    sub.add_parser("handbook")
+    dk = sub.add_parser("deck")  # round 12b: your own remaining deck, sorted (state detail "deck")
+    # round 13 (ruling 24): `deck enemy`, the enemy Seeker's standard deck list (state detail "deck enemy")
+    dk.add_argument("side", nargs="?", default="mine", choices=["mine", "enemy"])
+    sub.add_parser("summary")
+    sub.add_parser("stop")
+    sub.add_parser("concede")
+    sub.add_parser("pair")
+    args = ap.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8")
+    if args.cmd == "serve":
+        return serve(args)
+    tf = Path(args.token_file)
+    if args.cmd == "wait":
+        out = call(args.port, "wait_for_turn", {"timeout_s": args.timeout}, tf)
+    elif args.cmd == "act":
+        steps = args.steps
+        steps = clean_steps(steps)
+        body = {"plan": steps}
+        if args.why is not None:
+            body["why"] = args.why
+        out = call(args.port, "act", body, tf)
+    elif args.cmd == "state":
+        out = call(args.port, "state", {"detail": "brief" if args.brief else args.detail}, tf)
+    elif args.cmd == "reach":
+        out = call(args.port, "reach", {"unit": args.unit}, tf)
+    elif args.cmd == "orders":
+        out = call(args.port, "orders", {"text": " ".join(args.text)}, tf)
+    elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan"):
+        out = call(args.port, args.cmd.replace("-", "_"), {"args": " ".join(args.args)}, tf)
+    elif args.cmd == "rules":
+        out = call(args.port, "rules", {"topic": " ".join(args.topic)}, tf)
+    elif args.cmd == "deck":
+        out = call(args.port, "state", {"detail": "deck enemy" if args.side == "enemy" else "deck"}, tf)
+    else:
+        out = call(args.port, args.cmd, {}, tf)
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
