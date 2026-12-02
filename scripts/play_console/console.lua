@@ -306,7 +306,11 @@ function C.new_game(record)
     local rc = nil
     if record then
         local ddir = DIR .. "/decisions"
-        os.execute('mkdir "' .. ddir:gsub("/", "\\") .. '" 2>nul')
+        if package.config:sub(1, 1) == "\\" then
+            os.execute('mkdir "' .. ddir:gsub("/", "\\") .. '" 2>nul')
+        else
+            os.execute('mkdir -p "' .. ddir .. '" 2>/dev/null')
+        end
         local names, seats = {}, {}
         for _, pk in ipairs({ "player1", "player2" }) do
             if PILOTED[pk] then
