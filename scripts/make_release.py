@@ -20,6 +20,8 @@ Idempotent: every run starts from the pristine file, so two runs write the same
 bytes. Writes nothing but the output save (a failed run deletes its partial
 output). Reads Mods/.
 
+The result is what is uploaded as Workshop item 3850136294 (docs/dev/workshop_release.md).
+
 Run: python scripts/make_release.py [--out PATH] [--pristine PATH]
 """
 
@@ -43,6 +45,8 @@ import build_lua  # noqa: E402
 PRISTINE = ROOT / "Mods" / "Workshop" / "3408533548.json.pristine.20261203"
 DEFAULT_OUT = ROOT / "Saves" / "Malediction_Rules_Engine.json"
 SAVE_NAME = "Malediction + Rules Engine"
+# Workshop tags of the official mod that do not fit a fanmade add-on (owner, 2026-12-03).
+DROP_TAGS = ("Original Games",)
 # docs/dev/mod_patches.md / CLAUDE.md "Mod-side patches" order. fix_pack_card_ids
 # runs BEFORE build_card_id_map in the dev runbook; the release only ships the
 # renumbered ids, the map itself is already in lua/card_id_map.lua.
@@ -125,6 +129,12 @@ def build(pristine: pathlib.Path, out: pathlib.Path) -> int:
 
         with out.open(encoding="utf-8") as f:
             data = json.load(f)
+        tags = data.get("Tags")
+        if isinstance(tags, list) and any(t in DROP_TAGS for t in tags):
+            data["Tags"] = [t for t in tags if t not in DROP_TAGS]
+            with out.open("w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            print(f"5. dropped tag(s) {', '.join(DROP_TAGS)}; kept {len(data['Tags'])}")
         if data.get("LuaScriptState", "") != author_state:
             print("ERROR: the author's LuaScriptState did not survive", file=sys.stderr)
             raise RuntimeError("LuaScriptState")
