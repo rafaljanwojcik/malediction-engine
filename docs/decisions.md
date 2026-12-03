@@ -1,0 +1,153 @@
+# Decisions
+
+Decisions whose reason is not visible in the code, so that nobody later "fixes" a deliberate choice. One or two
+lines each, with the source. Open questions and planned work are in [TODO.md](TODO.md).
+
+**Authority order for rules:** card text > the official rulebook and FAQ (July 2026, in `docs/reference/`) > the
+project owner's rulings > rulings the developer made under the owner's delegation. A delegated ruling stands until
+the owner overrules it. Where the text is silent, standing behaviour is kept and the question goes to the owner.
+Source: owner, 2026-11-15 ("FAQ is above my rulings").
+
+## Rule rulings
+
+Already recorded elsewhere and not repeated here: `docs/reference/game_rules.md` (engagement needs line of effect,
+Heal reach, Protection while exhausted, both decks short at the same Refresh, Everkeep's trade gives no mastery,
+a charge or shift as "an action that costs up to 2 AP", charge range and shift terrain, delegated rulings 25, 26
+and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulings the FAQ overrode, owner calls of
+2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
+
+Owner rulings:
+- **A spell being resolved cannot be discarded** (Jinx). Owner, 2026-11-16.
+- **A granted ranged attack by an engaged unit provokes free hits**, like the same shot in its own activation
+  (FAQ p11). Owner, 2026-11-16.
+- **Nimble covers a charge's movement**: no free hit for charging away. Overrides the older "Move only" reading.
+  Owner, 2026-11-16 ("the charge's first part is still movement").
+- **Hunter's Sense and Choice of Brutality trigger Ark's Vision**; the reveal is offered first and the card's own
+  choice is made from what remains. With one card left, Choice of Brutality puts it in hand: no banish, no damage.
+  Owner, 2026-11-16 and 2026-11-17.
+- **Frenzied: a charge that cannot be executed by the rules is no valid charge**; the unit may move normally.
+  Owner, 2026-11-16 (standing behaviour).
+- **Relic victory is checked at the end of the End Phase. A refreshed unit must activate; it may do nothing.**
+  Owner, 2026-11-16.
+- **Deathshroud Mire:** a target is visible when a line to any point of its base does not cross the mire. A shift
+  into the mire from outside stays refused (RB 6.5 traces sight to the destination). Owner, 2026-11-16 / 11-17.
+- **Effects others put on a Spirit still apply to its Spirit Master attack.** Owner, 2026-11-16, kept 2026-11-17.
+- **Brutal Outburst after the roll** is offered on every attack roll: retaliations, Overwatch, granted and skill
+  attacks. Owner, 2026-11-17.
+- **Martyr's Blessing is offered when its unit died to a spell** (FAQ p34 is unconditional). Owner, 2026-11-17.
+- **Counterattack does not answer a retaliation free hit** (an answer never triggers an answer); Counterattack and
+  Riposte do answer Trial of Stone, Rebounding Throw and Tempest Scepter attacks; Riposte does not trigger on a
+  critical graze. Owner, 2026-11-17.
+- **A paid X is at least 1.** Spell targets are declared before payment. The reinforcement anchor must have been on
+  the table "from a previous round" (RB p9). Owner, 2026-11-15.
+- **A Chaotic Impulse spell that is not played stays on top of the deck.** Owner, 2026-11-15.
+- **A human charge onto a landing with no line of effect to the target is refused** like any other illegal charge
+  drop: standee back, no AP spent. Owner, 2026-11-06.
+
+From card text or the FAQ (recorded because the engine once did otherwise):
+- **Runefold Acquisition then Dual Spell:** a discard cast uses the activation's one channel; Dual Spell needs a
+  first channel from hand. Card text and FAQ (Runefold Gauntlet).
+- **Reforge compares the rank of the unit using it**, not the target's. FAQ.
+- **Distract's critical graze keeps "extra damage"** (Smite's +5 still applies). FAQ.
+- **Empower Spell adds only to spells its owner plays.** Card text ("a spell you play").
+- **Frenzied is compelled by any legal charge landing**, not only the straight-in one. Card text and FAQ.
+- **Divine Retribution's attack is an attack** (not a retaliation): attack-damage effects, Counterattack and
+  Riposte see it. Card text and FAQ.
+- **An Entrap-controlled unit is "an ally", not one "you own"**: "allies you own" effects skip it. FAQ.
+
+Delegated (the developer, on the owner's behalf; open to his overrule):
+- **Phasing prevents all of a grazing attack's damage**, Smite's extra damage included (FAQ: "fully prevented").
+- **A charge triggers Overwatch** (a charge contains a move; the text does not exempt it).
+- **A Frenzied unit that charges through its own Unstoppable Rush has made its charge** this activation.
+- **Everkeep Reliquary's trade may be offered in the middle of an attack** ("at any time during the action phase").
+- **Protection absorbs any damage source**, spells included.
+- **Two Resonant Guards on one hit** each prevent up to their own X, in turn.
+- **Spell Immunity is offered against spells that affect a unit without targeting it** (Retribution, Curse of
+  Lethargy, Dreadheart's Presence).
+- **A unit whose first move is refused stays exhausted**: activation exhausts at its start.
+- **A move whose destination overlaps a friendly base is nudged**, not refused (text silent; standing behaviour).
+
+## Design calls
+
+The release:
+- **The rules engine is off by default.** With it off the table is the official mod, unchanged; it is an opt-in
+  extension for Clash only. Owner, 2026-11-08.
+- **The author's Global script ships verbatim**, wrapped in its own environment (`EngineMode.author_env()`); the
+  engine never edits it. So the author can diff it and an official update is a file copy. Release design, 2026-11-08.
+- **The two mod patches that change manual play** (Max Health, HP clicks) apply only while the engine is on; the
+  CardID renumber and name-typo fixes are unconditional (they change nothing a player can do). 2026-11-08.
+- **Choosing a non-Clash mode turns the engine off**; Allegiance, Nemesis and Dominion are always played by hand.
+- **Switching a running game to manual is one-way, human games only**, refused while a bot seat is on, and not
+  offered during setup. Rebuilding engine state from the table is not feasible. Owner, 2026-11-08.
+- **Our own Workshop item**, not a change to the official one. Content the engine lacks is listed as not
+  implemented and not waited for. Bug reports go to this repo's issues. Owner, 2026-12-03.
+- **GPL-3 covers our code only**; the game, card texts, rules text and the original mod's scripts belong to their
+  owners and are included with permission (`NOTICE`). Owner, 2026-12-02.
+
+Levels and the connector:
+- **Menu levels: Easy = the old Easy; Normal = the bot that used to be called Hard; Hard = the chat agent.** The old
+  Normal left the menu ("it was just Hard with fewer options"). Internal keys stay `easy` / `normal` / `hard`, so an
+  old Hard save reads "Normal" and an old Normal save loads as the new Normal. Owner, 2026-11-20.
+- **The agent plays Blue only.** The connector stays in this repo because the bridge reads the engine's own files
+  and both sides must be the same version. Owner, 2026-11-19 / 12-02.
+- **No automatic take-over of an agent seat.** After 90 s a popup offers switching Blue to Normal; nothing ever
+  answers for the agent by itself. Switching to the bot is final for that game, across reloads. Owner, 2026-11-19.
+- **The pairing token is never saved** (saves are plain files and get shared); after a reload the player pairs
+  again. **No agent lines in the TTS chat**: the agent's own chat window is the commentary. Owner, 2026-11-19.
+- **An agent answer never skips the physical card move**: deploys, bids and equips go through the listed options
+  so the table shows what happened. Delegated, 2026-11-20.
+- **The agent may take actions the built-in bot would not** (relic actives, Runefold); its options come from the
+  engine's legal lists, not the bot's. Owner, 2026-11-30.
+- **The agent's text states facts, gains as well as risks; the PLAY line is the one deliberate steer**, towards
+  proactive play even at poor odds. Owner, 2026-11-22 ("the bot is supposed to play, even if it's highly likely it
+  will lose").
+- **`lupa` is optional.** With it the agent's view is built outside TTS (the mirror), so TTS does not freeze; without
+  it the mod builds each decision itself. Owner, 2026-11-24.
+
+Hidden information (anything an AI seat reads):
+- **An AI seat sees only what a player in that seat could see.** Every choice type and spell slot is classified
+  (`AB.CHOICE_CLASS` / `AB.SLOT_CLASS`); unclassified means hidden. Public only where card text reveals it or the
+  result shows on the board. Delegated, 2026-11-21; details in `docs/dev/agent_bridge.md`, "Hidden information".
+- **Nothing of a cancelled cast is public**: not that it started, its targets or its refusals. Delegated.
+- **A mulligan is not public** (RB 3.6 does not make it so). Delegated.
+- **A paid Andravon's Protection is public** (the discarded card and the damage prevented; discard piles are face
+  up). **A passed initiative bid is public at once** (no card goes down). Delegated.
+- **A standard Seeker deck list is public; an imported deck is not** (only cards seen in play). Delegated.
+- **Deck-search lists are shown in name order**, never deck order. Delegated, 2026-11-25.
+- **A seat's Legacy, Molech's Augury's revealed card and Chaotic Bargain's roll are public by card text.**
+
+Bots:
+- **A bot change ships only if it is at least neutral** in paired games against the unchanged bot. Performance
+  work must be exact: same decisions, faster. Owner, 2026-11-14.
+- **Easy reads as beginner mistakes, not a crippled army** (no deploy cap). Items are played at every level, Easy
+  included. Owner, 2026-11 (M4, M6).
+- **The bot accepts a losing-looking trade to start a fight** rather than wait to be engaged; a returning Seeker
+  deploys near the fight unless it is ranged; units that can strike activate first. Owner, 2026-11-22.
+- **The bot always accepts Persist**, at every level: declining kills its own unit. 2026-11-06.
+- **The bot does not use granted charges or shifts** (switch kept, off): measured together over 400 games they
+  fired 3 times, so "at least neutral" could not be shown. Players and the agent keep the options. 2026-11-20.
+- **The bot never composes engine internals**: every bot action goes through the same door a human's click does.
+- **Moves route round Hazardous terrain when a hazard-free route fits**; a "straight line" switch to cross on
+  purpose was built and removed. Owner, 2026-11-29 ("in theory no need for the button").
+
+## Dead ends worth not repeating
+
+- **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to
+  1.3 s) and total thinking time nearly doubled (x1.8 a game, x7.7 at deploy). Owner: better to wait 2 to 3 s.
+  A useful version needs pure planner scorers that can be memoised.
+- **A learned policy for the bot** (parked 2026-11-19): no variant beat the hand-written bot. Learned seats were
+  level (51 to 58 of 100) or worse; one-step look-ahead 57 of 100 against a 56 of 100 control; two-step 22 of 40
+  against 21 of 40; an intent model 146 of 300 against 141 of 300. Team outcome labels were too noisy, and
+  imitation of agents learned "end". A local 7B model was not a sensible player.
+- **Building the agent's options inside TTS** after the outside build failed: four review rounds found flow faults
+  in that fallback. A decision the outside build cannot serve is taken by the built-in bot once, and counted.
+- **Bot lever tuning by target-choice or combat-choice levers**: each moved the win rate under 3.5 points (noise).
+  Objectives (husks), activation order and army size dominate. Same-seed harness runs share 50 to 70 percent of
+  games: compare paired results, never two 200-game rates. A noise coin at 100 percent makes its switch inert.
+- **`busted --lpath` for mutation testing** is silently inert for specs that `require("lua.X")`; mutate a full copy
+  of the tree instead (see `CLAUDE.md`).
+- **The Linux mirror defect was not LuaJIT against Lua 5.2**: it was a reach memo left switched on
+  (`AB.first_strike_facts`). Lua's seeded random numbers come from the system library, so one seed plays a
+  different game on Linux; that is how it surfaced.
+- **A monkey-patch of engine functions from the mod**, as the headless bridge does, is not possible inside TTS (no
+  `debug.getinfo`, no `io`); the agent seat is a second roster (`State.remote_players`) instead.
