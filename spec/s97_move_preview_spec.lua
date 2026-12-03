@@ -376,7 +376,9 @@ describe("S97 G. the start gate", function()
         local r = Bridge._move_preview.result
         assert.are.equal("ok", r.state)
         assert.is_near(3, r.dest[1], 1e-6)
-        assert.are.equal('Move 3" of 3"', last_hint())
+        -- S191 (owner, 2026-12-03): held at 4" on a 3" grant reads beyond range
+        -- (was 'Move 3" of 3"'); the drop still clamps to 3".
+        assert.are.equal('Beyond range: the move will stop at 3"', last_hint())
     end)
 
     it("G7. a granted mode never previews the active unit or another standee", function()
@@ -788,7 +790,10 @@ describe("S97 F. fix round", function()
         local _, obj = active_menu(SPD8)
         obj.hold_at(8.3, 1, 0)
         onObjectPickUp("Red", obj)
-        assert.are.equal('Move 8" of 8"', last_hint())
+        -- S191 (owner, 2026-12-03): inside the clamp window the drop is still
+        -- accepted, but the hint says it will be shortened (was 'Move 8" of 8"').
+        assert.are.equal("ok", Bridge._move_preview.result.state)
+        assert.are.equal('Beyond range: the move will stop at 8"', last_hint())
         obj.hold_at(8.59, 1, 0)
         tick() -- moving 0.29": under the threshold, nothing
         rest()

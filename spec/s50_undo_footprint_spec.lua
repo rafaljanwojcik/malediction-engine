@@ -1642,7 +1642,8 @@ describe("S50 CA-10: only a clean move is undoable", function()
 end)
 
 -- =========================================================
--- THE FENCE. Exactly one `State.push_undo(` call site in lua/: the move.
+-- THE FENCE. Exactly two `State.push_undo(` call sites in lua/: the basic move
+-- and (S191) the granted move.
 -- Shape of spec/s45_teardown_fence_spec.lua (comment-stripped source scan).
 -- =========================================================
 
@@ -1708,7 +1709,11 @@ describe("S50 CA-10 fence: one push_undo call site", function()
         assert.are.equal(1, defs, "State.push_undo must be defined exactly once")
     end)
 
-    it("exactly ONE call site, inside Phases._action_move, passing the mover", function()
+    -- S191 (owner, 2026-12-03: "only the move part can be retracted, card usage
+    -- stays"): the ruling widened from the basic move to a granted move, so the
+    -- fence names TWO sites -- the basic move and the granted move's push --
+    -- and still refuses any third.
+    it("exactly TWO call sites, Phases._action_move and Phases._push_granted_move_undo, passing the mover", function()
         local sites = {}
         for _, rel in ipairs(engine_files()) do
             local lines = strip_comment_lines(split_lines(must_read(rel)))
@@ -1728,22 +1733,24 @@ describe("S50 CA-10 fence: one push_undo call site", function()
             names[#names + 1] = s.where .. " (" .. tostring(s.owner) .. ")"
         end
         assert.are.equal(
-            1,
+            2,
             #sites,
-            "only a move is undoable (R-S50-1); every other push re-opens CA-10: " .. table.concat(names, ", ")
+            "only a move is undoable (R-S50-1, S191); every other push re-opens CA-10: " .. table.concat(names, ", ")
         )
-        assert.are.equal("Phases._action_move", sites[1].owner)
-        assert.is_nil(
-            sites[1].line:find("State%.push_undo%(%s*%)"),
-            "the move must record its mover: " .. sites[1].line
-        )
+        local owners = {}
+        for _, s in ipairs(sites) do
+            owners[s.owner] = true
+            assert.is_nil(s.line:find("State%.push_undo%(%s*%)"), "the move must record its mover: " .. s.line)
+        end
+        assert.is_true(owners["Phases._action_move"], table.concat(names, ", "))
+        assert.is_true(owners["Phases._push_granted_move_undo"], table.concat(names, ", "))
     end)
 
     -- S50 V11: the literal `State.push_undo(` scan above misses an alias
     -- (`local pu = State.push_undo; pu()`), an indexed call
     -- (`State["push_undo"]()`) and a spaced one (`State.push_undo (`). Count
     -- every `push_undo` TOKEN instead: the definition plus exactly one use.
-    it("exactly ONE push_undo token outside its definition (aliases, indexed and spaced calls count)", function()
+    it("exactly TWO push_undo tokens outside its definition (aliases, indexed and spaced calls count)", function()
         local tokens = {}
         for _, rel in ipairs(engine_files()) do
             for i, line in ipairs(strip_comment_lines(split_lines(must_read(rel)))) do
@@ -1755,17 +1762,19 @@ describe("S50 CA-10 fence: one push_undo call site", function()
             end
         end
         assert.are.equal(
-            1,
+            2,
             #tokens,
-            "only Phases._action_move may name push_undo (R-S50-1):\n" .. table.concat(tokens, "\n")
+            "only the basic and the granted move may name push_undo (R-S50-1, S191):\n" .. table.concat(tokens, "\n")
         )
     end)
 
     -- ...and a snapshot can be installed WITHOUT push_undo, by assigning the
     -- undo fields directly. Outside state.lua the only legal writes are a reset
-    -- (snapshot / mover = nil, available = false -- test_harness.lua) and
-    -- _action_move's put-back of its own `prev_<field>` locals.
-    it("the undo fields are written outside state.lua only as a reset or _action_move's put-back", function()
+    -- (snapshot / mover = nil, available = false -- test_harness.lua) and the
+    -- put-back of the caller's own `prev_<field>` locals by the two move doors
+    -- that push: _action_move, and (S191 review) _prompt_granted_move when
+    -- execute_granted_move refused the move it pushed for.
+    it("the undo fields are written outside state.lua only as a reset or a move door's put-back", function()
         local RESET = { undo_snapshot = "nil", undo_mover = "nil", undo_available = "false" }
         local function trim(s)
             return (s:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -1777,6 +1786,7 @@ describe("S50 CA-10 fence: one push_undo call site", function()
             end
             return out
         end
+        local PUT_BACK_OWNERS = { ["Phases._action_move"] = true, ["Phases._prompt_granted_move"] = true }
         local bad, legal = {}, { undo_snapshot = 0, undo_mover = 0, undo_available = 0 }
         for _, rel in ipairs(engine_files()) do
             if rel ~= "lua/state.lua" then
@@ -1802,7 +1812,7 @@ describe("S50 CA-10 fence: one push_undo call site", function()
                             local field = t:match("[%.%[\"']+(undo_[%w_]+)[\"'%]]*$")
                             if field and RESET[field] then
                                 local v = values[k] or "?"
-                                if v == RESET[field] or (owner == "Phases._action_move" and v == "prev_" .. field) then
+                                if v == RESET[field] or (PUT_BACK_OWNERS[owner] and v == "prev_" .. field) then
                                     legal[field] = legal[field] + 1
                                 else
                                     bad[#bad + 1] = rel .. ":" .. i .. "  " .. t .. " = " .. v
@@ -1815,9 +1825,10 @@ describe("S50 CA-10 fence: one push_undo call site", function()
         end
         assert.are.equal(0, #bad, "an undo field written outside state.lua:\n" .. table.concat(bad, "\n"))
         -- Anti-vacuity: the scan must SEE the known legal writes -- the two
-        -- multi-target put-backs in _action_move and test_harness's reset.
+        -- multi-target put-backs in _action_move, the one in
+        -- _prompt_granted_move, and test_harness's reset.
         for field, n in pairs(legal) do
-            assert.is_true(n >= 3, "the scan did not find the known writes of " .. field .. " (" .. n .. ")")
+            assert.is_true(n >= 4, "the scan did not find the known writes of " .. field .. " (" .. n .. ")")
         end
     end)
 end)

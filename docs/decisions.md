@@ -69,6 +69,20 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
 
 ## Design calls
 
+At the table:
+- **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
+  or ability that granted it stays used (discarded, echo paid). A move that something answered (a free hit, an
+  Overwatch, a Hazardous tick, a later action) stays final, as for the basic move; a granted move the engine refused
+  (nothing moved) offers no take-back. Owner, 2026-12-03 ("only the move part can be retracted, card usage stays").
+- **The move preview has three colours.** Green: within range, the drop is accepted as held. Amber (the same amber
+  as "Long detour"): held past the limit, but the drop is accepted and shortened (a basic move inside the clamp
+  tolerance, or a capped grant); the hint reads `Beyond range: the move will stop at N"`, and only once that stop
+  point was checked (while the route is "Checking route..." or "Long detour", those lines stay). Red: the drop is
+  refused (too far, blocked, no AP ...). Owner, 2026-12-03.
+- **A drop beyond the clamp tolerance is refused, not shortened**: a basic move held more than 0.5 in
+  (`Config.PLACEMENT_AUTOCORRECT_TOLERANCE`) past its speed reads "Too far" in red and the drop is refused, as
+  before. Owner, 2026-12-03.
+
 The release:
 - **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One
   switch on the menu turns it off, and then the table is the official mod, unchanged. A table saved with the switch

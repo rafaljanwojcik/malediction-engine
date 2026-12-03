@@ -296,6 +296,23 @@ describe("S185 PV: the preview shows the route walked", function()
         local text = Bridge.move_preview_text(full)
         assert.truthy(text:find("(around Hazardous)", 1, true), text)
     end)
+
+    it("PV2. S191: held beyond SPD where the clamped point's chord ticks, the beyond line keeps the warning", function()
+        local _, dest = no_route_board()
+        local o = State.units.A.position
+        local dx, dz = dest[1] - o[1], dest[3] - o[3]
+        local len = math.sqrt(dx * dx + dz * dz)
+        -- 0.3 in past SPD 6 along the NW board's line: inside the clamp window.
+        local held = { o[1] + dx / len * 6.3, 1, o[3] + dz / len * 6.3 }
+        activate("A")
+        local pv = Bridge.move_preview_compute("A", held, nil, { door = true })
+        assert.are.equal("ok", pv.state)
+        assert.is_true(pv.beyond, "PRECONDITION: held beyond SPD")
+        assert.are.equal(3, pv.hazard, "PRECONDITION: the clamped point's chord ticks")
+        local text = Bridge.move_preview_text(pv)
+        assert.truthy(text:find('Beyond range: the move will stop at 6"', 1, true), text)
+        assert.truthy(text:find("takes Hazardous 3", 1, true), text)
+    end)
 end)
 
 describe("S185 BH: the bot's hazard cost is the walked route's damage", function()

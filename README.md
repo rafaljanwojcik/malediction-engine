@@ -1,50 +1,91 @@
+<div align="center">
+
+<img src="docs/img/logo.png" alt="Malediction Engine Lab" width="150" />
+
 # Malediction Engine
+
+**The Malediction table that knows the rules, and fights back.**
 
 A fanmade rules engine and AI opponents for the Malediction mod on Tabletop Simulator.
 
-This is a fan project. It is not an official Malediction product. It is published with the permission of
-Malediction's representatives; the game, its cards, its rules and the original mod belong to their owners (see
-[NOTICE](NOTICE)).
+[![Play it on Steam Workshop](https://img.shields.io/badge/Steam%20Workshop-Play%20it-1b2838?logo=steam&logoColor=white)](https://steamcommunity.com/sharedfiles/filedetails/?id=3850136294)
+[![Watch on YouTube](https://img.shields.io/badge/YouTube-Malediction%20Engine%20Lab-ff0000?logo=youtube&logoColor=white)](https://www.youtube.com/@male-lab)
+[![Checks](https://github.com/rafaljanwojcik/malediction-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/rafaljanwojcik/malediction-engine/actions/workflows/ci.yml)
+[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-c9a23a)](LICENSE)
+![Lua 5.2](https://img.shields.io/badge/Lua-5.2-2c2d72?logo=lua&logoColor=white)
 
-## What it does
+<img src="docs/img/battle_1.jpg" alt="A Clash game in progress on the rules engine" width="820" />
 
-The official mod is a table you play on by hand. This project adds one switch to its main menu, **Rules engine**,
-which is on when you open a fresh table. Switch it off and the mod behaves as the official mod.
+</div>
 
-With it on, Clash (Standard Duel) runs on an automated rules engine:
+---
 
-- **Setup:** seekers, terrain and husk placement with keep-out zones, mulligan, the setup bid, deployment.
-- **Every round:** refresh, the initiative bid, activations and AP, movement ranges and paths, line of effect,
-  engagement, attacks with real dice, damage, reactions and swift spells, terrain, husks, relics, mastery and the win.
-- **Prompts on a HUD** for every choice a player has to make. Hot seat and online both work.
-- **Opponents to learn against:** an Easy and a Normal bot, and a Hard opponent that is an AI model playing through
-  a connector to the Claude app (experimental, see below).
+Sit down, pick a Seeker, and play. The engine runs the whole game of **Clash (1v1)**: setup, bids, activations,
+movement, line of effect, real dice, reactions, relics, mastery and the win. No rulebook open on the side, no
+arguing about ranges, and an opponent ready whenever you are.
 
-Videos: the Malediction Engine Lab channel on YouTube has a trailer and full battle reports.
+This is a fan project, not an official Malediction product. It is published with the permission of Malediction's
+representatives; the game, its cards, its rules and the original mod belong to their owners (see [NOTICE](NOTICE)).
 
-## Status
+## What you get
 
-Work in progress. The engine covers Clash with the standard seeker decks; the other modes always play by hand. The
-Hard opponent is the youngest part and still changes after every recorded game.
-
-Built on the official mod's update of 11 November 2026 (Fury and Dread). **Not implemented yet:** the two seekers
-that update added, Nar'Tak and Mad Jonru. With the engine on they cannot be picked; play them by hand with the
-engine off. Adding them is open work: 64 cards with their skills and spells, the seeker list, and what the bots know
-about the decks.
-
-## Layout
-
-| Path | What |
+| | |
 |---|---|
-| `lua/` | The engine, the bots and the mod-side half of the connector. Lua 5.2, no `require`: the build joins the modules into one script (`lua/_build_order.txt`) |
-| `spec/` | The test suite (busted), with a mock of the Tabletop Simulator API |
-| `mod_extracts/` | The official mod's own scripts and UI, unchanged. The build ships the author's Global script beside the engine, which is how "engine off" stays the official mod |
-| `data/` | Card database and tags the engine and the tools read |
-| `scripts/` | Build, the bridge to a running game, headless bot matches (`bot_match`), a console for playing one seat by hand (`play_console`), editors |
-| `scripts/agent_bridge/` | The Claude connector: an MCP server and the code behind it |
-| `docs/` | Architecture, rules reference, developer guides. Start at `docs/index.md` |
+| **A table that plays by the rules** | Every step of a Clash game is run and checked for you: terrain and husk placement, the bids, AP, movement ranges and paths, engagement, line of effect, damage, swift spells and reactions, relic claims and mastery. A prompt on screen for every choice. |
+| **Opponents at three levels** | **Easy** to learn against, **Normal** for a real fight, and **Hard**: an AI model that plays the other seat from its own chat window and can talk about its moves. |
+| **A Tutorial** | A guided first game with a tip for every step. |
+| **Your own way to play** | Hot seat and online both work. One switch on the menu turns the engine off, and the table is the official mod again, played by hand. |
 
-## Quick start for contributors
+<div align="center">
+<table>
+<tr>
+<td><img src="docs/img/menu.jpg" alt="The main menu: Rules engine on, Easy, Normal, Hard and the Tutorial" width="270" /></td>
+<td><img src="docs/img/setup.jpg" alt="Setup: the engine asks for the terrain-order roll" width="270" /></td>
+<td><img src="docs/img/battle_2.jpg" alt="Late in a game: units engaged around the terrain" width="270" /></td>
+</tr>
+<tr>
+<td align="center">Pick a level and go</td>
+<td align="center">Setup, step by step</td>
+<td align="center">The fight, refereed</td>
+</tr>
+</table>
+</div>
+
+## Play it
+
+1. Subscribe to **[Malediction + Rules Engine](https://steamcommunity.com/sharedfiles/filedetails/?id=3850136294)** on
+   the Steam Workshop.
+2. In Tabletop Simulator: Create, Singleplayer (or Multiplayer), Workshop, and load it.
+3. The menu opens with **Rules engine: ON**. Click **Easy**, **Normal** or **Tutorial**, or **Clash** to play another
+   person.
+
+Trailers, a walkthrough and full narrated games are on the
+[Malediction Engine Lab](https://www.youtube.com/@male-lab) channel.
+
+### The Hard opponent (experimental)
+
+Hard is an AI model (Claude) playing one seat through its own chat window. It needs a small connector program on
+your computer, set up with one command from a copy of this repository:
+
+```
+python scripts/agent_bridge/install.py
+```
+
+Then restart the Claude app, click **Hard** in the game, and ask Claude to play Malediction *with you in Tabletop
+Simulator*. Full steps: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your
+own machine, supports Claude only for now, is unofficial and is not an Anthropic product.
+
+## Where it stands
+
+- It runs **1v1 Clash**. The other modes are on the table too, played by hand.
+- It is **under active development**. You may meet a bug, and the bots can misplay. When the engine and a card's
+  text disagree, the card and the official rulebook are right.
+- Fixes and new features land regularly. What is being worked on is in [docs/TODO.md](docs/TODO.md).
+
+Found something wrong? [Open an issue](https://github.com/rafaljanwojcik/malediction-engine/issues) and say which
+Seekers were in play, the round, and what you clicked last.
+
+## For contributors
 
 You need Python 3.11+, Lua 5.4 with [busted](https://lunarmodules.github.io/busted/) and
 [luacheck](https://github.com/lunarmodules/luacheck), and [StyLua](https://github.com/JohnnyMorganz/StyLua). No
@@ -64,18 +105,18 @@ python scripts/tts_test_bridge.py push --script build/global.lua
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the full workflow, including the checks a change must pass and how to test in
-a live game.
+a live game. Open work is in [docs/TODO.md](docs/TODO.md); deliberate choices that should not be "fixed" are in
+[docs/decisions.md](docs/decisions.md).
 
-## The Claude connector (experimental)
-
-The Hard opponent is an AI model that plays one seat through its own chat window. The connector is a small local
-program (`scripts/agent_bridge/mcp_server.py`, Python standard library only) that the Claude app starts; the mod
-talks to it on your own machine. Nothing is sent anywhere except between the game, the connector and your chat.
-
-It currently supports Claude only. It is unofficial and is not an Anthropic product.
-
-Setup needs Python and a copy of this repository, then one command: `python scripts/agent_bridge/install.py`.
-Details: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md).
+| Path | What |
+|---|---|
+| `lua/` | The engine, the bots and the mod-side half of the connector. Lua 5.2, no `require`: the build joins the modules into one script (`lua/_build_order.txt`) |
+| `spec/` | The test suite (busted), about 14,900 tests, with a mock of the Tabletop Simulator API |
+| `mod_extracts/` | The official mod's own scripts and UI, unchanged. The build ships the author's Global script beside the engine, which is how "engine off" stays the official mod |
+| `data/` | Card database and tags the engine and the tools read |
+| `scripts/` | Build, the bridge to a running game, headless bot matches (`bot_match`), a console for playing one seat by hand (`play_console`), editors |
+| `scripts/agent_bridge/` | The Claude connector: an MCP server, its installer and the code behind it |
+| `docs/` | Architecture, rules reference, developer guides. Start at `docs/index.md` |
 
 ## Licence
 
