@@ -14,7 +14,7 @@
 -- author's names in `_G` before any engine module can fail to load. The last
 -- line of the build is `EngineMode.install()`, which captures the engine's own
 -- `_G` callbacks and rebinds every shared name and every TTS event to a
--- dispatcher that consults `EngineMode.enabled` (default false, R-3).
+-- dispatcher that consults `EngineMode.enabled` (default `EngineMode.DEFAULT_ENABLED`).
 --
 -- Nothing here runs at module load but table definitions, so this file has no
 -- load-order dependency: install() reads whatever the engine defined by then.
@@ -25,9 +25,15 @@
 EngineMode = {}
 
 do
+    ---What a table with no saved switch starts as. ON since the owner's call of
+    ---2026-12-03 (it was OFF, release ruling R-3): the item is published as the
+    ---rules engine, so a fresh table opens with it. A table saved with the
+    ---switch off still loads with it off, and a non-Clash mode turns it off.
+    EngineMode.DEFAULT_ENABLED = true
+
     ---The switch. false = the official mod, unchanged; true = Clash 1v1 on the
-    ---engine. Saved by onSave, restored by onLoad (R-3).
-    EngineMode.enabled = false
+    ---engine. Saved by onSave, restored by onLoad.
+    EngineMode.enabled = EngineMode.DEFAULT_ENABLED
 
     ---The author's globals (its functions and its variables). Filled by the
     ---author block through the proxy author_env() returns.
@@ -494,7 +500,8 @@ do
 
     ---Decode a saved string into (enabled, engine_data, author_data). Never
     ---throws. Detection order: an `engine_mode` key (the combined format) ->
-    ---an author key (the official mod's own state: disabled) -> `round` /
+    ---an author key (the official mod's own state: the default with its menu open,
+    ---disabled with it closed) -> `round` /
     ---`current_phase` (a pre-S95 engine save: enabled) -> nothing usable.
     ---@param saved string|nil
     ---@return boolean enabled
@@ -502,11 +509,11 @@ do
     ---@return string author_data
     function EngineMode.decode_saved(saved)
         if type(saved) ~= "string" or saved == "" then
-            return false, "", ""
+            return EngineMode.DEFAULT_ENABLED, "", ""
         end
         local ok, data = pcall(JSON.decode, saved)
         if not ok or type(data) ~= "table" then
-            return false, "", ""
+            return EngineMode.DEFAULT_ENABLED, "", ""
         end
         if type(data.engine_mode) == "table" then
             local e = type(data.engine) == "string" and data.engine or ""
@@ -515,13 +522,18 @@ do
         end
         for _, k in ipairs(EngineMode.AUTHOR_SAVE_KEYS) do
             if data[k] ~= nil then
-                return false, "", saved
+                -- The author's own state and no switch saved. With its main menu
+                -- open this is the release as built (or a table nobody has started):
+                -- the default applies. With the menu closed it is a hand-played game
+                -- in progress, which must not wake up with the engine on.
+                local menu_open = string.lower(tostring(data.saved_main_menu)) == "true"
+                return menu_open and EngineMode.DEFAULT_ENABLED or false, "", saved
             end
         end
         if data.round ~= nil or data.current_phase ~= nil then
             return true, saved, ""
         end
-        return false, "", ""
+        return EngineMode.DEFAULT_ENABLED, "", ""
     end
 
     ---The combined onLoad: set the flag, run the engine's onLoad (quiet when

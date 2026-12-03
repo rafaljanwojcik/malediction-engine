@@ -229,6 +229,6 @@ fallback; drag-preview hints for routed moves; all of these on two seats online.
 **Each official mod update:** follow `docs/dev/workshop_release.md`. The local dev save is still made from an
 older official version than the release; rebuild it on the current one when convenient.
 
-**A later release with the rules engine ON by default.** Owner, 2026-12-03, for after the current code work. Today
-the switch is off by default (decisions.md). To settle then: what a player who wants the hand-played official
-table sees and does, the About text, and the Workshop page text.
+**Engine on by default: follow-ups.** Built 2026-12-03 (`EngineMode.DEFAULT_ENABLED`). Owed: the Workshop page
+text still describes the switch as off by default (edited on the Steam page by the owner), and one look by a
+person who wants the hand-played table (is the switch easy to find and is its OFF state clear).

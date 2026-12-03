@@ -9,7 +9,7 @@ Malediction's representatives; the game, its cards, its rules and the original m
 ## What it does
 
 The official mod is a table you play on by hand. This project adds one switch to its main menu, **Rules engine**,
-which is off by default. With it off, the mod behaves as the official mod.
+which is on when you open a fresh table. Switch it off and the mod behaves as the official mod.
 
 With it on, Clash (Standard Duel) runs on an automated rules engine:
 

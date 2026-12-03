@@ -70,8 +70,10 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
 ## Design calls
 
 The release:
-- **The rules engine is off by default.** With it off the table is the official mod, unchanged; it is an opt-in
-  extension for Clash only. Owner, 2026-11-08.
+- **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One
+  switch on the menu turns it off, and then the table is the official mod, unchanged. A table saved with the switch
+  off loads with it off; a hand-played game in progress (the author's state with its menu closed) never loads with
+  the engine on; choosing a non-Clash mode turns it off. `EngineMode.DEFAULT_ENABLED`.
 - **The author's Global script ships verbatim**, wrapped in its own environment (`EngineMode.author_env()`); the
   engine never edits it. So the author can diff it and an official update is a file copy. Release design, 2026-11-08.
 - **The two mod patches that change manual play** (Max Health, HP clicks) apply only while the engine is on; the
