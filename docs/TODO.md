@@ -18,11 +18,10 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 their own prompts; a bid card is unreadable to the opponent while it is dragged; a spectator (Grey) cannot switch
 the game to manual. Never run so far. Source: the release's owed human checks; owner, 2026-12-03.
 
-**Connector README: half confirmed.** The README's config block (`python` plus the path to `mcp_server.py`)
-matches one real install, checked 2026-12-03. Found there: the packaged Windows build of the Claude desktop app
-keeps `claude_desktop_config.json` under `%LOCALAPPDATA%\Claude-Data\claude_*\`, not `%APPDATA%\Claude\`.
-Still to walk on a clean machine: the whole procedure by a person (or let the installer below replace it), and the
-`uv sync --extra connector` spelling (`connector` may be a dependency group, not an extra).
+**Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
+dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
+under `%LOCALAPPDATA%\Claude-Data\claude_*\`). Still owed: one real run there, a person following the README on
+a machine that never had the connector, and macOS.
 
 **Links once public.** The README names the video channel without a link and does not link the Workshop item; add
 both. Check what a logged-out visitor sees on the Workshop page (a logged-out fetch was rate-limited). Workshop
@@ -33,15 +32,9 @@ the owner's look. Owner's call.
 
 ## Connector (the Hard opponent)
 
-**One-command installer for non-programmers.** Wanted: a person with no coding agent and no programming runs one
-command and the Hard opponent is set up. It should: check for Python 3.11+ (say how to get it if missing); register
-the `malediction` MCP server in the Claude desktop app's config (and in Claude Code when it is installed) with the
-full path to Python and to `scripts/agent_bridge/mcp_server.py`; offer to install the optional `lupa` (without it
-the mod builds every decision itself and stalls more); `--check` to report what is set up and whether the server
-starts; `--uninstall` to remove the entry again. Keep other entries in the config untouched. On Windows look in
-both config locations (above) and keep a backup of the file before writing. Then rewrite the README
-around it. Source: owner, 2026-12-03. Later and separate: a route with no Python at all (the owner leaned to an
-extension file with no `.exe`); options in `docs/dev/agent_distribution_options.md`.
+**A route with no Python at all.** The installer still needs Python and a copy of the repository. The owner
+leaned to an extension file with no `.exe`; options in `docs/dev/agent_distribution_options.md`. Source: owner,
+2026-12-03 (the one-command installer he asked for is built).
 
 **Live checks still owed.** One real Save and Load of an agent game by a person (the reload driver could not prove
 it); the fixes for bids refused as unchanged, CLI timeouts and query timeouts on a slow table. Source: the connector's

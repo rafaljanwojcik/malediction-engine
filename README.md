@@ -74,8 +74,8 @@ talks to it on your own machine. Nothing is sent anywhere except between the gam
 
 It currently supports Claude only. It is unofficial and is not an Anthropic product.
 
-Setup needs Python and a checkout of this repository: see
-[scripts/agent_bridge/README.md](scripts/agent_bridge/README.md).
+Setup needs Python and a copy of this repository, then one command: `python scripts/agent_bridge/install.py`.
+Details: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md).
 
 ## Licence
 
