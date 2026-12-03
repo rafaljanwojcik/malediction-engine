@@ -696,7 +696,9 @@ function Legacies._register_relentless_surge(player_key)
                     -- _prompt_granted_move (decline, invalid drop retry, a
                     -- completed move, or the move killing the mover) eventually
                     -- calls it, satisfying the chain-back obligation.
-                    Phases._prompt_granted_move(ga, fin)
+                    -- S191: undoable from the menu (owner, 2026-12-03); the
+                    -- take-back re-opens this entry through the drain.
+                    Phases._prompt_granted_move(ga, fin, nil, { undoable = true })
                 end,
             })
         end

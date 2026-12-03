@@ -398,6 +398,7 @@ function TestRunner.clear_decision_residue()
     State.deployment_zone = nil
     State.undo_snapshot = nil
     State.undo_mover = nil
+    State.undo_grant = nil
     State.undo_available = false
     State._decision_auto_resolver = nil
     if Combat then

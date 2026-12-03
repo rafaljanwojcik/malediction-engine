@@ -584,7 +584,9 @@ end
 ---not fire, and the dead snapshot is dropped. The refusal's `reason` is a
 ---player-readable line (`_action_execute` prints it to every seat); the
 ---offending serialized path rides separately in `path`, for bots and debugging.
----@return table {valid=bool, reason=string|nil, path=string|nil}
+---S191: `regrant = true` when the undone move was a granted move (the grant is
+---open again in the restored activation; the caller re-raises its prompt).
+---@return table {valid=bool, reason=string|nil, path=string|nil, regrant=boolean|nil}
 function Actions.undo_last_action()
     if not State.undo_available then
         return { valid = false, reason = "no action to undo" }
@@ -600,6 +602,9 @@ function Actions.undo_last_action()
         }
     end
 
+    -- S191: a granted move's take-back re-opens its grant (read before the pop
+    -- clears it). The caller re-raises the grant's prompt.
+    local regrant = State.undo_grant ~= nil
     local ok = State.pop_undo()
     if not ok then
         return { valid = false, reason = "no action to undo" }
@@ -630,7 +635,7 @@ function Actions.undo_last_action()
 
     Events.fire("on_undo", {})
 
-    return { valid = true }
+    return { valid = true, regrant = regrant or nil }
 end
 
 -- =========================================================

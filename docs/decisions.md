@@ -69,6 +69,14 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
 
 ## Design calls
 
+At the table:
+- **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
+  or ability that granted it stays used (discarded, echo paid). A move that something answered (a free hit, an
+  Overwatch, a Hazardous tick, a later action) stays final, as for the basic move. Owner, 2026-12-03 ("only the move
+  part can be retracted, card usage stays").
+- **The move preview is red as soon as the held point is past the limit**, although the drop is accepted and
+  clamped; the hint says where the move will stop. Owner, 2026-12-03.
+
 The release:
 - **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One
   switch on the menu turns it off, and then the table is the official mod, unchanged. A table saved with the switch

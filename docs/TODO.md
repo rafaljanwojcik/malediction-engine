@@ -121,15 +121,22 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-**The move indicator stays green past the limit.** Owner, 2026-12-03: while a standee is dragged beyond its
-allowed range the indicator still shows green, because the drop is clamped to the limit. Wanted: it turns red as
-soon as the drag crosses the limit, and the drop is still accepted and clamped (not refused), so the colour never
-says the engine allows the longer move.
+**The move indicator past the limit: live look owed.** Built with specs (`spec/s191_move_preview_beyond_range_spec.lua`):
+a held point beyond the allowed distance draws the path and ring red and the hint reads `Beyond range: the move
+will stop at 6"`; the drop is unchanged (accepted and clamped). Owed: one live drag of a basic move and of a capped
+grant (Relentless Surge) past the limit, with a capture. Found, not changed: a basic move clamps only up to 0.5 in
+past its SPD (`Config.PLACEMENT_AUTOCORRECT_TOLERANCE`); a hold further out is refused ("Too far", red, as before),
+so "beyond range" shows for a basic move only inside that 0.5 in window, and for a capped grant at any distance.
+While the route is still being checked (grey) or the preview's search gave up (amber), a beyond-range hold shows
+the red beyond line instead of "Checking route..." / "Long detour: drop to check".
 
-**Retract for granted moves.** Owner, 2026-12-03: the retract (take back a move) covers the basic move action only.
-Wanted: also for moves granted by spells, legacies and skills. To settle first: what a retract restores when the
-grant came from a spent card or a used ability, and which granted moves must stay final (anything that revealed
-hidden information or triggered a reaction).
+**Take back a granted move: live look owed.** Built with specs (`spec/s191_granted_move_undo_spec.lua`): after a human
+seat's plain granted move (Liastrum Stride and other drained grants, Relentless Surge, Command Beast) the menu's
+"Undo Last" puts the unit back and re-opens the same grant; the card or ability stays spent (decisions.md). Owed:
+one live take-back of a Liastrum Stride move, with a capture of the board and the re-opened prompt. Still final, by
+choice of scope: Battle Cry's attack-or-move, the granted AP sub-activation's move (Adrenaline / Unstoppable Rush),
+granted charges and shifts, Hit and Run (inside an attack), Arcane Mirroring and out-of-turn spell grants (not the
+active seat's menu), and Disembody's end-of-activation move.
 
 **Say why a Channel spell was cast in the opponent's activation.** Owner, 2026-12-03: the Normal bot cast
 Consume Carcass during his activation and it read as a rule fault. It was legal: the card gains Quicken ("can be

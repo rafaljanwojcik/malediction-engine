@@ -2159,7 +2159,9 @@ local function _create_command_beast_handler(effect, def)
                     a.granted_actions = a.granted_actions or {}
                     local ga = { unit_id = want, action = "move", door = "command_beast" }
                     table.insert(a.granted_actions, ga)
-                    Phases._prompt_granted_move(ga, fin)
+                    -- S191: undoable from the menu, as Relentless Surge (owner,
+                    -- 2026-12-03); the take-back re-opens this entry via the drain.
+                    Phases._prompt_granted_move(ga, fin, nil, { undoable = true })
                 end,
             })
         end)

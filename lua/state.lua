@@ -192,6 +192,7 @@ function State.init()
     State.undo_snapshot = nil
     State.undo_available = false
     State.undo_mover = nil
+    State.undo_grant = nil
 
     -- Player-driven setup placement state machine (terrain → husks).
     State.placement = {
@@ -2383,10 +2384,20 @@ end
 ---session bookkeeping and deliberately NOT serialized -- because the mover's
 ---position is the one unit field `State.undo_is_clean` lets differ. A bare
 ---`push_undo()` records no mover, so no unit's position is in the footprint.
+---
+---S191 (owner, 2026-12-03: "only the move part can be retracted, card usage
+---stays"): the second caller is a human seat's GRANTED move
+---(`Phases._prompt_granted_move`), pushed when the move is answered -- after
+---the granting card or ability was paid -- with `grant_index`, the grant's
+---index in `current_activation.granted_actions`. That entry's `consumed` flag
+---joins the footprint (the move consumes it), and `State.undo_grant` tells
+---the Undo answer to re-open the grant instead of the plain menu.
 ---@param mover_id string|nil the unit whose move this snapshot precedes
-function State.push_undo(mover_id)
+---@param grant_index number|nil the granted move's entry (nil: the basic move)
+function State.push_undo(mover_id, grant_index)
     State.undo_snapshot = State.serialize()
     State.undo_mover = mover_id
+    State.undo_grant = grant_index
     State.undo_available = true
 end
 
@@ -2433,7 +2444,15 @@ local function _undo_path_allowed(segs)
         return State.undo_mover ~= nil and #segs >= 3 and segs[2] == State.undo_mover and segs[3] == "position"
     end
     if root == "current_activation" then
-        return #segs >= 2 and _UNDO_ACTIVATION_FOOTPRINT[segs[2]] == true
+        if #segs >= 2 and _UNDO_ACTIVATION_FOOTPRINT[segs[2]] == true then
+            return true
+        end
+        -- S191: a granted move's own grant entry, its `consumed` flag only.
+        return State.undo_grant ~= nil
+            and #segs == 4
+            and segs[2] == "granted_actions"
+            and segs[3] == State.undo_grant
+            and segs[4] == "consumed"
     end
     return false
 end
@@ -2545,9 +2564,10 @@ end
 -- deep_copy never returns), a replaced State.serialize. Only "clean" is
 -- answered here; a foreign difference (rare: the snapshot is then dropped) runs
 -- the old serialize-and-name path for its reason.
--- At depth 4 and below _undo_path_allowed is always false where the walk
--- reaches (every allowed path is depth <= 3 and the walk never enters one), so
--- it is not asked there.
+-- At depth 5 and below _undo_path_allowed is always false where the walk
+-- reaches (every allowed path is depth <= 4 -- S191's granted move's
+-- current_activation.granted_actions.<i>.consumed is the one at 4 -- and the
+-- walk never enters one), so it is not asked there.
 State.UNDO_DIRECT = true
 do
     -- State.serialize's root keys, in its own order: 1 = read as is, 2 = deep_copy'd, 3 = terrain
@@ -2616,7 +2636,7 @@ do
     -- `blobless`: b is a terrain entry (its _blob_footprints is not in the copy)
     local function walk(a, b, segs, onpath, blobless)
         local depth = #segs
-        if depth > 0 and depth < 4 and _undo_path_allowed(segs) then
+        if depth > 0 and depth < 5 and _undo_path_allowed(segs) then
             if not copyable(b, onpath) then
                 return GIVE_UP
             end
@@ -2751,6 +2771,7 @@ function State.pop_undo()
     _deserialize_keeping_hot_seat(State.undo_snapshot)
     State.undo_snapshot = nil
     State.undo_mover = nil
+    State.undo_grant = nil
     State.undo_available = false
     return true
 end
@@ -2759,6 +2780,7 @@ end
 function State.clear_undo()
     State.undo_snapshot = nil
     State.undo_mover = nil
+    State.undo_grant = nil
     State.undo_available = false
 end
 

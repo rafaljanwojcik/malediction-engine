@@ -6711,6 +6711,11 @@ Bridge.MOVE_PREVIEW_COLORS = {
     checking = { 0.8, 0.8, 0.8, 0.6 }, -- grey: chord blocked, route not searched yet
     hazard = { 1, 0.5, 0.1, 0.9 }, -- S185 orange: accepted, but the route takes Hazardous damage
 }
+--- S191: a held point more than this (inches) past the allowed distance reads
+--- "Beyond range" in red, although the drop clamps it and is accepted. The
+--- hint's own rounding (a 5.04" hold still prints 5"), so the line never
+--- contradicts the number it would otherwise show.
+Bridge.MOVE_PREVIEW_BEYOND_INCHES = 0.05
 
 --- The live preview, or nil: { gen, guid, uid, cap, kind, ticks, max_ticks,
 --- last, tick_point, sig, final, result, text }.
@@ -6804,6 +6809,14 @@ function Bridge.move_preview_text(r)
     if r.door_message then
         -- A door pre-check refusal: the door's own line, word for word.
         text = r.door_message
+    elseif r.beyond and r.state ~= "refused" then
+        -- S191: the drop is accepted but shortened to the limit. A refusal of
+        -- the clamped point keeps its own line (the branches below).
+        text = "Beyond range: the move will stop at " .. _preview_fmt(r.max_inches) .. '"'
+        if r.state == "ok" and type(r.hazard) == "number" and r.hazard > 0 then
+            local where = (type(r.hazard_names) == "table" and r.hazard_names[1]) or "Hazardous terrain"
+            text = text .. " - takes Hazardous " .. _preview_fmt(r.hazard) .. " (" .. tostring(where) .. ")"
+        end
     elseif r.state == "ok" then
         text = "Move " .. _preview_fmt(r.path_inches) .. '" of ' .. _preview_fmt(r.max_inches) .. '"'
         -- S185 (B): said before the drop commits the move (the damage first:
@@ -6861,7 +6874,8 @@ end
 ---@param opts table|nil { search = bool (default true), door = bool (default
 ---  false: run the active-unit door's pre-checks) }
 ---@return table|nil { state = "ok"|"refused"|"unknown"|"checking", dest, path,
----  path_inches, max_inches, chord_inches, reason, door_message }
+---  path_inches, max_inches, chord_inches, reason, door_message, beyond (S191:
+---  the held point is past max_inches and the drop will be clamped) }
 function Bridge.move_preview_compute(uid, dest, cap, opts)
     opts = opts or {}
     local unit = State.units and State.units[uid]
@@ -6897,9 +6911,22 @@ function Bridge.move_preview_compute(uid, dest, cap, opts)
             }
         end
     end
-    local clamped = dest
+    local clamped, clamp_flags = dest, nil
     if Phases and Phases.move_clamp_core then
-        clamped = Phases.move_clamp_core(uid, dest, cap)
+        clamped, clamp_flags = Phases.move_clamp_core(uid, dest, cap)
+    end
+    -- S191 (owner, 2026-12-03): the held point is BEYOND the allowed distance
+    -- when a distance clamp (the grant's cap, or the SPD overshoot fixup)
+    -- shortened it by more than the preview's rounding. The drop still clamps
+    -- and is accepted; the preview says so in red instead of reading green.
+    local beyond = false
+    if
+        type(clamp_flags) == "table"
+        and (clamp_flags.max_clamped or clamp_flags.spd_clamped)
+        and type(max_inches) == "number"
+    then
+        local held = Movement.to_inches(Movement.distance(unit.position, dest))
+        beyond = held > max_inches + (Bridge.MOVE_PREVIEW_BEYOND_INCHES or 0.05)
     end
     if clamped == nil then
         return {
@@ -6916,6 +6943,7 @@ function Bridge.move_preview_compute(uid, dest, cap, opts)
         max_inches = max_inches,
         chord_inches = Movement.to_inches(Movement.distance(unit.position, clamped)),
         reason = res.reason,
+        beyond = beyond or nil,
     }
     if res.valid and res.route_unknown then
         -- S185 fix round (review M1): the preview's capped search stopped
@@ -6981,6 +7009,10 @@ function Bridge._move_preview_lines()
     local color = Bridge.MOVE_PREVIEW_COLORS[r.state] or Bridge.MOVE_PREVIEW_COLORS.refused
     if r.state == "ok" and type(r.hazard) == "number" and r.hazard > 0 and Bridge.MOVE_PREVIEW_COLORS.hazard then
         color = Bridge.MOVE_PREVIEW_COLORS.hazard
+    end
+    -- S191: held beyond the limit reads red even though the drop clamps.
+    if r.beyond then
+        color = Bridge.MOVE_PREVIEW_COLORS.refused
     end
     local y = Bridge.MOVE_PREVIEW_Y
     local points = {}

@@ -2482,6 +2482,16 @@ function Phases._action_execute(choice)
         if UI_Engine and UI_Engine.update then
             UI_Engine.update()
         end
+        if result.valid and result.regrant then
+            -- S191 (owner, 2026-12-03): a granted move was taken back. The
+            -- restored activation holds its grant open again (the card or
+            -- ability that granted it stays spent), so drain it: the same
+            -- prompt, cap and options, then the menu as every drain ends.
+            Phases._drain_granted_actions(function()
+                Phases._prompt_action({ queue = true })
+            end)
+            return
+        end
         Phases._prompt_action()
     elseif action == "end" then
         local owner = State.units[act.unit_id] and State.units[act.unit_id].owner
@@ -2773,15 +2783,16 @@ function Phases._action_move(uid, dest)
     -- previous point BACK rather than clearing (S50: a mis-drag destroyed the
     -- last legal move's Undo) or keeping the new push (a 0-AP drag replaced it
     -- with a no-op Undo that rewound nothing).
-    local prev_undo_snapshot, prev_undo_mover, prev_undo_available =
-        State.undo_snapshot, State.undo_mover, State.undo_available
+    -- S191: the previous point may be a granted move's (State.undo_grant).
+    local prev_undo_snapshot, prev_undo_mover, prev_undo_available, prev_undo_grant =
+        State.undo_snapshot, State.undo_mover, State.undo_available, State.undo_grant
     State.push_undo(uid)
 
     local validation = Movement.validate_move(uid, dest)
     if not validation.valid then
         -- Nothing changed: restore the previous undo point.
-        State.undo_snapshot, State.undo_mover, State.undo_available =
-            prev_undo_snapshot, prev_undo_mover, prev_undo_available
+        State.undo_snapshot, State.undo_mover, State.undo_available, State.undo_grant =
+            prev_undo_snapshot, prev_undo_mover, prev_undo_available, prev_undo_grant
         if printToAll then
             printToAll("Invalid move: " .. (validation.reason or "unknown"), { r = 1, g = 0.4, b = 0.4 })
         end
@@ -2817,8 +2828,8 @@ function Phases._action_move(uid, dest)
         if not ok then
             -- Nothing moved: restore the previous undo point (the push above
             -- would otherwise replace it with a no-op Undo).
-            State.undo_snapshot, State.undo_mover, State.undo_available =
-                prev_undo_snapshot, prev_undo_mover, prev_undo_available
+            State.undo_snapshot, State.undo_mover, State.undo_available, State.undo_grant =
+                prev_undo_snapshot, prev_undo_mover, prev_undo_available, prev_undo_grant
             if printToAll then
                 printToAll("Move failed: " .. (reason or "no AP"), { r = 1, g = 0.4, b = 0.4 })
             end
@@ -10939,7 +10950,8 @@ function Phases._drain_granted_actions(after_fn)
     if entry.action == "attack" then
         Phases._prompt_granted_attack(entry, continue)
     elseif entry.action == "move" then
-        Phases._prompt_granted_move(entry, continue)
+        -- S191: a plain granted move here can be taken back from the menu.
+        Phases._prompt_granted_move(entry, continue, nil, { undoable = true })
     elseif entry.action == "attack_or_move" then
         Phases._prompt_granted_choice(entry, continue)
     elseif entry.action == "ap_action" then
@@ -11358,6 +11370,40 @@ function Phases._prompt_granted_attack(entry, continue)
     })
 end
 
+---S191 (owner, 2026-12-03: "only the move part can be retracted, card usage
+---stays"): push the undo point of a granted MOVE, the second and last
+---`State.push_undo` caller (R-S50-1 widened by that ruling). Taken when a human
+---seat's answer is about to be executed: the granting card is already paid and
+---discarded, the ability already used, so a take-back restores only the
+---mover's position and the grant's `consumed` flag (State.undo_is_clean's
+---footprint), and the Undo answer re-raises the grant (Actions.undo_last_action's
+---`regrant`). Everything else that follows -- a free hit, an Overwatch, a
+---Hazardous tick, another grant, a spell -- leaves the footprint and makes the
+---move final, exactly as for the basic move. Pushes nothing for a bot or agent
+---seat (they never undo), with no live activation, or for a grant not on the
+---activation's own list.
+---@param uid string the mover
+---@param entry table the granted_actions entry being executed
+---@return table|nil snapshot the pushed snapshot, or nil when none was pushed
+function Phases._push_granted_move_undo(uid, entry)
+    local unit = State.units[uid]
+    local act = State.current_activation
+    if not (unit and act and type(act.granted_actions) == "table") then
+        return nil
+    end
+    -- The Undo button sits on the active seat's menu: only that seat's own unit.
+    if unit.owner ~= State.active_player or (State.is_bot and State.is_bot(unit.owner)) then
+        return nil
+    end
+    for i, ga in ipairs(act.granted_actions) do
+        if ga == entry then
+            State.push_undo(uid, i)
+            return State.undo_snapshot
+        end
+    end
+    return nil
+end
+
 ---Prompt the granting player to drive a granted ally's free move. Novel
 ---non-active-unit drag: enters _action_mode "granted_move" and shows the
 ---ally's movement range; the destination arrives via a standee drop routed
@@ -11373,9 +11419,13 @@ end
 ---then the uncounted misdrop / bounded resubmission rules); give-up declines.
 ---@param entry table granted_actions entry { unit_id, action="move", no_retaliation?, max_inches? }
 ---@param continue function Re-drain callback
+---S191 (owner, 2026-12-03): `opts.undoable` -- passed by the mid-activation
+---drain and by Relentless Surge -- makes a human seat's move here undoable by
+---the menu's Undo, like the basic move (see Phases._push_granted_move_undo).
 ---@param track table|nil Internal: the resubmission tracker carried across
 ---  this prompt's own re-raises. Callers omit it.
-function Phases._prompt_granted_move(entry, continue, track)
+---@param opts table|nil { undoable = true }
+function Phases._prompt_granted_move(entry, continue, track, opts)
     -- S50 W8: re-raised through _bounded_reraise / the uncounted re-arm, so
     -- note the raise at the TOP, before the early return.
     _note_prompt_raised("action_granted_move")
@@ -11456,7 +11506,7 @@ function Phases._prompt_granted_move(entry, continue, track)
                     track,
                     entry.max_inches,
                     function()
-                        Phases._prompt_granted_move(entry, continue, track)
+                        Phases._prompt_granted_move(entry, continue, track, opts)
                     end,
                     function(subject)
                         _print_granted_decline("action_granted_move", subject)
@@ -11468,10 +11518,21 @@ function Phases._prompt_granted_move(entry, continue, track)
                 if not dest then
                     return
                 end
+                -- S191: the take-back point, after the grant was paid for and
+                -- before the move consumes it.
+                local pushed = (opts and opts.undoable) and Phases._push_granted_move_undo(uid, entry) or nil
+                local finished = false
                 Actions.execute_granted_move(uid, dest, function(_result)
+                    finished = true
                     Phases._action_mode = nil
                     continue()
                 end)
+                -- R-S50-1, as the basic move's Overwatch yield: a move that did
+                -- not finish at once stopped for someone's answer (a free hit,
+                -- an Overwatch, a Persist), so it is final.
+                if not finished and pushed ~= nil and State.undo_snapshot == pushed then
+                    State.clear_undo()
+                end
             else
                 -- "decline" or any unrecognized choice.
                 Phases._action_mode = nil
