@@ -125,6 +125,26 @@ describe("Setup", function()
         assert.is_true(guids["ce7da5"] ~= nil, "conclave pack cloned")
     end)
 
+    it("start_standard falls back to the pre-November relic deck when the current one is absent", function()
+        -- The official mod's 11 November 2026 update replaced the relic deck
+        -- (GUID 05485f -> 5a4326). The dev save still holds the old one.
+        local real = _G.getObjectFromGUID
+        _G.getObjectFromGUID = function(guid)
+            if guid == "5a4326" then
+                return nil
+            end
+            return real(guid)
+        end
+        Setup.start_standard()
+        local guids = {}
+        for _, entry in ipairs(cloned_objects) do
+            guids[entry.guid] = true
+        end
+        assert.is_true(guids["05485f"] ~= nil, "the older relic deck is cloned")
+        assert.are.equal(20, #cloned_objects)
+        assert.are.equal("05485f_clone", Config.GUIDS.relic_deck_active)
+    end)
+
     it("start_standard clones expected GUIDs", function()
         Setup.start_standard()
         local guids = {}
@@ -132,7 +152,8 @@ describe("Setup", function()
             guids[entry.guid] = true
         end
         assert.is_true(guids["2b3542"] ~= nil, "rulebook cloned")
-        assert.is_true(guids["05485f"] ~= nil, "relic deck cloned")
+        assert.is_true(guids["5a4326"] ~= nil, "relic deck cloned (the November 2026 mod's deck)")
+        assert.is_nil(guids["05485f"], "the older relic deck is not cloned beside it")
         assert.is_true(guids["bb6351"] ~= nil, "initiative token cloned")
         assert.is_true(guids["ed55e6"] ~= nil, "red tracker cloned")
         assert.is_true(guids["bc4615"] ~= nil, "blue tracker cloned")

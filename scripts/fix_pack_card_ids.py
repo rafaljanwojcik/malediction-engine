@@ -27,6 +27,10 @@ FaceURL maps to, it is skipped. Re-apply after every Workshop mod update
 BEFORE scripts/build_card_id_map.py, whose MANUAL_OVERRIDES map the NEW ids
 (90000-92700) to card names.
 
+2026-12-03: the 11 November 2026 update added six more sheets to move (five
+re-issued relics and the Mad Jonru deck); see the notes in URL_TO_NEW_KEY.
+Not in a file made from an older mod, where this part is a no-op.
+
 Run: python scripts/fix_pack_card_ids.py [--target PATH ...]
 Without --target it patches Saves/TS_Save_1.json and
 Mods/Workshop/3408533548.json.
@@ -77,6 +81,19 @@ URL_TO_NEW_KEY = {
     "https://steamusercontent-a.akamaihd.net/ugc/16165160746662191400/42CBF7AA6D72299A982742562B869F3982F43C21/": 925,
     "https://steamusercontent-a.akamaihd.net/ugc/11560998242618857490/318DCA27C308998B0FED4B6BAC3B15EEF84DD39B/": 926,
     "https://steamusercontent-a.akamaihd.net/ugc/16497692014373762524/1FE7D31E2317355570880D7408B575F717CADDBE/": 927,
+    # The 11 November 2026 update (pristine .20261203). Five relics came back on new
+    # sheets, keys 150-154: 15000 is also Thundersteps, and lua/card_id_map.lua
+    # names none of the five. They go back to the keys they had before (measured
+    # free in the new file), so they read as the same relics with no map change.
+    "https://steamusercontent-a.akamaihd.net/ugc/11362177550351597993/1C9ED6920DE8621743D3E0D4FEF54A5C3E925157/": 135,  # Tempest Scepter
+    "https://steamusercontent-a.akamaihd.net/ugc/18303643330135201891/37754374FC6A5AD248A7EDBC6B566D52073513AE/": 137,  # Veilpiercer
+    "https://steamusercontent-a.akamaihd.net/ugc/10066336998752965201/6E91FE36B1D2304F2C5BE45EB0C866ABDFA9DC29/": 138,  # Everlasting Heart
+    "https://steamusercontent-a.akamaihd.net/ugc/16922249678423591175/6684226C9A020E6283D69DA812030FB60EFB8AC8/": 141,  # Everkeep Reliquary
+    "https://steamusercontent-a.akamaihd.net/ugc/14813938669034911875/6B9CBA4232A5D42FFD35A8A0BB27229827CC9A61/": 145,  # Trapjaw Chain
+    # The Mad Jonru seeker deck's 8x4 sheet sits on key 180, which is Londriel's
+    # (CardIDs 18000-18031 on both). The engine does not know these cards yet;
+    # moved so that none of them reads as a Londriel card.
+    "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/": 928,
 }
 
 
@@ -162,7 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     targets = args.target or TARGETS
-    print("Renumbering Reinforcement Pack cards to sheets 900-927 / CardIDs 90000-92700:")
+    print(
+        "Renumbering colliding cards (packs to sheets 900-927, November 2026 relics back to 135-145, Mad Jonru to 928):"
+    )
     any_hit = False
     for path in targets:
         if patch_file(path):

@@ -84,7 +84,7 @@
         <Row preferredHeight="50">
             <Button id="chooseAllegiance"
                 class="mainMenuButtons"
-                text="Allegiance (Team Battle)"
+                text="Allegiance (Team Battle - 2v2)"
                 tooltip="2v2 Game"
                 tooltipBorderColor="clear"
                 tooltipOffset="0"
@@ -93,7 +93,7 @@
         <Row preferredHeight="50">
             <Button id="chooseNemesis"
                 class="mainMenuButtons"
-                text="Nemesis (Team Battle)"
+                text="Nemesis (Team Battle - 2v1)"
                 tooltip="2v1 Game"
                 tooltipBorderColor="clear"
                 tooltipOffset="0"

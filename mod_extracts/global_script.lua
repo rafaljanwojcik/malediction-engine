@@ -872,7 +872,7 @@ function setupBasic()
             lock_state = false
         },
         relic_deck = {
-            guid = "05485f",
+            guid = "5a4326",
             position = {-17.00, 1.05, -7.00},
             rotation = {0.00, 90.00, 180.00},
             lock_state = false
@@ -987,7 +987,7 @@ function setupBasic3()
             lock_state = false
         },
         relic_deck = {
-            guid = "05485f",
+            guid = "5a4326",
             position = {-17.00, 1.05, -7.00},
             rotation = {0.00, 90.00, 180.00},
             lock_state = false
@@ -1112,7 +1112,7 @@ function setupBasic4()
             lock_state = false
         },
         relic_deck = {
-            guid = "05485f",
+            guid = "5a4326",
             position = {-17.00, 1.05, -7.00},
             rotation = {0.00, 90.00, 180.00},
             lock_state = false
@@ -1286,7 +1286,7 @@ function setupIntro()
 
     local objectsToSetup = {
         relic_deck = {
-            guid = "05485f",
+            guid = "5a4326",
             position = {-14.00, 1.05, -4.00},
             rotation = {0.00, 90.00, 180.00},
             lock_state = false
@@ -2104,52 +2104,62 @@ Wait.time(function()
         },
         sigrith_deck_box = {
             guid = "a68ad4",
-            position = {-57.50, 2.62, -9},
+            position = {-57.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         auric_deck_box = {
             guid = "5d3247",
-            position = {-51.50, 2.62, -9},
+            position = {-51.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         thundersteps_deck_box = {
             guid = "16741c",
-            position = {-57.50, 2.62, -4.5},
+            position = {-57.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         ingor_deck_box = {
             guid = "7fc030",
-            position = {-51.50, 2.62, -4.5},
+            position = {-51.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         vorendal_deck_box = {
             guid = "fe4475",
-            position = {-57.50, 2.62, 0},
+            position = {-57.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         morrida_deck_box = {
             guid = "46ea36",
-            position = {-51.50, 2.62, 0},
+            position = {-51.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         polinore_deck_box = {
             guid = "57ae15",
-            position = {-57.50, 2.62, 4.5},
+            position = {-57.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         londriel_deck_box = {
             guid = "7b0cef",
-            position = {-51.50, 2.62, 4.5},
+            position = {-51.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         griza_deck_box = {
             guid = "0fe141",
-            position = {-51.50, 2.62, 9},
+            position = {-51.50, 2.62, 4.5},
             rotation = {0, 90, 0}
         },
         liena_deck_box = {
             guid = "4f1d07",
+            position = {-57.50, 2.62, 4.5},
+            rotation = {0, 90, 0}
+        },
+        nartak_deck_box = {
+            guid = "c6c7e7",
             position = {-57.50, 2.62, 9},
+            rotation = {0, 90, 0}
+        },
+        jonru_deck_box = {
+            guid = "ec27f7",
+            position = {-51.50, 2.62, 9},
             rotation = {0, 90, 0}
         },
         d20_blue= {
@@ -2259,52 +2269,62 @@ Wait.time(function()
         },
         sigrith_deck_box = {
             guid = "a68ad4",
-            position = {-57.50, 2.62, -9},
+            position = {-57.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         auric_deck_box = {
             guid = "5d3247",
-            position = {-51.50, 2.62, -9},
+            position = {-51.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         thundersteps_deck_box = {
             guid = "16741c",
-            position = {-57.50, 2.62, -4.5},
+            position = {-57.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         ingor_deck_box = {
             guid = "7fc030",
-            position = {-51.50, 2.62, -4.5},
+            position = {-51.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         vorendal_deck_box = {
             guid = "fe4475",
-            position = {-57.50, 2.62, 0},
+            position = {-57.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         morrida_deck_box = {
             guid = "46ea36",
-            position = {-51.50, 2.62, 0},
+            position = {-51.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         polinore_deck_box = {
             guid = "57ae15",
-            position = {-57.50, 2.62, 4.5},
+            position = {-57.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         londriel_deck_box = {
             guid = "7b0cef",
-            position = {-51.50, 2.62, 4.5},
+            position = {-51.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         griza_deck_box = {
             guid = "0fe141",
-            position = {-51.50, 2.62, 9},
+            position = {-51.50, 2.62, 4.5},
             rotation = {0, 90, 0}
         },
         liena_deck_box = {
             guid = "4f1d07",
+            position = {-57.50, 2.62, 4.5},
+            rotation = {0, 90, 0}
+        },
+        nartak_deck_box = {
+            guid = "c6c7e7",
             position = {-57.50, 2.62, 9},
+            rotation = {0, 90, 0}
+        },
+        jonru_deck_box = {
+            guid = "ec27f7",
+            position = {-51.50, 2.62, 9},
             rotation = {0, 90, 0}
         },
         d20_blue= {
@@ -2427,52 +2447,62 @@ Wait.time(function()
         },
         sigrith_deck_box = {
             guid = "a68ad4",
-            position = {-57.50, 2.62, -9},
+            position = {-57.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         auric_deck_box = {
             guid = "5d3247",
-            position = {-51.50, 2.62, -9},
+            position = {-51.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         thundersteps_deck_box = {
             guid = "16741c",
-            position = {-57.50, 2.62, -4.5},
+            position = {-57.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         ingor_deck_box = {
             guid = "7fc030",
-            position = {-51.50, 2.62, -4.5},
+            position = {-51.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         vorendal_deck_box = {
             guid = "fe4475",
-            position = {-57.50, 2.62, 0},
+            position = {-57.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         morrida_deck_box = {
             guid = "46ea36",
-            position = {-51.50, 2.62, 0},
+            position = {-51.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         polinore_deck_box = {
             guid = "57ae15",
-            position = {-57.50, 2.62, 4.5},
+            position = {-57.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         londriel_deck_box = {
             guid = "7b0cef",
-            position = {-51.50, 2.62, 4.5},
+            position = {-51.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         griza_deck_box = {
             guid = "0fe141",
-            position = {-51.50, 2.62, 9},
+            position = {-51.50, 2.62, 4.5},
             rotation = {0, 90, 0}
         },
         liena_deck_box = {
             guid = "4f1d07",
+            position = {-57.50, 2.62, 4.5},
+            rotation = {0, 90, 0}
+        },
+        nartak_deck_box = {
+            guid = "c6c7e7",
             position = {-57.50, 2.62, 9},
+            rotation = {0, 90, 0}
+        },
+        jonru_deck_box = {
+            guid = "ec27f7",
+            position = {-51.50, 2.62, 9},
             rotation = {0, 90, 0}
         },
         d20_blue= {
@@ -2596,52 +2626,62 @@ Wait.time(function()
         },
         sigrith_deck_box = {
             guid = "a68ad4",
-            position = {-57.50, 2.62, -9},
+            position = {-57.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         auric_deck_box = {
             guid = "5d3247",
-            position = {-51.50, 2.62, -9},
+            position = {-51.50, 2.62, -13.5},
             rotation = {0, 90, 0}
         },
         thundersteps_deck_box = {
             guid = "16741c",
-            position = {-57.50, 2.62, -4.5},
+            position = {-57.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         ingor_deck_box = {
             guid = "7fc030",
-            position = {-51.50, 2.62, -4.5},
+            position = {-51.50, 2.62, -9},
             rotation = {0, 90, 0}
         },
         vorendal_deck_box = {
             guid = "fe4475",
-            position = {-57.50, 2.62, 0},
+            position = {-57.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         morrida_deck_box = {
             guid = "46ea36",
-            position = {-51.50, 2.62, 0},
+            position = {-51.50, 2.62, -4.5},
             rotation = {0, 90, 0}
         },
         polinore_deck_box = {
             guid = "57ae15",
-            position = {-57.50, 2.62, 4.5},
+            position = {-57.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         londriel_deck_box = {
             guid = "7b0cef",
-            position = {-51.50, 2.62, 4.5},
+            position = {-51.50, 2.62, 0},
             rotation = {0, 90, 0}
         },
         griza_deck_box = {
             guid = "0fe141",
-            position = {-51.50, 2.62, 9},
+            position = {-51.50, 2.62, 4.5},
             rotation = {0, 90, 0}
         },
         liena_deck_box = {
             guid = "4f1d07",
+            position = {-57.50, 2.62, 4.5},
+            rotation = {0, 90, 0}
+        },
+        nartak_deck_box = {
+            guid = "c6c7e7",
             position = {-57.50, 2.62, 9},
+            rotation = {0, 90, 0}
+        },
+        jonru_deck_box = {
+            guid = "ec27f7",
+            position = {-51.50, 2.62, 9},
             rotation = {0, 90, 0}
         },
         d20_blue= {

@@ -98,7 +98,10 @@ Config.GUIDS = {
     blue_new_deck_spawner = "629d05",
 
     -- Relics
-    relic_deck_template = "05485f",
+    -- The official mod's 11 November 2026 update replaced the relic deck object
+    -- (same fifteen relics); a save made from an older mod still holds the old one.
+    relic_deck_template = "5a4326",
+    relic_deck_template_old = "05485f",
     relic_deck_active = "d45407",
 
     -- Tokens

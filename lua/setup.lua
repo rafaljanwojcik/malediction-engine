@@ -20,7 +20,9 @@ local SETUP_OBJECTS = {
     },
     {
         name = "relic_deck",
-        guid = "05485f",
+        guid = "5a4326",
+        -- Before the official mod's 11 November 2026 update (the dev save).
+        old_guid = "05485f",
         position = { -17.00, 1.05, -7.00 },
         rotation = { 0.00, 90.00, 180.00 },
     },
@@ -308,7 +310,7 @@ local TEARDOWN_OFF_TABLE_X = 100
 ---static GUID in `Config.GUIDS` EXCEPT the four `*_active` fields, which name
 ---CLONES (three of them default to stale save GUIDs; `initiative_token_active`
 ---has no default and exists only once `start_standard` writes it). That covers the relic template
----(05485f), the Miniature Pool (9cd3b2), the battlefield, the zones, the deck
+---(5a4326, or 05485f in an older save), the Miniature Pool (9cd3b2), the battlefield, the zones, the deck
 ---spawners, the templates and the original dice. Belt-and-braces against a clone
 ---handle reporting its SOURCE guid: m2 says it reports the NEW guid, so the
 ---source half is expected never to fire.
@@ -1485,7 +1487,7 @@ function Setup.start_standard()
     relic_deck_obj = nil
 
     for _, entry in ipairs(SETUP_OBJECTS) do
-        local source = getObjectFromGUID(entry.guid)
+        local source = getObjectFromGUID(entry.guid) or (entry.old_guid and getObjectFromGUID(entry.old_guid)) or nil
         if source then
             local cloned = source.clone({ position = entry.position })
             cloned.setRotation(entry.rotation)
@@ -2441,6 +2443,9 @@ function Setup.populate_decks_from_table()
     local relic_guids = {}
     if type(Config.GUIDS.relic_deck_template) == "string" then
         relic_guids[Config.GUIDS.relic_deck_template] = true
+    end
+    if type(Config.GUIDS.relic_deck_template_old) == "string" then
+        relic_guids[Config.GUIDS.relic_deck_template_old] = true
     end
     if type(Config.GUIDS.relic_deck_active) == "string" then
         relic_guids[Config.GUIDS.relic_deck_active] = true

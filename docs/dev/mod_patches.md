@@ -256,6 +256,18 @@ keys (the verified-complete blast radius — no States/LuaScriptState/XmlUI
 references exist). `MANUAL_OVERRIDES` in `build_card_id_map.py` then maps the
 NEW ids to names, so the renumber **must run before** the map generator.
 
+**The 11 November 2026 update (added 2026-12-03).** The same patcher now moves six more sheets:
+- **Five relics re-issued on new sheets** (keys 150–154): Tempest Scepter, Veilpiercer, Everkeep Reliquary,
+  Everlasting Heart, Trapjaw Chain. Their texts are unchanged (read from the card images against
+  `data/card_database.json`). 15000 is also Thundersteps and `CARD_ID_MAP` names none of the five, so they go
+  back to the keys they had (135, 137, 141, 138, 145; measured free in the new file) and need no map change.
+- **The Mad Jonru deck's 8×4 sheet** (key 180, which is Londriel's; CardIDs 18000–18031 on both) goes to 928.
+  The engine does not know these cards yet; the move only stops them reading as Londriel's.
+
+`ModIntegrity` checks all six by FaceURL against the one key each may sit on. Measured on the new file: 127 keys
+moved, 186 ids rewritten, 0 colliding CardIDs afterwards; a second run changes nothing. In a file made from an
+older mod this part is a no-op. The Nar'Tak deck's cards (18100–19700) collide with nothing and stay.
+
 **Command.** `python scripts/fix_pack_card_ids.py` — idempotent (keyed by
 FaceURL→target-key equality); targets both `Saves/TS_Save_1.json` and
 `Mods/Workshop/3408533548.json`.
