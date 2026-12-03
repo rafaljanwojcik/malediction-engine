@@ -121,6 +121,16 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+**The move indicator stays green past the limit.** Owner, 2026-12-03: while a standee is dragged beyond its
+allowed range the indicator still shows green, because the drop is clamped to the limit. Wanted: it turns red as
+soon as the drag crosses the limit, and the drop is still accepted and clamped (not refused), so the colour never
+says the engine allows the longer move.
+
+**Retract for granted moves.** Owner, 2026-12-03: the retract (take back a move) covers the basic move action only.
+Wanted: also for moves granted by spells, legacies and skills. To settle first: what a retract restores when the
+grant came from a spent card or a used ability, and which granted moves must stay final (anything that revealed
+hidden information or triggered a reaction).
+
 **Say why a Channel spell was cast in the opponent's activation.** Owner, 2026-12-03: the Normal bot cast
 Consume Carcass during his activation and it read as a rule fault. It was legal: the card gains Quicken ("can be
 played at any time you could play a swift") when a unit card entered a discard pile during that activation, and
@@ -218,6 +228,17 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
   Insight's placement being public. Listed in `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
 
 ## Release routine and checks
+
+**State of the Workshop item (2026-12-03, second update).** It carries: the relic display fix, the push prompt
+that announces the pull, and the engine on by default. Checked on the copy loaded from the Workshop list: fresh
+menu shows "Rules engine: ON" with the bot buttons, no missing patch.
+
+**README: make it attractive.** Owner, 2026-12-03: a visually stronger front page (banner, badges, screenshots or a
+short clip, clear sections), with the engine trailer linked once it is re-cut and on the channel.
+
+**Engine trailer re-cut** (in the trailer repository; listed here so it is not lost). Owner, 2026-12-03: more
+energy, like the bots trailer, with battle music; honest about the limits; opens on a title screen, not on the
+bot; shows the item as its own mod in the game's Workshop list and the engine on by default.
 
 **Never exercised on the release:** items and attachments played by a person, a hand-played setup, a game past
 round 7, the Tutorial, online play (above).
