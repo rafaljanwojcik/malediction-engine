@@ -17,6 +17,13 @@ upload after starting a game or changing anything on the table).
 - The mod's own menu covers the dialog. Hide the two menu panels (`UI.setAttribute("mainMenu", "active", "false")`,
   same for `engineVsBotMenu`), drag the dialog aside, then reload the save: the dialog keeps its position and the
   loaded state is clean again.
+- On an update, clear the thumbnail field unless the picture changes. With a path in it (the dialog remembers the
+  last one) the game answered "Error Steam share thumbnail: k_EResultFileNotFound" three times and uploaded
+  nothing, although the file existed; with the field empty the update went through and the item kept its picture.
+  The result is only in the chat, which may be collapsed: open it, or check that
+  `Mods/Workshop/<id>.json` has a new modified time.
+- The Save and Load list is ordered by time and autosaves keep moving the tiles: read the confirmation dialog's
+  name before pressing Load.
 - After an upload, load the item from the game's Workshop list and start a Clash game through the normal menu chain
   before telling anyone.
 

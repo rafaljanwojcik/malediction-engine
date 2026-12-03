@@ -1585,11 +1585,14 @@ function UI_Engine.set_engine_switch(enabled)
     local key = (enabled == true) and "on" or "off"
     local layout = UI_Engine.ENGINE_SWITCH_LAYOUT[key]
     UI_Engine.menu_set_attr("engineSwitchBtn", "text", UI_Engine.ENGINE_SWITCH_TEXT[key])
-    UI_Engine.menu_set_attr("engineSwitchBtn", "textColor", layout.textColor)
     UI_Engine.menu_set_attr("engineSwitchBtn", "colors", layout.colors)
     UI_Engine.menu_set_attr("engineVsBotBlock", "active", key == "on" and "true" or "false")
     UI_Engine.menu_set_attr("engineVsBotMenu", "height", tostring(layout.height))
     UI_Engine.menu_set_attr("engineVsBotMenu", "offsetXY", "0 " .. tostring(layout.offset))
+    -- LAST (measured live, 2026-12-03): written before `colors`, the text colour
+    -- of an ON -> OFF switch stayed black on the dark button; written last it
+    -- takes.
+    UI_Engine.menu_set_attr("engineSwitchBtn", "textColor", layout.textColor)
 end
 
 ---S95: true once a game is under way, so the switch must not move. The same

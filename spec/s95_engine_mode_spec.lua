@@ -657,8 +657,9 @@ describe("S95 EngineMode", function()
             EM.install()
         end)
 
-        it("defaults to disabled before any load", function()
-            assert.is_false(EM.enabled)
+        it("defaults to ON before any load (owner, 2026-12-03; it was off)", function()
+            assert.is_true(EM.DEFAULT_ENABLED)
+            assert.is_true(EM.enabled)
         end)
 
         it("onSave writes both flags, the author's string, and the engine's only when enabled", function()
@@ -693,23 +694,24 @@ describe("S95 EngineMode", function()
             end)
         end
 
-        it('"" loads disabled, both sides get ""', function()
-            EM.enabled = true
+        it('"" loads with the default (on), both sides get ""', function()
+            EM.enabled = false
             _G.onLoad("")
-            assert.is_false(EM.enabled)
+            assert.is_true(EM.enabled)
             assert.are.same({ "", "" }, { log[1].data, log[2].data })
         end)
 
-        it('nil loads disabled, both sides get ""', function()
+        it('nil loads with the default (on), both sides get ""', function()
+            EM.enabled = false
             _G.onLoad(nil)
-            assert.is_false(EM.enabled)
+            assert.is_true(EM.enabled)
             assert.are.same({ "", "" }, { log[1].data, log[2].data })
         end)
 
-        it('garbage (decode throws) loads disabled, both sides get ""', function()
-            EM.enabled = true
+        it('garbage (decode throws) loads with the default (on), both sides get ""', function()
+            EM.enabled = false
             _G.onLoad("{not json")
-            assert.is_false(EM.enabled)
+            assert.is_true(EM.enabled)
             assert.are.same({ "", "" }, { log[1].data, log[2].data })
         end)
 
@@ -720,7 +722,8 @@ describe("S95 EngineMode", function()
             install_ui_engine(calls)
             _G.onLoad(official)
             assert.is_false(EM.enabled)
-            assert.are.same({ "vs_bot=false", "switch=false" }, calls)
+            -- painted in onLoad and again once the XML is in (the mock runs the wait at once)
+            assert.are.same({ "vs_bot=false", "switch=false", "switch=false" }, calls)
         end)
 
         it("an ENGINE game saved with the menu closed (before Start the Game) hides the panel too (F5)", function()
@@ -732,22 +735,51 @@ describe("S95 EngineMode", function()
             install_ui_engine(calls)
             _G.onLoad(combined)
             assert.is_true(EM.enabled)
-            assert.are.same({ "vs_bot=false", "switch=true" }, calls)
+            assert.are.same({ "vs_bot=false", "switch=true", "switch=true" }, calls)
         end)
 
-        it("the official mod's own state (menu open) leaves the switch panel alone", function()
+        it("the official mod's own state (menu open) leaves the switch panel alone, switch on", function()
             local official = '{"saved_main_menu":"true"}'
             known[official] = { saved_main_menu = "true" }
             calls = {}
             install_ui_engine(calls)
             _G.onLoad(official)
-            assert.are.same({ "switch=false" }, calls)
+            assert.is_true(EM.enabled)
+            assert.are.same({ "switch=true", "switch=true" }, calls)
         end)
 
-        it("a decode that is not a table loads disabled", function()
+        it("paints the switch again once the engine's XML is in (a load-time write is lost)", function()
+            -- Live, 2026-12-03: a fresh table loaded with the engine ON and the menu
+            -- still read "Rules engine: OFF" with no bot buttons. The engine installs
+            -- its XML with UI.setXml during onLoad and TTS applies it frames later,
+            -- so the paint made inside onLoad was overwritten by the declared state.
+            local official = '{"saved_main_menu":"true"}'
+            known[official] = { saved_main_menu = "true" }
+            calls = {}
+            install_ui_engine(calls)
+            local queued, frames = {}, {}
+            local saved_wait = rawget(_G, "Wait")
+            _G.Wait = {
+                frames = function(fn, n)
+                    queued[#queued + 1] = fn
+                    frames[#frames + 1] = n
+                end,
+            }
+            _G.onLoad(official)
+            assert.are.same({ "switch=true" }, calls)
+            assert.are.equal(1, #queued, "one repaint is scheduled")
+            assert.is_true(frames[1] >= 10, "late enough for the XML to be applied")
+            EM.enabled = false -- whatever the switch says by then is what gets painted
+            queued[1]()
+            _G.Wait = saved_wait
+            assert.are.same({ "switch=true", "switch=false" }, calls)
+        end)
+
+        it("a decode that is not a table loads with the default (on)", function()
             known["42"] = 42
+            EM.enabled = false
             _G.onLoad("42")
-            assert.is_false(EM.enabled)
+            assert.is_true(EM.enabled)
             assert.are.same({ "", "" }, { log[1].data, log[2].data })
         end)
 
@@ -760,9 +792,19 @@ describe("S95 EngineMode", function()
             assert.are.equal("", log[2].data)
         end)
 
-        it("the official mod's AUTHOR state (saved_main_menu) loads disabled, whole string to the author", function()
+        it("the AUTHOR state with its menu OPEN (the release as built) loads ON, whole string to the author", function()
             local official = '{"saved_main_menu":"True","saved_current_round":1}'
             known[official] = { saved_main_menu = "True", saved_current_round = 1, saved_tooltip_window = "False" }
+            EM.enabled = false
+            _G.onLoad(official)
+            assert.is_true(EM.enabled)
+            assert.are.equal("", log[1].data)
+            assert.are.equal(official, log[2].data)
+        end)
+
+        it("the AUTHOR state with its menu CLOSED (a hand-played game in progress) loads disabled", function()
+            local official = '{"saved_main_menu":"False","saved_current_round":3}'
+            known[official] = { saved_main_menu = "False", saved_current_round = 3 }
             EM.enabled = true
             _G.onLoad(official)
             assert.is_false(EM.enabled)
@@ -772,7 +814,8 @@ describe("S95 EngineMode", function()
 
         it("the author check runs before the engine check (detection order)", function()
             local odd = "odd"
-            known[odd] = { saved_main_menu = "True", round = 2 }
+            -- menu closed: the author branch answers "disabled", the engine branch would answer "enabled"
+            known[odd] = { saved_main_menu = "False", round = 2 }
             _G.onLoad(odd)
             assert.is_false(EM.enabled)
             assert.are.equal(odd, log[2].data)
@@ -831,6 +874,7 @@ describe("S95 EngineMode", function()
                     checks = checks + 1
                 end,
             }
+            EM.enabled = false
             EM.set_enabled(true)
             assert.are.equal(1, refreshes)
             assert.are.equal(1, checks)
@@ -971,6 +1015,7 @@ describe("S95 EngineMode", function()
             end
             EM.install()
             assert.are.same({ "sharedName" }, EM.collisions)
+            EM.enabled = false -- the author's side answers while the switch is off
             assert.are.equal("author", _G.sharedName())
         end)
 

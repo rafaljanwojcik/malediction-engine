@@ -289,12 +289,12 @@ describe("S174 LD3-5: a mid-game reload of an agent game (the combined save, rea
         { "cut short", '{"engine_mode":{"enabled":true},"author":"{}","engine":"{\\"round\\":3' },
         { "quoted twice (a JSON string of the save)", '"{\\"engine_mode\\":{\\"enabled\\":true}}"' },
     }) do
-        it("L2. " .. case[1] .. ": the live signature (engine OFF, round 1, no units, link off)", function()
+        it("L2. " .. case[1] .. ": the live signature (the switch's default, round 1, no units, link off)", function()
             EngineMode.set_enabled(true)
             State.round = 3
             card_unit("T", "player2", { 0, 1, 0 }, RAIDER)
             onLoad(case[2])
-            assert.is_false(EngineMode.enabled)
+            assert.are.equal(EngineMode.DEFAULT_ENABLED, EngineMode.enabled)
             assert.are.equal(1, State.round)
             assert.is_nil(State.units.T)
             assert.are.equal("off", AgentLink.state)

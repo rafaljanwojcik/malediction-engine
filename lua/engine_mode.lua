@@ -14,7 +14,7 @@
 -- author's names in `_G` before any engine module can fail to load. The last
 -- line of the build is `EngineMode.install()`, which captures the engine's own
 -- `_G` callbacks and rebinds every shared name and every TTS event to a
--- dispatcher that consults `EngineMode.enabled` (default false, R-3).
+-- dispatcher that consults `EngineMode.enabled` (default `EngineMode.DEFAULT_ENABLED`).
 --
 -- Nothing here runs at module load but table definitions, so this file has no
 -- load-order dependency: install() reads whatever the engine defined by then.
@@ -25,9 +25,19 @@
 EngineMode = {}
 
 do
+    ---What a table with no saved switch starts as. ON since the owner's call of
+    ---2026-12-03 (it was OFF, release ruling R-3): the item is published as the
+    ---rules engine, so a fresh table opens with it. A table saved with the
+    ---switch off still loads with it off, and a non-Clash mode turns it off.
+    EngineMode.DEFAULT_ENABLED = true
+
+    ---Frames after onLoad at which the menu switch is painted again (see on_load).
+    EngineMode.REPAINT_FRAMES = 30
+    EngineMode.REPAINT_TIMEOUT_SECONDS = 60
+
     ---The switch. false = the official mod, unchanged; true = Clash 1v1 on the
-    ---engine. Saved by onSave, restored by onLoad (R-3).
-    EngineMode.enabled = false
+    ---engine. Saved by onSave, restored by onLoad.
+    EngineMode.enabled = EngineMode.DEFAULT_ENABLED
 
     ---The author's globals (its functions and its variables). Filled by the
     ---author block through the proxy author_env() returns.
@@ -494,7 +504,8 @@ do
 
     ---Decode a saved string into (enabled, engine_data, author_data). Never
     ---throws. Detection order: an `engine_mode` key (the combined format) ->
-    ---an author key (the official mod's own state: disabled) -> `round` /
+    ---an author key (the official mod's own state: the default with its menu open,
+    ---disabled with it closed) -> `round` /
     ---`current_phase` (a pre-S95 engine save: enabled) -> nothing usable.
     ---@param saved string|nil
     ---@return boolean enabled
@@ -502,11 +513,11 @@ do
     ---@return string author_data
     function EngineMode.decode_saved(saved)
         if type(saved) ~= "string" or saved == "" then
-            return false, "", ""
+            return EngineMode.DEFAULT_ENABLED, "", ""
         end
         local ok, data = pcall(JSON.decode, saved)
         if not ok or type(data) ~= "table" then
-            return false, "", ""
+            return EngineMode.DEFAULT_ENABLED, "", ""
         end
         if type(data.engine_mode) == "table" then
             local e = type(data.engine) == "string" and data.engine or ""
@@ -515,13 +526,18 @@ do
         end
         for _, k in ipairs(EngineMode.AUTHOR_SAVE_KEYS) do
             if data[k] ~= nil then
-                return false, "", saved
+                -- The author's own state and no switch saved. With its main menu
+                -- open this is the release as built (or a table nobody has started):
+                -- the default applies. With the menu closed it is a hand-played game
+                -- in progress, which must not wake up with the engine on.
+                local menu_open = string.lower(tostring(data.saved_main_menu)) == "true"
+                return menu_open and EngineMode.DEFAULT_ENABLED or false, "", saved
             end
         end
         if data.round ~= nil or data.current_phase ~= nil then
             return true, saved, ""
         end
-        return false, "", ""
+        return EngineMode.DEFAULT_ENABLED, "", ""
     end
 
     ---The combined onLoad: set the flag, run the engine's onLoad (quiet when
@@ -556,6 +572,32 @@ do
             end
         end
         EngineMode.refresh_ui()
+        -- AND AGAIN ONCE THE XML IS IN. The engine installs its panels with
+        -- UI.setXml during this same onLoad, and TTS applies that some frames
+        -- later: an attribute written before then is overwritten by the state
+        -- the XML declares (the switch OFF, the bot buttons hidden). Seen live,
+        -- 2026-12-03, on the first fresh load with the engine on by default. The
+        -- repaint reads the flag when it runs, so a click in between is kept.
+        local wait = rawget(_G, "Wait")
+        -- NOT `type(wait) == "table"`: in TTS these API objects are userdata, and
+        -- that guard skipped the whole repaint (measured live).
+        if wait ~= nil and wait.frames then
+            wait.frames(function()
+                -- Thirty frames was not enough live: the menu's images were still
+                -- loading and the declared state came back after the paint. TTS
+                -- says when the document is in (`UI.loading`); wait for that, and
+                -- paint anyway after the timeout.
+                local ui = rawget(_G, "UI")
+                if wait.condition and ui ~= nil then
+                    wait.condition(EngineMode.refresh_ui, function()
+                        local live = rawget(_G, "UI")
+                        return live == nil or live.loading ~= true
+                    end, EngineMode.REPAINT_TIMEOUT_SECONDS, EngineMode.refresh_ui)
+                else
+                    EngineMode.refresh_ui()
+                end
+            end, EngineMode.REPAINT_FRAMES)
+        end
     end
 
     ---The combined onSave. The engine's state is written only while enabled.
