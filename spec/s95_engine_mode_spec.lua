@@ -722,7 +722,8 @@ describe("S95 EngineMode", function()
             install_ui_engine(calls)
             _G.onLoad(official)
             assert.is_false(EM.enabled)
-            assert.are.same({ "vs_bot=false", "switch=false" }, calls)
+            -- painted in onLoad and again once the XML is in (the mock runs the wait at once)
+            assert.are.same({ "vs_bot=false", "switch=false", "switch=false" }, calls)
         end)
 
         it("an ENGINE game saved with the menu closed (before Start the Game) hides the panel too (F5)", function()
@@ -734,7 +735,7 @@ describe("S95 EngineMode", function()
             install_ui_engine(calls)
             _G.onLoad(combined)
             assert.is_true(EM.enabled)
-            assert.are.same({ "vs_bot=false", "switch=true" }, calls)
+            assert.are.same({ "vs_bot=false", "switch=true", "switch=true" }, calls)
         end)
 
         it("the official mod's own state (menu open) leaves the switch panel alone, switch on", function()
@@ -744,7 +745,34 @@ describe("S95 EngineMode", function()
             install_ui_engine(calls)
             _G.onLoad(official)
             assert.is_true(EM.enabled)
+            assert.are.same({ "switch=true", "switch=true" }, calls)
+        end)
+
+        it("paints the switch again once the engine's XML is in (a load-time write is lost)", function()
+            -- Live, 2026-12-03: a fresh table loaded with the engine ON and the menu
+            -- still read "Rules engine: OFF" with no bot buttons. The engine installs
+            -- its XML with UI.setXml during onLoad and TTS applies it frames later,
+            -- so the paint made inside onLoad was overwritten by the declared state.
+            local official = '{"saved_main_menu":"true"}'
+            known[official] = { saved_main_menu = "true" }
+            calls = {}
+            install_ui_engine(calls)
+            local queued, frames = {}, {}
+            local saved_wait = rawget(_G, "Wait")
+            _G.Wait = {
+                frames = function(fn, n)
+                    queued[#queued + 1] = fn
+                    frames[#frames + 1] = n
+                end,
+            }
+            _G.onLoad(official)
             assert.are.same({ "switch=true" }, calls)
+            assert.are.equal(1, #queued, "one repaint is scheduled")
+            assert.is_true(frames[1] >= 10, "late enough for the XML to be applied")
+            EM.enabled = false -- whatever the switch says by then is what gets painted
+            queued[1]()
+            _G.Wait = saved_wait
+            assert.are.same({ "switch=true", "switch=false" }, calls)
         end)
 
         it("a decode that is not a table loads with the default (on)", function()

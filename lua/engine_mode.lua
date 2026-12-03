@@ -31,6 +31,10 @@ do
     ---switch off still loads with it off, and a non-Clash mode turns it off.
     EngineMode.DEFAULT_ENABLED = true
 
+    ---Frames after onLoad at which the menu switch is painted again (see on_load).
+    EngineMode.REPAINT_FRAMES = 30
+    EngineMode.REPAINT_TIMEOUT_SECONDS = 60
+
     ---The switch. false = the official mod, unchanged; true = Clash 1v1 on the
     ---engine. Saved by onSave, restored by onLoad.
     EngineMode.enabled = EngineMode.DEFAULT_ENABLED
@@ -568,6 +572,32 @@ do
             end
         end
         EngineMode.refresh_ui()
+        -- AND AGAIN ONCE THE XML IS IN. The engine installs its panels with
+        -- UI.setXml during this same onLoad, and TTS applies that some frames
+        -- later: an attribute written before then is overwritten by the state
+        -- the XML declares (the switch OFF, the bot buttons hidden). Seen live,
+        -- 2026-12-03, on the first fresh load with the engine on by default. The
+        -- repaint reads the flag when it runs, so a click in between is kept.
+        local wait = rawget(_G, "Wait")
+        -- NOT `type(wait) == "table"`: in TTS these API objects are userdata, and
+        -- that guard skipped the whole repaint (measured live).
+        if wait ~= nil and wait.frames then
+            wait.frames(function()
+                -- Thirty frames was not enough live: the menu's images were still
+                -- loading and the declared state came back after the paint. TTS
+                -- says when the document is in (`UI.loading`); wait for that, and
+                -- paint anyway after the timeout.
+                local ui = rawget(_G, "UI")
+                if wait.condition and ui ~= nil then
+                    wait.condition(EngineMode.refresh_ui, function()
+                        local live = rawget(_G, "UI")
+                        return live == nil or live.loading ~= true
+                    end, EngineMode.REPAINT_TIMEOUT_SECONDS, EngineMode.refresh_ui)
+                else
+                    EngineMode.refresh_ui()
+                end
+            end, EngineMode.REPAINT_FRAMES)
+        end
     end
 
     ---The combined onSave. The engine's state is written only while enabled.
