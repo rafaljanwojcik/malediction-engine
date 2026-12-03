@@ -3957,6 +3957,55 @@ describe("UI_Decision", function()
             }
         end)
 
+        -- Owner's report from a game on the Workshop release, 2026-12-03: a unit with
+        -- both Knockback and Pull (Momentum Weaver) showed the push prompt first and
+        -- the pull only after a Decline, and read as "it only lets me knock back".
+        it("says the pull is asked next when the attacker also has Pull", function()
+            -- This file does not load the registry: a stand-in for the one call.
+            local saved = _G.EffectRegistry
+            _G.EffectRegistry = {
+                has_skill = function(unit_id, skill_name)
+                    -- The real function answers the skill's LEVEL (a number), or nil.
+                    if unit_id == "kb_att" and skill_name == "Pull" then
+                        return 5
+                    end
+                    return nil
+                end,
+            }
+            local d = {
+                type = "knockback_decision",
+                player_key = "player1",
+                context = { attacker_id = "kb_att", target_id = "kb_def", max_inches = 4 },
+            }
+            UI_Decision._show_knockback_decision(d)
+            _G.EffectRegistry = saved
+            local prompt = find_last_call("enginePromptText", "text")
+            assert.is_truthy(prompt.val:match("also has Pull"), prompt.val)
+            assert.is_truthy(prompt.val:match("ranged hit"), "the pull only follows a ranged hit")
+            local title = find_last_call("engineKnockbackTitle", "text")
+            assert.are.equal("KNOCKBACK (Pull is asked after)", title.val)
+        end)
+
+        it("says nothing about a pull when the attacker has no Pull", function()
+            local saved = _G.EffectRegistry
+            _G.EffectRegistry = {
+                has_skill = function()
+                    return nil
+                end,
+            }
+            local d = {
+                type = "knockback_decision",
+                player_key = "player1",
+                context = { attacker_id = "kb_att", target_id = "kb_def", max_inches = 4 },
+            }
+            UI_Decision._show_knockback_decision(d)
+            _G.EffectRegistry = saved
+            local prompt = find_last_call("enginePromptText", "text")
+            assert.is_falsy(prompt.val:match("Pull"), prompt.val)
+            local title = find_last_call("engineKnockbackTitle", "text")
+            assert.are.equal("KNOCKBACK", title.val)
+        end)
+
         it("paints HUD prompt + activates Decline + 1..N buttons (N=4 hides btn5)", function()
             local d = {
                 type = "knockback_decision",

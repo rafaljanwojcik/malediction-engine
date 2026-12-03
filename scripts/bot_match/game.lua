@@ -1688,6 +1688,17 @@ function Game.play_one(o)
 
     local ok_all, err_all = pcall(function()
         math.randomseed(seed)
+        -- A seeded game must not depend on the games played before it in this
+        -- process. Unit ids end in Bridge's deploy counter, which only a new
+        -- game's reset restarts (`Bridge.reset_session_caches`); the harness
+        -- never ran it, so a later game got ids like `..._98`, string order
+        -- between ids changed ("_6" against "_16"), and with it the bots'
+        -- choices: the same seed gave a different board depending on which
+        -- specs had run first. Found by a shuffled CI run (seed 692819111,
+        -- agent_bridge_view_spec "a charge the menu offers is named").
+        if Bridge and Bridge.reset_session_caches then
+            pcall(Bridge.reset_session_caches)
+        end
         -- Learned policy stage 0: a deterministic game (Game.set_deterministic)
         -- restarts the spells.lua id counter here, as math.randomseed restarts the dice.
         Game._det_n = 0

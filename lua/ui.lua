@@ -7539,6 +7539,20 @@ function UI_Decision._show_knockback_decision(d)
         end
     end
 
+    -- A unit with both Knockback and Pull (Momentum Weaver) gets two prompts on a
+    -- ranged hit: the push here, before the damage, and the pull after it. With
+    -- nothing said, the first prompt read as "it only lets me knock back" (owner,
+    -- 2026-12-03). Two abilities at two moments, so no either/or switch: say that
+    -- the second prompt is coming. Nil-safe: specs load this file without the registry.
+    local also_pull = EffectRegistry ~= nil
+        and EffectRegistry.has_skill ~= nil
+        and ctx.attacker_id ~= nil
+        and (EffectRegistry.has_skill(ctx.attacker_id, "Pull") or false) ~= false
+    local pull_note = ""
+    if also_pull then
+        pull_note = ". This unit also has Pull: on a ranged hit you are asked about the pull right after this"
+    end
+
     _show_hud_prompt(
         "Knockback: "
             .. attacker_label
@@ -7548,11 +7562,12 @@ function UI_Decision._show_knockback_decision(d)
             .. tostring(shown_inches)
             .. '"'
             .. cap_note
-            .. " — pick a distance or Decline",
+            .. " — pick a distance or Decline"
+            .. pull_note,
         nil,
         nil
     )
-    UI_Decision._show_knockback_panel(max_inches)
+    UI_Decision._show_knockback_panel(max_inches, also_pull and "KNOCKBACK (Pull is asked after)" or nil)
 end
 
 ---S93 (Stage 3 M6, ruling M6-ctl-3): the distance a knockback / pull answer

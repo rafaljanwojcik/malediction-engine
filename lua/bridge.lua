@@ -13357,8 +13357,36 @@ function Bridge.discover_relic_display(sync_logical)
                 )
             end
         end
-        State.relic_display_guids = found_guids
-        State.relic_display_slots = found_slots
+        -- A SHORT SCAN IS NOT A SHORT DISPLAY (live game on the Workshop release,
+        -- 2026-12-03). A render-time scan can run after a claimed card has left
+        -- the footprint and before its refill has landed: it finds one card fewer
+        -- than the engine's display lists. Committing those positions as the slot
+        -- list put `State.relic_display[i]` and `State.relic_display_slots[i]` one
+        -- apart, so the next claim's refill was fired at a slot that still held a
+        -- card. TTS stacked the two into a Deck, which this scan does not count:
+        -- two relics with no button and an empty slot beside them. While a listed
+        -- relic is missing from the table and the slot list in hand covers the
+        -- display, the slots stand and only the bindings of the cards seen are
+        -- refreshed. A display the deck ran dry on lists no missing relic, so it
+        -- still commits its shorter list. Spec: s45_ca57 "keeps the slot list
+        -- while a refill is in flight".
+        local listed = State.relic_display or {}
+        local missing = 0
+        for _, relic_name in ipairs(listed) do
+            if found_guids[relic_name] == nil then
+                missing = missing + 1
+            end
+        end
+        local held_slots = State.relic_display_slots or {}
+        if not sync_logical and missing > 0 and #held_slots >= #listed and #held_slots > #found_slots then
+            State.relic_display_guids = State.relic_display_guids or {}
+            for relic_name, guid in pairs(found_guids) do
+                State.relic_display_guids[relic_name] = guid
+            end
+        else
+            State.relic_display_guids = found_guids
+            State.relic_display_slots = found_slots
+        end
     end
     -- Sync logical state from physical: when a full display is found,
     -- physical layout becomes the source of truth for State.relic_display
