@@ -121,24 +121,20 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-**A refilled relic landed on an occupied display slot.** Owner's game on the Workshop release, 2026-12-03, round
-2, three relics already held (Everkeep Reliquary among them; an `everkeep_reliquary` prompt was pending). Read
-from the live game: the engine's display list held four relics and the deck count was right (8, logical and
-physical), but on the table Martyr's Vexillum and Everlasting Heart lay in ONE two-card pile at the slot 9 in from
-the deck, the slot 6 in from it was empty, and `State.relic_display_guids` / `relic_display_slots` held only the
-other two cards. So a refill was sent to a slot that still held a card (the two merged into a deck, which the
-display scan does not count), and the two relics in the pile cannot be claimed by click. Suspect first: the
-Everkeep Reliquary trade's refill (`lua/phases.lua`, the `draw_from_relic_deck` call in the trade) and how
-`Bridge.refill_relic_display_slot` picks its slot when `relic_display_slots` is short. A legacy card (Storm's Eye)
-lay in the same column 16 in from the deck; check it is outside the display scan band. Not seen in the two test
-games, which had no Everkeep trade. Fix before the release is announced.
+**Say why a Channel spell was cast in the opponent's activation.** Owner, 2026-12-03: the Normal bot cast
+Consume Carcass during his activation and it read as a rule fault. It was legal: the card gains Quicken ("can be
+played at any time you could play a swift") when a unit card entered a discard pile during that activation, and
+the engine offers it then (`SpellsSwift.offer_step_swifts`). Wanted: the cast line names the reason, for example
+"Quicken: a unit card entered a discard pile this activation". Same for the other Quicken card (the one that
+gains it when an ally was defeated).
 
-**A bot cast a Channel spell during the player's turn.** Reported by the owner from a game against a bot on the
-Workshop release, 2026-12-03: "it played channel inside my turn, it shouldn't be allowed". A Channel spell may only
-be cast by the active unit's side in its own activation; only Swift spells answer in the opponent's turn. Not
-reproduced yet. To find: which card and which window (a swift window offering a Channel card to the bot, a granted
-action, or a card mis-typed as Swift in the card data), and whether a human seat is offered the same. Top of this
-section until explained.
+**Relic display after a claim: drive it with a real claim.** The slot list no longer shrinks while a refill is in
+flight (two relics had merged into one unclickable pile in a live game; fixed with a spec, and checked live with
+a relic taken off the display by script). Still owed: the same check through a real claim by a unit against a bot,
+and through an Everkeep Reliquary trade.
+
+**The push prompt of a unit that also has Pull** (Momentum Weaver) now says the pull is asked after. Owed: one
+live look with a real ranged hit.
 
 **A valid charge with no landing point is not offered.** Cabra Mauler (base radius 0.89) against Astaris
 Battlemaster: `Movement.validate_charge` gives `valid = true`, `Movement.charge_landing_point` gives nil, so the
