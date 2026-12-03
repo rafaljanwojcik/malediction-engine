@@ -1,0 +1,226 @@
+# To do
+
+The one list of open work, carry-overs and open questions. Every pull request updates it: remove what it finished,
+add what it left or found. Deliberate choices that must not be "fixed" are in [decisions.md](decisions.md).
+
+## State
+
+- The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
+  official mod's version of 11 November 2026 (Fury and Dread).
+- Two test games were played on the Workshop copy on 2026-12-03: bot against bot (Normal beat Easy 40-6, round 7)
+  and an Opus player on Red against Normal (Red won 54-4, round 4). No crash, freeze or wrong score.
+- This repo is about to go public. Development now happens here, by pull request.
+- The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
+
+## Before the repo goes public and the release is announced
+
+**Online check on two computers.** Red and Blue seated on two machines, engine on. Check: each player sees only
+their own prompts; a bid card is unreadable to the opponent while it is dragged; a spectator (Grey) cannot switch
+the game to manual. Never run so far. Source: the release's owed human checks; owner, 2026-12-03.
+
+**Connector README: half confirmed.** The README's config block (`python` plus the path to `mcp_server.py`)
+matches one real install, checked 2026-12-03. Found there: the packaged Windows build of the Claude desktop app
+keeps `claude_desktop_config.json` under `%LOCALAPPDATA%\Claude-Data\claude_*\`, not `%APPDATA%\Claude\`.
+Still to walk on a clean machine: the whole procedure by a person (or let the installer below replace it), and the
+`uv sync --extra connector` spelling (`connector` may be a dependency group, not an extra).
+
+**Links once public.** The README names the video channel without a link and does not link the Workshop item; add
+both. Check what a logged-out visitor sees on the Workshop page (a logged-out fetch was rate-limited). Workshop
+visibility is set by the project owner on the Steam page. Source: Workshop release notes.
+
+**Research repo visibility.** The research repo (play-test data, learned-policy code) is agreed to go public after
+the owner's look. Owner's call.
+
+## Connector (the Hard opponent)
+
+**One-command installer for non-programmers.** Wanted: a person with no coding agent and no programming runs one
+command and the Hard opponent is set up. It should: check for Python 3.11+ (say how to get it if missing); register
+the `malediction` MCP server in the Claude desktop app's config (and in Claude Code when it is installed) with the
+full path to Python and to `scripts/agent_bridge/mcp_server.py`; offer to install the optional `lupa` (without it
+the mod builds every decision itself and stalls more); `--check` to report what is set up and whether the server
+starts; `--uninstall` to remove the entry again. Keep other entries in the config untouched. On Windows look in
+both config locations (above) and keep a backup of the file before writing. Then rewrite the README
+around it. Source: owner, 2026-12-03. Later and separate: a route with no Python at all (the owner leaned to an
+extension file with no `.exe`); options in `docs/dev/agent_distribution_options.md`.
+
+**Live checks still owed.** One real Save and Load of an agent game by a person (the reload driver could not prove
+it); the fixes for bids refused as unchanged, CLI timeouts and query timeouts on a slow table. Source: the connector's
+third live drive (2026-11-22).
+
+**Stale bot plans force the slow path.** `Bot._m6_plan` (`S2.plan`) and `Bot._tether_plan` (`M5.tether_plan`) are
+not cleared between activations, so a leftover plan of the built-in bot can trap the agent's own relic, skill or
+tether prompt, and that decision falls back to the slow live path. Text stays right; it costs speed. A one-line
+clear is exact only if, at each of the ten prompts that read them, the prompt's seat owns the active unit (least
+clear: Everkeep's `chain_back`, `runefold_pick`). Needs a spec per field like `spec/s187_charge_plan_mirror_spec.lua`.
+Source: found 2026-11-29.
+
+**Agent text faults still open** (from games 3, 4 and the game 4 re-take; check each against the code first):
+- Exposure missed a mover: a Totem's EXPOSURE named one ranged shot while a Crossbowman moved 5.6 in and shot it
+  dead the same round (6 in move + 8 in range).
+- `reach` counted a Dash plus a move to a point the plain `move` then refused (one step cannot get there).
+- `move toward` walked a Seeker into a dead end between a husk, terrain and its own unit; it also stops 0.6 to
+  1.1 in short with speed left. Wanted: the route that ends closest by path, and a word when the target cannot be
+  reached this activation.
+- Enforce Balance: no line that the second discard went by itself (two identical cards).
+- A second channel card offered after one was cast (Quicken made it legal) with no word why.
+- A Divine Retribution counter-attack's roll line has no tag saying what it is.
+- Health shown to the agent did not follow heals (10/12 right after 5; "12 -> 8" then "12 -> 9" with Healing
+  Light and a Heal in between, no heal line in EVENTS).
+- The `concurrent_trigger_order` menu (Relentless Surge / Regeneration) comes up at every Thundersteps activation
+  and refuses "2" and "decline". Wanted: a standing answer or one line that takes both.
+- No fact line that an attack on a Knight with Andravon's Protection + Divine Retribution is answered while the
+  enemy holds cards (the agent fed three units in one at a time).
+- The ONE DEFEAT line does not count the seat's own -10 when the unit it names is the seat's relic carrier.
+- From game 3: a Hunter's Sense card pick answered by a plan step meant for something else after a Ward swift
+  interrupted the plan (it took a card off the deck); the Everkeep Reliquary trade prompt on every attack; the
+  warning about leaving a husk's 1 in only after the move; the last unit left auto-activated into Hazardous at 2 hp.
+- Agent-facing end text: "GAME OVER: YOU WON" arrived while a unit still showed as active, with no End Phase text.
+
+**One Lua error in a live agent game, not traced.** "Object reference not set to an instance of an object" (a dead
+object handle, no stack). Suspects: a deploy that claimed a standee, or a walk on a standee defeated meanwhile.
+Source: game 3, 2026-11-30.
+
+**Two design calls for the owner to confirm or overrule** (made while he was away, 2026-12-01): the
+`!!! YOUR 42 IS NOT SAFE` line when one own carrier's defeat would drop the seat below the win total; the plan stop
+for a planned shot an own unit would block.
+
+**Deferred by the owner:** agent tuning (the later-tuning list, first item: Unstoppable Rush's grant offering no
+charge) and the Opus against Fable comparison. Ask before running either.
+
+## Bots and the Hard agent
+
+**Setup play: terrain, husks and the bid for the corner.** Owner, 2026-12-03: the Normal bot and above all the Hard
+agent should place terrain for a purpose (cover for its own corner and approach, blocking the enemy's lines,
+shaping where the fight happens), place husks where its own units reach them first and can hold them, and value
+the choice of corner (given terrain and husks as placed) in the setup bid. Measure first: what each does today
+(the Normal bot's placement and bid code in `lua/bot.lua`; what the agent is shown and asked during setup, and
+whether the bridge hands any setup step to the built-in bot), and what the order placement, mulligan, setup bid,
+deploy lets a side know when it places (the corner is not known yet).
+
+**The agent boxes in its own units.** Owner, 2026-12-01: in game 4 Thundersteps (base radius 1.18) hardly moved in
+round 1, blocked by its own husk, a terrain piece and its own units deployed in front. To build, as facts in the
+agent's text: (1) at deployment, each offered point says how far the unit gets in its first activation by a real
+path for its base, towards each husk and the nearest enemy, and flags points it can barely leave; (2) after a
+placement, a warning when an already placed unit is now blocked; (3) `move toward` by path (above); (4) last and
+least certain: which lanes out of each corner a husk or terrain piece narrows for a large base.
+
+**The agent's Seeker wastes an activation, then leaves the fight alone.** Owner, 2026-12-01 (game 4 re-take): a
+planned charge stopped by loss text and answered with `end!`, both AP unspent; next round a disengage that took a
+free hit and left its units alone. The push to attack was on screen and lost to louder loss text. To build: (1)
+when a plan ends with AP unspent and an attack in reach, name it once (target, kill chance, mean damage, exposure
+there); (2) a move that leaves an engagement shows the free hits in its OPTIONS row (check first why decision #56
+showed none); (3) when a unit leaves a fight, name the units it leaves in reach and their exposure after; (4) one
+loss line per carrier, and never write a score where it reads as a chance ("the enemy would have 41 mastery"); (5)
+say the exposure figure is the worst case, with the number of enemy activations left; (6) the trigger-order menu
+fault above. Re-check with the same seating and the same "aggressive" instruction.
+
+**Normal bot misplays** (for a refinement round; the owner called the S187 game "solid"):
+- A lone flank run by a relic carrier with nothing to follow it (the two-round flank role is not built).
+- Weak lone attackers into a unit with prevention plus Divine Retribution (Raider, Tarok Beast; in the Workshop
+  test game Auric charged Thundersteps on 3 health and died to Retribution). Price the defender's known answer.
+- A relic carrier that backs off 12 in or more for three rounds; a wounded Seeker that walks to the corner after a
+  kill with the game open; a unit deployed alone in front of the enemy group.
+- Primal Totems that only pray, giving free hits and free kills; a Battlemaster that activated and stayed put.
+- Normal lost 4-54 in four rounds to a careful player on 2026-12-03.
+
+**Learned policy: parked.** The owner parked it on 2026-11-19 for the connector. No learned variant beat the
+built-in bot (see decisions.md, dead ends). Data and code are in the research repo. Pick up only with the owner.
+
+## Engine and table behaviour
+
+**A valid charge with no landing point is not offered.** Cabra Mauler (base radius 0.89) against Astaris
+Battlemaster: `Movement.validate_charge` gives `valid = true`, `Movement.charge_landing_point` gives nil, so the
+option rows listed no charge (rounds 2 and 3). Thundersteps got its charge rows in the same game. Find why the
+landing search fails for this base and geometry, and whether the bot loses the same charges. Source: Workshop test
+game B, 2026-12-03.
+
+**Deploy and reinforcement points computed for the wrong base.** Rows offered a Boneclaw Raider (radius 0.59) three
+points that the engine refused; the same points were accepted for a Cabra Mauler (0.89). A suggested first-deploy
+point was refused after an Ambusher was placed 1.43 in away; the only answer left was "done", which returned the
+staged unit to hand (echo refunded), so one unit fewer was deployed. Source: test game B.
+
+**A suggested move crossed Hazardous terrain with no warning** (Ambusher, round 1, 3 damage from Noxious
+Fleshgardens). Move rows look judged as straight lines without the terrain cost. Source: test game B.
+
+**Offers that do nothing.** Wild Strike with no enemy in reach; Relentless Surge's discard on a unit with no speed
+(Primal Totem); a Knockback row "push 1-5 in (moves 0.0 in)"; a Cleave row naming a target 7.7 in away. Source:
+test game B (Relentless Surge also in game 3).
+
+**Wrong labels.** Granted-move rows "move away from retreat: 16.7 in from it after" and "move toward Cabra Mauler
+(31.4 in left)" for an enemy about 15 in away; "now pending: nil for nil" after passing the initiative bid. Bot
+answer lists seen through the rows: initiative bids only "pass" in most rounds with cards in hand; Ward of Valcaris
+never listed in a swift window; Andravon's Protection and absorb prompts listing only "decline" with a card in
+hand; Battle Cry missing from the Commander at the start of its activation. Source: test game B, game 4 re-take.
+
+**A gliding standee shoves its neighbours and they stay there.** A walk locks the moving standee and writes its
+position every tick (`Bridge._run_standee_walk`); a locked object moved through an unlocked one pushes it.
+`Bridge.upright_tipped_standees` only stands up a standee leaning more than 8 degrees, so one pushed aside and
+still upright stays where it landed while the engine's position is unchanged. Idea, not built: lock the other unit
+standees for the glide and put back any found off its engine position at the end. Owner: only the active unit's
+standee may move, plus granted moves, push / pull and teleports. Source: owner, 2026-12-01.
+
+**FAQ features not built** (each needs a design choice first; `docs/reference/faq_july2026_engine_check.md` §1g):
+Soul Tethering offered "any time ... in response to any game step"; Shadow Shroud's Ambush when equipped at
+staging; Brutal Outburst letting the activation continue after its unit is defeated; Last Wail with Battle Cry or
+the picker skills (Teleport, Relocate, Necromancy).
+
+**Headless husk radius.** The match harness falls back to 0.4 in for a husk's base
+(`Placement.HUSK_BASE_RADIUS or 0.4` in `scripts/bot_match/`) against a measured 0.59 in. Small; check before
+any harness measurement that involves husk claims.
+
+**Built-in bot frame time.** The Normal bot's own decisions still take frames of 1 to 3 s in TTS (worst measured
+2.95 s after the path-search speed-up). Only exact speed-ups are wanted (see decisions.md).
+
+## Content
+
+**Fury and Dread: two seekers the engine does not have.** The official update of 11 November 2026 added two seeker
+decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they play by hand only.
+- Nar'Tak Bluebane: deck box `c6c7e7`, CardIDs 18100 to 19700, terrain Astarian Pathways. Units: Knight of the
+  Takras, Hunter's Scenthound, Striga Hunter, Helena Bane of the Striga, Anga Pummeler, Anga Ravager, Ka'Raa Eyes
+  of Avakra.
+- Mad Jonru, Starving Maw: deck box `ec27f7`, CardIDs 18000 to 18031 in the official file, 92800 to 92831 after
+  `fix_pack_card_ids.py`; terrain Deathshroud Mire. Units: Jonru's Collector, Abyssal Hybrid, Chimer
+  Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian.
+- Work: card data for the 64 cards (names and texts are on the card images only), `CARD_ID_MAP` rows, both seekers
+  in `SEEKER_LIST` and the selection panel, every new skill and spell (order: equipment, unit skills, legacies,
+  spells), bot deck knowledge, and the harness's `seeker_decks.lua`.
+
+**Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
+wrong by RB p26); the precon sigils question (waits on sigil data).
+
+## Rule questions open for the owner
+
+Standing behaviour is kept on each until answered (see decisions.md for the authority order).
+- Swap Spellbound and Amblis Transposition, "ignoring obstacles": the engine requires line of effect for the
+  measurement (RB p11). The developer's recommendation: the card should win and waive it.
+- Liastrum Transmuter's extra channel and Dual Spell: today a hand channel then a Transmuter channel leaves no Dual
+  Spell second cast.
+- Call the Fallen and Liastrum Transmuter never fire after a spell kill (no killer is passed for spell damage); the
+  FAQ points to offering them. The fix touches every spell kill.
+- Martyr's Vexillum absorbs min(damage, hp) of the already reduced figure; FAQ p34 says a Protection unit absorbs
+  the unreduced damage and Resistance reduces what it absorbs. Same treatment for Vexillum?
+- Two Andravon seats can answer each other's fully prevented Divine Retribution attacks in turn, limited only by
+  cards in hand. Text allows it; FAQ silent.
+- Brewing Fate / Fortune's Favor say "a player", but only the defender's seat is asked.
+- Cursed Resolve and a spell cancelled by a counter (the less certain half of a delegated ruling).
+- Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
+- Duplicate finding no copy: the "no copy left" line is public. Private instead?
+- Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
+  retaliation-provoked free hit is the uncertain half), Spell Immunity against untargeted spells, and Warding
+  Insight's placement being public. Listed in `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
+
+## Release routine and checks
+
+**Never exercised on the release:** items and attachments played by a person, a hand-played setup, a game past
+round 7, the Tutorial, online play (above).
+
+**Live checks owed from earlier features:** Answer the Call / Dimension Breach / Mind Harvest drags through the
+Deck Importer path, with a counter, a declined Catalyst or a reload between drop and resolution, and the marker
+fallback; drag-preview hints for routed moves; all of these on two seats online.
+
+**Each official mod update:** follow `docs/dev/workshop_release.md`. The local dev save is still made from an
+older official version than the release; rebuild it on the current one when convenient.
+
+**A later release with the rules engine ON by default.** Owner, 2026-12-03, for after the current code work. Today
+the switch is off by default (decisions.md). To settle then: what a player who wants the hand-played official
+table sees and does, the About text, and the Workshop page text.
