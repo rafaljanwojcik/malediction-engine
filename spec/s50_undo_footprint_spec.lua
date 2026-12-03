@@ -1770,9 +1770,11 @@ describe("S50 CA-10 fence: one push_undo call site", function()
 
     -- ...and a snapshot can be installed WITHOUT push_undo, by assigning the
     -- undo fields directly. Outside state.lua the only legal writes are a reset
-    -- (snapshot / mover = nil, available = false -- test_harness.lua) and
-    -- _action_move's put-back of its own `prev_<field>` locals.
-    it("the undo fields are written outside state.lua only as a reset or _action_move's put-back", function()
+    -- (snapshot / mover = nil, available = false -- test_harness.lua) and the
+    -- put-back of the caller's own `prev_<field>` locals by the two move doors
+    -- that push: _action_move, and (S191 review) _prompt_granted_move when
+    -- execute_granted_move refused the move it pushed for.
+    it("the undo fields are written outside state.lua only as a reset or a move door's put-back", function()
         local RESET = { undo_snapshot = "nil", undo_mover = "nil", undo_available = "false" }
         local function trim(s)
             return (s:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -1784,6 +1786,7 @@ describe("S50 CA-10 fence: one push_undo call site", function()
             end
             return out
         end
+        local PUT_BACK_OWNERS = { ["Phases._action_move"] = true, ["Phases._prompt_granted_move"] = true }
         local bad, legal = {}, { undo_snapshot = 0, undo_mover = 0, undo_available = 0 }
         for _, rel in ipairs(engine_files()) do
             if rel ~= "lua/state.lua" then
@@ -1809,7 +1812,7 @@ describe("S50 CA-10 fence: one push_undo call site", function()
                             local field = t:match("[%.%[\"']+(undo_[%w_]+)[\"'%]]*$")
                             if field and RESET[field] then
                                 local v = values[k] or "?"
-                                if v == RESET[field] or (owner == "Phases._action_move" and v == "prev_" .. field) then
+                                if v == RESET[field] or (PUT_BACK_OWNERS[owner] and v == "prev_" .. field) then
                                     legal[field] = legal[field] + 1
                                 else
                                     bad[#bad + 1] = rel .. ":" .. i .. "  " .. t .. " = " .. v
@@ -1822,9 +1825,10 @@ describe("S50 CA-10 fence: one push_undo call site", function()
         end
         assert.are.equal(0, #bad, "an undo field written outside state.lua:\n" .. table.concat(bad, "\n"))
         -- Anti-vacuity: the scan must SEE the known legal writes -- the two
-        -- multi-target put-backs in _action_move and test_harness's reset.
+        -- multi-target put-backs in _action_move, the one in
+        -- _prompt_granted_move, and test_harness's reset.
         for field, n in pairs(legal) do
-            assert.is_true(n >= 3, "the scan did not find the known writes of " .. field .. " (" .. n .. ")")
+            assert.is_true(n >= 4, "the scan did not find the known writes of " .. field .. " (" .. n .. ")")
         end
     end)
 end)

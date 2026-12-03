@@ -6707,14 +6707,16 @@ Bridge.MOVE_PREVIEW_THICKNESS = 0.1
 Bridge.MOVE_PREVIEW_COLORS = {
     ok = { 0.3, 1, 0.35, 0.9 }, -- green: the drop is accepted along this path
     refused = { 1, 0.3, 0.3, 0.9 }, -- red: the drop is refused
-    unknown = { 1, 0.7, 0.2, 0.9 }, -- amber: the preview's search gave up
+    unknown = { 1, 0.7, 0.2, 0.9 }, -- amber: the search gave up; S191 also beyond the limit, shortened
     checking = { 0.8, 0.8, 0.8, 0.6 }, -- grey: chord blocked, route not searched yet
     hazard = { 1, 0.5, 0.1, 0.9 }, -- S185 orange: accepted, but the route takes Hazardous damage
 }
 --- S191: a held point more than this (inches) past the allowed distance reads
---- "Beyond range" in red, although the drop clamps it and is accepted. The
---- hint's own rounding (a 5.04" hold still prints 5"), so the line never
---- contradicts the number it would otherwise show.
+--- "Beyond range" in amber (MOVE_PREVIEW_COLORS.unknown): the drop clamps it and
+--- is accepted, but shortened (owner, 2026-12-03: green within range, amber
+--- beyond the limit but accepted, red refused). The tolerance is the hint's own
+--- rounding (a 5.04" hold still prints 5"), so the line never contradicts the
+--- number it would otherwise show.
 Bridge.MOVE_PREVIEW_BEYOND_INCHES = 0.05
 
 --- The live preview, or nil: { gen, guid, uid, cap, kind, ticks, max_ticks,
@@ -6809,11 +6811,13 @@ function Bridge.move_preview_text(r)
     if r.door_message then
         -- A door pre-check refusal: the door's own line, word for word.
         text = r.door_message
-    elseif r.beyond and r.state ~= "refused" then
-        -- S191: the drop is accepted but shortened to the limit. A refusal of
-        -- the clamped point keeps its own line (the branches below).
+    elseif r.beyond and r.state == "ok" then
+        -- S191: the drop is accepted but shortened to the limit. Only a
+        -- VALIDATED clamped point promises where the move stops: a refusal,
+        -- an unsearched route ("checking") and a search that gave up
+        -- ("unknown") keep their own lines (the branches below).
         text = "Beyond range: the move will stop at " .. _preview_fmt(r.max_inches) .. '"'
-        if r.state == "ok" and type(r.hazard) == "number" and r.hazard > 0 then
+        if type(r.hazard) == "number" and r.hazard > 0 then
             local where = (type(r.hazard_names) == "table" and r.hazard_names[1]) or "Hazardous terrain"
             text = text .. " - takes Hazardous " .. _preview_fmt(r.hazard) .. " (" .. tostring(where) .. ")"
         end
@@ -6918,7 +6922,7 @@ function Bridge.move_preview_compute(uid, dest, cap, opts)
     -- S191 (owner, 2026-12-03): the held point is BEYOND the allowed distance
     -- when a distance clamp (the grant's cap, or the SPD overshoot fixup)
     -- shortened it by more than the preview's rounding. The drop still clamps
-    -- and is accepted; the preview says so in red instead of reading green.
+    -- and is accepted; the preview says so in amber instead of reading green.
     local beyond = false
     if
         type(clamp_flags) == "table"
@@ -7010,9 +7014,11 @@ function Bridge._move_preview_lines()
     if r.state == "ok" and type(r.hazard) == "number" and r.hazard > 0 and Bridge.MOVE_PREVIEW_COLORS.hazard then
         color = Bridge.MOVE_PREVIEW_COLORS.hazard
     end
-    -- S191: held beyond the limit reads red even though the drop clamps.
-    if r.beyond then
-        color = Bridge.MOVE_PREVIEW_COLORS.refused
+    -- S191 (owner, 2026-12-03): held beyond the limit, and the clamped point
+    -- validated, reads amber: accepted, but shortened. Every other state keeps
+    -- its own colour (red refused, grey checking, amber unknown).
+    if r.beyond and r.state == "ok" then
+        color = Bridge.MOVE_PREVIEW_COLORS.unknown
     end
     local y = Bridge.MOVE_PREVIEW_Y
     local points = {}

@@ -122,21 +122,26 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 ## Engine and table behaviour
 
 **The move indicator past the limit: live look owed.** Built with specs (`spec/s191_move_preview_beyond_range_spec.lua`):
-a held point beyond the allowed distance draws the path and ring red and the hint reads `Beyond range: the move
-will stop at 6"`; the drop is unchanged (accepted and clamped). Owed: one live drag of a basic move and of a capped
-grant (Relentless Surge) past the limit, with a capture. Found, not changed: a basic move clamps only up to 0.5 in
-past its SPD (`Config.PLACEMENT_AUTOCORRECT_TOLERANCE`); a hold further out is refused ("Too far", red, as before),
-so "beyond range" shows for a basic move only inside that 0.5 in window, and for a capped grant at any distance.
-While the route is still being checked (grey) or the preview's search gave up (amber), a beyond-range hold shows
-the red beyond line instead of "Checking route..." / "Long detour: drop to check".
+three colours (decisions.md). Within range green; held past the limit where the drop is still accepted and shortened
+(a basic move up to 0.5 in past its SPD, a capped grant at any distance) amber, with `Beyond range: the move will
+stop at 6"`; refused red, as before ("Too far" past the clamp tolerance, by the owner's decision). While the route
+is still being checked or the search gave up, the hold keeps "Checking route..." / "Long detour: drop to check".
+Owed: one live drag of a basic move and of a capped grant (Relentless Surge) past the limit, with a capture of the
+amber line and ring.
 
 **Take back a granted move: live look owed.** Built with specs (`spec/s191_granted_move_undo_spec.lua`): after a human
 seat's plain granted move (Liastrum Stride and other drained grants, Relentless Surge, Command Beast) the menu's
-"Undo Last" puts the unit back and re-opens the same grant; the card or ability stays spent (decisions.md). Owed:
-one live take-back of a Liastrum Stride move, with a capture of the board and the re-opened prompt. Still final, by
-choice of scope: Battle Cry's attack-or-move, the granted AP sub-activation's move (Adrenaline / Unstoppable Rush),
-granted charges and shifts, Hit and Run (inside an attack), Arcane Mirroring and out-of-turn spell grants (not the
-active seat's menu), and Disembody's end-of-activation move.
+"Undo Last" puts the unit back and re-opens the same grant; the card or ability stays spent (decisions.md). A granted
+move the engine refused offers no take-back. Owed: one live take-back of a Liastrum Stride move, with a capture of
+the board and the re-opened prompt. Still final, by choice of scope: granted charges and shifts, Battle Cry's
+attack-or-move, the granted AP sub-activation's move (Adrenaline / Unstoppable Rush), Hit and Run (inside an
+attack), out-of-turn grants (Arcane Mirroring, spell grants outside the active seat's menu), and Disembody's
+end-of-activation move.
+
+**Known limit: a take-back does not re-run activation-start offers.** After taking back Relentless Surge's or
+Command Beast's move, activation-start triggers that already ran are not offered again. Example from the S191
+review: Relentless Surge moved a unit out of Command Beast range, so the Command Beast offer was skipped; after the
+take-back the unit is back in range, but Command Beast is not offered.
 
 **Say why a Channel spell was cast in the opponent's activation.** Owner, 2026-12-03: the Normal bot cast
 Consume Carcass during his activation and it read as a rule fault. It was legal: the card gains Quicken ("can be

@@ -1,17 +1,26 @@
--- S191: the live move preview turns RED as soon as the held point is beyond the
--- unit's allowed distance, even where the drop will be accepted and clamped
--- (owner, 2026-12-03: "It should go red as soon as the move crosses the limit,
--- but accept it and clamp it, not show green as if this move was allowed").
+-- S191: the live move preview stops reading green as soon as the held point is
+-- beyond the unit's allowed distance, even where the drop will be accepted and
+-- clamped (owner, 2026-12-03: "It should go red as soon as the move crosses the
+-- limit, but accept it and clamp it, not show green as if this move was
+-- allowed"; then, the same day, three colours: green within range, AMBER beyond
+-- the limit but shortened and accepted, red refused).
 --
 --   B1. Within range: unchanged (green, "Move N" of M"").
---   B2. A basic move held inside the SPD clamp window (up to 0.5" over): red,
---       "Beyond range: the move will stop at 5"", the path ends at the clamped
---       point, and the drop is still accepted and clamped to 5".
---   B3. A capped grant held far beyond its cap: red, the same line with the
+--   B2. A basic move held inside the SPD clamp window (up to 0.5" over): amber
+--       (Bridge.MOVE_PREVIEW_COLORS.unknown), "Beyond range: the move will stop
+--       at 5"", the path ends at the clamped point, and the drop is still
+--       accepted and clamped to 5".
+--   B3. A capped grant held far beyond its cap: amber, the same line with the
 --       cap, the path ends at the cap.
 --   B4. A clamped point that is itself refused keeps its refusal (no AP; a
 --       stacking clamped point).
 --   B5. A hold within the rounding tolerance of the limit stays green.
+--   B6. A basic move held well past the clamp window is refused, red, "Too far"
+--       (owner, 2026-12-03: a far overshoot is not shortened).
+--   B7. Beyond the cap while the route is not searched yet ("checking"): the
+--       checking line and grey, no stop point promised.
+--   B8. Beyond the cap when the preview's search gave up ("unknown"): the
+--       long-detour line, no stop point promised.
 
 require("config")
 require("cards")
@@ -171,6 +180,11 @@ end
 local function is_red(c)
     return c[1] > 0.8 and c[2] < 0.5 and c[3] < 0.5
 end
+---The beyond colour IS the preview's amber constant, and that constant is amber.
+local function assert_amber(c, what)
+    assert.are.same(Bridge.MOVE_PREVIEW_COLORS.unknown, c, what)
+    assert.is_true(c[1] > 0.8 and c[2] >= 0.5 and c[2] < 0.9 and c[3] < 0.4, what)
+end
 
 describe("S191 B. the move preview past the limit", function()
     it("B1. within range: green and the old line, unchanged", function()
@@ -187,7 +201,7 @@ describe("S191 B. the move preview past the limit", function()
     end)
 
     it(
-        "B2. a basic move held 0.3 in past SPD: red, the beyond line, path at the limit; the drop still clamps",
+        "B2. a basic move held 0.3 in past SPD: amber, the beyond line, path at the limit; the drop still clamps",
         function()
             local uid, obj = active_menu(SPD5)
             obj.hold_at(5.3, 1, 0)
@@ -197,8 +211,8 @@ describe("S191 B. the move preview past the limit", function()
             assert.are.equal("ok", r.state, "the drop is still accepted")
             assert.is_true(r.beyond)
             local lines = last_lines()
-            assert.is_true(is_red(lines[1].color), "the path is red")
-            assert.is_true(is_red(lines[2].color), "the ring is red")
+            assert_amber(lines[1].color, "the path is amber")
+            assert_amber(lines[2].color, "the ring is amber")
             local poly = lines[1].points
             assert.is_near(5, poly[#poly][1], 1e-6, "the path ends at the clamped point")
             assert.are.equal('Beyond range: the move will stop at 5"', last_hint())
@@ -211,7 +225,7 @@ describe("S191 B. the move preview past the limit", function()
         end
     )
 
-    it("B3. a 3 in grant held at 4 in: red, the beyond line with the cap, path at the cap", function()
+    it("B3. a 3 in grant held at 4 in: amber, the beyond line with the cap, path at the cap", function()
         local _, ally = granted_ally(3)
         ally.hold_at(4, 1, 0)
         onObjectPickUp("Red", ally)
@@ -222,7 +236,8 @@ describe("S191 B. the move preview past the limit", function()
         assert.is_near(3, r.dest[1], 1e-6)
         local poly = last_lines()[1].points
         assert.is_near(3, poly[#poly][1], 1e-6)
-        assert.is_true(is_red(last_lines()[1].color))
+        assert_amber(last_lines()[1].color, "the path")
+        assert_amber(last_lines()[2].color, "the ring")
         assert.are.equal('Beyond range: the move will stop at 3"', last_hint())
     end)
 
@@ -269,5 +284,57 @@ describe("S191 B. the move preview past the limit", function()
         assert.is_falsy(Bridge._move_preview.result.beyond)
         assert.is_true(is_green(last_lines()[1].color))
         assert.are.equal('Move 5" of 5"', last_hint())
+    end)
+
+    it("B6. a basic move held well past the clamp window is refused: red, Too far, no beyond line", function()
+        local uid, obj = active_menu(SPD5)
+        obj.hold_at(7, 1, 0)
+        onObjectPickUp("Red", obj)
+        rest()
+        local r = Bridge._move_preview.result
+        assert.are.equal("refused", r.state)
+        assert.is_falsy(r.beyond)
+        assert.is_true(is_red(last_lines()[1].color))
+        assert.is_true(is_red(last_lines()[2].color))
+        assert.are.equal('Too far: 7" of 5"', last_hint())
+        -- The drop: refused, not shortened (owner, 2026-12-03).
+        UI_Decision.resolve = function(payload)
+            Phases._action_execute(payload)
+        end
+        onObjectDrop("Red", obj)
+        assert.is_near(0, State.units[uid].position[1], 1e-6, "the unit did not move")
+    end)
+
+    ---An 8 SPD ally on a 6 in grant, held at 7 in, a model on the chord.
+    local function beyond_behind_a_model()
+        local _, ally = granted_ally(6)
+        card_unit("b", "player2", BLOCKER, { 3, 1, 0 })
+        ally.hold_at(7, 1, 0)
+        return ally
+    end
+
+    it("B7. beyond the cap, route not searched yet: the checking line and grey, no stop point", function()
+        local ally = beyond_behind_a_model()
+        onObjectPickUp("Red", ally) -- the pickup's cheap check never searches
+        local r = Bridge._move_preview.result
+        assert.are.equal("checking", r.state)
+        assert.is_true(r.beyond, "PRECONDITION: held beyond the cap")
+        assert.are.equal("Checking route...", last_hint())
+        assert.are.same(Bridge.MOVE_PREVIEW_COLORS.checking, last_lines()[1].color)
+        assert.are.same(Bridge.MOVE_PREVIEW_COLORS.checking, last_lines()[2].color)
+    end)
+
+    it("B8. beyond the cap, the preview's search gave up: the long-detour line, no stop point", function()
+        local cap = Movement.PREVIEW_NODE_CAP
+        Movement.PREVIEW_NODE_CAP = 1
+        local ally = beyond_behind_a_model()
+        onObjectPickUp("Red", ally)
+        rest()
+        local r = Bridge._move_preview.result
+        Movement.PREVIEW_NODE_CAP = cap
+        assert.are.equal("unknown", r.state)
+        assert.is_true(r.beyond, "PRECONDITION: held beyond the cap")
+        assert.are.equal("Long detour: drop to check", last_hint())
+        assert.are.same(Bridge.MOVE_PREVIEW_COLORS.unknown, last_lines()[1].color)
     end)
 end)

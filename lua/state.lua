@@ -2386,8 +2386,9 @@ end
 ---`push_undo()` records no mover, so no unit's position is in the footprint.
 ---
 ---S191 (owner, 2026-12-03: "only the move part can be retracted, card usage
----stays"): the second caller is a human seat's GRANTED move
----(`Phases._prompt_granted_move`), pushed when the move is answered -- after
+---stays"): the second caller is `Phases._push_granted_move_undo`, for a human
+---seat's GRANTED move (called from `Phases._prompt_granted_move` with
+---`opts.undoable`), pushed when the move is answered -- after
 ---the granting card or ability was paid -- with `grant_index`, the grant's
 ---index in `current_activation.granted_actions`. That entry's `consumed` flag
 ---joins the footprint (the move consumes it), and `State.undo_grant` tells

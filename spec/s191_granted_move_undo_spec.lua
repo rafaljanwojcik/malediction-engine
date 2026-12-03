@@ -16,6 +16,11 @@
 --   G7. Command Beast (a real skill) is taken back the same way.
 --   G8. A declined Overwatch on the granted move makes it final.
 --   F.  The footprint: only the pushed grant's `consumed` flag joins it.
+--   R.  A granted move execute_granted_move refuses offers no take-back; a
+--       previous undo point is put back, as _action_move's put-backs do.
+--   P.  Only the active seat's own unit gets a granted move's undo point.
+--   U.  A refused basic move (validation, then the pay step) keeps the granted
+--       move's take-back.
 
 require("config")
 require("cards")
@@ -471,5 +476,161 @@ describe("S191 F. the granted move's footprint", function()
         State.push_undo("x", 1)
         State.init()
         assert.is_nil(State.undo_grant)
+    end)
+end)
+
+describe("S191 R. a granted move that did not happen offers no take-back", function()
+    ---Actions.execute_granted_move runs for real, but its own second validation
+    ---refuses (the door's first one passed): the grant is consumed, nothing moves.
+    local function refuse_second_validation()
+        local real_exec = Actions.execute_granted_move
+        local real_validate = Movement.validate_move
+        local refused = 0
+        Actions.execute_granted_move = function(uid, dest, cb)
+            Movement.validate_move = function()
+                refused = refused + 1
+                return { valid = false, reason = "path blocked by spec" }
+            end
+            local ok, err = pcall(real_exec, uid, dest, cb)
+            Movement.validate_move = real_validate
+            Actions.execute_granted_move = real_exec
+            assert(ok, err)
+        end
+        return function()
+            return refused
+        end
+    end
+
+    it("R1. the refused move leaves the menu with no Undo Last", function()
+        cast_stride()
+        local refused = refuse_second_validation()
+        State.resolve_decision({ destination = { 3, 1, 0 } })
+        assert.are.equal(1, refused(), "PRECONDITION: the second validation ran and refused")
+        assert.is_near(0, x_of("ally"), 1e-6, "PRECONDITION: nothing moved")
+        assert.are.equal("action_choose_action", ptype())
+        assert.is_false(State.undo_available, "no take-back for a move that did not happen")
+        assert.is_nil(State.undo_grant)
+        local active = menu_btn2()
+        assert.are.equal("false", active)
+    end)
+
+    ---The undo point as the menu is raised (before its footprint check).
+    local function undo_at_menu()
+        local seen = {}
+        local real = Phases._prompt_action
+        Phases._prompt_action = function(...)
+            if not seen.raised then
+                seen.raised = true
+                seen.snapshot, seen.mover, seen.grant = State.undo_snapshot, State.undo_mover, State.undo_grant
+            end
+            return real(...)
+        end
+        seen.restore = function()
+            Phases._prompt_action = real
+        end
+        return seen
+    end
+
+    it("R2. refused with nothing consumed: a previous undo point is put back and stays offered", function()
+        cast_stride()
+        -- The previous point is seeded (a real cast clears it); this pins the
+        -- put-back's shape, as _action_move's put-backs.
+        State.push_undo("caster")
+        local prev_snapshot = State.undo_snapshot
+        local real_exec = Actions.execute_granted_move
+        local real_consume = Spells.consume_granted_action
+        Actions.execute_granted_move = function(uid, dest, cb)
+            Spells.consume_granted_action = function()
+                return nil
+            end
+            local ok, err = pcall(real_exec, uid, dest, cb)
+            Spells.consume_granted_action = real_consume
+            Actions.execute_granted_move = real_exec
+            assert(ok, err)
+        end
+        State.resolve_decision({ destination = { 3, 1, 0 } })
+        assert.is_near(0, x_of("ally"), 1e-6, "PRECONDITION: nothing moved")
+        -- The grant is still open, so the drain offers it again.
+        assert.are.equal("action_granted_move", ptype())
+        assert.are.equal(prev_snapshot, State.undo_snapshot, "the previous snapshot is back")
+        assert.are.equal("caster", State.undo_mover)
+        assert.is_nil(State.undo_grant)
+        assert.is_true(State.undo_available)
+    end)
+
+    it("R3. refused after the grant was consumed: the previous point is put back, then the menu drops it", function()
+        cast_stride()
+        State.push_undo("caster")
+        local prev_snapshot = State.undo_snapshot
+        local refused = refuse_second_validation()
+        local seen = undo_at_menu()
+        State.resolve_decision({ destination = { 3, 1, 0 } })
+        seen.restore()
+        assert.are.equal(1, refused(), "PRECONDITION: the second validation refused")
+        assert.is_true(seen.raised, "PRECONDITION: the menu was raised")
+        assert.are.equal(prev_snapshot, seen.snapshot, "the previous point is back when the menu rises")
+        assert.are.equal("caster", seen.mover)
+        assert.is_nil(seen.grant)
+        -- The consumed grant is outside a basic point's footprint: no Undo.
+        assert.is_false(State.undo_available)
+    end)
+end)
+
+describe("S191 P. who gets a granted move's undo point", function()
+    it("P1. a mover that is not the active seat's own pushes nothing; the seat's own does", function()
+        card_unit("act", "player1", { -8, 1, -8 }, CASTER)
+        card_unit("theirs", "player2", { 0, 1, 0 }, ALLY)
+        card_unit("mine", "player1", { 4, 1, 0 }, ALLY)
+        local e_theirs = { unit_id = "theirs", action = "move" }
+        local e_mine = { unit_id = "mine", action = "move" }
+        State.active_player = "player1"
+        State.current_activation =
+            { unit_id = "act", player_key = "player1", ap = 2, granted_actions = { e_theirs, e_mine } }
+        assert.is_nil(Phases._push_granted_move_undo("theirs", e_theirs))
+        assert.is_false(State.undo_available)
+        assert.is_not_nil(Phases._push_granted_move_undo("mine", e_mine), "control: the seat's own unit pushes")
+        assert.are.equal(2, State.undo_grant)
+    end)
+end)
+
+describe("S191 U. a refused basic move keeps the granted move's take-back", function()
+    local function after_stride_move()
+        cast_stride()
+        State.resolve_decision({ destination = { 3, 1, 0 } })
+        assert.are.equal("action_choose_action", ptype())
+        assert.is_true(State.undo_available, "PRECONDITION: the granted move is undoable")
+        assert.is_not_nil(State.undo_grant, "PRECONDITION: the point is a grant's")
+    end
+
+    local function take_back_reopens_the_grant()
+        assert.are.equal("action_choose_action", ptype())
+        assert.is_true(State.undo_available)
+        State.resolve_decision("undo")
+        assert.is_near(0, x_of("ally"), 1e-6, "the ally is back")
+        assert.are.equal("action_granted_move", ptype(), "the grant is open again")
+    end
+
+    it("U1. a basic move refused by validation (too far) puts the grant's point back", function()
+        after_stride_move()
+        State.resolve_decision({ action = "move", destination = { -8, 1, 12 } })
+        assert.is_near(-8, x_of("caster"), 1e-6, "PRECONDITION: the caster did not move")
+        take_back_reopens_the_grant()
+    end)
+
+    it("U2. a basic move refused at the pay step puts the grant's point back", function()
+        after_stride_move()
+        local real = Phases.move_ap_refusal
+        Phases.move_ap_refusal = function()
+            return "insufficient AP"
+        end
+        State.resolve_decision({ action = "move", destination = { -6, 1, -8 } })
+        Phases.move_ap_refusal = real
+        assert.is_near(-8, x_of("caster"), 1e-6, "PRECONDITION: the caster did not move")
+        local failed = false
+        for _, s in ipairs(said) do
+            failed = failed or s:find("Move failed", 1, true) ~= nil
+        end
+        assert.is_true(failed, "PRECONDITION: the pay step refused: " .. table.concat(said, " | "))
+        take_back_reopens_the_grant()
     end)
 end)

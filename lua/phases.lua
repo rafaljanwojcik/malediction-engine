@@ -11420,8 +11420,10 @@ end
 ---@param entry table granted_actions entry { unit_id, action="move", no_retaliation?, max_inches? }
 ---@param continue function Re-drain callback
 ---S191 (owner, 2026-12-03): `opts.undoable` -- passed by the mid-activation
----drain and by Relentless Surge -- makes a human seat's move here undoable by
----the menu's Undo, like the basic move (see Phases._push_granted_move_undo).
+---drain, Relentless Surge and Command Beast -- makes a human seat's move here
+---undoable by the menu's Undo, like the basic move (see
+---Phases._push_granted_move_undo). A move execute_granted_move refuses puts
+---the previous undo point back: nothing moved, so nothing is offered.
 ---@param track table|nil Internal: the resubmission tracker carried across
 ---  this prompt's own re-raises. Callers omit it.
 ---@param opts table|nil { undoable = true }
@@ -11519,11 +11521,28 @@ function Phases._prompt_granted_move(entry, continue, track, opts)
                     return
                 end
                 -- S191: the take-back point, after the grant was paid for and
-                -- before the move consumes it.
+                -- before the move consumes it. The previous point is kept so a
+                -- refused move can put it back (as _action_move's put-backs).
+                local prev_undo_snapshot, prev_undo_mover, prev_undo_available, prev_undo_grant =
+                    State.undo_snapshot, State.undo_mover, State.undo_available, State.undo_grant
                 local pushed = (opts and opts.undoable) and Phases._push_granted_move_undo(uid, entry) or nil
                 local finished = false
-                Actions.execute_granted_move(uid, dest, function(_result)
+                Actions.execute_granted_move(uid, dest, function(result)
                     finished = true
+                    -- S191 review: execute_granted_move refused (no grant, or
+                    -- its own second validation): nothing moved, so there is
+                    -- nothing to take back. Only the grant's `consumed` flag
+                    -- differs from the snapshot, and an Undo would rewind no
+                    -- move: put the previous point back before the menu.
+                    if
+                        pushed ~= nil
+                        and type(result) == "table"
+                        and result.valid == false
+                        and State.undo_snapshot == pushed
+                    then
+                        State.undo_snapshot, State.undo_mover, State.undo_available, State.undo_grant =
+                            prev_undo_snapshot, prev_undo_mover, prev_undo_available, prev_undo_grant
+                    end
                     Phases._action_mode = nil
                     continue()
                 end)
