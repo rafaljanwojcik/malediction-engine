@@ -121,6 +121,13 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+**A bot cast a Channel spell during the player's turn.** Reported by the owner from a game against a bot on the
+Workshop release, 2026-12-03: "it played channel inside my turn, it shouldn't be allowed". A Channel spell may only
+be cast by the active unit's side in its own activation; only Swift spells answer in the opponent's turn. Not
+reproduced yet. To find: which card and which window (a swift window offering a Channel card to the bot, a granted
+action, or a card mis-typed as Swift in the card data), and whether a human seat is offered the same. Top of this
+section until explained.
+
 **A valid charge with no landing point is not offered.** Cabra Mauler (base radius 0.89) against Astaris
 Battlemaster: `Movement.validate_charge` gives `valid = true`, `Movement.charge_landing_point` gives nil, so the
 option rows listed no charge (rounds 2 and 3). Thundersteps got its charge rows in the same game. Find why the
