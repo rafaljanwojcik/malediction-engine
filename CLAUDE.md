@@ -26,6 +26,14 @@ A fanmade rules engine, bots and a Claude connector for the Malediction mod on T
 - **The author's Global script ships unchanged beside the engine.** With the rules engine off, the official mod's
   code runs untouched.
 
+## Open work and decisions
+
+- Read `docs/TODO.md` first: it is the one list of open work, carry-overs and open questions, with the current
+  state on top. Every pull request updates it: remove what it finished, add what it left undone or found.
+- Read `docs/decisions.md` before changing a rule or a design choice: it holds rulings and deliberate choices
+  whose reason is not visible in the code.
+- Keep docs slim: no session diary. What a later reader needs goes into TODO, decisions, or the page it belongs to.
+
 ## Workflow
 
 1. For anything multi-step or cross-module, plan first and agree the plan with the person you work for.
