@@ -18,15 +18,32 @@ Claude app  <-- MCP (stdio) -->  mcp_server.py  <-- 127.0.0.1:8766 -->  the mod 
 
 ## Setup
 
-You need Python 3.11+ and a checkout of this repository.
+You need Python 3.11 or newer ([python.org](https://www.python.org/downloads/)) and a copy of this repository
+(the green "Code" button on GitHub, "Download ZIP", unpacked anywhere; or a git clone). Then one command, in a
+terminal opened in the repository's folder:
 
-Optional but recommended: `pip install lupa` (or `uv sync --extra connector`). With it the connector builds the
-AI's view of the board itself, so the game does not stall while the AI thinks.
+```
+python scripts/agent_bridge/install.py
+```
 
-Register the server with your Claude client as a local MCP server named `malediction`:
+It registers the connector with the Claude desktop app, and with Claude Code when that is installed, and tells you
+what it did. Then quit the Claude app completely and start it again.
 
-- **Claude Code:** `claude mcp add malediction -- python /path/to/repo/scripts/agent_bridge/mcp_server.py`
-- **Claude desktop app:** add it as a local MCP server (Settings, Developer, Edit Config):
+- `python scripts/agent_bridge/install.py --check` shows what is set up and changes nothing.
+- `python scripts/agent_bridge/install.py --uninstall` removes the connector again.
+- `--with-lupa` also installs the optional `lupa` package (same as `pip install lupa` or
+  `uv sync --extra connector`). With it the connector builds the AI's view of the board itself, so the game does
+  not stall while the AI thinks.
+
+What the installer changes: one entry named `malediction` in the desktop app's `claude_desktop_config.json`. Every
+other entry is kept, and the file as it was is saved beside it as `claude_desktop_config.json.before-malediction`.
+If you move or delete the repository folder later, run the installer again from the new place (or `--uninstall`).
+
+<details>
+<summary>Doing it by hand</summary>
+
+- **Claude Code:** `claude mcp add --scope user malediction -- python /path/to/repo/scripts/agent_bridge/mcp_server.py`
+- **Claude desktop app:** Settings, Developer, Edit Config, and add:
 
   ```json
   {
@@ -40,6 +57,8 @@ Register the server with your Claude client as a local MCP server named `maledic
   ```
 
   Use the full path to your Python if `python` is not on the app's PATH. Restart the app afterwards.
+
+</details>
 
 ## Playing
 
