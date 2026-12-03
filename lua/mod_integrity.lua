@@ -139,6 +139,24 @@ for _, ugc in ipairs({
     PACK_FACE_URLS["https://steamusercontent-a.akamaihd.net/ugc/" .. ugc .. "/"] = true
 end
 
+-- 3b. The 11 November 2026 update, same patcher. Five relics came back on new
+--     sheets (keys 150-154: 15000 is also Thundersteps, and CARD_ID_MAP knows
+--     none of them); the patch puts them back on the keys they had (135, 137,
+--     138, 141, 145), so they read as the same five relics. The Mad Jonru deck
+--     sits on key 180, which is Londriel's; the patch moves it to 928.
+--     Face URL -> the one key it may sit on.
+local MOVED_FACE_KEYS = {}
+for ugc, key in pairs({
+    ["11362177550351597993/1C9ED6920DE8621743D3E0D4FEF54A5C3E925157"] = 135, -- Tempest Scepter
+    ["18303643330135201891/37754374FC6A5AD248A7EDBC6B566D52073513AE"] = 137, -- Veilpiercer
+    ["10066336998752965201/6E91FE36B1D2304F2C5BE45EB0C866ABDFA9DC29"] = 138, -- Everlasting Heart
+    ["16922249678423591175/6684226C9A020E6283D69DA812030FB60EFB8AC8"] = 141, -- Everkeep Reliquary
+    ["14813938669034911875/6B9CBA4232A5D42FFD35A8A0BB27229827CC9A61"] = 145, -- Trapjaw Chain
+    ["18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A"] = 928, -- Mad Jonru deck sheet
+}) do
+    MOVED_FACE_KEYS["https://steamusercontent-a.akamaihd.net/ugc/" .. ugc .. "/"] = key
+end
+
 ---@param node table A getData() node (object or ContainedObjects entry).
 ---@return boolean stale True if a pack face still sits on an un-renumbered CustomDeck key.
 local function node_has_stale_pack_ids(node)
@@ -152,6 +170,10 @@ local function node_has_stale_pack_ids(node)
             if key and key < 900 then
                 return true
             end
+        end
+        local want = type(sheet) == "table" and MOVED_FACE_KEYS[sheet.FaceURL or ""] or nil
+        if want and tonumber(k) ~= want then
+            return true
         end
     end
     return false
@@ -307,9 +329,9 @@ function ModIntegrity.check_all()
     if results.pack_ids then
         report({
             "[Malediction] WARNING — mod patch missing.",
-            "Reinforcement Pack cards still carry the author's CardIDs (15000-17700), which collide",
-            "with 13 existing cards — the engine would silently play the wrong card (e.g. 17600 reads",
-            "as Price of Devotion).",
+            "Reinforcement Pack cards, the five relics re-issued in November 2026 or the Mad Jonru deck",
+            "still carry the author's CardIDs, which collide with existing cards or name none — the",
+            "engine would silently play the wrong card (e.g. 17600 reads as Price of Devotion).",
             "To fix, run from the project root:",
             "    python scripts/fix_pack_card_ids.py",
             "Then quit TTS and reopen the mod so the renumbered cards reload.",

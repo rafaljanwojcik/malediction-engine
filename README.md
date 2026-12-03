@@ -27,6 +27,11 @@ Videos: the Malediction Engine Lab channel on YouTube has a trailer and full bat
 Work in progress. The engine covers Clash with the standard seeker decks; the other modes always play by hand. The
 Hard opponent is the youngest part and still changes after every recorded game.
 
+Built on the official mod's update of 11 November 2026 (Fury and Dread). **Not implemented yet:** the two seekers
+that update added, Nar'Tak and Mad Jonru. With the engine on they cannot be picked; play them by hand with the
+engine off. Adding them is open work: 64 cards with their skills and spells, the seeker list, and what the bots know
+about the decks.
+
 ## Layout
 
 | Path | What |

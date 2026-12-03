@@ -40,7 +40,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import build_lua  # noqa: E402
 
-PRISTINE = ROOT / "Mods" / "Workshop" / "3408533548.json.pristine.20260905"
+PRISTINE = ROOT / "Mods" / "Workshop" / "3408533548.json.pristine.20261203"
 DEFAULT_OUT = ROOT / "Saves" / "Malediction_Rules_Engine.json"
 SAVE_NAME = "Malediction + Rules Engine"
 # docs/dev/mod_patches.md / CLAUDE.md "Mod-side patches" order. fix_pack_card_ids

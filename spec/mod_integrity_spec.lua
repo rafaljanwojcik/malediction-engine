@@ -422,6 +422,37 @@ describe("ModIntegrity pack-CardID renumber detection", function()
         assert.is_false(ModIntegrity._scan_standees().pack_ids)
     end)
 
+    -- The 11 November 2026 update: five relics came back on new sheets (keys
+    -- 150-154; 15000 is also Thundersteps) and the Mad Jonru deck sits on key
+    -- 180, which is Londriel's. The patch moves the relics back to the keys
+    -- CARD_ID_MAP knows (135, 137, 138, 141, 145) and Mad Jonru to 928.
+    local RELIC_URL =
+        "https://steamusercontent-a.akamaihd.net/ugc/11362177550351597993/1C9ED6920DE8621743D3E0D4FEF54A5C3E925157/"
+    local JONRU_URL =
+        "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/"
+
+    it("returns true for a November relic still on the author's key", function()
+        stub_bag({ { CustomDeck = { ["150"] = { FaceURL = RELIC_URL } }, CardID = 15000 } })
+        assert.is_true(ModIntegrity._scan_standees().pack_ids)
+    end)
+
+    it("returns false once that relic is back on its old key", function()
+        stub_bag({ { CustomDeck = { ["135"] = { FaceURL = RELIC_URL } }, CardID = 13500 } })
+        assert.is_false(ModIntegrity._scan_standees().pack_ids)
+    end)
+
+    it("returns true for a relic moved to a key that is not its own", function()
+        stub_bag({ { CustomDeck = { ["900"] = { FaceURL = RELIC_URL } }, CardID = 90000 } })
+        assert.is_true(ModIntegrity._scan_standees().pack_ids)
+    end)
+
+    it("returns true for the Mad Jonru sheet on Londriel's key, false once moved", function()
+        stub_bag({ { CustomDeck = { ["180"] = { FaceURL = JONRU_URL } }, CardID = 18004 } })
+        assert.is_true(ModIntegrity._scan_standees().pack_ids)
+        stub_bag({ { CustomDeck = { ["928"] = { FaceURL = JONRU_URL } }, CardID = 92804 } })
+        assert.is_false(ModIntegrity._scan_standees().pack_ids)
+    end)
+
     it("does not false-positive on non-pack sheets using low keys", function()
         -- Seeker-sheet decks legitimately use keys in the 150-180 range.
         stub_bag({
