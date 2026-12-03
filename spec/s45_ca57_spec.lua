@@ -376,6 +376,45 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
             assert.are.equal(4, #State.relic_display_slots)
         end)
 
+        it("keeps the slot list while a refill is in flight -- a short scan is not a short display", function()
+            -- Found in a live game on the Workshop release, 2026-12-03. A relic prompt
+            -- rendered after a claim: the claimed card had LEFT the footprint and its
+            -- refill had not landed, so the scan found three cards while the engine's
+            -- display listed four. The commit replaced the four slots with those three
+            -- positions, the display list and the slot list were now one apart, and the
+            -- next claim's refill was sent to a slot that still held a card. The two
+            -- merged into a Deck (which the scan does not count) and neither could be
+            -- claimed by click; the vacated slot stayed empty.
+            local cards = four_card_display()
+            install(cards, relic_deck({ { CardID = CHAIN } }))
+            Bridge.discover_relic_display(true)
+            assert.are.equal(4, #State.relic_display_slots)
+            local vacated = { State.relic_display_slots[3][1], State.relic_display_slots[3][3] }
+
+            -- Boots of Celerity (slot 3) was claimed and is gone from the table;
+            -- Umbral Cloak was drawn into its place and is still in flight.
+            local three = {}
+            for _, c in ipairs(cards) do
+                if c.guid ~= "c2" then
+                    table.insert(three, c)
+                end
+            end
+            install(three, relic_deck({ { CardID = CHAIN } }))
+            State.relic_display = { "Ring of Time", "Martyr's Vexillum", "Umbral Cloak", "Veilpiercer" }
+
+            local found = Bridge.discover_relic_display()
+
+            assert.are.equal(3, found)
+            assert.are.equal(4, #State.relic_display_slots, "the slot list must not shrink under a card in flight")
+            assert.are.same(
+                vacated,
+                { State.relic_display_slots[3][1], State.relic_display_slots[3][3] },
+                "slot 3 is still the place the claim vacated"
+            )
+            assert.are.equal("c4", State.relic_display_guids["Veilpiercer"], "the cards on the table stay bound")
+            assert.are.equal("c3", State.relic_display_guids["Ring of Time"])
+        end)
+
         it("keeps the bindings it HAS when it finds more cards than fit", function()
             -- Audit CA-7: nothing destroys the previous game's relic deck clone or
             -- its four display cards, so game 2 of a session scans both games' worth.
