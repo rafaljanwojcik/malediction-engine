@@ -9,6 +9,11 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   official mod's version of 11 November 2026 (Fury and Dread).
 - Two test games were played on the Workshop copy on 2026-12-03: bot against bot (Normal beat Easy 40-6, round 7)
   and an Opus player on Red against Normal (Red won 54-4, round 4). No crash, freeze or wrong score.
+- The Workshop item was last uploaded on 2026-12-03 (engine on by default, the relic display fix, the move
+  preview's yellow range and the granted-move take-back). Waiting for the next upload: the player count 1-4 (the
+  release script writes it; the official file says 2-4, but one player can play a whole game against a bot).
+- The release trailer and the release overview were cut on 2026-12-04 (scripts in the trailer repo); the owner
+  uploads them. The README gets the trailer link once it is up.
 - This repo is about to go public. Development now happens here, by pull request.
 - The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
 
