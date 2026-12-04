@@ -14,10 +14,13 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   release script writes it; the official file says 2-4, but one player can play a whole game against a bot).
 - The release trailer and the release overview were cut on 2026-12-04 (scripts in the trailer repo, with the
   release thumbnails and a new channel banner); the README links both videos.
-- This repo is about to go public. Development now happens here, by pull request.
+- This repo and the research repo are public (2026-12-04). Development happens here, by pull request.
 - The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
 
-## Before the repo goes public and the release is announced
+## Owed by the owner (release checks)
+
+The repo, the research repo and the Workshop item went public on 2026-12-04. These two checks are the owner's,
+run when he chooses; nothing to do for anyone else.
 
 **Online check on two computers.** Red and Blue seated on two machines, engine on. Check: each player sees only
 their own prompts; a bid card is unreadable to the opponent while it is dragged; a spectator (Grey) cannot switch
@@ -27,13 +30,6 @@ the game to manual. Never run so far. Source: the release's owed human checks; o
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
 under `%LOCALAPPDATA%\Claude-Data\claude_*\`). Still owed: one real run there, a person following the README on
 a machine that never had the connector, and macOS.
-
-**Workshop page once public.** Check what a logged-out visitor sees on the Workshop page (a logged-out fetch was
-rate-limited). The page text still says the engine is off by default; the owner edits it and sets the item Public
-on Steam. Source: Workshop release notes.
-
-**Research repo visibility.** The research repo (play-test data, learned-policy code) is agreed to go public after
-the owner's look. Owner's call.
 
 ## Connector (the Hard opponent)
 
