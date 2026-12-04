@@ -12,8 +12,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - The Workshop item was last uploaded on 2026-12-03 (engine on by default, the relic display fix, the move
   preview's yellow range and the granted-move take-back). Waiting for the next upload: the player count 1-4 (the
   release script writes it; the official file says 2-4, but one player can play a whole game against a bot).
-- The release trailer and the release overview were cut on 2026-12-04 (scripts in the trailer repo); the owner
-  uploads them. The README gets the trailer link once it is up.
+- The release trailer and the release overview were cut on 2026-12-04 (scripts in the trailer repo, with the
+  release thumbnails and a new channel banner); the README links both videos.
 - This repo is about to go public. Development now happens here, by pull request.
 - The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
 
@@ -28,9 +28,9 @@ dry-run mode against one real install (the packaged Windows build of the Claude 
 under `%LOCALAPPDATA%\Claude-Data\claude_*\`). Still owed: one real run there, a person following the README on
 a machine that never had the connector, and macOS.
 
-**Links once public.** The README names the video channel without a link and does not link the Workshop item; add
-both. Check what a logged-out visitor sees on the Workshop page (a logged-out fetch was rate-limited). Workshop
-visibility is set by the project owner on the Steam page. Source: Workshop release notes.
+**Workshop page once public.** Check what a logged-out visitor sees on the Workshop page (a logged-out fetch was
+rate-limited). The page text still says the engine is off by default; the owner edits it and sets the item Public
+on Steam. Source: Workshop release notes.
 
 **Research repo visibility.** The research repo (play-test data, learned-policy code) is agreed to go public after
 the owner's look. Owner's call.
