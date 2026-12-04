@@ -60,6 +60,8 @@ representatives; the game, its cards, its rules and the original mod belong to t
 3. The menu opens with **Rules engine: ON**. Click **Easy**, **Normal** or **Tutorial**, or **Clash** to play another
    person.
 
+<a href="https://youtu.be/UTAbsgKk5og"><img src="docs/img/release_trailer.jpg" alt="Watch the release trailer on YouTube" width="560" /></a>
+
 Watch the **[release trailer](https://youtu.be/UTAbsgKk5og)** first. More trailers, a walkthrough and full narrated
 games are on the [Malediction Engine Lab](https://www.youtube.com/@male-lab) channel.
 
