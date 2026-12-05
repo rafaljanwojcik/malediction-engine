@@ -29,8 +29,11 @@ the game to manual. Never run so far. Source: the release's owed human checks; o
 
 **Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
-under `%LOCALAPPDATA%\Claude-Data\claude_*\`). Still owed: one real run there, a person following the README on
-a machine that never had the connector, and macOS.
+under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05: on the owner's Mac (git clone of main
+1aeeda4, Python 3.12) `install.py` registered the connector with the Claude desktop app and Claude Code, TTS reached
+it at 127.0.0.1:8766, pairing worked and a game played correctly. Still owed: one real run on the packaged Windows
+build, a person following the README on a machine that never had Python or the connector (the python.org install
+step), the "Download ZIP" route, and a run with lupa installed.
 
 ## Connector (the Hard opponent)
 

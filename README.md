@@ -74,6 +74,9 @@ your computer, set up with one command from a copy of this repository:
 python scripts/agent_bridge/install.py
 ```
 
+On a Mac, type `python3` instead of `python` (macOS has no `python` command; the same goes for `--check` and
+`--uninstall`). Python 3.11 or newer is needed; an older one is refused with a clear message.
+
 Then restart the Claude app, click **Hard** in the game, and ask Claude to play Malediction *with you in Tabletop
 Simulator*. Full steps: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your
 own machine, supports Claude only for now, is unofficial and is not an Anthropic product.
