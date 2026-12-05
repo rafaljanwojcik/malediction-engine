@@ -1,0 +1,9 @@
+LICENSE
+NOTICE
+README.md
+pyproject.toml
+malediction_tts_engine.egg-info/PKG-INFO
+malediction_tts_engine.egg-info/SOURCES.txt
+malediction_tts_engine.egg-info/dependency_links.txt
+malediction_tts_engine.egg-info/requires.txt
+malediction_tts_engine.egg-info/top_level.txt
