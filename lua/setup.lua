@@ -938,6 +938,13 @@ function Setup.reset_logical_state()
         Terrain.reset()
     end
 
+    -- 1b. A loading overlay still up (Confirm Seekers, then PLAY AGAIN or a
+    --     hand-over before the unpack finished): its unpack chain is now
+    --     abandoned by the epoch gate and would never hide it.
+    if Loading and Loading.cancel then
+        Loading.cancel()
+    end
+
     -- 2. The bus. Everything registered after onLoad's capture goes.
     if Setup._pristine_events and Events and Events.restore then
         Events.restore(Setup._pristine_events)
@@ -2674,7 +2681,10 @@ end
 ---@param guid string GUID of the original deck box
 ---@param player_color string "Red" or "Blue"
 ---@param on_complete function|nil Called when all items are placed
-function Setup.unpack_deck_box(guid, player_color, on_complete)
+---@param on_progress function|nil Called with the share done (0..1) as items
+---  and standees land; for the loading overlay's bar only. pcall'd, so it can
+---  never break the unpack.
+function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
     local source = getObjectFromGUID(guid)
     if not source then
         printToAll("[Setup] Deck box not found: " .. guid, { 1, 0.3, 0.3 })
@@ -2712,6 +2722,14 @@ function Setup.unpack_deck_box(guid, player_color, on_complete)
         local item_count = #contents
         local items_done = 0
         local models = {}
+        -- The loading bar: whole items done, plus the Models bag's share of
+        -- standees taken while it is still in flight (its slowest item).
+        local models_partial = 0
+        local function report_progress()
+            if on_progress and item_count > 0 then
+                pcall(on_progress, (items_done + models_partial) / item_count)
+            end
+        end
 
         local function finalize_item()
             -- ⚠️ THE ONE BELT-AND-BRACES GUARD IN THIS CHAIN, and it is stated
@@ -2726,6 +2744,7 @@ function Setup.unpack_deck_box(guid, player_color, on_complete)
                 return
             end
             items_done = items_done + 1
+            report_progress()
             if items_done >= item_count then
                 Setup.place_models(models, player_color)
                 bag.destruct()
@@ -2800,8 +2819,12 @@ function Setup.unpack_deck_box(guid, player_color, on_complete)
                                         table.insert(models, model_obj)
                                         taken = taken + 1
                                         if taken >= sub_total then
+                                            models_partial = 0
                                             models_bag.destruct()
                                             finalize_item()
+                                        else
+                                            models_partial = taken / sub_total
+                                            report_progress()
                                         end
                                     end,
                                 })
@@ -3283,8 +3306,35 @@ function Setup.confirm_seeker_selection()
     -- the writes inside the unpack chain.
     local same_game = State.epoch_gate()
 
+    -- The loading overlay (lua/loading.lua): up from here until the Start
+    -- the Game prompt is raised, with the bar following the unpack. It only
+    -- covers the screen; nothing below waits on it.
+    local seats = {}
+    if red_guid then
+        seats[#seats + 1] = "Red"
+    end
+    if blue_guid then
+        seats[#seats + 1] = "Blue"
+    end
+    local loading_id = nil
+    if #seats > 0 and Loading and Loading.begin then
+        loading_id = Loading.begin("seekers", seats)
+    end
+    local function _seat_progress(color)
+        return function(fraction)
+            if Loading and Loading.set_part then
+                Loading.set_part(loading_id, color, fraction)
+            end
+        end
+    end
+
     local pending_unpacks = 0
     local function _show_setup_ready_prompt()
+        -- Before the epoch check: a reset in between already cancelled this
+        -- session (Setup.reset_logical_state), so this is then a no-op.
+        if Loading and Loading.finish then
+            Loading.finish(loading_id)
+        end
         if not same_game() then
             return
         end
@@ -3304,12 +3354,25 @@ function Setup.confirm_seeker_selection()
         _show_setup_ready_prompt()
     end
 
+    -- A throw while scheduling an unpack takes the overlay down with it, then
+    -- propagates exactly as before.
+    local function _unpack(guid, color, on_complete)
+        local ok, err = pcall(Setup.unpack_deck_box, guid, color, on_complete, _seat_progress(color))
+        if not ok then
+            if Loading and Loading.finish then
+                Loading.finish(loading_id)
+            end
+            error(err, 0)
+        end
+    end
+
     if red_guid then
         pending_unpacks = pending_unpacks + 1
         local red_name = SEEKER_BY_KEY[red_key].name
         printToAll("Red: unpacking " .. red_name .. "...", { 1, 0.4, 0.4 })
-        Setup.unpack_deck_box(red_guid, "Red", function()
+        _unpack(red_guid, "Red", function()
             printToAll("Red: " .. red_name .. " ready!", { 0.2, 1, 0.2 })
+            _seat_progress("Red")(1)
             pending_unpacks = pending_unpacks - 1
             _maybe_show_setup_ready()
         end)
@@ -3319,8 +3382,9 @@ function Setup.confirm_seeker_selection()
         pending_unpacks = pending_unpacks + 1
         local blue_name = SEEKER_BY_KEY[blue_key].name
         printToAll("Blue: unpacking " .. blue_name .. "...", { 0.4, 0.4, 1 })
-        Setup.unpack_deck_box(blue_guid, "Blue", function()
+        _unpack(blue_guid, "Blue", function()
             printToAll("Blue: " .. blue_name .. " ready!", { 0.2, 1, 0.2 })
+            _seat_progress("Blue")(1)
             pending_unpacks = pending_unpacks - 1
             _maybe_show_setup_ready()
         end)
@@ -3329,6 +3393,11 @@ function Setup.confirm_seeker_selection()
     if not red_guid and not blue_guid then
         printToAll("No seekers selected. Use the Deck Importer!", { 1, 0.7, 0.2 })
         _show_setup_ready_prompt()
+    end
+
+    -- Armed last: an unpack that finished inline has already hidden it.
+    if Loading and Loading.arm_failsafe then
+        Loading.arm_failsafe(loading_id)
     end
 end
 

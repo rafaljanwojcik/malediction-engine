@@ -94,6 +94,11 @@ split) was measuring the self-inflicted state. The other two are retracted immed
 3. `Setup.unpack_deck_box(guid, colour, cb)` per seat — **the real deck source** — raising
    `setup_ready` only once every unpack callback has fired.
 
+From the confirm until `setup_ready` (and on load with the engine on, until the XML is in) a full-screen
+**loading overlay** (`lua/loading.lua`, id `engineLoadingOverlay`) covers the screen and blocks clicks. It does not
+block `exec` calls. `Loading.shown` / `Loading.kind` / `Loading.percent` read its state; a capture taken while it
+is up shows the dim, not the table.
+
 ```lua
 -- exec 1 — choose the game mode (a mod XmlUI button handler).
 -- S95: the Rules engine switch is OFF by default (the official mod), and with it

@@ -283,6 +283,7 @@ lua/                               # Engine source (created in Phase 2A)
   data/
     card_spawn_db.lua              # Generated spawn DB for !give (gen_card_spawn_db.py)
   ui.lua                           # Screen-space UI management
+  loading.lua                      # Full-screen loading overlay (after Confirm Seekers, and on load with the engine on)
   cards.lua                        # Card database (auto-generated from JSON)
   card_id_map.lua                  # CardID → card name table (auto-generated, 425 entries)
   card_id_map_overrides.lua        # Hand-curated CARD_ID_MAP overrides for 13 seeker / seeker-legacy CardIDs that don't perceptual-hash cleanly

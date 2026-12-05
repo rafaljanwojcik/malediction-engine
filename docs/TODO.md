@@ -123,6 +123,12 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+**Loading overlay: live check owed.** Built and specced (`lua/loading.lua`, `spec/loading_overlay_spec.lua`);
+not yet seen in a live game: that it covers the menu on a fresh load and lifts when the menu is usable, covers the
+table from Confirm Seekers until Start the Game, that the bar moves, that clicks on the table and on panels under
+it are blocked for both seats, and that TTS's own UI (chat, top bar, hand) stays usable. The tutorial's welcome tip
+is under the overlay during the unpack. Source: owner's request, 2026-12-05.
+
 **The move indicator past the limit: live look owed.** Built with specs (`spec/s191_move_preview_beyond_range_spec.lua`):
 three colours (decisions.md). Within range green; held past the limit where the drop is still accepted and shortened
 (a basic move up to 0.5 in past its SPD, a capped grant at any distance) amber, with `Beyond range: the move will
