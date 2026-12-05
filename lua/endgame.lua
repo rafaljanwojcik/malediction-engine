@@ -423,6 +423,115 @@ local function _unit_nearby_husk(unit_id, husk)
     return Movement.is_within_position(unit_id, husk.position, Config.HUSK_CLAIM_RANGE, husk_radius)
 end
 
+---S193: a seat's word for a chat line ("Red"), the key when it has no colour.
+---Module fields, not top-level locals: the build concatenates every module
+---into one chunk and that chunk's local budget is shared.
+---@param player_key string|nil
+---@return string
+function Endgame._seat_word(player_key)
+    if Bridge and Bridge.seat_word then
+        local ok, w = pcall(Bridge.seat_word, player_key)
+        if ok and type(w) == "string" then
+            return w
+        end
+    end
+    local p = State.players and State.players[player_key]
+    return tostring((p and p.color) or player_key)
+end
+
+---S193: a unit's printed name for a chat line, the id when it has none.
+---@param unit_id string|nil
+---@return string
+function Endgame._unit_word(unit_id)
+    local u = unit_id and State.units and State.units[unit_id]
+    return tostring((u and u.card_name) or unit_id)
+end
+
+---S193 (online fix 6.8): a private line to one seat. Bridge.tell is the
+---shared seat-private channel (S1D); guarded so a build without it says
+---nothing rather than throwing out of the end phase.
+---@param player_key string
+---@param msg string
+function Endgame._tell(player_key, msg)
+    if Bridge and Bridge.tell then
+        pcall(Bridge.tell, player_key, msg, { r = 1, g = 0.7, b = 0.4 })
+    end
+end
+
+---S193 (online fix 6.8): how far from a husk a unit has to stand for its
+---seat to be told why it cannot claim (rim to rim, inches).
+Endgame.CLAIM_HINT_RANGE = 2
+
+---S193 (online fix 6.8): tell each seat, privately, why its own units that
+---stand near a husk cannot claim. One line per unit, about the nearest husk
+---it is near; a unit with any valid claim is not mentioned, nor is a bot
+---seat. "Too far" carries the gap in inches (the same rim the verdict reads).
+function Endgame.tell_failed_claims()
+    local rows = {}
+    for unit_id, unit in pairs(State.units) do
+        local pk = unit.owner
+        if
+            (pk == "player1" or pk == "player2")
+            and not (State.is_bot and State.is_bot(pk))
+            and not (unit.health and unit.health <= 0)
+        then
+            local best, best_rim, can_claim = nil, nil, false
+            for husk_id, husk in pairs(State.husks) do
+                if husk.active then
+                    local check = Endgame.can_claim_relic(unit_id, husk_id)
+                    if check.valid then
+                        can_claim = true
+                        break
+                    end
+                    local rim = Movement.rim_distance_position(unit_id, husk.position, Endgame.husk_radius(husk))
+                    if rim and rim <= Endgame.CLAIM_HINT_RANGE + 0.001 and (not best_rim or rim < best_rim) then
+                        best, best_rim = check, rim
+                    end
+                end
+            end
+            if best and not can_claim then
+                local why
+                if best.reason == "unit too far from husk" then
+                    if best.no_loe then
+                        why = "no line of effect to the husk (tall terrain in the way)"
+                    else
+                        why = string.format(
+                            'too far: %.2f" from the husk, the limit is %s"',
+                            best_rim,
+                            tostring(Config.HUSK_CLAIM_RANGE)
+                        )
+                    end
+                elseif best.reason == "unit is engaged" then
+                    why = "it is engaged"
+                elseif best.reason == "enemy unit near husk" then
+                    why = 'an enemy is within 1" of the husk'
+                elseif best.reason == "unit already has a relic" then
+                    why = "it already carries a relic"
+                elseif best.reason == "unit has Clumsy" then
+                    why = "it has Clumsy"
+                else
+                    why = tostring(best.reason)
+                end
+                table.insert(
+                    rows,
+                    { pk = pk, msg = Endgame._unit_word(unit_id) .. " cannot claim a relic: " .. why .. "." }
+                )
+            end
+        end
+    end
+    -- pairs() order is not stable; sort so a seat reads the same lines in the
+    -- same order on every machine.
+    table.sort(rows, function(a, b)
+        if a.pk ~= b.pk then
+            return a.pk < b.pk
+        end
+        return a.msg < b.msg
+    end)
+    for _, r in ipairs(rows) do
+        Endgame._tell(r.pk, r.msg)
+    end
+end
+
 ---Check if a unit can claim a relic from a husk.
 ---@param unit_id string
 ---@param husk_id string
@@ -446,8 +555,17 @@ function Endgame.can_claim_relic(unit_id, husk_id)
         return { valid = false, reason = "husk is not active" }
     end
 
-    -- 3. Unit is nearby husk (rim-to-rim, matches placement halo)
+    -- 3. Unit is nearby husk (rim-to-rim, matches placement halo). game_rules.md
+    -- §12: "Unit is **nearby a husk** (within 1\" and in LoE)." Both halves are
+    -- enforced by is_within_position (S121). S193: when the distance half
+    -- holds and only LoE fails, say so with `no_loe` -- the reason string
+    -- stays "unit too far from husk", which spec/s121_july_rules_spec.lua pins
+    -- and the bot/agent readers match on.
     if not _unit_nearby_husk(unit_id, husk) then
+        local rim = Movement.rim_distance_position(unit_id, husk.position, Endgame.husk_radius(husk))
+        if rim and rim <= Config.HUSK_CLAIM_RANGE + 0.001 then
+            return { valid = false, reason = "unit too far from husk", no_loe = true }
+        end
         return { valid = false, reason = "unit too far from husk" }
     end
 
@@ -609,7 +727,18 @@ function Endgame.claim_relic(unit_id, husk_id, source)
                 return Bridge.attach_relic_to_unit ~= nil and Bridge.attach_relic_to_unit(g, unit_id) == true
             end
             local function exhausted()
+                -- S193 (online fix 5.2): the table hears that a card needs
+                -- moving; the State detail is debug output.
                 if printToAll then
+                    printToAll(
+                        tostring(relic_name)
+                            .. " could not be moved under "
+                            .. Endgame._unit_word(unit_id)
+                            .. "'s card. Move it under the unit by hand.",
+                        { 1, 0.7, 0.3 }
+                    )
+                end
+                if Config.DEBUG_BEACONS and printToAll then
                     printToAll(
                         "[Endgame] "
                             .. tostring(relic_name)
@@ -687,7 +816,9 @@ function Endgame.claim_relic(unit_id, husk_id, source)
         if State.players[owner] then
             State.players[owner].mastery = (before or 0) + Config.RELIC_CLAIM_MASTERY_BONUS
         end
-        if printToAll then
+        -- S193 (online fix 5.2): the before/after trace is debug output; the
+        -- table gets one plain line saying who claimed what.
+        if Config.DEBUG_BEACONS and printToAll then
             printToAll(
                 "[Endgame] "
                     .. tostring(owner)
@@ -698,6 +829,21 @@ function Endgame.claim_relic(unit_id, husk_id, source)
                     .. ", now "
                     .. tostring(State.players[owner] and State.players[owner].mastery)
                     .. ")",
+                { 1, 0.85, 0.3 }
+            )
+        end
+        if printToAll then
+            printToAll(
+                Endgame._seat_word(owner)
+                    .. " claims "
+                    .. tostring(relic_name)
+                    .. " with "
+                    .. Endgame._unit_word(unit_id)
+                    .. ": +"
+                    .. tostring(Config.RELIC_CLAIM_MASTERY_BONUS)
+                    .. " Mastery (now "
+                    .. tostring(State.players[owner] and State.players[owner].mastery)
+                    .. ").",
                 { 1, 0.85, 0.3 }
             )
         end
@@ -942,12 +1088,17 @@ function Endgame.process_end_phase(callback)
     -- Skip straight to win check.
     local p1_claims = Endgame._find_valid_claims("player1")
     local p2_claims = Endgame._find_valid_claims("player2")
+    -- S193 (online fix 6.8): each seat hears, privately, why its own units
+    -- near a husk cannot claim -- whether or not the other seat can.
+    Endgame.tell_failed_claims()
     if #p1_claims == 0 and #p2_claims == 0 then
         -- Diagnostic: when end phase exits silently with no claims but
         -- the user expected one, the only way to debug is to see what
         -- can_claim_relic rejected and why. Dump rim distances so the
         -- visual halo / engine threshold mismatch is obvious from chat.
-        if printToAll then
+        -- S193 (online fix 5.2): debug output only; players get
+        -- tell_failed_claims above.
+        if Config.DEBUG_BEACONS and printToAll then
             printToAll("[Endgame] No valid claims; per-pair check follows:", { 0.6, 0.8, 1 })
             local threshold = (Config.HUSK_CLAIM_RANGE or 1)
             for unit_id, unit in pairs(State.units) do
@@ -1005,11 +1156,14 @@ function Endgame.process_end_phase(callback)
 
     -- Initiative player chooses who claims first. `player_key` names the owner
     -- so a bot loop can route the prompt and main.lua's hot-seat hook hands the
-    -- seat over (S50 CA-12); UI_Decision.show still renders it owner-less.
-    -- `player_key` is a ROUTING HINT ONLY: because UI_Decision.show forces this
-    -- prompt owner-less, its click gate stays open to BOTH seats (pre-existing,
-    -- pinned by spec/ui_spec.lua). A bot must not assume the human cannot
-    -- answer it first.
+    -- seat over (S50 CA-12).
+    -- In HOT SEAT UI_Decision.show renders it owner-less, so its click gate is
+    -- open to both seats (pre-existing, pinned by spec/ui_spec.lua): a bot must
+    -- not assume the human cannot answer it first.
+    -- ONLINE (S193, online fix 4.1) it is OWNED by `player_key`: UI_Decision.show
+    -- keeps the owner (its roll_like branch), and only that seat's click answers
+    -- it. The relic_claim prompt below carries its claimer the same way.
+    -- spec/s193_relic_claims_spec.lua pins both.
     State.set_pending_decision({
         type = "end_phase_claim_order",
         player_key = State.initiative,
@@ -1174,7 +1328,15 @@ function Endgame._claiming_round(current_claimer, other_claimer, current_passed,
 
             local n = (refusals or 0) + 1
             if n <= Endgame.MAX_CLAIM_REPROMPTS then
-                if printToAll then
+                -- S193 (online fix 5.2): the claimer hears why, privately; the
+                -- [decision] trace is debug output online. Off the online table (hot seat, the
+                -- headless console, the agent bridge) it stays: play_console/shapes.lua
+                -- S.refused and agent_bridge read it, as they do every other type's re-prompt.
+                local online = State.hot_seat == false
+                if online then
+                    Endgame._tell(current_claimer, "That claim was refused: " .. why .. ".")
+                end
+                if (Config.DEBUG_BEACONS or not online) and printToAll then
                     printToAll(
                         "[decision] relic_claim: " .. why .. " — re-prompting " .. tostring(current_claimer) .. ".",
                         { r = 1, g = 0.7, b = 0.4 }
@@ -1198,7 +1360,20 @@ function Endgame._claiming_round(current_claimer, other_claimer, current_passed,
             if forced and source then
                 forced_ok = Endgame.claim_relic(forced.unit_id, forced.husk_id, source) == true
             end
+            -- S193 (online fix 5.2): the table hears the outcome in plain words
+            -- (claim_relic adds its own claim line); the trace is debug output.
             if printToAll then
+                local seat = Endgame._seat_word(current_claimer)
+                local outcome = seat .. " passes the relic claim."
+                if forced_ok then
+                    outcome = seat
+                        .. " did not choose a claim, and a claim is mandatory, so "
+                        .. Endgame._unit_word(forced.unit_id)
+                        .. " claims."
+                end
+                printToAll(outcome, { r = 1, g = 0.7, b = 0.4 })
+            end
+            if Config.DEBUG_BEACONS and printToAll then
                 printToAll(
                     "[decision] relic_claim: still refused after "
                         .. tostring(Endgame.MAX_CLAIM_REPROMPTS)

@@ -757,6 +757,12 @@ describe("S50 W15: relic_claim answers are checked against the prompt", function
     end
 
     it("a number answer does not throw and re-prompts the same claimer", function()
+        -- S193 (online fix 5.2): debug output; the [decision] trace is gated behind Config.DEBUG_BEACONS
+        local prev_beacons = Config.DEBUG_BEACONS
+        Config.DEBUG_BEACONS = true
+        finally(function()
+            Config.DEBUG_BEACONS = prev_beacons
+        end)
         start()
         State.resolve_decision(1)
         assert.is_nil(State._last_decision_drain_error)

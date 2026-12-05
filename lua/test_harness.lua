@@ -4505,6 +4505,7 @@ if Phases and Events and State then
                     end
                 end
                 keep(_G, "printToAll")
+                keep(_G, "printToColor")
                 keep(_G, "getObjectFromGUID")
                 keep(_G, "spawnObject")
                 keep(_G, "destroyObject")
@@ -4562,11 +4563,15 @@ if Phases and Events and State then
                 end
             end
 
-            ---Record every chat line instead of printing it.
+            ---Record every chat line instead of printing it -- public and
+            ---private (S193: online, Bridge.tell uses printToColor).
             ---@return string[] lines
             function s67c.said()
                 local lines = {}
                 _G.printToAll = function(msg)
+                    lines[#lines + 1] = tostring(msg)
+                end
+                _G.printToColor = function(msg)
                     lines[#lines + 1] = tostring(msg)
                 end
                 return lines
@@ -7826,10 +7831,15 @@ if Phases and Events and State then
         -- other three doors and the predicate's fall-open arms.
         -- =======================================================
         do
-            ---Record every chat line instead of printing it.
+            ---Record every chat line instead of printing it -- the public
+            ---ones AND the private ones (S193: online, Bridge.tell sends a
+            ---refusal to the clicker's colour through printToColor).
             local function s70_said()
                 local lines = {}
                 _G.printToAll = function(msg)
+                    lines[#lines + 1] = tostring(msg)
+                end
+                _G.printToColor = function(msg)
                     lines[#lines + 1] = tostring(msg)
                 end
                 return lines
@@ -7881,12 +7891,12 @@ if Phases and Events and State then
                 State.set_hot_seat(false)
             end
 
-            ---Run `fn` with printToAll / Player saved first and restored on
-            ---every exit, throw included.
+            ---Run `fn` with printToAll / printToColor / Player saved first and
+            ---restored on every exit, throw included.
             local function s70_guarded(ctx, fn)
-                local print0, player0 = _G.printToAll, _G.Player
+                local print0, color0, player0 = _G.printToAll, _G.printToColor, _G.Player
                 local ok, err = pcall(fn, ctx)
-                _G.printToAll, _G.Player = print0, player0
+                _G.printToAll, _G.printToColor, _G.Player = print0, color0, player0
                 State.set_hot_seat(true)
                 if not ok then
                     error(err, 0)

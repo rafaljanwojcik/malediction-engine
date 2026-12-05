@@ -985,7 +985,8 @@ describe("S62 CA-17 C: the forced-move emitters", function()
             give_spell("player1", "Telekinesis", 10)
             Spells.play_spell("player1", "Telekinesis", { "target", { 0, 1, MAX - 0.5 } })
             assert.is_near(12, pz("target"), TOL)
-            assert.are.equal(1, count_lines(lines, "Telekinesis"))
+            -- S193 (online fix 6.6): the refusal plus the public "<Seat> casts Telekinesis." line
+            assert.are.equal(2, count_lines(lines, "Telekinesis"))
             assert.are.equal(1, count_lines(lines, "off the battlefield"))
         end
     )

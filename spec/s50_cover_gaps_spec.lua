@@ -651,6 +651,12 @@ describe("S50 cover: relic_claim answers (W15)", function()
     it("item 11 (E08): an own unit with an UNLISTED husk is refused by membership, not by claim_relic", function()
         -- claim_relic would refuse it too ("unit too far from husk"), so only
         -- the reason text separates the two.
+        -- S193 (online fix 5.2): debug output; the [decision] trace is gated behind Config.DEBUG_BEACONS
+        local prev_beacons = Config.DEBUG_BEACONS
+        Config.DEBUG_BEACONS = true
+        finally(function()
+            Config.DEBUG_BEACONS = prev_beacons
+        end)
         start()
         State.resolve_decision({
             unit_id = "s50_p1u",

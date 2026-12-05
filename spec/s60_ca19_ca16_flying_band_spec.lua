@@ -694,7 +694,10 @@ describe("S60 CA-16 B: terrain blocks the swept base, not just the centre line",
             )
             local away = Movement.validate_move("A", { 6, 1, 0 })
             assert.is_true(away.valid, away.reason)
-            local through = Movement.validate_move("A", { -5, 1, 0 })
+            -- S193: at SPD 10 a legal 8.01" route goes ROUND the block (up the face to (0, 2), then over; the
+            -- 7.29" curve that dipped deeper past the corner is refused since the clip-deeper ruling,
+            -- s193_clip_deeper_spec C7); 6" keeps only the chord
+            local through = Movement.validate_move("A", { -5, 1, 0 }, { max_inches = 6 })
             assert.is_false(through.valid, "the centre line still may not cross the region")
         end
     )
@@ -715,7 +718,8 @@ describe("S60 CA-16 B: terrain blocks the swept base, not just the centre line",
         stub_bridge_radius(1.1)
         assert.is_true(Terrain.circle_overlaps_region({ 0, 1, 0 }, 1.1, KINDS), "PRECONDITION: the base clips it")
         assert.is_true(Movement.validate_move("A", { 6, 1, 0 }).valid, "away is legal")
-        local through = Movement.validate_move("A", { -5, 1, 0 })
+        -- S193: at SPD 10 a legal 8.01" route goes ROUND the block (B4); 6" keeps only the chord
+        local through = Movement.validate_move("A", { -5, 1, 0 }, { max_inches = 6 })
         assert.is_false(through.valid)
         assert.is_truthy(string.find(through.reason or "", "path blocked by Low Edge", 1, true), through.reason)
     end)

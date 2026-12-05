@@ -1075,10 +1075,14 @@ describe("S30 drop paths", function()
                 end
             end)
 
-            it("the swift_reaction drop never reaches the cast path", function()
-                -- The desync half: if the drop were treated as a cast it would
-                -- arm a capture and resolve, which is precisely what the HUD
-                -- slot is for. Refuse instead.
+            it("the swift_reaction drop answers through the HAND path, never the capture", function()
+                -- S193 (online fix 6.10 + B17) amended this example: an OFFERED
+                -- card dropped by the responder now answers the window, as the
+                -- quiet-point window's drop does. The desync this example
+                -- guarded stays closed: the card goes back to the hand first
+                -- (the reaction's discard is by name out of the hand) and no
+                -- spell-drop capture is armed. A card the window did not offer
+                -- is still refused (the STRANDING_TYPES row above).
                 local resolved = {}
                 UI_Decision.resolve = function(payload)
                     table.insert(resolved, payload)
@@ -1093,8 +1097,9 @@ describe("S30 drop paths", function()
 
                 onObjectDrop("Red", card)
 
-                assert.are.equal(0, #resolved, "a swift dragged out of hand must not resolve behind the HUD slot")
-                assert.are.equal(1, #returned)
+                assert.are.same({ { card_name = "Unmake" } }, resolved)
+                assert.are.equal(1, #returned, "the card went back to the hand first")
+                assert.is_nil(Bridge._pending_spell_drop, "no capture is armed")
             end)
 
             it("a STANDEE drop under those same types is still ignored", function()

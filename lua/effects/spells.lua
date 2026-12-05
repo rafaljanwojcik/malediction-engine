@@ -3656,6 +3656,22 @@ local _spell_ctx = { source = "spell" }
 ---@type table
 local _REFUSE_COLOR = { r = 1, g = 0.7, b = 0.4 }
 
+---S193 (review R-H2): a line for ONE seat, for a line that names a card in
+---that seat's hand or deck which the other seat has not seen (Hunter's Sense
+---and Choice of Brutality keep a looked-at card hidden). Bridge.tell's
+---contract: printToColor online, printToAll in hot seat. printToAll on a
+---partial load. Never throws.
+---@param player_key string
+---@param msg string
+---@param rgb table|nil
+function Spells.tell_seat(player_key, msg, rgb)
+    if Bridge and Bridge.tell then
+        pcall(Bridge.tell, player_key, msg, rgb)
+    elseif printToAll then
+        pcall(printToAll, msg, rgb)
+    end
+end
+
 ---The base radius to judge a deploy point with BEFORE the card's standee is
 ---claimed (Dimension Breach, Mind Harvest, Back for More -- register B-17):
 ---Movement.base_radius_of's headless default, the same value Answer the
@@ -5360,7 +5376,9 @@ _resolvers["hunters_sense"] = function(_def, targets, player_key, resolver_done)
         end
     end
     if not keep_in_window then
-        printToAll(
+        -- S193 (R-H2): names a looked-at card; the caster's line only.
+        Spells.tell_seat(
+            player_key,
             "[Hunter's Sense] "
                 .. tostring(keep_name)
                 .. " is not among the top "
@@ -5460,7 +5478,9 @@ function Spells._hunters_sense_rechoose(player_key, window, drawn, finish)
     local function take(name)
         if not valid[name] then
             name = options[1].value
-            printToAll(
+            -- S193 (R-H2): the kept card is hidden in the hand; the caster's line only.
+            Spells.tell_seat(
+                player_key,
                 "[Hunter's Sense] no card was chosen -- "
                     .. tostring(name)
                     .. ", the first card left, is added to your hand.",
@@ -6668,7 +6688,9 @@ _resolvers["choice_of_brutality"] = function(_def, targets, player_key, resolver
         end
     end
     if not keep_in_window then
-        printToAll(
+        -- S193 (R-H2): names a looked-at card; the caster's line only.
+        Spells.tell_seat(
+            player_key,
             "[Choice of Brutality] "
                 .. tostring(keep_card)
                 .. " is not among the top "
@@ -6756,7 +6778,9 @@ function Spells._choice_of_brutality_after_look(player_key, top, keep_card, rec)
         if deck[1] ~= left then
             return stale()
         end
-        printToAll(
+        -- S193 (R-H2): `left` goes to a hidden hand; the caster's line only.
+        Spells.tell_seat(
+            player_key,
             "[Choice of Brutality] Ark's Vision drew "
                 .. tostring(rec.name)
                 .. " -- "
@@ -6867,7 +6891,9 @@ function Spells._choice_of_brutality_apply(player_key, top2, keep_card, enemy_id
         -- side refusal below can still cancel the damage, and the seat then read
         -- two contradictory lines in one resolution. Each clause reports itself.
         if not res.keep then
-            printToAll(
+            -- S193 (R-H2): names the kept (hidden) card; the caster's line only.
+            Spells.tell_seat(
+                player_key,
                 "[Choice of Brutality] could not pull '"
                     .. tostring(keep_card)
                     .. "' out of "
@@ -10270,6 +10296,12 @@ function Spells._claim_summoned_standee(uid, card_name, owner, position, preferr
                     return
                 end
                 unit.guid = guid
+                -- S193 (6.4): the bound standee's tooltip names the unit's stats.
+                if Bridge.label_standee and getObjectFromGUID then
+                    pcall(function()
+                        Bridge.label_standee(getObjectFromGUID(guid), unit.card_name, unit.owner)
+                    end)
+                end
                 -- Only now can the HUD be addressed: before this write the
                 -- unit's guid was the synthetic "guid_<uid>" placeholder,
                 -- which resolves to no object.
@@ -11907,6 +11939,40 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
     offer(1, cost)
 end
 
+---S193 (review R-H2b): show the physical card of an ACCEPTED cast to everyone.
+---
+---Online, a card picked up out of a hand is hidden from the other seat
+---(main.lua onObjectPickUp), and the drop door no longer reveals it, so a cast
+---refused or cancelled before payment goes home still hidden. A cast is
+---accepted when it is paid (Spells.pay_cast_cost, shared by the channel door
+---and both swift doors), so this runs there. Only the card the seat dragged
+---for THIS cast is touched: Bridge's capture (Bridge.capture_spell_drop) for
+---the same seat and card name. A HUD-clicked swift has no capture and is
+---revealed when it reaches the discard pile. Bridge.reveal_card is a no-op in
+---hot seat for a card the engine never hid. Never throws.
+---@param player_key string
+---@param card_name string
+---@return boolean revealed true when a captured card was handed to Bridge.reveal_card
+function Spells.reveal_cast_card(player_key, card_name)
+    local drop = Bridge and Bridge._pending_spell_drop
+    if type(drop) ~= "table" or drop.player_key ~= player_key or not drop.guid then
+        return false
+    end
+    if drop.card_name ~= nil and drop.card_name ~= card_name then
+        return false
+    end
+    local ok, obj = pcall(function()
+        return getObjectFromGUID and getObjectFromGUID(drop.guid) or nil
+    end)
+    if not ok or not obj then
+        return false
+    end
+    if Bridge and Bridge.reveal_card then
+        pcall(Bridge.reveal_card, obj)
+    end
+    return true
+end
+
 ---Pay a cast's charged cost -- THE seam the three deduction sites call (the
 ---channel door below, the reactive and the proactive swift in
 ---effects/spells_swift.lua). S77: stage 1 is the Catalyst offer
@@ -11934,6 +12000,10 @@ function Spells.pay_cast_cost(player_key, card_name, cost, async_ok, on_paid, re
         _pay_cast_cost_core(player_key, card_name, price, async_ok, function(paid, why)
             if paid then
                 commit()
+                -- S193 (review R-H2b): the cast is ACCEPTED here -- legal,
+                -- targeted and paid -- so its dragged card is public from now
+                -- on (before the counter window, which must see it).
+                Spells.reveal_cast_card(player_key, card_name)
             end
             on_paid(paid, why, price)
         end, reserve, bot_ask)
@@ -12688,6 +12758,81 @@ function Spells._register_quicken_tracking()
 end
 
 Spells._register_quicken_tracking()
+
+---S193 (online test 2026-12-05, item 6.6): the public chat line for a resolved
+---spell -- "<Seat> casts <card> on <unit>[, <unit>]." or "<Seat> casts <card>."
+---(Healing Light left no line at all, R35.)
+---
+---It names the spell (played, so public) and only the UNIT targets (on the
+---board, so public), de-duplicated in order. A string target that is not a unit
+---id is a CARD NAME -- picked out of a hand or a deck (Mind Harvest, the
+---tutors) -- and may still be hidden, so it is never printed; positions are not
+---named either. Skipped: a countered cast (the cast door prints its own "is
+---cancelled" line) and a REACTIVE swift, which keeps its own wording
+---(spells_swift.lua: the counter line and Retribution's line; the damage wards
+---are read off the damage). Bids are not spells and never fire this event.
+---A cast every unit target ignored (Spell Immunity voided it) reads
+---"<Seat> casts <card> (no effect)." -- see NIT-4 in the body.
+---@param data table|nil on_spell_resolved payload
+---@return string|nil line the line, or nil when nothing is said
+function Spells.cast_line(data)
+    if type(data) ~= "table" or data.cancelled == true or data.reactive == true then
+        return nil
+    end
+    if type(data.card_name) ~= "string" or data.card_name == "" then
+        return nil
+    end
+    local seat = (Bridge and Bridge.seat_word and Bridge.seat_word(data.player_key)) or tostring(data.player_key)
+    ---The unit targets of `list`, by card name, de-duplicated in order.
+    local function unit_names(list)
+        local names, seen = {}, {}
+        if type(list) == "table" then
+            for _, t in ipairs(list) do
+                local unit = type(t) == "string" and State.units and State.units[t]
+                if unit and not seen[t] then
+                    seen[t] = true
+                    names[#names + 1] = tostring(unit.card_name or t)
+                end
+            end
+        end
+        return names
+    end
+    -- S193 review NIT-4: `dispatched_targets` is what the resolver was handed.
+    -- The targets are read only when the payload has NO dispatched list (an
+    -- older emitter); an EMPTY one means nothing was dispatched -- every unit
+    -- target ignored the spell (Spell Immunity), or there was no resolver --
+    -- and the cast is said to have had no effect rather than naming units it
+    -- never touched.
+    local dispatched = data.dispatched_targets
+    local names
+    if type(dispatched) == "table" then
+        names = unit_names(dispatched)
+        if #names == 0 and #unit_names(data.targets) > 0 then
+            return seat .. " casts " .. data.card_name .. " (no effect)."
+        end
+    else
+        names = unit_names(data.targets)
+    end
+    if #names == 0 then
+        return seat .. " casts " .. data.card_name .. "."
+    end
+    return seat .. " casts " .. data.card_name .. " on " .. table.concat(names, ", ") .. "."
+end
+
+---Subscribe the cast line (module load, and again from Spells.reset).
+function Spells._register_cast_line()
+    Events.on("on_spell_resolved", function(data)
+        local ok, line = pcall(Spells.cast_line, data)
+        if ok and line and printToAll then
+            pcall(printToAll, line, { r = 0.75, g = 0.85, b = 1 })
+        end
+    end, {
+        source_id = "spells_cast_line",
+        priority = 1,
+    })
+end
+
+Spells._register_cast_line()
 
 -- =========================================================
 -- Target validation helpers
@@ -13559,4 +13704,8 @@ function Spells.reset()
     Events.off("spells_quicken_discard")
     Events.off("spells_quicken_defeat")
     Spells._register_quicken_tracking()
+
+    -- S193: the cast chat line
+    Events.off("spells_cast_line")
+    Spells._register_cast_line()
 end

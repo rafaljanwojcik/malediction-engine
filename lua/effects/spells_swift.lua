@@ -1148,6 +1148,33 @@ _swift_resolvers["retribution"] = function(_def, _targets, player_key, trigger_c
         end
     end
 
+    -- S193 (online test, item 4.3): say what is being reflected, BEFORE the
+    -- damage pipeline -- a prevention reaction may now hold it on the other
+    -- seat's choice, and this line is what tells both seats where it stands.
+    -- A resolved fact (the card is spent), so public.
+    if printToAll then
+        local back_to = State.units[source_unit_id]
+        pcall(
+            printToAll,
+            "Retribution: "
+                .. tostring(trigger_context.amount)
+                .. " damage back to "
+                .. tostring((back_to and back_to.card_name) or source_unit_id),
+            { r = 0.75, g = 0.85, b = 1 }
+        )
+    end
+    -- S193 (item 6.13): the same fact in the game log
+    if GameLog and GameLog.add then
+        local back_to = State.units[source_unit_id]
+        pcall(
+            GameLog.add,
+            "Retribution: "
+                .. tostring(trigger_context.amount)
+                .. " damage back to "
+                .. tostring((back_to and back_to.card_name) or source_unit_id)
+        )
+    end
+
     -- Deal same damage back to attacker (source="spell" to prevent recursion)
     -- S166 F1: the caster rides the payload, so the attacker's Empower Spell ("a spell YOU play") does not raise it
     Combat.apply_damage(source_unit_id, trigger_context.amount, {
@@ -4681,7 +4708,8 @@ local function _proactive_window_cast(pk, card_name, on_done)
             if type(result) == "table" and result.valid == false then
                 if printToAll then
                     if result.reason == "cancelled" then
-                        printToAll(tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
+                        -- S193 (R-H2): never cast, the card stays hidden.
+                        Spells.tell_seat(pk, tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
                     else
                         printToAll(
                             "Spell failed: " .. tostring(result.reason or "unknown"),
@@ -4720,6 +4748,8 @@ local function _proactive_window_cast(pk, card_name, on_done)
         cast({})
     end
 end
+-- Exported for its spec only (S193 review R-H2: spec/s193_f4_hidden_card_lines_spec.lua).
+SpellsSwift._proactive_window_cast = _proactive_window_cast
 
 ---R28-f (S79 F1, delegated ruling): A PASS HOLDS UNTIL THE GAME STATE CHANGES.
 ---The plain-data fingerprint of everything a quiet point could differ by: the

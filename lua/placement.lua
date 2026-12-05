@@ -79,6 +79,15 @@ function Placement.husk_min_center_distance()
     return Placement.HUSK_HUSK_DISTANCE + 2 * Placement.HUSK_BASE_RADIUS
 end
 
+---Radius of the keep-out ring drawn round a placed husk during the husk stage:
+---the line the NEW husk's BASE must stay outside (10.8 - 0.4 = 10.4"). Every
+---red line of the husk stage reads the same way -- keep the base out of it --
+---so the terrain regions are drawn on their own edges (owner, 2026-12-05).
+---@return number
+function Placement.husk_keepout_ring_radius()
+    return Placement.husk_min_center_distance() - Placement.HUSK_BASE_RADIUS
+end
+
 ---Relative tie band for the D3 large -> medium -> small ordering gate.
 ---
 ---Compared on AREA (scale x * scale z), so 0.30 here is ~16% on the linear
@@ -525,9 +534,10 @@ local ZONE_HATCH_MAX_STRIPES = 16
 local ZONE_WASH_MAX_LINES = 20
 
 -- The keep-out ring for "within `distance` of this polygon": the polygon's
--- true outward offset (Geometry.offset_polygon), which is where the
--- validators' edge-to-edge tests (polygon_min_distance for terrain,
--- circle_overlaps_footprint for husks) start accepting.
+-- true outward offset (Geometry.offset_polygon), which is where the terrain
+-- validator's edge-to-edge test (polygon_min_distance) starts accepting. The
+-- husk stage no longer grows its obstacle regions: it draws them on their own
+-- edges, the line a husk's base must stay outside (`_build_husk_keepout_lines`).
 --
 -- S98: this used to push each vertex `distance` radially from the centroid.
 -- That keeps a convex vertex the right distance from its own corner but cuts
@@ -578,26 +588,32 @@ local function _circle_polyline(cx, cz, radius, segments, y)
     return pts
 end
 
+---Append `ring` ({{x, z}, ...}) to `into` as one closed keep-out line.
+local function _append_ring(into, ring, color, thickness, y)
+    if type(ring) ~= "table" or #ring < 3 then
+        return
+    end
+    local points = {}
+    for _, p in ipairs(ring) do
+        table.insert(points, { p[1], y, p[2] })
+    end
+    -- Close the polygon explicitly (some TTS versions ignore `loop`).
+    table.insert(points, { ring[1][1], y, ring[1][2] })
+    table.insert(into, {
+        points = points,
+        color = color,
+        thickness = thickness,
+        rotation = { 0, 0, 0 },
+        loop = true,
+        square = false,
+    })
+end
+
 ---The keep-out line(s) of `poly` grown by `distance`: one per ring (a traced
 ---concave region can have a hole ring as well). Appended to `into`.
 local function _polygon_lines(into, poly, distance, color, thickness, y)
     for _, expanded in ipairs(_dilated_rings(poly, distance)) do
-        if #expanded >= 3 then
-            local points = {}
-            for _, p in ipairs(expanded) do
-                table.insert(points, { p[1], y, p[2] })
-            end
-            -- Close the polygon explicitly (some TTS versions ignore `loop`).
-            table.insert(points, { expanded[1][1], y, expanded[1][2] })
-            table.insert(into, {
-                points = points,
-                color = color,
-                thickness = thickness,
-                rotation = { 0, 0, 0 },
-                loop = true,
-                square = false,
-            })
-        end
+        _append_ring(into, expanded, color, thickness, y)
     end
     return into
 end
@@ -858,9 +874,16 @@ end
 ---dropped and `Bridge._deployment_zone_outline` returns nil for both players.
 ---The keep-out layer is what shows all four corners during that window.
 ---
----The ring radius is the CENTRE threshold (10.8"), not the rim-to-rim 10":
----the player is positioning a husk centre, so the ring has to be where a
----centre becomes legal.
+---Every line here is where the new husk's BASE must stay outside (owner,
+---2026-12-05: "it should be 1:1 where impassable parts are"). The rules and the
+---validator are unchanged -- a base may not overlap an obstacle region, and
+---husks keep 10" rim-to-rim -- only the drawing reads the base, not the centre:
+---  * an obstacle region is drawn on its own edges. It used to be grown by
+---    HUSK_BASE_RADIUS (the line a CENTRE must stay outside), so a husk whose
+---    base sat inside the line was still legal, and the line promised the
+---    player less ground than they had;
+---  * a placed husk's ring is `husk_keepout_ring_radius()` (10.4"), the
+---    centre threshold 10.8" less the new husk's own base radius.
 ---@return table[]
 function Placement._build_husk_keepout_lines()
     local lines = {}
@@ -872,7 +895,7 @@ function Placement._build_husk_keepout_lines()
                 _circle_line(
                     cx,
                     cz,
-                    Placement.husk_min_center_distance(),
+                    Placement.husk_keepout_ring_radius(),
                     HUSK_KEEPOUT_SEGMENTS,
                     KEEPOUT_COLOR,
                     KEEPOUT_THICKNESS,
@@ -885,55 +908,12 @@ function Placement._build_husk_keepout_lines()
         if entry.regions then
             for _, region in ipairs(entry.regions) do
                 if Placement._is_obstacle_region(region) and region.polygon and #region.polygon >= 3 then
-                    _polygon_lines(
-                        lines,
-                        region.polygon,
-                        Placement.HUSK_BASE_RADIUS,
-                        KEEPOUT_COLOR,
-                        KEEPOUT_THICKNESS,
-                        KEEPOUT_Y
-                    )
+                    _append_ring(lines, region.polygon, KEEPOUT_COLOR, KEEPOUT_THICKNESS, KEEPOUT_Y)
                 end
             end
         end
     end
     return lines
-end
-
----S98 round 4: trace the husk keep-out outline of every obstacle region that
----needs it (Geometry.dilation_rings; offset_polygon refuses it), ONE REGION PER
----FRAME, as the husk stage begins -- so the first husk pick-up finds them
----cached. Measured live: building them all inside that pick-up stalled TTS
----~7 s before the tracing was made cheaper, and still costs a visible hitch.
----No Wait.frames (busted, the harness): nothing; the pick-up builds them.
-function Placement._warm_husk_outlines()
-    if not (Wait and Wait.frames and Geometry and Geometry.dilation_rings) then
-        return
-    end
-    local todo = {}
-    for _, entry in ipairs(State.terrain_pieces or {}) do
-        for _, region in ipairs(entry.regions or {}) do
-            local poly = region.polygon
-            if Placement._is_obstacle_region(region) and poly and #poly >= 3 then
-                local grown = Geometry.offset_polygon(poly, Placement.HUSK_BASE_RADIUS)
-                if not (grown and #grown >= 3) then
-                    table.insert(todo, poly)
-                end
-            end
-        end
-    end
-    local k = 0
-    local function step()
-        k = k + 1
-        local poly = todo[k]
-        if poly then
-            pcall(Geometry.dilation_rings, poly, Placement.HUSK_BASE_RADIUS)
-            Wait.frames(step, 1)
-        end
-    end
-    if #todo > 0 then
-        Wait.frames(step, 1)
-    end
 end
 
 ---Build the persistent 1"-radius contested halo around each placed husk.
@@ -1157,7 +1137,6 @@ function Placement._enter_next_stage()
         -- Terrain phase done; remove unplaced pieces + bags now (rather than
         -- waiting for husks to finish) so the deploy zone is clear sooner.
         Placement._destruct_unplaced_and_bags()
-        Placement._warm_husk_outlines()
         Events.fire("on_placement_stage_change", { stage = "husks" })
     elseif next_stage == "done" then
         Placement.complete()
@@ -1645,6 +1624,59 @@ function Placement.drops_open()
     return (State.placement and State.placement._drops_open) and true or false
 end
 
+---S193 (2.4): a placement line meant for the seat that dropped the piece.
+---Online (State.hot_seat == false) with a known dropping colour it goes to
+---that seat only, through Bridge.tell (S1D's helper; it handles an unseated
+---colour itself). Hot seat, a scripted (nil-colour) drop, or a build without
+---Bridge.tell keep the public line, exactly as before.
+---@param player_color string|nil
+---@param msg string
+---@param tint table|nil
+function Placement._say(player_color, msg, tint)
+    if player_color and State.hot_seat == false and Bridge and Bridge.tell then
+        local ok = pcall(Bridge.tell, player_color, msg, tint)
+        if ok then
+            return
+        end
+    end
+    if printToAll then
+        printToAll(msg, tint)
+    end
+end
+
+---S193 (1.1): the ONLINE placement seat gate. With two seated humans, only
+---the turn seat's colour may drop a terrain piece or a husk; anything else is
+---refused and the piece goes home. Hot seat (one human plays both seats), a
+---scripted drop (nil colour) and a BOT turn (the S85 gate, `_bot_turn_refuses`,
+---owns those) are untouched. Falls open, like ui.lua's `_prompt_owner_ok` and main.lua's
+---`_drop_owner_ok`, when the turn seat has no colour or nobody occupies it:
+---refusing there would freeze placement for everyone after a disconnect.
+---
+---Review R-D2: the seat half is Bridge.seat_ok (the one shared predicate);
+---the bot arm stays here, in front of it. Without Bridge (a partial load)
+---nothing is refused.
+---@param player_color string|nil
+---@return boolean refuse
+---@return string|nil turn_color the colour whose turn it is, when refusing
+function Placement._online_seat_refuses(player_color)
+    if player_color == nil or State.hot_seat ~= false then
+        return false
+    end
+    local pl = State.placement
+    local turn_pk = (pl and pl.turn == 2) and "player2" or "player1"
+    if State.is_bot and State.is_bot(turn_pk) then
+        return false
+    end
+    if not (Bridge and Bridge.seat_ok) then
+        return false
+    end
+    local ok, color = Bridge.seat_ok(player_color, turn_pk)
+    if ok then
+        return false
+    end
+    return true, color
+end
+
 ---Refuse a placement drop that arrived while the channel was shut, or out of
 ---its stage. Sends the piece home so it cannot be left standing on the
 ---battlefield unregistered (the orphan-tile failure: physically placed,
@@ -1660,17 +1692,17 @@ end
 ---@param reason string Player-facing explanation
 ---@param keep_lines boolean|nil S85: leave the keep-out rings up (they belong
 ---  to a bot carry or a pending drop that this refusal does not touch)
+---@param player_color string|nil S193 (2.4): the dropping seat; online, the
+---  line goes to that seat only (Placement._say)
 ---@return boolean handled always true
-function Placement._refuse_drop(guid, home_pos, reason, keep_lines)
+function Placement._refuse_drop(guid, home_pos, reason, keep_lines, player_color)
     if home_pos and getObjectFromGUID then
         local obj = getObjectFromGUID(guid)
         if obj and obj.setPositionSmooth then
             obj.setPositionSmooth(home_pos)
         end
     end
-    if printToAll then
-        printToAll(reason, { r = 1, g = 0.7, b = 0.3 })
-    end
+    Placement._say(player_color, reason, { r = 1, g = 0.7, b = 0.3 })
     if not keep_lines then
         Placement._hide_keepout_lines()
     end
@@ -1722,8 +1754,27 @@ end
 ---@param guid string
 ---@param home_pos table|nil
 ---@param seat_label string
+---@param player_color string|nil S193: the dropping seat, for Placement._say
 ---@return boolean handled always true
-function Placement._refuse_bot_turn_drop(guid, home_pos, seat_label)
+function Placement._refuse_bot_turn_drop(guid, home_pos, seat_label, player_color)
+    return Placement._refuse_seat_drop(
+        guid,
+        home_pos,
+        "[Bot] It is " .. seat_label .. "'s placement turn, and it places its own pieces. Your drop was sent back.",
+        player_color
+    )
+end
+
+---S193 (1.1): refuse a drop a SEAT gate caught (the bot-turn gate or the
+---online gate). The S85 body of `_refuse_bot_turn_drop`, shared: the rings of
+---a carry or a pending drop stay up, and the turn seat's own PENDING piece goes
+---back to its pending spot rather than to the tray.
+---@param guid string
+---@param home_pos table|nil
+---@param reason string
+---@param player_color string|nil
+---@return boolean handled always true
+function Placement._refuse_seat_drop(guid, home_pos, reason, player_color)
     local pd = State.placement and State.placement.pending_drop
     local keep = (Bot and Bot._carrying ~= nil) or (pd ~= nil)
     -- S85 fix round 1 (F1): the piece the human grabbed may be the bot's own
@@ -1742,12 +1793,16 @@ function Placement._refuse_bot_turn_drop(guid, home_pos, seat_label)
             end
         end
     end
-    return Placement._refuse_drop(
-        guid,
-        back,
-        "[Bot] It is " .. seat_label .. "'s placement turn, and it places its own pieces. Your drop was sent back.",
-        keep
-    )
+    return Placement._refuse_drop(guid, back, reason, keep, player_color)
+end
+
+---S193 (1.1): the online gate's refusal line, for the seat that dropped. A
+---module function, not a file-scope local (the build's shared top-level local
+---budget, see `_refuse_drop`).
+---@param turn_color string
+---@return string
+function Placement._online_turn_line(turn_color)
+    return "It is " .. turn_color .. "'s placement turn. Your drop was sent back."
 end
 
 ---S85 fix round 3: do keep-out rings on screen belong to someone other than
@@ -1777,7 +1832,9 @@ function Placement._pending_left_the_mat(guid, player_color)
     if not (pd and pd.guid == guid) then
         return false
     end
-    if Placement._bot_turn_refuses(guid, player_color) then
+    -- S193 (1.1): online, the other seat cannot withdraw the turn seat's drop
+    -- either; same answer as the bot case.
+    if Placement._bot_turn_refuses(guid, player_color) or Placement._online_seat_refuses(player_color) then
         if getObjectFromGUID and type(pd.position) == "table" then
             local obj = getObjectFromGUID(guid)
             if obj then
@@ -1810,8 +1867,9 @@ end
 ---A itself is still allowed (it re-runs `on_drop_*` and moves the pending drop).
 ---@param guid string
 ---@param home_pos table|nil
+---@param player_color string|nil S193 (2.4): the dropping seat
 ---@return boolean refused
-function Placement._refuse_second_drop(guid, home_pos)
+function Placement._refuse_second_drop(guid, home_pos, player_color)
     local pd = State.placement and State.placement.pending_drop
     if not pd or pd.guid == guid then
         return false
@@ -1820,7 +1878,8 @@ function Placement._refuse_second_drop(guid, home_pos)
         guid,
         home_pos,
         "Another piece is already waiting to be confirmed -- confirm or cancel it before dropping a second one.",
-        true
+        true,
+        player_color
     )
     return true
 end
@@ -1861,13 +1920,25 @@ function Placement._handle_drop(dropped_obj, player_color)
             return Placement._refuse_drop(
                 guid,
                 tray_entry.tray_pos,
-                "Terrain placement hasn't started — finish the TERRAIN ORDER die roll first."
+                "Terrain placement hasn't started — finish the TERRAIN ORDER die roll first.",
+                nil,
+                player_color
             )
         end
         -- S85 seat gate: on a bot seat's turn only the bot's own carry counts.
         local bot_refuses, bot_label = Placement._bot_turn_refuses(guid, player_color)
         if bot_refuses then
-            return Placement._refuse_bot_turn_drop(guid, tray_entry.tray_pos, bot_label)
+            return Placement._refuse_bot_turn_drop(guid, tray_entry.tray_pos, bot_label, player_color)
+        end
+        -- S193 (1.1) online seat gate: only the turn seat's colour places.
+        local seat_refuses, turn_color = Placement._online_seat_refuses(player_color)
+        if seat_refuses then
+            return Placement._refuse_seat_drop(
+                guid,
+                tray_entry.tray_pos,
+                Placement._online_turn_line(turn_color),
+                player_color
+            )
         end
         -- Ownership gate: each terrain piece belongs to its owning player; the
         -- non-active player can't drop the active player's piece on the
@@ -1881,13 +1952,12 @@ function Placement._handle_drop(dropped_obj, player_color)
                 if snap_obj and snap_obj.setPositionSmooth then
                     snap_obj.setPositionSmooth(tray_entry.tray_pos)
                 end
-                if printToAll then
-                    local owner_label = (owner == "player1") and "Player 1 (Red)" or "Player 2 (Blue)"
-                    printToAll(
-                        "Not your terrain piece — wait for " .. owner_label .. "'s turn.",
-                        { r = 1, g = 0.5, b = 0.5 }
-                    )
-                end
+                local owner_label = (owner == "player1") and "Player 1 (Red)" or "Player 2 (Blue)"
+                Placement._say(
+                    player_color,
+                    "Not your terrain piece — wait for " .. owner_label .. "'s turn.",
+                    { r = 1, g = 0.5, b = 0.5 }
+                )
                 -- S85 fix round 3: the rings of a pending drop / bot carry stay.
                 if not Placement._rings_owned_elsewhere() then
                     Placement._hide_keepout_lines()
@@ -1897,7 +1967,7 @@ function Placement._handle_drop(dropped_obj, player_color)
         end
         -- S85 F6: one pending drop at a time, on any turn. AFTER the ownership
         -- gate (fix round 3) so a non-owned piece gets that gate's message.
-        if Placement._refuse_second_drop(guid, tray_entry.tray_pos) then
+        if Placement._refuse_second_drop(guid, tray_entry.tray_pos, player_color) then
             return true
         end
         -- Build a footprint at the drop position. Probe first; on miss, fall
@@ -1913,7 +1983,7 @@ function Placement._handle_drop(dropped_obj, player_color)
         if not fp then
             return false
         end
-        Placement.on_drop_terrain(guid, { x, y, z }, fp)
+        Placement.on_drop_terrain(guid, { x, y, z }, fp, player_color)
         return true
     end
 
@@ -1938,7 +2008,9 @@ function Placement._handle_drop(dropped_obj, player_color)
             return Placement._refuse_drop(
                 guid,
                 husk_home,
-                "Husk placement hasn't started — finish the TERRAIN ORDER die roll first."
+                "Husk placement hasn't started — finish the TERRAIN ORDER die roll first.",
+                nil,
+                player_color
             )
         end
         -- S85 seat gate: the one signal a husk drop does carry is the colour
@@ -1946,7 +2018,14 @@ function Placement._handle_drop(dropped_obj, player_color)
         -- on a bot seat's turn only the bot's own carry may place a husk.
         local bot_refuses, bot_label = Placement._bot_turn_refuses(guid, player_color)
         if bot_refuses then
-            return Placement._refuse_bot_turn_drop(guid, husk_home, bot_label)
+            return Placement._refuse_bot_turn_drop(guid, husk_home, bot_label, player_color)
+        end
+        -- S193 (1.1) online seat gate: with two seated humans the colour DOES
+        -- tell the seats apart, so a husk dropped by the other seat is refused
+        -- instead of counting as the turn seat's (B8).
+        local seat_refuses, turn_color = Placement._online_seat_refuses(player_color)
+        if seat_refuses then
+            return Placement._refuse_seat_drop(guid, husk_home, Placement._online_turn_line(turn_color), player_color)
         end
         -- Stage gate. The terrain branch above carries one too; without it a
         -- husk could be placed during any terrain sub-stage, which inverts the
@@ -1966,23 +2045,25 @@ function Placement._handle_drop(dropped_obj, player_color)
         -- drop identifies which of the two HOT-SEAT players dragged it — the
         -- seat colour is the same for both. (S85: on a BOT seat's turn the
         -- colour does tell the bot's carry from a human drag, which is what
-        -- the seat gate above uses.) `State.placement.turn` still decides whose placement it COUNTS
+        -- the seat gate above uses; S193: so does it ONLINE, two seated
+        -- humans, the online gate above.) `State.placement.turn` still decides whose placement it COUNTS
         -- as (`on_drop_husk` stamps `placing_player` from it) and still drives
-        -- the alternation; it just cannot be validated against the dragger.
+        -- the alternation; in hot seat it just cannot be validated against the dragger.
         if State.placement and State.placement.stage ~= "husks" then
             return Placement._refuse_drop(
                 guid,
                 husk_home,
                 "Husks go down after all terrain — finish terrain first.",
-                Placement._rings_owned_elsewhere()
+                Placement._rings_owned_elsewhere(),
+                player_color
             )
         end
         -- S85 F6: one pending drop at a time, on any turn (after the stage
         -- gate, fix round 3, so an early husk gets the stage message).
-        if Placement._refuse_second_drop(guid, husk_home) then
+        if Placement._refuse_second_drop(guid, husk_home, player_color) then
             return true
         end
-        Placement.on_drop_husk(guid, { x, y, z })
+        Placement.on_drop_husk(guid, { x, y, z }, player_color)
         return true
     end
 
@@ -2285,7 +2366,9 @@ end
 ---@param guid string
 ---@param drop_pos table {x, y, z}
 ---@param fp Footprint Candidate footprint at the drop position.
-function Placement.on_drop_terrain(guid, drop_pos, fp)
+---@param player_color string|nil S193 (2.4): the dropping seat; online, a
+---  rejection line goes to that seat only. The nudge line stays public.
+function Placement.on_drop_terrain(guid, drop_pos, fp, player_color)
     -- D3: size ordering is checked before geometry. It is a rule about WHICH
     -- piece you may place, not about where — reporting "too close to other
     -- terrain" for a piece the player wasn't allowed to pick up yet would send
@@ -2299,9 +2382,7 @@ function Placement.on_drop_terrain(guid, drop_pos, fp)
                 obj.setPositionSmooth(entry.tray_pos)
             end
         end
-        if printToAll then
-            printToAll("Placement rejected: " .. (size_reason or "wrong size order"), { 1, 0.5, 0.5 })
-        end
+        Placement._say(player_color, "Placement rejected: " .. (size_reason or "wrong size order"), { 1, 0.5, 0.5 })
         Placement._hide_keepout_lines()
         return
     end
@@ -2331,9 +2412,7 @@ function Placement.on_drop_terrain(guid, drop_pos, fp)
                     obj.setPositionSmooth(entry.tray_pos)
                 end
             end
-            if printToAll then
-                printToAll("Placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
-            end
+            Placement._say(player_color, "Placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
             Placement._hide_keepout_lines()
             return
         end
@@ -2352,7 +2431,8 @@ end
 
 ---@param guid string
 ---@param drop_pos table {x, y, z}
-function Placement.on_drop_husk(guid, drop_pos)
+---@param player_color string|nil S193 (2.4): as on_drop_terrain
+function Placement.on_drop_husk(guid, drop_pos, player_color)
     local ok, reason = Placement.validate_husk_placement(drop_pos)
     local final_pos = drop_pos
     if not ok then
@@ -2375,9 +2455,7 @@ function Placement.on_drop_husk(guid, drop_pos)
                     obj.setPositionSmooth({ home.position.x, home.position.y, home.position.z })
                 end
             end
-            if printToAll then
-                printToAll("Husk placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
-            end
+            Placement._say(player_color, "Husk placement rejected: " .. (reason or "invalid"), { 1, 0.5, 0.5 })
             Placement._hide_keepout_lines()
             return
         end
@@ -2745,7 +2823,6 @@ function Placement.request_skip(player)
         -- Same cleanup that runs on the normal (all-placed) terrain → husks
         -- transition: destruct unplaced tray pieces + the empty bags.
         Placement._destruct_unplaced_and_bags()
-        Placement._warm_husk_outlines()
         Events.fire("on_placement_stage_change", { stage = "husks" })
     else
         -- Only one player has skipped — switch turn so the other can decide.

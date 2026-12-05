@@ -700,6 +700,31 @@ local function _segment_to_footprint_distance_sq(a, b, fp)
     return min_sq
 end
 
+---S193 (owner ruling 2026-12-05): the slack, in squared TTS units, of "the
+---clip may not get DEEPER" -- a centre whose squared distance to the region
+---falls below the origin's by more than this has deepened the clip. Shared by
+---the band's exemption 2 and Terrain.first_region_contact's, so the move /
+---charge predicates and the forced-move stop agree.
+Terrain.CLIP_DEPTH_EPS_SQ = 1e-9
+
+---S193: true when a base whose origin `a` already clips `fp` (centre outside)
+---goes DEEPER along the segment a-b: the closest approach of the centre line
+---to the polygon is nearer than the origin's distance (beyond
+---CLIP_DEPTH_EPS_SQ). The caller has already found that the centre line does
+---not cross `fp`, so the segment-to-edges distance is the centre's closest
+---approach. Along an edge (same distance) or away from it is not deeper.
+---@param a table {x, z}
+---@param b table {x, z}
+---@param fp table Footprint
+---@return boolean
+local function _segment_deepens_clip(a, b, fp)
+    local lim = _point_to_footprint_distance_sq(a, fp) - Terrain.CLIP_DEPTH_EPS_SQ
+    if lim ~= lim or lim <= 0 then
+        return false
+    end
+    return _segment_to_footprint_distance_sq(a, b, fp) < lim
+end
+
 ---S101b: switch for the pruned edge walk below (a PURE speedup). false =
 ---every caller runs _segment_to_footprint_distance_sq in full, as before.
 Terrain.EDGE_PRUNE = true
@@ -822,8 +847,11 @@ end
 ---  2. else origin BASE overlaps the region (a deploy or a forced move --
 ---     CA-17 -- can leave a rim clipping a block) -> the unit must still be
 ---     able to leave, so that region is tested with the centre-line rule
----     only; otherwise every move from there would be refused and the unit
----     would be stuck.
+---     and (S193, owner ruling 2026-12-05) the clip may not get DEEPER: the
+---     segment is refused when the centre comes nearer the polygon than at
+---     the origin (Terrain.first_region_contact's exemption 2 measure, the
+---     same CLIP_DEPTH_EPS_SQ slack). Along the edge or out stays free, so
+---     the unit is never stuck.
 ---  3. else the capsule: the centre line crosses the region, OR the closest
 ---     approach of the segment to the region's boundary is under `radius`.
 ---@param pos_a table {x, y, z} or {x=, y=, z=}
@@ -867,7 +895,12 @@ local function _band_blocked_by_region(pos_a, pos_b, radius, kinds)
                         if Geometry._segment_intersects_a_out(a, b, rfp, false) then
                             return true, ix.E[i]
                         end
-                        if not co and Terrain._segment_within_footprint(a, b, rfp, r_tts, r_sq) then
+                        if co then
+                            -- exemption 2 (S193): the clip may not get deeper
+                            if _segment_deepens_clip(a, b, rfp) then
+                                return true, ix.E[i]
+                            end
+                        elseif Terrain._segment_within_footprint(a, b, rfp, r_tts, r_sq) then
                             return true, ix.E[i]
                         end
                     end
@@ -898,15 +931,24 @@ local function _band_blocked_by_region(pos_a, pos_b, radius, kinds)
                             if Geometry._segment_intersects_a_out(a, b, rfp, false) then
                                 return true, entry
                             end
-                            if not co and Terrain._segment_within_footprint(a, b, rfp, r_tts, r_sq) then
+                            if co then
+                                -- exemption 2 (S193): the clip may not get deeper
+                                if _segment_deepens_clip(a, b, rfp) then
+                                    return true, entry
+                                end
+                            elseif Terrain._segment_within_footprint(a, b, rfp, r_tts, r_sq) then
                                 return true, entry
                             end
                         end
                     elseif in_box and not Geometry.point_in_footprint(a, rfp) then
                         if Geometry.circle_overlaps_footprint(a, r_tts, rfp) then
                             -- exemption 2: the rim already clips it; the
-                            -- centre line still may not cross it
+                            -- centre line still may not cross it, and (S193)
+                            -- the clip may not get deeper
                             if Geometry.segment_intersects_footprint(a, b, rfp) then
+                                return true, entry
+                            end
+                            if _segment_deepens_clip(a, b, rfp) then
                                 return true, entry
                             end
                         elseif Geometry.segment_intersects_footprint(a, b, rfp) then
@@ -1696,7 +1738,7 @@ function Terrain.first_region_contact(a, dx, dz, max_tts, r_tts, kinds)
                             pred = function(t)
                                 local p = at(t)
                                 return Geometry.point_in_footprint(p, rfp)
-                                    or _point_to_footprint_distance_sq(p, rfp) < d0 - 1e-9
+                                    or _point_to_footprint_distance_sq(p, rfp) < d0 - Terrain.CLIP_DEPTH_EPS_SQ
                             end
                         else
                             pred = base_at

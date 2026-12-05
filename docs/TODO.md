@@ -23,14 +23,32 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 The repo, the research repo and the Workshop item went public on 2026-12-04. These two checks are the owner's,
 run when he chooses; nothing to do for anyone else.
 
-**Online check on two computers.** Red and Blue seated on two machines, engine on. Check: each player sees only
-their own prompts; a bid card is unreadable to the opponent while it is dragged; a spectator (Grey) cannot switch
-the game to manual. Never run so far. Source: the release's owed human checks; owner, 2026-12-03.
+**Online re-test on two computers.** The first two-machine test was played on 2026-12-05 (Red on the Mac, Blue on the
+PC); its findings are fixed on branch `fix/online-multiplayer` (see decisions.md, "Online play", and
+`docs/dev/online_play.md`). Owed, run by the owner after the fact (2026-12-06 morning): the same table again, checking
+that each player sees only their own prompts and hand, a bid card is unreadable while dragged, a seat cannot act for
+the other, the waiting panel shows (and stays silent in a reaction window), a spectator cannot switch to manual, the
+Game log tab reads right, and a leave-and-return of one player waits for them. Source: owner, 2026-12-05.
+
+**Known online limits (no fix planned).**
+- A remaining player can still change colour to an empty seat's colour in TTS and see that seat's hand. The engine
+  cannot stop TTS's own colour change; it only stops itself moving anyone.
+- The loading overlay closes on the host's ready point, not when a client's model download finishes; the host cannot
+  see a client's downloads.
+- HP bars repaint when a reaction chain closes, not at the damage line. Expected, not a lost sync.
+- After a reload a hidden card (staged deploy, bid) may show to the opponent until it is picked up again: whether TTS
+  keeps `setHiddenFrom` across a load is not measured.
+
+**Game log gaps.** Health written outside `Combat.apply_damage` (a few effects set it directly) is not logged, and of
+the legacies only Andravon's Protection writes a line of its own. Check each against the code before adding.
 
 **Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
-under `%LOCALAPPDATA%\Claude-Data\claude_*\`). Still owed: one real run there, a person following the README on
-a machine that never had the connector, and macOS.
+under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05: on the owner's Mac (git clone of main
+1aeeda4, Python 3.12) `install.py` registered the connector with the Claude desktop app and Claude Code, TTS reached
+it at 127.0.0.1:8766, pairing worked and a game played correctly. Still owed: one real run on the packaged Windows
+build, a person following the README on a machine that never had Python or the connector (the python.org install
+step), the "Download ZIP" route, a run with lupa installed, and a run from a fresh Python (no earlier packages).
 
 ## Connector (the Hard opponent)
 
@@ -122,6 +140,12 @@ fault above. Re-check with the same seating and the same "aggressive" instructio
 built-in bot (see decisions.md, dead ends). Data and code are in the research repo. Pick up only with the owner.
 
 ## Engine and table behaviour
+
+**Loading overlay: live check owed.** Built and specced (`lua/loading.lua`, `spec/loading_overlay_spec.lua`);
+not yet seen in a live game: that it covers the menu on a fresh load and lifts when the menu is usable, covers the
+table from Confirm Seekers until Start the Game, that the bar moves, that clicks on the table and on panels under
+it are blocked for both seats, and that TTS's own UI (chat, top bar, hand) stays usable. The tutorial's welcome tip
+is under the overlay during the unpack. Source: owner's request, 2026-12-05.
 
 **The move indicator past the limit: live look owed.** Built with specs (`spec/s191_move_preview_beyond_range_spec.lua`):
 three colours (decisions.md). Within range green; held past the limit where the drop is still accepted and shortened
@@ -243,6 +267,13 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 
 ## Release routine and checks
 
+**macOS fixes (2026-12-05): owed checks.** `fix_stray_zero_scale_object.py` and `fix_table_render_artifacts.py`
+(`docs/dev/mod_patches.md`) were measured on a Mac only. Owed: a look on Windows at the table without the hidden
+parts (the Kraken Table legs, the centre Board Cabinet's board-mat, inner board and metal), and a live game on the
+Mac from the rebuilt release. Not measured: the Board Cabinet's "Drawn" state. Neither patch has a
+`ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
+proves easy to forget.
+
 **State of the Workshop item (2026-12-03, second update).** It carries: the relic display fix, the push prompt
 that announces the pull, and the engine on by default. Checked on the copy loaded from the Workshop list: fresh
 menu shows "Rules engine: ON" with the bot buttons, no missing patch.
@@ -255,7 +286,7 @@ energy, like the bots trailer, with battle music; honest about the limits; opens
 bot; shows the item as its own mod in the game's Workshop list and the engine on by default.
 
 **Never exercised on the release:** items and attachments played by a person, a hand-played setup, a game past
-round 7, the Tutorial, online play (above).
+round 7, the Tutorial, a full online game to the end (the re-test above).
 
 **Live checks owed from earlier features:** Answer the Call / Dimension Breach / Mind Harvest drags through the
 Deck Importer path, with a counter, a declined Catalyst or a reload between drop and resolution, and the marker

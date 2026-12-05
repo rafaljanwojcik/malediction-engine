@@ -43,6 +43,10 @@ Owner rulings:
 - **A Chaotic Impulse spell that is not played stays on top of the deck.** Owner, 2026-11-15.
 - **A human charge onto a landing with no line of effect to the target is refused** like any other illegal charge
   drop: standee back, no AP spent. Owner, 2026-11-06.
+- **A base that already clips an obstacle region may not move deeper into it**; along the edge or out is free.
+  Moves and charges (`Terrain.band_blocked_by_region` exemption 2) use the forced-move stop's measure: the centre
+  may not come nearer the region than at the start (`Terrain.CLIP_DEPTH_EPS_SQ`). Flyers skip the band (game_rules.md,
+  Flying: "Can move over obstacles and other models"). Owner, 2026-12-05.
 
 From card text or the FAQ (recorded because the engine once did otherwise):
 - **Runefold Acquisition then Dual Spell:** a discard cast uses the activation's one channel; Dual Spell needs a
@@ -82,6 +86,9 @@ At the table:
 - **A drop beyond the clamp tolerance is refused, not shortened**: a basic move held more than 0.5 in
   (`Config.PLACEMENT_AUTOCORRECT_TOLERANCE`) past its speed reads "Too far" in red and the drop is refused, as
   before. Owner, 2026-12-03.
+- **Husk-stage keep-out lines mark where the husk's base must stay outside, not its centre**: obstacle regions are
+  drawn on their own edges, a placed husk's ring at 10.4" (`Placement.husk_keepout_ring_radius`). The rule and the
+  validator are unchanged. Owner, 2026-12-05 ("it should be 1:1 where impassable parts are").
 
 The release:
 - **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One
@@ -145,6 +152,51 @@ Bots:
 - **The bot never composes engine internals**: every bot action goes through the same door a human's click does.
 - **Moves route round Hazardous terrain when a hazard-free route fits**; a "straight line" switch to cross on
   purpose was built and removed. Owner, 2026-11-29 ("in theory no need for the button").
+
+- **The loading overlay** (`lua/loading.lua`) is a dim, not a blur (XmlUI cannot blur): 85% black, full screen,
+  `raycastTarget`, the last panel of the engine block so it draws on top. It is up from Confirm Seekers until the
+  Start the Game prompt is raised (every deck unpack done; the first input after that, the terrain-order roll, is
+  raised in the same call as Start), and on load with the engine on until `UI.loading` is false (after the same
+  30-frame settle as the menu repaint) and a game in progress is restored. It is declared active in the onLoad XML,
+  because a write before the document is in is lost. It only covers the screen: nothing waits on it. A 40 s
+  failsafe hides it with one chat line. Owner's request, 2026-12-05.
+
+Online play (two human seats; how it works: `docs/dev/online_play.md`; found in the owner's two-machine test of
+2026-12-05):
+- **One seat predicate, `Bridge.seat_ok`.** Every drop, roll, button and prompt door asks it; callers keep their own
+  bot arm in front. Hot seat, a nil colour (a script) and an owner with no colour or no seated player fall open: a
+  wrong "yes" only shows a prompt to both players, a wrong "no" freezes the game. Two exceptions: the HUD's
+  `_prompt_owner_ok` refuses a nil colour while the owner is seated, and an absent seat in a locked game refuses.
+- **Online stays online for the game (`State.online_locked`).** Set when a game in progress has had two seated
+  humans; cleared by a new game, Play Again and the manual hand-over; saved with State. While set, a changed seat or a
+  disconnect does not drop the table to hot seat: nobody is moved into the empty seat, no card is revealed, and a
+  prompt owned by the empty seat waits ("Waiting for <Color> to return to their seat") instead of opening to the other
+  player. A bot seat lifts the lock, so Red can hand an absent Blue to the bot with the usual toggle. The manual-play
+  vote needs only the seated players. Reason: a fall to hot seat showed the remaining player the other hand.
+- **Hidden cards are hidden from every colour but the owner's** (`setHiddenFrom`), spectators and Black included.
+  They are revealed only when they go public (pile, table, the bid reveal, an accepted spell cast), and stay hidden on
+  the way back into a hand. Staged deploy cards and bid cards enter face down. The hide set is not saved; after a
+  reload a hidden card may show until it is picked up again.
+- **The waiting panel is an allowlist and says nothing during a reaction window.** Any line about a reaction tells
+  the other seat that a reaction exists. One exception: Andravon's Protection is a legacy, face up from the start, so
+  its waiting line is sent. Not to be widened to a reaction that can come from a hand.
+- **Roll prompts belong to the roller online**, with their badge; the other seat reads "Blue is rolling the d20".
+- **Manual play online is a vote of both seated players.** Either may decline; an open vote is kept when the button is
+  pressed again. Hot seat is unchanged. Owner, 2026-12-05 (online findings 6.9b).
+- **Seat-specific lines go to that seat only (`Bridge.tell`)**, in hot seat to everyone. A line that names a card in
+  a hand (an equip refusal, a failed cast, Hunter's Sense) is never public. Debug traces (husk claims, relic return)
+  are behind `Config.DEBUG_BEACONS`.
+- **Dice are the roller's.** Once a roll is armed, a pickup, a typed number or a re-roll by the other seat is
+  refused or cancels the settle; the roller rolls again. Review of 2026-12-05.
+- **A game log (`State.game_log`) records every resolved event**: attacks with dice and damage, prevention, spells
+  played, reactions, claims, Mastery and Echo, in plain public lines. Kept beside State in `onSave`, not inside it
+  (Undo snapshots State), shown in the Grey Notebook tab "Game log", readable with `GameLog.text(n)`. It never names
+  a card still hidden: draws, peeks, staged cards and bid cards before the reveal are left out.
+- **Path search falls back to sub-cell probing** when the lattice search finds no path (a gap a hair wider than the
+  base). It runs only on a refusal, shares the node cap, and never changes a route the lattice finds; the cost is
+  extra passes on a move that would be refused anyway. It is sound, not complete: some tight slots stay refused.
+- **Fix all online findings before bot setup play.** Owner, 2026-12-05: the two-machine test's findings come first.
+  The clip-deeper rule (above, Rule rulings) came from the same test.
 
 ## Dead ends worth not repeating
 

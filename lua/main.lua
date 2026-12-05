@@ -165,6 +165,10 @@ function onLoad(saved_data)
             State.deserialize(data)
             flow_rec = data.flow
             loaded = data
+            -- S193 (item 6.13): the game log rides beside State (GameLog.save)
+            if GameLog and GameLog.load then
+                pcall(GameLog.load, data.game_log)
+            end
         end
     end
     if Flow and Flow.load_record then
@@ -198,6 +202,15 @@ function onLoad(saved_data)
     -- EngineMode.set_enabled refreshes it when the switch goes on later.
     if engine_on and Bridge and Bridge.refresh_hot_seat then
         Bridge.refresh_hot_seat()
+    end
+    -- S193 (online fix 6.4): name every live unit's standee for its card. The
+    -- mod's model scripts write "RSS_Model" back into the description in
+    -- their OWN onLoad, which runs after this one, so the labels go on a few
+    -- frames later. pcall'd: a label is cosmetic and must never break a load.
+    if engine_on and Bridge and Bridge.label_all_standees and Wait and Wait.frames then
+        Wait.frames(function()
+            pcall(Bridge.label_all_standees)
+        end, 5)
     end
 
     -- Re-register unit skill / legacy effect handlers after load. Deserialize
@@ -322,6 +335,16 @@ function onLoad(saved_data)
     -- a previous install of this same block left in the live document first --
     -- onLoad runs on every re-push and the document survives it. See S27-D1 at
     -- the top of this file.
+    --
+    -- The loading overlay (lua/loading.lua) goes LAST, so it draws above every
+    -- other panel, and is declared active with the engine on: an attribute
+    -- written before TTS has applied this document is overwritten by what the
+    -- document declares, so declaring it is the only way it covers the load.
+    local loading = rawget(_G, "Loading")
+    local loading_xml = ""
+    if loading and loading.get_xml then
+        loading_xml = loading.get_xml(engine_on, loading.TITLES and loading.TITLES.engine)
+    end
     local base_xml = _strip_engine_xml(UI.getXml() or "")
     UI.setXml(
         base_xml
@@ -329,6 +352,7 @@ function onLoad(saved_data)
             .. UI_Engine.get_xml()
             .. UI_Decision.get_xml()
             .. Setup.init_ui()
+            .. loading_xml
             .. ENGINE_XML_END
     )
 
@@ -378,9 +402,18 @@ function onLoad(saved_data)
         Global.setVectorLines({})
     end
 
+    -- The loading overlay's onLoad session: up until the XML is in and, for a
+    -- game in progress, until the restore block below has run. Only with the
+    -- engine on (with it off the XML above declared it hidden).
+    local restoring = engine_on and (State.current_phase ~= "setup" or State.setup_started) and true or false
+    local load_id = nil
+    if loading and loading.on_load then
+        load_id = loading.on_load(engine_on, restoring)
+    end
+
     -- Show engine HUD if a game is in progress (loaded from save).
     -- If still in setup and not started, leave HUD hidden — menu is shown.
-    if engine_on and (State.current_phase ~= "setup" or State.setup_started) then
+    if restoring then
         Wait.frames(function()
             -- S68 R9: nothing above the Flow call may throw out of this block.
             -- The HUD / zone / label / token restore runs inside this pcall and
@@ -492,6 +525,9 @@ function onLoad(saved_data)
                     printToAll("[Flow] reload recovery threw: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
                 end
             end
+            if loading and loading.restore_done then
+                loading.restore_done(load_id)
+            end
         end, 5)
     elseif Flow and Flow.load_record then
         -- Pre-start setup: the block above never runs, so nothing would ever
@@ -502,6 +538,11 @@ function onLoad(saved_data)
         -- would lose its B settle (the refund, the notice). Flow has nothing to
         -- do in setup (class C), so drop the record now.
         Flow.load_record(nil)
+    end
+    -- Armed after the deferred work is scheduled: a load that finished inline
+    -- (no deferral) arms nothing.
+    if loading and loading.arm_on_load then
+        loading.arm_on_load(load_id)
     end
 
     -- S28 #4 -- THE PRE-PROMPT HAND RESYNC USED TO LIVE HERE, and it is gone
@@ -763,6 +804,14 @@ function onSave()
             data.flow = flow
         end
     end
+    -- S193 (item 6.13): the game log, beside State and not in State.serialize
+    -- (push_undo's snapshot): one string, re-joined only when the log changed.
+    if GameLog and GameLog.save then
+        local ok_g, gl = pcall(GameLog.save)
+        if ok_g and type(gl) == "string" and gl ~= "" then
+            data.game_log = gl
+        end
+    end
     -- S99: State.encode_save is JSON.encode with the terrain outlines' text
     -- reused while they are unchanged (0.095 s of a 0.215 s save, every 10 s).
     if data.flow == nil then
@@ -799,6 +848,46 @@ local DEPLOY_HAND_ZONE_GUIDS = {
     player1 = Config.GUIDS.red_hand_zone,
     player2 = Config.GUIDS.blue_hand_zone,
 }
+
+---S193 (online fix 2.4): a line for ONE seat -- the acting colour online
+---(Bridge.tell -> printToColor), everyone in hot seat or when the colour is
+---nil (Bridge.tell's own contract). Falls back to printToAll on a partial load.
+---@param color string|nil the acting colour (or a player_key)
+---@param msg string
+---@param rgb table|nil
+local function _tell(color, msg, rgb)
+    if Bridge and Bridge.tell then
+        Bridge.tell(color, msg, rgb)
+    elseif printToAll then
+        printToAll(msg, rgb)
+    end
+end
+
+---S193 (online fix 2.1): show a card to everyone again -- it went back to
+---its hand, or it became public (a cast). Bridge.reveal_card is a no-op in
+---hot seat for a card the engine never hid. Never throws.
+---@param obj userdata|nil
+local function _reveal(obj)
+    if obj and Bridge and Bridge.reveal_card then
+        pcall(Bridge.reveal_card, obj)
+    end
+end
+
+---S193 review R-H1: a card on its way back to `player_key`'s hand keeps the
+---engine's hide for the flight; Bridge._reveal_on_hand_arrival lifts it once
+---the card has landed (or at once when the hand is another seat's). Never throws.
+---@param obj userdata|nil
+---@param player_key string|nil
+local function _back_to_hand(obj, player_key)
+    if not obj then
+        return
+    end
+    if Bridge and Bridge._reveal_on_hand_arrival then
+        pcall(Bridge._reveal_on_hand_arrival, player_key, obj)
+    else
+        _reveal(obj)
+    end
+end
 
 ---Send a dropped card home to the seat that actually OWNS it: the hand zone
 ---for ordinary cards, the SEEKER ZONE slot for a seeker.
@@ -878,11 +967,16 @@ local function _return_card_to_owner(player_key, obj, card_name)
             return false, where
         end
         local ok_seeker = pcall(Bridge.move_card_to_seeker_zone, player_key, guid)
+        if ok_seeker then
+            _reveal(obj)
+        end
         return ok_seeker == true, where
     end
     if not (Bridge and Bridge.move_card_to_hand) then
         return false, where
     end
+    -- S193 review R-H1: move_card_to_hand keeps the hide for the flight and
+    -- lifts it on landing (Bridge._place_card_obj_in_hand); no reveal here.
     local ok, moved = pcall(Bridge.move_card_to_hand, player_key, guid)
     return (ok and moved == true), where
 end
@@ -935,7 +1029,7 @@ end
 ---so `getNickname` was never once consulted. Ordered as
 ---`Bridge.detect_zone_card` orders it.
 ---@param dropped_obj userdata
-local function _warn_unresolved_card_drop(dropped_obj)
+local function _warn_unresolved_card_drop(dropped_obj, player_color)
     local function safe_str(method_name)
         local ok, result = pcall(function()
             return dropped_obj[method_name]()
@@ -953,7 +1047,8 @@ local function _warn_unresolved_card_drop(dropped_obj)
             diag_id = tostring(data.CardID)
         end
     end)
-    printToAll(
+    _tell(
+        player_color,
         "Card drop ignored: could not identify this card (got name='"
             .. diag_name
             .. "', CardID="
@@ -964,6 +1059,86 @@ local function _warn_unresolved_card_drop(dropped_obj)
     )
 end
 
+---S35 Stage D fix round F2 -- the PHYSICAL answer channel's seat gate, a
+---deliberate mirror of ui.lua's `_prompt_owner_ok` (the predicate all nine HUD
+---click channels share). Same three arms, in the same order and for the same
+---reasons, so the two halves of the answer surface can never disagree about
+---who owes an answer:
+---  1. hot seat (the project default) falls open -- one human answers for both
+---     seats, and a colour test there would break the ordinary table;
+---  2. an owner with no configured colour falls open;
+---  3. an owner whose colour NOBODY OCCUPIES falls open -- the bot-opponent /
+---     disconnect shape (S31's ruling: tightening this arm deadlocks the
+---     prompt for everyone, and what the fall-open owes is disclosure, not
+---     enforcement).
+---Only when a real human is seated at the owner's colour does the dropping
+---colour have to match. Scope (S70, register B-7 closed): every STANDEE door
+----- the free-position marker (S35, where it began: a decision ROUTED to the
+---other seat whose only affordance is a drag), the anchored spell position,
+---the granted move, Teleport's position pick, the active unit's own move /
+---shift / charge, the deploy placement -- and the two world-space unit
+---buttons (onUnitActivateClick / onUnitTargetClick). The CARD drop doors
+---authenticate a card by the hand it came from (`Bridge.detect_zone_card`
+---resolves its owner, which must be the prompt's seat) AND, since the S193
+---review (R-S6), through `_card_seat_refused` below: the dropping colour must
+---be that seat's, so a card pulled from the other hand cannot be played for it.
+---@param d table|nil the live pending decision
+---@param player_color string|nil the colour of the seat that dropped the object
+---@return boolean ok
+---@return string|nil owner_color the seat owed the answer, when the gate bites
+local function _drop_owner_ok(d, player_color)
+    -- S81 (BOT-l): a BOT seat answers its own prompts. A human's drag or
+    -- world-button click on one is ignored -- hot seat included, which is the
+    -- bot game's own configuration (one human at the table). Only a coloured
+    -- event is refused: the bot and the S68 drivers act with no colour.
+    --
+    -- S81 F-10: this predicate PRINTS NOTHING. The doors that print their own
+    -- refusal ("That marker is Blue (Bot)'s to place") already name the bot
+    -- seat through the returned colour; a note_bot_click here printed a
+    -- second line on every one of them, and broke the S70 N-2 rule (a
+    -- non-door standee snaps back silently). The third return tells the
+    -- SILENT doors (the two world-space buttons) to note it themselves.
+    if player_color and d and d.player_key and State.is_bot and State.is_bot(d.player_key) then
+        local bp = State.players[d.player_key]
+        return false, ((bp and bp.color) or d.player_key) .. " (Bot)", true
+    end
+    -- S193 (online fix 1.1): the seat half is THE shared predicate,
+    -- Bridge.seat_ok -- hot seat, an owner without a colour and an unseated
+    -- owner fall open exactly as the three arms here used to. One change of
+    -- contract, deliberate: a NIL colour (a scripted drop, the bot, an agent
+    -- exec) now falls open online too; it used to be refused when the owner's
+    -- colour was seated (`nil == color` was false).
+    if not (Bridge and Bridge.seat_ok) then
+        return true
+    end
+    local ok, owner_color = Bridge.seat_ok(player_color, d and d.player_key)
+    if ok then
+        return true
+    end
+    return false, owner_color
+end
+
+---S193 review R-S6: a card door's seat check. Called once the card's owner
+---(the hand it came from) is known to be the prompt's seat `d.player_key`:
+---the DROPPING colour must be that seat's too (`_drop_owner_ok` -- hot seat,
+---a nil colour and an unseated owner fall open; a human's drop on a bot
+---seat's prompt is refused). A refused card goes home to its owner and the
+---dropper alone is told. True when refused (the drop is consumed).
+---@param dropped_obj userdata
+---@param d table the live pending decision
+---@param card_name string
+---@param card_owner string the card's seat (== d.player_key here)
+---@param player_color string|nil
+---@return boolean refused
+local function _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color)
+    if _drop_owner_ok(d, player_color) then
+        return false
+    end
+    local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
+    _tell(player_color, _not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
+    return true
+end
+
 ---Card drop during Deploy phase. Ownership/type/echo are validated up-front;
 ---position is NOT validated here — the card can be dropped anywhere on the
 ---table. On pass, show a Confirm/Return-to-hand dialog; the player explicitly
@@ -971,14 +1146,17 @@ end
 ---game so the player can use it to place their standees separately.
 ---@param dropped_obj userdata
 ---@param d table pending decision
-local function _handle_deploy_drop(dropped_obj, d)
+local function _handle_deploy_drop(dropped_obj, d, player_color)
     local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
     if not card_name then
-        _warn_unresolved_card_drop(dropped_obj)
+        _warn_unresolved_card_drop(dropped_obj, player_color)
         return
     end
 
     local function return_to_origin()
+        -- S193 (2.1) / review R-H1: hidden on its way home, lifted on landing
+        -- (a seeker is revealed by move_card_to_seeker_zone: its slot is public).
+        _back_to_hand(dropped_obj, d.player_key)
         -- Seekers go back to their zone slot; units return to the hand zone.
         local cd = CARD_DB and CARD_DB[card_name]
         if cd and cd.card_type == "seeker" and Bridge and Bridge.move_card_to_seeker_zone then
@@ -1003,18 +1181,22 @@ local function _handle_deploy_drop(dropped_obj, d)
         -- _return_card_to_owner, which also picks hand vs seeker zone.
         -- The message is issued AFTER the attempt and reports its outcome (F2).
         local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
-        printToAll(_not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, _not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
         return
+    end
+    if _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color) then
+        return -- S193 review R-S6
     end
 
     local card_data = CARD_DB and CARD_DB[card_name]
     if not card_data then
-        printToAll("Unknown card.", { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, "Unknown card.", { r = 1, g = 0.4, b = 0.4 })
         return_to_origin()
         return
     end
     if card_data.card_type == "attachment" then
-        printToAll(
+        _tell(
+            player_color,
             "Place all your units first, then equip items — drop attachments in the EQUIP step.",
             { r = 1, g = 0.7, b = 0.4 }
         )
@@ -1022,7 +1204,7 @@ local function _handle_deploy_drop(dropped_obj, d)
         return
     end
     if card_data.card_type ~= "unit" and card_data.card_type ~= "seeker" then
-        printToAll("Only unit/seeker cards can be deployed.", { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, "Only unit/seeker cards can be deployed.", { r = 1, g = 0.4, b = 0.4 })
         return_to_origin()
         return
     end
@@ -1030,7 +1212,7 @@ local function _handle_deploy_drop(dropped_obj, d)
     local cost = card_data.echo_cost or 0
     local player = State.players[d.player_key]
     if cost > player.echo then
-        printToAll("Not enough echo (" .. player.echo .. "/" .. cost .. ").", { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, "Not enough echo (" .. player.echo .. "/" .. cost .. ").", { r = 1, g = 0.4, b = 0.4 })
         return_to_origin()
         return
     end
@@ -1046,14 +1228,15 @@ end
 ---Rejects non-attachment cards (units / spells) with a clear message.
 ---@param dropped_obj userdata
 ---@param d table pending decision (type=deploy_equip_select)
-local function _handle_deploy_equip_drop(dropped_obj, d)
+local function _handle_deploy_equip_drop(dropped_obj, d, player_color)
     local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
     if not card_name then
-        _warn_unresolved_card_drop(dropped_obj)
+        _warn_unresolved_card_drop(dropped_obj, player_color)
         return
     end
 
     local function return_to_hand()
+        _back_to_hand(dropped_obj, d.player_key) -- S193 (2.1) / review R-H1
         local hz_guid = DEPLOY_HAND_ZONE_GUIDS[d.player_key]
         local hz = hz_guid and getObjectFromGUID(hz_guid)
         if hz then
@@ -1066,18 +1249,22 @@ local function _handle_deploy_equip_drop(dropped_obj, d)
         -- closure targets the ACTIVE seat's hand zone. See
         -- _return_card_to_owner. Message follows the outcome (F2).
         local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
-        printToAll(_not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, _not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
         return
+    end
+    if _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color) then
+        return -- S193 review R-S6
     end
 
     local card_data = CARD_DB and CARD_DB[card_name]
     if not card_data then
-        printToAll("Unknown card.", { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, "Unknown card.", { r = 1, g = 0.4, b = 0.4 })
         return_to_hand()
         return
     end
     if card_data.card_type ~= "attachment" then
-        printToAll(
+        _tell(
+            player_color,
             "Only attachments can be equipped — units / seekers are placed in the previous step.",
             { r = 1, g = 0.5, b = 0.4 }
         )
@@ -1091,10 +1278,10 @@ end
 ---Handle card drop during action phase (spell casting).
 ---@param dropped_obj userdata
 ---@param d table pending decision
-local function _handle_action_card_drop(dropped_obj, d)
+local function _handle_action_card_drop(dropped_obj, d, player_color)
     local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
     if not card_name then
-        _warn_unresolved_card_drop(dropped_obj)
+        _warn_unresolved_card_drop(dropped_obj, player_color)
         return
     end
 
@@ -1105,14 +1292,18 @@ local function _handle_action_card_drop(dropped_obj, d)
         -- wrong destination anyway. See _return_card_to_owner. Message follows
         -- the outcome (F2).
         local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
-        printToAll(_not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, _not_your_card_message(moved, where), { r = 1, g = 0.4, b = 0.4 })
         return
+    end
+    if _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color) then
+        return -- S193 review R-S6
     end
 
     -- Check if it's a spell card
     local card_data = CARD_DB and CARD_DB[card_name]
     if not card_data or (card_data.card_type ~= "channel" and card_data.card_type ~= "swift") then
-        printToAll("Not a spell card — return it to your hand.", { r = 1, g = 0.4, b = 0.4 })
+        _tell(player_color, "Not a spell card — return it to your hand.", { r = 1, g = 0.4, b = 0.4 })
+        _back_to_hand(dropped_obj, d.player_key) -- S193 (2.1) / review R-H1
         local hz_guid = DEPLOY_HAND_ZONE_GUIDS[d.player_key]
         local hz = hz_guid and getObjectFromGUID(hz_guid)
         if hz then
@@ -1136,6 +1327,9 @@ local function _handle_action_card_drop(dropped_obj, d)
         end
     end
 
+    -- S193 review R-H2a: NOT revealed here -- the cast is not validated yet
+    -- (a refused or cancelled cast sends the card back to the hand). The
+    -- reveal belongs to the accepted cast (phases.lua, stage F4) or the pile.
     -- Resolve as spell action through orchestration
     UI_Decision.resolve({ action = "spell", card_name = card_name })
 end
@@ -1144,36 +1338,45 @@ end
 ---(`proactive_swift_window`) is up. The window's owner -- the NON-active seat --
 ---may answer it by dragging the card as well as by clicking it. The CARD door's
 ---authentication, as at `_handle_action_card_drop`: the card's owner (the hand
----it came from, `Bridge.detect_zone_card`) must be the window's seat, never the
----dropping colour. And only a card the window OFFERED casts: anything else (a
+---it came from, `Bridge.detect_zone_card`) must be the window's seat, and
+---(S193 review R-S6) so must the dropping colour (`_card_seat_refused`). And
+---only a card the window OFFERED casts: anything else (a
 ---reaction-only swift, a channel, a card that cannot be cast now) goes home and
 ---the window stays up for a real answer. The card name is not printed: this
 ---line is public and the card was in a hidden hand.
 ---@param dropped_obj userdata
 ---@param d table the live `proactive_swift_window` decision
-local function _handle_proactive_window_card_drop(dropped_obj, d)
+local function _handle_proactive_window_card_drop(dropped_obj, d, player_color)
     local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
     if not card_name then
-        _warn_unresolved_card_drop(dropped_obj)
+        _warn_unresolved_card_drop(dropped_obj, player_color)
         return
     end
     if card_owner ~= d.player_key then
         -- Rules m2 (S79 F1): the only other seat is the ACTIVE one, dropping
         -- its OWN card before its menu is up -- not "not your card". Homed to
         -- the card's owner either way; the card is not named.
+        -- S193 review R-H6: the line names no swift -- the window opens only
+        -- when the other seat holds a castable one, so saying so tells the
+        -- active seat what is in the other hand.
         local moved = _return_card_to_owner(card_owner, dropped_obj, card_name)
         if moved then
-            printToAll(
-                "Wait — the opponent may cast a swift first. The card was returned to your hand.",
+            _tell(
+                player_color,
+                "Wait — the other player is still deciding. The card was returned to your hand.",
                 { r = 1, g = 0.7, b = 0.4 }
             )
         else
-            printToAll(
-                "Wait — the opponent may cast a swift first. Return the card to your hand.",
+            _tell(
+                player_color,
+                "Wait — the other player is still deciding. Return the card to your hand.",
                 { r = 1, g = 0.7, b = 0.4 }
             )
         end
         return
+    end
+    if _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color) then
+        return -- S193 review R-S6
     end
     local offered = false
     for _, n in ipairs((d.context and d.context.available_swifts) or {}) do
@@ -1185,12 +1388,14 @@ local function _handle_proactive_window_card_drop(dropped_obj, d)
     if not offered then
         local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
         if moved then
-            printToAll(
+            _tell(
+                player_color,
                 "That card cannot be cast in this window — it was returned to its owner's " .. where .. ".",
                 { r = 1, g = 0.7, b = 0.4 }
             )
         else
-            printToAll(
+            _tell(
+                player_color,
                 "That card cannot be cast in this window — return it to your hand.",
                 { r = 1, g = 0.7, b = 0.4 }
             )
@@ -1208,6 +1413,8 @@ local function _handle_proactive_window_card_drop(dropped_obj, d)
             Bridge.capture_spell_drop(guid, card_owner, card_name)
         end
     end
+    -- S193 review R-H2a: not revealed here; the accepted cast reveals it
+    -- (stage F4) or the pile does.
     UI_Decision.resolve({ card_name = card_name })
 end
 
@@ -1241,67 +1448,32 @@ local function _is_target_marker(obj)
     return stripped == TARGET_MARKER_NAME
 end
 
----S35 Stage D fix round F2 -- the PHYSICAL answer channel's seat gate, a
----deliberate mirror of ui.lua's `_prompt_owner_ok` (the predicate all nine HUD
----click channels share). Same three arms, in the same order and for the same
----reasons, so the two halves of the answer surface can never disagree about
----who owes an answer:
----  1. hot seat (the project default) falls open -- one human answers for both
----     seats, and a colour test there would break the ordinary table;
----  2. an owner with no configured colour falls open;
----  3. an owner whose colour NOBODY OCCUPIES falls open -- the bot-opponent /
----     disconnect shape (S31's ruling: tightening this arm deadlocks the
----     prompt for everyone, and what the fall-open owes is disclosure, not
----     enforcement).
----Only when a real human is seated at the owner's colour does the dropping
----colour have to match. Scope (S70, register B-7 closed): every STANDEE door
------ the free-position marker (S35, where it began: a decision ROUTED to the
----other seat whose only affordance is a drag), the anchored spell position,
----the granted move, Teleport's position pick, the active unit's own move /
----shift / charge, the deploy placement -- and the two world-space unit
----buttons (onUnitActivateClick / onUnitTargetClick). The CARD drop doors stay
----colour-blind on purpose: a card is authenticated by the hand it came from
----(`Bridge.detect_zone_card` resolves its owner, and the action card drop
----refuses a card whose owner is not the prompt's seat).
+---S193 (online fix 1.1): the seat gate of a CLICK door (a world-space button
+---or a HUD toggle that answers `d`). `_drop_owner_ok` decides; a refused bot
+---prompt gets the one amber bot note (UI_Decision.note_bot_click), any other
+---refusal one private line to the clicking seat naming what it is not theirs
+---to do. Returns true when the click may go on.
 ---@param d table|nil the live pending decision
----@param player_color string|nil the colour of the seat that dropped the object
+---@param color string|nil the clicking colour
+---@param what string e.g. "That target pick"
 ---@return boolean ok
----@return string|nil owner_color the seat owed the answer, when the gate bites
-local function _drop_owner_ok(d, player_color)
-    -- S81 (BOT-l): a BOT seat answers its own prompts. A human's drag or
-    -- world-button click on one is ignored -- hot seat included, which is the
-    -- bot game's own configuration (one human at the table). Only a coloured
-    -- event is refused: the bot and the S68 drivers act with no colour.
-    --
-    -- S81 F-10: this predicate PRINTS NOTHING. The doors that print their own
-    -- refusal ("That marker is Blue (Bot)'s to place") already name the bot
-    -- seat through the returned colour; a note_bot_click here printed a
-    -- second line on every one of them, and broke the S70 N-2 rule (a
-    -- non-door standee snaps back silently). The third return tells the
-    -- SILENT doors (the two world-space buttons) to note it themselves.
-    if player_color and d and d.player_key and State.is_bot and State.is_bot(d.player_key) then
-        local bp = State.players[d.player_key]
-        return false, ((bp and bp.color) or d.player_key) .. " (Bot)", true
-    end
-    if State.hot_seat ~= false then
+local function _click_seat_ok(d, color, what)
+    local ok, owner_color, bot = _drop_owner_ok(d, color)
+    if ok then
         return true
     end
-    local pdata = d and d.player_key and State.players[d.player_key]
-    local color = pdata and pdata.color or nil
-    if not color then
-        return true
+    if bot then
+        if UI_Decision and UI_Decision.note_bot_click then
+            UI_Decision.note_bot_click(d.player_key)
+        end
+        return false
     end
-    local ok_seat, seated = pcall(function()
-        local p = Player and Player[color]
-        return p and p.seated or false
-    end)
-    if not (ok_seat and seated) then
-        return true
-    end
-    if player_color == color then
-        return true
-    end
-    return false, color
+    _tell(
+        color,
+        what .. " is " .. tostring(owner_color) .. "'s — the click was ignored.",
+        { r = 1, g = 0.7, b = 0.4 }
+    )
+    return false
 end
 
 ---Pickup-position cache, populated by onObjectPickUp. Used to snap a standee
@@ -1395,7 +1567,8 @@ local function _handle_action_unit_drop(dropped_obj, d, player_color)
                     -- centre (ruling #5); this is that same point.
                     dropped_obj.setPositionSmooth({ 0, 1, 0 })
                 end)
-                printToAll(
+                _tell(
+                    player_color,
                     "That marker is " .. tostring(owner_color) .. "'s to place — the drag was ignored.",
                     { r = 1, g = 0.7, b = 0.4 }
                 )
@@ -1449,7 +1622,8 @@ local function _handle_action_unit_drop(dropped_obj, d, player_color)
                     Bridge.adopt_standee_origin(dropped_obj, snap.pos)
                     ok_model, why = Bridge.deploy_standee_ok(dropped_obj, rd.card_name, rd.pk)
                 else
-                    printToAll(
+                    _tell(
+                        player_color,
                         "That model is not from your tray — drag the one from your own tray.",
                         { r = 1, g = 0.7, b = 0.4 }
                     )
@@ -1467,7 +1641,8 @@ local function _handle_action_unit_drop(dropped_obj, d, player_color)
                     -- spells name themselves -- never the chosen card)
                     local what = (rd.spell == nil or rd.spell == "Answer the Call") and "this reinforcement"
                         or tostring(rd.spell)
-                    printToAll(
+                    _tell(
+                        player_color,
                         "That is not the unit " .. what .. " deploys — drag the one the prompt names.",
                         { r = 1, g = 0.7, b = 0.4 }
                     )
@@ -1477,7 +1652,8 @@ local function _handle_action_unit_drop(dropped_obj, d, player_color)
             local ok_seat, owner_color = _drop_owner_ok(d, player_color)
             if not ok_seat then
                 pcall(Bridge.return_standee_to_origin, guid)
-                printToAll(
+                _tell(
+                    player_color,
                     "That model is " .. tostring(owner_color) .. "'s to place — the drag was ignored.",
                     { r = 1, g = 0.7, b = 0.4 }
                 )
@@ -1528,7 +1704,8 @@ local function _handle_action_unit_drop(dropped_obj, d, player_color)
             dropped_obj.setPositionSmooth(held.position)
         end
         if uid == _door_unit_id(d) then
-            printToAll(
+            _tell(
+                player_color,
                 "That unit is " .. tostring(owner_color) .. "'s to move — the drag was ignored.",
                 { r = 1, g = 0.7, b = 0.4 }
             )
@@ -1688,6 +1865,94 @@ local function _snap_back(obj)
     end)
 end
 
+---S193 (online fix 3.1 / 3.2): are stray standee drags put back? Online, and
+---only for a coloured release -- hot seat and a scripted (nil-colour) drop
+---keep their old behaviour.
+---@param player_color string|nil
+---@return boolean
+local function _strays_go_back(player_color)
+    return State.hot_seat == false and player_color ~= nil
+end
+
+---@param obj userdata
+---@return string|nil
+local function _obj_guid(obj)
+    local ok, g = pcall(function()
+        return obj.getGUID()
+    end)
+    if ok and type(g) == "string" and g ~= "" then
+        return g
+    end
+    return nil
+end
+
+---S193 (3.1): an UNREGISTERED unit model with a recorded tray origin
+---(Bridge.standee_tray_owner): an idle model of the tray, or one a seat just
+---dragged out of it. Husks, terrain, tokens and dice have no origin. Never
+---throws (every Bridge reader here is pcall-safe).
+---@param obj userdata
+---@return boolean
+local function _is_tray_standee(obj)
+    local guid = _obj_guid(obj)
+    if not guid or not (Bridge and Bridge.is_standee_object and Bridge.standee_tray_owner) then
+        return false
+    end
+    -- Defensive: a registered unit's standee never reaches the callers today
+    -- (_enforce_placement_lock snaps it back first), and must never be sent
+    -- to a tray slot if that ever changes.
+    if Bridge.find_unit_by_guid and Bridge.find_unit_by_guid(guid) then
+        return false
+    end
+    if not Bridge.is_standee_object(obj) then
+        return false
+    end
+    return Bridge.standee_tray_owner(obj) ~= nil
+end
+
+---S193 (3.1): send a tray standee home to its tray slot. False (nothing done)
+---for anything that is not one.
+---@param obj userdata
+---@return boolean sent
+local function _home_tray_standee(obj)
+    if not _is_tray_standee(obj) then
+        return false
+    end
+    pcall(Bridge.return_standee_to_origin, _obj_guid(obj))
+    return true
+end
+
+---S193 (3.2): put a REGISTERED unit's standee back where the engine has it
+---(unit.position). Anything else is left alone. Never throws.
+---@param obj userdata
+local function _put_back_registered(obj)
+    local ok_t, otype = pcall(function()
+        return obj.type
+    end)
+    if not ok_t or otype == "Card" then
+        return
+    end
+    local guid = _obj_guid(obj)
+    local uid = guid and Bridge and Bridge.find_unit_by_guid and Bridge.find_unit_by_guid(guid) or nil
+    local unit = uid and State.units[uid]
+    if unit and unit.position then
+        pcall(function()
+            obj.setPositionSmooth(unit.position)
+        end)
+    end
+end
+
+---A refused deploy-placement standee goes back: online (a coloured drop) a
+---tray standee goes to its tray slot (S193, 3.1); otherwise, as before, to
+---where it was picked up.
+---@param obj userdata
+---@param player_color string|nil
+local function _send_back(obj, player_color)
+    if _strays_go_back(player_color) and _home_tray_standee(obj) then
+        return
+    end
+    _snap_back(obj)
+end
+
 ---Standee drop during the deploy-phase placing sub-phase. Match the dropped
 ---object's name against the player's staged card list (TTS duplicate-suffix
 ---tolerated); on hit, open the place-confirm dialog so the player can fine-
@@ -1697,11 +1962,14 @@ end
 ---@param dropped_obj userdata
 ---@param d table pending decision
 ---@param player_color string|nil the colour of the seat that dropped it (S70, B-7)
+---@return string|nil status S193: "kept" (the drop stands: the place-confirm
+---  opened, or the in-confirm standee was re-dropped by its seat), "sent" (it
+---  was put back here), nil (ignored -- the caller decides, 3.1)
 local function _handle_place_model_drop(dropped_obj, d, player_color)
     local pk = d.player_key
     local staged = (State.deploy_state and State.deploy_state.staged[pk]) or {}
     if #staged == 0 then
-        return
+        return nil
     end
     -- S70 (register B-7): the same seat gate as the action-phase standee
     -- doors (_drop_owner_ok, the HUD predicate's mirror). The placing seat
@@ -1712,16 +1980,25 @@ local function _handle_place_model_drop(dropped_obj, d, player_color)
     -- a staged-name match. This handler is reached for EVERY non-Card drop
     -- -- the waiting seat's own deck, dice and tokens included -- and those
     -- keep their old silent / name-mismatch paths.
-    local function wrong_seat()
+    -- S193 review R-RG1: `in_confirm` -- the standee is the one being
+    -- place-confirmed, so it goes back to the confirm spot (where the wrong
+    -- seat picked it up, `_snap_back`), never to the tray: the placing seat's
+    -- Confirm reads its position.
+    local function wrong_seat(in_confirm)
         local ok_seat, owner_color = _drop_owner_ok(d, player_color)
         if ok_seat then
             return false
         end
-        printToAll(
+        _tell(
+            player_color,
             "That standee is " .. tostring(owner_color) .. "'s to place — the drag was ignored.",
             { r = 1, g = 0.7, b = 0.4 }
         )
-        _snap_back(dropped_obj)
+        if in_confirm then
+            _snap_back(dropped_obj)
+        else
+            _send_back(dropped_obj, player_color)
+        end
         return true
     end
     if UI_Decision.is_place_confirm_active() then
@@ -1733,17 +2010,20 @@ local function _handle_place_model_drop(dropped_obj, d, player_color)
         pcall(function()
             guid = dropped_obj.getGUID()
         end)
-        if pc and guid and pc.standee_guid == guid and wrong_seat() then
-            return
+        if pc and guid and pc.standee_guid == guid then
+            if wrong_seat(true) then
+                return "sent"
+            end
+            return "kept"
         end
-        return
+        return nil
     end
     local name = ""
     pcall(function()
         name = dropped_obj.getName() or ""
     end)
     if name == "" then
-        return
+        return nil
     end
     local idx = nil
     local matched_entry = nil
@@ -1755,17 +2035,58 @@ local function _handle_place_model_drop(dropped_obj, d, player_color)
         end
     end
     if not idx then
-        printToAll(
+        _tell(
+            player_color,
             "Standee '" .. name .. "' does not match any staged card for this player.",
             { r = 1, g = 0.5, b = 0.5 }
         )
-        _snap_back(dropped_obj)
-        return
+        _send_back(dropped_obj, player_color)
+        return "sent"
     end
     if wrong_seat() then
-        return
+        return "sent"
     end
     UI_Decision.show_place_confirm(pk, idx, matched_entry.card_name, dropped_obj)
+    return "kept"
+end
+
+---S193 (2.1): the seat whose LOGICAL hand holds this card object, on the
+---engine's own evidence (the ownership tag Bridge._card_owners plus the
+---card's name in that seat's hand list), or nil.
+---@param obj userdata
+---@param guid string
+---@return string|nil player_key
+local function _hand_card_owner(obj, guid)
+    local tag = Bridge and Bridge._card_owners and Bridge._card_owners[guid]
+    local pdata = tag and State.players[tag]
+    if not pdata or type(pdata.hand) ~= "table" then
+        return nil
+    end
+    local name = Bridge.detect_zone_card and Bridge.detect_zone_card(nil, obj) or nil
+    if not name then
+        return nil
+    end
+    for _, c in ipairs(pdata.hand) do
+        if c == name then
+            return tag
+        end
+    end
+    return nil
+end
+
+---S193 (2.1): hide `obj` from the opponent when it is a card from
+---`player_color`'s own hand.
+---@param player_color string
+---@param obj userdata
+---@param guid string
+local function _hide_if_own_hand_card(player_color, obj, guid)
+    if obj.type ~= "Card" or not (Bridge and Bridge.hide_card_from_opponent) then
+        return
+    end
+    local owner = _hand_card_owner(obj, guid)
+    if owner and State.players[owner].color == player_color then
+        Bridge.hide_card_from_opponent(obj, owner)
+    end
 end
 
 ---Record where each object was picked up so we can snap it back on a rejected
@@ -1798,6 +2119,20 @@ function onObjectPickUp(player_color, picked_obj)
     end)
     if pos then
         _pickup_state[guid] = { pos = pos, rot = rot }
+    end
+    -- S193 review R-S2: online, the other seat grabbing a d20 whose owner's
+    -- roll is awaited cancels the settle in flight (the owner rolls again).
+    if Combat and Combat._on_die_picked_up then
+        pcall(Combat._on_die_picked_up, picked_obj, player_color)
+    end
+    -- S193 (online fix 2.1): a card leaving its owner's hand is hidden from
+    -- the opponent while it is out (a staged deploy card, a bid card in
+    -- flight). Online only (Bridge.hide_card_from_opponent no-ops in hot
+    -- seat), and only for the picker's OWN card: the engine's ownership tag
+    -- names the picker's seat and the card is in that seat's logical hand (a
+    -- seeker or a deployed unit card is public and is never hidden).
+    if State.hot_seat == false and player_color ~= nil then
+        pcall(_hide_if_own_hand_card, player_color, picked_obj, guid)
     end
     -- Setup placement: paint the keep-out rings appropriate to the current
     -- stage when the player picks up a tray piece. Terrain stages show the
@@ -1941,8 +2276,8 @@ end
 ---       the action-phase doors in _handle_action_unit_drop and the deploy
 ---       placement -- through _drop_owner_ok, and since S85 by the placement
 ---       seat gate (Placement._handle_drop -> Placement._bot_turn_refuses).
----       The CARD drop paths ignore it
----       on purpose: a card is authenticated by the hand it came from.
+---       Since the S193 review (R-S6) the CARD drop paths read it too
+---       (`_card_seat_refused`): the card's hand AND the dropping colour.
 ---@param dropped_obj userdata
 ---S99 F1: is this card object in either seat's hand right now? Both hands are
 ---read: in hot seat one host answers for both seats. Every TTS call is
@@ -1965,6 +2300,116 @@ local function _card_is_in_a_hand(obj)
     return false
 end
 
+---The bid decisions: a card answers them by entering the shared bid zone
+---(onObjectEnterZone below); S193 (6.1) reads them in onObjectDrop too.
+local BID_DECISION_TYPES = {
+    setup_bid = true,
+    initiative_bid_challenger = true,
+    initiative_bid_holder = true,
+}
+
+---S193 (online fix 6.1): a card from the BIDDER's hand let go outside the
+---bid zone while its bid is awaited goes back to the hand, with one private
+---line. True when the drop was handled here. Inside the zone (the zone event
+---owns it), the stored bid card (its confirm prompt owns it), another seat's
+---card, an unreadable zone: false, nothing done.
+---@param dropped_obj userdata
+---@param d table the live bid decision
+---@param player_color string
+---@return boolean handled
+local function _handle_off_zone_bid_drop(dropped_obj, d, player_color)
+    local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
+    if not card_name or card_owner ~= d.player_key then
+        return false
+    end
+    local in_hand = false
+    for _, c in ipairs((State.players[card_owner] or {}).hand or {}) do
+        if c == card_name then
+            in_hand = true
+            break
+        end
+    end
+    if not in_hand then
+        return false
+    end
+    if Bridge._is_stored_bid_card and Bridge._is_stored_bid_card(dropped_obj) then
+        return false
+    end
+    local zone_guid = Bridge._bid_zone_guids and Bridge._bid_zone_guids[d.player_key]
+    local zone = zone_guid and getObjectFromGUID(zone_guid) or nil
+    if not zone then
+        return false
+    end
+    local ok_objs, inside = pcall(function()
+        return zone.getObjects()
+    end)
+    if not ok_objs or type(inside) ~= "table" then
+        return false
+    end
+    for _, o in ipairs(inside) do
+        if o == dropped_obj then
+            return false
+        end
+    end
+    local moved = _return_card_to_owner(card_owner, dropped_obj, card_name)
+    _tell(
+        player_color,
+        moved and "Drop your bid card inside the gold square — the card went back to your hand."
+            or "Drop your bid card inside the gold square — return the card to your hand.",
+        { r = 1, g = 0.7, b = 0.4 }
+    )
+    return true
+end
+
+---S193 (online fix 6.10 + B17): a card dropped on a swift_reaction prompt
+---answers it, as the quiet-point window's drop does
+---(`_handle_proactive_window_card_drop`): the card's owner (the hand it came
+---from) must be the responder and the card one the window offered. True when
+---it answered; false leaves the drop to the refusal below it.
+---
+---The physical card goes BACK TO THE HAND first, and no spell-drop capture is
+---armed -- deliberately unlike the proactive window:
+---  * the reaction's own discard is by name, out of the HAND
+---    (Bridge._on_card_discarded_reactive_swift ->
+---    Bridge.discard_hand_card_with_retry), exactly as for a side-panel click;
+---  * `Bridge._pending_spell_drop` is ONE slot, and during a swift_reaction it
+---    may hold the INTERRUPTED seat's dragged channel (spells_swift.lua's note
+---    at the reaction's own on_cancel). Capturing here would overwrite it and
+---    strand that card.
+---Only a card that actually went home is cast; one that could not be moved
+---(an untagged card) falls through to the refusal and stays put.
+---S193 review R-S6: the responder's card dropped by the OTHER colour is
+---refused here (sent home, the dropper told) and reported as handled.
+---@param dropped_obj userdata
+---@param d table the live swift_reaction decision
+---@param player_color string|nil the dropping colour
+---@return boolean answered (or, R-S6, refused here)
+local function _handle_swift_reaction_card_drop(dropped_obj, d, player_color)
+    local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
+    if not card_name or card_owner ~= d.player_key then
+        return false
+    end
+    if _card_seat_refused(dropped_obj, d, card_name, card_owner, player_color) then
+        return true
+    end
+    local offered = false
+    for _, n in ipairs((d.context and d.context.available_swifts) or {}) do
+        if n == card_name then
+            offered = true
+            break
+        end
+    end
+    if not offered then
+        return false
+    end
+    local moved = _return_card_to_owner(card_owner, dropped_obj, card_name)
+    if not moved then
+        return false
+    end
+    UI_Decision.resolve({ card_name = card_name })
+    return true
+end
+
 function onObjectDrop(player_color, dropped_obj)
     -- S97: the live move preview of THIS standee ends before the drop is
     -- handled (its lines and hint go; the drop then decides exactly as it
@@ -1979,8 +2424,10 @@ function onObjectDrop(player_color, dropped_obj)
     -- onObjectRandomize). The 2H-46 attempt to make Randomize the sole
     -- trigger was reverted at user request — pick-and-drop is the more
     -- natural in-game action. Tint-keyed waiter handles both events.
+    -- S193 (online fix 1.1): the colour rides along, so online a seat cannot
+    -- roll the other seat's die (Combat._die_roller_ok); nil stays nil.
     if Combat and Combat._on_die_settled then
-        Combat._on_die_settled(dropped_obj)
+        Combat._on_die_settled(dropped_obj, player_color)
     end
 
     if _enforce_placement_lock(dropped_obj) then
@@ -2012,22 +2459,44 @@ function onObjectDrop(player_color, dropped_obj)
     -- (bot.lua, M6S1 `deliver`: onObjectDrop(nil, card)) while the card is
     -- still listed in its hand -- that is a play, and it must go through.
     if player_color ~= nil and dropped_obj.type == "Card" and _card_is_in_a_hand(dropped_obj) then
+        _reveal(dropped_obj) -- S193 (2.1): back in a hand
         return
+    end
+
+    -- S193 (online fix 6.1): a bid card let go off the bid zone goes home.
+    if _strays_go_back(player_color) and dropped_obj.type == "Card" then
+        local bd = State.pending_decision
+        if bd and BID_DECISION_TYPES[bd.type] and _handle_off_zone_bid_drop(dropped_obj, bd, player_color) then
+            return
+        end
     end
 
     -- Deploy phase: Card drops while staging, standee drops while placing,
     -- attachment drops during item_equip sub-phase (Phase 2H-45).
     if State.current_phase == "deploy" then
         local d = State.pending_decision
+        -- S193 (online fix 3.1): online, a tray standee a seat lets go of
+        -- goes back to its tray slot unless the placing door KEEPS the drop
+        -- (the placing seat's staged-name match, or its re-drop of the
+        -- in-confirm standee). Hot seat and a nil colour: as before.
+        local strays = _strays_go_back(player_color) and dropped_obj.type ~= "Card"
         if not d then
+            if strays then
+                _home_tray_standee(dropped_obj)
+            end
             return
         end
         if d.type == "deploy_select" and dropped_obj.type == "Card" then
-            _handle_deploy_drop(dropped_obj, d)
+            _handle_deploy_drop(dropped_obj, d, player_color)
         elseif d.type == "deploy_place" and dropped_obj.type ~= "Card" then
-            _handle_place_model_drop(dropped_obj, d, player_color)
+            local status = _handle_place_model_drop(dropped_obj, d, player_color)
+            if strays and status == nil then
+                _home_tray_standee(dropped_obj)
+            end
         elseif d.type == "deploy_equip_select" and dropped_obj.type == "Card" then
-            _handle_deploy_equip_drop(dropped_obj, d)
+            _handle_deploy_equip_drop(dropped_obj, d, player_color)
+        elseif strays then
+            _home_tray_standee(dropped_obj)
         end
         return
     end
@@ -2040,6 +2509,11 @@ function onObjectDrop(player_color, dropped_obj)
     if State.current_phase == "action" then
         local d = State.pending_decision
         if not d then
+            -- S193 (online fix 3.2): nothing takes a standee now -- a stray
+            -- drag of a registered unit goes back to its engine position.
+            if _strays_go_back(player_color) then
+                _put_back_registered(dropped_obj)
+            end
             return
         end
         -- S34: the spell-slot position pick (answer protocol) accepts a
@@ -2083,19 +2557,24 @@ function onObjectDrop(player_color, dropped_obj)
         -- every other type owns the slot, so the card is refused and sent home.
         if dropped_obj.type == "Card" then
             if d.type == "action_choose_action" then
-                _handle_action_card_drop(dropped_obj, d)
+                _handle_action_card_drop(dropped_obj, d, player_color)
                 return
             end
             -- R28-d (S79): the quiet-point window casts too -- at its own seat.
             if d.type == "proactive_swift_window" then
-                _handle_proactive_window_card_drop(dropped_obj, d)
+                _handle_proactive_window_card_drop(dropped_obj, d, player_color)
+                return
+            end
+            -- S193 (6.10 + B17): so does a swift_reaction prompt -- the
+            -- responder's offered card; anything else is refused below.
+            if d.type == "swift_reaction" and _handle_swift_reaction_card_drop(dropped_obj, d, player_color) then
                 return
             end
             local card_name, card_owner = Bridge.detect_zone_card(nil, dropped_obj)
             if not card_name then
                 -- Unidentifiable: diagnose, do not move. It may not be a
                 -- game card at all. See _warn_unresolved_card_drop.
-                _warn_unresolved_card_drop(dropped_obj)
+                _warn_unresolved_card_drop(dropped_obj, player_color)
                 return
             end
             -- S30 review F5: the card NAME is deliberately not printed. This
@@ -2107,12 +2586,14 @@ function onObjectDrop(player_color, dropped_obj)
             -- the prompt-holder is not necessarily the person to instruct.
             local moved, where = _return_card_to_owner(card_owner, dropped_obj, card_name)
             if moved then
-                printToAll(
+                _tell(
+                    player_color,
                     "Finish the current prompt first — the card was returned to its owner's " .. where .. ".",
                     { r = 1, g = 0.7, b = 0.4 }
                 )
             else
-                printToAll(
+                _tell(
+                    player_color,
                     "Finish the current prompt first — return the card to your hand.",
                     { r = 1, g = 0.7, b = 0.4 }
                 )
@@ -2134,13 +2615,20 @@ function onObjectDrop(player_color, dropped_obj)
                 pcall(function()
                     dropped_obj.setPositionSmooth(unit.position)
                 end)
-                printToAll("Waiting for the opponent's swift decision.", { r = 1, g = 0.7, b = 0.4 })
+                -- S193 review R-H6: names no swift (see the card door).
+                _tell(player_color, "Waiting for the other player.", { r = 1, g = 0.7, b = 0.4 })
             end
             return
         end
         -- Non-Card (standee) drops keep the original narrow gate: only the
         -- active-choice, position-pick and granted-drag decisions accept one.
         if d.type ~= "action_choose_action" and not is_pos_pick and not is_granted_drag then
+            -- S193 (online fix 3.2): this decision takes no standee -- a
+            -- stray drag of a registered unit goes back to its engine
+            -- position instead of staying where it fell.
+            if _strays_go_back(player_color) then
+                _put_back_registered(dropped_obj)
+            end
             return
         end
         _handle_action_unit_drop(dropped_obj, d, player_color)
@@ -2154,9 +2642,38 @@ end
 -- setup-bid-tiebreak roll can register the value.
 -- =========================================================
 
-function onObjectRandomize(obj, _player_color)
+---S193 (online fix 1.1): `player_color` is forwarded so online only the die
+---owner's seat answers its roll. A scripted `randomize()` (the bot's
+---Bot.roll_physical) fires no onObjectRandomize at all (measured live
+---2026-11-02, bot.lua Bot.DIE_SPOTS note); a direct call with no colour
+---forwards nil, which Combat lets through.
+function onObjectRandomize(obj, player_color)
     if Combat and Combat._on_die_settled then
-        Combat._on_die_settled(obj)
+        Combat._on_die_settled(obj, player_color)
+    end
+end
+
+---S193 review R-S2: a number typed over an object (TTS sets a die's face to
+---it). Online, a number the OTHER seat types on an engine d20 is refused --
+---returning true stops TTS's default -- and cancels any settle of that die
+---in flight. Everything else (hot seat, the owner, a nil colour, an unseated
+---owner, any other object) returns nothing, so TTS's default stands.
+---@param obj userdata
+---@param player_color string|nil
+---@param _number integer
+---@return boolean|nil
+function onObjectNumberTyped(obj, player_color, _number)
+    -- Routed "engine_event" in EngineMode.ROUTES, so with the switch off the
+    -- dispatcher never calls this; the check stays as a second gate (the
+    -- official mod must keep TTS's default). s193_number_typed_engine_off_spec.
+    if EngineMode and EngineMode.enabled ~= true then
+        return nil
+    end
+    if Combat and Combat._on_die_number_typed then
+        local ok, refused = pcall(Combat._on_die_number_typed, obj, player_color)
+        if ok and refused == true then
+            return true
+        end
     end
 end
 
@@ -2198,9 +2715,7 @@ function onUnitActivateClick(obj, color, _alt)
     -- Validate unit belongs to the deciding player
     local unit = State.units[uid]
     if not unit or unit.owner ~= d.player_key then
-        if printToAll then
-            printToAll("Not your unit.", { r = 1, g = 0.4, b = 0.4 })
-        end
+        _tell(color, "Not your unit.", { r = 1, g = 0.4, b = 0.4 })
         return
     end
 
@@ -2582,7 +3097,7 @@ end
 ---@param obj userdata The target unit's TTS object
 ---@param _color string
 ---@param _alt boolean
-function onSpellTargetClick(obj, _color, _alt)
+function onSpellTargetClick(obj, color, _alt)
     if State.current_phase ~= "action" then
         return
     end
@@ -2594,6 +3109,11 @@ function onSpellTargetClick(obj, _color, _alt)
     local guid = obj.getGUID()
     local uid = Bridge.find_unit_by_guid(guid)
     if not uid then
+        return
+    end
+
+    -- S193 (online fix 1.1): only the casting seat picks its spell's targets.
+    if not _click_seat_ok(d, color, "That target pick") then
         return
     end
 
@@ -2654,6 +3174,32 @@ end
 ---@param _alt boolean Alt-click (unused)
 function onActivatedLabelClick(_obj, _color, _alt) end
 
+---S193: the colour of a HUD toggle's Player argument (nil for a scripted call).
+---@param player table|nil
+---@return string|nil
+local function _mode_toggle_color(player)
+    local ok, c = pcall(function()
+        return player and player.color or nil
+    end)
+    return ok and c or nil
+end
+
+---S193: the seat a Charge / Shift toggle belongs to -- the active unit's
+---owner (the activation's seat), or the pending decision's when no unit is
+---active -- in the shape `_drop_owner_ok` reads ({ player_key = ... }).
+---Review R-S3: State.current_activation carries no player_key (actions.lua
+---builds it from unit_id), so the seat is read off the unit's owner.
+---@return table|nil
+local function _mode_toggle_decision()
+    local act = State.current_activation
+    local unit = act and act.unit_id and State.units[act.unit_id]
+    local pk = (unit and unit.owner) or (State.pending_decision and State.pending_decision.player_key)
+    if not pk then
+        return nil
+    end
+    return { player_key = pk }
+end
+
 ---Toggle charge mode on/off. Costs 2 AP once the drop resolves — refuse
 ---to enter the mode when the active unit can't afford it, otherwise the
 ---player stares at a [CHARGE MODE] HUD that can never do anything.
@@ -2663,15 +3209,19 @@ function onToggleChargeMode(player)
     if UI_Decision and UI_Decision.granted_mode_click and UI_Decision.granted_mode_click(player, "charge") then
         return
     end
+    -- S193 (online fix 1.1): only the active seat toggles its unit's mode.
+    local color = _mode_toggle_color(player)
+    if not _click_seat_ok(_mode_toggle_decision(), color, "That unit's Charge mode") then
+        return
+    end
     local act = State.current_activation
     local charge_cost = Config.AP_COST_CHARGE or 2
     if Phases._action_mode ~= "charge" and (not act or (act.ap or 0) < charge_cost) then
-        if printToAll then
-            printToAll(
-                "Cannot enter Charge mode: need " .. charge_cost .. " AP (have " .. ((act and act.ap) or 0) .. ")",
-                { r = 1, g = 0.6, b = 0.4 }
-            )
-        end
+        _tell(
+            color,
+            "Cannot enter Charge mode: need " .. charge_cost .. " AP (have " .. ((act and act.ap) or 0) .. ")",
+            { r = 1, g = 0.6, b = 0.4 }
+        )
         return
     end
     if Phases._action_mode == "charge" then
@@ -2701,9 +3251,9 @@ end
 
 ---Player clicks "Claim" button on a unit eligible for relic claiming.
 ---@param obj userdata The unit's TTS object
----@param _color string Player color (unused)
+---@param color string|nil the clicking colour (S193: seat-gated)
 ---@param _alt boolean Alt-click (unused)
-function onClaimUnitClick(obj, _color, _alt)
+function onClaimUnitClick(obj, color, _alt)
     if State.current_phase ~= "end_phase" then
         return
     end
@@ -2718,12 +3268,15 @@ function onClaimUnitClick(obj, _color, _alt)
         return
     end
 
+    -- S193 (online fix 1.1 / 4.1): only the claiming seat answers its claim.
+    if not _click_seat_ok(d, color, "That relic claim") then
+        return
+    end
+
     -- Validate unit belongs to the deciding player
     local unit = State.units[uid]
     if not unit or unit.owner ~= d.player_key then
-        if printToAll then
-            printToAll("Not your unit.", { r = 1, g = 0.4, b = 0.4 })
-        end
+        _tell(color, "Not your unit.", { r = 1, g = 0.4, b = 0.4 })
         return
     end
 
@@ -2746,9 +3299,9 @@ end
 
 ---Player clicks "Select" button on a relic display card.
 ---@param obj userdata The relic card TTS object
----@param _color string Player color (unused)
+---@param color string|nil the clicking colour (S193: seat-gated)
 ---@param _alt boolean Alt-click (unused)
-function onRelicDisplayClick(obj, _color, _alt)
+function onRelicDisplayClick(obj, color, _alt)
     local d = State.pending_decision
     if not d then
         return
@@ -2765,6 +3318,13 @@ function onRelicDisplayClick(obj, _color, _alt)
         end
     end
     if not relic_name then
+        return
+    end
+    -- S193 (online fix 1.1 / 4.1): the relic pick (a claim's source, or
+    -- Everkeep Reliquary's swap) is answered only by the seat that owes it.
+    if
+        (d.type == "everkeep_reliquary" or d.type == "relic_claim") and not _click_seat_ok(d, color, "That relic pick")
+    then
         return
     end
 
@@ -2805,15 +3365,19 @@ function onToggleShiftMode(player)
     if UI_Decision and UI_Decision.granted_mode_click and UI_Decision.granted_mode_click(player, "shift") then
         return
     end
+    -- S193 (online fix 1.1): see onToggleChargeMode.
+    local color = _mode_toggle_color(player)
+    if not _click_seat_ok(_mode_toggle_decision(), color, "That unit's Shift mode") then
+        return
+    end
     local act = State.current_activation
     local shift_cost = Config.AP_COST_SHIFT or 2
     if Phases._action_mode ~= "shift" and (not act or (act.ap or 0) < shift_cost) then
-        if printToAll then
-            printToAll(
-                "Cannot enter Shift mode: need " .. shift_cost .. " AP (have " .. ((act and act.ap) or 0) .. ")",
-                { r = 1, g = 0.6, b = 0.4 }
-            )
-        end
+        _tell(
+            color,
+            "Cannot enter Shift mode: need " .. shift_cost .. " AP (have " .. ((act and act.ap) or 0) .. ")",
+            { r = 1, g = 0.6, b = 0.4 }
+        )
         return
     end
     if Phases._action_mode == "shift" then
@@ -2839,11 +3403,22 @@ end
 -- Zone detection: bid cards dragged into scripting zones
 -- =========================================================
 
-local BID_DECISION_TYPES = {
-    setup_bid = true,
-    initiative_bid_challenger = true,
-    initiative_bid_holder = true,
-}
+---S193 (online fix 2.4): who to tell about a card in the bid zone. A zone
+---event carries no colour, so the colour still holding the card
+---(`held_by_color`) when TTS has one, else `fallback` -- the card's owner,
+---the seat whose hand it came from.
+---@param obj userdata
+---@param fallback string|nil a player_key or colour
+---@return string|nil
+local function _zone_actor(obj, fallback)
+    local ok, held = pcall(function()
+        return obj.held_by_color
+    end)
+    if ok and type(held) == "string" and held ~= "" then
+        return held
+    end
+    return fallback
+end
 
 function onObjectEnterZone(zone, obj)
     if not Bridge then
@@ -2902,7 +3477,11 @@ function onObjectEnterZone(zone, obj)
         --    who has to retrieve it -- the trade the conceal comment below
         --    makes explicitly.
         -- Reviewers: this divergence is intentional, not an oversight.
-        printToAll("That's not your card — return it to the correct hand.", { r = 1, g = 0.4, b = 0.4 })
+        _tell(
+            _zone_actor(obj, card_owner),
+            "That's not your card — return it to the correct hand.",
+            { r = 1, g = 0.4, b = 0.4 }
+        )
         return
     end
 
@@ -2923,7 +3502,8 @@ function onObjectEnterZone(zone, obj)
         end
     end
     if not in_hand then
-        printToAll(
+        _tell(
+            _zone_actor(obj, card_owner),
             "[bid] " .. card_name .. " is not a card in your hand — bid a card from your hand.",
             { r = 1, g = 0.7, b = 0.4 }
         )

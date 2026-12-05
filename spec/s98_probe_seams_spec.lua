@@ -357,9 +357,9 @@ describe("S98 B: the terrain keep-out ring is the validator's 3-inch edge distan
         assert.are.same({ { -9, -3.5 }, { 9, -3.5 }, { 9, 3.5 }, { -9, 3.5 } }, pts)
     end)
 
-    it("the husk-stage obstacle ring is the true region dilation by the husk base radius", function()
-        -- Same helper, same defect: validate_husk_placement refuses a husk
-        -- centre within HUSK_BASE_RADIUS of an obstacle region (rim-to-rim).
+    it("the husk-stage obstacle ring is the region's own outline (2026-12-05: the base stays outside it)", function()
+        -- validate_husk_placement refuses a husk whose BASE overlaps an obstacle region; the line is drawn where
+        -- that base must stay outside, i.e. on the region's own edges (it used to be grown by the base radius).
         State.placement.stage = "husks"
         State.husks = {}
         local poly = { { -6, -0.5 }, { 6, -0.5 }, { 6, 0.5 }, { -6, 0.5 } }
@@ -373,15 +373,7 @@ describe("S98 B: the terrain keep-out ring is the validator's 3-inch edge distan
         }
         local lines = Placement._build_husk_keepout_lines()
         assert.are.equal(1, #lines)
-        local r = Placement.HUSK_BASE_RADIUS
-        local fp = Geometry.make_footprint({ poly }, { 0, 0 }, 0)
-        for _, v in ipairs(ring_samples(ring_points(lines[1]))) do
-            local d = Geometry.polygon_min_distance(point_fp(v[1], v[2]), fp)
-            assert.is_true(d >= r - 1e-3, string.format("ring point (%.3f, %.3f) only %.3f away", v[1], v[2], d))
-            -- S98 review m3: and not drawn too far out either (offset_polygon's
-            -- weld tolerance and corner tangents add a few hundredths).
-            assert.is_true(d <= r + 0.1, string.format("ring point (%.3f, %.3f) %.3f away", v[1], v[2], d))
-        end
+        assert.are.same(poly, ring_points(lines[1]))
     end)
 end)
 

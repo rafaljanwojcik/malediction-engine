@@ -12372,6 +12372,10 @@ do
         -- the physical-card layer (no TTS card objects headless): "... could not be moved to ... -- move it by hand"
         "could not be moved to",
         "move it by hand",
+        -- S193: the relic claim's physical-card line (endgame.lua; headless no relic card is bound, so every
+        -- display claim prints it)
+        -- (keyed on the line's first half: s92's by-hand census reads this file's strings)
+        "could not be moved under",
     }
 
     -- fix round 12b (review9 B1, B2, B13): the words of an answer line (the console's helpers.lua opp_line calls

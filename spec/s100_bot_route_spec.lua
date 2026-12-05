@@ -423,7 +423,9 @@ describe("S100 R -- the oscillation guard (Bot._route_hint)", function()
             State.units.me.position = { p[1], p[2], p[3] }
             table.insert(visited, State.units.me.position)
         end
-        assert.is_true(worst <= Bot.TUNE.ROUTE_BUDGET + Bot.MOVE_SAMPLE_CALLS, "worst sample call " .. worst)
+        -- S193 (amended): a refused fan search now also runs the sub-cell fallback (U board: 277 -> 471);
+        -- the bound is the sampler's whole-call budget, MOVE_EXPANSION_BUDGET (bot.lua), not the route's alone
+        assert.is_true(worst <= Bot.MOVE_EXPANSION_BUDGET + Bot.MOVE_SAMPLE_CALLS, "worst sample call " .. worst)
         return visited, worst
     end
 

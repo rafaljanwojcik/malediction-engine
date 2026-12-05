@@ -46,6 +46,7 @@ globals = {
     "onObjectHover",
     "onObjectPageChange",
     "onObjectRandomize",
+    "onObjectNumberTyped",
 
     -- Engine module tables (created by our concatenated modules,
     -- read/written across file boundaries)
@@ -55,6 +56,8 @@ globals = {
     "SKILL_DB",
     "State",
     "Events",
+    -- S193 (item 6.13): lua/game_log.lua, the game log.
+    "GameLog",
     "Phases",
     "HudCompat",
     "ModIntegrity",
@@ -110,6 +113,8 @@ globals = {
     -- S95 (Stage A of the release): lua/engine_mode.lua, the author Global /
     -- engine switch, and its Global-variable mirror for object scripts (R-6).
     "EngineMode",
+    -- 2026-12-05: lua/loading.lua, the full-screen loading overlay.
+    "Loading",
     "engineEnabled",
     "onChooseDeploymentZone_1",
     "onChooseDeploymentZone_2",
