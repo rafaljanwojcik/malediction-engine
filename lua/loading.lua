@@ -70,24 +70,26 @@ do
         return '<Panel id="'
             .. Loading.PANEL_ID
             .. '" width="100%" height="100%" rectAlignment="MiddleCenter"'
-            .. ' color="rgba(0,0,0,0.85)" raycastTarget="true" active="'
+            .. ' color="#000000D9" raycastTarget="true" active="'
             .. (show and "true" or "false")
             .. '">'
+            -- Live S192: a VerticalLayout let the ProgressBar take the whole box and the two
+            -- Text lines rendered at zero height, so each child is placed explicitly.
             .. '<Panel width="560" height="170" rectAlignment="MiddleCenter" color="#1a1a2eF2"'
-            .. ' outline="#C9A23A" outlineSize="2 2" padding="28 28 22 22">'
-            .. '<VerticalLayout spacing="14" childAlignment="MiddleCenter" childForceExpandHeight="false">'
+            .. ' outline="#C9A23A" outlineSize="2 2">'
             .. '<Text id="'
             .. Loading.TITLE_ID
             .. '" text="'
             .. (title or Loading.TITLES.engine)
-            .. '" color="#FFD700" fontSize="30" fontStyle="Bold" alignment="MiddleCenter" preferredHeight="42" />'
+            .. '" color="#FFD700" fontSize="30" fontStyle="Bold" alignment="MiddleCenter"'
+            .. ' rectAlignment="UpperCenter" width="520" height="44" offsetXY="0 -18" />'
             .. '<ProgressBar id="'
             .. Loading.BAR_ID
             .. '" percentage="0" color="#2a2a3a" fillImageColor="#C9A23A" percentageTextFormat="0"'
-            .. ' textColor="#FFFFFF" fontSize="16" preferredHeight="28" />'
+            .. ' textColor="#FFFFFF" fontSize="16" rectAlignment="MiddleCenter" width="500" height="28"'
+            .. ' offsetXY="0 -4" />'
             .. '<Text text="Please wait until the table is ready." color="#C8C0B8" fontSize="16"'
-            .. ' alignment="MiddleCenter" preferredHeight="24" />'
-            .. "</VerticalLayout>"
+            .. ' alignment="MiddleCenter" rectAlignment="LowerCenter" width="520" height="24" offsetXY="0 16" />'
             .. "</Panel>"
             .. "</Panel>"
     end
