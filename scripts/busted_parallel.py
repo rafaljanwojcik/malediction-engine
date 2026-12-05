@@ -3,12 +3,15 @@
     python scripts/busted_parallel.py              # plain pass, one shard per core
     python scripts/busted_parallel.py --shuffle    # shuffled pass (random shards, shuffled inside)
     python scripts/busted_parallel.py --jobs 2 spec/bot_spec.lua spec/effects
+    python scripts/busted_parallel.py --shard 2/4                     # CI: one slice (scripts/test_shards.py)
+    python scripts/busted_parallel.py --shard 2/4 --shuffle --seed 7  # a CI job's shuffled slice, replayed
 
 The spec files are dealt into shards and each shard is one `busted` process, so
 tests still share a process with other files (which is what the shuffled pass is
 for). Specs that write files or shell out all go into shard 0, so they never
-race each other. The plain pass balances shards by the timings of the last run
-(scripts/cache/busted_timings.json), or by file size when there are none.
+race each other. The plain pass balances shards by the timings of the last
+--record-timings run (scripts/cache/busted_timings.json), else by the committed
+scripts/test_timings.json, else by file size.
 
 Exit code 0 only when every shard reports 0 failures and 0 errors.
 """
@@ -27,6 +30,9 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_shards  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMINGS = ROOT / "scripts" / "cache" / "busted_timings.json"
@@ -54,14 +60,17 @@ def rel(p: Path) -> str:
     return p.relative_to(ROOT).as_posix()
 
 
-def deal(specs: list[Path], jobs: int, shuffle: bool, seed: int) -> list[list[Path]]:
-    """Shard 0 takes every spec with side effects; the rest go to the lightest shard."""
-    timings: dict[str, float] = {}
+def local_timings() -> dict[str, float]:
     if TIMINGS.is_file():
         try:
-            timings = json.loads(TIMINGS.read_text(encoding="utf-8"))
+            return json.loads(TIMINGS.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            timings = {}
+            return {}
+    return {}
+
+
+def weigher(specs: list[Path], timings: dict[str, float]):
+    """A spec file's weight: its recorded time, else its size at the average seconds per byte."""
     sizes = {p: p.stat().st_size for p in specs}
     known = [timings[rel(p)] / sizes[p] for p in specs if rel(p) in timings and sizes[p]]
     per_byte = sum(known) / len(known) if known else 1.0
@@ -69,6 +78,12 @@ def deal(specs: list[Path], jobs: int, shuffle: bool, seed: int) -> list[list[Pa
     def weight(p: Path) -> float:
         return timings.get(rel(p), sizes[p] * per_byte)
 
+    return weight
+
+
+def deal(specs: list[Path], jobs: int, shuffle: bool, seed: int) -> list[list[Path]]:
+    """Shard 0 takes every spec with side effects; the rest go to the lightest shard."""
+    weight = weigher(specs, local_timings() or test_shards.ci_timings("busted"))
     shards: list[list[Path]] = [[] for _ in range(jobs)]
     load = [0.0] * jobs
     pinned = [p for p in specs if SIDE_EFFECTS.search(p.read_bytes())]
@@ -154,11 +169,37 @@ def main() -> int:
     ap.add_argument("--shuffle", action="store_true", help="random shards, and busted --shuffle inside each")
     ap.add_argument("--seed", type=int, default=None, help="seed of a shuffled pass (printed, so it can be replayed)")
     ap.add_argument("--record-timings", action="store_true", help="time every spec file alone, save, and exit")
+    ap.add_argument(
+        "--shard",
+        default=None,
+        help="i/N: run only slice i of N (CI; every job computes the same split, a shuffled pass needs --seed)",
+    )
+    ap.add_argument("--save-ci-timings", action="store_true", help="copy the local timings into test_timings.json")
     args = ap.parse_args()
+
+    if args.save_ci_timings:
+        local = local_timings()
+        if not local:
+            sys.exit(f"no local timings yet ({rel(TIMINGS)}): run --record-timings first")
+        test_shards.save_ci_timings("busted", local)
+        return 0
 
     specs = find_specs(args.paths)
     if not specs:
         sys.exit("no spec files found")
+    if args.shard:
+        index, count = test_shards.parse_shard(args.shard)
+        if args.shuffle and args.seed is None:
+            sys.exit("--shard with --shuffle needs --seed, the same in every job (or the slices would not agree)")
+        by_name = {rel(p): p for p in specs}
+        w = weigher(specs, test_shards.ci_timings("busted"))
+        picked = test_shards.pick_slice(
+            list(by_name), lambda name: w(by_name[name]), index, count, args.seed if args.shuffle else None
+        )
+        specs = [by_name[name] for name in picked]
+        if not specs:
+            print(f"shard {args.shard}: no spec files in this slice")
+            return 0
     jobs = max(1, min(args.jobs, len(specs)))
     if args.record_timings:
         record_timings(specs, jobs)
@@ -169,7 +210,8 @@ def main() -> int:
     shards = deal(specs, jobs, args.shuffle, seed)
     log_dir = Path(tempfile.mkdtemp(prefix="busted_parallel_"))
     mode = f"shuffled, seed {seed}" if args.shuffle else "plain"
-    print(f"{len(specs)} spec files in {len(shards)} shards ({mode}); logs in {log_dir}", flush=True)
+    where = f", slice {args.shard}" if args.shard else ""
+    print(f"{len(specs)} spec files in {len(shards)} shards ({mode}{where}); logs in {log_dir}", flush=True)
 
     started = time.time()
     with ThreadPoolExecutor(max_workers=len(shards)) as pool:
