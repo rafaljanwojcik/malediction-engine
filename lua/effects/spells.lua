@@ -10270,6 +10270,12 @@ function Spells._claim_summoned_standee(uid, card_name, owner, position, preferr
                     return
                 end
                 unit.guid = guid
+                -- S193 (6.4): the bound standee's tooltip names the unit's stats.
+                if Bridge.label_standee and getObjectFromGUID then
+                    pcall(function()
+                        Bridge.label_standee(getObjectFromGUID(guid), unit.card_name, unit.owner)
+                    end)
+                end
                 -- Only now can the HUD be addressed: before this write the
                 -- unit's guid was the synthetic "guid_<uid>" placeholder,
                 -- which resolves to no object.
@@ -12689,6 +12695,63 @@ end
 
 Spells._register_quicken_tracking()
 
+---S193 (online test 2026-12-05, item 6.6): the public chat line for a resolved
+---spell -- "<Seat> casts <card> on <unit>[, <unit>]." or "<Seat> casts <card>."
+---(Healing Light left no line at all, R35.)
+---
+---It names the spell (played, so public) and only the UNIT targets (on the
+---board, so public), de-duplicated in order. A string target that is not a unit
+---id is a CARD NAME -- picked out of a hand or a deck (Mind Harvest, the
+---tutors) -- and may still be hidden, so it is never printed; positions are not
+---named either. Skipped: a countered cast (the cast door prints its own "is
+---cancelled" line) and a REACTIVE swift, which keeps its own wording
+---(spells_swift.lua: the counter line and Retribution's line; the damage wards
+---are read off the damage). Bids are not spells and never fire this event.
+---@param data table|nil on_spell_resolved payload
+---@return string|nil line the line, or nil when nothing is said
+function Spells.cast_line(data)
+    if type(data) ~= "table" or data.cancelled == true or data.reactive == true then
+        return nil
+    end
+    if type(data.card_name) ~= "string" or data.card_name == "" then
+        return nil
+    end
+    local seat = (Bridge and Bridge.seat_word and Bridge.seat_word(data.player_key)) or tostring(data.player_key)
+    local list = data.dispatched_targets
+    if type(list) ~= "table" or #list == 0 then
+        list = data.targets
+    end
+    local names, seen = {}, {}
+    if type(list) == "table" then
+        for _, t in ipairs(list) do
+            local unit = type(t) == "string" and State.units and State.units[t]
+            if unit and not seen[t] then
+                seen[t] = true
+                names[#names + 1] = tostring(unit.card_name or t)
+            end
+        end
+    end
+    if #names == 0 then
+        return seat .. " casts " .. data.card_name .. "."
+    end
+    return seat .. " casts " .. data.card_name .. " on " .. table.concat(names, ", ") .. "."
+end
+
+---Subscribe the cast line (module load, and again from Spells.reset).
+function Spells._register_cast_line()
+    Events.on("on_spell_resolved", function(data)
+        local ok, line = pcall(Spells.cast_line, data)
+        if ok and line and printToAll then
+            pcall(printToAll, line, { r = 0.75, g = 0.85, b = 1 })
+        end
+    end, {
+        source_id = "spells_cast_line",
+        priority = 1,
+    })
+end
+
+Spells._register_cast_line()
+
 -- =========================================================
 -- Target validation helpers
 -- =========================================================
@@ -13559,4 +13622,8 @@ function Spells.reset()
     Events.off("spells_quicken_discard")
     Events.off("spells_quicken_defeat")
     Spells._register_quicken_tracking()
+
+    -- S193: the cast chat line
+    Events.off("spells_cast_line")
+    Spells._register_cast_line()
 end

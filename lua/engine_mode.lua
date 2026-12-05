@@ -418,6 +418,11 @@ do
             EngineMode.say_refusal(why)
             return false, why
         end
+        -- S193 (6.4): "RSS_Model" back on every standee for the author's
+        -- scripts, while State.units still names them (the hand-over resets it).
+        if Bridge and Bridge.unlabel_all_standees then
+            pcall(Bridge.unlabel_all_standees)
+        end
         local res = Setup.handover_to_manual()
         local round = res.round or 1
         local red = res.trackers and res.trackers.Red or nil

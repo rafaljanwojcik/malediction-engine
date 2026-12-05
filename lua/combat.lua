@@ -1079,12 +1079,45 @@ local function _die_owner_by_tint(die_obj)
     return nil
 end
 
+---S193 (online fix 1.1): may `player_color` roll the die of seat `owner`?
+---Online only (State.hot_seat == false). Falls open on a nil colour (a
+---scripted roll, Bot.roll_physical), on an owner with no colour, and on an
+---owner whose colour nobody occupies (a bot seat, a disconnect), so neither
+---a bot nor a dropped player can freeze the roll.
+---@param owner string "player1"|"player2"
+---@param player_color string|nil
+---@return boolean ok, string|nil owner_color
+function Combat._die_roller_ok(owner, player_color)
+    if State.hot_seat ~= false or type(player_color) ~= "string" then
+        return true
+    end
+    local pdata = State.players and State.players[owner]
+    local owner_color = pdata and pdata.color
+    if type(owner_color) ~= "string" then
+        return true
+    end
+    local ok_s, owner_seated = pcall(function()
+        local p = Player and Player[owner_color]
+        return p and p.seated == true
+    end)
+    if not (ok_s and owner_seated) then
+        return true
+    end
+    return player_color == owner_color, owner_color
+end
+
 ---Handle a die settling after a randomize. Called by onObjectRandomize
 ---in main.lua. Matches the die to the player by tint (Phase 2H-46:
 ---previously matched by GUID — TTS clone-GUID drift could leave the
 ---engine waiting forever).
+---
+---S193 (online fix 1.1): `player_color` is the colour that rolled or dropped
+---the die. Online, a roll by a colour other than the die owner's seated
+---colour is refused: the waiter stays armed and the roller is told privately.
+---Optional, so a caller that passes no colour keeps the old behaviour.
 ---@param die_obj userdata
-function Combat._on_die_settled(die_obj)
+---@param player_color string|nil
+function Combat._on_die_settled(die_obj, player_color)
     if not die_obj or type(die_obj.getGUID) ~= "function" then
         return
     end
@@ -1094,6 +1127,18 @@ function Combat._on_die_settled(die_obj)
     end
     local waiter = Combat._roll_waiters and Combat._roll_waiters[owner]
     if not waiter then
+        return
+    end
+    local roller_ok, owner_color = Combat._die_roller_ok(owner, player_color)
+    if not roller_ok then
+        if Bridge and Bridge.tell then
+            pcall(
+                Bridge.tell,
+                player_color,
+                "That d20 is " .. tostring(owner_color) .. "'s: only " .. tostring(owner_color) .. " can roll it.",
+                { r = 1, g = 0.7, b = 0.4 }
+            )
+        end
         return
     end
     -- Defer value read until the die is fully at rest. Wait.condition
@@ -2173,7 +2218,17 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
     local function mirror_relic_card_to_deck()
         if Bridge and Bridge.return_relic_to_deck then
             if relic_guid and relic_guid ~= "" then
+                -- S193 (online fix 5.2): the table hears the relic go back to
+                -- the deck; the GUID trace is debug output. The player line
+                -- keeps "to deck on carrier <event>", which the s44 / s45
+                -- specs read for the event word.
                 if printToAll then
+                    printToAll(
+                        tostring(relic_name) .. " returns to deck on carrier " .. event_label .. ".",
+                        { 0.6, 0.8, 1 }
+                    )
+                end
+                if Config and Config.DEBUG_BEACONS and printToAll then
                     printToAll(
                         "[Combat] Returning relic "
                             .. tostring(relic_name)

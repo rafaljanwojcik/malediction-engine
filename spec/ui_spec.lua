@@ -1560,32 +1560,36 @@ describe("UI_Decision", function()
                 assert.are.equal("", v.val)
             end)
 
-            it("die_roll stays global even though it carries a player_key", function()
+            -- S193 (6.12) amended the next three: ONLINE the roll prompts are
+            -- owned by their seat (the other seat gets the waiting line, not
+            -- the owner's text on a button-less banner). Hot seat keeps them
+            -- global: spec/s193_waiting_panel_spec.lua pins that half.
+            it("die_roll is owned by its roller online", function()
                 State.hot_seat = false
                 UI_Decision.show({ type = "die_roll", player_key = "player1", context = {} })
                 local v = find_last("enginePrompt", "visibility")
                 assert.is_not_nil(v)
-                assert.are.equal("", v.val)
+                assert.are.equal("Red", v.val)
             end)
 
-            it("end_phase_claim_order stays global even with a synthetic player_key", function()
+            it("end_phase_claim_order is owned by its player_key online", function()
                 State.hot_seat = false
                 UI_Decision.show({ type = "end_phase_claim_order", player_key = "player1", context = {} })
                 local v = find_last("enginePrompt", "visibility")
                 assert.is_not_nil(v)
-                assert.are.equal("", v.val)
+                assert.are.equal("Red", v.val)
             end)
 
-            it("setup_bid_tiebreak_roll stays global -- same 'watch the physical d20' spectacle as die_roll", function()
+            it("setup_bid_tiebreak_roll is owned by its roller (roll_for) online", function()
                 State.hot_seat = false
                 UI_Decision.show({
                     type = "setup_bid_tiebreak_roll",
                     player_key = "player1",
-                    context = { roll_for = "player1" },
+                    context = { roll_for = "player2" },
                 })
                 local v = find_last("enginePrompt", "visibility")
                 assert.is_not_nil(v)
-                assert.are.equal("", v.val)
+                assert.are.equal("Blue", v.val)
             end)
 
             it("hide() resets visibility to empty string when hot_seat is false", function()

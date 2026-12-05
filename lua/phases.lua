@@ -1950,9 +1950,18 @@ function Phases._prompt_action(opts)
     -- activation, so the red Target buttons would be dead clicks — suppress them.
     local sm_move_locked = act.single_minded and act.sm_choice == "move"
     local targets = Phases._get_valid_attack_targets(uid)
+    -- S193 (online test, item 6.2 / R14): a Target button is a click that
+    -- attacks, so it is painted only when the menu's attack could be paid
+    -- for: the AP an attack costs, or Single Minded's free attack (the one
+    -- free attack the menu's own door, Phases._action_attack, honours --
+    -- Cleave's free swing is offered by its own prompt). The menu's
+    -- context.targets below is unchanged.
+    local attack_affordable = (tonumber(act.ap) or 0) >= (Config.AP_COST_ATTACK or 1)
+        or (Actions and Actions.sm_free_attack_available and Actions.sm_free_attack_available(uid))
     if
         Phases._action_mode ~= "charge"
         and not sm_move_locked
+        and attack_affordable
         and Bridge
         and Bridge.show_attack_target_buttons
         and #targets > 0
@@ -3305,7 +3314,12 @@ function Phases._charge_landing(uid, target_id, dest)
     end
     local validation = Movement.validate_charge(uid, target_id)
     if not validation.valid then
-        return { valid = false, reason = validation.reason or "unknown" }
+        -- S193 (item 4.2): a LoS refusal names its first blocker.
+        local why = validation.reason
+        if Movement.charge_refusal_text then
+            why = Movement.charge_refusal_text(validation)
+        end
+        return { valid = false, reason = why or "unknown" }
     end
 
     -- Final-position overlap NUDGE first. Rules §6.4 requires the charger to
@@ -4032,7 +4046,9 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
         local u = id and State.units[id]
         return tostring((u and u.card_name) or id)
     end
-    local function refuse(why)
+    ---@param why string the refusal reason (the result carries it unchanged)
+    ---@param shown string|nil S193 (item 4.2): the text printed instead, when it differs
+    local function refuse(why, shown)
         if printToAll then
             printToAll(
                 label
@@ -4041,7 +4057,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
                     .. " cannot charge "
                     .. name_of(target_id)
                     .. " -- "
-                    .. tostring(why)
+                    .. tostring(shown or why)
                     .. "; the exhaust stands.",
                 REFUSAL_AMBER
             )
@@ -4062,7 +4078,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
     end
     local check = Movement.validate_charge(uid, target_id)
     if not check.valid then
-        refuse(check.reason or "invalid charge")
+        refuse(check.reason or "invalid charge", Movement.charge_refusal_text and Movement.charge_refusal_text(check))
         return
     end
     local dest, why = Movement.charge_landing_point(uid, target_id)

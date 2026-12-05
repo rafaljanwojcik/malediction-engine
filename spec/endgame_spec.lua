@@ -892,11 +892,15 @@ describe("Endgame", function()
         local function capture_dump()
             local lines = {}
             local saved = _G.printToAll
+            -- S193 (online fix 5.2): debug output; the dump is gated behind Config.DEBUG_BEACONS
+            local saved_beacons = Config.DEBUG_BEACONS
+            Config.DEBUG_BEACONS = true
             _G.printToAll = function(msg)
                 table.insert(lines, msg)
             end
             Endgame.process_end_phase(function() end)
             _G.printToAll = saved
+            Config.DEBUG_BEACONS = saved_beacons
             return lines
         end
 

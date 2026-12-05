@@ -243,12 +243,13 @@ Setup._pristine_events = nil
 ---
 ---Why here rather than at module load: `onLoad` runs after the whole
 ---concatenated chunk has executed, so it is the earliest point at which all
----seventeen module-load subscriptions are guaranteed present -- endgame ×1,
+---module-load subscriptions are guaranteed present -- among them endgame ×1,
 ---phases ×4, ui ×4, bridge ×3 (`Bridge.register_event_handlers`; the third is
 ---S51's `bridge_initiative_token`), placement ×2
----(`Placement._register_event_handlers`) and spells ×3 (`_register_cleanup` +
----`_register_quicken_tracking`). COUNTED, by loading every file in
----`lua/_build_order.txt` and walking `Events._handlers` -- not assumed. The
+---(`Placement._register_event_handlers`) and spells ×4 (`_register_cleanup`,
+---`_register_quicken_tracking` ×2, and S193's `_register_cast_line`). COUNTED, by
+---loading every file in `lua/_build_order.txt` and walking `Events._handlers` --
+---not assumed: 28 in all at S193 (the list above was the original seventeen). The
 ---last three groups are easy to miss because they register from inside a
 ---function called at file scope rather than from a bare `Events.on(` line.
 ---
@@ -540,6 +541,11 @@ local function _teardown_standee(ctx, pool, guid)
         ctx.left[guid] = true
         ctx.pool_left = (ctx.pool_left or 0) + 1
         return
+    end
+    -- S193 (6.4): "RSS_Model" back before the model goes into the pool (the
+    -- author's precon setup counts bag contents by that description).
+    if Bridge.unlabel_standee then
+        pcall(Bridge.unlabel_standee, obj)
     end
     local ok = pcall(function()
         pool.putObject(obj)
@@ -849,7 +855,7 @@ end
 ---the save gets the previous game's board.
 ---
 ---🔴 THE EVENT BUS IS RESTORED, NEVER `Events.reset()`. A bare reset destroys
----the seventeen module-load subscriptions and the engine stops working -- no
+---the module-load subscriptions and the engine stops working -- no
 ---phase-change listeners, no placement UI, no spell cleanup. Restoring the
 ---pristine snapshot re-arms exactly those AND drops the per-unit / per-cast
 ---handlers that otherwise leak one set per defeated unit for the life of the

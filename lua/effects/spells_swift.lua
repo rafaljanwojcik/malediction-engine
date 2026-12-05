@@ -1148,6 +1148,22 @@ _swift_resolvers["retribution"] = function(_def, _targets, player_key, trigger_c
         end
     end
 
+    -- S193 (online test, item 4.3): say what is being reflected, BEFORE the
+    -- damage pipeline -- a prevention reaction may now hold it on the other
+    -- seat's choice, and this line is what tells both seats where it stands.
+    -- A resolved fact (the card is spent), so public.
+    if printToAll then
+        local back_to = State.units[source_unit_id]
+        pcall(
+            printToAll,
+            "Retribution: "
+                .. tostring(trigger_context.amount)
+                .. " damage back to "
+                .. tostring((back_to and back_to.card_name) or source_unit_id),
+            { r = 0.75, g = 0.85, b = 1 }
+        )
+    end
+
     -- Deal same damage back to attacker (source="spell" to prevent recursion)
     -- S166 F1: the caster rides the payload, so the attacker's Empower Spell ("a spell YOU play") does not raise it
     Combat.apply_damage(source_unit_id, trigger_context.amount, {

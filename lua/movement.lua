@@ -3125,10 +3125,48 @@ function Movement._query_memo_live()
     return memo
 end
 
+---S193 (item 4.2): a LoS blocker record as a player reads it. A unit is its
+---card name, a husk is "a husk", a terrain piece is its card name ("terrain"
+---when it has none). nil for no record.
+---@param blocker table|nil {kind="unit"|"husk", name} or a State.terrain_pieces entry
+---@return string|nil
+function Movement.blocker_name(blocker)
+    if type(blocker) ~= "table" then
+        return nil
+    end
+    if blocker.kind == "husk" then
+        return "a husk"
+    end
+    if blocker.kind == "unit" then
+        return tostring(blocker.name or blocker.id or "a unit")
+    end
+    local name = blocker.card_name
+    if type(name) == "string" and name ~= "" then
+        return name
+    end
+    return "terrain"
+end
+
+---S193 (item 4.2): the player-facing text of a charge refusal. A line-of-sight
+---refusal names its first blocker -- "no line of sight to target (blocked by
+---X)" -- and every other refusal is its `reason` untouched. The `reason` field
+---itself never changes (agent_view and specs match on it).
+---@param check table|nil a Movement.validate_charge result
+---@return string|nil
+function Movement.charge_refusal_text(check)
+    if type(check) ~= "table" then
+        return nil
+    end
+    if check.reason and check.blocked_by then
+        return tostring(check.reason) .. " (blocked by " .. tostring(check.blocked_by) .. ")"
+    end
+    return check.reason
+end
+
 ---The charge gate itself (uncached); Movement.validate_charge is the door.
 ---@param unit_id string
 ---@param target_id string
----@return table {valid=bool, reason=string|nil}
+---@return table {valid=bool, reason=string|nil, blocked_by=string|nil}
 function Movement._validate_charge_raw(unit_id, target_id)
     local unit = State.units[unit_id]
     if not unit then
@@ -3202,7 +3240,14 @@ function Movement._validate_charge_raw(unit_id, target_id)
     local los =
         Movement.has_los_to_base(unit.position, target.position, Movement.base_radius_of(target), exclude, los_opts)
     if not los.clear then
-        return { valid = false, reason = "no line of sight to target" }
+        -- S193 (online test, item 4.2): `reason` stays the exact text every
+        -- reader matches on; the first blocker of the centre line rides beside
+        -- it, and Movement.charge_refusal_text puts it in the player's line.
+        return {
+            valid = false,
+            reason = "no line of sight to target",
+            blocked_by = Movement.blocker_name(los.blockers and los.blockers[1]),
+        }
     end
 
     -- S133: Obscuring blocks the charge's LoS too. July 2026 FAQ p18,

@@ -293,6 +293,30 @@ local ENGINE_XML = [[
         </HorizontalLayout>
     </Panel>
 
+    <!-- S193 (2.2 / 6.12): the waiting line. Online only, painted for the
+         seat that does NOT own the prompt on screen (its visibility names that
+         seat), saying what the owner is doing: Blue is bidding, Blue is
+         deploying, Blue is activating Tarok Beast. Same place and size as
+         enginePrompt, which that seat cannot see while the prompt is owned.
+         Never painted for a reaction window. UI_Decision._paint_waiting.
+         ASCII only, and no double hyphen in this comment. -->
+    <Panel id="engineWaiting"
+        height="50"
+        width="680"
+        rectAlignment="UpperRight"
+        offsetXY="0 -146"
+        color="#1a1a2eEE"
+        outline="#6a6a8a"
+        padding="6"
+        active="false">
+        <Text id="engineWaitingText"
+            text=""
+            color="#C8C8DD"
+            fontSize="15"
+            fontStyle="Italic"
+            alignment="MiddleCenter" />
+    </Panel>
+
     <!-- Unit-specific AP-skill panel: surfaces below the prompt during
          action_choose_action when the activated unit has at least one
          currently-usable AP-skill. Collapsed by default — only the
@@ -1203,7 +1227,9 @@ local HINT_TEXTS = {
     -- UI_Engine.update goes through _phase_hint, which is what makes the two
     -- shapes interchangeable here.
     refresh = "Refreshing cards and units — initiative bid coming up",
-    deploy = "Drag units from your hand into your deployment zone, then click Pass in the prompt below when finished",
+    -- S193 (6.5): the steps have their own lines (UI_Engine.DEPLOY_HINTS); this
+    -- one is between them (the deploy-order choice, a hand-over).
+    deploy = "Deploying: stage unit cards, place their standees, then equip items",
     action = "Click a unit button to activate it. Use Move / Attack / Charge / Shift / Spell, then End Activation",
     end_phase = "End-of-round effects are resolving — the next round will begin automatically",
     game_over = "The game has ended. Dismiss the overlay to review the final board",
@@ -1305,12 +1331,40 @@ local function _setup_hint()
     return SETUP_HINTS.ready
 end
 
----Hint line for a phase. Every phase but `setup` is a constant string.
+-- S193 (6.5): the deploy phase is three steps, and the old single line ("click
+-- Pass in the prompt below") named none of them. Keyed on the pending decision
+-- like SETUP_DECISION_HINTS; anything else in the deploy phase (the deploy-order
+-- choice, a confirm between steps) keeps the phase line. Each is ONE line in the
+-- 508px hint box (spec/s193_waiting_panel_spec.lua measures them). Module
+-- fields, not locals: the build's shared top-level local budget.
+UI_Engine.DEPLOY_HINTS = {
+    staging = "Drag unit cards onto your zone, then click Done Staging",
+    placing = "Drop each standee into your zone arc, then Confirm Placement",
+    equipping = "Drop items from your hand onto your units, then click Done Equipping",
+}
+UI_Engine.DEPLOY_DECISION_STEP = {
+    deploy_select = "staging",
+    deploy_place = "placing",
+    deploy_equip_select = "equipping",
+    deploy_equip_target = "equipping",
+    deploy_swap_source = "equipping",
+    deploy_swap_target = "equipping",
+}
+
+---Hint line for a phase. Every phase but `setup` and `deploy` is a constant
+---string.
 ---@param phase string|nil
 ---@return string
 local function _phase_hint(phase)
     if phase == "setup" then
         return _setup_hint()
+    end
+    if phase == "deploy" then
+        local pd = State.pending_decision
+        local step = pd and UI_Engine.DEPLOY_DECISION_STEP[pd.type]
+        if step then
+            return UI_Engine.DEPLOY_HINTS[step]
+        end
     end
     return HINT_TEXTS[phase] or ""
 end
@@ -1763,28 +1817,151 @@ _G.onManualPlayClick = function(player)
         UI_Engine.paint_manual_toggle()
         return
     end
-    UI_Engine.menu_set_attr("engineManualConfirmText", "text", UI_Engine.manual_confirm_text(State.round))
     UI_Engine._manual_confirm_epoch = State._game_epoch
+    if State.hot_seat == false then
+        UI_Engine.open_manual_vote(player)
+        return
+    end
+    -- Hot seat (unchanged): one human, one confirm. "" clears a restriction
+    -- an online vote may have left on the panel.
+    UI_Engine._manual_votes = nil
+    UI_Engine.menu_set_attr("engineManualConfirmText", "text", UI_Engine.manual_confirm_text(State.round))
+    UI_Engine.menu_set_attr("engineManualConfirm", "visibility", "")
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "true")
 end
 
----engineManualConfirmYes: hand over. The refusals are checked again inside
----(the table may have changed while the confirm was open), and a confirm
----opened in a different game (State._game_epoch moved) refuses (F9).
+-- ============================================================
+-- S193 (6.9b, owner ruling 2026-12-05): online, BOTH players accept.
+--
+-- Online the hand-over is a table decision two people make. Pressing the
+-- button opens the confirm for both seats (visibility "Red|Blue"); each seat's
+-- "Switch to manual" is a vote, and the switch happens only once every seated
+-- seat has voted. Either seat's "Keep the engine", or MANUAL_VOTE_SECONDS with
+-- no full vote, cancels, with one line to both. Pressing the button is not a
+-- vote: the presser accepts on the confirm like the other seat (the same two
+-- steps as hot seat). A seat whose colour is unseated is not waited for (the
+-- fall-open rule), and a scripted Yes (no Player) hands over at once, as today.
+-- ============================================================
+
+---Seconds the online vote stays open.
+UI_Engine.MANUAL_VOTE_SECONDS = 60
+
+---nil, or { player1 = true?, player2 = true? }: who has accepted so far.
+UI_Engine._manual_votes = nil
+
+---Bumped on every open and close, so an old timeout cannot close a newer vote.
+UI_Engine._manual_vote_token = 0
+
+---The seat colour of a player_key, or nil.
+---@param pk string
+---@return string|nil
+function UI_Engine._seat_colour(pk)
+    local p = State.players and State.players[pk]
+    return p and p.color or nil
+end
+
+---The seat (player_key) a click came from, or nil (scripted, or a spectator).
 ---@param player table|nil
-_G.onManualPlayConfirm = function(player)
-    if not UI_Engine.manual_click_allowed(player) then
-        printToAll(UI_Engine.MANUAL_SEAT_REFUSAL, { r = 1, g = 0.7, b = 0.4 })
-        return
+---@return string|nil
+function UI_Engine._clicker_seat(player)
+    local colour = nil
+    pcall(function()
+        colour = player and player.color
+    end)
+    if colour == nil then
+        return nil
     end
+    for _, pk in ipairs({ "player1", "player2" }) do
+        if UI_Engine._seat_colour(pk) == colour then
+            return pk
+        end
+    end
+    return nil
+end
+
+---The seats the vote waits for: every seat whose colour is seated.
+---@return string[]
+function UI_Engine._manual_voters()
+    local out = {}
+    for _, pk in ipairs({ "player1", "player2" }) do
+        local colour = UI_Engine._seat_colour(pk)
+        local seated = colour and Bridge and Bridge._color_seated and Bridge._color_seated(colour)
+        if colour and (seated or not (Bridge and Bridge._color_seated)) then
+            table.insert(out, pk)
+        end
+    end
+    return out
+end
+
+---The confirm text online: the question, and that both must accept.
+---@param round any
+---@return string
+function UI_Engine.manual_vote_text(round)
+    return UI_Engine.manual_confirm_text(round) .. " Both players must accept."
+end
+
+---Close an online vote: hide the panel, forget the votes, stop the timeout.
+function UI_Engine.close_manual_vote()
+    UI_Engine._manual_votes = nil
+    UI_Engine._manual_vote_token = UI_Engine._manual_vote_token + 1
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
-    local opened = UI_Engine._manual_confirm_epoch
-    UI_Engine._manual_confirm_epoch = nil
-    if opened == nil or opened ~= State._game_epoch then
-        printToAll(UI_Engine.MANUAL_STALE_CONFIRM, { r = 1, g = 0.7, b = 0.4 })
-        UI_Engine.paint_manual_toggle()
-        return
+    UI_Engine.menu_set_attr("engineManualConfirm", "visibility", "")
+end
+
+---Open the confirm for both seats and start the timeout.
+---@param player table|nil the presser
+function UI_Engine.open_manual_vote(player)
+    UI_Engine._manual_votes = {}
+    UI_Engine._manual_vote_token = UI_Engine._manual_vote_token + 1
+    local token = UI_Engine._manual_vote_token
+    local colours = {}
+    for _, pk in ipairs({ "player1", "player2" }) do
+        local c = UI_Engine._seat_colour(pk)
+        if c then
+            table.insert(colours, c)
+        end
     end
+    UI_Engine.menu_set_attr("engineManualConfirmText", "text", UI_Engine.manual_vote_text(State.round))
+    UI_Engine.menu_set_attr("engineManualConfirm", "visibility", table.concat(colours, "|"))
+    UI_Engine.menu_set_attr("engineManualConfirm", "active", "true")
+    local who = UI_Engine._seat_colour(UI_Engine._clicker_seat(player) or "") or "A player"
+    printToAll(
+        "[Engine] "
+            .. who
+            .. " asked to switch this game to manual play. Both players must accept within "
+            .. tostring(UI_Engine.MANUAL_VOTE_SECONDS)
+            .. " seconds.",
+        { r = 0.9, g = 0.8, b = 0.4 }
+    )
+    -- A Wait.condition, not a Wait.time: it ends quietly the moment this vote
+    -- closes (decided, cancelled, or replaced by a newer one), and only its
+    -- timeout cancels. The token keeps an old window off a newer vote.
+    if Wait and Wait.condition then
+        Wait.condition(
+            function() end,
+            function()
+                return UI_Engine._manual_votes == nil or UI_Engine._manual_vote_token ~= token
+            end,
+            UI_Engine.MANUAL_VOTE_SECONDS,
+            function()
+                if UI_Engine._manual_votes == nil or UI_Engine._manual_vote_token ~= token then
+                    return
+                end
+                UI_Engine._manual_confirm_epoch = nil
+                UI_Engine.close_manual_vote()
+                printToAll(UI_Engine.MANUAL_VOTE_TIMEOUT, { r = 1, g = 0.7, b = 0.4 })
+            end
+        )
+    end
+end
+
+---The line both seats get when the vote times out.
+UI_Engine.MANUAL_VOTE_TIMEOUT =
+    "[Engine] No switch to manual play: both players did not accept within the time. The engine stays on."
+
+---Hand the game over (the confirmed path, both modes).
+function UI_Engine._do_manual_handover()
+    UI_Engine.close_manual_vote()
     local mode = rawget(_G, "EngineMode")
     if type(mode) == "table" and type(mode.handover_to_manual) == "function" then
         mode.handover_to_manual()
@@ -1792,9 +1969,74 @@ _G.onManualPlayConfirm = function(player)
     UI_Engine.paint_manual_toggle()
 end
 
+---engineManualConfirmYes: hand over. The refusals are checked again inside
+---(the table may have changed while the confirm was open), and a confirm
+---opened in a different game (State._game_epoch moved) refuses (F9).
+---S193 (6.9b): online, a seat's Yes is a vote; the hand-over waits for both.
+---@param player table|nil
+_G.onManualPlayConfirm = function(player)
+    if not UI_Engine.manual_click_allowed(player) then
+        printToAll(UI_Engine.MANUAL_SEAT_REFUSAL, { r = 1, g = 0.7, b = 0.4 })
+        return
+    end
+    local opened = UI_Engine._manual_confirm_epoch
+    if opened == nil or opened ~= State._game_epoch then
+        UI_Engine._manual_confirm_epoch = nil
+        UI_Engine.close_manual_vote()
+        printToAll(UI_Engine.MANUAL_STALE_CONFIRM, { r = 1, g = 0.7, b = 0.4 })
+        UI_Engine.paint_manual_toggle()
+        return
+    end
+    local votes = UI_Engine._manual_votes
+    local seat = UI_Engine._clicker_seat(player)
+    if votes ~= nil and seat ~= nil then
+        votes[seat] = true
+        local waiting_for = nil
+        for _, pk in ipairs(UI_Engine._manual_voters()) do
+            if not votes[pk] then
+                waiting_for = pk
+                break
+            end
+        end
+        if waiting_for then
+            -- The accepter's panel goes; the other seat's stays.
+            UI_Engine.menu_set_attr("engineManualConfirm", "visibility", UI_Engine._seat_colour(waiting_for) or "")
+            printToAll(
+                "[Engine] "
+                    .. tostring(UI_Engine._seat_colour(seat))
+                    .. " accepts manual play; waiting for "
+                    .. tostring(UI_Engine._seat_colour(waiting_for))
+                    .. ".",
+                { r = 0.9, g = 0.8, b = 0.4 }
+            )
+            return
+        end
+    end
+    UI_Engine._manual_confirm_epoch = nil
+    UI_Engine._do_manual_handover()
+end
+
 ---engineManualConfirmNo: keep the engine. Closes the confirm, changes nothing.
----@param _player table|nil
-_G.onManualPlayCancel = function(_player)
+---S193 (6.9b): online, either seat's No cancels the vote, with a line to both;
+---a spectator's click is refused.
+---@param player table|nil
+_G.onManualPlayCancel = function(player)
+    if UI_Engine._manual_votes ~= nil then
+        if not UI_Engine.manual_click_allowed(player) then
+            printToAll(UI_Engine.MANUAL_SEAT_REFUSAL, { r = 1, g = 0.7, b = 0.4 })
+            return
+        end
+        local who = UI_Engine._seat_colour(UI_Engine._clicker_seat(player) or "") or "A player"
+        -- The epoch goes too: a Yes still in flight after this No refuses as
+        -- a stale confirm instead of handing over.
+        UI_Engine._manual_confirm_epoch = nil
+        UI_Engine.close_manual_vote()
+        printToAll(
+            "[Engine] " .. who .. " kept the rules engine: no switch to manual play.",
+            { r = 1, g = 0.7, b = 0.4 }
+        )
+        return
+    end
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
 end
 
@@ -1822,6 +2064,81 @@ function UI_Engine.bot_toggle_label()
     end
     local bot = State.is_bot and State.is_bot("player2")
     return "Blue: " .. (bot and ("Bot (" .. UI_Engine.bot_level_word("player2") .. ")") or "Human")
+end
+
+-- S193 (2.3): the prompts whose seat IS the seat whose turn it is -- setup,
+-- bids, the deploy-order and first-activator choices, deploying, the action
+-- menu, the relic claims. The turn strip ("P1 Turn") follows their
+-- player_key. Reaction prompts (a swift window, Andravon's Protection, a
+-- damage absorb, a retaliation offer, ...) are deliberately ABSENT: the strip
+-- moving to the other seat mid-activation would tell the table that seat was
+-- asked something. An allowlist, so a new reaction type is safe by default.
+UI_Engine.TURN_OWNER_TYPES = {
+    mulligan = true,
+    setup_bid = true,
+    setup_bid_choice = true,
+    setup_bid_tiebreak_roll = true,
+    deployment_zone_choice = true,
+    initiative_bid_challenger = true,
+    initiative_bid_holder = true,
+    deploy_order = true,
+    action_first_activator = true,
+    deploy_select = true,
+    deploy_place = true,
+    deploy_equip_select = true,
+    deploy_equip_target = true,
+    deploy_swap_source = true,
+    deploy_swap_target = true,
+    action_select_unit = true,
+    action_choose_action = true,
+    end_phase_claim_order = true,
+    relic_claim = true,
+}
+
+---S193 (2.3): the seat the turn strip names. A turn-owner prompt's seat (the
+---roll-off's roller, S99 F5), else the placing seat while placement drops are
+---open with nothing pending, else State.active_player. Presentation only:
+---nothing is written to State.
+---@return string|nil player_key
+function UI_Engine.turn_strip_seat()
+    local pd = State.pending_decision
+    if pd and UI_Engine.TURN_OWNER_TYPES[pd.type] then
+        local seat = pd.player_key
+        if pd.type == "setup_bid_tiebreak_roll" then
+            seat = (pd.context and pd.context.roll_for) or pd.player_key
+        end
+        if seat == "player1" or seat == "player2" then
+            return seat
+        end
+    elseif pd == nil and Placement and Placement.drops_open and Placement.drops_open() then
+        local turn = State.placement and State.placement.turn
+        if turn == 1 or turn == 2 then
+            return turn == 2 and "player2" or "player1"
+        end
+    end
+    return State.active_player
+end
+
+---S193 (6.2): the AP bar, "AP left: X of 2" ("AP: 0/2" read as "0 used").
+---@param name string
+---@param ap number
+---@return string
+function UI_Engine.activation_info_text(name, ap)
+    return tostring(name) .. "  |  AP left: " .. tostring(ap) .. " of " .. tostring(Config.AP_PER_ACTIVATION)
+end
+
+---S193 (6.9): the Blue Human/Bot toggle shows in hot seat, and online only
+---while some seat is a bot (or an agent). Two humans online have no bot to
+---control, and the button read as a control over the other player.
+---@return boolean
+function UI_Engine.bot_toggle_visible()
+    if State.hot_seat ~= false then
+        return true
+    end
+    if Bridge and Bridge.any_bot_seat then
+        return (Bridge.any_bot_seat()) == true
+    end
+    return (State.is_bot and (State.is_bot("player1") or State.is_bot("player2"))) == true
 end
 
 ---Update all HUD values from current State.
@@ -1859,14 +2176,7 @@ function UI_Engine.update()
         -- State.active_player is not that seat during setup or a bid tie --
         -- live (hot seat) the strip read "P1 Turn" beside "Blue: roll your
         -- d20". Presentation only: nothing is written to State.
-        local strip_pk = State.active_player
-        local pd = State.pending_decision
-        if pd and pd.type == "setup_bid_tiebreak_roll" then
-            local roller = (pd.context and pd.context.roll_for) or pd.player_key
-            if roller == "player1" or roller == "player2" then
-                strip_pk = roller
-            end
-        end
+        local strip_pk = UI_Engine.turn_strip_seat()
         local active_num = strip_pk == "player1" and "1" or "2"
         local active_color = strip_pk == "player1" and "#FF6B6B" or "#6BA3FF"
         UI.setAttribute("engineActivePlayer", "text", "P" .. active_num .. " Turn")
@@ -1899,6 +2209,8 @@ function UI_Engine.update()
     UI.setAttribute("engineReactionToggleBtn", "text", UI_Engine.reaction_toggle_label())
     -- S81 (BOT-f): the same projection-of-State rule for the bot toggle.
     UI.setAttribute("engineBotToggleBtn", "text", UI_Engine.bot_toggle_label())
+    -- S193 (6.9): online with no bot seat, the toggle panel hides.
+    UI.setAttribute("engineBotToggle", "active", UI_Engine.bot_toggle_visible() and "true" or "false")
     -- S95 B2: the manual-play button, the same rule again.
     UI_Engine.paint_manual_toggle()
 
@@ -1907,11 +2219,7 @@ function UI_Engine.update()
         local act = State.current_activation
         local unit = State.units[act.unit_id]
         local name = unit and unit.card_name or act.unit_id
-        UI.setAttribute(
-            "engineActivationInfo",
-            "text",
-            name .. "  |  AP: " .. act.ap .. "/" .. Config.AP_PER_ACTIVATION
-        )
+        UI.setAttribute("engineActivationInfo", "text", UI_Engine.activation_info_text(name, act.ap))
         UI.setAttribute("engineActivation", "active", "true")
     else
         UI.setAttribute("engineActivation", "active", "false")
@@ -2092,7 +2400,8 @@ function onBotSeatToggle(player)
     -- A confirm left open when Blue became the bot closes with it.
     UI_Engine.paint_manual_toggle()
     if now then
-        UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
+        -- S193: an online vote left open closes with it too.
+        UI_Engine.close_manual_vote()
     end
     local d = State.pending_decision
     if d and d.player_key == "player2" and UI_Decision and UI_Decision.show then
@@ -2198,6 +2507,10 @@ UI_Decision.VISIBILITY_PANEL_IDS = {
     "engineSwiftReaction",
     "engineSpellPick",
     "engineDiscardPick",
+    -- S193 (O6): the action menu's skill / relic / legacy panels.
+    "engineSkills",
+    "engineActiveRelics",
+    "engineLegacies",
 }
 
 ---Write `value` to the `visibility` attribute of every panel above.
@@ -2394,6 +2707,19 @@ local function _prompt_owner_ok(clicking_color)
         -- why `answered_by` makes the third arm consequential.
         return true
     end
+    -- S193: a click with NO colour is refused online while the owner is
+    -- seated -- the one place this gate is stricter than Bridge.seat_ok
+    -- (which lets a nil colour through). ui_spec pins it ("is a no-op when
+    -- called with no arguments", and the arg2-shape guard): a click that
+    -- cannot say who made it must not answer a seated player's prompt.
+    if clicking_color == nil then
+        return false
+    end
+    -- The seat part is the shared predicate (S193 stage 1). ui_spec runs with
+    -- Bridge = nil, so the comparison it makes is the fallback.
+    if Bridge and Bridge.seat_ok then
+        return (Bridge.seat_ok(clicking_color, _current_prompt_owner)) == true
+    end
     return clicking_color == color
 end
 
@@ -2519,6 +2845,10 @@ function UI_Decision.clear_seat_badge()
     UI.setAttribute("enginePromptOwner", "text", "")
     UI.setAttribute("enginePromptOwner", "active", "false")
     _seat_badge_label = nil
+    -- S193: the waiting line goes wherever the prompt goes -- every path that
+    -- takes the prompt down comes through here. _show_hud_prompt repaints it
+    -- AFTER _paint_seat_cue, so a clear from the cue never wins over a paint.
+    UI_Decision.clear_waiting()
 end
 
 ---Paint (or clear) the badge, and say once whose question is on screen.
@@ -2666,6 +2996,211 @@ function UI_Decision.reset_seat_cue()
     _seat_toast_owner = nil
 end
 
+-- ============================================================
+-- S193 (2.2 / 6.12): the waiting line for the seat that is NOT asked
+-- ============================================================
+--
+-- Online the owned prompt is visible to its owner only, so the other player
+-- used to see nothing at all (or, for the roll prompts, the owner's text on a
+-- banner with no button). engineWaiting gives that seat one line saying what
+-- the owner is doing.
+--
+-- 🔴 NEVER DURING A REACTION WINDOW. A reaction prompt (swift_reaction,
+-- andravons_protection, damage_absorb, retaliation_offer, ...) is raised only
+-- when its seat CAN react, so any line about it -- "Blue is reacting", or even
+-- the generic "Blue is taking their turn" -- tells the other seat that Blue
+-- holds a reaction. The safer choice is NOTHING: the line is hidden, never
+-- replaced by a generic one. That is enforced twice: WAITING_NEVER names the
+-- known reaction types (so the rule is greppable and pinned by spec), and the
+-- texts are an ALLOWLIST, so a type nobody listed -- a reaction added later --
+-- paints nothing either.
+--
+-- The one wider rule: during an activation, an `action_*` prompt of the
+-- ACTIVATING seat (its target pickers, its skill steps) reads "Blue is
+-- activating <unit>", the line the other seat already had for the action menu,
+-- so the line does not flicker on every sub-step. A prompt of the other seat
+-- (an `answered_by = "opponent"` slot) is not the activating seat's and paints
+-- nothing.
+
+---Reaction prompts: the waiting line is never painted for these.
+UI_Decision.WAITING_NEVER = {
+    swift_reaction = true,
+    proactive_swift_window = true,
+    andravons_protection = true,
+    damage_absorb = true,
+    divine_retribution = true,
+    calderas_fist = true,
+    retaliation_offer = true,
+    overwatch = true,
+    spell_immunity = true,
+    deaths_whisper = true,
+    call_the_fallen = true,
+    last_wail = true,
+    jinx_discard = true,
+    persist = true,
+    distract = true,
+    sentinel = true,
+    warding_insight = true,
+    catalyst = true,
+    soul_sacrifice = true,
+    convoke_fallen = true,
+    relentless_surge = true,
+    echo_of_sarstan = true,
+    liastrum_transmuter = true,
+    hammerhafts_heritage_draw = true,
+    concurrent_trigger_side = true,
+    concurrent_trigger_order = true,
+}
+
+---What the owner is doing, by prompt type: a string (after "<Colour> is ") or
+---a function(d) returning one. The allowlist (see above).
+UI_Decision.WAITING_TEXTS = {
+    mulligan = "deciding on a mulligan",
+    setup_bid = "bidding",
+    initiative_bid_challenger = "bidding",
+    initiative_bid_holder = "bidding",
+    setup_bid_choice = "choosing initiative or the deployment corner",
+    deployment_zone_choice = "choosing a deployment corner",
+    deploy_order = "choosing who deploys first",
+    action_first_activator = "choosing who activates first",
+    deploy_select = "deploying",
+    deploy_place = "deploying",
+    deploy_equip_select = "deploying",
+    deploy_equip_target = "deploying",
+    deploy_swap_source = "deploying",
+    deploy_swap_target = "deploying",
+    action_select_unit = "choosing a unit to activate",
+    end_phase_claim_order = "choosing who claims relics first",
+    relic_claim = "claiming a relic",
+    setup_bid_tiebreak_roll = function(d)
+        local label = d.context and d.context.label
+        if label == "TERRAIN ORDER" then
+            return "rolling for terrain order"
+        end
+        return "rolling to break the bid tie"
+    end,
+    die_roll = function(d)
+        local ctx = d.context or {}
+        local text = "rolling the d20"
+        if ctx.attacker_card and ctx.target_card then
+            text = text .. " (" .. ctx.attacker_card .. " → " .. ctx.target_card .. ")"
+        elseif ctx.attacker_card then
+            text = text .. " (" .. ctx.attacker_card .. ")"
+        end
+        return text
+    end,
+}
+
+---The line painted for the waiting seat, last paint (nil = hidden). Readable
+---by specs and the in-TTS harness, since setAttribute is asynchronous.
+UI_Decision._waiting_label = nil
+
+---The unit name of the current activation, when `owner_pk` is activating it.
+---@param owner_pk string
+---@return string|nil
+function UI_Decision._activating_unit_name(owner_pk)
+    local act = State.current_activation
+    local unit = act and State.units and State.units[act.unit_id]
+    if not unit or unit.owner ~= owner_pk then
+        return nil
+    end
+    return unit.card_name or tostring(act.unit_id)
+end
+
+---What `owner_pk` is doing, for the other seat, or nil for "paint nothing".
+---Reads the pending decision; with none, the placement turn (terrain, husks,
+---the husk arbitration confirm).
+---@param owner_pk string|nil
+---@return string|nil
+function UI_Decision.waiting_text(owner_pk)
+    if owner_pk ~= "player1" and owner_pk ~= "player2" then
+        return nil
+    end
+    local colour = (State.players[owner_pk] and State.players[owner_pk].color) or owner_pk
+    local d = State.pending_decision
+    local doing = nil
+    if d == nil then
+        local pending = UI_Decision._placement_pending
+        local stage = State.placement and State.placement.stage
+        if pending and pending.requires_arbitration then
+            doing = "checking your husk placement"
+        elseif pending and pending.kind == "husk" then
+            doing = "placing a husk"
+        elseif pending then
+            doing = "placing terrain"
+        elseif stage == "husks" then
+            doing = "placing a husk"
+        elseif stage and stage ~= "done" then
+            doing = "placing terrain"
+        end
+    elseif UI_Decision.WAITING_NEVER[d.type] then
+        return nil
+    else
+        local entry = UI_Decision.WAITING_TEXTS[d.type]
+        if type(entry) == "function" then
+            doing = entry(d)
+        elseif type(entry) == "string" then
+            doing = entry
+        elseif type(d.type) == "string" and d.type:sub(1, 7) == "action_" then
+            local name = UI_Decision._activating_unit_name(owner_pk)
+            if name then
+                doing = "activating " .. name
+            end
+        end
+    end
+    if not doing then
+        return nil
+    end
+    return colour .. " is " .. doing
+end
+
+---S193 (6.12): is a roll prompt (die_roll, the roll-off, the claim order)
+---painted as `seat`'s own, with its badge? Online, owned by that seat, and the
+---seat is seated (a fell-open prompt has no badge, so its sentence keeps the
+---seat name).
+---@param seat string|nil
+---@return boolean
+function UI_Decision._roll_prompt_owned(seat)
+    return State.hot_seat == false and seat ~= nil and _current_prompt_owner == seat and _prompt_owner_color() ~= nil
+end
+
+---Hide the waiting line (UNCONDITIONAL, like every visibility clear here).
+function UI_Decision.clear_waiting()
+    UI.setAttribute("engineWaiting", "active", "false")
+    UI.setAttribute("engineWaiting", "visibility", "")
+    UI_Decision._waiting_label = nil
+end
+
+---@return string|nil the waiting line on screen, or nil
+function UI_Decision.get_waiting()
+    return UI_Decision._waiting_label
+end
+
+---Paint (or hide) the waiting line for the prompt on screen. Online only,
+---only when the owner is a seated human (the same _prompt_owner_color the
+---prompt's own visibility uses, so the two never disagree), never for a bot
+---seat (its prompt already says "is thinking" to everyone), and visible only
+---to the OTHER seat's colour.
+function UI_Decision._paint_waiting()
+    local owner = _current_prompt_owner
+    local text, other_colour = nil, nil
+    if State.hot_seat == false and owner and _prompt_owner_color() and not UI_Decision.bot_owns_prompt() then
+        local other = (owner == "player1") and "player2" or "player1"
+        other_colour = State.players[other] and State.players[other].color
+        if other_colour then
+            text = UI_Decision.waiting_text(owner)
+        end
+    end
+    if not text then
+        UI_Decision.clear_waiting()
+        return
+    end
+    UI.setAttribute("engineWaitingText", "text", text)
+    UI.setAttribute("engineWaiting", "visibility", other_colour)
+    UI.setAttribute("engineWaiting", "active", "true")
+    UI_Decision._waiting_label = text
+end
+
 ---Audit Item 4: closes the TIME-OF-CHECK gap between paint and click.
 ---_prompt_visibility_color() (half 1) runs once at PAINT time; _prompt_owner_ok
 ---(half 2) re-runs at CLICK time. Sharing a predicate closes the VALUE gap
@@ -2694,7 +3229,7 @@ end
 ---Solo play stays byte-identical: neither arm fires when the flag was already
 ---true, so no visibility attribute is ever written (see _show_hud_prompt).
 ---
----Both arms cover ALL FOUR restricted panels (UI_Decision.VISIBILITY_PANEL_IDS),
+---Both arms cover EVERY restricted panel (UI_Decision.VISIBILITY_PANEL_IDS),
 ---not just enginePrompt. The card-pick popups are the ones carrying hidden
 ---information, so getting them wrong is worse than getting enginePrompt wrong:
 ---  - going online -> hot seat, a popup restricted to the seat that just
@@ -2727,12 +3262,16 @@ local function _repaint_prompt_visibility()
         -- reproduces the same key. (Before S31 the key was the owner alone and
         -- the callback was silent by construction.)
         _paint_seat_cue()
+        -- S193: the waiting line reads the same seat map.
+        UI_Decision._paint_waiting()
     elseif was_online and not is_online then
         _set_all_panel_visibility("")
         -- Online -> hot seat: the badge stops being seat-gated at all, so a
         -- prompt whose owner colour had emptied (badge cleared) must get its
         -- badge back -- hot seat is where the cue matters most.
         _paint_seat_cue()
+        -- S193: no waiting line in hot seat.
+        UI_Decision.clear_waiting()
     end
 end
 
@@ -3042,7 +3581,22 @@ function UI_Decision.show(d)
     -- physical d20 / negotiate together" spectacles both players need to
     -- see. Every other decision type is owned by d.player_key (nil when the
     -- decision genuinely has no single owner).
-    if d.type == "end_phase_claim_order" or d.type == "die_roll" or d.type == "setup_bid_tiebreak_roll" then
+    --
+    -- S193 (6.12): ONLINE they are owned by their seat like every other prompt
+    -- (the roller; the initiative seat for the claim order). Two people at two
+    -- screens see the physical d20 on the table anyway; what they must not get
+    -- is the other seat's prompt text on their own banner with no button
+    -- ("TERRAIN ORDER: Blue: roll your d20" on Red). The other seat gets the
+    -- waiting line instead (UI_Decision._paint_waiting). Hot seat keeps them
+    -- owner-less: one human answers both seats there.
+    local roll_like = d.type == "end_phase_claim_order" or d.type == "die_roll" or d.type == "setup_bid_tiebreak_roll"
+    if roll_like and State.hot_seat == false then
+        local seat = d.player_key
+        if d.type == "setup_bid_tiebreak_roll" and d.context and d.context.roll_for then
+            seat = d.context.roll_for
+        end
+        _current_prompt_owner = seat
+    elseif roll_like then
         _current_prompt_owner = nil
         -- S50: an owner-less prompt that still carries a player_key DOES move
         -- the hot-seat human (main.lua's decision hook switches seats on any
@@ -3063,6 +3617,13 @@ function UI_Decision.show(d)
         UI.setAttribute("enginePromptText", "text", UI_Decision.bot_thinking_text(d.player_key))
         UI.setAttribute("enginePrompt", "active", "true")
         UI_Decision.hide_bot_pickers()
+    end
+    -- S193 (2.3): a turn-owner prompt moves the turn strip to its seat
+    -- (UI_Engine.turn_strip_seat), so the HUD repaints here -- the deploy-order
+    -- and first-activator choices used to leave "P1 Turn" up while Blue held
+    -- them. Reaction prompts never reach this (TURN_OWNER_TYPES).
+    if UI_Engine.TURN_OWNER_TYPES[d.type] and UI_Engine.update then
+        pcall(UI_Engine.update)
     end
     return true
 end
@@ -3199,6 +3760,12 @@ function UI_Decision.hide()
     -- UNCONDITIONAL, same latch argument as enginePrompt's clear above.
     UI.setAttribute("engineSpellPick", "visibility", "")
     UI.setAttribute("engineDiscardPick", "visibility", "")
+    -- S193 (O6): the three action panels joined the restricted list, so their
+    -- clear is here too (UNCONDITIONAL, the same latch argument). Their
+    -- `active` is left alone on purpose -- see UI_Decision.reset_action_panels.
+    UI.setAttribute("engineSkills", "visibility", "")
+    UI.setAttribute("engineActiveRelics", "visibility", "")
+    UI.setAttribute("engineLegacies", "visibility", "")
     -- S25 Stage C: the seat badge goes with the panel. UNCONDITIONAL, same
     -- latch argument as the visibility clears above -- a badge left naming the
     -- seat of a prompt that is no longer on screen is worse than a stale
@@ -3279,11 +3846,20 @@ local function _show_hud_prompt(text, btn1_label, btn2_label)
     -- argument this function's engineSpellPick/engineDiscardPick clears and
     -- UI_Decision.hide()'s enginePrompt clear already make. See
     -- UI_Decision.VISIBILITY_PANEL_IDS.
+    --
+    -- S193 (O6): the three action-HUD panels (the active unit's skills, relics
+    -- and legacy abilities) carry the SAME restriction: they belong to the
+    -- action menu's owner, and the other seat saw and could click them. They
+    -- are default-hidden below and re-shown by _show_action_choose_action
+    -- after this call, so writing their visibility here covers every show.
+    local prompt_visibility = ""
     if State.hot_seat == false then
-        UI.setAttribute("enginePrompt", "visibility", _prompt_visibility_color())
-    else
-        UI.setAttribute("enginePrompt", "visibility", "")
+        prompt_visibility = _prompt_visibility_color()
     end
+    UI.setAttribute("enginePrompt", "visibility", prompt_visibility)
+    UI.setAttribute("engineSkills", "visibility", prompt_visibility)
+    UI.setAttribute("engineActiveRelics", "visibility", prompt_visibility)
+    UI.setAttribute("engineLegacies", "visibility", prompt_visibility)
     -- S25 Stage C: the seat badge + hand-off toast. One call here covers every
     -- prompt in the file, including the seven sites that never reach
     -- UI_Decision.show. See _paint_seat_cue for why it is an element rather
@@ -3293,6 +3869,9 @@ local function _show_hud_prompt(text, btn1_label, btn2_label)
     -- invisible hand-off actually happened, and online play is where
     -- switch_seat_for_player prints nothing at all -- both need it.
     _paint_seat_cue()
+    -- S193 (2.2): the other seat's waiting line, after the cue (whose clear
+    -- branch also clears this line).
+    UI_Decision._paint_waiting()
     -- Default: hide the unit-skills panel. Decision handlers that want it
     -- visible (action_choose_action when skills are usable) re-enable it
     -- via UI_Decision._show_skill_panel.
@@ -4777,6 +5356,12 @@ function UI_Decision.resolve_equip_confirm(choice)
     end
     _equip_confirm = nil
     if choice == "confirm" then
+        -- S193 (online fix 2.1): the attachment becomes public on its bearer.
+        -- Bridge.reveal_card is a no-op in hot seat for a card it never hid;
+        -- pcall'd so a stubbed Bridge or a stale handle never breaks a confirm.
+        if s.card_obj and Bridge and Bridge.reveal_card then
+            pcall(Bridge.reveal_card, s.card_obj)
+        end
         UI_Decision.resolve({
             target_id = s.target_id,
             card_name = s.item_name,
@@ -4798,6 +5383,11 @@ function UI_Decision.resolve_deploy_confirm(choice)
         return
     end
     _deploy_confirm = nil
+    -- S193 (online fix 2.1): both branches end the hide -- a confirmed unit
+    -- is public on the table, a returned one is home in its hand.
+    if s.card_obj and Bridge and Bridge.reveal_card then
+        pcall(Bridge.reveal_card, s.card_obj)
+    end
     if choice == "confirm" then
         UI_Decision.resolve({
             card_name = s.card_name,
@@ -4902,8 +5492,22 @@ function UI_Decision._show_setup_bid(d)
     UI_Decision._show_setup_bid_cards(d)
 end
 
+-- S193 (6.1): the bid prompts name the drop target. Nothing said where the bid
+-- card goes, and a drop off the zone was ignored in silence. Each fits two
+-- lines of its prompt box (spec/s193_waiting_panel_spec.lua measures them).
+-- The holder line keeps "face-down" (D12: a holder shown no card must be told
+-- the absence is on purpose).
+UI_Decision.BID_TEXTS = {
+    setup = "SETUP BID — Drag a card from your hand into the gold square in the middle of the battlefield",
+    challenger = "Drag a card into the gold square in the middle of the battlefield, or pass",
+    -- 2 lines at 426px, L2 413.2px: the tightest of the three.
+    holder = "INITIATIVE DEFENSE — Their bid is face-down. Drag a card into the gold square in the middle "
+        .. "of the battlefield to bid blind, or forfeit",
+}
+
 function UI_Decision._show_setup_bid_cards(d)
-    _show_hud_prompt("SETUP BID — Drag a card from your hand onto the battlefield", nil, nil)
+    -- S193 (6.1): say WHERE: the bid zone is the gold square mid-battlefield.
+    _show_hud_prompt(UI_Decision.BID_TEXTS.setup, nil, nil)
     if Bridge then
         Bridge.highlight_bid_zone(d.player_key, true)
     end
@@ -4941,7 +5545,13 @@ function UI_Decision._show_die_roll(d)
     elseif ctx.attacker_card then
         suffix = " (" .. ctx.attacker_card .. ")"
     end
-    _show_hud_prompt(label .. " — " .. color .. ": roll your d20" .. suffix, nil, nil)
+    -- S193 (6.12): online this prompt is owned (UI_Decision.show), so the badge
+    -- names the seat and the sentence does not (C#7).
+    local who = color .. ": "
+    if UI_Decision._roll_prompt_owned(d.player_key) then
+        who = ""
+    end
+    _show_hud_prompt(label .. " — " .. who .. "roll your d20" .. suffix, nil, nil)
     if Combat and Combat.await_player_roll then
         -- S34 fix round [4] -- THE WAITER ANSWERS ONLY THE DECISION IT WAS
         -- ARMED FOR. A die_roll resolved by a driver (exec, replay, an auto
@@ -4979,7 +5589,12 @@ function UI_Decision._show_setup_bid_tiebreak_roll(d)
     -- bid exists — so an unconditional "TIEBREAK" would be telling the player
     -- they are breaking a tie that has not happened yet.
     local label = ctx.label
-    local text = (label or "TIEBREAK") .. " — " .. color .. ": roll your d20."
+    -- S193 (6.12): owned online, so the badge names the seat (C#7).
+    local seat_part = color .. ": "
+    if UI_Decision._roll_prompt_owned(who) then
+        seat_part = ""
+    end
+    local text = (label or "TIEBREAK") .. " — " .. seat_part .. "roll your d20."
     if label then
         text = text .. " " .. (ROLL_OFF_STAKES[label] or "Highest roll wins.")
     end
@@ -5061,7 +5676,7 @@ function UI_Decision._show_initiative_bid_challenger(d)
     local holder = (d.context and d.context.holder) or State.initiative or "player1"
     local holder_num = holder == "player2" and "2" or "1"
     _show_hud_prompt(
-        "INITIATIVE BID — P" .. holder_num .. " holds initiative: bid a card to contest, or pass",
+        "INITIATIVE BID — P" .. holder_num .. " holds initiative. " .. UI_Decision.BID_TEXTS.challenger,
         "Pass",
         nil
     )
@@ -5083,12 +5698,7 @@ end
 ---looking for the information, which is the same leak with extra steps.
 ---@param d table
 function UI_Decision._show_initiative_bid_holder(d)
-    _show_hud_prompt(
-        "INITIATIVE DEFENSE — The challenger's bid is face-down. Drag a card onto the battlefield to "
-            .. "counter-bid blind, or forfeit:",
-        "Forfeit",
-        nil
-    )
+    _show_hud_prompt(UI_Decision.BID_TEXTS.holder, "Forfeit", nil)
     if Bridge then
         Bridge.highlight_bid_zone(d.player_key, true)
     end
@@ -8102,8 +8712,13 @@ function UI_Decision._show_end_phase_claim_order(d)
     -- Set dynamic button choices so btn1 → init_pk, btn2 → other_pk
     DECISION_BTN_CHOICES.end_phase_claim_order = { init_pk, other_pk }
 
+    -- S193 (6.12): owned online (the initiative seat), so the badge names it.
+    local seat_part = "Player " .. init_num .. ": "
+    if UI_Decision._roll_prompt_owned(init_pk) then
+        seat_part = ""
+    end
     _show_hud_prompt(
-        "END PHASE — Player " .. init_num .. ": who claims first?",
+        "END PHASE — " .. seat_part .. "who claims first?",
         "I claim first",
         "P" .. other_num .. " claims first"
     )
@@ -8453,7 +9068,12 @@ end
 ---visible) and expanded (toggle + skill buttons). Clicking a skill
 ---button collapses the panel implicitly via the next prompt's default
 ---hide; this toggle is for opening/closing without selecting a skill.
-function onSkillsToggle()
+function onSkillsToggle(player)
+    -- S193 (O6): the panel is the prompt owner's; another seat's click on its
+    -- toggle would fold it under them. A scripted call (no Player) passes.
+    if player and not _prompt_owner_ok(player.color) then
+        return
+    end
     UI_Decision._toggle_skill_panel()
 end
 
@@ -8514,7 +9134,12 @@ function onRelicBtn4Click(player)
 end
 
 ---Toggle the active-relic panel collapsed/expanded.
-function onRelicsToggle()
+function onRelicsToggle(player)
+    -- S193 (O6): the panel is the prompt owner's; another seat's click on its
+    -- toggle would fold it under them. A scripted call (no Player) passes.
+    if player and not _prompt_owner_ok(player.color) then
+        return
+    end
     UI_Decision._toggle_relic_panel()
 end
 
@@ -8570,7 +9195,12 @@ function onLegacyBtn4Click(player)
 end
 
 ---Toggle the legacy-ability panel collapsed/expanded.
-function onLegaciesToggle()
+function onLegaciesToggle(player)
+    -- S193 (O6): the panel is the prompt owner's; another seat's click on its
+    -- toggle would fold it under them. A scripted call (no Player) passes.
+    if player and not _prompt_owner_ok(player.color) then
+        return
+    end
     UI_Decision._toggle_legacy_panel()
 end
 
@@ -8934,6 +9564,11 @@ function UI_Decision._show_placement_stage_banner()
         local total = (Placement and Placement._terrain_count) or 4
         label = "Place a terrain piece (" .. k .. " of " .. total .. ")"
         _show_hud_prompt(label, "Skip rest", nil)
+    end
+    -- S193 (2.3): the turn strip follows the placing seat
+    -- (UI_Engine.turn_strip_seat), so repaint it with the banner.
+    if UI_Engine and UI_Engine.update then
+        pcall(UI_Engine.update)
     end
 end
 
