@@ -116,7 +116,8 @@ describe("S193 S2B 2.1: hidden cards in main.lua", function()
     describe("onObjectPickUp", function()
         it("online: the owner picking its own hand card hides it from the opponent", function()
             onObjectPickUp("Red", card("c1", "Unmake", "player1"))
-            assert.are.same({ "Blue" }, hidden.c1)
+            -- S193 review R-H4: hidden from every colour but the owner's (spectators too).
+            assert.are.same(Bridge._colours_except("Red"), hidden.c1)
         end)
 
         it("does not hide a card the picker does not own", function()
@@ -162,18 +163,22 @@ describe("S193 S2B 2.1: hidden cards in main.lua", function()
             State.pending_decision = { type = "deploy_select", player_key = "player1" }
             local c = card("c1", "Unmake", "player1")
             onObjectPickUp("Red", c)
-            assert.are.same({ "Blue" }, hidden.c1)
+            -- S193 review R-H4: hidden from every colour but the owner's.
+            assert.are.same(Bridge._colours_except("Red"), hidden.c1)
             onObjectDrop("Red", c) -- a swift is not a unit: refused, sent home
             assert.are.same({}, hidden.c1)
         end)
 
-        it("a 'not your card' drop sent to its owner is revealed", function()
+        -- S193 review R-H1: the door no longer reveals a card it sends to a
+        -- hand; Bridge.move_card_to_hand (stubbed here) keeps the hide for the
+        -- flight and lifts it on landing (spec/s193_sticky_online_spec.lua).
+        it("a 'not your card' drop sent to its owner is NOT revealed by the door", function()
             State.current_phase = "action"
             State.pending_decision = { type = "action_choose_action", player_key = "player2" }
             local c = card("c1", "Unmake", "player1")
             Bridge._hidden_card_guids.c1 = true
             onObjectDrop("Red", c)
-            assert.are.same({}, hidden.c1)
+            assert.is_nil(hidden.c1)
         end)
 
         it("a card let go back over its hand strip is revealed", function()
@@ -187,14 +192,17 @@ describe("S193 S2B 2.1: hidden cards in main.lua", function()
             assert.are.equal(0, #resolved, "still not a play")
         end)
 
-        it("an accepted action-phase cast is revealed (the card is public once cast)", function()
+        -- S193 review R-H2a: the drop door no longer reveals (the cast is not
+        -- validated yet); the accepted cast or the pile reveals it (stage F4).
+        it("an action-phase cast drop is NOT revealed by the drop door itself", function()
             State.current_phase = "action"
             State.pending_decision = { type = "action_choose_action", player_key = "player1" }
             local c = card("c1", "Unmake", "player1")
             onObjectPickUp("Red", c)
             onObjectDrop("Red", c)
             assert.are.equal(1, #resolved)
-            assert.are.same({}, hidden.c1)
+            assert.is_not_nil(hidden.c1)
+            assert.are_not.same({}, hidden.c1)
         end)
 
         it("hot seat: no reveal call on a card the engine never hid", function()

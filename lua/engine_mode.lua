@@ -116,6 +116,9 @@ do
         onObjectPickUp = "engine_event",
         onObjectDrop = "engine_event",
         onObjectRandomize = "engine_event",
+        -- S193 review R-S2 (F1): a number typed on an engine die is refused
+        -- for a non-owner online.
+        onObjectNumberTyped = "engine_event",
         onPlayerChangeColor = "engine_event",
         onPlayerDisconnect = "engine_event",
 

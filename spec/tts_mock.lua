@@ -702,6 +702,8 @@ local ISOLATED_MODULES = {
     "Engagement",
     "Events",
     "Flow",
+    -- lua/game_log.lua: the game log (S193 item 6.13).
+    "GameLog",
     "Geometry",
     "HudCompat",
     "Legacies",
@@ -870,6 +872,27 @@ function _G._tts_mock.snapshot()
             frame[name] = { value = v }
         end
     end
+    -- S193 (item 6.13): the handler LISTS too. The walk above restores
+    -- Events._handlers one level deep (event -> list), but Events.on appends to
+    -- an existing list IN PLACE, so a handler a test registered on an event
+    -- that already had a list at snapshot time (every event a module-load
+    -- subscriber watches -- the game log watches on_move_resolved) survived
+    -- the restore. Measured: s154 J3 inherited four terrain hazard handlers.
+    local ev = rawget(_G, "Events")
+    local hs = type(ev) == "table" and rawget(ev, "_handlers") or nil
+    if type(hs) == "table" then
+        local lists = {}
+        for _, list in pairs(hs) do
+            if type(list) == "table" then
+                local copy = {}
+                for i, e in ipairs(list) do
+                    copy[i] = e
+                end
+                lists[list] = copy
+            end
+        end
+        frame["~handler_lists"] = lists
+    end
     table.insert(snapshot_stack, frame)
 end
 
@@ -892,5 +915,13 @@ function _G._tts_mock.restore()
     end
     for _, name in ipairs(ISOLATED_NAMES) do
         restore_entry(name, frame[name])
+    end
+    for list, copy in pairs(frame["~handler_lists"] or {}) do
+        for i = #list, 1, -1 do
+            list[i] = nil
+        end
+        for i, e in ipairs(copy) do
+            list[i] = e
+        end
     end
 end

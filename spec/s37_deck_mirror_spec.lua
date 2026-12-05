@@ -3517,7 +3517,7 @@ describe("S37 CA-44: the physical primitives and the last three tutors", functio
                     physical_names(),
                     "and the resync leaves the two orders identical"
                 )
-                -- S193 (online fix 5.4): every cast now prints "<Seat> casts <Card>.";
+                -- S193 (online fix 6.6): every cast now prints "<Seat> casts <Card>.";
                 -- that public line is not the arm speaking, so it is left out here.
                 local arm_lines = {}
                 for _, l in ipairs(lines) do

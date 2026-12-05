@@ -1156,14 +1156,13 @@ function Endgame.process_end_phase(callback)
 
     -- Initiative player chooses who claims first. `player_key` names the owner
     -- so a bot loop can route the prompt and main.lua's hot-seat hook hands the
-    -- seat over (S50 CA-12); UI_Decision.show still renders it owner-less.
-    -- `player_key` is a ROUTING HINT ONLY: because UI_Decision.show forces this
-    -- prompt owner-less, its click gate stays open to BOTH seats (pre-existing,
-    -- pinned by spec/ui_spec.lua). A bot must not assume the human cannot
-    -- answer it first.
-    -- S193 (online fix 4.1): `player_key` is also the seat the online click
-    -- gate checks once UI_Decision.show stops forcing this prompt owner-less
-    -- online; the relic_claim prompt below carries its claimer the same way.
+    -- seat over (S50 CA-12).
+    -- In HOT SEAT UI_Decision.show renders it owner-less, so its click gate is
+    -- open to both seats (pre-existing, pinned by spec/ui_spec.lua): a bot must
+    -- not assume the human cannot answer it first.
+    -- ONLINE (S193, online fix 4.1) it is OWNED by `player_key`: UI_Decision.show
+    -- keeps the owner (its roll_like branch), and only that seat's click answers
+    -- it. The relic_claim prompt below carries its claimer the same way.
     -- spec/s193_relic_claims_spec.lua pins both.
     State.set_pending_decision({
         type = "end_phase_claim_order",

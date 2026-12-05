@@ -1715,12 +1715,12 @@ function Legacies._register_liastrum_transmuter(player_key)
                             0,
                             function(ok_c, _why, price, commit)
                                 if not ok_c then
-                                    if printToAll then
-                                        printToAll(
-                                            tostring(card_name) .. ": cast cancelled",
-                                            { r = 0.8, g = 0.8, b = 0.8 }
-                                        )
-                                    end
+                                    -- S193 (R-H2): never cast, the card stays hidden.
+                                    Spells.tell_seat(
+                                        player_key,
+                                        tostring(card_name) .. ": cast cancelled",
+                                        { r = 0.8, g = 0.8, b = 0.8 }
+                                    )
                                     done_once()
                                     return
                                 end
@@ -2956,7 +2956,12 @@ function Legacies._register_andravons_protection(player_key)
             -- S193 (online test, item 4.3): the other seat's damage now waits
             -- on this seat's choice -- tell it so, privately and without naming
             -- the reaction (the prompt itself is hidden from it online).
-            Legacies._tell_damage_waiting(player_key)
+            -- S193 review NIT-5: told from `revalidate`, which the queue runs
+            -- each time it PROMOTES this entry (immediately when nothing else
+            -- is up, later when it waited): so only once the prompt is really
+            -- shown, never for an entry a game-over refusal or a dead
+            -- revalidate dropped. Latched: told once per prompt.
+            local waiting_told = false
             State.enqueue_decision({
                 type = "andravons_protection",
                 player_key = player_key,
@@ -2982,6 +2987,10 @@ function Legacies._register_andravons_protection(player_key)
                     entry.context.damage = payload.amount
                     entry.context.prevent = math.min(3, payload.amount)
                     entry.context.hand = fresh
+                    if not waiting_told then
+                        waiting_told = true
+                        Legacies._tell_damage_waiting(player_key)
+                    end
                     return true
                 end,
                 on_refused = function()
@@ -3007,6 +3016,18 @@ function Legacies._register_andravons_protection(player_key)
                                         .. " of "
                                         .. tostring(before),
                                     { r = 0.75, g = 0.85, b = 1 }
+                                )
+                            end
+                            -- S193 (item 6.13): the same fact in the game log
+                            if GameLog and GameLog.add then
+                                pcall(
+                                    GameLog.add,
+                                    "Andravon's Protection prevented "
+                                        .. tostring(prevented)
+                                        .. " of "
+                                        .. tostring(before)
+                                        .. " damage to "
+                                        .. GameLog.unit_name(payload.target_id)
                                 )
                             end
                             -- S42 Task B (B1): physical mirror. Phases._discard_from_hand

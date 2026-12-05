@@ -218,19 +218,20 @@ describe("S193 card concealment online", function()
         assert.are.equal(0, #calls)
     end)
 
-    it("online, hides the card from the OTHER seat's colour", function()
+    -- S193 review R-H4: from every colour but the owner's (spectators too), not just the opponent's.
+    it("online, hides the card from every colour but its owner's", function()
         online()
         assert.is_true(Bridge.hide_card_from_opponent(card, "player1"))
-        assert.are.same({ { "Blue" } }, calls)
+        assert.are.same({ Bridge._colours_except("Red") }, calls)
         calls = {}
         assert.is_true(Bridge.hide_card_from_opponent(card, "player2"))
-        assert.are.same({ { "Red" } }, calls)
+        assert.are.same({ Bridge._colours_except("Blue") }, calls)
     end)
 
     it("accepts the owner as a colour", function()
         online()
         assert.is_true(Bridge.hide_card_from_opponent(card, "Blue"))
-        assert.are.same({ { "Red" } }, calls)
+        assert.are.same({ Bridge._colours_except("Blue") }, calls)
     end)
 
     it("refuses a nil card or an unknown owner", function()
@@ -259,7 +260,10 @@ describe("S193 card concealment online", function()
         assert.are.same({ {} }, calls)
     end)
 
-    it("refresh_hot_seat reveals every hidden card when the table falls back to hot seat", function()
+    -- S193 review R-H4: an UNLOCKED fall back to hot seat lifts the hides but keeps
+    -- tracking them (going online re-hides); a locked table never falls back
+    -- (spec/s193_sticky_online_spec.lua).
+    it("refresh_hot_seat lifts every hidden card when an unlocked table falls back to hot seat", function()
         online()
         Bridge.hide_card_from_opponent(card, "player1")
         calls = {}
@@ -267,7 +271,7 @@ describe("S193 card concealment online", function()
         Bridge.refresh_hot_seat()
         assert.is_true(State.hot_seat)
         assert.are.same({ {} }, calls)
-        assert.is_nil(next(Bridge._hidden_card_guids))
+        assert.is_not_nil(Bridge._hidden_card_guids.card01, "still tracked, for the re-hide")
     end)
 
     it("never throws when setHiddenFrom throws", function()

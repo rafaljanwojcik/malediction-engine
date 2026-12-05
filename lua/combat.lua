@@ -572,7 +572,7 @@ function Combat.resolve_attack(attacker_id, target_id, attack_type, die_value, o
     local bonus_damage = Combat.effective_stat(attacker_id, "bonus_damage", ctx)
     damage = damage + bonus_damage
 
-    return {
+    local scored = {
         die_value = die_value,
         acc = acc,
         total = total,
@@ -582,6 +582,13 @@ function Combat.resolve_attack(attacker_id, target_id, attack_type, die_value, o
         is_critical = is_critical,
         bonus_damage = bonus_damage,
     }
+    -- S193 (item 6.13): every real attack's roll is a game-log line (a skill
+    -- attack, a retaliation and a spell's attack fire no on_attack_result);
+    -- a preview never is.
+    if not ctx.preview and GameLog and GameLog.attack then
+        pcall(GameLog.attack, attacker_id, target_id, attack_type, scored, opts)
+    end
+    return scored
 end
 
 ---Evaluate an attack WITHOUT spending anything — the entry point a bot's
@@ -1084,26 +1091,116 @@ end
 ---scripted roll, Bot.roll_physical), on an owner with no colour, and on an
 ---owner whose colour nobody occupies (a bot seat, a disconnect), so neither
 ---a bot nor a dropped player can freeze the roll.
+---
+---Review R-D2: this IS Bridge.seat_ok (the one shared seat predicate, whose
+---five arms are exactly the above); only a partial load without Bridge falls
+---open here.
 ---@param owner string "player1"|"player2"
 ---@param player_color string|nil
 ---@return boolean ok, string|nil owner_color
 function Combat._die_roller_ok(owner, player_color)
-    if State.hot_seat ~= false or type(player_color) ~= "string" then
+    if not (Bridge and Bridge.seat_ok) then
         return true
     end
-    local pdata = State.players and State.players[owner]
-    local owner_color = pdata and pdata.color
-    if type(owner_color) ~= "string" then
-        return true
+    return Bridge.seat_ok(player_color, owner)
+end
+
+---Review R-S2: a settle generation per seat. An armed settle (the owner's
+---roll, waiting for the die to rest) captures the generation; bumping it
+---cancels that settle, so a value the OTHER seat put on the die (a pickup, a
+---typed number, its own re-roll) is never read as the owner's roll. The
+---waiter stays armed: the owner rolls again.
+---@type table<string, integer>
+Combat._settle_gen = Combat._settle_gen or {}
+---Seats with a settle in flight (armed, die not yet at rest).
+---@type table<string, boolean>
+Combat._settle_live = Combat._settle_live or {}
+
+---R-S2: an engine d20 the other seat is touching. Returns the die's seat and
+---the owner's colour when `player_color` may NOT touch it now (Bridge.seat_ok
+---via _die_roller_ok: hot seat, a nil colour and an unseated owner fall open);
+---nil for anything else.
+---@param die_obj userdata|nil
+---@param player_color string|nil
+---@return string|nil owner, string|nil owner_color
+local function _foreign_die_touch(die_obj, player_color)
+    if not die_obj or player_color == nil then
+        return nil
     end
-    local ok_s, owner_seated = pcall(function()
-        local p = Player and Player[owner_color]
-        return p and p.seated == true
-    end)
-    if not (ok_s and owner_seated) then
-        return true
+    local owner = _die_owner_by_tint(die_obj)
+    if not owner then
+        return nil
     end
-    return player_color == owner_color, owner_color
+    local ok, owner_color = Combat._die_roller_ok(owner, player_color)
+    if ok then
+        return nil
+    end
+    return owner, owner_color
+end
+
+---R-S2: cancel `owner`'s in-flight settle (if any) and tell the owner to roll
+---again. Never throws.
+---@param owner string
+---@param toucher string the colour that touched the die
+local function _cancel_settle(owner, toucher)
+    local was_live = Combat._settle_live[owner] == true
+    Combat._settle_gen[owner] = (Combat._settle_gen[owner] or 0) + 1
+    Combat._settle_live[owner] = nil
+    if was_live and Bridge and Bridge.tell then
+        pcall(
+            Bridge.tell,
+            owner,
+            tostring(toucher) .. " touched your d20 while it was rolling — roll it again.",
+            { r = 1, g = 0.7, b = 0.4 }
+        )
+    end
+end
+
+---R-S2: tell the toucher whose die it is. Never throws.
+local function _tell_not_your_die(player_color, owner_color)
+    if Bridge and Bridge.tell then
+        pcall(
+            Bridge.tell,
+            player_color,
+            "That d20 is " .. tostring(owner_color) .. "'s: only " .. tostring(owner_color) .. " can roll it.",
+            { r = 1, g = 0.7, b = 0.4 }
+        )
+    end
+end
+
+---R-S2: onObjectPickUp of an engine d20. Online, the other seat picking up a
+---die whose owner's roll is awaited cancels any settle in flight (the owner
+---rolls again) and is told whose die it is. Nothing happens when no roll is
+---awaited. True when the pickup was a foreign touch of an awaited die.
+---@param die_obj userdata
+---@param player_color string|nil
+---@return boolean
+function Combat._on_die_picked_up(die_obj, player_color)
+    local owner, owner_color = _foreign_die_touch(die_obj, player_color)
+    if not owner or not (Combat._roll_waiters and Combat._roll_waiters[owner]) then
+        return false
+    end
+    _cancel_settle(owner, player_color)
+    _tell_not_your_die(player_color, owner_color)
+    return true
+end
+
+---R-S2: onObjectNumberTyped on an engine d20. Online, a number typed by the
+---other seat is refused (the caller returns true so TTS does not set the
+---face), with any settle in flight cancelled. True when refused.
+---@param die_obj userdata
+---@param player_color string|nil
+---@return boolean refused
+function Combat._on_die_number_typed(die_obj, player_color)
+    local owner, owner_color = _foreign_die_touch(die_obj, player_color)
+    if not owner then
+        return false
+    end
+    if Combat._roll_waiters and Combat._roll_waiters[owner] then
+        _cancel_settle(owner, player_color)
+    end
+    _tell_not_your_die(player_color, owner_color)
+    return true
 end
 
 ---Handle a die settling after a randomize. Called by onObjectRandomize
@@ -1131,15 +1228,21 @@ function Combat._on_die_settled(die_obj, player_color)
     end
     local roller_ok, owner_color = Combat._die_roller_ok(owner, player_color)
     if not roller_ok then
-        if Bridge and Bridge.tell then
-            pcall(
-                Bridge.tell,
-                player_color,
-                "That d20 is " .. tostring(owner_color) .. "'s: only " .. tostring(owner_color) .. " can roll it.",
-                { r = 1, g = 0.7, b = 0.4 }
-            )
+        -- Review R-S2: the other seat's roll also re-tumbles the die under
+        -- an owner's settle that is still in flight -- cancel it, or that
+        -- settle would read the other seat's roll as the owner's.
+        if Combat._settle_live[owner] then
+            _cancel_settle(owner, player_color)
         end
+        _tell_not_your_die(player_color, owner_color)
         return
+    end
+    -- R-S2: this settle's generation; a foreign touch before the die rests
+    -- bumps it and the read below is skipped.
+    local gen = Combat._settle_gen[owner] or 0
+    Combat._settle_live[owner] = true
+    local function cancelled()
+        return (Combat._settle_gen[owner] or 0) ~= gen
     end
     -- Defer value read until the die is fully at rest. Wait.condition
     -- polls; if already resting, toRunFunc fires next frame.
@@ -1159,6 +1262,10 @@ function Combat._on_die_settled(die_obj, player_color)
         return ok and dead == true
     end
     Wait.condition(function()
+        if cancelled() then
+            return
+        end
+        Combat._settle_live[owner] = nil
         if gone() then
             return
         end
@@ -1166,7 +1273,7 @@ function Combat._on_die_settled(die_obj, player_color)
             waiter(die_obj.getValue())
         end
     end, function()
-        if gone() then
+        if cancelled() or gone() then
             return true
         end
         return die_obj.resting
@@ -1453,7 +1560,23 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                     end
                     return
                 end
+                local health_before = cur.health
                 cur.health = math.max(0, cur.health - amount)
+                -- S193 (item 6.13): the game log's damage line, at the one
+                -- place damage lands -- what landed, what a prevention took
+                -- off (the amount asked for at the pipeline's entry), before
+                -- and after.
+                if GameLog and GameLog.damage then
+                    pcall(
+                        GameLog.damage,
+                        target_id,
+                        amount,
+                        health_before,
+                        cur.health,
+                        payload.original_amount,
+                        context
+                    )
+                end
                 -- S132: the context of the damage that took the unit to 0 (read
                 -- by process_defeat into the defeat payload's `lethal_context`;
                 -- Hit and Run tells an attack's kill from an ability's by it).
@@ -3718,6 +3841,9 @@ function Combat.reset()
     -- S34 fix round [4]: a leftover physical-roll waiter is a live callback
     -- into a dead flow -- it must not survive into the next scenario.
     Combat._roll_waiters = {}
+    -- S193 review R-S2: settles in flight belong to the old scenario.
+    Combat._settle_gen = {}
+    Combat._settle_live = {}
     -- S76: a held Penance amount belongs to one attack in one scenario.
     Combat._penance = {}
 end

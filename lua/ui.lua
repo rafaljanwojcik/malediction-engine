@@ -1813,8 +1813,22 @@ _G.onManualPlayClick = function(player)
     local why = mode.handover_refusal()
     if why then
         mode.say_refusal(why)
-        UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
+        -- Review R-D6: close_manual_vote, not just active="false" -- a vote
+        -- left set here kept its window, and the timeout later printed a line
+        -- about a panel that was already gone.
+        UI_Engine._manual_confirm_epoch = nil
+        UI_Engine.close_manual_vote()
         UI_Engine.paint_manual_toggle()
+        return
+    end
+    -- Review R-H5: a press while a vote is open keeps that vote (its votes and
+    -- its window); restarting it wiped the other seat's acceptance.
+    if
+        State.hot_seat == false
+        and UI_Engine._manual_votes ~= nil
+        and UI_Engine._manual_confirm_epoch ~= nil
+        and UI_Engine._manual_confirm_epoch == State._game_epoch
+    then
         return
     end
     UI_Engine._manual_confirm_epoch = State._game_epoch
@@ -1825,6 +1839,7 @@ _G.onManualPlayClick = function(player)
     -- Hot seat (unchanged): one human, one confirm. "" clears a restriction
     -- an online vote may have left on the panel.
     UI_Engine._manual_votes = nil
+    UI_Engine._manual_hot_confirm_open = true
     UI_Engine.menu_set_attr("engineManualConfirmText", "text", UI_Engine.manual_confirm_text(State.round))
     UI_Engine.menu_set_attr("engineManualConfirm", "visibility", "")
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "true")
@@ -1848,6 +1863,19 @@ UI_Engine.MANUAL_VOTE_SECONDS = 60
 
 ---nil, or { player1 = true?, player2 = true? }: who has accepted so far.
 UI_Engine._manual_votes = nil
+
+---Review R-S4: true while a HOT-SEAT confirm (one Yes hands over) is open.
+---If the table goes online under it, it becomes a vote (UI_Engine.
+---manual_went_online, and onManualPlayConfirm's own check at click time).
+UI_Engine._manual_hot_confirm_open = false
+
+---Review R-S4: the table just went online. A hot-seat confirm still open is
+---reopened as a vote for both seats, so a single Yes cannot hand the game over.
+function UI_Engine.manual_went_online()
+    if UI_Engine._manual_hot_confirm_open and UI_Engine._manual_votes == nil then
+        UI_Engine.open_manual_vote(nil)
+    end
+end
 
 ---Bumped on every open and close, so an old timeout cannot close a newer vote.
 UI_Engine._manual_vote_token = 0
@@ -1903,6 +1931,7 @@ end
 ---Close an online vote: hide the panel, forget the votes, stop the timeout.
 function UI_Engine.close_manual_vote()
     UI_Engine._manual_votes = nil
+    UI_Engine._manual_hot_confirm_open = false
     UI_Engine._manual_vote_token = UI_Engine._manual_vote_token + 1
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
     UI_Engine.menu_set_attr("engineManualConfirm", "visibility", "")
@@ -1987,8 +2016,14 @@ _G.onManualPlayConfirm = function(player)
         UI_Engine.paint_manual_toggle()
         return
     end
-    local votes = UI_Engine._manual_votes
     local seat = UI_Engine._clicker_seat(player)
+    -- Review R-S4: a confirm opened in hot seat (no vote) that a seated player
+    -- answers after the table went online is a vote, not a hand-over: reopen
+    -- it as one and count this Yes. A scripted Yes (no seat) still hands over.
+    if State.hot_seat == false and UI_Engine._manual_votes == nil and seat ~= nil then
+        UI_Engine.open_manual_vote(player)
+    end
+    local votes = UI_Engine._manual_votes
     if votes ~= nil and seat ~= nil then
         votes[seat] = true
         local waiting_for = nil
@@ -2037,6 +2072,7 @@ _G.onManualPlayCancel = function(player)
         )
         return
     end
+    UI_Engine._manual_hot_confirm_open = false
     UI_Engine.menu_set_attr("engineManualConfirm", "active", "false")
 end
 
@@ -2131,14 +2167,48 @@ end
 ---while some seat is a bot (or an agent). Two humans online have no bot to
 ---control, and the button read as a control over the other player.
 ---@return boolean
+---S193 F5: and online while Blue's seat is ABSENT in a locked game
+---(Bridge.seat_absent): Red may then hand the empty seat to the bot
+---(UI_Engine.red_may_seat_blue_bot).
 function UI_Engine.bot_toggle_visible()
     if State.hot_seat ~= false then
+        return true
+    end
+    if UI_Engine.blue_seat_absent() then
         return true
     end
     if Bridge and Bridge.any_bot_seat then
         return (Bridge.any_bot_seat()) == true
     end
     return (State.is_bot and (State.is_bot("player1") or State.is_bot("player2"))) == true
+end
+
+---S193 F5: is Blue's seat absent in a locked online game? Never throws; a
+---build without Bridge.seat_absent reads false.
+---@return boolean
+function UI_Engine.blue_seat_absent()
+    if not (Bridge and Bridge.seat_absent) then
+        return false
+    end
+    local ok, absent = pcall(Bridge.seat_absent, "player2")
+    return ok and absent == true
+end
+
+---S193 F5: may `colour` (online, not Blue) flip the Blue seat? Only Red, and
+---only while Blue's seat is absent (Blue left a locked online game). Only
+---Blue can be a bot (the bot plays Blue), so an empty Red seat continues
+---through the manual-play vote instead, which waits only for seated seats.
+---@param colour string|nil
+---@return boolean
+function UI_Engine.red_may_seat_blue_bot(colour)
+    local red = (State.players.player1 and State.players.player1.color) or "Red"
+    return colour ~= nil and colour == red and UI_Engine.blue_seat_absent()
+end
+
+---S193 F5: paint the toggle panel's visibility from the predicate. Called by
+---UI_Engine.update and by the seat-map callbacks (a seat emptying shows it).
+function UI_Engine.paint_bot_toggle()
+    UI.setAttribute("engineBotToggle", "active", UI_Engine.bot_toggle_visible() and "true" or "false")
 end
 
 ---Update all HUD values from current State.
@@ -2210,7 +2280,7 @@ function UI_Engine.update()
     -- S81 (BOT-f): the same projection-of-State rule for the bot toggle.
     UI.setAttribute("engineBotToggleBtn", "text", UI_Engine.bot_toggle_label())
     -- S193 (6.9): online with no bot seat, the toggle panel hides.
-    UI.setAttribute("engineBotToggle", "active", UI_Engine.bot_toggle_visible() and "true" or "false")
+    UI_Engine.paint_bot_toggle()
     -- S95 B2: the manual-play button, the same rule again.
     UI_Engine.paint_manual_toggle()
 
@@ -2348,7 +2418,10 @@ function onBotSeatToggle(player)
         return
     end
     local blue = (State.players.player2 and State.players.player2.color) or "Blue"
-    if State.hot_seat == false and colour ~= nil and colour ~= blue then
+    -- S193 F5: Blue left a locked online game -- Red may hand the empty seat
+    -- to the bot (Blue takes it back from the toggle on return).
+    local for_absent_blue = State.hot_seat == false and UI_Engine.red_may_seat_blue_bot(colour)
+    if State.hot_seat == false and colour ~= nil and colour ~= blue and not for_absent_blue then
         printToAll(
             "[Bot] Only "
                 .. blue
@@ -2403,9 +2476,30 @@ function onBotSeatToggle(player)
         -- S193: an online vote left open closes with it too.
         UI_Engine.close_manual_vote()
     end
+    -- S193 F5: on a table that has been locked online the seat map is re-read
+    -- at once -- the bot seat lifts the lock, so the table becomes one human
+    -- and a bot (or, flipped back, the empty seat waits again). The repaint
+    -- re-shows a prompt painted as "Waiting for ..." (it is the bot's now) and
+    -- clears restrictions left from the online paint.
+    if State.online_locked == true and UI_Decision and UI_Decision._repaint_seat_map then
+        pcall(UI_Decision._repaint_seat_map)
+    end
     local d = State.pending_decision
     if d and d.player_key == "player2" and UI_Decision and UI_Decision.show then
         pcall(UI_Decision.show, d)
+    end
+    if for_absent_blue and now then
+        printToAll(
+            "[Bot] "
+                .. tostring(colour)
+                .. " handed the empty "
+                .. blue
+                .. " seat to the bot. "
+                .. blue
+                .. " can take it back from the toggle on return.",
+            { r = 0.6, g = 0.85, b = 1 }
+        )
+        return
     end
     printToAll("[Bot] Blue is now " .. (now and "played by the bot." or "a human seat."), { r = 0.6, g = 0.85, b = 1 })
 end
@@ -2586,6 +2680,76 @@ function UI_Decision.bot_owns_prompt()
     return (seat ~= nil and State.is_bot and State.is_bot(seat)) == true
 end
 
+---Review R-S1 (ui part): is the prompt's seat ABSENT -- an online game (kept
+---online by F2's State.online_locked) whose owning human has left their seat?
+---Then the prompt is not opened to anyone: it reads "Waiting for <Color> to
+---return to their seat", shows no buttons, and a coloured click is refused
+---(_prompt_owner_ok). Scripted answers (no colour: the bot, the drivers) still
+---go through, and handing the seat to the bot (a bot seat is never absent) or
+---the manual-play vote is how the table moves on. Hot seat, a bot seat, and a
+---build without Bridge.seat_absent all read false: the fall-open stays.
+---@param pk string|nil defaults to the painted owner
+---@return boolean
+function UI_Decision.owner_absent(pk)
+    pk = pk or _current_prompt_owner
+    if State.hot_seat ~= false or pk == nil then
+        return false
+    end
+    if State.is_bot and State.is_bot(pk) then
+        return false
+    end
+    if not (Bridge and Bridge.seat_absent) then
+        return false
+    end
+    local ok, absent = pcall(Bridge.seat_absent, pk)
+    return ok and absent == true
+end
+
+---The text an absent seat's prompt shows everyone.
+---@param pk string
+---@return string
+function UI_Decision.absent_text(pk)
+    local colour = (State.players[pk] and State.players[pk].color) or tostring(pk)
+    return "Waiting for " .. colour .. " to return to their seat"
+end
+
+---Whether the prompt on screen was last painted as an absent seat's. Read by
+---_repaint_prompt_visibility to re-show the prompt when that changes.
+UI_Decision._absent_painted = false
+
+---Re-show whatever owns the prompt panel (the pending decision, or the
+---placement confirm / banner), so an absent-seat paint is replaced by the real
+---prompt when the seat is taken again, and the other way round. A confirm
+---dialog that was open (bid / deploy / place / equip) is CANCELLED back to its
+---step: its text and card handle are not kept anywhere it could be repainted
+---from, and the cancel paths re-show the decision themselves.
+function UI_Decision._reshow_current()
+    if UI_Decision._placement_pending then
+        pcall(UI_Decision.show_placement_confirm, UI_Decision._placement_pending)
+        return
+    end
+    local confirms = {
+        { UI_Decision.is_bid_confirm_active, UI_Decision.resolve_bid_confirm },
+        { UI_Decision.is_deploy_confirm_active, UI_Decision.resolve_deploy_confirm },
+        { UI_Decision.is_place_confirm_active, UI_Decision.resolve_place_confirm },
+        { UI_Decision.is_equip_confirm_active, UI_Decision.resolve_equip_confirm },
+    }
+    for _, c in ipairs(confirms) do
+        if c[1] and c[1]() then
+            pcall(c[2], "cancel")
+            return
+        end
+    end
+    local d = State.pending_decision
+    if d then
+        pcall(UI_Decision.show, d)
+        return
+    end
+    if State.placement and State.placement.stage and State.placement.stage ~= "done" then
+        pcall(UI_Decision._show_placement_stage_banner)
+    end
+end
+
 ---The prompt the last refusal line was printed for (one line per prompt).
 UI_Decision._bot_click_noted = nil
 
@@ -2700,6 +2864,12 @@ local function _prompt_owner_ok(clicking_color)
     if State.hot_seat ~= false then
         return true
     end
+    -- Review R-S1: an ABSENT seat's prompt (sticky online, owner gone) is not
+    -- opened to the remaining human. Before the fall-open below, which would
+    -- otherwise hand it to them. A scripted call (nil colour) still answers.
+    if clicking_color ~= nil and UI_Decision.owner_absent() then
+        return false
+    end
     local color = _prompt_owner_color()
     if not color then
         -- Fall open: no single owner, an owner with no configured colour, or
@@ -2712,6 +2882,16 @@ local function _prompt_owner_ok(clicking_color)
     -- (which lets a nil colour through). ui_spec pins it ("is a no-op when
     -- called with no arguments", and the arg2-shape guard): a click that
     -- cannot say who made it must not answer a seated player's prompt.
+    --
+    -- Review R-D5 / R-S5: this difference from the world doors is DELIBERATE
+    -- and stays. The world doors (main.lua's _drop_owner_ok, the dice gate,
+    -- Bridge.seat_ok) let a nil colour through because their nil-colour
+    -- callers are real: the bot and the S68/agent drivers move objects and
+    -- answer through those doors with no Player. The HUD buttons never get a
+    -- nil colour from TTS -- a real click always carries the clicking Player --
+    -- so a nil here is a script, and a script must not answer a seated human's
+    -- prompt. The bot's nil-colour calls are unaffected: a bot seat is not a
+    -- seated human, so its own prompts fell open above.
     if clicking_color == nil then
         return false
     end
@@ -2961,7 +3141,10 @@ local function _paint_seat_cue()
     -- Keyed on the message, not just the owner: the same owner reads
     -- differently once their seat empties or fills, and _repaint_prompt_
     -- visibility runs this again on exactly those seat-map callbacks.
-    local cue_key = pk .. (fell_open and "|unseated" or "")
+    -- Review R-S1: an ABSENT seat's prompt is not open to anyone (see
+    -- UI_Decision.owner_absent), so the fell-open line would be false there.
+    local absent = fell_open and UI_Decision.owner_absent(pk)
+    local cue_key = pk .. (absent and "|absent" or (fell_open and "|unseated" or ""))
     if cue_key ~= _seat_toast_owner then
         _seat_toast_owner = cue_key
         -- Silenced while the in-TTS harness is running. This paint sits in
@@ -2973,7 +3156,9 @@ local function _paint_seat_cue()
         -- forgotten by the next one.
         if broadcastToAll and not (TestRunner and TestRunner._running) then
             local msg = "SEAT HAND-OFF — " .. label .. ": the prompt on screen is yours."
-            if fell_open then
+            if absent then
+                msg = "SEAT EMPTY — " .. label .. " is not seated; the game waits for them to return."
+            elseif fell_open then
                 msg = "SEAT EMPTY — " .. label .. " is not seated; this prompt is open to whoever answers it."
             end
             pcall(broadcastToAll, msg, rgb)
@@ -3014,6 +3199,15 @@ end
 -- known reaction types (so the rule is greppable and pinned by spec), and the
 -- texts are an ALLOWLIST, so a type nobody listed -- a reaction added later --
 -- paints nothing either.
+--
+-- THE ONE EXCEPTION (review R-D4), and it lives outside this panel:
+-- Legacies._tell_damage_waiting (effects/legacies.lua) privately tells the
+-- other seat "Waiting for <seat>: a reaction to the damage" when an
+-- andravons_protection prompt holds their damage. That does disclose that the
+-- seat can react -- accepted, because Andravon's Protection is a LEGACY, face
+-- up on the table from the start of the game, so the other seat already knows
+-- it is held; the line names no hand card and is not sent for any other
+-- reaction. Do not generalise it to a reaction that can come from a hand.
 --
 -- The one wider rule: during an activation, an `action_*` prompt of the
 -- ACTIVATING seat (its target pickers, its skill steps) reads "Blue is
@@ -3245,6 +3439,23 @@ local function _repaint_prompt_visibility()
         pcall(Bridge.refresh_hot_seat)
     end
     local is_online = State.hot_seat == false
+    -- S193 F5: a seat emptying (or taken again) shows or hides the Blue
+    -- Human/Bot toggle (Red may hand an absent Blue to the bot).
+    if UI_Engine and UI_Engine.paint_bot_toggle then
+        pcall(UI_Engine.paint_bot_toggle)
+    end
+    -- Review R-S4: a hot-seat manual-play confirm still open becomes a vote.
+    if is_online and not was_online then
+        UI_Engine.manual_went_online()
+    end
+    -- Review R-S1: the owner's seat emptied (or was taken again) under the
+    -- prompt on screen -- re-show it, so it reads "Waiting for ..." with no
+    -- buttons, or gets its real text and buttons back. The re-show repaints
+    -- the visibility, the cue and the waiting line itself.
+    if is_online and _current_prompt_owner and UI_Decision.owner_absent() ~= (UI_Decision._absent_painted == true) then
+        UI_Decision._reshow_current()
+        return
+    end
     if is_online and State.pending_decision then
         _set_all_panel_visibility(_prompt_visibility_color())
         -- The badge reads the SAME seat map as the write above, so it inherits
@@ -3274,6 +3485,9 @@ local function _repaint_prompt_visibility()
         UI_Decision.clear_waiting()
     end
 end
+
+---S193 F5: the same repaint, for onBotSeatToggle (declared above this local).
+UI_Decision._repaint_seat_map = _repaint_prompt_visibility
 
 ---TTS lifecycle callback: fired when a seated player's colour changes
 ---(e.g. a hand-off, or a player picking a different seat). See
@@ -3617,6 +3831,17 @@ function UI_Decision.show(d)
         UI.setAttribute("enginePromptText", "text", UI_Decision.bot_thinking_text(d.player_key))
         UI.setAttribute("enginePrompt", "active", "true")
         UI_Decision.hide_bot_pickers()
+    elseif UI_Decision.owner_absent() then
+        -- Review R-S1: after the handler too, so whatever pickers or buttons
+        -- it painted after _show_hud_prompt are taken down, and the world
+        -- target buttons go (a re-show redraws them when the seat returns).
+        UI.setAttribute("enginePromptText", "text", UI_Decision.absent_text(_current_prompt_owner))
+        UI.setAttribute("enginePrompt", "active", "true")
+        UI_Decision.hide_bot_pickers()
+        UI_Decision._absent_painted = true
+        if Bridge and Bridge.clear_unit_buttons then
+            pcall(Bridge.clear_unit_buttons)
+        end
     end
     -- S193 (2.3): a turn-owner prompt moves the turn strip to its seat
     -- (UI_Engine.turn_strip_seat), so the HUD repaints here -- the deploy-order
@@ -3763,9 +3988,19 @@ function UI_Decision.hide()
     -- S193 (O6): the three action panels joined the restricted list, so their
     -- clear is here too (UNCONDITIONAL, the same latch argument). Their
     -- `active` is left alone on purpose -- see UI_Decision.reset_action_panels.
-    UI.setAttribute("engineSkills", "visibility", "")
-    UI.setAttribute("engineActiveRelics", "visibility", "")
-    UI.setAttribute("engineLegacies", "visibility", "")
+    --
+    -- Review R-H3: ONLINE the clear is skipped. Because `active` is left alone,
+    -- clearing the restriction here opened the owner's skills / relics /
+    -- legacies to every colour (spectators too) for the gap between this
+    -- resolve and the next prompt's paint. The latch argument is still met
+    -- without it: _show_hud_prompt writes these three on every paint (with an
+    -- unconditional "" in hot seat), _repaint_prompt_visibility clears them on
+    -- the online -> hot-seat flip, and main.lua's onLoad resets them.
+    if State.hot_seat ~= false then
+        UI.setAttribute("engineSkills", "visibility", "")
+        UI.setAttribute("engineActiveRelics", "visibility", "")
+        UI.setAttribute("engineLegacies", "visibility", "")
+    end
     -- S25 Stage C: the seat badge goes with the panel. UNCONDITIONAL, same
     -- latch argument as the visibility clears above -- a badge left naming the
     -- seat of a prompt that is no longer on screen is worse than a stale
@@ -3778,6 +4013,7 @@ function UI_Decision.hide()
     _relic_claim_sub_step = nil
     _relic_claim_selection = nil
     _current_prompt_owner = nil
+    UI_Decision._absent_painted = false
 end
 
 ---Resolve the current decision: hide prompt, forward choice to State.
@@ -3798,10 +4034,17 @@ end
 
 local function _show_hud_prompt(text, btn1_label, btn2_label)
     -- S81 (BOT-l): a bot seat's prompt shows who is deciding, and no buttons.
+    local absent = false
     if UI_Decision.bot_owns_prompt() then
         text = UI_Decision.bot_thinking_text(UI_Decision.prompt_seat())
         btn1_label, btn2_label = nil, nil
+    elseif UI_Decision.owner_absent() then
+        -- Review R-S1: an absent seat's prompt names who is awaited, no buttons.
+        absent = true
+        text = UI_Decision.absent_text(_current_prompt_owner)
+        btn1_label, btn2_label = nil, nil
     end
+    UI_Decision._absent_painted = absent
     UI.setAttribute("enginePromptText", "text", text)
     UI.setAttribute("enginePromptBtn1", "active", btn1_label and "true" or "false")
     if btn1_label then

@@ -1133,6 +1133,10 @@ function Bridge.return_standee_to_origin(standee_guid)
     if Bridge.cancel_standee_flight then
         Bridge.cancel_standee_flight(standee_guid)
     end
+    -- S193 review R-D8: the tooltip follows the model off the table. Both the
+    -- tray park and the pool-bag fallback below get "RSS_Model" back (the
+    -- author's sweeps key on it) before the model moves.
+    Bridge._retag_returning_standee(standee)
 
     local notes = ""
     pcall(function()
@@ -1174,6 +1178,22 @@ function Bridge.return_standee_to_origin(standee_guid)
         destroyObject(standee)
     end)
     return false
+end
+
+---S193 review R-D8: a standee leaving the table (to its tray slot, back to
+---where a claim took it from, or into the miniature pool) still carries the
+---stat line Bridge.label_standee wrote at bind. Put "RSS_Model" back -- what
+---the author's Play Again sweep and precon setup key on -- on EVERY return, so
+---a model off the table always reads the same. Every caller sends the model
+---away from its unit (a defeated unit is still in State.units when
+---Combat._finalize_defeat parks it, so "is it still bound" is not a usable
+---test); a model claimed again is relabelled at its next bind
+---(Bridge.place_unit, the claim callbacks). Never throws.
+---@param standee userdata|table|nil
+function Bridge._retag_returning_standee(standee)
+    if standee and Bridge.unlabel_standee then
+        Bridge.unlabel_standee(standee)
+    end
 end
 
 -- Backwards-compat alias. Older call sites (and specs) used the old name;
@@ -2138,6 +2158,7 @@ function Bridge.release_claimed_standee(standee_guid)
     end
     local moved = false
     Bridge.cancel_standee_flight(standee_guid) -- S98: the release owns it now
+    Bridge._retag_returning_standee(obj) -- S193 review R-D8
     pcall(function()
         obj.setLock(false)
     end)
@@ -7828,8 +7849,10 @@ function Bridge.return_bid_card_to_hand(player_key, card_obj)
     end
     -- S193 (online fix 2.1): home again, so no longer hidden from the
     -- opponent. Before the hand-zone lookup, for the face-up restore's reason.
-    if Bridge.reveal_card then
-        pcall(Bridge.reveal_card, card_obj)
+    -- S193 review R-H1: hidden for the flight (it is turned face up below),
+    -- lifted once it has landed in the hand (Bridge._reveal_on_hand_arrival).
+    if Bridge._reveal_on_hand_arrival then
+        pcall(Bridge._reveal_on_hand_arrival, player_key, card_obj)
     end
     pcall(function()
         local r = card_obj.getRotation and card_obj.getRotation() or nil
@@ -8159,8 +8182,21 @@ end
 ---behaviour that shipped for the entire life of the project), while a
 ---wrong `false` hides a prompt behind a colour nobody is sitting at, which
 ---is a silent game freeze. So every uncertain answer resolves to true.
----@return boolean hot_seat true = hot seat / solo / unknown, false = two seated humans
+---
+---S193 R-S1 (sticky online): while the table is LOCKED online
+---(Bridge.online_locked: a game in progress that has had two seated humans,
+---and no bot seat), this keeps answering false whoever is seated. The
+---asymmetry above is about a table that never was online; once it has been,
+---a wrong `true` is the worse error -- switch_seat_for_player would move the
+---remaining human into the empty seat (and its hand), and every per-seat gate
+---would open. A prompt owned by the empty seat waits for it instead
+---(Bridge.seat_ok, Bridge.seat_absent). Both colours must still be configured:
+---an owner with no colour can never be gated to a seat.
+---@return boolean hot_seat true = hot seat / solo / unknown, false = two seated humans (or locked online)
 function Bridge.detect_hot_seat()
+    if Bridge.online_locked() and Bridge._both_colours_configured() then
+        return false
+    end
     local ok, both_seated = pcall(function()
         for _, pk in ipairs({ "player1", "player2" }) do
             local pdata = State.players and State.players[pk]
@@ -8199,11 +8235,25 @@ end
 function Bridge.refresh_hot_seat()
     local previous = State.hot_seat
     local hot_seat = State.set_hot_seat(Bridge.detect_hot_seat())
-    -- S193: a card hidden from one colour online would stay hidden from the
-    -- single hot-seat human once switch_seat_for_player moves them into that
-    -- colour. Falling back to hot seat clears every hide the engine made.
-    if hot_seat and Bridge.reveal_all_hidden_cards then
-        Bridge.reveal_all_hidden_cards()
+    -- S193 R-S1: two seated humans in a game in progress lock the table online
+    -- for the rest of that game (State.online_locked; cleared by State.init,
+    -- i.e. a new game, Play Again and the manual hand-over). Not before the
+    -- game has started: the seeker menu is no game yet, and nothing there is
+    -- hidden or owned.
+    if hot_seat == false and Bridge._game_in_progress() then
+        State.online_locked = true
+    end
+    -- S193 R-H4. With the lock, the only fall back to hot seat in a game is a
+    -- bot taking the empty seat (the lock gives way to a bot seat), and then
+    -- nothing needs revealing: every hide is "from all but the owner", the
+    -- bot's cards stay out of the human's sight and the human's are theirs.
+    -- A fall back with NO bot seat (an unlocked table) suspends the hides --
+    -- switch_seat_for_player may move the single human into either colour --
+    -- and keeps them tracked; going online again re-applies them.
+    if hot_seat and not Bridge.any_bot_seat() and Bridge.suspend_hidden_cards then
+        Bridge.suspend_hidden_cards()
+    elseif hot_seat == false and previous ~= false and Bridge.rehide_tracked_cards then
+        Bridge.rehide_tracked_cards()
     end
     if previous ~= hot_seat and printToAll then
         if hot_seat then
@@ -8318,7 +8368,13 @@ end
 ---  2. `player_color` nil (the bot, the S68 drivers, an agent exec) -> true;
 ---  3. `owner` resolves to no colour (nil, or a player_key with no colour) -> true;
 ---  4. nobody is seated at the owner's colour (a bot seat, a disconnect), or
----     the seat map cannot be read -> true (the fall-open rule);
+---     the seat map cannot be read -> true (the fall-open rule) -- EXCEPT
+---  4a. (S193 R-S1) the owner's seat is ABSENT in a locked online game
+---     (Bridge.seat_absent: no bot seat, the colour configured and read as
+---     empty) -> false plus the owner's colour: the thing waits for that
+---     human to come back rather than opening to the other seat. A bot seat
+---     lifts the lock (Bridge.online_locked), so a bot / agent seat and an
+---     unlocked table keep arm 4;
 ---  5. otherwise true only when `player_color` IS the owner's colour; a refusal
 ---     returns false plus the owner's colour, for the refusal line.
 ---
@@ -8328,13 +8384,16 @@ end
 ---line; the drop door prints nothing and returns a third value). A caller keeps
 ---its own bot arm in front of this call.
 ---
----Differences from those two, measured 2026-12-05 (callers that delegate must
----decide on arm 2): both existing predicates REFUSE a nil colour online when the
----owner is seated (`nil == color` is false); this one allows it, per the S193
----brief. `_prompt_owner_ok` reads the PAINTED owner (_current_prompt_owner),
----`_drop_owner_ok` the decision's player_key -- here the caller passes the
----owner. `_drop_owner_ok` pcalls the seat read and `_prompt_owner_ok` does not;
----this one pcalls (a throw falls open).
+---How the callers differ (R-D3, re-measured 2026-12-05 review):
+---  * `_drop_owner_ok` (main.lua) DELEGATES here after its bot arm, so it now
+---    lets a nil colour through like arm 2 (a scripted drop);
+---  * `_prompt_owner_ok` (ui.lua) still REFUSES a nil colour online while the
+---    owner is seated -- the one deliberate difference: a HUD click that
+---    cannot say who made it must not answer a seated player's prompt. It
+---    reads the PAINTED owner (_current_prompt_owner) and passes it here;
+---    for an unseated owner it decides without calling this (see its own
+---    comment), so arm 4a reaches the HUD through Bridge.seat_absent.
+---This one pcalls the seat read (a throw falls open).
 ---@param player_color string|nil the colour that acted (nil = scripted)
 ---@param owner_pk_or_color string|nil "player1"/"player2" or a seat colour
 ---@return boolean ok
@@ -8351,6 +8410,9 @@ function Bridge.seat_ok(player_color, owner_pk_or_color)
         return true
     end
     if not Bridge._color_seated(color) then
+        if Bridge.seat_absent(owner_pk_or_color) then
+            return false, color
+        end
         return true
     end
     if player_color == color then
@@ -8394,10 +8456,123 @@ function Bridge.tell(color_or_pk, msg, rgb)
     return ok and true or false
 end
 
----GUIDs of cards the engine hid with setHiddenFrom (S193), so a reveal and the
----fall back to hot seat can clear exactly those.
----@type table<string, boolean>
+---S193 R-S1: is the table LOCKED online right now? True when State.online_locked
+---is set (Bridge.refresh_hot_seat sets it once a game in progress has had two
+---seated humans) and NO seat is a bot. A bot seat (the owner handed the empty
+---seat to the bot, or an agent seat) lifts the lock without clearing it: the
+---table is then a one-human bot game and behaves exactly as one today. Never
+---throws.
+---@return boolean
+function Bridge.online_locked()
+    if not (State and State.online_locked == true) then
+        return false
+    end
+    local ok, bot = pcall(Bridge.any_bot_seat)
+    return not (ok and bot)
+end
+
+---Both seats have a configured colour.
+---@return boolean
+function Bridge._both_colours_configured()
+    for _, pk in ipairs({ "player1", "player2" }) do
+        local p = State.players and State.players[pk]
+        if not (type(p) == "table" and p.color) then
+            return false
+        end
+    end
+    return true
+end
+
+---A game is in progress: the seekers are confirmed (State.setup_started) or the
+---phase machine is past setup -- the same test main.lua's onLoad uses.
+---@return boolean
+function Bridge._game_in_progress()
+    return State.setup_started == true or (State.current_phase ~= nil and State.current_phase ~= "setup")
+end
+
+---S193 R-S1: is `pk`'s seat EMPTY in a locked online game -- a human who left
+---(a disconnect, a colour change), whose prompts, rolls, drops and doors now
+---wait for them instead of falling open to the other seat?
+---
+---Contract (for ui.lua's waiting line, "Waiting for <Color> to return to their
+---seat", and every seat gate through Bridge.seat_ok):
+---  * true only when ALL hold: the table is online (State.hot_seat == false),
+---    it is locked (Bridge.online_locked: no bot seat), `pk` is a seat whose
+---    colour is configured and not a bot, and nobody is seated at that colour;
+---  * false otherwise -- hot seat, unlocked online, a bot / agent seat, a
+---    seated colour, an unknown key, nil. A throwing seat read reads false.
+---Accepts a player_key or a seat colour. Never throws.
+---@param pk_or_color string|nil "player1"/"player2" or a seat colour
+---@return boolean absent
+---@return string|nil color the absent seat's colour, only when absent
+function Bridge.seat_absent(pk_or_color)
+    if State.hot_seat ~= false or not Bridge.online_locked() then
+        return false
+    end
+    local pk = nil
+    for _, k in ipairs({ "player1", "player2" }) do
+        local p = State.players and State.players[k]
+        if k == pk_or_color or (type(p) == "table" and p.color ~= nil and p.color == pk_or_color) then
+            pk = k
+        end
+    end
+    -- (A bot / agent seat needs no check here: any bot seat lifts the lock.)
+    if not pk then
+        return false
+    end
+    local color = Bridge._seat_color_of(pk)
+    if not color then
+        return false
+    end
+    -- Only a READ that says "nobody there" counts as absent; a throwing seat
+    -- map is not evidence (Bridge._color_seated would read it as unseated).
+    local ok, empty = pcall(function()
+        local p = Player[color]
+        return p ~= nil and p.seated ~= true
+    end)
+    if not (ok and empty) then
+        return false
+    end
+    return true, color
+end
+
+---The colours a card is hidden from: every TTS colour but the owner's
+---(spectators and Black included -- R-H4).
+Bridge.ALL_SEAT_COLOURS =
+    { "White", "Brown", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Grey", "Black" }
+
+---Every colour except `own`.
+---@param own string
+---@return string[]
+function Bridge._colours_except(own)
+    local out = {}
+    for _, c in ipairs(Bridge.ALL_SEAT_COLOURS) do
+        if c ~= own then
+            table.insert(out, c)
+        end
+    end
+    return out
+end
+
+---GUIDs of cards the engine hid with setHiddenFrom (S193), so a reveal can
+---clear exactly those. Each entry is { owner = <colour>, gen = <n> } (a legacy
+---`true` reads as tracked with no owner). `gen` changes on every hide, so a
+---delayed reveal (a card arriving in its hand) cannot clear a newer hide.
+---
+---NOT SAVED (R-H4). After a reload (a Global re-push or a save load) this
+---table starts empty, so nothing is tracked. NOT MEASURED: whether TTS keeps a
+---setHiddenFrom on an object across a load. If it does not, a card hidden at
+---save time (a staged deploy card, a bid card) comes back visible to everyone
+---until it is picked up again (main.lua's pickup door hides it anew). If it
+---does, the card stays hidden from all but its owner, untracked: online,
+---Bridge.reveal_card still clears it when it goes public (it clears whatever
+---it is handed online); in hot seat an untracked card is not cleared, and
+---Bridge.rehide_tracked_cards / suspend_hidden_cards cannot reach it.
+---@type table<string, table|boolean>
 Bridge._hidden_card_guids = Bridge._hidden_card_guids or {}
+
+---Bumped on every hide (see _hidden_card_guids' `gen`).
+local _hide_gen = 0
 
 ---Read a card's GUID, or nil. Never throws.
 ---@param card_obj any
@@ -8412,16 +8587,21 @@ function Bridge._card_guid_of(card_obj)
     return nil
 end
 
----S193: hide a card's face from the OPPONENT of `owner_pk` while it is out of
+---S193: hide a card's face from everyone but its OWNER while it is out of
 ---its owner's hand (a staged deploy card, a bid card in flight).
+---
+---R-H4: from EVERY colour except the owner's -- the opponent, spectators
+---(Grey, the unused seat colours) and Black alike -- not just the opponent.
 ---
 ---ONLINE ONLY. In hot seat this is a no-op returning false: setHiddenFrom keys
 ---on a colour, and Bridge.switch_seat_for_player moves the single human
 ---between Red and Blue, so a per-colour hide would hide the card from the
 ---wrong person (bridge.lua's blind-bid note, "WHY ROTATION AND NOT
 ---setInvisibleTo / setHiddenFrom"). Online each colour is one person, so it is
----exact. The hide is recorded; Bridge.reveal_card clears it, and a fall back to
----hot seat (Bridge.refresh_hot_seat) clears them all.
+---exact. The hide is recorded with its owner; Bridge.reveal_card clears it,
+---Bridge.suspend_hidden_cards lifts it on a fall back to hot seat with no bot
+---seat, and Bridge.rehide_tracked_cards puts it back when the table goes
+---online again.
 ---@param card_obj userdata|table|nil the TTS card
 ---@param owner_pk string|nil the card owner's player_key (or colour)
 ---@return boolean hidden
@@ -8433,34 +8613,34 @@ function Bridge.hide_card_from_opponent(card_obj, owner_pk)
     if not own then
         return false
     end
-    local opponent = nil
+    local is_seat = false
     for _, pk in ipairs({ "player1", "player2" }) do
         local c = State.players and State.players[pk] and State.players[pk].color
         if c == own then
-            local other = (pk == "player1") and "player2" or "player1"
-            opponent = State.players[other] and State.players[other].color
+            is_seat = true
         end
     end
-    if not opponent then
+    if not is_seat then
         return false
     end
     local ok = pcall(function()
-        card_obj.setHiddenFrom({ opponent })
+        card_obj.setHiddenFrom(Bridge._colours_except(own))
     end)
     if not ok then
         return false
     end
     local g = Bridge._card_guid_of(card_obj)
     if g then
-        Bridge._hidden_card_guids[g] = true
+        _hide_gen = _hide_gen + 1
+        Bridge._hidden_card_guids[g] = { owner = own, gen = _hide_gen }
     end
     return true
 end
 
----S193: show a card to everyone again (deploy confirm, the bid reveal, a card
----going back to its hand). Online it always clears; in hot seat it clears only
----a card the engine hid (the table fell back mid-hide), otherwise a no-op
----returning false. Never throws.
+---S193: show a card to everyone again (deploy confirm, the bid reveal, a pile,
+---a unit or attachment on the table). Online it always clears; in hot seat it
+---clears only a card the engine hid (tracked), otherwise a no-op returning
+---false. Never throws.
 ---@param card_obj userdata|table|nil
 ---@return boolean cleared
 function Bridge.reveal_card(card_obj)
@@ -8481,7 +8661,109 @@ function Bridge.reveal_card(card_obj)
     return ok and true or false
 end
 
----S193: clear every hide the engine made (the fall back to hot seat, a reset).
+---S193 R-H1: a card is on its way back to `player_key`'s hand.
+---
+---  * a card the engine hid for THAT seat (the tracked owner is the hand's
+---    colour) keeps its hide for the flight -- it used to be cleared as the
+---    flight started, so it flew face up across the table -- and the hide
+---    is lifted once the card has stopped moving (the hand bar shows a hand
+---    card to its owner only). A newer hide made meanwhile (the owner picked
+---    it up again) is left alone (`gen`);
+---  * a card going to ANOTHER seat's hand is revealed now (it is no longer
+---    its old owner's secret, and the new owner must be able to read it);
+---  * an untracked card: Bridge.reveal_card as before (online it clears).
+---Never throws.
+---@param player_key string the seat whose hand the card is going to
+---@param card_obj userdata|table|nil
+function Bridge._reveal_on_hand_arrival(player_key, card_obj)
+    if not card_obj then
+        return
+    end
+    local g = Bridge._card_guid_of(card_obj)
+    local entry = g and Bridge._hidden_card_guids[g]
+    local dest = Bridge._seat_color_of(player_key)
+    if type(entry) ~= "table" or entry.owner == nil or entry.owner ~= dest then
+        pcall(Bridge.reveal_card, card_obj)
+        return
+    end
+    local gen = entry.gen
+    local function still_this_hide()
+        local now = Bridge._hidden_card_guids[g]
+        return type(now) == "table" and now.gen == gen
+    end
+    local function lift()
+        if still_this_hide() then
+            pcall(Bridge.reveal_card, card_obj)
+        end
+    end
+    local function landed()
+        if not still_this_hide() then
+            return true
+        end
+        local ok, moving = pcall(function()
+            return card_obj.isSmoothMoving()
+        end)
+        -- A handle that cannot say (destroyed, a stand-in) counts as landed.
+        return not (ok and moving == true)
+    end
+    if not (Wait and Wait.condition and Wait.frames) then
+        lift()
+        return
+    end
+    -- One frame first: callers schedule this BEFORE their setPositionSmooth
+    -- (so a missing hand zone cannot leave the hide on), and a condition read
+    -- in the same frame would see a card that has not started moving yet.
+    local ok = pcall(Wait.frames, function()
+        if not pcall(Wait.condition, lift, landed, Bridge.HAND_ARRIVAL_TIMEOUT_S, lift) then
+            lift()
+        end
+    end, 1)
+    if not ok then
+        lift()
+    end
+end
+
+---Seconds a hand-bound flight may take before its hide is lifted anyway.
+Bridge.HAND_ARRIVAL_TIMEOUT_S = 5
+
+---S193 R-H4: lift every tracked hide but KEEP tracking it (a fall back to hot
+---seat with no bot seat: switch_seat_for_player may move the single human into
+---either colour). Bridge.rehide_tracked_cards puts them back. Never throws.
+---@return integer lifted
+function Bridge.suspend_hidden_cards()
+    local n = 0
+    for g in pairs(Bridge._hidden_card_guids) do
+        local obj = getObjectFromGUID and getObjectFromGUID(g) or nil
+        if obj and pcall(function()
+            obj.setHiddenFrom({})
+        end) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+---S193 R-H4: the table is online again: re-apply every tracked hide (from all
+---but its owner). An entry whose card is gone is dropped. Never throws.
+---@return integer rehidden
+function Bridge.rehide_tracked_cards()
+    local n = 0
+    for g, entry in pairs(Bridge._hidden_card_guids) do
+        local obj = getObjectFromGUID and getObjectFromGUID(g) or nil
+        local own = type(entry) == "table" and entry.owner or nil
+        if not obj then
+            Bridge._hidden_card_guids[g] = nil
+        elseif own and pcall(function()
+            obj.setHiddenFrom(Bridge._colours_except(own))
+        end) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+---S193: clear AND FORGET every hide the engine made (a new game, the manual
+---hand-over: Bridge.reset_session_caches). Never throws.
 ---@return integer cleared
 function Bridge.reveal_all_hidden_cards()
     local n = 0
@@ -8521,6 +8803,13 @@ end
 ---@param player_key string "player1" or "player2"
 function Bridge.switch_seat_for_player(player_key)
     if not State.hot_seat then
+        return
+    end
+    -- S193 R-S1: a table locked online never moves a human between seats --
+    -- being seated AS a player is what shows you that player's hand. Checked
+    -- on its own (not only through State.hot_seat) because the flag can read
+    -- true for a moment on a load path before refresh_hot_seat has run.
+    if Bridge.online_locked() then
         return
     end
     -- S35 RP-9. A bot's own prompt must not pull the human across: being
@@ -10714,7 +11003,7 @@ end
 ---it. Reactive swifts don't go through a drag-and-drop — the responder
 ---clicks a HUD button — so the engine fires on_card_discarded with
 ---source="reactive_swift" and the Bridge looks up the physical card in
----the responder's hand zone by name (same pattern as Spelleater).
+---the responder's hand zone by name, with a retry (Bridge.discard_hand_card_with_retry; S193 B17).
 ---@param data table on_card_discarded payload: {player_key, card_name, source}
 function Bridge._on_card_discarded_reactive_swift(data)
     if not data or data.source ~= "reactive_swift" then
@@ -12409,8 +12698,11 @@ function Bridge._place_card_obj_in_hand(player_key, card_obj, card_guid)
     -- hand bar already shows it to its owner only). Before the zone lookup,
     -- so a missing zone cannot leave the hide on. Every engine return to a
     -- hand lands here (move_card_to_hand, the deck takes).
-    if Bridge.reveal_card then
-        pcall(Bridge.reveal_card, card_obj)
+    -- S193 review R-H1: the hide now stays on for the flight and is lifted
+    -- once the card has landed (Bridge._reveal_on_hand_arrival); a card bound
+    -- for another seat's hand is revealed at once.
+    if Bridge._reveal_on_hand_arrival then
+        pcall(Bridge._reveal_on_hand_arrival, player_key, card_obj)
     end
     local hz_guid = Bridge._hand_zone_guids[player_key]
     local hand_zone = hz_guid and getObjectFromGUID(hz_guid) or nil
@@ -13405,11 +13697,76 @@ function Bridge.button_facing(obj, viewer_pk)
     return { 0, turn, 0 }
 end
 
+-- =========================================================
+-- S193 (online fix 6.11): crowded unit buttons
+-- =========================================================
+--
+-- Every unit button sits over its standee's centre and is 800 x 300 (1.6 x 0.6
+-- table units: a button `width` w spans w / 500, measured live in S139), so two
+-- standees closer than that showed overlapping Activate / Target buttons whose
+-- clicks landed on whichever was drawn on top. A button that would overlap one
+-- already painted in the same set is moved toward or away from the viewer by
+-- one button height, alternating, up to two steps; past that it stays centred.
+
+---Footprint of one unit button on the table, in table units.
+Bridge.UNIT_BUTTON_SPAN_X = 1.6
+Bridge.UNIT_BUTTON_SPAN_Z = 0.6
+---One spread step (a button height plus a sliver).
+Bridge.UNIT_BUTTON_STEP_Z = 0.65
+
+---The local z (in `obj`'s frame) for a button on `obj` that clears every
+---footprint in `placed` (a list of {x=, z=} world centres), and records the
+---chosen footprint in `placed`. 0 when nothing overlaps, when the standee's
+---pose cannot be read, or when it stands side-on (no step along the table's z).
+---Never throws.
+---@param obj userdata|table
+---@param placed table[]
+---@return number z
+function Bridge._spread_button_z(obj, placed)
+    local ok, pos, yaw, scale = pcall(function()
+        local p = obj.getPosition()
+        local r = obj.getRotation and obj.getRotation() or nil
+        local sc = obj.getScale and obj.getScale() or nil
+        return p, r and tonumber(r.y or r[2]) or 0, sc and tonumber(sc.z or sc[3]) or 1
+    end)
+    if not ok or type(pos) ~= "table" then
+        return 0
+    end
+    local px, pz = tonumber(pos.x or pos[1]), tonumber(pos.z or pos[3])
+    if not px or not pz then
+        return 0
+    end
+    local c = math.cos(math.rad(yaw or 0)) * ((scale and scale > 0) and scale or 1)
+    local step = Bridge.UNIT_BUTTON_STEP_Z
+    for _, dz in ipairs({ 0, step, -step, 2 * step, -2 * step }) do
+        local clash = false
+        for _, q in ipairs(placed) do
+            if
+                math.abs(q.x - px) < Bridge.UNIT_BUTTON_SPAN_X
+                and math.abs(q.z - (pz + dz)) < Bridge.UNIT_BUTTON_SPAN_Z
+            then
+                clash = true
+                break
+            end
+        end
+        if not clash then
+            if dz ~= 0 and math.abs(c) < 0.5 then
+                break -- side-on: a local z step would move it along x
+            end
+            table.insert(placed, { x = px, z = pz + dz })
+            return dz ~= 0 and (dz / c) or 0
+        end
+    end
+    table.insert(placed, { x = px, z = pz })
+    return 0
+end
+
 ---Show "Activate" buttons on each activatable unit's TTS model.
 ---@param pk string Player key
 ---@param list table[] Array of {unit_id, card_name, guid}
 function Bridge.show_activate_buttons(_pk, list)
     Bridge.clear_unit_buttons()
+    local placed = {}
     for _, entry in ipairs(list) do
         local obj = getObjectFromGUID(entry.guid)
         if obj then
@@ -13417,7 +13774,7 @@ function Bridge.show_activate_buttons(_pk, list)
                 click_function = "onUnitActivateClick",
                 function_owner = Global,
                 label = "Activate",
-                position = { 0, 2, 0 },
+                position = { 0, 2, Bridge._spread_button_z(obj, placed) },
                 rotation = Bridge.button_facing(obj, nil),
                 width = 800,
                 height = 300,
@@ -13442,6 +13799,7 @@ Bridge.SPLIT_BUTTON_Z = 0.8
 ---@param btn_type string "attack" or "charge"
 function Bridge.show_attack_target_buttons(list, btn_type)
     Bridge.clear_unit_buttons()
+    local placed = {}
     for _, entry in ipairs(list) do
         local unit = State.units[entry.unit_id]
         if unit then
@@ -13486,8 +13844,22 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                         { 0.75, 0.4, 0.05, 0.9 },
                         z
                     )
+                    -- 6.11: the pair is not moved; it still blocks its spot.
+                    pcall(function()
+                        local p = obj.getPosition()
+                        table.insert(placed, { x = p.x, z = p.z })
+                    end)
                 else
-                    paint("Target", "onUnitTargetClick", 0, 800, 150, (btn_type or "Attack") .. " " .. name)
+                    paint(
+                        "Target",
+                        "onUnitTargetClick",
+                        0,
+                        800,
+                        150,
+                        (btn_type or "Attack") .. " " .. name,
+                        nil,
+                        Bridge._spread_button_z(obj, placed)
+                    )
                 end
                 table.insert(Bridge._unit_buttons, {
                     guid = unit.guid,
@@ -13518,6 +13890,7 @@ end
 function Bridge.show_spell_target_buttons(list)
     Bridge.clear_unit_buttons()
     local painted = 0
+    local placed = {}
     for _, entry in ipairs(list) do
         local unit = State.units[entry.unit_id]
         if unit then
@@ -13528,7 +13901,7 @@ function Bridge.show_spell_target_buttons(list)
                     click_function = "onSpellTargetClick",
                     function_owner = Global,
                     label = "Target",
-                    position = { 0, 2, 0 },
+                    position = { 0, 2, Bridge._spread_button_z(obj, placed) },
                     rotation = Bridge.button_facing(obj, nil),
                     width = 800,
                     height = 300,
@@ -13556,6 +13929,7 @@ function Bridge.show_claim_buttons(pk, claimable)
     Bridge.clear_unit_buttons()
     -- Deduplicate by unit_id
     local seen = {}
+    local placed = {}
     for _, entry in ipairs(claimable) do
         if not seen[entry.unit_id] then
             seen[entry.unit_id] = true
@@ -13567,7 +13941,7 @@ function Bridge.show_claim_buttons(pk, claimable)
                         click_function = "onClaimUnitClick",
                         function_owner = Global,
                         label = "Claim",
-                        position = { 0, 2, 0 },
+                        position = { 0, 2, Bridge._spread_button_z(obj, placed) },
                         rotation = Bridge.button_facing(obj, pk),
                         width = 800,
                         height = 300,
@@ -14739,6 +15113,10 @@ function Bridge.reset_session_caches()
     -- that case -- `Setup.start_standard` clones a fresh pair of dice, so the
     -- cached GUIDs name the PREVIOUS game's clones.
     Bridge.reset_die_cache()
+
+    -- S193: the hides the last game made (a new game, the manual hand-over):
+    -- lifted and forgotten, so no card of game 1 stays hidden from anyone.
+    Bridge.reveal_all_hidden_cards()
 
     _deploy_counter = 0
 end

@@ -244,8 +244,9 @@ Setup._pristine_events = nil
 ---Why here rather than at module load: `onLoad` runs after the whole
 ---concatenated chunk has executed, so it is the earliest point at which all
 ---module-load subscriptions are guaranteed present -- among them endgame ×1,
----phases ×4, ui ×4, bridge ×3 (`Bridge.register_event_handlers`; the third is
----S51's `bridge_initiative_token`), placement ×2
+---phases ×4, ui ×4, bridge ×5 (`Bridge.register_event_handlers`; the third is
+---S51's `bridge_initiative_token`, the fourth and fifth S193's husk-tray cue on
+---`on_placement_stage_change` / `on_placement_complete`), placement ×2
 ---(`Placement._register_event_handlers`) and spells ×4 (`_register_cleanup`,
 ---`_register_quicken_tracking` ×2, and S193's `_register_cast_line`). COUNTED, by
 ---loading every file in `lua/_build_order.txt` and walking `Events._handlers` --
@@ -1051,6 +1052,13 @@ function Setup.reset_logical_state()
     end
     if Bridge and Bridge.reset_session_caches then
         Bridge.reset_session_caches()
+    end
+    -- S193 review R-RG2: the activated-marker tracker names the last game's
+    -- standees (and a known-clear entry would skip the sweep a re-used model
+    -- needs). Forgotten beside the bridge caches, for both callers (a new
+    -- game, the manual hand-over).
+    if HudCompat and HudCompat.reset_labels then
+        HudCompat.reset_labels()
     end
 
     -- 6. Prompt UI. hide() takes the panel and the seat badge down and clears

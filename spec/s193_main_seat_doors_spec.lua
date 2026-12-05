@@ -361,7 +361,8 @@ describe("S193 S2B: main.lua seat doors", function()
         local function pending()
             State.current_phase = "action"
             local uid = State.add_test_unit({ guid = "act", owner = "player1" })
-            State.current_activation = { unit_id = uid, player_key = "player1", ap = 2 }
+            -- S193 review R-S3: the real activation shape has no player_key.
+            State.current_activation = { unit_id = uid, ap = 2 }
             State.pending_decision = { type = "action_choose_action", player_key = "player1", context = {} }
             UI_Decision.granted_mode_click = function()
                 return false

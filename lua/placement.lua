@@ -1651,6 +1651,10 @@ end
 ---owns those) are untouched. Falls open, like ui.lua's `_prompt_owner_ok` and main.lua's
 ---`_drop_owner_ok`, when the turn seat has no colour or nobody occupies it:
 ---refusing there would freeze placement for everyone after a disconnect.
+---
+---Review R-D2: the seat half is Bridge.seat_ok (the one shared predicate);
+---the bot arm stays here, in front of it. Without Bridge (a partial load)
+---nothing is refused.
 ---@param player_color string|nil
 ---@return boolean refuse
 ---@return string|nil turn_color the colour whose turn it is, when refusing
@@ -1663,19 +1667,11 @@ function Placement._online_seat_refuses(player_color)
     if State.is_bot and State.is_bot(turn_pk) then
         return false
     end
-    local seat = State.players and State.players[turn_pk]
-    local color = seat and seat.color
-    if not color then
+    if not (Bridge and Bridge.seat_ok) then
         return false
     end
-    local ok, seated = pcall(function()
-        local p = Player and Player[color]
-        return p and p.seated or false
-    end)
-    if not (ok and seated) then
-        return false
-    end
-    if player_color == color then
+    local ok, color = Bridge.seat_ok(player_color, turn_pk)
+    if ok then
         return false
     end
     return true, color

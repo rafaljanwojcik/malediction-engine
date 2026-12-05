@@ -135,15 +135,17 @@ describe("S193 6.9b: online, both players accept", function()
         assert.are.equal(0, handovers)
     end)
 
-    it("a vote's window ends when the vote closes or a newer press replaces it", function()
+    -- Amended in review fix R-H5: a press while a vote is open now KEEPS that
+    -- vote (it used to replace it, wiping the other seat's acceptance).
+    it("a vote's window ends when the vote closes; a press while open keeps it", function()
         _G.onManualPlayClick(RED)
         assert.are.equal(1, _tts_mock.wait_pending())
         _G.onManualPlayCancel(RED)
         assert.are.equal(1, _tts_mock.wait_settle(), "a closed vote's window ends quietly")
         assert.are.equal(0, _tts_mock.wait_pending())
         _G.onManualPlayClick(RED)
-        _G.onManualPlayClick(BLUE) -- pressed again while open: a new vote
-        assert.are.equal(1, _tts_mock.wait_settle(), "the replaced vote's window ends")
+        _G.onManualPlayClick(BLUE) -- pressed again while open: the same vote
+        assert.are.equal(0, _tts_mock.wait_settle(), "the open vote's window is not replaced")
         assert.are.equal(1, _tts_mock.wait_pending(), "the live vote's window stays")
         assert.is_false(said_has(UI_Engine.MANUAL_VOTE_TIMEOUT))
     end)

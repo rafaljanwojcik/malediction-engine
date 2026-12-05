@@ -45,6 +45,7 @@ local TOUCHED = {
     "onObjectPickUp",
     "onObjectDrop",
     "onObjectRandomize",
+    "onObjectNumberTyped",
     "onPlayerChangeColor",
     "onPlayerDisconnect",
     "onObjectEnterZone",
@@ -358,6 +359,7 @@ describe("S95 EngineMode", function()
                 "onObjectPickUp",
                 "onObjectDrop",
                 "onObjectRandomize",
+                "onObjectNumberTyped", -- S193 review R-S2: F1's die-number door
                 "onPlayerChangeColor",
                 "onPlayerDisconnect",
             }

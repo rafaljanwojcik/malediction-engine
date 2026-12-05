@@ -435,6 +435,13 @@ local ACTIVATING_LABEL = {
 ---resync_activated_labels forgets everything first and sweeps every standee.
 HudCompat._labelled = {}
 
+---S193 review R-RG2: forget every tracked marker (a new game, the manual
+---hand-over: Setup.reset_logical_state). Every standee then reads unknown, so
+---its next paint sweeps it first.
+function HudCompat.reset_labels()
+    HudCompat._labelled = {}
+end
+
 ---The tracker key for a standee: its GUID, or the object itself when it has
 ---no getGUID (spec stand-ins). Never raises.
 ---@param obj userdata|table
