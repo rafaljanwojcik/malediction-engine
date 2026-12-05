@@ -12,10 +12,42 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
+# The branch ruleset requires the checks "lua" and "python": the two small aggregate jobs at the end. They always run
+# and pass only when every job of their suite passed, or when the change does not need that suite (scripts/
+# ci_changes.py decides; anything it is unsure of runs everything). The suites run in slices ("lua plain i/4",
+# "lua shuffled i/4", "python shard i/4") that every job computes the same way (scripts/test_shards.py). Replay a
+# slice locally with the same --shard option on scripts/busted_parallel.py or scripts/unittest_parallel.py.
+
 jobs:
-  lua:
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      lua: ${{ steps.decide.outputs.lua }}
+      python: ${{ steps.decide.outputs.python }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # a push to main always runs everything; a pull request runs what its files need
+          if [ "$EVENT" = "pull_request" ] && [ -f scripts/ci_changes.py ]; then
+            python3 scripts/ci_changes.py "$BASE" "$HEAD"
+          else
+            echo "lua=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  lua-lint:
+    needs: changes
+    if: needs.changes.outputs.lua == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,10 +57,8 @@ jobs:
         with:
           luaVersion: "5.4"
       - uses: leafo/gh-actions-luarocks@e65774a6386cb4f24e293dca7fc4ff89165b64c5 # v4
-      - name: Install busted and luacheck
-        run: |
-          luarocks install busted 2.3.0-1
-          luarocks install luacheck 1.2.0-1
+      - name: Install luacheck
+        run: luarocks install luacheck 1.2.0-1
       - uses: JohnnyMorganz/stylua-action@479972f01e665acfcba96ada452c36608bdbbb5e # v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -48,12 +78,6 @@ jobs:
             if [ -d "$d" ]; then dirs="$dirs $d"; fi
           done
           if [ -n "$dirs" ]; then luacheck $dirs; else echo "no Lua yet"; fi
-      - name: busted
-        run: |
-          if ls spec/*_spec.lua >/dev/null 2>&1; then python scripts/busted_parallel.py; else echo "no specs yet"; fi
-      - name: busted, shuffled
-        run: |
-          if ls spec/*_spec.lua >/dev/null 2>&1; then python scripts/busted_parallel.py --shuffle; else echo "no specs yet"; fi
       - name: build
         run: |
           # the build stamps the connector's mirror sources, so it needs that layer too
@@ -63,10 +87,50 @@ jobs:
             echo "engine not complete yet"
           fi
 
-  python:
+  lua-shard:
+    # the plain pass and the shuffled pass, each in four slices: eight jobs
+    name: lua ${{ matrix.pass }} ${{ matrix.shard }}/4
+    needs: changes
+    if: needs.changes.outputs.lua == 'true'
     runs-on: ubuntu-latest
-    # the connector tests play whole headless games: about 40 minutes on a 4-core PC
-    timeout-minutes: 150
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [plain, shuffled]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: leafo/gh-actions-lua@35bcb06abec04ec87df82e08caa84d545348536e # v10
+        with:
+          luaVersion: "5.4"
+      - uses: leafo/gh-actions-luarocks@e65774a6386cb4f24e293dca7fc4ff89165b64c5 # v4
+      - name: Install busted
+        run: luarocks install busted 2.3.0-1
+      - name: busted (${{ matrix.pass }})
+        env:
+          PASS: ${{ matrix.pass }}
+          SHARD: ${{ matrix.shard }}/4
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if ! ls spec/*_spec.lua >/dev/null 2>&1; then echo "no specs yet"; exit 0; fi
+          if [ "$PASS" = "plain" ]; then
+            python scripts/busted_parallel.py --shard "$SHARD"
+          else
+            # every shuffled job slices with the same seed (from the run id), so the slices still cover every spec
+            # file once, while the files that share a process change from run to run. Replay a slice locally with
+            # the same --shard, --shuffle and --seed (the seed is printed below).
+            python scripts/busted_parallel.py --shard "$SHARD" --shuffle --seed "$(( RUN_ID % 2147483647 ))"
+          fi
+
+  python-lint:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,6 +141,24 @@ jobs:
           pip install ruff==0.7.0
           ruff check scripts
           ruff format --check scripts
+
+  python-shard:
+    name: python shard ${{ matrix.shard }}/4
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - uses: leafo/gh-actions-lua@35bcb06abec04ec87df82e08caa84d545348536e # v10
         with:
           luaVersion: "5.4"
@@ -85,7 +167,49 @@ jobs:
           # the connector reads the rules text in docs/reference, so its tests wait for the docs layer
           if [ -d scripts/agent_bridge/tests ] && [ -f docs/reference/game_rules.md ]; then
             pip install lupa
-            python -m unittest discover -v -s scripts/agent_bridge/tests -p "test_*.py"
+            python scripts/unittest_parallel.py --shard "${{ matrix.shard }}/4"
           else
             echo "connector not in this layer yet"
+          fi
+
+  lua:
+    needs: [changes, lua-lint, lua-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every Lua job passed, or the change needs none
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUN: ${{ needs.changes.outputs.lua }}
+          LINT: ${{ needs.lua-lint.result }}
+          SHARDS: ${{ needs.lua-shard.result }}
+        run: |
+          echo "changes: $CHANGES, Lua suite needed: $RUN, lint: $LINT, shards: $SHARDS"
+          [ "$CHANGES" = "success" ] || { echo "the changes job did not succeed"; exit 1; }
+          if [ "$RUN" = "true" ]; then
+            [ "$LINT" = "success" ] && [ "$SHARDS" = "success" ] || exit 1
+          else
+            echo "the change needs no Lua checks: they were skipped"
+          fi
+
+  python:
+    needs: [changes, python-lint, python-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every Python job passed, or the change needs none
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUN: ${{ needs.changes.outputs.python }}
+          LINT: ${{ needs.python-lint.result }}
+          SHARDS: ${{ needs.python-shard.result }}
+        run: |
+          echo "changes: $CHANGES, Python suite needed: $RUN, lint: $LINT, shards: $SHARDS"
+          [ "$CHANGES" = "success" ] || { echo "the changes job did not succeed"; exit 1; }
+          if [ "$RUN" = "true" ]; then
+            [ "$LINT" = "success" ] && [ "$SHARDS" = "success" ] || exit 1
+          else
+            echo "the change is prose only: the Python checks were skipped"
           fi
