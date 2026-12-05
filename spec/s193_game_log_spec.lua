@@ -348,6 +348,51 @@ describe("S193 6.13 -- the game log", function()
             assert.are.equal("Game log", added[1].title)
         end)
 
+        it("keeps updating when TTS's tab index differs from addNotebookTab's return (live: 0-based)", function()
+            -- live TTS: tabs are listed 0-based, addNotebookTab returned the count, and an
+            -- edit with a wrong index returns false without changing anything
+            local tabs = { { title = "Rules", index = 0, body = "" } }
+            _G.Notes = {
+                getNotebookTabs = function()
+                    return tabs
+                end,
+                addNotebookTab = function(p)
+                    tabs[#tabs + 1] = { title = p.title, index = #tabs, body = p.body }
+                    return #tabs
+                end,
+                editNotebookTab = function(p)
+                    for _, t in ipairs(tabs) do
+                        if t.index == p.index then
+                            t.body = p.body
+                            return true
+                        end
+                    end
+                    return false
+                end,
+            }
+            GameLog.add("first-line")
+            GameLog.flush_notebook()
+            GameLog.add("second-line")
+            GameLog.flush_notebook()
+            assert.is_truthy(tabs[2].body:find("second-line", 1, true), tabs[2].body)
+        end)
+
+        it("triggers the rewrite when Notes is not a Lua table (live: CLR userdata)", function()
+            -- a function stands in for the userdata: anything but "table"
+            _G.Notes = function() end
+            local calls = 0
+            local real = GameLog.flush_notebook
+            GameLog.flush_notebook = function()
+                calls = calls + 1
+                GameLog._nb_unflushed = 0
+            end
+            for i = 1, GameLog.NOTEBOOK_EVERY do
+                GameLog.add("line-" .. i)
+            end
+            GameLog.flush_notebook = real
+            assert.is_true(calls >= 1, "the tab rewrite never ran")
+        end)
+
         it("is rewritten every NOTEBOOK_EVERY lines, and at once at a phase change", function()
             local writes = 0
             _G.Notes = {

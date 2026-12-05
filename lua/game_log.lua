@@ -304,33 +304,51 @@ function GameLog.flush_notebook()
     end
     local text = "Newest first. Every resolved event of this game (both seats see the same log).\n\n"
         .. (#body > 0 and table.concat(body, "\n") or "(nothing yet)")
-    -- the tab's index: found by title (a load, another session's tab), else made
-    local idx = GameLog._nb_index
-    if idx == nil and member("getNotebookTabs") ~= nil then
+    -- the tab's index: ALWAYS the one getNotebookTabs reports (live S193: tabs are
+    -- 0-based there, and addNotebookTab's return value is not that index, so an
+    -- edit with it failed silently and the tab never updated)
+    local function find_index()
+        if member("getNotebookTabs") == nil then
+            return nil
+        end
         local ok, tabs = pcall(notes.getNotebookTabs)
         for _, t in ipairs(ok and type(tabs) == "table" and tabs or {}) do
             if type(t) == "table" and t.title == GameLog.NOTEBOOK_TITLE then
-                idx = t.index
+                return t.index
             end
         end
+        return nil
     end
-    if idx == nil and member("addNotebookTab") ~= nil then
-        local ok, i = pcall(notes.addNotebookTab, { title = GameLog.NOTEBOOK_TITLE, body = text, color = "Grey" })
-        if ok and tonumber(i) then
-            GameLog._nb_index = tonumber(i)
-        end
-        return
-    end
+    local params = { title = GameLog.NOTEBOOK_TITLE, body = text, color = "Grey" }
+    local idx = GameLog._nb_index or find_index()
     if idx ~= nil then
-        GameLog._nb_index = idx
-        pcall(notes.editNotebookTab, { index = idx, title = GameLog.NOTEBOOK_TITLE, body = text, color = "Grey" })
+        params.index = idx
+        local ok, done = pcall(notes.editNotebookTab, params)
+        if ok and done ~= false then
+            GameLog._nb_index = idx
+            return
+        end
+        -- a stale index (tabs moved, a reload): look it up again once
+        idx = find_index()
+        if idx ~= nil then
+            params.index = idx
+            local ok2, done2 = pcall(notes.editNotebookTab, params)
+            GameLog._nb_index = (ok2 and done2 ~= false) and idx or nil
+            return
+        end
+    end
+    if member("addNotebookTab") ~= nil then
+        params.index = nil
+        pcall(notes.addNotebookTab, params)
+        GameLog._nb_index = find_index()
     end
 end
 
 ---A new line: rewrite the tab every NOTEBOOK_EVERY lines, or now when `flush`.
 ---@param flush boolean|nil
 function GameLog._dirty(flush)
-    if type(rawget(_G, "Notes")) ~= "table" then
+    -- Live S193: Notes is a CLR userdata in TTS, so test presence, not type
+    if rawget(_G, "Notes") == nil then
         return
     end
     GameLog._nb_unflushed = (GameLog._nb_unflushed or 0) + 1

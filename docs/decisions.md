@@ -161,6 +161,43 @@ Bots:
   because a write before the document is in is lost. It only covers the screen: nothing waits on it. A 40 s
   failsafe hides it with one chat line. Owner's request, 2026-12-05.
 
+Online play (two human seats; how it works: `docs/dev/online_play.md`; found in the owner's two-machine test of
+2026-12-05):
+- **One seat predicate, `Bridge.seat_ok`.** Every drop, roll, button and prompt door asks it; callers keep their own
+  bot arm in front. Hot seat, a nil colour (a script) and an owner with no colour or no seated player fall open: a
+  wrong "yes" only shows a prompt to both players, a wrong "no" freezes the game. Two exceptions: the HUD's
+  `_prompt_owner_ok` refuses a nil colour while the owner is seated, and an absent seat in a locked game refuses.
+- **Online stays online for the game (`State.online_locked`).** Set when a game in progress has had two seated
+  humans; cleared by a new game, Play Again and the manual hand-over; saved with State. While set, a changed seat or a
+  disconnect does not drop the table to hot seat: nobody is moved into the empty seat, no card is revealed, and a
+  prompt owned by the empty seat waits ("Waiting for <Color> to return to their seat") instead of opening to the other
+  player. A bot seat lifts the lock, so Red can hand an absent Blue to the bot with the usual toggle. The manual-play
+  vote needs only the seated players. Reason: a fall to hot seat showed the remaining player the other hand.
+- **Hidden cards are hidden from every colour but the owner's** (`setHiddenFrom`), spectators and Black included.
+  They are revealed only when they go public (pile, table, the bid reveal, an accepted spell cast), and stay hidden on
+  the way back into a hand. Staged deploy cards and bid cards enter face down. The hide set is not saved; after a
+  reload a hidden card may show until it is picked up again.
+- **The waiting panel is an allowlist and says nothing during a reaction window.** Any line about a reaction tells
+  the other seat that a reaction exists. One exception: Andravon's Protection is a legacy, face up from the start, so
+  its waiting line is sent. Not to be widened to a reaction that can come from a hand.
+- **Roll prompts belong to the roller online**, with their badge; the other seat reads "Blue is rolling the d20".
+- **Manual play online is a vote of both seated players.** Either may decline; an open vote is kept when the button is
+  pressed again. Hot seat is unchanged. Owner, 2026-12-05 (online findings 6.9b).
+- **Seat-specific lines go to that seat only (`Bridge.tell`)**, in hot seat to everyone. A line that names a card in
+  a hand (an equip refusal, a failed cast, Hunter's Sense) is never public. Debug traces (husk claims, relic return)
+  are behind `Config.DEBUG_BEACONS`.
+- **Dice are the roller's.** Once a roll is armed, a pickup, a typed number or a re-roll by the other seat is
+  refused or cancels the settle; the roller rolls again. Review of 2026-12-05.
+- **A game log (`State.game_log`) records every resolved event**: attacks with dice and damage, prevention, spells
+  played, reactions, claims, Mastery and Echo, in plain public lines. Kept beside State in `onSave`, not inside it
+  (Undo snapshots State), shown in the Grey Notebook tab "Game log", readable with `GameLog.text(n)`. It never names
+  a card still hidden: draws, peeks, staged cards and bid cards before the reveal are left out.
+- **Path search falls back to sub-cell probing** when the lattice search finds no path (a gap a hair wider than the
+  base). It runs only on a refusal, shares the node cap, and never changes a route the lattice finds; the cost is
+  extra passes on a move that would be refused anyway. It is sound, not complete: some tight slots stay refused.
+- **Fix all online findings before bot setup play.** Owner, 2026-12-05: the two-machine test's findings come first.
+  The clip-deeper rule (above, Rule rulings) came from the same test.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to
