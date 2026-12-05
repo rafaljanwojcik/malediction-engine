@@ -142,6 +142,11 @@ describe("S70 the standee drop seat gate (B-7)", function()
         _G.printToAll = function(msg)
             table.insert(said, msg)
         end
+        -- S193 (online fix 2.4): online, a door's refusal line goes to the acting
+        -- seat only (Bridge.tell -> printToColor); it is still one line said.
+        _G.printToColor = function(msg)
+            table.insert(said, msg)
+        end
         UI_Decision.resolve = function(payload)
             table.insert(resolved, payload)
         end

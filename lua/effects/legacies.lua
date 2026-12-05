@@ -81,6 +81,36 @@ function Legacies._mirror_hand_discard(player_key, card_name, source)
     end
 end
 
+---S193 (online test 2026-12-05, item 4.3): a damage-prevention prompt is up
+---for `chooser_pk` and the OTHER seat's damage is held until it answers. Online
+---the prompt is painted for the chooser only, so the waiting seat saw nothing
+---happen (B16: "From Blue's seat nothing said the damage was pending"). Tell
+---it, privately (Bridge.tell), WITHOUT naming the reaction: the line says that
+---a choice is pending, not which card or legacy offers it.
+---
+---Online only: in hot seat the one human at the table is looking at the
+---prompt. Not for a bot chooser (it answers in the same flow, so there is no
+---wait to report). Never throws (a chat line must not unwind a damage drain).
+---@param chooser_pk string the seat whose choice the damage waits on
+function Legacies._tell_damage_waiting(chooser_pk)
+    if State.hot_seat ~= false then
+        return
+    end
+    if State.is_bot and State.is_bot(chooser_pk) then
+        return
+    end
+    if not (Bridge and Bridge.tell) then
+        return
+    end
+    local waiting_pk = (chooser_pk == "player1") and "player2" or "player1"
+    local seat = (Bridge.seat_word and Bridge.seat_word(chooser_pk)) or tostring(chooser_pk)
+    pcall(Bridge.tell, waiting_pk, "Waiting for " .. tostring(seat) .. ": a reaction to the damage", {
+        r = 0.75,
+        g = 0.85,
+        b = 1,
+    })
+end
+
 -- S92 fix round: the wrapper is exported for its spec only (the attention arm
 -- is reachable only through a Bridge double, so a spec drives it directly).
 Legacies._guarded_bridge_call = guarded_bridge_call
@@ -1685,12 +1715,12 @@ function Legacies._register_liastrum_transmuter(player_key)
                             0,
                             function(ok_c, _why, price, commit)
                                 if not ok_c then
-                                    if printToAll then
-                                        printToAll(
-                                            tostring(card_name) .. ": cast cancelled",
-                                            { r = 0.8, g = 0.8, b = 0.8 }
-                                        )
-                                    end
+                                    -- S193 (R-H2): never cast, the card stays hidden.
+                                    Spells.tell_seat(
+                                        player_key,
+                                        tostring(card_name) .. ": cast cancelled",
+                                        { r = 0.8, g = 0.8, b = 0.8 }
+                                    )
                                     done_once()
                                     return
                                 end
@@ -2923,6 +2953,15 @@ function Legacies._register_andravons_protection(player_key)
             -- dropped-and-refused is correct here: the drain advances at once,
             -- the reaction reads as declined, and the damage lands normally.
             -- Same ruling as Persist / Protection / Distract.
+            -- S193 (online test, item 4.3): the other seat's damage now waits
+            -- on this seat's choice -- tell it so, privately and without naming
+            -- the reaction (the prompt itself is hidden from it online).
+            -- S193 review NIT-5: told from `revalidate`, which the queue runs
+            -- each time it PROMOTES this entry (immediately when nothing else
+            -- is up, later when it waited): so only once the prompt is really
+            -- shown, never for an entry a game-over refusal or a dead
+            -- revalidate dropped. Latched: told once per prompt.
+            local waiting_told = false
             State.enqueue_decision({
                 type = "andravons_protection",
                 player_key = player_key,
@@ -2948,6 +2987,10 @@ function Legacies._register_andravons_protection(player_key)
                     entry.context.damage = payload.amount
                     entry.context.prevent = math.min(3, payload.amount)
                     entry.context.hand = fresh
+                    if not waiting_told then
+                        waiting_told = true
+                        Legacies._tell_damage_waiting(player_key)
+                    end
                     return true
                 end,
                 on_refused = function()
@@ -2960,7 +3003,33 @@ function Legacies._register_andravons_protection(player_key)
                             -- Recomputed rather than reusing the value shown:
                             -- the prompt and the answer are separated by a
                             -- real player click.
-                            payload.amount = math.max(0, payload.amount - math.min(3, payload.amount))
+                            local before = payload.amount
+                            local prevented = math.min(3, before)
+                            payload.amount = math.max(0, before - prevented)
+                            -- S193 (item 4.3): the outcome, public (the paid
+                            -- discard and the amount are public: delegated ruling 21).
+                            if printToAll then
+                                pcall(
+                                    printToAll,
+                                    "Andravon's Protection prevented "
+                                        .. tostring(prevented)
+                                        .. " of "
+                                        .. tostring(before),
+                                    { r = 0.75, g = 0.85, b = 1 }
+                                )
+                            end
+                            -- S193 (item 6.13): the same fact in the game log
+                            if GameLog and GameLog.add then
+                                pcall(
+                                    GameLog.add,
+                                    "Andravon's Protection prevented "
+                                        .. tostring(prevented)
+                                        .. " of "
+                                        .. tostring(before)
+                                        .. " damage to "
+                                        .. GameLog.unit_name(payload.target_id)
+                                )
+                            end
                             -- S42 Task B (B1): physical mirror. Phases._discard_from_hand
                             -- only pops the logical hand and fires on_card_discarded with
                             -- source = "discard_from_hand" -- bridge.lua's only

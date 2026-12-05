@@ -247,6 +247,11 @@ describe("S35 free position slot (D1)", function()
         _G.printToAll = function(msg)
             table.insert(said, msg)
         end
+        -- S193 (online fix 2.4): online, a door's refusal line goes to the acting
+        -- seat only (Bridge.tell -> printToColor); it is still one line said.
+        _G.printToColor = function(msg)
+            table.insert(said, msg)
+        end
         _G.UI.setAttribute = function(id, attr, val)
             table.insert(ui_calls, { id = id, attr = attr, val = val })
         end

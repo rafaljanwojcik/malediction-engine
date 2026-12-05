@@ -1768,7 +1768,9 @@ describe(
             -- pre-S187 bot's on this board -- its probe trace, ...\s187_vtools\probe_pre.txt)
             local want = {
                 [X.CABRA13] = { { 1.228776, 7.489963 }, { -0.597453, 7.632982 } },
-                [X.T3] = { { -0.137874, 8.385573 } },
+                -- (S193: T3's second move is the old bot's own pick, refused "no path" before; the sub-cell fallback
+                -- routes it 7.117" through the 2.51" gap in Astarian Pathways at (-2, 11), base 2.364")
+                [X.T3] = { { -0.137874, 8.385573 }, { -0.137874, 13.185573 } },
             }
             for _, uid in ipairs({ X.CABRA13, X.T3 }) do
                 L.board("R4_thundersteps", { off = ALL })

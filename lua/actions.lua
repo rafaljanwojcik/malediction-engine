@@ -302,7 +302,8 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
     -- side-flip means "done for this round".
     local obj = getObjectFromGUID(unit.guid)
     if obj then
-        HudCompat.set_activated(obj, true)
+        -- S193 6.3: this is the unit starting its activation (current_activation is set just below)
+        HudCompat.set_activated(obj, true, true)
     end
 
     State.current_activation = {
@@ -3358,7 +3359,8 @@ function Actions._granted_charge(unit_id, target_id, destination, refund, callba
     end
     local check = Movement.validate_charge(unit_id, target_id)
     if not check.valid then
-        refuse(check.reason or "invalid charge")
+        -- S193 (item 4.2): a line-of-sight refusal names its blocker.
+        refuse(Movement.charge_refusal_text(check) or "invalid charge")
         return
     end
     local dest = destination

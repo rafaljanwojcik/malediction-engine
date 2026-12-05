@@ -327,6 +327,8 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
             exhaust_husk_tray(4)
             assert_spawn_husk_refuses()
             local unit = dead_carrier()
+            -- S193 (online fix 5.2): beacons on, so the absence below is not vacuous.
+            Config.DEBUG_BEACONS = true
 
             Combat.lose_relic_on_defeat("u1", unit)
 
@@ -368,6 +370,8 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
         it("keeps the 'Returning relic' beacon text unchanged", function()
             State.husk_tray = { s45_free_husk = { position = { x = 20, y = 1, z = 0 }, rotation_y = 0 } }
             local unit = dead_carrier()
+            -- S193 (online fix 5.2): the GUID beacon prints only with DEBUG_BEACONS.
+            Config.DEBUG_BEACONS = true
 
             Combat.lose_relic_on_defeat("u1", unit)
 

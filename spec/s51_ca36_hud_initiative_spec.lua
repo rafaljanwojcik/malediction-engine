@@ -146,7 +146,9 @@ describe("S51 CA-36 -- the HUD names the initiative holder", function()
         assert.truthy(text:find("P1 holds initiative", 1, true), "prompt was: " .. tostring(text))
     end)
 
-    it("the holder/defense prompt text is unchanged", function()
+    -- S193 (6.1) amended: the text now names the drop target (the gold square)
+    -- and still says the bid is face-down (D12).
+    it("the holder/defense prompt text names the gold square and keeps face-down", function()
         State.initiative = "player2"
         UI_Decision._show_initiative_bid_holder({
             type = "initiative_bid_holder",
@@ -154,8 +156,8 @@ describe("S51 CA-36 -- the HUD names the initiative holder", function()
             context = { challenger = "player1" },
         })
         assert.are.equal(
-            "INITIATIVE DEFENSE — The challenger's bid is face-down. Drag a card onto the battlefield to "
-                .. "counter-bid blind, or forfeit:",
+            "INITIATIVE DEFENSE — Their bid is face-down. Drag a card into the gold square in the middle "
+                .. "of the battlefield to bid blind, or forfeit",
             last_value("enginePromptText", "text")
         )
         assert.are.equal("Forfeit", last_value("enginePromptBtn1", "text"))

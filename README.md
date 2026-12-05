@@ -35,7 +35,7 @@ representatives; the game, its cards, its rules and the original mod belong to t
 | **A table that plays by the rules** | Every step of a Clash game is run and checked for you: terrain and husk placement, the bids, AP, movement ranges and paths, engagement, line of effect, damage, swift spells and reactions, relic claims and mastery. A prompt on screen for every choice. |
 | **Opponents at three levels** | **Easy** to learn against, **Normal** for regular play, and **Hard**, the real fight: an AI model that plays the other seat from its own chat window and can talk about its moves. |
 | **A Tutorial** | A guided first game with a tip for every step. |
-| **Your own way to play** | Hot seat and online both work. One switch on the menu turns the engine off, and the table is the official mod again, played by hand. |
+| **Your own way to play** | Hot seat and online 1v1 both work, on Windows and Mac; online, each player sees only their own hand and prompts. One switch on the menu turns the engine off, and the table is the official mod again, played by hand. |
 
 <div align="center">
 <table>
@@ -73,6 +73,9 @@ your computer, set up with one command from a copy of this repository:
 ```
 python scripts/agent_bridge/install.py
 ```
+
+On a Mac, type `python3` instead of `python` (macOS has no `python` command; the same goes for `--check` and
+`--uninstall`). Python 3.11 or newer is needed; an older one is refused with a clear message.
 
 Then restart the Claude app, click **Hard** in the game, and ask Claude to play Malediction *with you in Tabletop
 Simulator*. Full steps: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your

@@ -37,6 +37,7 @@ Game.MODULES = {
     "cards",
     "state",
     "events",
+    "game_log",
     "effects.registry",
     "effects.stat_mods",
     "phases",

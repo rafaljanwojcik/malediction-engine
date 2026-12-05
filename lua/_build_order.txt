@@ -5,6 +5,7 @@ card_id_map_overrides.lua
 cards.lua
 state.lua
 events.lua
+game_log.lua
 effects/registry.lua
 effects/stat_mods.lua
 phases.lua

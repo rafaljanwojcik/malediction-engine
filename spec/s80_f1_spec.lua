@@ -564,9 +564,10 @@ describe("S80 F1 BD: the bound binds the whole path", function()
         assert.is_false(res.valid)
         assert.is_true(has(res.reason, 'no path within 7"'), res.reason)
         -- The f <= bound prune keeps the refused search small (measured 25
-        -- expansions; the whole ellipse is several hundred).
+        -- expansions; the whole ellipse is several hundred). S193: a refusal now
+        -- also runs the sub-cell fallback on the same budget -- measured 25 + 48.
         assert.is_true(
-            Movement._last_path_stats.expansions <= 40,
+            Movement._last_path_stats.expansions <= 80,
             "expansions " .. Movement._last_path_stats.expansions
         )
         -- Control: the same route at a bound it fits.

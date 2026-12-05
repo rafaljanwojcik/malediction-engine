@@ -409,7 +409,8 @@ describe("S79 verifier -- the drop door's messages and paths", function()
         said = {}
         Bridge._card_owners = {}
         onObjectDrop("Red", card_obj("g-red"))
-        assert.is_true(said_any("Wait — the opponent may cast a swift first. Return the card to your hand."))
+        -- S193 review R-H6: the line no longer names a swift.
+        assert.is_true(said_any("Wait — the other player is still deciding. Return the card to your hand."))
         assert.is_false(said_any("returned"))
         assert.are.equal("proactive_swift_window", ptype())
     end)

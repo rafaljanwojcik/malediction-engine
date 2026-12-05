@@ -2678,6 +2678,12 @@ local function _claim_summoned_standee(uid, card_name, owner, position)
                     return
                 end
                 unit.guid = guid
+                -- S193 (6.4): the bound standee's tooltip names the unit's stats.
+                if Bridge.label_standee and getObjectFromGUID then
+                    pcall(function()
+                        Bridge.label_standee(getObjectFromGUID(guid), unit.card_name, unit.owner)
+                    end)
+                end
                 -- Only now can the HUD be addressed: before this write the
                 -- unit's guid was the synthetic "guid_<uid>" placeholder,
                 -- which resolves to no object.

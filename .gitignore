@@ -20,3 +20,4 @@ scripts/tutorial_voice.py
 scripts/policy
 data/play_tests
 data/policy_testset
+*.egg-info/

@@ -53,6 +53,22 @@ local _EQUIP_RANK_ORDER = Config.RANK_ORDER
 ---answer is "no, and nothing is broken".
 local REFUSAL_AMBER = { r = 1, g = 0.7, b = 0.4 }
 
+---S193 (review R-H2): a line for ONE seat -- a refusal that names a card still
+---in that seat's hand (a cast that was not accepted, an equip that did not
+---happen), which the other seat must not read. Bridge.tell's contract:
+---printToColor online, printToAll in hot seat or for a nil seat. printToAll on
+---a partial load (no Bridge.tell). Never throws.
+---@param pk string|nil the seat ("player1"/"player2") or a colour
+---@param msg string
+---@param rgb table|nil
+function Phases._tell_seat(pk, msg, rgb)
+    if Bridge and Bridge.tell then
+        pcall(Bridge.tell, pk, msg, rgb)
+    elseif printToAll then
+        pcall(printToAll, msg, rgb)
+    end
+end
+
 -- =========================================================
 -- S56 / CA-38 (G24): attachments the engine cannot honour
 -- =========================================================
@@ -1950,9 +1966,18 @@ function Phases._prompt_action(opts)
     -- activation, so the red Target buttons would be dead clicks — suppress them.
     local sm_move_locked = act.single_minded and act.sm_choice == "move"
     local targets = Phases._get_valid_attack_targets(uid)
+    -- S193 (online test, item 6.2 / R14): a Target button is a click that
+    -- attacks, so it is painted only when the menu's attack could be paid
+    -- for: the AP an attack costs, or Single Minded's free attack (the one
+    -- free attack the menu's own door, Phases._action_attack, honours --
+    -- Cleave's free swing is offered by its own prompt). The menu's
+    -- context.targets below is unchanged.
+    local attack_affordable = (tonumber(act.ap) or 0) >= (Config.AP_COST_ATTACK or 1)
+        or (Actions and Actions.sm_free_attack_available and Actions.sm_free_attack_available(uid))
     if
         Phases._action_mode ~= "charge"
         and not sm_move_locked
+        and attack_affordable
         and Bridge
         and Bridge.show_attack_target_buttons
         and #targets > 0
@@ -3305,7 +3330,12 @@ function Phases._charge_landing(uid, target_id, dest)
     end
     local validation = Movement.validate_charge(uid, target_id)
     if not validation.valid then
-        return { valid = false, reason = validation.reason or "unknown" }
+        -- S193 (item 4.2): a LoS refusal names its first blocker.
+        local why = validation.reason
+        if Movement.charge_refusal_text then
+            why = Movement.charge_refusal_text(validation)
+        end
+        return { valid = false, reason = why or "unknown" }
     end
 
     -- Final-position overlap NUDGE first. Rules §6.4 requires the charger to
@@ -4032,7 +4062,9 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
         local u = id and State.units[id]
         return tostring((u and u.card_name) or id)
     end
-    local function refuse(why)
+    ---@param why string the refusal reason (the result carries it unchanged)
+    ---@param shown string|nil S193 (item 4.2): the text printed instead, when it differs
+    local function refuse(why, shown)
         if printToAll then
             printToAll(
                 label
@@ -4041,7 +4073,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
                     .. " cannot charge "
                     .. name_of(target_id)
                     .. " -- "
-                    .. tostring(why)
+                    .. tostring(shown or why)
                     .. "; the exhaust stands.",
                 REFUSAL_AMBER
             )
@@ -4062,7 +4094,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
     end
     local check = Movement.validate_charge(uid, target_id)
     if not check.valid then
-        refuse(check.reason or "invalid charge")
+        refuse(check.reason or "invalid charge", Movement.charge_refusal_text and Movement.charge_refusal_text(check))
         return
     end
     local dest, why = Movement.charge_landing_point(uid, target_id)
@@ -4428,9 +4460,12 @@ function Phases._action_spell(pk, card_name, targets)
     if (not targets or #targets == 0) and Spells.can_play_spell then
         local pre = Spells.can_play_spell(pk, card_name)
         if pre and not pre.valid then
-            if printToAll then
-                printToAll("Cannot cast " .. tostring(card_name) .. ": " .. (pre.reason or "unknown"), REFUSAL_AMBER)
-            end
+            -- S193 (R-H2): the refused card goes back to a hidden hand.
+            Phases._tell_seat(
+                pk,
+                "Cannot cast " .. tostring(card_name) .. ": " .. (pre.reason or "unknown"),
+                REFUSAL_AMBER
+            )
             -- Same teardown as the unknown-spell branch above, for the same
             -- reason: can_play_spell is PURE, so nothing has been mutated, the
             -- card is still in the logical hand, and a dragged card must not be
@@ -4495,7 +4530,8 @@ function Phases._action_spell(pk, card_name, targets)
                     -- S74 revS MINOR-2: the seat chose "Cancel cast" at the
                     -- soul_sacrifice prompt (Spells.pay_cast_cost) -- not a
                     -- failure. Same teardown below: nothing was spent.
-                    printToAll(tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
+                    -- S193 (R-H2): never accepted, so the card is still hidden.
+                    Phases._tell_seat(pk, tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
                 else
                     printToAll("Spell failed: " .. (result.reason or "unknown"), { r = 1, g = 0.4, b = 0.4 })
                 end
@@ -7373,9 +7409,8 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
         valid_targets = {}
     end
     if #valid_targets == 0 then
-        if printToAll then
-            printToAll("No valid targets for " .. card_name, { r = 1, g = 0.4, b = 0.4 })
-        end
+        -- S193 (R-H2): the cast never happened; the card stays hidden.
+        Phases._tell_seat(pk, "No valid targets for " .. tostring(card_name), { r = 1, g = 0.4, b = 0.4 })
         on_cancel()
         return
     end
@@ -7938,8 +7973,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             return
         end
         settled = true
-        if reason and printToAll then
-            printToAll(reason, { r = 1, g = 0.4, b = 0.4 })
+        -- S193 (R-H2): every reason names the cast card, which the walk has
+        -- not yet played -- the caster's line only.
+        if reason then
+            Phases._tell_seat(pk, reason, { r = 1, g = 0.4, b = 0.4 })
         end
         if opts.on_cancel then
             opts.on_cancel()
@@ -9400,12 +9437,12 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                             -- forfeit (give_up_refused). A drop back in the
                             -- seat's own tray area never reaches here (Q-B: no
                             -- answer, main.lua's door).
-                            if printToAll then
-                                printToAll(
-                                    counted_line(tostring(card_name) .. ": that point is not on the battlefield"),
-                                    REFUSAL_AMBER
-                                )
-                            end
+                            -- S193 (R-H2): to the answering seat only.
+                            Phases._tell_seat(
+                                seat,
+                                counted_line(tostring(card_name) .. ": that point is not on the battlefield"),
+                                REFUSAL_AMBER
+                            )
                             if reraise_or_give_up(choice, "the destination was refused", "refused", send_home) then
                                 return
                             end
@@ -9428,14 +9465,12 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                                 return
                             end
                             if status == "refused" then
-                                if printToAll then
-                                    printToAll(
-                                        counted_line(
-                                            reason or (tostring(card_name) .. ": that destination is not legal")
-                                        ),
-                                        REFUSAL_AMBER
-                                    )
-                                end
+                                -- S193 (R-H2): to the answering seat only.
+                                Phases._tell_seat(
+                                    seat,
+                                    counted_line(reason or (tostring(card_name) .. ": that destination is not legal")),
+                                    REFUSAL_AMBER
+                                )
                                 if reraise_or_give_up(choice, "the destination was refused", "refused", send_home) then
                                     return
                                 end
@@ -9672,19 +9707,20 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                             return
                         end
                         if status == "refused" then
-                            if printToAll then
-                                -- S179 fix round (P-B): under the drag, the range
-                                -- refusal says what the HUD sentence says
-                                -- (Spells.reinforcement_refusal_line).
-                                local line = dragging
-                                        and Spells.reinforcement_refusal_line
-                                        and Spells.reinforcement_refusal_line(card_name, anchor_uid, reason)
-                                    or nil
-                                printToAll(
-                                    line or reason or (tostring(card_name) .. ": that destination is not legal"),
-                                    REFUSAL_AMBER
-                                )
-                            end
+                            -- S179 fix round (P-B): under the drag, the range
+                            -- refusal says what the HUD sentence says
+                            -- (Spells.reinforcement_refusal_line).
+                            local line = dragging
+                                    and Spells.reinforcement_refusal_line
+                                    and Spells.reinforcement_refusal_line(card_name, anchor_uid, reason)
+                                or nil
+                            -- S193 (R-H2): to the answering seat only (an
+                            -- anchored position slot is answered by `asker`).
+                            Phases._tell_seat(
+                                asker(slot),
+                                line or reason or (tostring(card_name) .. ": that destination is not legal"),
+                                REFUSAL_AMBER
+                            )
                             -- A refused destination RE-RAISES the same slot: a
                             -- bad drop re-prompts instead of
                             -- casting-then-silently-failing. The player may
@@ -13649,9 +13685,8 @@ local function _dead_attachment_refusal(pk, item_name, card_obj)
     if not _dead_attachment(item_name) then
         return false
     end
-    if printToAll then
-        printToAll("Cannot equip " .. item_name .. ": " .. UNIMPLEMENTED_REASON, REFUSAL_AMBER)
-    end
+    -- S193 (R-H2): the card goes back to a hidden hand; the owner's line only.
+    Phases._tell_seat(pk, "Cannot equip " .. tostring(item_name) .. ": " .. UNIMPLEMENTED_REASON, REFUSAL_AMBER)
     _return_attachment_to_hand(pk, card_obj)
     Phases._prompt_deploy_equip(pk)
     return true
@@ -13880,12 +13915,12 @@ end
 function Phases._deploy_equip_drop(pk, card_name, card_obj)
     local cd = CARD_DB and CARD_DB[card_name]
     if not cd or cd.card_type ~= "attachment" then
-        if printToAll then
-            printToAll(
-                "Only attachment cards can be equipped here: " .. tostring(card_name),
-                { r = 1, g = 0.5, b = 0.4 }
-            )
-        end
+        -- S193 (R-H2): the owner's line only (the card goes back to a hidden hand).
+        Phases._tell_seat(
+            pk,
+            "Only attachment cards can be equipped here: " .. tostring(card_name),
+            { r = 1, g = 0.5, b = 0.4 }
+        )
         _return_attachment_to_hand(pk, card_obj)
         Phases._prompt_deploy_equip(pk)
         return
@@ -13906,12 +13941,12 @@ function Phases._deploy_equip_drop(pk, card_name, card_obj)
     local cost = cd.echo_cost or 0
     local player = State.players[pk]
     if not player or cost > player.echo then
-        if printToAll then
-            printToAll(
-                "Not enough echo to equip " .. card_name .. " (need " .. cost .. ").",
-                { r = 1, g = 0.4, b = 0.4 }
-            )
-        end
+        -- S193 (R-H2): the owner's line only (the card goes back to a hidden hand).
+        Phases._tell_seat(
+            pk,
+            "Not enough echo to equip " .. tostring(card_name) .. " (need " .. cost .. ").",
+            { r = 1, g = 0.4, b = 0.4 }
+        )
         _return_attachment_to_hand(pk, card_obj)
         Phases._prompt_deploy_equip(pk)
         return
@@ -13933,9 +13968,12 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
     -- and would relax a filter that must stay strict.
     local valid = Phases._get_equip_targets(pk, item_name, { deploy_phase = true })
     if #valid == 0 then
-        if printToAll then
-            printToAll("No valid targets to equip " .. item_name .. " — returning card to hand.", REFUSAL_AMBER)
-        end
+        -- S193 (R-H2): the owner's line only (the card goes back to a hidden hand).
+        Phases._tell_seat(
+            pk,
+            "No valid targets to equip " .. tostring(item_name) .. " — returning card to hand.",
+            REFUSAL_AMBER
+        )
         _return_attachment_to_hand(pk, card_obj)
         Phases._prompt_deploy_equip(pk)
         return
@@ -13982,9 +14020,8 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
                     end
                 end
                 if not still_valid then
-                    if printToAll then
-                        printToAll("Target no longer valid for " .. item_name .. ".", REFUSAL_AMBER)
-                    end
+                    -- S193 (R-H2): the owner's line only (the card is not equipped).
+                    Phases._tell_seat(pk, "Target no longer valid for " .. tostring(item_name) .. ".", REFUSAL_AMBER)
                     Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
                     return
                 end
@@ -14022,9 +14059,8 @@ function Phases._deploy_equip_execute(pk, item_name, target_id, card_obj)
     local cost = cd.echo_cost or 0
     local player = State.players[pk]
     if not player or cost > player.echo then
-        if printToAll then
-            printToAll("Not enough echo to equip " .. item_name .. ".", { r = 1, g = 0.4, b = 0.4 })
-        end
+        -- S193 (R-H2): the owner's line only (the card goes back to a hidden hand).
+        Phases._tell_seat(pk, "Not enough echo to equip " .. tostring(item_name) .. ".", { r = 1, g = 0.4, b = 0.4 })
         _return_attachment_to_hand(pk, card_obj)
         Phases._prompt_deploy_equip(pk)
         return
@@ -14089,9 +14125,12 @@ function Phases._deploy_equip_execute(pk, item_name, target_id, card_obj)
         else
             player.echo = player.echo + cost
         end
-        if printToAll then
-            printToAll("Cannot equip " .. item_name .. ": " .. (reason or "unknown"), { r = 1, g = 0.5, b = 0.4 })
-        end
+        -- S193 (R-H2): the owner's line only (refunded; the card goes back to a hidden hand).
+        Phases._tell_seat(
+            pk,
+            "Cannot equip " .. tostring(item_name) .. ": " .. (reason or "unknown"),
+            { r = 1, g = 0.5, b = 0.4 }
+        )
         _return_attachment_to_hand(pk, card_obj)
         Phases._prompt_deploy_equip(pk)
         return

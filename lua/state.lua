@@ -222,6 +222,20 @@ function State.init()
     -- recomputes this from the live seat map on the load path (main.lua
     -- onLoad) and at game start (Setup.commit_start_game).
     State.hot_seat = true
+    -- S193 R-S1 (sticky online): set by Bridge.refresh_hot_seat once a game in
+    -- progress has had two seated humans; from then on the table stays online
+    -- for that game (a seat that empties waits for its human). Saved with the
+    -- game; cleared HERE, so a new game, Play Again and the manual hand-over
+    -- (all through State.init) start unlocked. A bot seat lifts it without
+    -- clearing it (Bridge.online_locked).
+    State.online_locked = false
+
+    -- S193 (item 6.13): the game log, one { round, phase, text } per resolved
+    -- event (lua/game_log.lua). Emptied HERE, so a new game and Play Again
+    -- start a new log. NOT in State.serialize (push_undo's snapshot: a line
+    -- logged after it would make every Undo dirty); main.lua's onSave carries
+    -- it beside State (GameLog.save / GameLog.load).
+    State.game_log = {}
 
     -- S35 RP-9: which seats a bot is driving, pk -> true. Cleared here because
     -- a fresh VM (onLoad) has no session yet; the in-VM new-game reset
@@ -2215,6 +2229,7 @@ function State.serialize()
         -- dirtied the snapshot anyway (a discard, echo, or damage).
         activation_spell_effects = deep_copy(State.activation_spell_effects),
         hot_seat = State.hot_seat,
+        online_locked = State.online_locked,
     }
 end
 
@@ -2303,6 +2318,10 @@ function State.deserialize(data)
     if data.hot_seat ~= nil then
         State.hot_seat = data.hot_seat
     end
+    -- S193 R-S1. An old save has no key: keep what State.init left (false).
+    if data.online_locked ~= nil then
+        State.online_locked = data.online_locked == true
+    end
 end
 
 ---Restore everything in `data` EXCEPT the fields that describe WHO IS AT THE
@@ -2339,12 +2358,16 @@ end
 ---@param data table|nil
 local function _deserialize_keeping_hot_seat(data)
     local seated_now = State.hot_seat
+    -- S193 R-S1: the online lock is about who sat at the table too; an undo
+    -- or snapshot restore never changes it.
+    local locked_now = State.online_locked
     local prompts_now = {}
     for _, pk in ipairs({ "player1", "player2" }) do
         prompts_now[pk] = State.players and State.players[pk] and State.players[pk].swift_prompts
     end
     State.deserialize(data)
     State.hot_seat = seated_now
+    State.online_locked = locked_now
     for _, pk in ipairs({ "player1", "player2" }) do
         if State.players and State.players[pk] then
             State.players[pk].swift_prompts = prompts_now[pk]
@@ -2433,7 +2456,7 @@ local _UNDO_ACTIVATION_FOOTPRINT = {
 ---@return boolean
 local function _undo_path_allowed(segs)
     local root = segs[1]
-    if root == "hot_seat" then
+    if root == "hot_seat" or root == "online_locked" then
         -- pop_undo keeps the live value, so it cannot make the restore lie.
         return true
     end
@@ -2599,6 +2622,7 @@ do
         { "end_of_activation_grants", 2 },
         { "activation_spell_effects", 2 },
         { "hot_seat", 1 },
+        { "online_locked", 1 },
     }
 
     ---The root list (for the spec that holds it to State.serialize's source).
