@@ -3,6 +3,11 @@
 -- the husk's base radius. Geometry.offset_polygon refuses hand-traced polygons with sharp jags (17 of the 69 authored
 -- regions in card_database.json at table scale), and _dilated_ring then drew the region's BOUNDING BOX. It now traces
 -- the true dilation -- every point HUSK_BASE_RADIUS from the region -- off a distance grid (Geometry.dilation_rings).
+--
+-- 2026-12-05 (owner: "it should be 1:1 where impassable parts are"): the husk stage no longer grows the region at all.
+-- Every husk-stage line is where the new husk's BASE must stay outside: an obstacle region is drawn on its own edges,
+-- a placed husk's ring at 10.4" (the 10.8" centre threshold less the new base). The validator is unchanged.
+-- Geometry.dilation_rings stays: the terrain stage's 3" spacing ring still uses it (O0-O2, O5, O6).
 require("config")
 require("state")
 require("events")
@@ -104,30 +109,49 @@ describe("S98 round 4: the husk keep-out around a hand-traced region is its outl
         end
     end)
 
-    it("O3. Placement._build_husk_keepout_lines draws that outline for the region (no bounding-box corner)", function()
+    it("O3. Placement._build_husk_keepout_lines draws the region on its own edges (2026-12-05)", function()
         State.terrain_pieces = { { regions = { { kind = "tall", polygon = POLY } } } }
         State.husks = {}
         local lines = Placement._build_husk_keepout_lines()
-        assert.is_true(#lines >= 1)
-        for _, ln in ipairs(lines) do
-            assert.is_true(#ln.points > 5, "not a 4-corner box: " .. #ln.points)
-            for _, p in ipairs(ln.points) do
-                local d = boundary_dist({ p[1], p[3] }, POLY)
-                assert.is_true(
-                    math.abs(d - R) < 0.03,
-                    string.format("line point %.2f,%.2f is %.3f away", p[1], p[3], d)
-                )
-            end
+        assert.are.equal(1, #lines)
+        local pts = lines[1].points
+        assert.are.equal(#POLY + 1, #pts, "the region's own vertices and the closing point")
+        for i, v in ipairs(POLY) do
+            assert.are.same({ v[1], v[2] }, { pts[i][1], pts[i][3] })
         end
+        assert.are.same({ POLY[1][1], POLY[1][2] }, { pts[#pts][1], pts[#pts][3] })
     end)
 
-    it("O4. a convex region keeps the exact offset path (unchanged)", function()
+    it("O4. a convex region is drawn on its own edges too", function()
         local sq = { { 0, 0 }, { 2, 0 }, { 2, 2 }, { 0, 2 } }
         State.terrain_pieces = { { regions = { { kind = "tall", polygon = sq } } } }
         State.husks = {}
         local lines = Placement._build_husk_keepout_lines()
         assert.are.equal(1, #lines)
-        assert.are.same(Geometry.offset_polygon(sq, R)[1], { lines[1].points[1][1], lines[1].points[1][3] })
+        assert.are.equal(5, #lines[1].points)
+        for i, v in ipairs(sq) do
+            assert.are.same(v, { lines[1].points[i][1], lines[1].points[i][3] })
+        end
+    end)
+
+    it("O4b. the validator agrees: a base just outside the drawn edge is legal, one crossing it is not", function()
+        local sq = { { 0, 0 }, { 2, 0 }, { 2, 2 }, { 0, 2 } }
+        local fp = Geometry.make_footprint({ sq }, { 1, 1 }, 0)
+        assert.is_false(Geometry.circle_overlaps_footprint({ 2 + R + 0.05, 1 }, R, fp), "base 0.05 outside the line")
+        assert.is_true(Geometry.circle_overlaps_footprint({ 2 + R - 0.05, 1 }, R, fp), "base 0.05 over the line")
+    end)
+
+    it("H1. a placed husk's ring is where the new husk's base must stay outside: 10.4\"", function()
+        State.terrain_pieces = {}
+        State.husks = { h1 = { guid = "g1", position = { 0, 1, 0 } } }
+        local lines = Placement._build_husk_keepout_lines()
+        assert.are.equal(1, #lines)
+        local want = Placement.husk_keepout_ring_radius()
+        assert.is_near(10.4, want, 1e-9)
+        assert.is_near(Placement.husk_min_center_distance(), want + Placement.HUSK_BASE_RADIUS, 1e-9)
+        for _, p in ipairs(lines[1].points) do
+            assert.is_near(want, math.sqrt(p[1] * p[1] + p[3] * p[3]), 1e-6)
+        end
     end)
 
     it(
@@ -168,49 +192,6 @@ describe("S98 round 4: the husk keep-out around a hand-traced region is its outl
             assert.is_true(segs > 100)
         end
     )
-
-    it("W1. entering the husk stage traces the outline over the next frames, so the pick-up finds it cached", function()
-        _tts_mock.wait_time_defer(true)
-        _tts_mock.wait_frames_defer(true)
-        local poly = {}
-        for i, v in ipairs(POLY) do
-            poly[i] = { v[1], v[2] }
-        end
-        local sq = { { -9, -9 }, { -7, -9 }, { -7, -7 }, { -9, -7 } } -- offset_polygon handles it: not traced
-        State.terrain_pieces = { { regions = { { kind = "tall", polygon = poly }, { kind = "tall", polygon = sq } } } }
-        Placement._warm_husk_outlines()
-        assert.is_nil(Geometry._dilation_cache[poly], "nothing traced inside the stage change itself")
-        for _ = 1, 10 do
-            if _tts_mock.wait_time_pending() == 0 then
-                break
-            end
-            _tts_mock.wait_time_step()
-        end
-        local cached = Geometry._dilation_cache[poly] and Geometry._dilation_cache[poly][R]
-        assert.is_table(cached)
-        assert.is_nil(Geometry._dilation_cache[sq], "a region offset_polygon grows is never traced")
-        assert.are.equal(cached, Geometry.dilation_rings(poly, R), "the pick-up reads the same rings")
-    end)
-
-    it("W2. both ways into the husk stage start the warm-up (all pieces placed, and both seats skipping)", function()
-        local calls = 0
-        Placement._warm_husk_outlines = function()
-            calls = calls + 1
-        end
-        Placement._destruct_unplaced_and_bags = function() end
-        Placement._set_tts_turn_indicator = function() end
-        State.terrain_pieces = {}
-        State.placement = { stage = Placement.STAGES[#Placement.STAGES - 2], skip_request = { p1 = false, p2 = false } }
-        assert.are.equal("husks", Placement.STAGES[#Placement.STAGES - 1])
-        Placement._enter_next_stage()
-        assert.are.equal("husks", State.placement.stage)
-        assert.are.equal(1, calls, "the all-placed transition")
-        State.placement = { stage = Placement.STAGES[1], skip_request = { p1 = false, p2 = false }, turn = 1 }
-        Placement.request_skip("player1")
-        Placement.request_skip("player2")
-        assert.are.equal("husks", State.placement.stage)
-        assert.are.equal(2, calls, "the both-skipped transition")
-    end)
 
     it("O5. a degenerate polygon gives no rings, not an error", function()
         assert.are.same({}, Geometry.dilation_rings({ { 0, 0 }, { 1, 0 } }, R))

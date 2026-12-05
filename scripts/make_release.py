@@ -58,6 +58,8 @@ PATCHERS = (
     "disable_standee_hp_clicks.py",
     "fix_card_name_typos.py",
     "fix_pack_card_ids.py",
+    "fix_stray_zero_scale_object.py",
+    "fix_table_render_artifacts.py",
 )
 
 
