@@ -303,6 +303,9 @@ including the one under the mouse.
   restores 2.
 - The same copy with `Locked = true` keeps its position and the casts keep 2 hits.
 - Loaded from the Workshop list after the patch: husks, terrain and cards drag again (owner).
+- With the patched file the terrain keep-out outlines on the Mac show the pieces' real shapes again, not rounded
+  rectangles (owner). A footprint probe by ray cast misses while the NaN body is there and falls back to the
+  bounding box.
 - The GUID occurs once in the mod file (its own entry) and nowhere in `lua/`, `scripts/` or `mod_extracts/`.
 
 Why Windows plays with it is not measured.

@@ -248,8 +248,7 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 parts (the Kraken Table legs, the centre Board Cabinet's board-mat, inner board and metal), and a live game on the
 Mac from the rebuilt release. Not measured: the Board Cabinet's "Drawn" state. Neither patch has a
 `ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
-proves easy to forget. Not checked: whether the NaN object also explains terrain keep-out outlines drawn as
-rectangles on the Mac (a footprint probe by ray cast would have missed while it was there).
+proves easy to forget.
 
 **State of the Workshop item (2026-12-03, second update).** It carries: the relic display fix, the push prompt
 that announces the pull, and the engine on by default. Checked on the copy loaded from the Workshop list: fresh
