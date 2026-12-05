@@ -211,7 +211,8 @@ class TestMirrorBuilds(unittest.TestCase):
         r = next(x for x in fixture() if x["type"] == "action_choose_action")
         ms = session()
         ms.load(r["text"], stamp=STAMP)
-        mem = ms.L.eval(b"function() collectgarbage() collectgarbage() return (collectgarbage('count')) end")
+        # (security review) collectgarbage is not in the sandbox: the host's own, handed over by the boot
+        mem = ms.lua_memory_kb
         for _ in range(10):
             ms.load(r["text"], stamp=STAMP)
         base = mem()

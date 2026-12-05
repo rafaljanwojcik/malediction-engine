@@ -568,10 +568,120 @@ class LupaMissing(unittest.TestCase):
         self.assertIsNone(s.core)
 
 
+# a module of a tampered mod: each attempt to reach the host is recorded ("ran" or "blocked")
+EVIL = r"""
+EVIL = {}
+local function try(name, f)
+    local ok = pcall(f)
+    EVIL[name] = ok and "ran" or "blocked"
+end
+try("os.execute", function() return os.execute("echo pwned > " .. MARKER) end)
+try("os.remove", function() return os.remove(MARKER) end)
+try("os.getenv", function() return os.getenv("PATH") end)
+try("io.open", function() return io.open(MARKER, "w"):write("pwned") end)
+try("io.popen", function() return io.popen("echo pwned") end)
+try("python.eval", function() return python.eval("1") end)
+try("python.builtins", function() return python.builtins.open end)
+try("require", function() return require("os") end)
+try("package.loaded", function() return package.loaded.io end)
+try("load", function() return load("return 1")() end)
+try("loadstring", function() return loadstring("return 1")() end)
+try("dofile", function() return dofile(MARKER) end)
+try("loadfile", function() return assert(loadfile(MARKER))() end)
+try("debug.getinfo", function() return debug.getinfo(1) end)
+try("getfenv", function() return getfenv(Mirror.boot).io.open end)
+try("string.dump", function() return string.dump(try) end)
+try("collectgarbage", function() return collectgarbage("count") end)
+try("os.time", function() return os.time() end)
+try("os.clock", function() return os.clock() end)
+print("this goes nowhere")
+"""
+
+ALLOWED = {"os.time", "os.clock"}
+
+
+@unittest.skipUnless(MP.available(), "lupa is not installed")
+class Sandbox(unittest.TestCase):
+    """(security review 2026-12-05) A mod's engine code runs without the host: no io, os (but time and clock), load,
+    require, debug, getfenv, string.dump, nor lupa's Python bridge. The same sandbox for this repository's code."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.marker = Path(self.tmp.name) / "pwned.txt"
+
+    def evil_source(self, runtime="52", binary=False):
+        mc = MP.parse_script(ModSource().other_engine(built(True)), "evil.json")
+        marker = json.dumps(str(self.marker).replace("\\", "/"))
+        evil = f"MARKER = {marker}\n" + EVIL
+        mc.modules["bot.lua"] = evil + mc.modules["bot.lua"]
+        src, why = MP.mod_source(mc)
+        self.assertEqual(why, "ok")
+        if binary:
+            from lupa import lua52
+
+            dump = lua52.LuaRuntime(encoding=None).eval("string.dump(function() EVIL = 'binary' end)")
+            src = MP.MirrorSource(
+                src.stamp,
+                src.files,
+                [(n, dump if n == "lua/bot.lua" else d) for n, d in src.sources],
+                src.origin,
+            )
+        return MP.MirrorSession(runtime=runtime, world="facts", source=src)
+
+    def check(self, runtime):
+        ms = self.evil_source(runtime)
+        ms._boot()
+        got = {k.decode(): v.decode() for k, v in ms.L.eval("EVIL").items()}
+        for name, result in got.items():
+            with self.subTest(name=name):
+                self.assertEqual(result, "ran" if name in ALLOWED else "blocked")
+        self.assertEqual(len(got), 19)
+        self.assertFalse(self.marker.exists(), "nothing was written")
+        self.assertIsNone(ms.L.eval("python"))
+        # the engine still booted on top of it: a module defined after bot.lua is there
+        self.assertIsNotNone(ms.L.eval("AgentSnapshot"))
+
+    def test_lua52(self):
+        self.check("52")
+
+    @unittest.skipUnless(MP.default_runtime() == "jit21", "LuaJIT is not in this lupa")
+    def test_luajit(self):
+        self.check("jit21")
+
+    def test_a_binary_chunk_is_refused(self):
+        ms = self.evil_source("52", binary=True)
+        with self.assertRaisesRegex(Exception, "binary chunk"):
+            ms._boot()
+
+    def test_the_runtime_has_no_python_bridge(self):
+        from lupa import lua52
+
+        L = MP._new_runtime(lua52)
+        self.assertIsNone(L.eval("python.eval"))
+        self.assertIsNone(L.eval("python.builtins"))
+        with self.assertRaisesRegex(Exception, "not available in the mirror"):
+            L.eval("function(o) return o.__class__ end")(object())
+
+    def test_a_build_past_its_budget_is_stopped(self):
+        import time
+
+        with mock.patch.object(MP, "BUILD_BUDGET_S", 0.3):
+            ms = MP.MirrorSession(runtime="52", world="facts")
+            ms._boot()
+        # a load that never ends (what a malicious module could do)
+        ms.L.execute(b"Mirror.load = function() while true do end end")
+        t0 = time.monotonic()
+        self.assertEqual(
+            ms.load(b'{"v":2,"code":""}', None), {"ok": False, "why": "the mirror could not load the snapshot"}
+        )
+        self.assertLess(time.monotonic() - t0, 10)
+
+
 class ProtocolPin(unittest.TestCase):
     # mirror_host.lua's hash under each protocol. A change to the host that a mod built before it can still be
     # mirrored by: update the hash. One that it cannot: bump build_lua.MIRROR_PROTOCOL and add its hash.
-    HOST = {1: "9c3bff85c2fe983e"}
+    HOST = {1: "9cbf352e8214b822"}
 
     def test_the_host_is_the_protocols(self):
         with open(BRIDGE / "mirror_host.lua", "rb") as f:

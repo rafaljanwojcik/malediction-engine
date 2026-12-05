@@ -128,6 +128,15 @@ Levels and the connector:
   2026-12-05.
 - **The mirror runs the installed mod's engine code**, on the repository's own host and mock, so a player's clone
   and the Workshop mod need not be the same commit, only the same `MIRROR_PROTOCOL`. Owner, 2026-12-05.
+- **The mirror runs its engine code sandboxed** (security review, 2026-12-05): the code may come from a file on disk,
+  so the lupa runtime has no Python bridge (no `python.eval`, no builtins, no attribute access, the `python` table
+  removed), chunks load as text only, and the globals are cut to what TTS's MoonSharp offers (no `io`, `os` but
+  `time` / `clock` / `date`, no `load`, `require`, `package`, `debug`, `getfenv`, `dofile`, `string.dump`; `print`
+  is silent). Only the mirror's own host keeps the real functions, in an environment no global reaches. Residual
+  risk, accepted: a malicious mod can still compute wrong answers for its own game, and burn CPU or memory within
+  bounds: 3 GB per runtime (`max_memory`), 120 s per snapshot load or body build and the query budget per query
+  (count hooks). Code that loops inside a coroutine, or in a LuaJIT-compiled trace, escapes the count hook; the mod's
+  own stall timers then hand the decision to the built-in bot and, past the fail cap, pause the seat.
 
 Hidden information (anything an AI seat reads):
 - **An AI seat sees only what a player in that seat could see.** Every choice type and spell slot is classified

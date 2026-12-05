@@ -461,13 +461,96 @@ class SourceResolver:
             return Resolution(None, "other_code", mismatch_note("other_code", paths, platform=self.platform), paths)
 
 
+# (connector setup, security review 2026-12-05) The engine modules may come from a mod file on disk (SourceResolver),
+# so they run SANDBOXED: the global environment every module, the mock and every snapshot build sees is cut down to
+# what TTS's MoonSharp sandbox offers the engine -- no io, no os but time / clock / date, no load / loadfile /
+# dofile / require / package / debug / getfenv / setfenv / collectgarbage / string.dump, no lupa `python` table, a
+# silent print (stdout is the MCP channel). Only the mirror's own host (scripts/agent_bridge/mirror_host.lua, from
+# this repository) keeps the real functions, in its own environment table, which no global reaches. Every chunk is
+# loaded as text (a binary chunk is refused). The runtime itself has no Python bridge (_new_runtime).
 _BOOT = """
-local root, world, det, p1, p2, files, srcs = ...
-package.path = root .. "/scripts/agent_bridge/?.lua;" .. package.path
+local root, world, det, p1, p2, files, srcs, budget_s = ...
+local G = _G
+local real = {
+    load = load, dofile = dofile, io = io, os = os, debug = debug, package = package, jit = rawget(G, "jit"),
+}
+local real_os, real_debug, real_jit, real_gc = os, debug, rawget(G, "jit"), collectgarbage
+local unpack_ = table.unpack or unpack
+-- the sandbox
+G.os = { time = real_os.time, clock = real_os.clock, date = real_os.date }
+if real_jit then
+    G.jit = { on = real_jit.on, off = real_jit.off, flush = real_jit.flush }
+end
+for _, k in ipairs({ "io", "dofile", "load", "loadstring", "require", "package", "debug", "getfenv", "setfenv",
+    "collectgarbage", "module", "python", "newproxy", "gcinfo" }) do
+    G[k] = nil
+end
+G.loadfile = function() return nil end -- (spec/tts_mock.lua asks for lua/card_id_map.lua; the build order has it)
+G.print = function() end
+string.dump = nil
+-- the host: the real functions in its own environment (reads fall through to the sandbox, writes go there)
+local hostenv = setmetatable({}, { __index = G, __newindex = G })
+for k, v in pairs(real) do
+    rawset(hostenv, k, v)
+end
 -- (round 3) the host from the stamped bytes, as every module it boots
-local M = assert(load(srcs["scripts/agent_bridge/mirror_host.lua"], "@scripts/agent_bridge/mirror_host.lua"))()
-return M.boot(root, { world = world, det = det, seekers = { player1 = p1, player2 = p2 }, files = files, sources = srcs })
+local M = assert(real.load(srcs["scripts/agent_bridge/mirror_host.lua"], "@scripts/agent_bridge/mirror_host.lua", "t",
+    hostenv))()
+-- a build's CPU budget (a count hook; Mirror.query keeps its own, shorter one)
+local function guarded(fn)
+    return function(...)
+        local deadline = real_os.clock() + budget_s
+        real_debug.sethook(function()
+            if real_os.clock() > deadline then
+                error("the mirror's build budget", 0)
+            end
+        end, "", 100000)
+        local r = (function(...) return { n = select("#", ...), ... } end)(pcall(fn, ...))
+        real_debug.sethook()
+        if not r[1] then
+            error(r[2], 0)
+        end
+        return unpack_(r, 2, r.n)
+    end
+end
+M.boot(root, { world = world, det = det, seekers = { player1 = p1, player2 = p2 }, files = files, sources = srcs })
+return {
+    load = guarded(function(t) return M.load(t) end),
+    payload = guarded(function() return M.payload() end),
+    query = function(r, s) return M.query(r, s) end,
+    -- the fidelity harness's trusted file (MirrorSession.query_set) and the tests' memory reading, never reachable
+    -- from the sandbox
+    dofile = real.dofile,
+    memory_kb = function()
+        real_gc()
+        real_gc()
+        return (real_gc("count"))
+    end,
+}
 """
+
+# a snapshot load or a body build that runs this long is stopped (the mod's own timers make the built-in bot take the
+# decision); a query has its own budget (mirror_host.lua Mirror.QUERY_BUDGET_S)
+BUILD_BUDGET_S = 120.0
+# the runtime's memory cap: a mod's code cannot take the machine's memory
+MAX_MEMORY = 3 * 1024**3
+
+
+def _no_python_attributes(obj, attr_name, is_setting):
+    """lupa attribute_filter: Lua never reaches into a Python object (none is ever handed to it)."""
+    raise AttributeError("not available in the mirror")
+
+
+def _new_runtime(mod):
+    """A lupa runtime without the Python bridge: no python.eval, no python.builtins, no attribute access."""
+    return mod.LuaRuntime(
+        unpack_returned_tuples=True,
+        encoding=None,
+        register_eval=False,
+        register_builtins=False,
+        attribute_filter=_no_python_attributes,
+        max_memory=MAX_MEMORY,
+    )
 
 
 class MirrorError(Exception):
@@ -515,7 +598,7 @@ class MirrorSession:
             from lupa import luajit21 as mod
         else:
             from lupa import lua54 as mod
-        L = mod.LuaRuntime(unpack_returned_tuples=True, encoding=None)
+        L = _new_runtime(mod)
         f = L.eval(("function(...) " + _BOOT + " end").encode())
         # (round 3) the bytes the stamp was taken over, read once: the mirror never reads its sources again
         if self.source is not None:
@@ -523,7 +606,7 @@ class MirrorSession:
         else:
             self.stamp, src = sources(self.root)
             files = mirror_files(self.root)
-        f(
+        glue = f(
             str(self.root).replace("\\", "/").encode(),
             self.world.encode(),
             self.det.encode(),
@@ -532,10 +615,14 @@ class MirrorSession:
             # the files the stamp covers, the same list (never the dev modules)
             "\n".join(files).encode(),
             L.table_from({name.encode(): data for name, data in src}),
+            float(BUILD_BUDGET_S),
         )
-        self._load = L.eval(b"function(t) return Mirror.load(t) end")
-        self._payload = L.eval(b"function() return Mirror.payload() end")
-        self._query = L.eval(b"function(r, s) return Mirror.query(r, s) end")
+        # (security review) the entry points the boot handed back, not globals a module could replace
+        self._load = glue[b"load"]
+        self._payload = glue[b"payload"]
+        self._query = glue[b"query"]
+        self._dofile = glue[b"dofile"]
+        self._memory_kb = glue[b"memory_kb"]
         self.L = L
 
     @staticmethod
@@ -647,12 +734,17 @@ class MirrorSession:
         """(round 5, REVIEW5B H-E) the mod's bot took one of the seat's decisions: the plan memories start again."""
         self._call("after_handover")
 
+    def lua_memory_kb(self) -> float:
+        """The runtime's memory in KB after a full collection (tests)."""
+        with self.lock:
+            return float(self._memory_kb())
+
     # --- the fidelity harness only (mirror/fid_common.lua is not shipped with the bridge) ---
     def query_set(self, seat: str) -> list[str]:
         with self.lock:
             f = self.L.eval(
-                b"function(seat) local F = dofile(Mirror.root .. '/mirror/fid_common.lua') local out = {} "
+                b"function(seat, dofile) local F = dofile(Mirror.root .. '/mirror/fid_common.lua') local out = {} "
                 b"for i, q in ipairs(F.query_set(seat)) do out[i] = AgentView.json(q) end return out end"
             )
-            t = f(seat.encode())
+            t = f(seat.encode(), self._dofile)
             return [self._s(t[i]) for i in range(1, len(t) + 1)]

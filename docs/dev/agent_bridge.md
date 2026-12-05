@@ -3325,6 +3325,9 @@ Rules for anyone changing it:
   stamp is the hello's, else the modules of the installed Workshop mod whose `AgentSnapshot.CODE` is the hello's
   (`build_lua.split_built_script`; `MALEDICTION_MOD_FILE` names a save or built script first), on this repository's
   host and mock, when the mod names the same `MIRROR_PROTOCOL` or reproduces its stamp exactly.
+- **The mirror is a sandbox** (`mirror.py` `_BOOT`, `_new_runtime`): see decisions.md. A host change that a module
+  needs a host-only function for must hand it over explicitly; never put `io`, `os`, `load` or `debug` back into the
+  globals. `tests/test_mod_source.py` `Sandbox` plants a hostile module and checks every escape is blocked.
 
 Proof tools (kept with the bridge): `scripts/agent_bridge/modlink_probe.py` (the mod's real Lua against the
 real bridge, plans and typed values driven). Specs: `spec/s178_*`. Bridge tests: `test_mirror.py`,
