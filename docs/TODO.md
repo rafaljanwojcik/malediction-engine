@@ -249,6 +249,13 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 
 ## Release routine and checks
 
+**macOS fixes (2026-12-05): owed checks.** `fix_stray_zero_scale_object.py` and `fix_table_render_artifacts.py`
+(`docs/dev/mod_patches.md`) were measured on a Mac only. Owed: a look on Windows at the table without the hidden
+parts (the Kraken Table legs, the centre Board Cabinet's board-mat, inner board and metal), and a live game on the
+Mac from the rebuilt release. Not measured: the Board Cabinet's "Drawn" state. Neither patch has a
+`ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
+proves easy to forget.
+
 **State of the Workshop item (2026-12-03, second update).** It carries: the relic display fix, the push prompt
 that announces the pull, and the engine on by default. Checked on the copy loaded from the Workshop list: fresh
 menu shows "Rules engine: ON" with the bot buttons, no missing patch.
