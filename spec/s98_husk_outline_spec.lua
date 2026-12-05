@@ -141,7 +141,7 @@ describe("S98 round 4: the husk keep-out around a hand-traced region is its outl
         assert.is_true(Geometry.circle_overlaps_footprint({ 2 + R - 0.05, 1 }, R, fp), "base 0.05 over the line")
     end)
 
-    it('H1. a placed husk\'s ring is where the new husk\'s base must stay outside: 10.4"', function()
+    it("H1. a placed husk's ring is where the new husk's base must stay outside: 10.4\"", function()
         State.terrain_pieces = {}
         State.husks = { h1 = { guid = "g1", position = { 0, 1, 0 } } }
         local lines = Placement._build_husk_keepout_lines()
