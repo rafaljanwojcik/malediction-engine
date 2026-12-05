@@ -10,12 +10,13 @@ Thanks for looking. This is a fan project built in spare time; small, focused pu
 - [StyLua](https://github.com/JohnnyMorganz/StyLua).
 - For live testing only: Tabletop Simulator and the mod.
 
-The build, the tests, the bot matches and the connector need no Python packages. Optional groups in
-`pyproject.toml`:
+The build, the tests and the bot matches need no Python packages. The connector needs `lupa` (players get it from
+`scripts/agent_bridge/install.py`, which makes its own environment, `.connector-venv`); its tests that run the
+mirror are skipped without it. Optional groups in `pyproject.toml`:
 
 | Group | For |
 |---|---|
-| `connector` | `lupa`: lets the connector build the AI's view of the board outside the game, so the game does not stall while the AI thinks |
+| `connector` | `lupa`: required by the connector; it builds the AI's view of the board outside the game, so the game does not freeze while the AI thinks |
 | `editors` | the card editor and the terrain region editor (Streamlit) |
 | `cards` | rebuilding the card ID map from card images |
 
@@ -96,6 +97,15 @@ folder (`Documents/My Games/Tabletop Simulator`): `gen_card_spawn_db.py`, `build
 need them for ordinary changes. The mod patchers (`fix_*.py`, `disable_standee_hp_clicks.py`) and
 `make_release.py` take the mod file as an argument; `docs/dev/mod_patches.md` is the runbook for a new version of
 the official mod.
+
+## The connector's mirror protocol
+
+The connector runs the engine modules of the player's installed mod (split out of its Global script) on its own
+`scripts/agent_bridge/mirror_host.lua` and `spec/tts_mock.lua`. Both sides name `MIRROR_PROTOCOL`
+(`scripts/build_lua.py`, written into every build next to `AgentSnapshot.CODE`); a connector refuses a mod with
+another protocol. Bump it when a change to the host, the mock or the snapshot format means an older mod can no longer
+be mirrored by the new host, or the reverse. `scripts/agent_bridge/tests/test_mod_source.py` pins the host's hash
+to the protocol, so a change to the host asks for that decision.
 
 ## Rules questions
 

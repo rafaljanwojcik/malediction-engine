@@ -1434,6 +1434,26 @@ describe("S156 F -- the fix round", function()
         assert.truthy(tostring(attrs["engineAgentPanelReason.text"]):find("no longer knows", 1, true))
     end)
 
+    it("FT3c. a hello the bridge refuses (it cannot play this game): its words on the panel and in the chat", function()
+        stub(Setup, "start_standard", function() end)
+        _G.setupVsAgent({ color = "Red" })
+        _G.onAgentCodeChanged(nil, "123456")
+        _G.onAgentPair(nil)
+        reply(last("/pair"), 200, { ok = true, token = TOKEN, protocol = 1 })
+        local why = "The connector cannot play this game: run the installer again."
+        reply(last("/hello"), 401, { error = "refused", refused = why })
+        assert.is_false(AgentLink.paired())
+        assert.are.equal("unpaired", AgentLink.state)
+        assert.is_nil(Bot.remote_sink, "no decision is handed to the bridge")
+        assert.are.equal("true", attrs["engineAgentPanel.active"])
+        assert.are.equal(why, tostring(attrs["engineAgentPanelReason.text"]))
+        local found = false
+        for _, line in ipairs(said) do
+            found = found or line:find(why, 1, true) ~= nil
+        end
+        assert.is_true(found, "the reason is said in the chat")
+    end)
+
     it("FT5b. the stall clock is per request: polls answered in turn are never given up", function()
         pair_from_menu()
         for _ = 1, 3 do

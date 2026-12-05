@@ -3313,8 +3313,21 @@ Rules for anyone changing it:
   reversed-order chained game (`mdet=rev`).
 - **No weak tables.** Empty memos explicitly.
 - **Performance changes must be exact**: byte-identical text against the in-TTS control.
-- The bridge needs `lupa` (LuaJIT). Without it, or when the code stamps differ, the mod turns the mirror
-  off and the bridge behaves as before S178.
+- The bridge needs `lupa` (LuaJIT). It is required (owner ruling 2026-12-05): without it no TTS game starts,
+  and a hello whose game the bridge cannot mirror is refused with 401 and a `refused` sentence the mod shows on its
+  pairing panel (`HttpAdapter._refuse_hello`), so the mod never builds an agent decision itself.
+  `AGENT_BRIDGE_ALLOW_SLOW=1` (developers and tests) restores the old fall-back.
+- **Past `AL.MIRROR_FAIL_CAP` failed builds in a row the seat pauses** (`AL._mirror_pause`): the bridge is told
+  (`/decided_by_bot` with `paused`), the link is dropped and the pairing panel and the chat show
+  `AL.MIRROR_PAUSE_LINE`; a new pairing starts the count again. The mod builds the decisions itself instead only
+  when the bridge's hello said `mirror.slow_ok` (`AGENT_BRIDGE_ALLOW_SLOW=1`).
+- The engine code the mirror runs is the game's: `mirror.SourceResolver` takes this repository's code when its
+  stamp is the hello's, else the modules of the installed Workshop mod whose `AgentSnapshot.CODE` is the hello's
+  (`build_lua.split_built_script`; `MALEDICTION_MOD_FILE` names a save or built script first), on this repository's
+  host and mock, when the mod names the same `MIRROR_PROTOCOL` or reproduces its stamp exactly.
+- **The mirror is a sandbox** (`mirror.py` `_BOOT`, `_new_runtime`): see decisions.md. A host change that a module
+  needs a host-only function for must hand it over explicitly; never put `io`, `os`, `load` or `debug` back into the
+  globals. `tests/test_mod_source.py` `Sandbox` plants a hostile module and checks every escape is blocked.
 
 Proof tools (kept with the bridge): `scripts/agent_bridge/modlink_probe.py` (the mod's real Lua against the
 real bridge, plans and typed values driven). Specs: `spec/s178_*`. Bridge tests: `test_mirror.py`,

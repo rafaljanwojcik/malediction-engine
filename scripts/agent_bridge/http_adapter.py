@@ -198,6 +198,9 @@ class HttpAdapter(GameAdapter):
         log=None,
         mirror=None,
         mirror_stamp: str | None = None,
+        mirror_resolver=None,
+        require_mirror: bool = False,
+        slow_ok: bool = False,
     ):
         if seat not in ("player1", "player2"):
             raise ValueError("not a seat")
@@ -255,13 +258,30 @@ class HttpAdapter(GameAdapter):
         self.mirror_factory = mirror
         self.mirror = None
         self.mirror_stamp = mirror_stamp
+        # (connector setup, 2026-12-05) without a fixed stamp, each hello's stamp is resolved (mirror.SourceResolver):
+        # the engine code of the player's installed mod when it is the game's, else this repository's when its stamp
+        # is; the factory is then called with the source to boot. A fixed stamp (the tests) keeps the one code.
+        self.mirror_resolver = None
+        # (owner ruling 2026-12-05) the mirror is required: a hello whose game it cannot mirror is refused
+        # (_refuse_hello). Off only for the tests and AGENT_BRIDGE_ALLOW_SLOW=1 (session.py).
+        self.require_mirror = bool(require_mirror)
+        # AGENT_BRIDGE_ALLOW_SLOW=1 (developers): the hello tells the mod it may build decisions itself after its
+        # mirror fail cap; without it the mod pauses the seat there
+        self.slow_ok = bool(slow_ok)
+        self._mirror_src_stamp: str | None = None
+        self._mirror_note_said: tuple | None = None
         if mirror is not None and mirror_stamp is None:
             try:
                 import mirror as _mirror_mod
 
-                self.mirror_stamp = _mirror_mod.code_stamp()
+                self.mirror_resolver = mirror_resolver if mirror_resolver is not None else _mirror_mod.SourceResolver()
+                self.mirror_stamp = self.mirror_resolver.repo_stamp()
             except Exception:
                 self.mirror_factory = None
+                self.mirror_resolver = None
+            else:
+                # the mod files are read now, in the background: a pairing is answered at once
+                threading.Thread(target=self._warm_resolver, name="mirror-warm", daemon=True).start()
         self.mirror_on = False
         self._stamp_said: str | None = None
         # (round 3) a build of the mod's decision (rows and body) past this many seconds is logged (never cut: the mod
@@ -328,6 +348,33 @@ class HttpAdapter(GameAdapter):
 
     def connected(self) -> bool:
         return self.token is not None and self.game_id is not None and not self.stopped
+
+    def _warm_resolver(self) -> None:
+        with contextlib.suppress(Exception):
+            self.mirror_resolver.warm()
+
+    def _refuse_hello(self, body: dict, res) -> tuple[int, dict]:
+        """(connector setup, owner ruling 2026-12-05) the mirror cannot run for this game (no lupa, other game code than
+        ours and no mod file holding it): the link is refused, so the mod never builds the agent's decisions itself
+        (that froze the game on every AI turn). The mod drops its token and shows `refused` on its pairing panel and
+        in the chat; the agent is told the fix in its next reply (once per stamp and reason); the seat waits."""
+        import mirror as _mirror_mod
+
+        why = "no_lupa" if self.mirror_factory is None else (res.why if res is not None else "other_code")
+        note = res.note if res is not None and res.note else _mirror_mod.mismatch_note(why)
+        line = _mirror_mod.refusal_line(why)
+        with self.cv:
+            # the old link's token is no good any more (the mod dropped it); a new pairing is needed after the fix
+            self.token = None
+            key = (body.get("stamp"), why)
+            told = key == self._mirror_note_said
+            self._mirror_note_said = key
+            if not told and note:
+                self.notes.append(note)
+            self.cv.notify_all()
+        if not told:
+            self.log(f"[agent bridge] pairing refused ({why}): {note}")
+        return 401, {"error": "the connector cannot play this game", "refused": line}
 
     # ------------------------------------------------------------------ the mod's requests
     def handle(self, path: str, headers, body_bytes: bytes) -> tuple[int, dict]:
@@ -409,6 +456,23 @@ class HttpAdapter(GameAdapter):
             return 400, {"error": "a game id is 4 to 40 letters and digits"}
         if seat != self.seat:
             return 400, {"error": f"this bridge plays {self.seat}"}
+        # S178 phase I / connector setup: which code the mirror runs for this game (mirror.SourceResolver); read
+        # before cv (a mod file may be read the first time)
+        res = None
+        if self.mirror_resolver is not None and self.mirror_factory is not None:
+            try:
+                res = self.mirror_resolver.resolve(body.get("stamp"))
+            except Exception:
+                res = None
+        if self.require_mirror:
+            if self.mirror_factory is None:
+                can = False
+            elif self.mirror_resolver is not None:
+                can = res is not None and res.source is not None
+            else:
+                can = bool(self.mirror_stamp) and body.get("stamp") == self.mirror_stamp
+            if not can:
+                return self._refuse_hello(body, res)
         with self.cv:
             # (round 4, F-B) a hello starts the mod's serials again for this link (a TTS load restarts them at 1); a
             # build begun on the old link is never shown (the link epoch below)
@@ -482,35 +546,60 @@ class HttpAdapter(GameAdapter):
                 "answers are acknowledged by decision only (update the mod for the answer numbers)"
             )
         reply = {"ok": True, "agent": "connected" if seen else "none", "resumed": resumed}
-        # S178 phase I: snapshots only from a mod whose code is ours (its build's stamp), with a mirror to load them
+        # S178 phase I: snapshots only from a mod whose code is ours (its build's stamp), with a mirror to load them.
+        # (connector setup) with a resolver, "ours" is the code of the player's installed mod or of this repository,
+        # whichever is the game's (`res`, resolved above)
         said = False
+        note = None
         with self.cv:
-            self.mirror_on = bool(
-                self.mirror_factory is not None and self.mirror_stamp and body.get("stamp") == self.mirror_stamp
-            )
+            if self.mirror_resolver is not None:
+                src = res.source if res is not None else None
+                self.mirror_on = bool(self.mirror_factory is not None and src is not None)
+                # off: the repository's stamp, never the game's (the mod turns its mirror on when the stamps agree)
+                self.mirror_stamp = src.stamp if src is not None else self.mirror_resolver.repo_stamp()
+                if res is not None and res.note and (body.get("stamp"), res.why) != self._mirror_note_said:
+                    self._mirror_note_said = (body.get("stamp"), res.why)
+                    note = res.note
+                    self.notes.append(note)
+            else:
+                src = None
+                self.mirror_on = bool(
+                    self.mirror_factory is not None and self.mirror_stamp and body.get("stamp") == self.mirror_stamp
+                )
             if not resumed:
                 # a new link to a new game: nothing the mirror held is owed; a resumed link keeps the write-backs
                 # still owed for the decision the mod holds (review B minor)
                 self.mirror_id, self.mirror_serial = None, None
                 self.wb_out = []
-            need_new = self.mirror_on and (self.mirror is None or not resumed)
+            # (connector setup) a game reloaded with other code needs a mirror of that code
+            other_code = src is not None and self.mirror is not None and src.stamp != self._mirror_src_stamp
+            need_new = self.mirror_on and (self.mirror is None or not resumed or other_code)
+        if note:
+            self.log(f"[agent bridge] the mirror is off ({res.why}): {note}")
         if need_new:
             # (round 6, REVIEW6B J-E) the new mirror replaces the old one only between builds: under mirror_lock
             # (taken before cv, the order of every other path), so a build under way finishes on the mirror it loaded
             with self.mirror_lock:
                 try:
-                    new = self.mirror_factory()
+                    new = self.mirror_factory(src) if self.mirror_resolver is not None else self.mirror_factory()
                 except Exception:
                     new = None
                 with self.cv:
                     self.mirror = new
+                    self._mirror_src_stamp = src.stamp if (src is not None and new is not None) else None
                     # (a late close of the old mirror's build never reaches the new one: _close_own)
                     self.mirror_loaded = None
                     if new is None:
                         self.mirror_on = False
+            if new is not None and src is not None:
+                self.log(f"[agent bridge] mirror on: the game's code from {src.origin}")
         with self.cv:
             if self.mirror_on:
                 reply["mirror"] = {"stamp": self.mirror_stamp}
+                if self.slow_ok:
+                    # (connector setup) AGENT_BRIDGE_ALLOW_SLOW: the mod may build decisions itself after its fail cap
+                    # (without it the mod pauses the seat: AL._mirror_pause)
+                    reply["mirror"]["slow_ok"] = True
             elif self.mirror_factory is not None and self.mirror_stamp and isinstance(body.get("stamp"), str):
                 # (round 3) another code: the mod is told (one chat line there) and the bridge says so once
                 reply["mirror"] = {"stamp": self.mirror_stamp, "mismatch": True}
@@ -570,10 +659,17 @@ class HttpAdapter(GameAdapter):
                 # query path (queries go to the mod, as before the mirror) until a hello turns the mirror on again
                 self.mirror_on = False
                 self.mirror_id, self.mirror_serial = None, None
-                self.notes.append(
-                    "the game could not have several decisions in a row built here: it builds them itself from now on "
-                    "(it may pause briefly); a reconnect turns this back"
-                )
+                if body.get("paused") is True:
+                    # (connector setup, owner ruling 2026-12-05) the mod paused the seat and dropped the link
+                    import mirror as _mirror_mod
+
+                    self.token = None
+                    self.notes.append(_mirror_mod.paused_note())
+                else:
+                    self.notes.append(
+                        "the game could not have several decisions in a row built here: it builds them itself from "
+                        "now on (it may pause briefly); a reconnect turns this back"
+                    )
             self.cv.notify_all()
         self.log(
             f"[agent bridge] decision {did} was taken by the built-in bot: {why}" + (f" ({detail})" if detail else "")
