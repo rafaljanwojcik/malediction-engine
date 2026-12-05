@@ -12,7 +12,8 @@ known-bad patterns. If any unpatched standee is found, the engine prints
 a loud red warning in the TTS chat log with the exact command to run.
 It covers `fix_max_health_bump`, `disable_standee_hp_clicks` and
 `fix_pack_card_ids`; `fix_card_name_typos` is cosmetic and deliberately
-unmonitored. The two standee behaviour patches are **conditional on the
+unmonitored. The two macOS fixes, `fix_stray_zero_scale_object` and
+`fix_table_render_artifacts`, have no detector yet (`docs/TODO.md`). The two standee behaviour patches are **conditional on the
 Rules engine switch** (S95, ruling R-6): with the engine OFF the standees
 behave exactly as the author wrote them.
 
@@ -280,6 +281,83 @@ four pack bags at all; S34 ported them from the patched mod into the save's
 root ObjectStates (parked at x=190, the author's storage spot). A future save
 rebuilt from the mod inherits them automatically.
 
+### `fix_stray_zero_scale_object.py` — clicks reach nothing on macOS (2026-12-05)
+
+**Symptom.** On a Mac, left-click picks up nothing: no card, husk, terrain piece or die. It happens in the
+official mod as well as ours. Windows is fine.
+
+**Cause.** One top-level object in the author's file: GUID `655050`, a `Custom_Model` with no script, unlocked,
+scale (0, 1, 0), mesh `components/arcs/round0.obj`, collider `utility/null_COL.obj`, at (-47.18, 0.96, 8.20). It is
+an RSS-library aura ring left behind on the table. Live auras carry a script that switches their collider off and
+follows their model (the four templates at x = -151 have it and are left alone); this one has none, so nothing
+switches its collider off or ever destroys it. Being unlocked, the physics engine simulates it, and with zero
+width it cannot: on the Mac its position becomes NaN. A NaN body in the physics scene makes every ray cast miss,
+including the one under the mouse.
+
+**Measured** (2026-12-05, macOS on an Apple M4, TTS on Unity 6000.3.10f1, the fanmade mod in a live game):
+
+- Both autosaves of the session hold `655050` at position NaN.
+- `Physics.cast` straight down onto a husk, a card, a die, the Relics deck and a PDF: 0 hits each. After
+  `destruct()` on `655050`: 2 hits each (the object and the board under it).
+- A copy spawned from the same data: NaN within 4 s, and the casts are back to 0 hits; destructing the copy
+  restores 2.
+- The same copy with `Locked = true` keeps its position and the casts keep 2 hits.
+- Loaded from the Workshop list after the patch: husks, terrain and cards drag again (owner).
+- The GUID occurs once in the mod file (its own entry) and nowhere in `lua/`, `scripts/` or `mod_extracts/`.
+
+Why Windows plays with it is not measured.
+
+**Fix.** Remove the entry, but only while it still matches (Name `Custom_Model`, no `LuaScript`, `scaleX` and
+`scaleZ` 0). An entry with that GUID that no longer matches stays, with a warning.
+
+**Command.** `python scripts/fix_stray_zero_scale_object.py [--target PATH ...]`, default targets as above.
+Idempotent: a second run reports "already removed".
+
+**onLoad warning:** no (see the TODO).
+
+### `fix_table_render_artifacts.py` — table parts drawn over the mat on macOS (2026-12-05)
+
+**Symptom.** On a Mac: dark bands across the battlefield mat that flicker as the camera moves; a light strip with a
+hard edge along the mat's far side; and, zoomed in, dark bars and a thin line across the mat's far corners, the
+Mastery tracker and terrain pieces beside them.
+
+**Cause.** The author's table is Unity asset bundles parked at y = -42 under our mat and the black Board. Some of
+their parts draw over what is in front of them: the `Legs` of The Kraken Table (`0b2ed0`) make the bands; the
+centre Board Cabinet (`3dcbdd`, and `b1ab11`, its mirrored half under the near edge) makes the rest, its
+`Cabinet_Board_Mat` the strip, its `Metal` one bar and the thin line, its `Cabinet_Board_In` the other bar. The mat
+image itself is opaque (99.98% of its pixels at full alpha, none below 75%). Why these parts skip the depth test on
+the Mac is not measured; a bundle built only for Windows, whose shaders the Mac replaces, would explain it.
+
+**Measured** (same session; screenshots from one camera, single renderers switched off from Lua and restored from
+a snapshot; after a fresh load each bundle's root renderer `Custom_Assetbundle(Clone)` is off and stays off):
+
+- Bands: mat pixel rows at 66-69 against 102 elsewhere. With `Legs` hidden the rows level at 83-88; hiding any
+  other part of the table leaves them. `castShadows = false` on every renderer of the nine bundles changes
+  nothing, so the bands are the mesh itself, not its shadow.
+- Strip: 73 against 63 below it. Hiding `Cabinet_Board_Mat` on `3dcbdd` levels it at 62-63; every other part
+  leaves it.
+- Bars (camera zoomed on each far corner of the mat): hiding the Kraken Table, the two Extend pieces or the Board
+  leaves them; hiding the four side cabinets leaves them; hiding the centre pair clears them. Within the centre
+  pair, `Metal` alone removes one bar and the thin line, `Cabinet_Board_In` alone the other bar.
+- The patched scripts set on the three objects and the objects reloaded: `Legs` and the three centre-cabinet parts
+  off, the side cabinets and the table's frame (`Table`, `Trim`, `Cabinet Slots`) on; both far corners and the mat
+  clean in the screenshots.
+
+Not measured: the cabinets' second state ("Board Cabinet (Drawn)", its own bundle and script), and how the table
+looks on Windows without these parts.
+
+**Fix.** One line is added to each of the three objects' `onLoad`, after the `function onLoad()` line with the
+author's indent and line ending, ending in `-- fix_table_render_artifacts`. It waits up to 60 s for the bundle to
+load and switches the named parts' `MeshRenderer`s off. The author's lines are kept byte for byte. It is not
+conditional on the engine switch: it changes how the table is drawn, not a rule. Lua cannot tell a Mac from
+Windows, so Windows loses these parts too; all of them sit under the mat and the Board. Objects are matched by
+GUID, Name and Nickname; one that no longer matches, or has no `function onLoad()` line, stays with a warning.
+
+**Command.** `python scripts/fix_table_render_artifacts.py [--target PATH ...]`, default targets as above.
+Idempotent: a script that already has the line is skipped.
+
+**onLoad warning:** no (see the TODO).
+
 ## After a Workshop update — full reconcile runbook
 
 A Workshop re-download replaces `Mods/Workshop/3408533548.json` wholesale. That
@@ -297,6 +375,8 @@ python scripts/fix_max_health_bump.py
 python scripts/disable_standee_hp_clicks.py
 python scripts/fix_card_name_typos.py
 python scripts/fix_pack_card_ids.py
+python scripts/fix_stray_zero_scale_object.py
+python scripts/fix_table_render_artifacts.py
 
 # 2. Restore the save/mod XmlUI invariant (build_lua.py never touches XmlUI).
 python scripts/sync_save_xmlui.py
