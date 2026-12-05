@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.4.schema.json",
+  "manifest_version": "0.4",
+  "name": "malediction",
+  "display_name": "Malediction (Tabletop Simulator)",
+  "version": "0.1.0",
+  "description": "Play Malediction against Claude in Tabletop Simulator: Claude takes the Blue seat of the Malediction + Rules Engine mod.",
+  "long_description": "The Hard opponent of the Malediction + Rules Engine mod for Tabletop Simulator. Claude plays the Blue seat from this chat: in the game, switch the rules engine on, click Hard, then ask Claude to play Malediction with you in Tabletop Simulator and type the pairing code it gives you into the game. The connector runs on your computer and talks to the game on 127.0.0.1 only. It runs its own copy of the game's rules (read from the Workshop mod on your computer) so the game does not freeze while Claude thinks. Claude sees only what a player in its seat could see. Unofficial fan project, not an Anthropic product and not an official Malediction product.",
+  "author": {
+    "name": "Rafal Wojcik",
+    "url": "https://github.com/rafaljanwojcik"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rafaljanwojcik/malediction-engine"
+  },
+  "homepage": "https://github.com/rafaljanwojcik/malediction-engine",
+  "documentation": "https://github.com/rafaljanwojcik/malediction-engine/blob/main/scripts/agent_bridge/README.md",
+  "support": "https://github.com/rafaljanwojcik/malediction-engine/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "scripts/agent_bridge/mcp_server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "scripts/agent_bridge/mcp_server.py"],
+      "env": {
+        "MALEDICTION_MOD_FILE": "${user_config.mod_file}"
+      }
+    }
+  },
+  "tools": [
+    {"name": "start_game", "description": "Start a headless practice game against the built-in bot."},
+    {"name": "start_mod_game", "description": "Play Blue in your live Tabletop Simulator game (gives a pairing code)."},
+    {"name": "pair", "description": "A fresh pairing code for the game."},
+    {"name": "wait_for_turn", "description": "Wait for Claude's next decision and see the board."},
+    {"name": "act", "description": "Play a plan for the current activation, or answer a prompt."},
+    {"name": "state", "description": "Claude's seat's view of the board."},
+    {"name": "reach", "description": "What a unit can attack now or after a move."},
+    {"name": "orders", "description": "Standing orders for reactions."},
+    {"name": "threats", "description": "Which enemies can attack which units this round."},
+    {"name": "odds", "description": "Odds of one attack."},
+    {"name": "combos", "description": "Spells, skills and relic verbs the active unit can add now."},
+    {"name": "husks", "description": "The husk race."},
+    {"name": "kill_plan", "description": "Which units can still attack an enemy this round, and the kill chance."},
+    {"name": "deck", "description": "Claude's remaining deck, or the enemy Seeker's printed deck list."},
+    {"name": "rules", "description": "Look up a rule, card, skill or relic."},
+    {"name": "handbook", "description": "The playing handbook and the Seeker's deck guide."},
+    {"name": "concede", "description": "End the game (headless) or disconnect (Tabletop Simulator)."}
+  ],
+  "user_config": {
+    "mod_file": {
+      "type": "file",
+      "title": "Mod file (optional)",
+      "description": "Leave empty. Only when Tabletop Simulator keeps its mods outside its usual folders: the Malediction + Rules Engine mod's .json file (Mods/Workshop/3850136294.json).",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "claude_desktop": ">=1.0.0",
+    "platforms": ["win32", "darwin"],
+    "runtimes": {
+      "python": ">=3.11,<3.15"
+    }
+  },
+  "keywords": ["malediction", "tabletop simulator", "board game", "game", "opponent"],
+  "license": "GPL-3.0-only"
+}

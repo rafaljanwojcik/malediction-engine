@@ -1,6 +1,9 @@
 # Agent connector: how a player without Python could install it
 
-Status: **exploration only, 2026-11-22. Nothing built. The owner will come back to this.**
+Status: **exploration, 2026-11-22. Update 2026-12-05: an extension file (`.mcpb`) was built after all, without
+an `.exe` and without a port: the "uv" server type (MCPB manifest 0.4) lets Claude Desktop install the Python
+connector itself with its own uv (`packaging/mcpb/`, `scripts/build_mcpb.py`, the connector README's "One-click
+install"). Routes A and B below are superseded by it.**
 
 ## The question
 

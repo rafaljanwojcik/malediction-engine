@@ -179,7 +179,8 @@ def mod_file_candidates(env=None, platform=None, home=None) -> list[Path]:
     env = os.environ if env is None else env
     out: list[Path] = []
     named = (env.get(MOD_FILE_ENV) or "").strip()
-    if named:
+    # (desktop extension) an optional setting the app left empty may reach us unexpanded: "${user_config.mod_file}"
+    if named and not named.startswith("${"):
         out.append(Path(named).expanduser())
     for d in tts_mods_dirs(env, platform, home):
         for wid in WORKSHOP_IDS:
@@ -292,10 +293,44 @@ def _py(platform: str) -> str:
     return "python" if platform.startswith("win") else "python3"
 
 
+# (desktop extension) The connector installed as a Claude Desktop extension (packaging/mcpb, scripts/build_mcpb.py)
+# has the extension's manifest.json beside scripts/: its player has no repository, no git and no installer, so the
+# fixes name the extension file instead.
+EXTENSION_MANIFEST = "manifest.json"
+EXTENSION_FILE = "malediction.mcpb"
+RELEASES_URL = "https://github.com/rafaljanwojcik/malediction-engine/releases"
+
+
+def is_extension(root: Path | None = None) -> bool:
+    """Is this connector the Claude Desktop extension (not a copy of the repository)?"""
+    return (Path(ROOT if root is None else root) / EXTENSION_MANIFEST).is_file()
+
+
+def _fix_extension() -> str:
+    return (
+        f"download the newest Malediction extension ({EXTENSION_FILE}, from {RELEASES_URL}), open it to install it "
+        "over the old one, then quit the Claude app completely and start it again"
+    )
+
+
 def _fix_repo(platform: str) -> str:
+    if is_extension():
+        return _fix_extension()
     return (
         f"in their malediction-engine folder run `git pull`, then `{_py(platform)} scripts/agent_bridge/install.py`, "
         "then quit the Claude app completely and start it again"
+    )
+
+
+def _mod_file_hint() -> str:
+    if is_extension():
+        return (
+            "If Tabletop Simulator keeps its mods in another folder, choose the mod's .json file in the extension's "
+            "settings (Claude app: Settings, Extensions, Malediction, Mod file) and restart the Claude app."
+        )
+    return (
+        "If Tabletop Simulator keeps its mods in another folder, run the installer with `--mod-file <the mod's .json "
+        "file>` and restart the Claude app."
     )
 
 
@@ -312,31 +347,33 @@ def mismatch_note(why: str, path: str | None = None, looked=None, platform: str 
     import sys
 
     platform = sys.platform if platform is None else platform
+    ext = is_extension()
+    ours = "the Malediction extension in their Claude app" if ext else "their copy of the malediction-engine repository"
     if why == "mod_newer":
         return (
-            HEAD + "the Malediction mod in Tabletop Simulator is newer than their copy of the malediction-engine "
-            f"repository: {CANNOT}. To fix it: {_fix_repo(platform)}; then ask for a new pairing code."
+            HEAD + f"the Malediction mod in Tabletop Simulator is newer than {ours}: {CANNOT}. To fix it: "
+            f"{_fix_repo(platform)}; then ask for a new pairing code."
         )
     if why == "mod_older":
+        ahead = "extension" if ext else "repository"
         return (
-            HEAD + "their copy of the malediction-engine repository is newer than the Malediction mod in Tabletop "
+            HEAD + f"{ours[0].upper() + ours[1:]} is newer than the Malediction mod in Tabletop "
             f"Simulator ({path}): {CANNOT}. To fix it: quit Tabletop Simulator and start it again so Steam downloads "
-            "the mod's update, load the mod from the Workshop list and start a new game. If no update comes, the "
-            "repository is ahead of the published mod: wait for the mod's update."
+            f"the mod's update, load the mod from the Workshop list and start a new game. If no update comes, the "
+            f"{ahead} is ahead of the published mod: wait for the mod's update."
         )
     if why == "no_mod_file":
         where = "; ".join(str(p) for p in (looked or [])) or "the usual folders"
         return (
             HEAD + "the connector found no Malediction + Rules Engine mod file on this computer (it looked in: "
-            f"{where}), and the game runs other code than their copy of the malediction-engine repository: {CANNOT}. "
-            f"To fix it: {_fix_repo(platform)}. If Tabletop Simulator keeps its mods in another folder, run the "
-            "installer with `--mod-file <the mod's .json file>` and restart the Claude app."
+            f"{where}), and the game runs other code than {ours}: {CANNOT}. "
+            f"To fix it: {_fix_repo(platform)}. {_mod_file_hint()}"
         )
     if why == "other_code":
         on_disk = f"the mod file on disk ({path}) and " if path else ""
         return (
-            HEAD + f"the game loaded in Tabletop Simulator runs other code than {on_disk}their copy of the "
-            "malediction-engine repository (a game saved with an older version, or a mod updated on disk but not "
+            HEAD + f"the game loaded in Tabletop Simulator runs other code than {on_disk}{ours} (a game saved with an "
+            "older version, or a mod updated on disk but not "
             f"reloaded): {CANNOT}. To fix it: load the mod again from the Workshop list and start a new game; if that "
             f"does not help, {_fix_repo(platform)}."
         )
@@ -364,9 +401,22 @@ REFUSAL_LINES = {
 }
 
 
+# the same, for the Claude Desktop extension (is_extension)
+REFUSAL_LINES_EXTENSION = dict(
+    REFUSAL_LINES,
+    mod_newer="this mod is newer than the Malediction extension in the Claude app. Install the newest extension "
+    "and restart the Claude app.",
+    mod_older="the Malediction extension is newer than this mod. Restart Tabletop Simulator so Steam updates the mod, "
+    "then start a new game.",
+    no_mod_file="it found no mod file with this game's code. Install the newest extension (the AI's chat says how).",
+    no_lupa="the extension's lupa is missing. Install the extension again and restart the Claude app.",
+)
+
+
 def refusal_line(why: str) -> str:
     """The short sentence the mod shows on its pairing panel and in the chat when the pairing is refused."""
-    return "The AI connector cannot play: " + REFUSAL_LINES.get(why, REFUSAL_LINES["other_code"])
+    lines = REFUSAL_LINES_EXTENSION if is_extension() else REFUSAL_LINES
+    return "The AI connector cannot play: " + lines.get(why, lines["other_code"])
 
 
 def paused_note(platform: str | None = None) -> str:
@@ -374,12 +424,17 @@ def paused_note(platform: str | None = None) -> str:
     import sys
 
     platform = sys.platform if platform is None else platform
+    if is_extension():
+        check = "report it with the connector's log (the Claude app's MCP log for `malediction`)"
+    else:
+        check = (
+            f"run `{_py(platform)} scripts/agent_bridge/install.py --check` in their malediction-engine folder and "
+            "report the connector's log (the Claude app's MCP log for `malediction`)"
+        )
     return (
         HEAD + "the connector could not build several of the AI's decisions in a row, so the game paused the AI's "
         "seat (rather than freeze on every AI turn) and the link was dropped. To fix it: quit the Claude app "
-        "completely and start it again, then ask for a new pairing code; if it happens again, run "
-        f"`{_py(platform)} scripts/agent_bridge/install.py --check` in their malediction-engine folder and report "
-        "the connector's log (the Claude app's MCP log for `malediction`)."
+        f"completely and start it again, then ask for a new pairing code; if it happens again, {check}."
     )
 
 
@@ -388,6 +443,14 @@ def lupa_missing_note(python: str, platform: str | None = None) -> str:
     import sys
 
     platform = sys.platform if platform is None else platform
+    if is_extension():
+        return (
+            HEAD + f"the Malediction extension runs without the lupa package (its Python is {python}), so it cannot "
+            "play: without lupa Tabletop Simulator would freeze on every AI turn. The Claude app installs lupa when "
+            "it installs the extension, and that did not finish. To fix it: with the computer online, open the "
+            "Claude app's Settings, Extensions, remove Malediction and install malediction.mcpb again (from "
+            f"{RELEASES_URL}), then quit the Claude app completely, start it again and ask for the game again."
+        )
     return (
         HEAD + f"the connector runs without the lupa package (its Python is {python}), so it cannot play: without "
         "lupa Tabletop Simulator would freeze on every AI turn. To fix it: in their malediction-engine folder run "
