@@ -705,6 +705,8 @@ local ISOLATED_MODULES = {
     "Geometry",
     "HudCompat",
     "Legacies",
+    -- lua/loading.lua: the loading overlay's session (shown / parts / id).
+    "Loading",
     "ModIntegrity",
     "Movement",
     "Phases",

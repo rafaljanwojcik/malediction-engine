@@ -322,6 +322,16 @@ function onLoad(saved_data)
     -- a previous install of this same block left in the live document first --
     -- onLoad runs on every re-push and the document survives it. See S27-D1 at
     -- the top of this file.
+    --
+    -- The loading overlay (lua/loading.lua) goes LAST, so it draws above every
+    -- other panel, and is declared active with the engine on: an attribute
+    -- written before TTS has applied this document is overwritten by what the
+    -- document declares, so declaring it is the only way it covers the load.
+    local loading = rawget(_G, "Loading")
+    local loading_xml = ""
+    if loading and loading.get_xml then
+        loading_xml = loading.get_xml(engine_on, loading.TITLES and loading.TITLES.engine)
+    end
     local base_xml = _strip_engine_xml(UI.getXml() or "")
     UI.setXml(
         base_xml
@@ -329,6 +339,7 @@ function onLoad(saved_data)
             .. UI_Engine.get_xml()
             .. UI_Decision.get_xml()
             .. Setup.init_ui()
+            .. loading_xml
             .. ENGINE_XML_END
     )
 
@@ -378,9 +389,18 @@ function onLoad(saved_data)
         Global.setVectorLines({})
     end
 
+    -- The loading overlay's onLoad session: up until the XML is in and, for a
+    -- game in progress, until the restore block below has run. Only with the
+    -- engine on (with it off the XML above declared it hidden).
+    local restoring = engine_on and (State.current_phase ~= "setup" or State.setup_started) and true or false
+    local load_id = nil
+    if loading and loading.on_load then
+        load_id = loading.on_load(engine_on, restoring)
+    end
+
     -- Show engine HUD if a game is in progress (loaded from save).
     -- If still in setup and not started, leave HUD hidden — menu is shown.
-    if engine_on and (State.current_phase ~= "setup" or State.setup_started) then
+    if restoring then
         Wait.frames(function()
             -- S68 R9: nothing above the Flow call may throw out of this block.
             -- The HUD / zone / label / token restore runs inside this pcall and
@@ -492,6 +512,9 @@ function onLoad(saved_data)
                     printToAll("[Flow] reload recovery threw: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
                 end
             end
+            if loading and loading.restore_done then
+                loading.restore_done(load_id)
+            end
         end, 5)
     elseif Flow and Flow.load_record then
         -- Pre-start setup: the block above never runs, so nothing would ever
@@ -502,6 +525,11 @@ function onLoad(saved_data)
         -- would lose its B settle (the refund, the notice). Flow has nothing to
         -- do in setup (class C), so drop the record now.
         Flow.load_record(nil)
+    end
+    -- Armed after the deferred work is scheduled: a load that finished inline
+    -- (no deferral) arms nothing.
+    if loading and loading.arm_on_load then
+        loading.arm_on_load(load_id)
     end
 
     -- S28 #4 -- THE PRE-PROMPT HAND RESYNC USED TO LIVE HERE, and it is gone

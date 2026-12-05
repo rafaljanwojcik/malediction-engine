@@ -149,6 +149,14 @@ Bots:
 - **Moves route round Hazardous terrain when a hazard-free route fits**; a "straight line" switch to cross on
   purpose was built and removed. Owner, 2026-11-29 ("in theory no need for the button").
 
+- **The loading overlay** (`lua/loading.lua`) is a dim, not a blur (XmlUI cannot blur): 85% black, full screen,
+  `raycastTarget`, the last panel of the engine block so it draws on top. It is up from Confirm Seekers until the
+  Start the Game prompt is raised (every deck unpack done; the first input after that, the terrain-order roll, is
+  raised in the same call as Start), and on load with the engine on until `UI.loading` is false (after the same
+  30-frame settle as the menu repaint) and a game in progress is restored. It is declared active in the onLoad XML,
+  because a write before the document is in is lost. It only covers the screen: nothing waits on it. A 40 s
+  failsafe hides it with one chat line. Owner's request, 2026-12-05.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

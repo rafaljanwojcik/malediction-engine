@@ -35,6 +35,7 @@ data/card_spawn_db.lua
 debug_spawn.lua
 debug_overlay.lua
 hud_compat.lua
+loading.lua
 ui.lua
 setup.lua
 setup_compat.lua
