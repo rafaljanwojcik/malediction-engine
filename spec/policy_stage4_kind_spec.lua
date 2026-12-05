@@ -157,6 +157,9 @@ describe("learned policy: per-AP pick rates", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard" },
                 p2 = { seeker = "thundersteps", level = "hard" },
+                -- S193: the old setup's board (as agent_bridge_view_spec.lua's OLD_SETUP); on the S192 setup's
+                -- board the sub-cell path fallback shifts round 1 and the model changes the kind in one way only
+                flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
                 max_rounds = 2,
                 policy = { player1 = m },
                 policy_mode = "kind",

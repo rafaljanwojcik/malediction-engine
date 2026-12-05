@@ -86,7 +86,10 @@ describe("S187: the agent seat's options with the S187 keys on are a superset", 
     -- (the Valcarist Priest's step to -5.0,-5.3: PP.joint_refusal's "closing step it likely dies at" at the pulled
     -- slot) and decisions 7 and 8 (Andravos's post walk: its slot a "hold", no idle goal). The agent's list adds the
     -- form-up-off moves behind End (Bot.s187_shadow_moves); reading them changes nothing the bot plays.
-    it("S192: the form-up-off moves are read without a trace (decision 2)", function()
+    -- S193: the sub-cell path fallback routes Thundersteps' round-1 move (10.37,7.64 -> 3.92,4.18) the lattice
+    -- refused, so the game runs differently from round 1 and the Priest's case is gone; on this board the first
+    -- decision whose form-up refuses a move is 26 (round 3, a Knight of Astaris: -3.07,-11.38 and -2.78,-12.66).
+    it("S192: the form-up-off moves are read without a trace (decision 26)", function()
         local ON = {}
         for _, k in ipairs(Bot.S177_KEYS) do
             ON[k] = true
@@ -119,7 +122,7 @@ describe("S187: the agent seat's options with the S187 keys on are a superset", 
                         last = x
                         count = count + 1
                     end
-                    return count == 2
+                    return count == 26
                 end
                 return false
             end,
@@ -167,8 +170,8 @@ describe("S187: the agent seat's options with the S187 keys on are a superset", 
         Bot.eval_reset()
         assert.are.equal(before, ser(Bot.decision_answers(d)), "the bot's own answers are unchanged")
         -- the form-up-off step the form-up refuses is in the shadow, not in the bot's own list
-        assert.is_falsy(moves_of(Bot.decision_answers(d)):find("-4.96,-5.34", 1, true))
-        assert.is_truthy(moves_of(shadow):find("-4.96,-5.34", 1, true), moves_of(shadow))
+        assert.is_falsy(moves_of(Bot.decision_answers(d)):find("-3.07,-11.38", 1, true))
+        assert.is_truthy(moves_of(shadow):find("-3.07,-11.38", 1, true), moves_of(shadow))
         for _, a in ipairs(shadow) do
             assert.is_true(a.after_end)
         end
