@@ -41,6 +41,7 @@ setup_compat.lua
 test_harness.lua
 mod_integrity.lua
 flow.lua
+setup_eval.lua
 bot.lua
 agent_view.lua
 agent_snapshot.lua

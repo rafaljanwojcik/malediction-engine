@@ -194,6 +194,10 @@ describe("learned policy stage 1: the policy seat", function()
             max_rounds = 1,
             policy = { player1 = model },
             policy_margin = 1e9,
+            -- S192: the old setup's board -- the fixture model was trained on it, and on the S192 setup's board it
+            -- agrees with the bot at every round-1 decision of player1 (differ 0; 1 of 8 on this board), so the
+            -- precondition below cannot hold there
+            flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
             record = {
                 sink = function(row)
                     table.insert(rows, row)

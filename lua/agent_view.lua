@@ -2214,7 +2214,9 @@ do
                     if okr and r2 then
                         b2.left = r2.len
                     end
-                    if not best or b2.left < best.left - 0.01 then
+                    -- S192: a dry point that leaves farther than the start is no move toward it (the hazardous point
+                    -- is the answer then)
+                    if b2.left < route.len - 0.05 and (not best or b2.left < best.left - 0.01) then
                         best = b2
                     end
                 end
@@ -2229,6 +2231,9 @@ do
                 probe_put(u, { alt.x, y, alt.z })
                 local okr, r2 = pcall(AB.route, uid, tx, tz, stop)
                 u.position = old
+                -- (S192 fix round, A6: no separate "r2.len < route.len" test here: best.left is already below
+                -- route.len -- a point along the route leaves route.len - run, a dry point is kept above only when it
+                -- leaves less than route.len -- so a straight point nearer than best never leaves farther than the start)
                 if okr and r2 and r2.len < best.left - 0.05 then
                     best = {
                         x = alt.x,
@@ -11248,7 +11253,35 @@ do
     function AB.options(item)
         local d = item.decision
         local ok, list = pcall(AB.bot_answers, item)
-        list = AB.C.offered(item, ok and list or {})
+        list = ok and type(list) == "table" and list or {}
+        -- S192 (the S177 ruling, S187 review m1 extended): the moves the seat's menu offers with the form-up off
+        -- (Bot.s187_shadow_moves) that its own list lacks, behind End -- the form-up never takes a move away
+        if d and d.type == "action_choose_action" and Bot and Bot.s187_shadow_moves then
+            -- (read through AB.bot_answers, the list's own source: a harness's enumerator stays the source)
+            local oks, extra = pcall(Bot.s187_shadow_moves, d, function()
+                return AB.bot_answers(item)
+            end)
+            if oks and type(extra) == "table" and #extra > 0 then
+                local function at(dst)
+                    return string.format("%.2f,%.2f", tonumber(dst[1]) or 0, tonumber(dst[3]) or 0)
+                end
+                local have = {}
+                for _, a in ipairs(list) do
+                    local v = type(a) == "table" and a.value or nil
+                    if type(v) == "table" and v.action == "move" and type(v.destination) == "table" then
+                        have[at(v.destination)] = true
+                    end
+                end
+                for _, a in ipairs(extra) do
+                    local key = at(a.value.destination)
+                    if not have[key] then
+                        have[key] = true
+                        list[#list + 1] = a
+                    end
+                end
+            end
+        end
+        list = AB.C.offered(item, list)
         -- round 16 (review13a E8): no bot plan marker in a label
         for _, a in ipairs(list) do
             if type(a) == "table" then
@@ -11409,6 +11442,10 @@ do
                     seen[k .. ":" .. tostring(v.card_name or v.skill_name or t or "")] = true
                 end
             end
+        end
+        if not d and item.kind == "placement" and item.stage ~= "done" then
+            -- S192 B2: what each offered point does for each corner pair (SetupEval, a hypothetical placement)
+            pcall(AB.setup_option_texts, item, out, list)
         end
         local ctx = d and type(d.context) == "table" and d.context or {}
         if d and not menu then
@@ -14088,7 +14125,535 @@ do
         return st
     end
 
-    local function corner_line(i)
+    -- ---------------------------------------------------------------------------
+    -- S192 Stage B2: the setup facts by real path reach (lua/setup_eval.lua): per corner the path to each husk for a
+    -- large and a small base, the husks it reaches first, its exit room and its corner value; per offered placement
+    -- point what it does for each corner pair. No corner is owned during placement: the text speaks per corner.
+    -- Public information only (the board); nothing of either hand.
+    -- ---------------------------------------------------------------------------
+    AB.SETUP_PURPOSE_CAP = 11 -- placement points given a purpose line per prompt (each a hypothetical evaluation)
+    AB.SETUP_EFFECT_MIN = 0.5 -- corner-value units below which an effect is not worth a word
+    AB.SETUP_HYPO_ID = "~option" -- the hypothetical piece's guid / husk id (never a real one)
+    -- (S192 fix round, A1) a terrain point whose piece resolves no regions (no CARD_DB texture variant, no tag)
+    AB.SETUP_NO_REGIONS = "not evaluated: this piece's terrain regions are not known before it is placed"
+    -- (S192 fix round, A2) a placement point while the prompt is built inside TTS (no lupa on the bridge): one
+    -- evaluation is a whole board measure with the piece added (~13-16 ms plain Lua, tens of times that in TTS), and
+    -- the prompt is built in one frame, so none is made there
+    AB.SETUP_NOT_IN_TTS = "not evaluated: this prompt was built inside the game (the bridge has no lupa), where "
+        .. "judging each point would stall the table; the board INFO's corner lines still apply"
+
+    -- the memos of this section: closure locals, not AgentView fields (the mod's snapshot ships AgentView fields by an
+    -- allowlist, lua/agent_snapshot.lua SN.FIELD_RULES, and the mirror refuses a build that reads one it lacks)
+    local setup_memo = { base = nil, piece = nil, purpose = nil }
+
+    local function setup_eval_ok()
+        return type(SetupEval) == "table"
+            and type(SetupEval.snapshot) == "function"
+            and type(Config.DEPLOYMENT_CORNERS) == "table"
+            and #Config.DEPLOYMENT_CORNERS == 4
+    end
+
+    ---A signed one-decimal number: "+3.1", "-0.4", "0".
+    local function signed(v)
+        local r = r1(tonumber(v) or 0) or 0
+        if r == 0 then
+            return "0"
+        end
+        return ((r > 0) and "+" or "") .. AB.num(r)
+    end
+
+    local TERM_WORDS = { race = "race", hold = "cover", exit = "exit", lines = "hidden" }
+
+    ---A corner value's terms, the non-zero ones largest first: "race +5, exit +1.2" ("" when all are 0).
+    local function terms_text(t)
+        local ks = {}
+        for _, k in ipairs({ "race", "hold", "exit", "lines" }) do
+            if (r1(tonumber(t and t[k]) or 0) or 0) ~= 0 then
+                ks[#ks + 1] = k
+            end
+        end
+        table.sort(ks, function(a, b)
+            local x, y = math.abs(t[a]), math.abs(t[b])
+            if x ~= y then
+                return x > y
+            end
+            return a < b
+        end)
+        local parts = {}
+        for _, k in ipairs(ks) do
+            parts[#parts + 1] = TERM_WORDS[k] .. " " .. signed(t[k])
+        end
+        return table.concat(parts, ", ")
+    end
+
+    ---The board measured for corners and options (large base unless `small`): rows by husk id (SetupEval.husk_race),
+    ---ids sorted, per corner the path to the board centre, the lines (blocked husk set, exit room), the value and its
+    ---terms; `small` adds the small base's husk rows.
+    local function setup_measure(small)
+        local rows = SetupEval.husk_race()
+        local m = { husk = {}, ids = {}, centre = {}, exit = {}, blocked = {}, value = {}, terms = {} }
+        for _, r in ipairs(rows) do
+            m.husk[r.id] = r
+            m.ids[#m.ids + 1] = r.id
+        end
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            m.centre[c] = SetupEval.reach_field(c).at(0, 0)
+            local L = SetupEval.lines(c)
+            m.exit[c] = L.exit_room
+            local b = {}
+            for _, id in ipairs(L.blocked_husks or {}) do
+                b[id] = true
+            end
+            m.blocked[c] = b
+            m.value[c], m.terms[c] = SetupEval.corner_value(c, { race = rows })
+        end
+        if small then
+            m.small = {}
+            for _, r in ipairs(SetupEval.husk_race({ radius = SetupEval.SMALL_BASE })) do
+                m.small[r.id] = r
+            end
+        end
+        return m
+    end
+
+    AB.setup_measure = setup_measure
+
+    ---The board as it stands, measured once per board (memoised on SetupEval.board_signature); nil when SetupEval is
+    ---not loaded or fails.
+    function AB.setup_base()
+        if not setup_eval_ok() then
+            return nil
+        end
+        local oks, sig = pcall(SetupEval.board_signature)
+        if not oks then
+            return nil
+        end
+        local memo = setup_memo.base
+        if memo and memo.sig == sig then
+            return memo.m
+        end
+        local ok, m = pcall(setup_measure, true)
+        if not ok then
+            return nil
+        end
+        setup_memo.base = { sig = sig, m = m }
+        return m
+    end
+
+    ---Run `fn` with a hypothetical piece on the board -- mod.terrain (a terrain entry, as State.terrain_pieces holds
+    ---them) or mod.husk ({ x, z }: a guid-less husk, AB.SETUP_HYPO_ID) -- in a protected scope: State.terrain_pieces
+    ---and State.husks are swapped for COPIES holding the extra piece (the real tables are never written), the
+    ---Movement and Terrain query memos are set aside, and SetupEval's cache is cleared on the way in and out, so
+    ---nothing measured on the hypothetical board survives it. Everything is restored whether `fn` returns or throws.
+    ---@return boolean ok
+    ---@return any result_or_error
+    function AB.setup_hypo(mod, fn)
+        local tp0, hu0 = State.terrain_pieces, State.husks
+        local qm = Movement and Movement._query_memo
+        local tm = Terrain and Terrain._q_memo
+        local tp, hu = {}, {}
+        for i, e in ipairs(tp0 or {}) do
+            tp[i] = e
+        end
+        for k, h in pairs(hu0 or {}) do
+            hu[k] = h
+        end
+        if mod.terrain then
+            tp[#tp + 1] = mod.terrain
+        end
+        if mod.husk then
+            hu[AB.SETUP_HYPO_ID] = { position = { mod.husk.x, 1.05, mod.husk.z }, active = true }
+        end
+        local ok, res = pcall(function()
+            State.terrain_pieces, State.husks = tp, hu
+            if Movement then
+                Movement._query_memo = nil
+            end
+            if Terrain then
+                Terrain._q_memo = nil
+            end
+            SetupEval.clear_cache()
+            return fn()
+        end)
+        State.terrain_pieces, State.husks = tp0, hu0
+        if Movement then
+            Movement._query_memo = qm
+        end
+        if Terrain then
+            Terrain._q_memo = tm
+        end
+        SetupEval.clear_cache()
+        return ok, res
+    end
+
+    ---The terrain entry placement would register for `piece` ({ card_name, texture_url, tag_kind, fp = its
+    ---footprint where it lies }) dropped at (x, z) turned `yaw`: the footprint moved there
+    ---(Geometry.transform_footprint, as AB.place_check validates it) and the card's regions for that texture variant
+    ---(Terrain._world_regions_from_card with the prefab extents, as Terrain.register_terrain resolves them; a tagged
+    ---piece's synthetic region otherwise). Built, never registered: no skill handler, no State write.
+    function AB.hypo_terrain_entry(piece, x, z, yaw)
+        yaw = tonumber(yaw) or 0
+        local fp = Geometry.transform_footprint(piece.fp, { x, z }, yaw)
+        local regions = nil
+        local cr = Terrain._lookup_card_regions(piece.card_name, piece.texture_url)
+        if cr then
+            local baked = type(fp.rotation_y) == "number" and fp.rotation_y or yaw
+            local sx, sz = Geometry.unrotated_extents(fp, baked)
+            if sx <= 0 or sz <= 0 then
+                local b = fp.bounds
+                sx, sz = b.max_x - b.min_x, b.max_z - b.min_z
+            end
+            regions = Terrain._world_regions_from_card(cr, sx, sz, { x, 1, z }, yaw)
+        elseif piece.tag_kind then
+            regions = Terrain._synthetic_region_from_footprint(fp, piece.tag_kind)
+        end
+        return {
+            guid = AB.SETUP_HYPO_ID,
+            card_name = piece.card_name or "",
+            owner = "",
+            position = { x, 1, z },
+            footprint = fp,
+            regions = regions or {},
+            skills = {},
+        }
+    end
+
+    ---A race as SetupEval reads it (dist[opp] - dist[c], capped; one side unreachable -> +/- the cap).
+    local function race_of(dc, dopp)
+        local cap = SetupEval.W.race_cap
+        if dc and dopp then
+            return math.max(-cap, math.min(cap, dopp - dc))
+        elseif dc then
+            return cap
+        elseif dopp then
+            return -cap
+        end
+        return 0
+    end
+
+    ---The corner pairs once each: { c, opposite } with c the lower.
+    local function corner_pairs()
+        local out = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            local o = SetupEval.opposite(c)
+            if o and c < o then
+                out[#out + 1] = { c, o }
+            end
+        end
+        return out
+    end
+
+    ---"corner 4 +2.3 over 1" for the pair whose value moves most from B to H (and that pair, winner first), or nil
+    ---when none moves AB.SETUP_EFFECT_MIN.
+    local function value_shift(B, H)
+        local best, bw, bp = nil, AB.SETUP_EFFECT_MIN, nil
+        for _, p in ipairs(corner_pairs()) do
+            local dv = (H.value[p[1]] or 0) - (B.value[p[1]] or 0)
+            if math.abs(dv) >= bw then
+                bw = math.abs(dv)
+                local w, l = p[1], p[2]
+                if dv < 0 then
+                    w, l = l, w
+                end
+                best = "corner " .. w .. " " .. signed(math.abs(dv)) .. " over " .. l
+                bp = w .. "/" .. l
+            end
+        end
+        return best, bp
+    end
+
+    ---What a hypothetical board H does against the board B, per corner pair: the biggest effects in words.
+    local function setup_effects(B, H)
+        local W = SetupEval.W
+        local eff = {}
+        local function add(w, text, pair)
+            if w >= AB.SETUP_EFFECT_MIN then
+                eff[#eff + 1] = { w = w, text = text, n = #eff, pair = pair }
+            end
+        end
+        for _, p in ipairs(corner_pairs()) do
+            local c, o = p[1], p[2]
+            local lanes = {}
+            for _, id in ipairs(B.ids) do
+                local rb, rh = B.husk[id], H.husk[id]
+                if rh then
+                    lanes[#lanes + 1] = { name = tostring(id), b = rb.dist, h = rh.dist }
+                end
+            end
+            lanes[#lanes + 1] = { name = "centre", b = B.centre, h = H.centre }
+            for _, ln in ipairs(lanes) do
+                local d = race_of(ln.h[c], ln.h[o]) - race_of(ln.b[c], ln.b[o])
+                if math.abs(d) * W.race >= AB.SETUP_EFFECT_MIN then
+                    local win, lose = c, o
+                    if d < 0 then
+                        win, lose = o, c
+                    end
+                    local lb, lh = ln.b[lose], ln.h[lose]
+                    local txt = "cuts corner " .. lose .. " off " .. ln.name
+                    if lh ~= nil then
+                        txt = ln.name .. " lane " .. signed(lh - (lb or lh)) .. '" for corner ' .. lose
+                        local wb, wh = ln.b[win], ln.h[win]
+                        if wb and wh and (r1(wh - wb) or 0) > 0 then
+                            txt = txt .. " (" .. signed(wh - wb) .. '" for ' .. win .. ")"
+                        end
+                    end
+                    add(math.abs(d) * W.race, txt, win .. "/" .. lose)
+                end
+            end
+        end
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            for _, id in ipairs(B.ids) do
+                local rb, rh = B.husk[id], H.husk[id]
+                if rh and rh.hold[c] and not rb.hold[c] then
+                    add(W.hold, "cover beside husk " .. tostring(id) .. " for corner " .. c)
+                end
+                if H.blocked[c][id] and not B.blocked[c][id] then
+                    -- (S192 fix round, A4) what is measured: corner opp(c)'s straight line to the husk centre
+                    add(
+                        W.lines,
+                        "puts tall terrain on corner "
+                            .. SetupEval.opposite(c)
+                            .. "'s straight line to husk "
+                            .. tostring(id)
+                    )
+                end
+            end
+            local dx = (H.exit[c] or 0) - (B.exit[c] or 0)
+            local w = W.exit * math.abs(dx) / SetupEval.exit_norm()
+            if dx ~= 0 then
+                add(
+                    w,
+                    string.format(
+                        "%s corner %d's exit for a large base (%d -> %d)",
+                        (dx < 0) and "narrows" or "widens",
+                        c,
+                        B.exit[c] or 0,
+                        H.exit[c] or 0
+                    )
+                )
+            end
+        end
+        table.sort(eff, function(a, b)
+            if a.w ~= b.w then
+                return a.w > b.w
+            end
+            return a.n < b.n
+        end)
+        return eff
+    end
+
+    ---The purpose line of a terrain point: `piece` (AB.hypo_terrain_entry's) at (x, z) turned `yaw`, measured
+    ---against the board now, per corner pair: the corner value it shifts most and its 1-2 biggest effects, or
+    ---"little effect". nil when SetupEval cannot judge it (the hypothetical restores State either way).
+    function AB.terrain_purpose(piece, x, z, yaw)
+        local B = AB.setup_base()
+        if not B then
+            return nil
+        end
+        local okE, entry = pcall(AB.hypo_terrain_entry, piece, x, z, yaw)
+        if not okE then
+            return nil
+        end
+        if type(entry.regions) ~= "table" or #entry.regions == 0 then
+            -- (S192 fix round, A1) no texture variant and no obstacle tag resolved: placement would register it with
+            -- no regions (pass-through until arbitrated), so "little effect" would be a guess, not a measure
+            return AB.SETUP_NO_REGIONS
+        end
+        local ok, H = AB.setup_hypo({ terrain = entry }, setup_measure)
+        if not ok or type(H) ~= "table" then
+            return nil
+        end
+        local eff = setup_effects(B, H)
+        local head, hp = value_shift(B, H)
+        if #eff == 0 and not head then
+            return "little effect on any corner"
+        end
+        local parts = {}
+        for i = 1, math.min(2, #eff) do
+            local e = eff[i]
+            -- a lane effect names its pair unless the head already does
+            local pre = (e.pair and e.pair ~= hp) and ("corner " .. e.pair:gsub("/", " over ") .. ": ") or ""
+            parts[#parts + 1] = pre .. e.text
+        end
+        -- (S192 fix round, A5) the head is a change, so it reads as one ("shifts corner 4 +7.1 over 1", as a husk's)
+        return (head and ("shifts " .. head .. ((#parts > 0) and ": " or "")) or "") .. table.concat(parts, "; ")
+    end
+
+    ---The purpose line of a husk point (x, z), per corner pair: which corner reaches it first by path (a large base,
+    ---rim to rim from the zone) and by how much, the corners with cover beside it, and the corner value it shifts most.
+    function AB.husk_purpose(x, z)
+        local B = AB.setup_base()
+        if not B then
+            return nil
+        end
+        local ok, H = AB.setup_hypo({ husk = { x = x, z = z } }, setup_measure)
+        if not ok or type(H) ~= "table" then
+            return nil
+        end
+        local row = H.husk[AB.SETUP_HYPO_ID]
+        if not row then
+            return nil
+        end
+        local parts = {}
+        for _, p in ipairs(corner_pairs()) do
+            local c, o = p[1], p[2]
+            local a, b = row.dist[c], row.dist[o]
+            if a and b then
+                if math.abs(a - b) < 0.05 then
+                    parts[#parts + 1] = "corners " .. c .. "/" .. o .. " even (" .. AB.num(a) .. '")'
+                else
+                    local w, l = c, o
+                    if b < a then
+                        w, l = o, c
+                    end
+                    parts[#parts + 1] = "corner "
+                        .. w
+                        .. " first by "
+                        .. AB.num(math.abs(a - b))
+                        .. '" over '
+                        .. l
+                        .. " ("
+                        .. AB.num(math.min(a, b))
+                        .. " vs "
+                        .. AB.num(math.max(a, b))
+                        .. ")"
+                end
+            elseif a or b then
+                parts[#parts + 1] = "only corner " .. (a and c or o) .. " of " .. c .. "/" .. o .. " reaches it"
+            else
+                parts[#parts + 1] = "neither corner " .. c .. " nor " .. o .. " reaches it"
+            end
+        end
+        local cover = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            if row.hold[c] then
+                cover[#cover + 1] = tostring(c)
+            end
+        end
+        parts[#parts + 1] = (#cover > 0) and ("cover: corner " .. table.concat(cover, ", ")) or "no cover beside it"
+        local head = value_shift(B, H)
+        if head then
+            parts[#parts + 1] = "shifts " .. head
+        end
+        return "path (large base): " .. table.concat(parts, "; ")
+    end
+
+    ---The piece the turn places, as AB.terrain_purpose reads it (the card, its texture variant, a tag, the footprint
+    ---where it lies: the spread's own probe when it made one for this piece, else one Bot.piece_footprint probe,
+    ---memoised per piece and board).
+    function AB.setup_piece(item)
+        local okp, guid, e = pcall(Bot.terrain_piece, item.pk)
+        if not (okp and guid and type(e) == "table") then
+            return nil
+        end
+        local key = tostring(guid) .. "|" .. #(State.terrain_pieces or {})
+        local memo = setup_memo.piece
+        if memo and memo.key == key then
+            return memo.piece
+        end
+        local fp = AB._spread and AB._spread.guid == guid and AB._spread.fp or nil
+        if type(fp) ~= "table" then
+            local okf, f = pcall(Bot.piece_footprint, guid)
+            fp = okf and f or nil
+        end
+        if not (type(fp) == "table" and fp.polygons and fp.origin) then
+            return nil
+        end
+        local obj = getObjectFromGUID and getObjectFromGUID(guid)
+        local tex, tag = nil, nil
+        if obj then
+            pcall(function()
+                local custom = obj.getCustomObject and obj.getCustomObject()
+                tex = custom and (custom.image or custom.image_url) or nil
+            end)
+            pcall(function()
+                if obj.hasTag and obj.hasTag("tall_obstacle") then
+                    tag = "tall"
+                elseif obj.hasTag and obj.hasTag("short_obstacle") then
+                    tag = "short"
+                end
+            end)
+        end
+        local piece = { card_name = e.card_name, texture_url = tex, tag_kind = tag, fp = fp }
+        setup_memo.piece = { key = key, piece = piece }
+        return piece
+    end
+
+    ---(S192 fix round, A2) are the placement points judged where this build runs? Not inside TTS (no `os` there:
+    ---the bridge's mirror, the headless harness and busted have it), where a prompt's rows are built in one frame and
+    ---AB.SETUP_PURPOSE_CAP evaluations at ~13-16 ms of plain Lua each would hold it for seconds. A spec hook.
+    ---@return boolean
+    function AB.setup_purposes_here()
+        return rawget(_G, "os") ~= nil
+    end
+
+    ---Purpose texts for the placement options `out` (rows of AB.options; `list` the answers they index), at most
+    ---AB.SETUP_PURPOSE_CAP, memoised per board and point (a prompt's options are built more than once).
+    function AB.setup_option_texts(item, out, list)
+        if not setup_eval_ok() then
+            return
+        end
+        if not AB.setup_purposes_here() then
+            -- (S192 fix round, A2) built inside TTS: every point says it was not judged, and why
+            for _, o in ipairs(out) do
+                local a = list[o.i]
+                local pt = type(a) == "table" and a.point or nil
+                if type(pt) == "table" and tonumber(pt.x) and tonumber(pt.z) then
+                    o.text = (o.text and (o.text .. "; ") or "") .. AB.SETUP_NOT_IN_TTS
+                end
+            end
+            return
+        end
+        local husk = item.stage == "husks"
+        local piece = nil
+        if not husk then
+            piece = AB.setup_piece(item)
+            if not piece then
+                return
+            end
+        end
+        local sig = SetupEval.board_signature()
+        local memo = setup_memo.purpose
+        if not (memo and memo.sig == sig) then
+            memo = { sig = sig, t = {} }
+            setup_memo.purpose = memo
+        end
+        local n = 0
+        for _, o in ipairs(out) do
+            local a = list[o.i]
+            local pt = type(a) == "table" and a.point or nil
+            if type(pt) == "table" and tonumber(pt.x) and tonumber(pt.z) and n >= AB.SETUP_PURPOSE_CAP then
+                o.text = (o.text and (o.text .. "; ") or "")
+                    .. "not evaluated (the first "
+                    .. AB.SETUP_PURPOSE_CAP
+                    .. " points of a prompt are)"
+            elseif type(pt) == "table" and tonumber(pt.x) and tonumber(pt.z) then
+                n = n + 1
+                local x, z, yaw = tonumber(pt.x), tonumber(pt.z), tonumber(pt.yaw) or 0
+                -- (the piece in the key: the two seats' pieces at one board)
+                local key = tostring(item.stage)
+                    .. "|"
+                    .. tostring(piece and (tostring(piece.card_name) .. "|" .. tostring(piece.texture_url)))
+                    .. "|"
+                    .. AB.json({ x, z, yaw })
+                local txt = memo.t[key]
+                if txt == nil then
+                    if husk then
+                        txt = AB.husk_purpose(x, z)
+                    else
+                        txt = AB.terrain_purpose(piece, x, z, yaw)
+                    end
+                    memo.t[key] = txt or false
+                end
+                if txt then
+                    o.text = (o.text and (o.text .. "; ") or "") .. txt
+                end
+            end
+        end
+    end
+
+    ---The straight-line corner line (before S192 B2), kept for a host without SetupEval.
+    local function straight_corner_line(i)
         local c = Config.DEPLOYMENT_CORNERS and Config.DEPLOYMENT_CORNERS[i]
         if not c then
             return nil
@@ -14135,16 +14700,113 @@ do
                 or ""
         )
     end
+
+    ---One corner by path (S192 B2): "corner 1 at (15,15), the enemy then deploys at corner 4; value -6.3 (race -5,
+    ---exit -1.2); husks large/small: h1 20.8/18.2; first vs corner 4: none; exit room 180 (corner 4: 210)".
+    local function corner_line(i)
+        local B = AB.setup_base()
+        local c = Config.DEPLOYMENT_CORNERS and Config.DEPLOYMENT_CORNERS[i]
+        if not (B and c) then
+            return straight_corner_line(i)
+        end
+        local opp = SetupEval.opposite(i)
+        local paths, first = {}, {}
+        local function inch(d)
+            return d and AB.num(d) or "-"
+        end
+        for _, id in ipairs(B.ids) do
+            local r = B.husk[id]
+            local s = B.small and B.small[id]
+            paths[#paths + 1] = tostring(id) .. " " .. inch(r.dist[i]) .. "/" .. inch(s and s.dist[i])
+            if (r.race[i] or 0) > 0 then
+                first[#first + 1] = tostring(id)
+            end
+        end
+        local tt = terms_text(B.terms[i])
+        local first_txt = (#first > 0) and table.concat(first, ", ") or "none"
+        return string.format(
+            "corner %d at (%g,%g), the enemy then deploys at corner %s; value %s%s; husks large/small: %s%s; "
+                .. "exit room %d (corner %s: %d)",
+            i,
+            r1(c[1]),
+            r1(c[3]),
+            tostring(opp),
+            signed(B.value[i]),
+            (tt ~= "") and (" (" .. tt .. ")") or "",
+            (#paths > 0) and table.concat(paths, ", ") or "none yet",
+            (#paths > 0) and ("; first vs corner " .. tostring(opp) .. ": " .. first_txt) or "",
+            B.exit[i] or 0,
+            tostring(opp),
+            B.exit[opp] or 0
+        )
+    end
     AB.corner_line = corner_line
+
+    ---"board so far favours corner 4 over 1 (value +6.3: race +5, exit +1.2); corner 2 over 3 (value +0.4: exit
+    ---+0.4)": each pair, the stronger first; "corners 2 and 3 even" for a pair that is.
+    local function favours_line(B)
+        local rows = {}
+        for _, p in ipairs(corner_pairs()) do
+            local c, o = p[1], p[2]
+            local v = B.value[c] or 0
+            local w, l = c, o
+            if v < 0 then
+                w, l = o, c
+            end
+            local row = { v = math.abs(v), c = c }
+            if (r1(math.abs(v)) or 0) == 0 then
+                row.v = 0
+                row.text = "corners " .. c .. " and " .. o .. " even"
+            else
+                local tt = terms_text(B.terms[w])
+                row.text = "corner "
+                    .. w
+                    .. " over "
+                    .. l
+                    .. " (value "
+                    .. signed(B.value[w])
+                    .. ((tt ~= "") and (": " .. tt) or "")
+                    .. ")"
+            end
+            rows[#rows + 1] = row
+        end
+        table.sort(rows, function(a, b)
+            if a.v ~= b.v then
+                return a.v > b.v
+            end
+            return a.c < b.c
+        end)
+        local parts = {}
+        for _, r in ipairs(rows) do
+            parts[#parts + 1] = r.text
+        end
+        if not rows[1] or rows[1].v == 0 then
+            return "board so far favours no corner (" .. table.concat(parts, "; ") .. ")"
+        end
+        return "board so far favours " .. table.concat(parts, "; ")
+    end
 
     local function corners_info()
         local parts = {}
         for i = 1, #(Config.DEPLOYMENT_CORNERS or {}) do
             parts[#parts + 1] = corner_line(i)
         end
-        return 'DEPLOYMENT: a zone is a 6" quarter circle at a corner, the two zones diagonally opposite (rules 3.7); the '
-            .. "setup-bid winner chooses the zone or round-1 initiative, the other seat gets what remains. "
-            .. table.concat(parts, "; ")
+        local head = 'DEPLOYMENT: a zone is a 6" quarter circle at a corner, the two zones diagonally opposite (rules 3.7); '
+            .. "the setup-bid winner chooses the zone or round-1 initiative, the other seat gets what remains. "
+        local B = AB.setup_base()
+        if B then
+            head = head
+                .. "CORNER VALUE (the board so far, by path; each term a difference against the opposite corner): race "
+                .. '= path lead to the husks, cover = tall/short terrain within 3" of a husk on its side, exit = room '
+                .. "to leave the zone, hidden = husks whose straight line from the opposite corner's table corner to "
+                .. "the husk's centre crosses tall terrain (a rough line-of-sight proxy: no base, no other model); "
+                .. "husk paths = path inches a base moves from a spot wholly inside the zone (as deployed) until it "
+                .. 'touches the husk, large/small base, "-" no path; exit room = 1" cells a large base reaches '
+                .. "within 10 path inches of such a spot. "
+                .. favours_line(B)
+                .. ". "
+        end
+        return head .. table.concat(parts, "; ")
     end
 
     -- ---------------------------------------------------------------------------
@@ -14375,7 +15037,8 @@ do
                 end
             end
         end
-        AB._spread = { key = key, pts = out, calls = cnt.n }
+        -- (S192 B2: the footprint probed for this piece, for AB.setup_piece: one probe per placement turn)
+        AB._spread = { key = key, pts = out, calls = cnt.n, guid = okp and guid or nil, fp = fp }
         return out
     end
 

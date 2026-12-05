@@ -9867,39 +9867,45 @@ do
             end
             return a[3] < b[3]
         end)
-        local function legal(x, z)
-            local ok, yes = pcall(Placement.validate_husk_placement, { x, 1.05, z })
-            return ok and yes == true
-        end
         local out = {}
-        local r = (Placement and Placement.HUSK_BASE_RADIUS) or 0.4
         for _, p in ipairs(pts) do
-            if _jitter_legal(p[1], p[3], legal) then
-                local unknown = false
-                for _, entry in ipairs(State.terrain_pieces or {}) do
-                    if entry.footprint and (not entry.regions or #entry.regions == 0) and Geometry then
-                        -- S85 F5: base radius + the settle jitter, like legality.
-                        local okc, hit = pcall(
-                            Geometry.circle_overlaps_footprint,
-                            { p[1], p[3] },
-                            r + Bot.PLACE_JITTER,
-                            entry.footprint
-                        )
-                        if okc and hit then
-                            unknown = true
-                            break
-                        end
-                    end
-                end
-                if not unknown then
-                    table.insert(out, p)
-                    if #out >= limit then
-                        break
-                    end
+            if Bot._husk_point_ok(p[1], p[3]) then
+                table.insert(out, p)
+                if #out >= limit then
+                    break
                 end
             end
         end
         return out
+    end
+
+    ---The checks Bot.husk_points makes at one lattice point (S192: split out
+    ---so the v2 husk ranking uses exactly the same ones):
+    ---`Placement.validate_husk_placement` at the point AND its four jitters
+    ---(S85 BOT3-q), and not on a piece the engine cannot classify (S85 F5).
+    ---@param x number
+    ---@param z number
+    ---@return boolean
+    function Bot._husk_point_ok(x, z)
+        local function legal(lx, lz)
+            local ok, yes = pcall(Placement.validate_husk_placement, { lx, 1.05, lz })
+            return ok and yes == true
+        end
+        if not _jitter_legal(x, z, legal) then
+            return false
+        end
+        local r = (Placement and Placement.HUSK_BASE_RADIUS) or 0.4
+        for _, entry in ipairs(State.terrain_pieces or {}) do
+            if entry.footprint and (not entry.regions or #entry.regions == 0) and Geometry then
+                -- S85 F5: base radius + the settle jitter, like legality.
+                local okc, hit =
+                    pcall(Geometry.circle_overlaps_footprint, { x, z }, r + Bot.PLACE_JITTER, entry.footprint)
+                if okc and hit then
+                    return false
+                end
+            end
+        end
+        return true
     end
 
     ---S100 (key "mirror"): the point reflections {-x, -z} of every placed husk
@@ -10238,7 +10244,9 @@ do
         local spent = 0
         local clock = ms and Bot._clock or nil
         local t0 = clock and clock() or nil
-        while st.cursor <= #st.cands do
+        -- (S192: `#st.out < st.n` is new and inert for every search without a
+        -- purpose stage: one is never stepped once it holds st.n points.)
+        while st.cursor <= #st.cands and #st.out < st.n do
             if spent > 0 and (spent + 5 > budget or (t0 and (clock() - t0) * 1000 >= ms)) then
                 break
             end
@@ -10259,7 +10267,23 @@ do
             end
         end
         st.calls = st.calls + spent
-        st.done = (#st.out >= st.n) or (st.cursor > #st.cands)
+        local validated = (#st.out >= st.n) or (st.cursor > #st.cands)
+        local PS = st.purpose
+        if validated and PS and not PS.finished then
+            -- S192: the purpose stage (setup v2). Synchronous (no finite
+            -- budget): all of it now. Resumable: it starts on a slice of its
+            -- own. S192 fix round (R1): a slice of it does at most the
+            -- slice's validator budget in work units (SETUP_OPS_PER_CALL a
+            -- call), and stops at `ms` like the validation does.
+            if budget == math.huge then
+                Bot._setup_purpose_step(st, math.huge)
+            elseif spent == 0 then
+                Bot._setup_purpose_step(st, budget * Bot.SETUP_OPS_PER_CALL, ms)
+            end
+            st.done = PS.finished == true
+        else
+            st.done = validated
+        end
         Bot._last_terrain_search = {
             calls = st.calls,
             kept = #st.out,
@@ -10267,6 +10291,7 @@ do
             done = st.done,
             candidates = #st.cands,
             prefiltered = #st.prefiltered,
+            purpose_evals = PS and PS.evals or nil,
         }
         return st.done
     end
@@ -10276,11 +10301,16 @@ do
     ---accepts at the point and at its four jitters. Synchronous and COMPLETE
     ---(the whole candidate list if need be): the API and spec entry. The driver
     ---uses the same search sliced across ticks (Bot._terrain_search_pending).
+    ---S192: with `pk` a seat playing setup v2 (Bot.setup_v2), the purpose
+    ---stage ranks the points (Bot._setup_search_purpose); any other `pk`, or
+    ---none, is today's search.
     ---@param guid string
     ---@param n integer|nil
+    ---@param pk string|nil
     ---@return table[]
-    function Bot.terrain_points(guid, n)
+    function Bot.terrain_points(guid, n, pk)
         local st = Bot.terrain_search_new(guid, n)
+        Bot._setup_search_purpose(st, pk)
         Bot.terrain_search_step(st, math.huge)
         return st.out
     end
@@ -10306,6 +10336,7 @@ do
         local sig = _search_sig(guid)
         if not (st and st.sig == sig and st.placement == State.placement) then
             st = Bot.terrain_search_begin(guid, Bot.TERRAIN_KEEP)
+            Bot._setup_search_purpose(st, item.pk)
             st.sig = sig
             st.placement = State.placement
             Bot._terrain_search = st
@@ -10338,7 +10369,7 @@ do
         return Bot._search_driver == drv
             and not drv.dead
             and drv.gen == Bot._gen
-            and Bot._terrain_search == st
+            and (Bot._terrain_search == st or Bot._setup_job == st)
             and st.placement == State.placement
             and not st.done
             and _is_bot(drv.pk)
@@ -10370,6 +10401,10 @@ do
     ---TERRAIN_FRAME_BUDGET validator calls; then the next frame, until done.
     ---A fault is one red line and ENDS the search with what it has kept (the
     ---tick then answers from it), never a loop that throws every frame.
+    ---S192 fix round: the driver also runs a setup job (Bot._setup_job: a
+    ---husk ranking or a warm-up, `st.kind`), a slice of the same budget; and
+    ---a fault mid-purpose finishes the purpose stage (R5: the ranked keep,
+    ---the fault counted), never the validation order's SETUP_EVAL_K points.
     _search_frame = function(drv)
         if not _search_alive(drv) then
             if Bot._search_driver == drv then
@@ -10380,11 +10415,18 @@ do
         drv.frames = drv.frames + 1
         local st = drv.st
         local ok, err = pcall(function()
-            if not Bot.terrain_search_prepare(st) then
+            if st.kind then
+                Bot._setup_job_step(st, Bot.TERRAIN_FRAME_BUDGET, Bot.TERRAIN_SLICE_MS)
+            elseif not Bot.terrain_search_prepare(st) then
                 Bot.terrain_search_step(st, Bot.TERRAIN_FRAME_BUDGET, Bot.TERRAIN_SLICE_MS)
             end
         end)
         if not ok then
+            if st.kind then
+                pcall(Bot._setup_job_fault, st)
+            else
+                pcall(Bot._setup_purpose_abort, st)
+            end
             st.done = true
             Bot._search_driver = nil
             _say(
@@ -10581,6 +10623,1402 @@ do
             return a.zone < b.zone
         end)
         return rows
+    end
+
+    -- =========================================================================
+    -- S192 Stage B1: setup play v2 for the player-facing "Normal" bot (code key
+    -- `hard`), behind Bot.setup_v2. The seat picks a TARGET corner (argmax
+    -- SetupEval.corner_value at its first placement decision, kept for the
+    -- game), places terrain and husks to favour it, bids high for the corner
+    -- only when the best corner's edge is worth a card, and walks the corners
+    -- by corner_value. With the switch off the hard key plays setup exactly as
+    -- before (spec/s192_bot_setup_play_spec.lua, "O").
+    -- =========================================================================
+
+    ---S192: legal terrain points (today's cheap score order) that get the
+    ---purpose evaluation; the best TERRAIN_KEEP of them by purpose are offered.
+    Bot.SETUP_EVAL_K = 16
+    ---S192: bid the costliest card when value(best) - value(opp(best)) (= 2 x
+    ---corner_value(best), the antisymmetry) is at least this.
+    Bot.SETUP_BID_EDGE = 6
+    ---S192: a won bid takes first turn instead of the corner when the best
+    ---corner's edge is below this (the corners are even; the loser's pick then
+    ---costs little).
+    Bot.SETUP_INIT_EDGE = 1
+    ---S192 terrain purpose: the weight of the race toward the probe points
+    ---(Bot.setup_probe_points: where husks can go -- none are down during
+    ---terrain), on top of SetupEval.W.race.
+    Bot.SETUP_PROBE_W = 0.5
+    ---S192 terrain purpose: the extra penalty (x the exit term) when the
+    ---target's own exit room shrinks, and per path inch the target's way to a
+    ---probe point lengthens.
+    Bot.SETUP_EXIT_PEN = 1
+    Bot.SETUP_LEN_PEN = 0.25
+    ---S192 terrain purpose: a Hazardous piece's pull toward the opposite
+    ---corner's side (full weight 10" or more nearer it than the target).
+    Bot.SETUP_HAZARD_W = 4
+    ---S192 terrain purpose: today's spread score as a small tie-break.
+    Bot.SETUP_SPREAD_W = 0.1
+    ---S192 husks: path inches (a 0.9" base, SetupEval.MEDIUM_BASE) within
+    ---which the target still reaches a husk in about one move plus its zone,
+    ---and the penalty per inch beyond.
+    Bot.SETUP_HUSK_REACH = 14
+    Bot.SETUP_HUSK_FAR_W = 0.5
+    ---S192: the target corner per seat for THIS game, { epoch =
+    ---State._game_epoch, player1 = c, player2 = c } (a new game -- State.init
+    ---moves the epoch -- starts it empty). Read by the harness probe.
+    Bot._setup_target = nil
+    ---The last terrain purpose search, for a probe: { T, evals, faults, ms }.
+    Bot._last_setup_purpose = nil
+
+    ---S192: is setup play v2 on for seat `pk` ("player1" / "player2", or the
+    ---index 1 / 2)? Only ever for the `hard` key (menu "Normal") and never for
+    ---a remote (agent) seat. Bot.seat_flags (the harness: { player1 = {..},
+    ---player2 = {..}, [1] = .., [2] = .. }) overrides the default (on) with
+    ---its setup_v2 field when present: false / 0 / "0" / "false" / "off" turn
+    ---it off, anything else on.
+    ---@param pk string|integer
+    ---@return boolean
+    function Bot.setup_v2(pk)
+        if type(pk) == "number" then
+            pk = "player" .. pk
+        end
+        if not Bot.is_hard(pk) then
+            return false
+        end
+        if State and State.is_remote and State.is_remote(pk) then
+            return false
+        end
+        local sf = Bot.seat_flags
+        if type(sf) == "table" then
+            local f = sf[pk]
+            if type(f) ~= "table" then
+                f = sf[(pk == "player1" and 1) or (pk == "player2" and 2) or 0]
+            end
+            if type(f) == "table" and f.setup_v2 ~= nil then
+                local v = f.setup_v2
+                return not (v == false or v == 0 or v == "0" or v == "false" or v == "off")
+            end
+        end
+        return true
+    end
+
+    ---S192: SetupEval.corner_value of the four corners on the board now, or
+    ---nil when SetupEval is missing or faults.
+    ---@return number[]|nil
+    function Bot.setup_corner_values()
+        if not (SetupEval and SetupEval.snapshot) then
+            return nil
+        end
+        local ok, snap = pcall(SetupEval.snapshot)
+        if not ok or type(snap) ~= "table" or type(snap.corners) ~= "table" then
+            return nil
+        end
+        local out = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            out[c] = (snap.corners[c] and snap.corners[c].value) or 0
+        end
+        return out
+    end
+
+    ---S192: the best corner now and its edge value(best) - value(opp(best)),
+    ---and the values; nil when SetupEval cannot answer. Ties: lowest index.
+    ---@return integer|nil best
+    ---@return number|nil edge
+    ---@return number[]|nil values
+    function Bot.setup_edge()
+        local vals = Bot.setup_corner_values()
+        if not vals then
+            return nil, nil, nil
+        end
+        local best = 1
+        for c = 2, #vals do
+            if vals[c] > vals[best] + 1e-9 then
+                best = c
+            end
+        end
+        return best, vals[best] - (vals[Bot.opposite_zone(best)] or 0), vals
+    end
+
+    ---S192: the corners best first by corner_value (ties: Bot.corner_order's
+    ---order); Bot.corner_order when SetupEval cannot answer.
+    ---@return integer[]
+    function Bot.setup_corner_order()
+        local base = Bot.corner_order()
+        local vals = Bot.setup_corner_values()
+        if not vals then
+            return base
+        end
+        local rank = {}
+        for i, z in ipairs(base) do
+            rank[z] = i
+        end
+        local out = {}
+        for _, z in ipairs(base) do
+            table.insert(out, z)
+        end
+        table.sort(out, function(a, b)
+            local va, vb = vals[a] or 0, vals[b] or 0
+            if math.abs(va - vb) > 1e-9 then
+                return va > vb
+            end
+            return rank[a] < rank[b]
+        end)
+        return out
+    end
+
+    ---S192: seat `pk`'s target corner for this game: chosen once (lazily, at
+    ---the bot's first placement decision) as argmax corner_value on the board
+    ---then -- ties keep Bot.planned_corner -- and kept until a new game.
+    ---@param pk string
+    ---@return integer
+    function Bot.setup_target(pk)
+        local ep = State and State._game_epoch
+        local rec = Bot._setup_target
+        if not (type(rec) == "table" and rec.epoch == ep) then
+            rec = { epoch = ep }
+            Bot._setup_target = rec
+        end
+        if rec[pk] then
+            return rec[pk]
+        end
+        local pick = Bot.planned_corner(pk)
+        local vals = Bot.setup_corner_values()
+        if vals then
+            local best = vals[pick] or 0
+            for c = 1, #vals do
+                if vals[c] > best + 1e-9 then
+                    pick, best = c, vals[c]
+                end
+            end
+        end
+        rec[pk] = pick
+        return pick
+    end
+
+    ---S192: what a hypothetical copy of piece `guid` is registered with -- the
+    ---reads Placement.confirm_pending makes (tray card name, else the live
+    ---nickname through NICKNAME_ALIASES; the texture; the obstacle tag) -- and
+    ---whether the card is Hazardous (a skill of the card: Terrain._has_skill).
+    ---@param guid string
+    ---@return table { card_name, texture_url, tag_kind, hazardous }
+    function Bot._setup_piece_info(guid)
+        local entry = Placement and Placement._find_tray_entry and Placement._find_tray_entry(guid)
+        local obj = _live(guid)
+        local card_name = entry and entry.card_name or ""
+        local texture_url, tag_kind = nil, nil
+        if obj then
+            pcall(function()
+                if (card_name == "" or card_name == nil) and obj.getName then
+                    local nick = obj.getName() or ""
+                    card_name = (Placement.NICKNAME_ALIASES and Placement.NICKNAME_ALIASES[nick]) or nick
+                end
+                if obj.hasTag then
+                    if obj.hasTag("tall_obstacle") then
+                        tag_kind = "tall"
+                    elseif obj.hasTag("short_obstacle") then
+                        tag_kind = "short"
+                    end
+                end
+                local custom = obj.getCustomObject and obj.getCustomObject()
+                if custom then
+                    texture_url = custom.image or custom.image_url
+                end
+            end)
+        end
+        local hazardous = false
+        local skills = Terrain and Terrain._lookup_card_skills and Terrain._lookup_card_skills(card_name)
+        if skills and Terrain._has_skill({ skills = skills }, "Hazardous") then
+            hazardous = true
+        end
+        return { card_name = card_name, texture_url = texture_url, tag_kind = tag_kind, hazardous = hazardous }
+    end
+
+    ---S192: run `fn` on the board as if the piece (footprint `fp`, `info` from
+    ---Bot._setup_piece_info) lay at (x, z, yaw). SAFE BY CONSTRUCTION: the
+    ---live State.terrain_pieces list is never written -- State.terrain_pieces
+    ---points at a COPY of it for the scope, the piece is registered into the
+    ---copy through Terrain.register_terrain (its own region resolution) with
+    ---`skills = {}` (so no event handler is registered), and the original list
+    ---is put back unconditionally after a pcall. Every terrain memo is
+    ---stamped with the list's identity, so the copy can never be served from
+    ---it. S192 fix round: SetupEval's cache is no longer dropped on the way
+    ---out -- its entries are keyed by board signature (the hypothetical piece
+    ---is SetupEval.HYP_GUID in it) and hypothetical boards live in a ring of
+    ---their own, so the frame-sliced search can build a hypothetical board's
+    ---fields across several frames and read them back. And the scope is
+    ---SELF-HEALING (R3): it is recorded in Bot._hyp_scope while open, so a
+    ---fault no pcall catches (a CLR exception) that skips the restore is
+    ---undone by Bot._setup_heal at the next scope or the next tick.
+    ---@return boolean ok
+    ---@return any result_or_error
+    ---@return any second result
+    function Bot.setup_with_piece(fp, info, x, z, yaw, fn)
+        Bot._setup_heal()
+        local orig = State.terrain_pieces
+        local tmp = {}
+        for i, e in ipairs(orig or {}) do
+            tmp[i] = e
+        end
+        Bot._hyp_scope = { orig = orig, tmp = tmp }
+        State.terrain_pieces = tmp
+        local ok, a, b = pcall(function()
+            Terrain.register_terrain({
+                guid = SetupEval.HYP_GUID,
+                card_name = info.card_name,
+                position = { x, 1, z },
+                footprint = Geometry.transform_footprint(fp, { x, z }, yaw),
+                rotation_y = yaw,
+                tag_kind = info.tag_kind,
+                texture_url = info.texture_url,
+                skills = {},
+            })
+            return fn()
+        end)
+        State.terrain_pieces = orig
+        Bot._hyp_scope = nil
+        return ok, a, b
+    end
+
+    ---S192 fix round (R3): undo a hypothetical scope a fault left open -- the
+    ---live list put back when the copy is still in place -- and strip any
+    ---hypothetical entry from the live list (none is ever put there; belt and
+    ---braces). Cheap; run at every scope entry and every tick.
+    function Bot._setup_heal()
+        local s = Bot._hyp_scope
+        if s then
+            Bot._hyp_scope = nil
+            if State.terrain_pieces == s.tmp then
+                State.terrain_pieces = s.orig
+            end
+        end
+        local list = State and State.terrain_pieces
+        local hyp = SetupEval and SetupEval.HYP_GUID or "__bot_setup_hyp__"
+        if type(list) == "table" then
+            for i = #list, 1, -1 do
+                if type(list[i]) == "table" and list[i].guid == hyp then
+                    table.remove(list, i)
+                end
+            end
+        end
+    end
+
+    ---S192: where husks can go (none are down while terrain is placed): a 5"
+    ---lattice over the middle of the board, off every zone.
+    ---@return table[] { {x, z}... }
+    function Bot.setup_probe_points()
+        local pts = {}
+        local lim = Config.DEPLOYMENT_ZONE_RADIUS + ((Placement and Placement.HUSK_BASE_RADIUS) or 0.4)
+        for x = -10, 10, 5 do
+            for z = -10, 10, 5 do
+                local ok = true
+                for _, c in ipairs(Config.DEPLOYMENT_CORNERS) do
+                    if math.sqrt((x - c[1]) ^ 2 + (z - c[3]) ^ 2) < lim then
+                        ok = false
+                    end
+                end
+                if ok then
+                    table.insert(pts, { x, z })
+                end
+            end
+        end
+        return pts
+    end
+
+    ---S192: target `T`'s board value: SetupEval.corner_value(T) (with no husk
+    ---down that is exactly its exit term, computed here from the two fields it
+    ---needs) plus SETUP_PROBE_W x W.race x the capped race toward the probe
+    ---points. Also { exit_T, lenT = path inches from T to each probe point
+    ---(false: unreached), corner, probe }.
+    ---@param T integer
+    ---@return number value
+    ---@return table terms
+    function Bot.setup_board_value(T)
+        local O = SetupEval.opposite(T)
+        local W = SetupEval.W
+        local lT, lO = SetupEval.lines(T), SetupEval.lines(O)
+        local corner
+        if next(State.husks or {}) ~= nil then
+            corner = SetupEval.corner_value(T)
+        else
+            corner = W.exit * (lT.exit_room - lO.exit_room) / SetupEval.exit_norm()
+        end
+        local fT, fO = SetupEval.reach_field(T), SetupEval.reach_field(O)
+        local cap = W.race_cap
+        local race, lenT = 0, {}
+        for i, p in ipairs(Bot.setup_probe_points()) do
+            local a, b = fT.at(p[1], p[2]), fO.at(p[1], p[2])
+            local r = 0
+            if a and b then
+                r = b - a
+            elseif a then
+                r = cap
+            elseif b then
+                r = -cap
+            end
+            race = race + math.max(-cap, math.min(cap, r))
+            lenT[i] = a or false
+        end
+        local value = corner + Bot.SETUP_PROBE_W * W.race * race
+        return value, { exit_T = lT.exit_room, lenT = lenT, corner = corner, probe = race }
+    end
+
+    ---S192: the purpose of candidate `c` given its hypothetical board value
+    ---`v` / terms `t` against the search's baseline.
+    local function _setup_purpose_of(P, c, v, t)
+        local W = SetupEval.W
+        local delta = 2 * (v - P.base)
+        local exit_loss = math.max(0, P.base_t.exit_T - t.exit_T) * W.exit / SetupEval.exit_norm()
+        local len_gain = 0
+        for i, a0 in ipairs(P.base_t.lenT) do
+            local a1 = t.lenT[i]
+            if a0 and a1 then
+                len_gain = len_gain + math.max(0, a1 - a0)
+            elseif a0 and not a1 then
+                len_gain = len_gain + W.race_cap
+            end
+        end
+        local haz = 0
+        if P.info.hazardous then
+            local side = (
+                math.sqrt((c.x - P.cT[1]) ^ 2 + (c.z - P.cT[3]) ^ 2)
+                - math.sqrt((c.x - P.cO[1]) ^ 2 + (c.z - P.cO[3]) ^ 2)
+            ) / 10
+            haz = Bot.SETUP_HAZARD_W * math.max(-1, math.min(1, side))
+        end
+        return delta - Bot.SETUP_EXIT_PEN * exit_loss - Bot.SETUP_LEN_PEN * len_gain + haz
+    end
+
+    ---S192: attach the purpose stage to terrain search `st` when seat `pk`
+    ---plays setup v2: the validation then keeps SETUP_EVAL_K legal points
+    ---(today's order) and the purpose stage keeps the best `st.n` of them.
+    ---@param st table from Bot.terrain_search_begin / _new
+    ---@param pk string|nil
+    ---@return table st
+    function Bot._setup_search_purpose(st, pk)
+        if pk and SetupEval and Bot.setup_v2(pk) then
+            st.purpose = { pk = pk, keep = st.n, evals = 0, faults = 0 }
+            st.n = math.max(st.n, Bot.SETUP_EVAL_K)
+        end
+        return st
+    end
+
+    ---S192 fix round (R1): the purpose stage's work in SetupEval work units
+    ---(SetupEval.COST: ~one lattice waypoint_ok each, ~2 us in plain Lua).
+    ---One validator call of a slice's budget buys SETUP_OPS_PER_CALL units:
+    ---the calibration one legal validate_terrain_placement ~0.023 ms against
+    ---one unit ~0.002 ms (os.clock, S192 fix round; rounded DOWN, so a slice
+    ---does less evaluation work than its validator budget allows, never more).
+    Bot.SETUP_OPS_PER_CALL = 10
+    ---Units of the board reads once a board's fields are built, each its own
+    ---unit (SetupEval memoises each per board, so the value / snapshot read
+    ---last is cheap): the husk race (per husk, plus a base), one corner's
+    ---lines, a board value, a snapshot. Measured (S192 fix round, four husks
+    ---down, plain Lua, two pieces): race 0.38 ms (185 units), lines 0.15 ms
+    ---(71), then the value 0.28 ms (137) and the snapshot 0.36 ms (176) --
+    ---mostly board signatures, one per SetupEval read. A hypothetical
+    ---board's read is charged a scope entry (SetupEval.COST.enter) on top.
+    Bot.SETUP_RACE_OPS = 30
+    Bot.SETUP_RACE_HUSK_OPS = 60
+    Bot.SETUP_LINES_OPS = 90
+    Bot.SETUP_VALUE_OPS = 200
+    Bot.SETUP_SNAP_OPS = 250
+    ---Decisions the bot answers from a SetupEval snapshot (setup v2): the tick
+    ---waits ("searching") while the board's fields are built frame by frame.
+    Bot.SETUP_WARM_DECISIONS = { setup_bid = true, setup_bid_choice = true, deployment_zone_choice = true }
+
+    ---The fields SetupEval reads for every corner (the target choice, the
+    ---snapshot, a board value with a husk down).
+    function Bot._setup_want_all()
+        local L = SetupEval.LARGE_BASE
+        local out = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            out[c] = { c, L }
+        end
+        return out
+    end
+
+    ---The fields Bot.setup_board_value(T) reads: T's and its opposite's for a
+    ---large base, or every corner's once a husk is down (corner_value).
+    function Bot._setup_value_want(T)
+        if next(State.husks or {}) ~= nil then
+            return Bot._setup_want_all()
+        end
+        return { { T, SetupEval.LARGE_BASE }, { SetupEval.opposite(T), SetupEval.LARGE_BASE } }
+    end
+
+    ---The memoised reads before a board value of `T` (a husk race when a husk
+    ---is down, the two corners' lines), then the value itself, which lands in
+    ---`R.v`, `R.t`: { {fn, ops}..., i = 1 }.
+    function Bot._setup_value_reads(T)
+        local R = { i = 1 }
+        local nh = 0
+        for _ in pairs(State.husks or {}) do
+            nh = nh + 1
+        end
+        if nh > 0 then
+            table.insert(R, {
+                fn = function()
+                    SetupEval.husk_race()
+                end,
+                ops = Bot.SETUP_RACE_OPS + Bot.SETUP_RACE_HUSK_OPS * nh,
+            })
+        end
+        for _, c in ipairs({ T, SetupEval.opposite(T) }) do
+            table.insert(R, {
+                fn = function()
+                    SetupEval.lines(c)
+                end,
+                ops = Bot.SETUP_LINES_OPS,
+            })
+        end
+        table.insert(R, {
+            fn = function()
+                R.v, R.t = Bot.setup_board_value(T)
+            end,
+            ops = Bot.SETUP_VALUE_OPS,
+        })
+        return R
+    end
+
+    ---The memoised reads before a snapshot (the husk race, every corner's
+    ---lines), then the snapshot, then -- with `pk` -- seat `pk`'s target.
+    function Bot._setup_snap_reads(pk)
+        local R = { i = 1 }
+        local nh = 0
+        for _ in pairs(State.husks or {}) do
+            nh = nh + 1
+        end
+        table.insert(R, {
+            fn = function()
+                SetupEval.husk_race()
+            end,
+            ops = Bot.SETUP_RACE_OPS + Bot.SETUP_RACE_HUSK_OPS * nh,
+        })
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            table.insert(R, {
+                fn = function()
+                    SetupEval.lines(c)
+                end,
+                ops = Bot.SETUP_LINES_OPS,
+            })
+        end
+        table.insert(R, {
+            fn = function()
+                SetupEval.snapshot()
+                if pk then
+                    R.T = Bot.setup_target(pk)
+                end
+            end,
+            ops = Bot.SETUP_SNAP_OPS,
+        })
+        return R
+    end
+
+    ---Run reads `R` (Bot._setup_value_reads / _setup_snap_reads) from its
+    ---cursor, each read one unit of its `ops` (+ a scope entry with `enter`),
+    ---on the board of cache entry `entry` (re-filed first, so the reads are
+    ---served from the fields its job built). `meter(cost)` says whether the
+    ---unit may start and charges it. True once every read ran. Faults
+    ---propagate.
+    function Bot._setup_run_reads(R, entry, enter, meter)
+        while R.i <= #R do
+            local rd = R[R.i]
+            if not meter(rd.ops + (enter and SetupEval.COST.enter or 0)) then
+                return false
+            end
+            SetupEval.keep(entry)
+            if enter then
+                enter(rd.fn)
+            else
+                rd.fn()
+            end
+            R.i = R.i + 1
+        end
+        return true
+    end
+
+    ---Has seat `pk` chosen its target corner for this game?
+    function Bot._setup_target_known(pk)
+        local rec = Bot._setup_target
+        return type(rec) == "table" and rec.epoch == (State and State._game_epoch) and rec[pk] ~= nil
+    end
+
+    ---S192: end the purpose stage of search `st`: st.out sorted by purpose +
+    ---SETUP_SPREAD_W x spread score (stable on today's order) and cut to the
+    ---search's keep. A point never evaluated (a fault ended the stage, R5)
+    ---scores 0, the baseline's own value.
+    function Bot._setup_purpose_finish(st)
+        local PS = st.purpose
+        if #st.out > 1 and PS.base then
+            for i, c in ipairs(st.out) do
+                c._i = i
+                c.rank = (c.purpose or 0) + Bot.SETUP_SPREAD_W * (c.score or 0)
+            end
+            table.sort(st.out, function(a, b)
+                if math.abs(a.rank - b.rank) > 1e-9 then
+                    return a.rank > b.rank
+                end
+                return a._i < b._i
+            end)
+        end
+        while #st.out > PS.keep do
+            table.remove(st.out)
+        end
+        PS.job, PS.reads = nil, nil
+        PS.finished = true
+        Bot._last_setup_purpose = { T = PS.T, evals = PS.evals, faults = PS.faults, ms = PS.ms }
+    end
+
+    ---S192 fix round (R5): a fault ended search `st` mid-purpose -- count it
+    ---and finish with what was judged, so the answers are still the ranked
+    ---keep, never the validation order's SETUP_EVAL_K points.
+    function Bot._setup_purpose_abort(st)
+        local PS = st and st.purpose
+        if PS and not PS.finished then
+            PS.faults = PS.faults + 1
+            Bot._setup_purpose_finish(st)
+        end
+    end
+
+    ---Run `fn` with candidate `c` of search `st` hypothetically down; raise
+    ---on a fault (SetupEval.job's `enter`).
+    function Bot._setup_enter(st, c)
+        return function(fn)
+            local ok, a, b = Bot.setup_with_piece(st.fp, st.purpose.info, c.x, c.z, c.yaw, fn)
+            if not ok then
+                error(a, 0)
+            end
+            return a, b
+        end
+    end
+
+    ---S192: run the purpose stage of search `st` (validation finished): the
+    ---baseline first, then each kept point with the piece hypothetically there
+    ---(Bot.setup_with_piece). S192 fix round (R1): RESUMABLE in work units --
+    ---at most `ops` (SetupEval.COST units; math.huge: all of it now) per call,
+    ---and, with `ms`, no new unit once `ms` milliseconds of Bot._clock have
+    ---run. Each board's fields are a SetupEval.job advanced across calls (a
+    ---hypothetical board's legality grid PATCHED from the baseline's: only the
+    ---cells near the piece are recomputed); then its memoised reads, one unit
+    ---each (Bot._setup_value_reads). No unit starts that would pass `ops`,
+    ---except a call's first. When every point is judged,
+    ---Bot._setup_purpose_finish. A point whose evaluation faults scores 0.
+    ---@param st table
+    ---@param ops number
+    ---@param ms number|nil
+    ---@return number spent
+    function Bot._setup_purpose_step(st, ops, ms)
+        local PS = st.purpose
+        local clock = Bot._clock
+        local t0 = clock and clock() or nil
+        local spent = 0
+        local function stop(cost)
+            if spent == 0 then
+                return false
+            end
+            if spent + cost > ops then
+                return true
+            end
+            return ms ~= nil and t0 ~= nil and (clock() - t0) * 1000 >= ms
+        end
+        local function meter(cost)
+            if stop(cost) then
+                return false
+            end
+            spent = spent + cost
+            return true
+        end
+        -- a job is stepped only with room for its largest unit
+        local job_min = SetupEval.max_unit()
+        local function step_job(job)
+            local ok, done, used = pcall(SetupEval.job_step, job, (spent > 0) and (ops - spent) or ops)
+            if not ok then
+                return false, done
+            end
+            spent = spent + used
+            return true, done
+        end
+        while not PS.finished do
+            if not PS.base then
+                -- the baseline: the board as it stands
+                PS.info = PS.info or Bot._setup_piece_info(st.guid)
+                if not PS.job then
+                    PS.T = PS.T or (Bot._setup_target_known(PS.pk) and Bot.setup_target(PS.pk)) or nil
+                    if PS.T and #st.out <= 1 then
+                        Bot._setup_purpose_finish(st)
+                        break
+                    end
+                    PS.job = SetupEval.job(PS.T and Bot._setup_value_want(PS.T) or Bot._setup_want_all())
+                end
+                if not PS.job_done then
+                    if stop(job_min) then
+                        break
+                    end
+                    local ok, done = step_job(PS.job)
+                    if not ok then
+                        PS.faults = PS.faults + 1
+                        Bot._setup_purpose_finish(st)
+                        break
+                    end
+                    if not done then
+                        break
+                    end
+                    PS.job_done = true
+                end
+                if not PS.T then
+                    -- the target corner, from the board's snapshot
+                    PS.reads = PS.reads or Bot._setup_snap_reads(PS.pk)
+                    local ok, fin = pcall(Bot._setup_run_reads, PS.reads, PS.job.entry, nil, meter)
+                    if not ok then
+                        PS.faults = PS.faults + 1
+                        Bot._setup_purpose_finish(st)
+                        break
+                    end
+                    if not fin then
+                        break
+                    end
+                    PS.T, PS.reads = PS.reads.T, nil
+                    if #st.out <= 1 then
+                        Bot._setup_purpose_finish(st)
+                        break
+                    end
+                end
+                PS.reads = PS.reads or Bot._setup_value_reads(PS.T)
+                local ok, fin = pcall(Bot._setup_run_reads, PS.reads, PS.job.entry, nil, meter)
+                if not ok then
+                    PS.evals = PS.evals + 1
+                    PS.faults = PS.faults + 1
+                    Bot._setup_purpose_finish(st)
+                    break
+                end
+                if not fin then
+                    break
+                end
+                PS.evals = PS.evals + 1
+                PS.cT = Config.DEPLOYMENT_CORNERS[PS.T]
+                PS.cO = Config.DEPLOYMENT_CORNERS[SetupEval.opposite(PS.T)]
+                PS.base, PS.base_t, PS.i = PS.reads.v, PS.reads.t, 1
+                PS.base_legal = PS.job.entry.legal
+                PS.job, PS.job_done, PS.reads = nil, nil, nil
+            elseif PS.i > #st.out then
+                Bot._setup_purpose_finish(st)
+            else
+                local c = st.out[PS.i]
+                local enter = Bot._setup_enter(st, c)
+                if not PS.job then
+                    PS.job = SetupEval.job(Bot._setup_value_want(PS.T), { enter = enter, base_legal = PS.base_legal })
+                    PS.job_done, PS.reads = nil, nil
+                end
+                local faulted = false
+                if not PS.job_done then
+                    if stop(job_min) then
+                        break
+                    end
+                    local ok, done = step_job(PS.job)
+                    if not ok then
+                        faulted = true
+                    elseif not done then
+                        break
+                    else
+                        PS.job_done = true
+                    end
+                end
+                if not faulted then
+                    PS.reads = PS.reads or Bot._setup_value_reads(PS.T)
+                    local ok, fin = pcall(Bot._setup_run_reads, PS.reads, PS.job.entry, enter, meter)
+                    if not ok then
+                        faulted = true
+                    elseif not fin then
+                        break
+                    else
+                        c.purpose = _setup_purpose_of(PS, c, PS.reads.v, PS.reads.t)
+                    end
+                end
+                PS.evals = PS.evals + 1
+                if faulted then
+                    PS.faults = PS.faults + 1
+                    c.purpose = 0
+                end
+                PS.i = PS.i + 1
+                PS.job, PS.job_done, PS.reads = nil, nil, nil
+            end
+        end
+        if t0 then
+            PS.ms = (PS.ms or 0) + (clock() - t0) * 1000
+        end
+        PS.spent = (PS.spent or 0) + spent
+        return spent
+    end
+
+    ---S192: the reach of field `f` to a husk at (x, z): path inches from the
+    ---zone to the point where a base touching it stands (SetupEval's own
+    ---measure: least over nearby reached cells of distance + the straight
+    ---inches still to close to `reach` = base + husk radius), or nil.
+    local function _setup_touch(f, x, z, reach)
+        local g = f.grid
+        local span = reach + 1.5 * g
+        local best = nil
+        local ix_lo = math.max(0, math.floor((x - span - f.x0) / g))
+        local ix_hi = math.min(f.nx - 1, math.ceil((x + span - f.x0) / g))
+        local iz_lo = math.max(0, math.floor((z - span - f.z0) / g))
+        local iz_hi = math.min(f.nz - 1, math.ceil((z + span - f.z0) / g))
+        for iz = iz_lo, iz_hi do
+            for ix = ix_lo, ix_hi do
+                local d = f.dist[iz * f.nx + ix + 1]
+                if d then
+                    local ex, ez = f.x0 + ix * g - x, f.z0 + iz * g - z
+                    local gap = math.sqrt(ex * ex + ez * ez)
+                    if gap <= span then
+                        local v = d + math.max(0, gap - reach)
+                        if best == nil or v < best then
+                            best = v
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    ---S192: SetupEval's hold for a husk at (x, z) of radius `hr`, for corners
+    ---T and O only: a tall / short region whose nearest point is within
+    ---HOLD_RANGE of the rim and within HOLD_COS of the way to the corner.
+    ---`regs`: { poly, x0, x1, z0, z1 } (the boxes skip far regions).
+    local function _setup_hold(x, z, hr, T, O, regs)
+        local limit = SetupEval.HOLD_RANGE + hr
+        local hT, hO = false, false
+        for _, r in ipairs(regs) do
+            if x >= r.x0 - limit and x <= r.x1 + limit and z >= r.z0 - limit and z <= r.z1 + limit then
+                local poly = r.poly
+                local n = #poly
+                local inside = false
+                local bx, bz, bd = nil, nil, math.huge
+                for i = 1, n do
+                    local a, b = poly[i], poly[(i % n) + 1]
+                    local ax, az, qx, qz = a[1], a[2], b[1], b[2]
+                    if (az > z) ~= (qz > z) and x < (qx - ax) * (z - az) / (qz - az) + ax then
+                        inside = not inside
+                    end
+                    local dx, dz = qx - ax, qz - az
+                    local len2 = dx * dx + dz * dz
+                    local t = 0
+                    if len2 > 0 then
+                        t = math.max(0, math.min(1, ((x - ax) * dx + (z - az) * dz) / len2))
+                    end
+                    local cx, cz = ax + t * dx, az + t * dz
+                    local d = math.sqrt((cx - x) ^ 2 + (cz - z) ^ 2)
+                    if d < bd then
+                        bx, bz, bd = cx, cz, d
+                    end
+                end
+                if not inside and bx and bd <= limit and bd > 0 then
+                    local vx, vz = (bx - x) / bd, (bz - z) / bd
+                    for _, c in ipairs({ T, O }) do
+                        local cc = Config.DEPLOYMENT_CORNERS[c]
+                        local wx, wz = cc[1] - x, cc[3] - z
+                        local wl = math.sqrt(wx * wx + wz * wz)
+                        if wl > 0 and (vx * wx + vz * wz) / wl >= SetupEval.HOLD_COS then
+                            if c == T then
+                                hT = true
+                            else
+                                hO = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return hT, hO
+    end
+
+    ---S192 fix round (R2): the husk ranking's work units (SetupEval.COST):
+    ---one lattice point scored (three reach reads, the hold, its heap push),
+    ---the lattice and region boxes built, one Bot._husk_point_ok (and its
+    ---heap pop).
+    Bot.HUSK_RANK_OPS = 15
+    Bot.HUSK_LATTICE_OPS = 350
+    Bot.HUSK_CHECK_OPS = 12
+    ---The last husk ranking, for a probe and the re-ask: { key = board
+    ---signature | target | limit, out = points, ok = the ranking ran to its
+    ---end }. A re-ask on the same board (a refused carry) reads it.
+    Bot._husk_memo = nil
+    ---The husk / warm-up search the tick waits on (Bot._setup_job_pending).
+    Bot._setup_job = nil
+
+    ---S192: what Bot.setup_husk_rank scores with, for target `T` (its three
+    ---fields must be built: the reads below serve them from the cache, or
+    ---build them synchronously).
+    function Bot._husk_rank_ctx(T)
+        local hr = (Placement and Placement.HUSK_BASE_RADIUS) or 0.4
+        local O = SetupEval.opposite(T)
+        local ctx = {
+            T = T,
+            O = O,
+            hr = hr,
+            fT = SetupEval.reach_field(T, SetupEval.LARGE_BASE),
+            fO = SetupEval.reach_field(O, SetupEval.LARGE_BASE),
+            fM = SetupEval.reach_field(T, SetupEval.MEDIUM_BASE),
+            reach = SetupEval.LARGE_BASE + hr,
+            reach_m = SetupEval.MEDIUM_BASE + hr,
+            regs = {},
+            pts = {},
+        }
+        for _, e in ipairs(State.terrain_pieces or {}) do
+            for _, r in ipairs(e.regions or {}) do
+                if (r.kind == "tall" or r.kind == "short") and type(r.polygon) == "table" and #r.polygon > 0 then
+                    local q = { poly = r.polygon, x0 = math.huge, x1 = -math.huge, z0 = math.huge, z1 = -math.huge }
+                    for _, v in ipairs(r.polygon) do
+                        q.x0, q.x1 = math.min(q.x0, v[1]), math.max(q.x1, v[1])
+                        q.z0, q.z1 = math.min(q.z0, v[2]), math.max(q.z1, v[2])
+                    end
+                    table.insert(ctx.regs, q)
+                end
+            end
+        end
+        -- the lattice points off every zone (the validator refuses the rest)
+        local zlim = Config.DEPLOYMENT_ZONE_RADIUS + hr
+        local bb = Config.BATTLEFIELD_BOUNDS
+        for x = math.ceil(bb.min_x), math.floor(bb.max_x) do
+            for z = math.ceil(bb.min_z), math.floor(bb.max_z) do
+                local in_zone = false
+                for _, c in ipairs(Config.DEPLOYMENT_CORNERS) do
+                    if math.sqrt((x - c[1]) ^ 2 + (z - c[3]) ^ 2) < zlim then
+                        in_zone = true
+                        break
+                    end
+                end
+                if not in_zone then
+                    table.insert(ctx.pts, { x, z })
+                end
+            end
+        end
+        return ctx
+    end
+
+    ---S192: one husk lattice point's ranking row (see Bot.setup_husk_rank).
+    function Bot._husk_rank_point(ctx, x, z)
+        local W = SetupEval.W
+        local cap = W.race_cap
+        local a, b = _setup_touch(ctx.fT, x, z, ctx.reach), _setup_touch(ctx.fO, x, z, ctx.reach)
+        local race = 0
+        if a and b then
+            race = b - a
+        elseif a then
+            race = cap
+        elseif b then
+            race = -cap
+        end
+        race = math.max(-cap, math.min(cap, race))
+        local hT, hO = _setup_hold(x, z, ctx.hr, ctx.T, ctx.O, ctx.regs)
+        local m = _setup_touch(ctx.fM, x, z, ctx.reach_m)
+        local far = m and math.max(0, m - Bot.SETUP_HUSK_REACH) or Bot.SETUP_HUSK_REACH
+        local score = race + W.hold * ((hT and 1 or 0) - (hO and 1 or 0)) - Bot.SETUP_HUSK_FAR_W * far
+        return { x, 1.05, z, score = score, dT = a or math.huge }
+    end
+
+    ---The husk ranking's order: score, then nearer T, then x, then z.
+    function Bot._husk_rank_before(p, q)
+        if math.abs(p.score - q.score) > 1e-9 then
+            return p.score > q.score
+        end
+        if p.dT ~= q.dT then
+            return p.dT < q.dT
+        end
+        if p[1] ~= q[1] then
+            return p[1] < q[1]
+        end
+        return p[3] < q[3]
+    end
+
+    ---A binary heap whose top is the FIRST point in Bot._husk_rank_before's
+    ---order (push / pop: log n comparisons each).
+    function Bot._rank_heap_push(h, p)
+        local before = Bot._husk_rank_before
+        local i = #h + 1
+        h[i] = p
+        while i > 1 do
+            local pi = math.floor(i / 2)
+            if not before(h[i], h[pi]) then
+                break
+            end
+            h[i], h[pi] = h[pi], h[i]
+            i = pi
+        end
+    end
+
+    function Bot._rank_heap_pop(h)
+        local before = Bot._husk_rank_before
+        local n = #h
+        local top = h[1]
+        h[1] = h[n]
+        h[n] = nil
+        n = n - 1
+        local i = 1
+        while true do
+            local l, r, m = 2 * i, 2 * i + 1, i
+            if l <= n and before(h[l], h[m]) then
+                m = l
+            end
+            if r <= n and before(h[r], h[m]) then
+                m = r
+            end
+            if m == i then
+                break
+            end
+            h[i], h[m] = h[m], h[i]
+            i = m
+        end
+        return top
+    end
+
+    ---S192: every husk lattice point (Bot.husk_points' 1" lattice) ranked for
+    ---target `T`: the capped path race toward T against opp(T) (SetupEval's
+    ---husk_race measure, large base), + W.hold x (hold[T] - hold[opp]), -
+    ---SETUP_HUSK_FAR_W x the path inches beyond SETUP_HUSK_REACH a 0.9" base
+    ---from T needs; ties nearer T, then x, then z. Points in a zone are
+    ---dropped (the validator refuses them); legality is NOT judged here.
+    ---Synchronous (the API and specs); the bot's turn runs the same steps
+    ---sliced (Bot.husk_search_step).
+    ---@param T integer
+    ---@return table[] { {x, y, z, score}... }
+    function Bot.setup_husk_rank(T)
+        local ctx = Bot._husk_rank_ctx(T)
+        local out = {}
+        for _, p in ipairs(ctx.pts) do
+            table.insert(out, Bot._husk_rank_point(ctx, p[1], p[2]))
+        end
+        table.sort(out, Bot._husk_rank_before)
+        return out
+    end
+
+    ---The husk memo's key for target `T` and `limit` on the board as it stands.
+    function Bot._husk_memo_key(T, limit)
+        local W = SetupEval.W
+        return table.concat({
+            SetupEval.board_signature(),
+            tostring(T),
+            tostring(limit),
+            tostring(W.race_cap),
+            tostring(W.hold),
+            tostring(Bot.SETUP_HUSK_REACH),
+            tostring(Bot.SETUP_HUSK_FAR_W),
+        }, "|")
+    end
+
+    ---S192 fix round (R2): a husk ranking search for seat `pk`, unstarted.
+    ---@param pk string
+    ---@param limit integer|nil
+    ---@return table hs
+    function Bot.husk_search_new(pk, limit)
+        return { kind = "husk", pk = pk, limit = limit or Bot.HUSK_KEEP, stage = "target", out = {}, done = false }
+    end
+
+    ---S192 fix round (R2): advance husk search `hs` by at most `ops` work
+    ---units (math.huge: to its end), and with `ms` no new unit once `ms`
+    ---milliseconds of Bot._clock have run; always at least one unit. Stages:
+    ---"target" (the four fields and the target, unless chosen), "fields" (the
+    ---target's two large and one medium field), "ctx" (regions and lattice),
+    ---"rank" (one point a unit, onto a heap), "check" (Bot._husk_point_ok down
+    ---the heap, best first, until `limit` points pass). On its end the result is the memo
+    ---(Bot._husk_memo). Faults propagate (the caller's pcall).
+    ---@param hs table
+    ---@param ops number
+    ---@param ms number|nil
+    ---@return boolean done
+    function Bot.husk_search_step(hs, ops, ms)
+        local C = SetupEval.COST
+        local clock = ms and Bot._clock or nil
+        local t0 = clock and clock() or nil
+        local spent = 0
+        local function stop(cost)
+            if spent == 0 then
+                return false
+            end
+            if spent + cost > ops then
+                return true
+            end
+            return t0 ~= nil and (clock() - t0) * 1000 >= ms
+        end
+        local function meter(cost)
+            if stop(cost) then
+                return false
+            end
+            spent = spent + cost
+            return true
+        end
+        local function run_job()
+            if stop(SetupEval.max_unit()) then
+                return false
+            end
+            local done, used = SetupEval.job_step(hs.job, (spent > 0) and (ops - spent) or ops)
+            spent = spent + used
+            return done
+        end
+        while not hs.done do
+            local stage = hs.stage
+            if stage == "target" then
+                if Bot._setup_target_known(hs.pk) then
+                    hs.T = Bot.setup_target(hs.pk)
+                    hs.stage = "memo"
+                else
+                    hs.job = hs.job or SetupEval.job(Bot._setup_want_all())
+                    if not hs.reads then
+                        if not run_job() then
+                            break
+                        end
+                        hs.reads = Bot._setup_snap_reads(hs.pk)
+                    end
+                    if not Bot._setup_run_reads(hs.reads, hs.job.entry, nil, meter) then
+                        break
+                    end
+                    hs.T = hs.reads.T
+                    hs.job, hs.reads = nil, nil
+                    hs.stage = "memo"
+                end
+            elseif stage == "memo" then
+                if stop(C.sig) then
+                    break
+                end
+                hs.key = Bot._husk_memo_key(hs.T, hs.limit)
+                spent = spent + C.sig
+                local m = Bot._husk_memo
+                if m and m.key == hs.key then
+                    hs.out, hs.ok, hs.done = m.out, m.ok, true
+                else
+                    hs.stage = "fields"
+                end
+            elseif stage == "fields" then
+                local L, M = SetupEval.LARGE_BASE, SetupEval.MEDIUM_BASE
+                hs.job = hs.job or SetupEval.job({ { hs.T, L }, { SetupEval.opposite(hs.T), L }, { hs.T, M } })
+                if not run_job() then
+                    break
+                end
+                hs.job = nil
+                hs.stage = "ctx"
+            elseif stage == "ctx" then
+                if stop(Bot.HUSK_LATTICE_OPS) then
+                    break
+                end
+                hs.ctx = Bot._husk_rank_ctx(hs.T)
+                spent = spent + Bot.HUSK_LATTICE_OPS
+                hs.heap, hs.k = {}, 1
+                hs.stage = "rank"
+            elseif stage == "rank" then
+                -- each point scored goes on a heap in the ranking's order
+                -- (a total order: no two points share x and z), so the
+                -- check pops them best first with no whole-list sort
+                local pts = hs.ctx.pts
+                while hs.k <= #pts and not stop(Bot.HUSK_RANK_OPS) do
+                    local p = pts[hs.k]
+                    Bot._rank_heap_push(hs.heap, Bot._husk_rank_point(hs.ctx, p[1], p[2]))
+                    hs.k = hs.k + 1
+                    spent = spent + Bot.HUSK_RANK_OPS
+                end
+                if hs.k <= #pts then
+                    break
+                end
+                hs.stage = "check"
+            else -- "check"
+                local h = hs.heap
+                while #h > 0 and #hs.out < hs.limit and not stop(Bot.HUSK_CHECK_OPS) do
+                    local p = Bot._rank_heap_pop(h)
+                    spent = spent + Bot.HUSK_CHECK_OPS
+                    if Bot._husk_point_ok(p[1], p[3]) then
+                        table.insert(hs.out, { p[1], p[2], p[3] })
+                    end
+                end
+                if #h > 0 and #hs.out < hs.limit then
+                    break
+                end
+                hs.ok, hs.done = true, true
+                hs.ctx, hs.heap = nil, nil
+                Bot._husk_memo = { key = hs.key, out = hs.out, ok = true }
+            end
+        end
+        hs.spent = (hs.spent or 0) + spent
+        return hs.done
+    end
+
+    ---S192: the first `limit` husk points for seat `pk`'s target, best first
+    ---(Bot.setup_husk_rank), each passing exactly the checks Bot.husk_points
+    ---makes (Bot._husk_point_ok). S192 fix round (R2): the result is memoised
+    ---per (board, target, limit) -- the bot's turn builds it frame by frame
+    ---(Bot._setup_job_pending), and a re-ask after a refused carry reads it.
+    ---Second result (R4): whether the ranking ran to its end -- true with no
+    ---point means NO lattice point is legal (the ranking holds every lattice
+    ---point the validator does not refuse for a zone), so walking the lattice
+    ---again would find none. Empty and false when SetupEval faults.
+    ---@param pk string
+    ---@param limit integer|nil
+    ---@return table[] {x, y, z}
+    ---@return boolean ranked
+    function Bot.setup_husk_points(pk, limit)
+        limit = limit or Bot.HUSK_KEEP
+        local hs = Bot.husk_search_new(pk, limit)
+        local ok = pcall(Bot.husk_search_step, hs, math.huge)
+        if not ok or not hs.done then
+            return {}, false
+        end
+        local out = {}
+        for i, p in ipairs(hs.out) do
+            out[i] = { p[1], p[2], p[3] }
+        end
+        return out, hs.ok == true
+    end
+
+    ---S192 fix round: a warm-up of the board's four large fields and its
+    ---snapshot (the bid's and the corner choice's read), and with
+    ---`choose_target` the seat's target corner, as a resumable job.
+    function Bot.setup_warm_new(pk, choose_target)
+        return { kind = "warm", pk = pk, choose = choose_target, stage = "fields", done = false }
+    end
+
+    ---S192: the reads of a remote (agent) seat's warm-up -- the bot's
+    ---snapshot reads (Bot._setup_snap_reads, no target), the small-base husk
+    ---race, then AgentView.setup_base itself (the agent's INFO base), so the
+    ---prompt built next reads every piece of it from a cache.
+    function Bot._setup_remote_reads()
+        local R = Bot._setup_snap_reads(nil)
+        local nh = 0
+        for _ in pairs(State.husks or {}) do
+            nh = nh + 1
+        end
+        table.insert(R, {
+            fn = function()
+                SetupEval.husk_race({ radius = SetupEval.SMALL_BASE })
+            end,
+            ops = Bot.SETUP_RACE_OPS + Bot.SETUP_RACE_HUSK_OPS * nh,
+        })
+        table.insert(R, {
+            fn = function()
+                local av = rawget(_G, "AgentView")
+                if type(av) == "table" and type(av.setup_base) == "function" then
+                    av.setup_base()
+                end
+            end,
+            ops = Bot.SETUP_SNAP_OPS,
+        })
+        return R
+    end
+
+    ---S192: a remote (agent) seat's warm-up: every corner's large AND small
+    ---fields (AgentView.setup_base reads both), then Bot._setup_remote_reads.
+    function Bot.setup_remote_warm_new(pk)
+        local want = Bot._setup_want_all()
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            want[#want + 1] = { c, SetupEval.SMALL_BASE }
+        end
+        local ws = Bot.setup_warm_new(pk, false)
+        ws.remote, ws.want = true, want
+        return ws
+    end
+
+    ---S192: is the remote seat's setup INFO warmed frame by frame here?
+    ---Inside TTS only (no `os` there, as AgentView.setup_purposes_here):
+    ---elsewhere a prompt's rows are built off the frame and the cold read
+    ---costs nothing a player sees. A spec hook.
+    ---@return boolean
+    function Bot.remote_setup_warm_here()
+        return rawget(_G, "os") == nil
+    end
+
+    ---S192: a remote (agent) seat's setup prompt -- a placement turn, the
+    ---setup bid, its choice, the zone choice -- reads AgentView.setup_base
+    ---(a SetupEval measure of the board: ~24-32 ms of plain Lua cold, ~1 s
+    ---in MoonSharp) when its rows and text are built. Before the prompt is
+    ---handed to the sink, that read is built as a setup job in the shared
+    ---slot (Bot._setup_job), a slice per frame or tick like the bot's own
+    ---warm-up (Bot._setup_job_pending); true while it is unfinished (the
+    ---tick answers "searching"). False when it is done, not needed (not a
+    ---setup prompt, no SetupEval / AgentView, not in TTS) or faulted (the
+    ---prompt then reads it synchronously, as before).
+    ---@param item table
+    ---@return boolean pending
+    function Bot._remote_setup_pending(item)
+        local av = rawget(_G, "AgentView")
+        if
+            not (
+                SetupEval
+                and type(item) == "table"
+                and item.pk
+                and type(av) == "table"
+                and type(av.setup_base) == "function"
+                and Bot.remote_setup_warm_here()
+            )
+        then
+            return false
+        end
+        local setup = (item.kind == "placement" and item.stage ~= "done")
+            or (item.kind == "decision" and item.decision and Bot.SETUP_WARM_DECISIONS[item.decision.type])
+        if not setup then
+            return false
+        end
+        local oks, sig = pcall(SetupEval.board_signature)
+        if not oks then
+            return false
+        end
+        local st = Bot._setup_job
+        if
+            not (
+                st
+                and st.remote
+                and st.pk == item.pk
+                and st.sig == sig
+                and st.placement == State.placement
+                and st.epoch == State._game_epoch
+            )
+        then
+            st = Bot.setup_remote_warm_new(item.pk)
+            st.sig, st.placement, st.epoch = sig, State.placement, State._game_epoch
+            Bot._setup_job = st
+        end
+        if st.done then
+            return false
+        end
+        if Bot._search_frames(st, item.pk) then
+            return true
+        end
+        local ok = pcall(Bot._setup_job_step, st, Bot.TERRAIN_VALIDATION_BUDGET, Bot.TERRAIN_SLICE_MS)
+        if not ok then
+            Bot._setup_job_fault(st)
+            return false
+        end
+        return not st.done
+    end
+
+    ---Advance warm-up `ws` by at most `ops` units (as Bot.husk_search_step).
+    function Bot.setup_warm_step(ws, ops, ms)
+        local clock = ms and Bot._clock or nil
+        local t0 = clock and clock() or nil
+        local spent = 0
+        local function stop(cost)
+            if spent == 0 then
+                return false
+            end
+            if spent + cost > ops then
+                return true
+            end
+            return t0 ~= nil and (clock() - t0) * 1000 >= ms
+        end
+        while not ws.done do
+            if ws.stage == "fields" then
+                ws.job = ws.job or SetupEval.job(ws.want or Bot._setup_want_all())
+                if stop(SetupEval.max_unit()) then
+                    break
+                end
+                local done, used = SetupEval.job_step(ws.job, (spent > 0) and (ops - spent) or ops)
+                spent = spent + used
+                if not done then
+                    break
+                end
+                -- (S192: a remote seat's warm-up reads the agent's INFO base too)
+                ws.reads = ws.remote and Bot._setup_remote_reads() or Bot._setup_snap_reads(ws.choose and ws.pk or nil)
+                ws.stage = "snap"
+            else
+                local function meter(cost)
+                    if stop(cost) then
+                        return false
+                    end
+                    spent = spent + cost
+                    return true
+                end
+                if not Bot._setup_run_reads(ws.reads, ws.job.entry, nil, meter) then
+                    break
+                end
+                ws.job, ws.reads = nil, nil
+                ws.done = true
+            end
+        end
+        ws.spent = (ws.spent or 0) + spent
+        return ws.done
+    end
+
+    ---One slice of setup job `st` (a husk search or a warm-up) of at most
+    ---`budget` validator calls' worth of units.
+    function Bot._setup_job_step(st, budget, ms)
+        local ops = (budget == math.huge) and math.huge or budget * Bot.SETUP_OPS_PER_CALL
+        if st.kind == "husk" then
+            return Bot.husk_search_step(st, ops, ms)
+        end
+        return Bot.setup_warm_step(st, ops, ms)
+    end
+
+    ---S192 fix round (R2 and the setup reads): the setup v2 work a bot item
+    ---needs before its answers -- a husk turn's ranking, the target corner at
+    ---the first placement turn, a snapshot for the bid, the bid's choice and
+    ---the corner -- built frame by frame like the terrain search (the frame
+    ---driver; one TERRAIN_VALIDATION_BUDGET slice per tick where frames run
+    ---inline). True while it is unfinished (the tick answers "searching");
+    ---false when it is done or not needed, and the answers then read the
+    ---memo / cache. A fault ends it: the answers then compute synchronously.
+    ---@param item table
+    ---@return boolean pending
+    function Bot._setup_job_pending(item)
+        local pk = item.pk
+        if not (SetupEval and pk and Bot.setup_v2(pk)) then
+            return false
+        end
+        local kind, choose
+        choose = false
+        if item.kind == "placement" and item.stage == "husks" then
+            kind = "husk"
+        elseif item.kind == "placement" and item.stage ~= "done" and not Bot._setup_target_known(pk) then
+            kind, choose = "warm", true
+        elseif item.kind == "decision" and item.decision and Bot.SETUP_WARM_DECISIONS[item.decision.type] then
+            kind = "warm"
+        else
+            return false
+        end
+        local oks, sig = pcall(SetupEval.board_signature)
+        if not oks then
+            return false
+        end
+        if kind == "husk" and Bot._setup_target_known(pk) then
+            local m = Bot._husk_memo
+            if m and m.key == Bot._husk_memo_key(Bot.setup_target(pk), Bot.HUSK_KEEP) then
+                return false
+            end
+        elseif kind == "warm" and not choose and SetupEval.cached_snapshot() then
+            return false
+        end
+        local st = Bot._setup_job
+        if
+            not (
+                st
+                and st.kind == kind
+                and not st.remote
+                and st.pk == pk
+                and st.sig == sig
+                and st.placement == State.placement
+                and st.epoch == State._game_epoch
+            )
+        then
+            st = (kind == "husk") and Bot.husk_search_new(pk, Bot.HUSK_KEEP) or Bot.setup_warm_new(pk, choose)
+            st.sig, st.placement, st.epoch = sig, State.placement, State._game_epoch
+            Bot._setup_job = st
+        end
+        if st.done then
+            return false
+        end
+        if Bot._search_frames(st, pk) then
+            return true
+        end
+        local ok = pcall(Bot._setup_job_step, st, Bot.TERRAIN_VALIDATION_BUDGET, Bot.TERRAIN_SLICE_MS)
+        if not ok then
+            Bot._setup_job_fault(st)
+            return false
+        end
+        return not st.done
+    end
+
+    ---A fault ended setup job `st`: done, and a husk search's memo says the
+    ---ranking did not run (the answers then fall back to the corner points).
+    function Bot._setup_job_fault(st)
+        st.done = true
+        if st.kind == "husk" and st.key then
+            Bot._husk_memo = { key = st.key, out = {}, ok = false }
+        end
     end
 
     ---S85 fix round 1 (F4): a placement piece's home -- a terrain piece's
@@ -11801,8 +13239,24 @@ do
         -- worth the card: its net husk advantage (husks within HUSK_REACH of
         -- it minus those of the corner the opponent then gets) is at least
         -- BID_MIN_NET. Otherwise Normal's cheapest bid.
-        local rows = (Bot.is_hard(pk) and Bot.HARD.BID_HIGH) and Bot.corner_rows() or nil
-        if rows and rows[1] and rows[1].net >= Bot.HARD.BID_MIN_NET then
+        -- S192 (setup v2): high iff the best corner by SetupEval.corner_value
+        -- (at bid time: the opponent's placements may have moved it off the
+        -- target) has an edge value(best) - value(opp(best)) of at least
+        -- SETUP_BID_EDGE; else Normal's cheapest bid.
+        -- Without an answer from SetupEval (missing, or a fault) the S89 rule
+        -- below stands.
+        local high
+        local edge = nil
+        if Bot.setup_v2(pk) then
+            edge = select(2, Bot.setup_edge())
+        end
+        if edge ~= nil then
+            high = Bot.HARD.BID_HIGH and edge >= Bot.SETUP_BID_EDGE
+        else
+            local rows = (Bot.is_hard(pk) and Bot.HARD.BID_HIGH) and Bot.corner_rows() or nil
+            high = rows and rows[1] and rows[1].net >= Bot.HARD.BID_MIN_NET
+        end
+        if high then
             Bot._hit(pk, "bid")
             local hb, hc = nil, nil
             for _, name in ipairs((State.players[pk] or {}).hand or {}) do
@@ -18717,6 +20171,19 @@ do
         die_roll = function(d)
             return { _die_answer(d) }
         end,
+        -- S192 (setup v2 only; {} otherwise, so the generic "deployment_zone"
+        -- then "initiative" stand): a won bid takes first turn when no corner
+        -- is worth it (the best corner's edge under SETUP_INIT_EDGE).
+        setup_bid_choice = function(d)
+            if not Bot.setup_v2(d.player_key) then
+                return {}
+            end
+            local _, edge = Bot.setup_edge()
+            if edge ~= nil and edge < Bot.SETUP_INIT_EDGE then
+                return { _v("initiative", "first turn: the corners are even") }
+            end
+            return {}
+        end,
         setup_bid = function(d)
             local name = _bid_card(d.player_key)
             if not name then
@@ -18733,8 +20200,10 @@ do
         deployment_zone_choice = function(d)
             -- S85 BOT3-q (overturns BOT-j's "the first offered"): the corner
             -- with the most husks within reach first; with none, 1..4.
+            -- S192 (setup v2): by SetupEval.corner_value instead.
             local out = {}
-            for _, zone in ipairs(Bot.corner_order()) do
+            local order = Bot.setup_v2(d.player_key) and Bot.setup_corner_order() or Bot.corner_order()
+            for _, zone in ipairs(order) do
                 table.insert(out, {
                     value = zone,
                     label = "corner " .. zone,
@@ -19689,6 +21158,11 @@ do
         end
         -- BOT3-q: the husk corner is fixed at the bot's first placement turn.
         Bot.planned_corner(pk)
+        -- S192: setup v2 fixes its target corner at its first placement turn.
+        local v2 = Bot.setup_v2(pk)
+        if v2 then
+            Bot.setup_target(pk)
+        end
         if item.stage ~= "husks" then
             -- S85 BOT3-n/o/p (overturns BOT-j's "the bot skips"): carry the
             -- size-order piece to the best spread points; "skip terrain" is the
@@ -19699,7 +21173,7 @@ do
             if guid then
                 -- The driver's finished sliced search when there is one (BOT3-y),
                 -- else the same search run to completion here.
-                local pts = Bot._terrain_search_result(guid) or Bot.terrain_points(guid, Bot.TERRAIN_KEEP)
+                local pts = Bot._terrain_search_result(guid) or Bot.terrain_points(guid, Bot.TERRAIN_KEEP, pk)
                 for _, p in ipairs(pts) do
                     table.insert(out, {
                         label = "terrain at " .. p.x .. "," .. p.z .. " yaw " .. p.yaw,
@@ -19742,10 +21216,24 @@ do
         -- seat's own pickup and drop doors (no teleport, no direct
         -- Placement.on_drop_husk); the confirm is its own item, one pace later.
         local cc = Config.DEPLOYMENT_CORNERS[Bot.planned_corner(pk)]
-        local pts = Bot.husk_points(Bot.HUSK_KEEP, cc and { cc[1], cc[3] } or nil)
+        -- S192 (setup v2): ranked for the target corner by path race and hold
+        -- (Bot.setup_husk_points). S192 fix round (R4): the corner points
+        -- only when the ranking could not run (a fault) -- and then nearest
+        -- the TARGET corner; a ranking that ran and found no legal point
+        -- already walked every point the lattice walk would.
+        local pts, ranked = {}, false
+        if v2 then
+            pts, ranked = Bot.setup_husk_points(pk, Bot.HUSK_KEEP)
+            local okT, T = pcall(Bot.setup_target, pk)
+            cc = (okT and Config.DEPLOYMENT_CORNERS[T]) or cc
+        end
+        if #pts == 0 and not ranked then
+            pts = Bot.husk_points(Bot.HUSK_KEEP, cc and { cc[1], cc[3] } or nil)
+        end
         -- S100 (key "mirror"): an unpaired husk's reflection first; the corner
         -- points stay behind it (deduplicated) as the watchdog's fallbacks.
-        if Bot.tuned(pk, "mirror") then
+        -- S192: never with setup v2 (its husks follow the target corner).
+        if not v2 and Bot.tuned(pk, "mirror") then
             local mirror = Bot.husk_mirror_points(Bot.HUSK_KEEP)
             if #mirror > 0 then
                 local seen = {}
@@ -32274,6 +33762,128 @@ do
         return PP.s187_form_slot(uid, plan, p)
     end
 
+    ---S192 (the S177 ruling -- the agent is offered at least what the bot
+    ---without a key would consider -- and S187's review m1, extended): the
+    ---moves seat `pk`'s action menu at decision `d` offers with the key
+    ---"formup" OFF, as menu answers ({ value = { action = "move",
+    ---destination }, label = "move", after_end = true }); {} when the key is
+    ---off or the seat leads (every form-up reader is idle then). The form-up
+    ---moves the slot every slot reader reads (PP.joint_refusal's "closing
+    ---step it likely dies at", the idle unit's post, the reposition), so a
+    ---move the old slot let through can vanish with it -- measured on the
+    ---S192 setup's board (seed 7, s187_agent_options_spec.lua). The agent's
+    ---option list (AgentView.options) adds the ones its own list lacks,
+    ---behind End; the bot's own play never reads this. Side-effect free:
+    ---every Bot._* field, every PP field (a table's contents two levels
+    ---deep) and the Hard memo are put back, and the seat's TUNE_OFF table is
+    ---replaced by a copy, never written. `answers` (optional) is the list's
+    ---own source, called in that scope (AgentView passes AB.bot_answers, so a
+    ---harness's enumerator stays the source); else Bot.decision_answers.
+    ---@param d table an action_choose_action decision
+    ---@param answers function|nil
+    ---@return table[]
+    function Bot.s187_shadow_moves(d, answers)
+        if type(d) ~= "table" or d.type ~= "action_choose_action" or H.depth ~= 0 then
+            return {}
+        end
+        local pk = H.pk_of(d, d.context and d.context.unit_id)
+        if not (pk and Bot.tuned(pk, "formup")) then
+            return {}
+        end
+        local okr, race = pcall(PP.race, pk)
+        if okr and type(race) == "table" and race.ahead then
+            return {}
+        end
+        local function copy(t, deep)
+            local c = {}
+            for k, v in pairs(t) do
+                if deep and type(v) == "table" then
+                    local s = {}
+                    for k2, v2 in pairs(v) do
+                        s[k2] = v2
+                    end
+                    c[k] = { ref = v, copy = s }
+                else
+                    c[k] = { ref = v }
+                end
+            end
+            return c
+        end
+        local function put_back(t, c)
+            for k in pairs(t) do
+                if c[k] == nil then
+                    t[k] = nil
+                end
+            end
+            for k, e in pairs(c) do
+                t[k] = e.ref
+                if e.copy then
+                    for k2 in pairs(e.ref) do
+                        if e.copy[k2] == nil then
+                            e.ref[k2] = nil
+                        end
+                    end
+                    for k2, v2 in pairs(e.copy) do
+                        e.ref[k2] = v2
+                    end
+                end
+            end
+        end
+        local function save_fields(mod, only_private)
+            local saved = {}
+            for k, v in pairs(mod) do
+                if type(v) ~= "function" and (not only_private or (type(k) == "string" and k:sub(1, 1) == "_")) then
+                    saved[k] = { ref = v, copy = type(v) == "table" and copy(v, true) or nil }
+                end
+            end
+            return saved
+        end
+        local function restore_fields(mod, saved, only_private)
+            for k, v in pairs(mod) do
+                if
+                    type(v) ~= "function"
+                    and saved[k] == nil
+                    and (not only_private or (type(k) == "string" and k:sub(1, 1) == "_"))
+                then
+                    mod[k] = nil
+                end
+            end
+            for k, e in pairs(saved) do
+                mod[k] = e.ref
+                if e.copy then
+                    put_back(e.ref, e.copy)
+                end
+            end
+        end
+        local bot_saved = save_fields(Bot, true)
+        local pp_saved = save_fields(PP, false)
+        local memo, depth = H.memo, H.depth
+        local off_was = Bot.TUNE_OFF[pk]
+        local off = {}
+        for k, v in pairs(off_was or {}) do
+            off[k] = v
+        end
+        off.formup = true
+        Bot.TUNE_OFF[pk] = off
+        local ok, list = pcall(type(answers) == "function" and answers or Bot.decision_answers, d)
+        Bot.TUNE_OFF[pk] = off_was
+        H.memo, H.depth = memo, depth
+        restore_fields(PP, pp_saved, false)
+        restore_fields(Bot, bot_saved, true)
+        local out = {}
+        for _, a in ipairs(ok and type(list) == "table" and list or {}) do
+            local v = type(a) == "table" and a.value or nil
+            if type(v) == "table" and v.action == "move" and type(v.destination) == "table" then
+                out[#out + 1] = {
+                    value = { action = "move", destination = v.destination },
+                    label = "move",
+                    after_end = true,
+                }
+            end
+        end
+        return out
+    end
+
     ---The S118 slot (PP.block_slot_raw before S187).
     ---@return table|nil
     function PP.s187_old_slot_raw(uid)
@@ -33743,6 +35353,11 @@ do
             end
             return "remote"
         end
+        -- S192: a setup prompt's INFO base (AgentView.setup_base) is built a
+        -- slice at a time before the prompt is (Bot._remote_setup_pending).
+        if Bot._remote_setup_pending(item) then
+            return "searching"
+        end
         -- A new item. The same question raised again straight off the
         -- agent's own answer is the engine refusing it (S180: read from the
         -- seat's own answers, _follows_directly_own).
@@ -34306,6 +35921,8 @@ do
         end
         -- Fix round 1 (m6): no Hard run spans two ticks.
         H.reset()
+        -- S192 fix round (R3): no hypothetical setup scope outlives a tick.
+        Bot._setup_heal()
         -- S91 round 4: no Easy keeps_attack overlay survives into a tick.
         E.restore_overlay()
         _check_gave_up()
@@ -34459,6 +36076,11 @@ do
             -- S85 fix round 2 (BOT3-y): a terrain turn's search runs one slice
             -- per tick; the answers are built only once it has finished, so
             -- "skip terrain" is reached only when every candidate was checked.
+            -- S192 fix round: setup v2's reads (the target, a husk ranking,
+            -- the bid's snapshot) are built the same way, before the answers.
+            if Bot._setup_job_pending(item) then
+                return "searching"
+            end
             if
                 item.kind == "placement"
                 and item.stage ~= "husks"
@@ -34577,6 +36199,7 @@ do
         Bot._barter_found = nil
         Bot._terrain_search = nil
         Bot._search_driver = nil
+        Bot._setup_job = nil
         Bot._animating_ticks = 0
         -- S101b fix round: no per-decision scratch survives into a new loop
         Bot._sample_memo = nil

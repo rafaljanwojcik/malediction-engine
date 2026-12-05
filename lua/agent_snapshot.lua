@@ -634,8 +634,11 @@ do
     -- -----------------------------------------------------------------------
     -- World facts: the TTS objects the builds read (standee models, husks, unit standees, terrain pieces), one
     -- compact array each: { guid, name, type, x, y, z, rx, ry, rz, sx, sy, sz, bnx, bny, bnz, bncx, bncy, bncz,
-    --   bx, by, bz, bcx, bcy, bcz, destroyed, gm, mesh, diffuse, collider, loading, listed, custom }
+    --   bx, by, bz, bcx, bcy, bcz, destroyed, gm, mesh, diffuse, collider, loading, listed, custom, image, tag }
     -- (round 5, L2: mesh / diffuse / collider false when TTS has none; custom: getCustomObject gave a table)
+    -- (S192 B2 fix round, A1: image -- getCustomObject().image (or image_url) -- and tag -- "tall" / "short" for a
+    -- tall_obstacle / short_obstacle tag -- of a terrain piece, the two reads placement.lua resolves a piece's regions
+    -- by (its CARD_DB texture variant, else the tag's synthetic region); false for any other object or when absent)
     -- -----------------------------------------------------------------------
     local function v3(p)
         if type(p) ~= "table" then
@@ -644,7 +647,23 @@ do
         return p.x or p[1] or 0, p.y or p[2] or 0, p.z or p[3] or 0
     end
 
-    local function fact_of(o, listed)
+    ---(S192 B2 fix round, A1) a terrain piece's image URL and obstacle tag, as placement.lua reads them; false, false
+    ---when absent.
+    local function terrain_reads(o, co)
+        local img = co.image or co.image_url
+        img = (type(img) == "string" and img ~= "") and img or false
+        local tag = false
+        if o.hasTag then
+            if o.hasTag("tall_obstacle") then
+                tag = "tall"
+            elseif o.hasTag("short_obstacle") then
+                tag = "short"
+            end
+        end
+        return img, tag
+    end
+
+    local function fact_of(o, listed, terrain)
         local f = nil
         pcall(function()
             local px, py, pz = v3(o.getPosition and o.getPosition())
@@ -666,6 +685,13 @@ do
                     return false
                 end
                 return tostring(x)
+            end
+            local img, tag = false, false
+            if terrain then
+                local okt, i, t = pcall(terrain_reads, o, co)
+                if okt then
+                    img, tag = i, t
+                end
             end
             f = {
                 o.getGUID(),
@@ -700,6 +726,8 @@ do
                 o.loading_custom == true,
                 listed == true,
                 co_table,
+                img,
+                tag,
             }
         end)
         return f
@@ -720,6 +748,7 @@ do
         local okall, objects = pcall(getAllObjects)
         return {
             want = want,
+            terrain = SN.world_terrain_guids(),
             objects = (okall and type(objects) == "table") and objects or {},
             i = 1,
             out = {},
@@ -759,7 +788,7 @@ do
                 keep = oks and yes
             end
             if keep then
-                out[#out + 1] = { o = o, listed = true }
+                out[#out + 1] = { o = o, listed = true, terrain = sc.terrain and sc.terrain[g] or nil }
                 seen[g] = true
             end
         end
@@ -777,10 +806,29 @@ do
         for _, g in ipairs(extra) do
             local o = getObjectFromGUID and getObjectFromGUID(g)
             if o then
-                out[#out + 1] = { o = o, listed = false }
+                out[#out + 1] = { o = o, listed = false, terrain = sc.terrain and sc.terrain[g] or nil }
             end
         end
         return true
+    end
+
+    ---(S192 B2 fix round, A1) the terrain pieces' GUIDs, placed or in a tray: the facts carrying their image and tag.
+    function SN.world_terrain_guids()
+        local out = {}
+        for _, p in pairs(State.terrain_pieces or {}) do
+            if type(p) == "table" and type(p.guid) == "string" then
+                out[p.guid] = true
+            end
+        end
+        for _, tray in pairs(State.terrain_trays or {}) do
+            for k, p in pairs(type(tray) == "table" and tray or {}) do
+                local g = (type(p) == "table" and p.guid) or (type(k) == "string" and k) or nil
+                if type(g) == "string" then
+                    out[g] = true
+                end
+            end
+        end
+        return out
     end
 
     ---The GUIDs a snapshot wants facts of (units, husks, terrain and tray pieces, the seat's own staged cards).
@@ -824,7 +872,7 @@ do
     function SN.world_facts(seat)
         local out = {}
         for _, e in ipairs(SN.world_facts_list(seat)) do
-            local f = fact_of(e.o, e.listed)
+            local f = fact_of(e.o, e.listed, e.terrain)
             if f then
                 out[#out + 1] = f
             end
@@ -2486,7 +2534,7 @@ do
             while fs.i <= #fs.list and (not budget or (n < SN.FACTS_PER_STEP * 20 and not spent_each(fb))) do
                 local e = fs.list[fs.i]
                 fs.i = fs.i + 1
-                local f = fact_of(e.o, e.listed)
+                local f = fact_of(e.o, e.listed, e.terrain)
                 if f then
                     fs.out[#fs.out + 1] = f
                 end

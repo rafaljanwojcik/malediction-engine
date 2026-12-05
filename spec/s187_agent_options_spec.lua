@@ -82,6 +82,105 @@ describe("S187: the agent seat's options with the S187 keys on are a superset", 
         end
         return out
     end
+    -- S192: on the S192 setup's board (hard seats place by SetupEval) the form-up's slot took moves away -- decision 2
+    -- (the Valcarist Priest's step to -5.0,-5.3: PP.joint_refusal's "closing step it likely dies at" at the pulled
+    -- slot) and decisions 7 and 8 (Andravos's post walk: its slot a "hold", no idle goal). The agent's list adds the
+    -- form-up-off moves behind End (Bot.s187_shadow_moves); reading them changes nothing the bot plays.
+    it("S192: the form-up-off moves are read without a trace (decision 2)", function()
+        local ON = {}
+        for _, k in ipairs(Bot.S177_KEYS) do
+            ON[k] = true
+        end
+        for _, k in ipairs(Bot.S186_KEYS) do
+            ON[k] = true
+        end
+        local PLAY = {}
+        for k in pairs(ON) do
+            PLAY[k] = true
+        end
+        for _, k in ipairs(Bot.S187_KEYS) do
+            PLAY[k] = true
+        end
+        local count, last = 0, nil
+        Game.play_one({
+            seed = 7,
+            p1 = { seeker = "sigrith", level = "hard", off = PLAY },
+            p2 = { seeker = "thundersteps", level = "hard", off = PLAY },
+            max_rounds = 5,
+            freeze = function()
+                local x = State.pending_decision
+                if
+                    x ~= nil
+                    and x.player_key == "player1"
+                    and x.type == "action_choose_action"
+                    and (State.round or 1) >= 2
+                then
+                    if x ~= last then
+                        last = x
+                        count = count + 1
+                    end
+                    return count == 2
+                end
+                return false
+            end,
+        })
+        local d = State.pending_decision
+        assert(d and d.type == "action_choose_action", "the game reached no action decision")
+        Bot.TUNE_OFF.player1 = ON
+        local function moves_of(list)
+            local out = {}
+            for _, a in ipairs(list) do
+                local v = type(a) == "table" and a.value or nil
+                if type(v) == "table" and v.action == "move" then
+                    out[#out + 1] = string.format("%.2f,%.2f", v.destination[1], v.destination[3])
+                end
+            end
+            return table.concat(out, " ")
+        end
+        Bot.eval_reset()
+        local before = ser(Bot.decision_answers(d))
+        local pp_before = ser({
+            close = Bot._PP.close_mem,
+            block = Bot._PP.block_mem,
+            joint = Bot._PP.joint_mem,
+            s187 = Bot._PP.s187_mem,
+            dir = Bot._PP.plan_dir,
+            walk_goals = Bot._walk_goals,
+            level_hits = Bot._level_hits,
+        })
+        local shadow = Bot.s187_shadow_moves(d)
+        assert.are.equal(ON, Bot.TUNE_OFF.player1, "the seat's TUNE_OFF table is put back, not replaced")
+        assert.is_nil(ON.formup, "the seat's TUNE_OFF table is never written")
+        assert.are.equal(
+            pp_before,
+            ser({
+                close = Bot._PP.close_mem,
+                block = Bot._PP.block_mem,
+                joint = Bot._PP.joint_mem,
+                s187 = Bot._PP.s187_mem,
+                dir = Bot._PP.plan_dir,
+                walk_goals = Bot._walk_goals,
+                level_hits = Bot._level_hits,
+            }),
+            "the bot's own memory is put back"
+        )
+        Bot.eval_reset()
+        assert.are.equal(before, ser(Bot.decision_answers(d)), "the bot's own answers are unchanged")
+        -- the form-up-off step the form-up refuses is in the shadow, not in the bot's own list
+        assert.is_falsy(moves_of(Bot.decision_answers(d)):find("-4.96,-5.34", 1, true))
+        assert.is_truthy(moves_of(shadow):find("-4.96,-5.34", 1, true), moves_of(shadow))
+        for _, a in ipairs(shadow) do
+            assert.is_true(a.after_end)
+        end
+        -- with the form-up off there is nothing to add
+        local off = {}
+        for k in pairs(ON) do
+            off[k] = true
+        end
+        off.formup = true
+        Bot.TUNE_OFF.player1 = off
+        assert.are.same({}, Bot.s187_shadow_moves(d))
+    end)
     for _, played_on in ipairs({ true, false }) do
         for n = 1, 8 do
             it((played_on and "played with S187 on, " or "") .. "decision " .. n, function()

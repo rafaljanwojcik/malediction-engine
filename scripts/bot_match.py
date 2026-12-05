@@ -35,6 +35,16 @@ Usage:
     python scripts/bot_match.py --selftest
     python scripts/bot_match.py --a punisher --b hard --games 20 --workers 2
 
+S192: --a-flags / --b-flags key=value,... set Bot.seat_flags for that side's seat (they follow the side across
+the seat swap); with --a == --b the flags (and --a-off / --b-off) are the A/B identity, e.g.
+    python scripts/bot_match.py --a hard --b hard --a-flags setup_v2=1 --b-flags setup_v2=0 --games 40
+An equal-level A/B run's bar is A winning >= 50% of its decided games (AB_BAR, the point estimate). When either side
+names setup_v2, the setup-v2 canary must show v2 ran for the side meant to play it and never for the other, in every
+game with a setup probe, or there is no verdict (exit 3). setup_v2 takes only a switch word (1/0, true/false, ...).
+Every game's row carries "setup" (SETUP_SCHEMA below; scripts/bot_match/setup_probe.lua), summarised per side
+in summary.json "setup"; scripts/bot_match/setup_dossier.py draws the boards for the setup judge
+(docs/dev/setup_judge_rubric.md).
+
 S104: --a / --b also take "punisher", the scripted group-wait-punish seat
 (scripts/bot_match/punisher.lua) on a Normal bot seat; and every game's result
 carries per-seat positional counters (lone commits, fed units, short moves ...,
@@ -49,6 +59,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import statistics
 import subprocess
@@ -109,6 +120,8 @@ COUNTER_KEYS = (
     "claims_r3",
 )
 BAR = 0.70
+# S192: an equal-level A/B run (sides differing by --*-off / --*-flags): A's decided-game win rate >= 50%.
+AB_BAR = 0.50
 CANARY_SHARE = 0.90
 # The one red line known to be benign: the engine refusing a bot's second
 # ranged attack under Reload (a bot enumeration gap; the watchdog moves on).
@@ -209,6 +222,82 @@ def seat_level(args, side: str) -> str:
     return f"{level}-{off}" if off else level
 
 
+FLAG_KEY = re.compile(r"^[A-Za-z_]\w*$")
+FLAG_VALUE = re.compile(r"^[\w.+-]+$")
+FLAG_TRUE = ("1", "true", "on", "yes", "y")
+FLAG_FALSE = ("0", "false", "off", "no", "n", "none")
+# Flags the bot reads as a switch: any value but a true / false word is refused (the bot turns setup_v2 ON for
+# any string it does not know as false, so "setup_v2=nope" would silently run v2).
+BOOL_FLAGS = ("setup_v2",)
+
+
+def parse_flags(s: str | None) -> dict:
+    """S192: --a-flags / --b-flags, "key=value,key=value" -> {key: value}, values as the worker reads them:
+    1/true/on/yes/y -> True, 0/false/off/no/n/none -> False, a number -> the number, else the string
+    (game.lua Game.parse_flags). A BOOL_FLAGS key takes only a true / false word.
+    """
+    out: dict = {}
+    for item in (s or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        k, sep, v = item.partition("=")
+        k, v = k.strip(), v.strip()
+        if not sep or not FLAG_KEY.match(k) or not FLAG_VALUE.match(v):
+            raise SystemExit(f"bad seat flag {item!r}: want key=value (letters, digits, _ . + -)")
+        low = v.lower()
+        if k in BOOL_FLAGS and low not in FLAG_TRUE + FLAG_FALSE:
+            raise SystemExit(f"bad seat flag {item!r}: {k} is a switch, want one of {'/'.join(FLAG_TRUE + FLAG_FALSE)}")
+        if low in FLAG_TRUE:
+            out[k] = True
+        elif low in FLAG_FALSE:
+            out[k] = False
+        else:
+            try:
+                out[k] = int(v)
+            except ValueError:
+                try:
+                    out[k] = float(v)
+                except ValueError:
+                    out[k] = v
+    return out
+
+
+def flags_arg(flags: dict) -> str:
+    """{key: value} -> the worker's "key=value,..." (sorted; booleans as 1 / 0)."""
+    parts = []
+    for k in sorted(flags):
+        v = flags[k]
+        parts.append(f"{k}={int(v) if isinstance(v, bool) else v}")
+    return ",".join(parts)
+
+
+def side_flags(args, side: str) -> dict:
+    return parse_flags(getattr(args, f"{side}_flags", "") or "")
+
+
+def side_label(args, side: str) -> str:
+    """A side's identity: its level, the tuning keys it plays without, its seat flags."""
+    level = getattr(args, side)
+    off = getattr(args, f"{side}_off", "") or ""
+    fl = flags_arg(side_flags(args, side))
+    return level + (f" -{off}" if off else "") + (f" [{fl}]" if fl else "")
+
+
+def identities_differ(args) -> bool:
+    """Equal levels can still be an A/B run: the sides differ by their --*-off keys or their --*-flags."""
+    return (getattr(args, "a_off", "") or "") != (getattr(args, "b_off", "") or "") or side_flags(
+        args, "a"
+    ) != side_flags(args, "b")
+
+
+def run_side_name(args, side: str) -> str:
+    """A side's part of the run directory name: the level, plus its flags as key-value (no '=' or ',')."""
+    fl = side_flags(args, side)
+    tail = "".join(f"+{k}-{int(v) if isinstance(v, bool) else v}" for k, v in sorted(fl.items()))
+    return getattr(args, side) + tail
+
+
 def plan_jobs(args, keys: list[str]) -> list[dict]:
     """Seat-swapped pairs. --games is rounded UP to an even number."""
     rng = random.Random(args.seed)
@@ -277,6 +366,11 @@ def run_batch(lua: str, batch: list[dict], args, tmpdir: Path) -> list[dict]:
         ]
     if getattr(args, "deterministic", False):
         cmd.append("det=1")
+    # S192: per-side seat flags; the worker maps side -> seat by each job's a_seat (Bot.seat_flags).
+    flags = {side: side_flags(args, side) for side in ("a", "b")}
+    for side, fl in flags.items():
+        if fl:
+            cmd.append(f"flags_{side}={flags_arg(fl)}")
     # Learned policy stage 1: side A / B played by a model.lua (game.lua policy_a / policy_b).
     for side in ("a", "b"):
         pol = getattr(args, f"{side}_policy", None)
@@ -352,6 +446,11 @@ def run_batch(lua: str, batch: list[dict], args, tmpdir: Path) -> list[dict]:
         if r is None:
             r = {"outcome": "error", "reason": f"worker died: {(err or '').strip()[-400:]}", "ticks": 0, "cpu_s": 0}
         r.update({k: j[k] for k in ("n", "pair", "seed", "a_seat", "a_seeker", "b_seeker")})
+        r["a_flags"], r["b_flags"] = flags["a"], flags["b"]
+        # an empty Lua table arrives as []: the per-seat flags as the worker applied them, always a dict
+        sf = r.get("seat_flags")
+        if isinstance(sf, dict):
+            r["seat_flags"] = {pk: (v if isinstance(v, dict) else {}) for pk, v in sf.items()}
         w = r.get("winner") if r.get("outcome") == "win" else None
         r["a_won"] = None if w is None else (w == j["a_seat"])
         out_list.append(r)
@@ -511,9 +610,186 @@ def counter_summary(rs: list[dict]) -> dict:
     return out
 
 
+SETUP_SCHEMA = """
+games.jsonl "setup" (S192, scripts/bot_match/setup_probe.lua). Seats are "player1" (Red) / "player2" (Blue);
+corners are 1..4 = Config.DEPLOYMENT_CORNERS (1 = (+15,+15), 2 = (-15,+15), 3 = (+15,-15), 4 = (-15,-15));
+distances in inches, board x/z in [-15, 15]. An empty Lua table arrives as [].
+  complete      true once placement finished (the board snapshot was taken)
+  placements    [{kind: terrain|husk, guid, by: seat}] in confirm order
+  terrain_first / husk_first   the seat that placed the first terrain piece / the first husk
+  terrain       [{index, order, guid, name, owner (the bag's seat), placed_by, x, z, rotation_y, radius,
+                  bounds [min_x, min_z, max_x, max_z], polygons [[[x, z], ..]], regions [{kind: tall|short,
+                  polygon}], skills ["Name level"], flags {tall, short, hazardous, obscuring}}]
+  husks         [{label A.., id, guid, x, z, placed_by, order}] in placement order
+  race          [4 x {margin, nearer, husks}] per corner c: mean over husks of dist(opposite, h) - dist(c, h)
+                (> 0: the husks sit nearer c), husks strictly nearer c
+  bid           {player1: {card, cost}, player2: {card, cost}, tie, winner: seat (after a tie's roll-off),
+                 hands: {seat: [{card, cost}]} at the bid}
+  reward        what the bid winner took: "deployment_zone" or "initiative";  chooser: the seat that picked the corner
+  zones         {player1: corner, player2: corner} as deployed;  initiative: the round-1 holder
+                (bid / reward / chooser / zones / initiative are absent when the game ended before the bid)
+  targets       {after_husks|bid|final: {seat: {corner}}} read from Bot._setup_target for this game's epoch
+                ({} for a seat with no target: only a setup-v2 seat picks one; Bot.setup_target is never called)
+  eval          {after_husks|bid: SetupEval.snapshot({})} = {corners: [4 x {value, terms}], husks: [{id,
+                pos {x, z}, dist [c], first, margin, race [c], hold [c]}]} (lua/setup_eval.lua)
+  v2            the setup-v2 canary: {wrapped, player1: {on, off}, player2: {on, off}} = how many calls of
+                Bot.setup_v2(seat) answered true / false (wrapped false: the bot has no Bot.setup_v2)
+  faults        probe faults (last_fault: the last one)
+Corner lists: a Lua array of four arrives as a JSON list, corner c at index c-1 (index 0 = corner 1); an array
+with a hole (e.g. dist[c] nil for a corner that cannot reach a husk) arrives as an OBJECT keyed by the corner
+number as a string ("1".."4", the missing ones absent). Readers take both (eval_corner, setup_dossier.py
+per_corner); the dossier always writes an object keyed "1".."4" with null for a missing corner.
+""".strip()
+
+
+def _corner_of(v) -> int | None:
+    return v if isinstance(v, int) and 1 <= v <= 4 else None
+
+
+def eval_corner(snap, corner: int) -> dict | None:
+    """One corner's row of a SetupEval.snapshot(): snap.corners as a list (corner c at index c-1) or a dict
+    keyed by the corner number. None when absent."""
+    corners = snap.get("corners") if isinstance(snap, dict) else None
+    if isinstance(corners, list) and 0 < corner <= len(corners):
+        row = corners[corner - 1]
+    elif isinstance(corners, dict):
+        row = corners.get(str(corner)) or corners.get(corner)
+    else:
+        row = None
+    return row if isinstance(row, dict) else None
+
+
+def eval_race_margin(snap, corner: int) -> float | None:
+    """SetupEval's husk race for a corner: the mean over snap.husks rows of race[c] (dist[opposite] - dist[c]
+    by path, inches; +/- race_cap when only one side reaches), each clamped to SetupEval.W.race_cap = 8 as
+    corner_value does. None when the snapshot has no husk rows."""
+    rows = snap.get("husks") if isinstance(snap, dict) else None
+    vals = []
+    for row in rows if isinstance(rows, list) else []:
+        race = row.get("race") if isinstance(row, dict) else None
+        v = None
+        if isinstance(race, list) and len(race) >= corner:
+            v = race[corner - 1]
+        elif isinstance(race, dict):
+            v = race.get(str(corner))
+        if isinstance(v, int | float):
+            vals.append(max(-8.0, min(8.0, float(v))))
+    return statistics.mean(vals) if vals else None
+
+
+def setup_summary(rs: list[dict]) -> dict:
+    """S192: per side, over the games whose setup probe completed: how often its setup bid won, the mean card
+    cost it bid, what it took when it won, the corner it deployed in, the husk race margin of that corner
+    (geometric, setup.race; and SetupEval's, when the snapshot carries one), and whether it got its target."""
+    out: dict = {"games": 0}
+    sides = {s: defaultdict(list) for s in ("a", "b")}
+    for r in rs:
+        su = r.get("setup")
+        if not isinstance(su, dict) or not su.get("complete"):
+            continue
+        out["games"] += 1
+        a_seat = r.get("a_seat")
+        seat_of = {"a": a_seat, "b": "player2" if a_seat == "player1" else "player1"}
+        bid = su.get("bid") if isinstance(su.get("bid"), dict) else {}
+        zones = su.get("zones") if isinstance(su.get("zones"), dict) else {}
+        race = su.get("race") if isinstance(su.get("race"), list) else []
+        ev = (su.get("eval") or {}).get("bid") if isinstance(su.get("eval"), dict) else None
+        targets = su.get("targets") if isinstance(su.get("targets"), dict) else {}
+        for side, seat in seat_of.items():
+            d = sides[side]
+            mine = bid.get(seat) if isinstance(bid.get(seat), dict) else {}
+            if bid.get("winner"):
+                d["won"].append(1 if bid.get("winner") == seat else 0)
+                if bid.get("winner") == seat:
+                    d["reward"].append(su.get("reward") or "?")
+            if isinstance(mine.get("cost"), int | float):
+                d["cost"].append(mine["cost"])
+            if bid.get("tie"):
+                d["tie"].append(1)
+            c = _corner_of(zones.get(seat))
+            if c:
+                d["corner"].append(c)
+                d["chose"].append(1 if su.get("chooser") == seat else 0)
+                row = race[c - 1] if len(race) >= c and isinstance(race[c - 1], dict) else {}
+                if isinstance(row.get("margin"), int | float):
+                    d["race"].append(row["margin"])
+                em = eval_race_margin(ev, c)
+                if em is not None:
+                    d["eval_race"].append(em)
+                tgt = None
+                for when in ("bid", "final", "after_husks"):
+                    t = (targets.get(when) or {}) if isinstance(targets.get(when), dict) else {}
+                    t = t.get(seat) if isinstance(t.get(seat), dict) else {}
+                    tgt = tgt or _corner_of(t.get("corner"))
+                if tgt:
+                    d["target_hit"].append(1 if tgt == c else 0)
+            v2 = su.get("v2") if isinstance(su.get("v2"), dict) else {}
+            row = v2.get(seat) if isinstance(v2.get(seat), dict) else None
+            if v2.get("wrapped") and row is not None:
+                d["v2_games"].append(1 if (row.get("on") or 0) > 0 else 0)
+    for side, d in sides.items():
+        n_won = len(d["won"])
+        out[side] = {
+            "bids": n_won,
+            "bid_won": sum(d["won"]),
+            "bid_won_rate": (sum(d["won"]) / n_won) if n_won else None,
+            "bid_cost_mean": mean_of(d["cost"]),
+            "ties": len(d["tie"]),
+            "reward_when_won": dict(Counter(d["reward"])),
+            "corner_taken": {str(k): v for k, v in sorted(Counter(d["corner"]).items())},
+            "picked_corner": sum(d["chose"]),
+            "race_margin_mean": mean_of(d["race"]),
+            "eval_race_margin_mean": mean_of(d["eval_race"]),
+            "target_known": len(d["target_hit"]),
+            "target_hit": sum(d["target_hit"]),
+            "v2_canary_games": len(d["v2_games"]),
+            "v2_games": sum(d["v2_games"]),
+        }
+    return out
+
+
+def expected_v2(args, side: str) -> bool:
+    """Should a side play setup v2? Its setup_v2 flag when given, else the bot's default: on for the hard key
+    (menu "Normal") only, never for a remote seat (lua/bot.lua Bot.setup_v2)."""
+    fl = side_flags(args, side)
+    if "setup_v2" in fl:
+        return bool(fl["setup_v2"]) and getattr(args, side) == "hard" and not getattr(args, f"{side}_remote", False)
+    return getattr(args, side) == "hard" and not getattr(args, f"{side}_remote", False)
+
+
+def setup_v2_checks(rs: list[dict], args) -> dict:
+    """S192: the setup-v2 canary. Applies when either side names setup_v2 in its flags: then over every game
+    whose setup probe completed, the side expected to play v2 must have Bot.setup_v2 answer true at least once,
+    and the other side never. A game without the canary (the probe could not wrap Bot.setup_v2) fails."""
+    applies = any("setup_v2" in side_flags(args, s) for s in ("a", "b"))
+    out = {"applies": applies, "expected": {s: expected_v2(args, s) for s in ("a", "b")}, "games": 0, "bad": []}
+    if not applies:
+        out["ok"] = True
+        return out
+    for r in rs:
+        su = r.get("setup")
+        if not isinstance(su, dict) or not su.get("complete"):
+            continue
+        out["games"] += 1
+        a_seat = r.get("a_seat")
+        seat_of = {"a": a_seat, "b": "player2" if a_seat == "player1" else "player1"}
+        v2 = su.get("v2") if isinstance(su.get("v2"), dict) else {}
+        for side, seat in seat_of.items():
+            row = v2.get(seat) if isinstance(v2.get(seat), dict) else None
+            if not v2.get("wrapped") or row is None:
+                out["bad"].append(f"#{r.get('n')} {side.upper()}: no canary")
+                continue
+            ran = (row.get("on") or 0) > 0
+            if ran != out["expected"][side]:
+                out["bad"].append(f"#{r.get('n')} {side.upper()}: v2 {'ran' if ran else 'never ran'}")
+    out["ok"] = out["games"] > 0 and not out["bad"]
+    return out
+
+
 def summarise(rs: list[dict], args) -> dict:
     out = {"all": tally(rs)}
     out["counters"] = counter_summary(rs)
+    out["setup"] = setup_summary(rs)
     out["by_a_seat"] = {seat: tally([r for r in rs if r["a_seat"] == seat]) for seat in ("player1", "player2")}
     pairs = defaultdict(list)
     for r in rs:
@@ -605,14 +881,30 @@ def summarise(rs: list[dict], args) -> dict:
         "mulligans": {k[len("m6_mulligan_") :]: v for k, v in sorted(answers.items()) if k.startswith("m6_mulligan_")},
         "bids": {k[len("m6_bid_") :]: v for k, v in sorted(answers.items()) if k.startswith("m6_bid_")},
     }
+    out["setup_v2"] = setup_v2_checks(rs, args)
     t = out["all"]
     lo = t["ci95"][0]
-    out["bar"] = {
-        "bar": BAR,
-        "wilson_lower": lo if t["decided"] else None,
-        "point": t["a_rate"],
-        "met": bool(t["decided"]) and lo >= BAR,
-    }
+    if args.a != args.b:
+        # A level against another level: the level bar (the Wilson lower bound clears BAR).
+        out["bar"] = {
+            "kind": "level",
+            "bar": BAR,
+            "wilson_lower": lo if t["decided"] else None,
+            "point": t["a_rate"],
+            "met": bool(t["decided"]) and lo >= BAR,
+        }
+    elif identities_differ(args):
+        # S192: an equal-level A/B run (new play vs old): A must win at least half its decided games (the
+        # point estimate; the Wilson bound and p are reported beside it, not gated on).
+        out["bar"] = {
+            "kind": "a_b",
+            "bar": AB_BAR,
+            "wilson_lower": lo if t["decided"] else None,
+            "point": t["a_rate"],
+            "met": bool(t["decided"]) and t["a_rate"] >= AB_BAR,
+        }
+    else:
+        out["bar"] = {"kind": "control", "bar": None, "wilson_lower": None, "point": t["a_rate"], "met": None}
     return out
 
 
@@ -745,6 +1037,31 @@ def fmt_rate(t: dict) -> str:
     return f"{t['a_rate'] * 100:5.1f}% [{lo * 100:4.1f}-{hi * 100:4.1f}] p={t['p_vs_half']:.3f}"
 
 
+def print_setup(s: dict) -> None:
+    """S192: one line per side: the setup bid, the corner, the husk race of that corner."""
+    if not s.get("games"):
+        return
+
+    def f(x, pct=False):
+        if x is None:
+            return "n/a"
+        return f"{x * 100:.0f}%" if pct else f"{x:.2f}"
+
+    print(f"setup (S192), over {s['games']} games with a complete setup probe:")
+    for side in ("a", "b"):
+        x = s.get(side) or {}
+        tgt = f", target corner got {x['target_hit']}/{x['target_known']}" if x.get("target_known") else ""
+        if x.get("v2_canary_games"):
+            tgt += f", setup v2 ran in {x['v2_games']}/{x['v2_canary_games']}"
+        ev = f", SetupEval race {f(x['eval_race_margin_mean'])}" if x.get("eval_race_margin_mean") is not None else ""
+        print(
+            f"  {side.upper()}: bid won {x.get('bid_won')}/{x.get('bids')} ({f(x.get('bid_won_rate'), True)}), "
+            f"mean bid cost {f(x.get('bid_cost_mean'))}, ties {x.get('ties')}, took when won "
+            f"{x.get('reward_when_won')}; corners {x.get('corner_taken')} (picked {x.get('picked_corner')}); "
+            f"husk race margin of its corner {f(x.get('race_margin_mean'))} in{ev}{tgt}"
+        )
+
+
 def print_counters(c: dict, args) -> None:
     """S104: one line per positional counter, mean per game, side A vs side B."""
     if not c.get("games"):
@@ -754,13 +1071,8 @@ def print_counters(c: dict, args) -> None:
         "first_blood_round over the games with a kill):"
     )
 
-    def side(name: str) -> str:
-        # --a-off / --b-off runs (A == B, new play vs old): name the keys each side plays without.
-        level = getattr(args, name, "")
-        off = getattr(args, f"{name}_off", "") or ""
-        return f"{name.upper()} {level}" + (f" -{off}" if off else "")
-
-    la, lb = side("a"), side("b")
+    # --a-off / --b-off and --a-flags / --b-flags runs (A == B, new play vs old): each side's identity.
+    la, lb = f"A {side_label(args, 'a')}", f"B {side_label(args, 'b')}"
     w = max(12, len(la), len(lb))
     print(f"  {'':20s} {la:>{w}s} {lb:>{w}s} {'A minus B':>{w}s}")
 
@@ -776,7 +1088,10 @@ def print_counters(c: dict, args) -> None:
 def print_table(summary: dict, args, lua: str, wall: float, verdict: bool) -> None:
     t = summary["all"]
     print()
-    print(f"A = {args.a}   B = {args.b}   games = {t['games']}   terrain = {not args.no_terrain}   lua = {lua}")
+    print(
+        f"A = {side_label(args, 'a')}   B = {side_label(args, 'b')}   games = {t['games']}   "
+        f"terrain = {not args.no_terrain}   lua = {lua}"
+    )
     print(
         f"{'':28s} {'A win':>6s} {'B win':>6s} {'draw':>5s} {'capped':>7s} {'stuck':>6s} {'error':>6s} {'tmout':>6s}"
         "  A rate (decided) [Wilson 95%]"
@@ -811,6 +1126,7 @@ def print_table(summary: dict, args, lua: str, wall: float, verdict: bool) -> No
         f"cpu/game: mean {t['cpu_mean']:.2f} s  max {t['cpu_max']:.2f} s   wall {wall:.1f} s on {args.workers} workers"
     )
     print(f"win reasons: {summary['win_reasons']}   wins by seat: {summary['wins_by_seat']}")
+    print_setup(summary.get("setup") or {})
     print_counters(summary.get("counters") or {}, args)
     print(
         f"position casts / point skills: sent {summary.get('position_uses')}  "
@@ -879,15 +1195,30 @@ def print_table(summary: dict, args, lua: str, wall: float, verdict: bool) -> No
         f"{lv['canary_present']}, non-normal side exercised in {lv['exercised']}"
         f"{'' if share is None else f' ({share * 100:.0f}%)'}"
     )
+    sv = summary.get("setup_v2") or {}
+    if sv.get("applies"):
+        print(
+            f"setup-v2 canary: expected A {'on' if sv['expected']['a'] else 'off'}, B "
+            f"{'on' if sv['expected']['b'] else 'off'}; checked {sv['games']} games -> "
+            f"{'OK' if sv['ok'] else 'FAILED ' + str(sv['bad'][:6])}"
+        )
     if args.a == args.b:
-        offs = (getattr(args, "a_off", "") or "", getattr(args, "b_off", "") or "")
-        if offs[0] != offs[1]:
+        if identities_differ(args):
+            # S192: the A/B identity of an equal-level run is its --*-off keys and its --*-flags.
             b = summary["bar"]
             if b["wilson_lower"] is not None:
                 print(
-                    f"tuning run: A (without [{offs[0]}]) beats B (without [{offs[1]}]) in {b['point'] * 100:.1f}% "
-                    f"of decided games; Wilson lower bound {b['wilson_lower'] * 100:.1f}%"
+                    f"A/B run: A ({side_label(args, 'a')}) beats B ({side_label(args, 'b')}) in "
+                    f"{b['point'] * 100:.1f}% of decided games [Wilson 95% {b['wilson_lower'] * 100:.1f}-"
+                    f"{summary['all']['ci95'][1] * 100:.1f}%]; p vs 50% = {summary['all']['p_vs_half']:.3f}"
                 )
+                if verdict:
+                    print(
+                        f"verdict: A/B bar {AB_BAR * 100:.0f}% (point estimate) -> "
+                        f"{'BAR MET' if b['met'] else 'bar NOT met'}"
+                    )
+                else:
+                    print("verdict: withheld (a gate failed, below)")
             return
         print("verdict: control run (A == B) -- no bar applies")
         return
@@ -999,12 +1330,142 @@ def selftest(lua: str) -> int:
     assert level_checks(good[:9] + [row(9, "player2", 0, applied=False)], "hard", "normal")["not_applied"] == [9]
     assert level_checks([{**g, "level_canary": False} for g in good], "hard", "normal")["level_exercised"] is False
     assert level_checks([{**g, "level_canary": False} for g in good], "normal", "normal")["level_exercised"]
+    # S192: seat flags -- parsing, the worker's argument, identity with equal levels.
+    assert parse_flags("setup_v2=1, x=0,n=3,f=0.5,s=abc,t=true") == {
+        "setup_v2": True,
+        "x": False,
+        "n": 3,
+        "f": 0.5,
+        "s": "abc",
+        "t": True,
+    }
+    assert parse_flags("") == {} and parse_flags(None) == {}
+    assert parse_flags("setup_v2=no") == {"setup_v2": False} and parse_flags("setup_v2=none") == {"setup_v2": False}
+    assert parse_flags("setup_v2=yes") == {"setup_v2": True} and parse_flags("other=nope") == {"other": "nope"}
+    for bad in ("setup_v2", "=1", "a b=1", "k=v;rm", "setup_v2=nope", "setup_v2=2"):
+        try:
+            parse_flags(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"bad flag accepted: {bad!r}")
+    assert flags_arg({"setup_v2": True, "a": False, "n": 2}) == "a=0,n=2,setup_v2=1"
+    eq = argparse.Namespace(a="hard", b="hard", a_off="", b_off="", a_flags="setup_v2=1", b_flags="setup_v2=0")
+    assert identities_differ(eq) and side_label(eq, "a") == "hard [setup_v2=1]"
+    assert run_side_name(eq, "a") == "hard+setup_v2-1"
+    assert not identities_differ(argparse.Namespace(a="hard", b="hard", a_off="", b_off="", a_flags="", b_flags=""))
+    # setup_summary on synthetic rows: A (Red, then Blue) wins the bid, takes corner 1 / 4.
+    race = [{"margin": 2.0}, {"margin": 0.0}, {"margin": 0.0}, {"margin": -2.0}]
+    syn = []
+    for a_seat, corner in (("player1", 1), ("player2", 4)):
+        b_seat = "player2" if a_seat == "player1" else "player1"
+        syn.append(
+            {
+                "a_seat": a_seat,
+                "setup": {
+                    "complete": True,
+                    "bid": {a_seat: {"card": "X", "cost": 4}, b_seat: {"card": "Y", "cost": 1}, "winner": a_seat},
+                    "reward": "deployment_zone",
+                    "chooser": a_seat,
+                    "zones": {a_seat: corner, b_seat: 5 - corner},
+                    "race": race,
+                    "targets": {"bid": {a_seat: {"corner": corner}, b_seat: []}},
+                    "eval": {"bid": {"husks": [{"race": [1.5, 0, 0, -1.5]}, {"race": [20, 0, 0, -20]}]}},
+                },
+            }
+        )
+    ss = setup_summary(syn)
+    assert ss["games"] == 2 and ss["a"]["bid_won"] == 2 and ss["b"]["bid_won"] == 0, ss
+    assert ss["a"]["bid_cost_mean"] == 4 and ss["a"]["reward_when_won"] == {"deployment_zone": 2}, ss
+    assert ss["a"]["corner_taken"] == {"1": 1, "4": 1} and ss["a"]["picked_corner"] == 2, ss
+    assert ss["a"]["race_margin_mean"] == 0.0 and ss["b"]["race_margin_mean"] == 0.0, ss
+    assert ss["a"]["target_hit"] == 2 and ss["a"]["target_known"] == 2 and ss["b"]["target_known"] == 0, ss
+    assert ss["a"]["eval_race_margin_mean"] == 0.0 and ss["b"]["eval_race_margin_mean"] == 0.0, ss
+    snap = syn[0]["setup"]["eval"]["bid"]
+    assert eval_race_margin(snap, 1) == 4.75 and eval_race_margin(snap, 4) == -4.75, "clamped to +/- 8"
+    assert eval_race_margin({"husks": []}, 1) is None and eval_race_margin(None, 1) is None
+    # The setup-v2 canary: A flagged on, B off; the A seat must answer true, the B seat never.
+    ab = argparse.Namespace(
+        a="hard", b="hard", a_off="", b_off="", a_flags="setup_v2=1", b_flags="setup_v2=0", no_terrain=False
+    )
+    assert expected_v2(ab, "a") and not expected_v2(ab, "b")
+    assert not expected_v2(argparse.Namespace(a="normal", a_flags="setup_v2=1"), "a"), "v2 is the hard key's only"
+
+    def canary_row(n, a_seat, on_a, on_b, wrapped=True):
+        b_seat = "player2" if a_seat == "player1" else "player1"
+        v2 = {"wrapped": wrapped, a_seat: {"on": on_a, "off": 1}, b_seat: {"on": on_b, "off": 5}}
+        return {"n": n, "a_seat": a_seat, "setup": {"complete": True, "v2": v2}}
+
+    good_c = [canary_row(0, "player1", 3, 0), canary_row(1, "player2", 2, 0)]
+    assert setup_v2_checks(good_c, ab)["ok"], setup_v2_checks(good_c, ab)
+    for broken in (
+        [canary_row(0, "player1", 0, 0)],  # the flagged side never ran v2
+        [canary_row(0, "player1", 3, 1)],  # the unflagged side did
+        [canary_row(0, "player1", 3, 0, wrapped=False)],  # no canary
+        [],  # no game to check
+    ):
+        assert not setup_v2_checks(broken, ab)["ok"], broken
+    off = argparse.Namespace(a="hard", b="easy", a_off="", b_off="", a_flags="", b_flags="")
+    assert setup_v2_checks([], off) == {
+        "applies": False,
+        "expected": {"a": True, "b": False},
+        "games": 0,
+        "bad": [],
+        "ok": True,
+    }
+    # The bar: a level run gates on BAR; an equal-level A/B run on AB_BAR (point estimate); a control on none.
+    won = [
+        {
+            "n": i,
+            "pair": i // 2,
+            "a_seat": "player1",
+            "a_seeker": "x",
+            "b_seeker": "y",
+            "outcome": "win",
+            "a_won": i % 5 != 0,
+            "winner": "player1",
+        }
+        for i in range(10)
+    ]
+    assert summarise(won, ab)["bar"]["kind"] == "a_b" and summarise(won, ab)["bar"]["bar"] == AB_BAR
+    assert summarise(won, ab)["bar"]["met"] is True
+    lvl = argparse.Namespace(**{**vars(ab), "b": "easy"})
+    assert summarise(won, lvl)["bar"]["kind"] == "level" and summarise(won, lvl)["bar"]["bar"] == BAR
+    ctl = argparse.Namespace(**{**vars(ab), "a_flags": "", "b_flags": ""})
+    assert summarise(won, ctl)["bar"]["kind"] == "control" and summarise(won, ctl)["bar"]["met"] is None
+    # A real seat-swapped pair with flags: both games write a complete setup probe, and the flags follow A.
     ns.a, ns.b, ns.seekers = "normal", "normal", "sigrith"
-    rs = run_jobs(lua, plan_jobs(ns, keys)[:1], ns, progress=False)
-    r = rs[0]
-    print(json.dumps({k: r.get(k) for k in ("outcome", "winner", "reason", "round", "ticks", "cpu_s", "terrain")}))
-    assert r["outcome"] in ("win", "capped"), r
-    assert (r.get("terrain") or {}).get("placed", 0) > 0, "terrain was placed"
+    ns.a_flags, ns.b_flags = "setup_v2=1", "setup_v2=0"
+    ns.workers, ns.batch, ns.timeout = 2, 1, 150  # a Normal game takes 10-55 s of CPU
+    rs = run_jobs(lua, plan_jobs(ns, keys)[:2], ns, progress=False)
+    for r in rs:
+        print(json.dumps({k: r.get(k) for k in ("outcome", "winner", "reason", "round", "cpu_s", "a_seat")}))
+        assert r["outcome"] in ("win", "capped"), r
+        assert (r.get("terrain") or {}).get("placed", 0) > 0, "terrain was placed"
+        b_seat = "player2" if r["a_seat"] == "player1" else "player1"
+        sf = r.get("seat_flags") or {}
+        assert sf.get(r["a_seat"]) == {"setup_v2": True} and sf.get(b_seat) == {"setup_v2": False}, sf
+        assert r["a_flags"] == {"setup_v2": True} and r["b_flags"] == {"setup_v2": False}, r["a_flags"]
+        su = r.get("setup") or {}
+        assert su.get("complete") and not su.get("faults"), su.get("last_fault")
+        assert len(su.get("terrain") or []) == r["terrain"]["placed"], "every terrain piece in the probe"
+        assert len(su.get("husks") or []) == 4 and all(h.get("placed_by") for h in su["husks"]), su.get("husks")
+        assert su["bid"]["winner"] in ("player1", "player2") and su.get("reward") in ("deployment_zone", "initiative")
+        z = su.get("zones") or {}
+        assert {z.get("player1"), z.get("player2")} in ({1, 4}, {2, 3}), z
+        assert len(su.get("race") or []) == 4
+        ev = (su.get("eval") or {}).get("after_husks") or {}
+        assert len(ev.get("corners") or []) == 4 and len(ev.get("husks") or []) == 4, "SetupEval snapshot taken"
+        assert all(isinstance(c.get("value"), int | float) for c in ev["corners"]), ev["corners"]
+        # The "normal" key never plays setup v2, flag or not: the canary is there and reads off for both seats,
+        # and no seat has a target corner (the probe reads Bot._setup_target, never picks one).
+        v2 = su.get("v2") or {}
+        assert v2.get("wrapped") and v2["player1"]["on"] == 0 and v2["player2"]["on"] == 0, v2
+        assert v2["player1"]["off"] + v2["player2"]["off"] > 0, v2
+        for when, t in (su.get("targets") or {}).items():
+            assert not any((t or {}).get(pk) for pk in ("player1", "player2")), (when, t)
+    summary = summarise(rs, ns)
+    assert summary["setup"]["games"] == 2, summary["setup"]
+    assert summary["setup_v2"]["applies"] and summary["setup_v2"]["ok"], summary["setup_v2"]
     print("selftest OK")
     return 0
 
@@ -1141,6 +1602,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--b", default="normal", choices=LEVELS, help="level of bot B")
     ap.add_argument("--a-off", default="", help="comma-separated Bot.TUNE keys side A plays WITHOUT (old play)")
     ap.add_argument("--b-off", default="", help="comma-separated Bot.TUNE keys side B plays WITHOUT (old play)")
+    ap.add_argument(
+        "--a-flags",
+        dest="a_flags",
+        default="",
+        help="S192: comma-separated key=value bot flags for side A's seat (Bot.seat_flags[seat], e.g. setup_v2=1); "
+        "they follow A across the seat swap, and with --a == --b they are the A/B identity",
+    )
+    ap.add_argument("--b-flags", dest="b_flags", default="", help="as --a-flags, for side B")
     ap.add_argument(
         "--games",
         type=int,
@@ -1354,11 +1823,12 @@ def main(argv: list[str] | None = None) -> int:
         return purity_check(lua, args)
 
     keys = seeker_keys()
+    side_flags(args, "a"), side_flags(args, "b")  # parse early: a bad flag stops before any game
     jobs = plan_jobs(args, keys)
     if len(jobs) != args.games:
         print(f"note: --games {args.games} rounded up to {len(jobs)} (whole seat-swapped pairs)")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out = args.out or (CACHE / f"{stamp}_{args.a}_vs_{args.b}")
+    out = args.out or (CACHE / f"{stamp}_{run_side_name(args, 'a')}_vs_{run_side_name(args, 'b')}")
     (out / "stuck").mkdir(parents=True, exist_ok=True)
     if not 0.0 <= args.explore <= 1.0:
         raise SystemExit("--explore is a probability in [0, 1]")
@@ -1387,6 +1857,10 @@ def main(argv: list[str] | None = None) -> int:
         "b": args.b,
         "a_off": args.a_off,
         "b_off": args.b_off,
+        "a_flags": side_flags(args, "a"),
+        "b_flags": side_flags(args, "b"),
+        "a_label": side_label(args, "a"),
+        "b_label": side_label(args, "b"),
         "games": len(rs),
         "seed": args.seed,
         "workers": args.workers,
@@ -1401,7 +1875,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     lv = summary["levels"]
     gate = None
-    if args.a != args.b and lv["not_applied"]:
+    # S192: an equal-level A/B run (sides differing by --*-off / --*-flags) needs its levels applied too.
+    if (args.a != args.b or identities_differ(args)) and lv["not_applied"]:
         gate = (
             f"ERROR: levels did not apply in {len(lv['not_applied'])} game(s) (e.g. #{lv['not_applied'][:5]}); "
             "Bot.set_level / Bot.level missing or not sticking. No summary, no verdict."
@@ -1411,6 +1886,14 @@ def main(argv: list[str] | None = None) -> int:
             f"LEVEL NOT EXERCISED: the non-normal side branched on its level (Bot._level_hits > 0) in "
             f"{lv['exercised']}/{lv['games']} games (canary present in {lv['canary_present']}); need >= "
             f"{CANARY_SHARE * 100:.0f}%. No verdict."
+        )
+    elif not summary["setup_v2"]["ok"]:
+        sv = summary["setup_v2"]
+        gate = (
+            f"SETUP-V2 CANARY FAILED: expected A {'on' if sv['expected']['a'] else 'off'} / B "
+            f"{'on' if sv['expected']['b'] else 'off'} (Bot.setup_v2 answering true at least once / never), over "
+            f"{sv['games']} games with a setup probe: {sv['bad'][:8]}{' ...' if len(sv['bad']) > 8 else ''}. "
+            "The A/B comparison did not compare what its flags say. No verdict."
         )
     summary["gate"] = gate
     if args.record and args.record_gzip:

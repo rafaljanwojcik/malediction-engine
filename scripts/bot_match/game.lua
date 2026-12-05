@@ -73,6 +73,8 @@ Game.MODULES = {
     "test_harness",
     "mod_integrity",
     "flow",
+    -- S192: the setup evaluator (SetupEval), before its reader, the bot (lua/_build_order.txt has it there too)
+    "setup_eval",
     "bot",
     "main",
 }
@@ -114,6 +116,8 @@ function Game.load_engine(root)
         require(m)
     end
     Game.World = dofile(root .. "/scripts/bot_match/world.lua")
+    -- S192: the setup probe (res.setup: terrain, husks, the setup bid, the corners).
+    Game.SetupProbe = dofile(root .. "/scripts/bot_match/setup_probe.lua")
     Game.DECKS = dofile(root .. "/scripts/bot_match/seeker_decks.lua")
     Game.TERRAIN = dofile(root .. "/scripts/bot_match/terrain_fixture.lua")
     -- S104: the scripted punisher seat (a level word "punisher").
@@ -1613,6 +1617,59 @@ function Game.outcome_of(gr)
     return "win", gr.winner
 end
 
+local FLAG_TRUE = { ["1"] = true, ["true"] = true, ["on"] = true, ["yes"] = true, ["y"] = true }
+local FLAG_FALSE = { ["0"] = true, ["false"] = true, ["off"] = true, ["no"] = true, ["n"] = true, ["none"] = true }
+---Flags the bot reads as a switch (bot_match.py BOOL_FLAGS): only a true / false word is accepted.
+local BOOL_FLAGS = { setup_v2 = true }
+
+---S192: "key=value,key=value" -> { key = value }: 1/true/on/yes/y -> true, 0/false/off/no/n/none -> false, a
+---number -> the number, anything else the string; a BOOL_FLAGS key with any other value is an error. nil / "" ->
+---nil.
+---@param s string|nil
+---@return table|nil
+function Game.parse_flags(s)
+    if type(s) ~= "string" or s == "" then
+        return nil
+    end
+    local out = {}
+    for item in s:gmatch("[^,]+") do
+        local k, v = item:match("^%s*([%a_][%w_]*)%s*=%s*(.-)%s*$")
+        if not k then
+            error("bad seat flag (want key=value): " .. item)
+        end
+        local low = v:lower()
+        if BOOL_FLAGS[k] and not FLAG_TRUE[low] and not FLAG_FALSE[low] then
+            error("bad seat flag (" .. k .. " is a switch: 1/true/on/yes/y or 0/false/off/no/n/none): " .. item)
+        end
+        if FLAG_TRUE[low] then
+            out[k] = true
+        elseif FLAG_FALSE[low] then
+            out[k] = false
+        else
+            out[k] = tonumber(v) or v
+        end
+    end
+    return out
+end
+
+---S192: o.flags ({ player1 = {..}, player2 = {..} }) -> the Bot.seat_flags table the bot reads: the seat keys,
+---and [1] / [2] aliasing the same tables. nil when neither seat has a flag.
+---@param flags table|nil
+---@return table|nil
+function Game.seat_flags_table(flags)
+    if type(flags) ~= "table" or (flags.player1 == nil and flags.player2 == nil) then
+        return nil
+    end
+    local t = {}
+    for i, pk in ipairs({ "player1", "player2" }) do
+        if type(flags[pk]) == "table" then
+            t[pk] = flags[pk]
+            t[i] = flags[pk]
+        end
+    end
+    return t
+end
+
 function Game.play_one(o)
     o = o or {}
     local res = {
@@ -1768,6 +1825,14 @@ function Game.play_one(o)
         elseif p1.off or p2.off then
             error("tuning keys asked for, but this bot has no Bot.TUNE_OFF")
         end
+        -- S192: per-seat bot flags (bot_match.py --a-flags / --b-flags), e.g. { setup_v2 = true }. Keyed by the
+        -- engine's seat keys "player1" / "player2", with [1] / [2] as aliases of the same tables. Always written:
+        -- nil when no seat has flags (the bot's defaults), so one game's flags never leak into the next.
+        Bot.seat_flags = Game.seat_flags_table(o.flags)
+        res.seat_flags = {
+            player1 = (o.flags and o.flags.player1) or {},
+            player2 = (o.flags and o.flags.player2) or {},
+        }
         -- S185: the off key "s185_route" is the OLD ENGINE for that seat's units: their legal chords across
         -- Hazardous terrain are walked as chords (Movement.HAZARD_ROUTE_SEATS names the seats that route).
         -- Always written, so one game's choice never leaks into the next.
@@ -1875,6 +1940,7 @@ function Game.play_one(o)
             res._punisher_restore = Game.Punisher.install(punisher_seats, res.punisher)
         end
         res._probe_restore, res._probe_finish = install_probe(res)
+        res._setup_restore = Game.SetupProbe.install(res)
         -- S152: o.scripted = { [pk] = true } (a scripted seat, above), then
         -- o.remote = { [pk] = "bot_first" } (a remote seat with a scripted sink).
         for pk, on in pairs(o.scripted or {}) do
@@ -2165,6 +2231,10 @@ function Game.play_one(o)
         res._probe_finish = nil
     end
     res._probe_tap = nil
+    if res._setup_restore then
+        pcall(res._setup_restore)
+        res._setup_restore = nil
+    end
     if res._probe_restore then
         pcall(res._probe_restore)
         res._probe_restore = nil
@@ -2271,6 +2341,8 @@ function Game.play_one(o)
         res._rec_fh = nil
     end
     pcall(Bot.stop)
+    -- S192: the seat flags end with the game (a spec's later cases run on the bot's defaults).
+    Bot.seat_flags = nil
     State.on_attention = nil
     -- Drain what this game left parked, and prove the queue is empty.
     res.wait_leftover = wait_parked()
@@ -2349,7 +2421,8 @@ function Game.json(v, depth)
     elseif t == "string" then
         return '"' .. esc(v) .. '"'
     elseif t == "table" then
-        if depth > 8 then
+        -- (10 since S192: res.setup.eval.<when> holds SetupEval.snapshot()'s own nesting)
+        if depth > 10 then
             return '"<deep>"'
         end
         local arr, n = is_array(v)
@@ -2536,6 +2609,14 @@ function Game.main(argv)
         do
             local a_seat = j.a_seat or "player1"
             local b_seat = (a_seat == "player1") and "player2" or "player1"
+            -- S192: flags_a=key=v,.. / flags_b=.. -> Bot.seat_flags for side A's / B's seat this game.
+            for side, pk in pairs({ a = a_seat, b = b_seat }) do
+                local fl = Game.parse_flags(a["flags_" .. side])
+                if fl then
+                    opts.flags = opts.flags or {}
+                    opts.flags[pk] = fl
+                end
+            end
             for side, pk in pairs({ a = a_seat, b = b_seat }) do
                 local rm = a["remote_" .. side]
                 if rm and rm ~= "" and rm ~= "0" then

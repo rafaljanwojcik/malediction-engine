@@ -37,6 +37,9 @@ local function recorded_game(extra)
         p1 = { seeker = "sigrith", level = "hard", off = { s185_route = true } },
         p2 = { seeker = "thundersteps", level = "normal", off = { s185_route = true } },
         max_rounds = 3,
+        -- S192: and on the old setup's board (the hard seat places by SetupEval otherwise): on the S192 board the
+        -- 3 rounds reach a defeat in one run order and not in another (busted --shuffle --seed=725209861)
+        flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
         record = {
             sink = function(row)
                 table.insert(rows, row)

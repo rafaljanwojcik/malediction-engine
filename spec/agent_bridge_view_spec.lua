@@ -5,6 +5,11 @@
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
 
+-- S192: the seed-7 boards the round 4 / 9 / 10 cases were written against come from the OLD setup play (setup v2,
+-- the Normal bot's default since S192, places the terrain and husks elsewhere); those cases test mid-game agent text
+-- on a fixed board, not setup. play_one hands these to Bot.seat_flags and clears them when the game ends.
+local OLD_SETUP = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } }
+
 local function hidden(cards, what)
     return setmetatable({}, {
         __len = function()
@@ -552,6 +557,7 @@ describe("agent bridge: the seat's view", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S177_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S177_OFF },
+                flags = OLD_SETUP,
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -562,6 +568,7 @@ describe("agent bridge: the seat's view", function()
                 end,
             })
             assert.is_nil(Movement.HAZARD_ROUTE_SEATS, "S185: the harness ends the old-engine switch with the game")
+            assert.is_nil(Bot.seat_flags, "S192: the harness ends the seat flags with the game")
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)
             rawset(_G, "C", {
@@ -1792,6 +1799,7 @@ describe("agent bridge: the seat's view", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
+                flags = OLD_SETUP, -- S192: the old setup's board (OLD_SETUP)
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -2446,11 +2454,14 @@ describe("agent bridge: the seat's view", function()
         for _, k in ipairs(Bot.S187_KEYS or {}) do
             S187_OFF[k] = true
         end
-        before_each(function()
+        -- S192: `flags` nil plays the bot's default setup (v2 for `hard`); OLD_SETUP the board the pocket cases were
+        -- written against
+        local function play(flags)
             Game.play_one({
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
+                flags = flags,
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -2460,6 +2471,7 @@ describe("agent bridge: the seat's view", function()
                         and (State.round or 1) >= 2
                 end,
             })
+            assert.is_nil(Bot.seat_flags, "S192: the harness ends the seat flags with the game")
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)
             rawset(_G, "C", {
@@ -2471,6 +2483,9 @@ describe("agent bridge: the seat's view", function()
             })
             AB = dofile("scripts/agent_bridge/bridge.lua")
             AB._rc = {}
+        end
+        before_each(function()
+            play(OLD_SETUP)
         end)
         after_each(function()
             if AB then
@@ -2628,6 +2643,9 @@ describe("agent bridge: the seat's view", function()
         end)
 
         it("item 1: on the real board no move toward ends farther by path than it started", function()
+            -- S192: a sweep of a general invariant, not a board fixture: it runs on the board the bot's default
+            -- setup makes (setup v2), not the pinned old one
+            play(nil)
             local n = 0
             for _, uid in ipairs(ids_of("player1")) do
                 local u = State.units[uid]
@@ -3746,7 +3764,8 @@ describe("agent bridge: the seat's view", function()
                 hs = hs + ((h.active ~= false and h.position) and 1 or 0)
             end
             assert(hs > 0, "precondition: husks on the board")
-            assert.truthy(info:find("nearer this corner than corner", 1, true), info)
+            -- S192 B2 (amended): "nearer" by straight line became the husks a corner reaches first BY PATH
+            assert.truthy(info:find("first vs corner", 1, true), info)
         end)
 
         it("item 5: Reforge lists the discard's items and sends its target confirmed; no generic junk", function()

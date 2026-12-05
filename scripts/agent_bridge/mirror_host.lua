@@ -212,12 +212,18 @@ local function fact_object(f)
                 end
                 return x
             end
-            return { mesh = part(f[27]), diffuse = part(f[28]), collider = part(f[29]) }
+            -- (S192 B2 fix round, A1) a terrain piece's image too: its regions are resolved by it (CARD_DB texture
+            -- variants), as placement.lua reads it live
+            return { mesh = part(f[27]), diffuse = part(f[28]), collider = part(f[29]), image = part(f[33]) }
         end
         if f[27] == "" and f[28] == "" then
             return nil
         end
         return { mesh = f[27], diffuse = f[28], collider = f[29] }
+    end
+    -- (S192 B2 fix round, A1) a terrain piece's obstacle tag as the facts recorded it (f[34]: "tall" / "short")
+    o.hasTag = function(t)
+        return (t == "tall_obstacle" and f[34] == "tall") or (t == "short_obstacle" and f[34] == "short")
     end
     return setmetatable(o, {
         __index = function(_, k)

@@ -486,6 +486,9 @@ describe("learned policy: the look-ahead seat", function()
                 seed = seed,
                 p1 = { seeker = "sigrith", level = "hard" },
                 p2 = { seeker = "thundersteps", level = "hard" },
+                -- S192: the old setup's boards (setup v2 off for both seats): the constructed depth-1 / depth-2
+                -- disagreement below was found on them; this case tests the look-ahead, not setup
+                flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
                 max_rounds = 2,
                 deadline_s = 1e9,
                 lookahead = { player1 = { dir = FIX, K = 1, N = 2, depth = 2, M = M, debug = true } },
