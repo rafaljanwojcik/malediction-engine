@@ -10638,13 +10638,35 @@ do
     ---S192: legal terrain points (today's cheap score order) that get the
     ---purpose evaluation; the best TERRAIN_KEEP of them by purpose are offered.
     Bot.SETUP_EVAL_K = 16
-    ---S192: bid the costliest card when value(best) - value(opp(best)) (= 2 x
-    ---corner_value(best), the antisymmetry) is at least this.
-    Bot.SETUP_BID_EDGE = 6
+    ---S193 (was S192's "the costliest card past an edge of 6"): the bid is
+    ---sized by expected value. With `pv` the best corner's pick value
+    ---(Bot.setup_pick_values; the edge is 2 x pv): winning is worth
+    ---G = max(0, pv - SETUP_BID_G0) / SETUP_BID_PER_COST card-cost points
+    ---(nothing on near-even corners: then the cheapest non-unit card, the S68
+    ---rule); a card of cost b wins with P(opposing bid < b) + half P(= b)
+    ---(a tie is a roll) and costs SETUP_BID_LOSS_W x b, x SETUP_BID_UNIT_W for
+    ---a unit, x SETUP_BID_DUP_W when another copy is in hand (both bids are
+    ---banished, won or lost). The best expected value goes.
+    Bot.SETUP_BID_G0 = 3
+    Bot.SETUP_BID_PER_COST = 2
+    Bot.SETUP_BID_LOSS_W = 0.5
+    Bot.SETUP_BID_UNIT_W = 1.25
+    Bot.SETUP_BID_DUP_W = 0.8
+    ---S193: the opposing bid, from public information only (its hand size;
+    ---never its cards): the opponent contests -- bids its costliest non-unit
+    ----- with probability clamp((pv - SETUP_BID_C0) / SETUP_BID_C1, 0, 1)
+    ---(it sees the same board), else its cheapest; its non-unit cards are
+    ---SETUP_BID_NONUNIT of its hand, each drawn from SETUP_BID_PRIOR (the
+    ---printed costs of the non-unit cards in 1,231 setup-bid hands of the
+    ---shipped decks, scripts/cache/bot_match/shipbar_20261205).
+    Bot.SETUP_BID_C0 = 3
+    Bot.SETUP_BID_C1 = 12
+    Bot.SETUP_BID_NONUNIT = 0.45
+    Bot.SETUP_BID_PRIOR = { [1] = 175, [2] = 523, [3] = 402, [4] = 83, [5] = 34, [6] = 14 }
     ---S192: a won bid takes first turn instead of the corner when the best
     ---corner's edge is below this (the corners are even; the loser's pick then
-    ---costs little).
-    Bot.SETUP_INIT_EDGE = 1
+    ---costs little). S193: on the pick values' edge, raised from 1.
+    Bot.SETUP_INIT_EDGE = 3
     ---S192 terrain purpose: the weight of the race toward the probe points
     ---(Bot.setup_probe_points: where husks can go -- none are down during
     ---terrain), on top of SetupEval.W.race.
@@ -10659,11 +10681,22 @@ do
     Bot.SETUP_HAZARD_W = 4
     ---S192 terrain purpose: today's spread score as a small tie-break.
     Bot.SETUP_SPREAD_W = 0.1
-    ---S192 husks: path inches (a 0.9" base, SetupEval.MEDIUM_BASE) within
-    ---which the target still reaches a husk in about one move plus its zone,
-    ---and the penalty per inch beyond.
+    ---S192 husks: path inches within which a husk is reached in about one
+    ---move plus the zone, and the penalty per inch beyond. S193: from the
+    ---NEAREST corner (a large base), no longer from the target.
     Bot.SETUP_HUSK_REACH = 14
-    Bot.SETUP_HUSK_FAR_W = 0.5
+    Bot.SETUP_HUSK_FAR_W = 0.25
+    ---S193 husks: the corners are unknown when husks go down, so a spot is
+    ---valued by both diagonal pairings (either seat may get either corner of
+    ---one). With I(p) a pairing's summed husk worth (Bot._setup_husk_worth)
+    ---after the husk, s the target's pairing oriented to the target and q the
+    ---other: imbalance = max(|q|, g) + SETUP_HUSK_SUM_W x (|q| + g), g = -s
+    ---when s < 0 else max(0, s - SETUP_HUSK_LEAN_TOL); score = -imbalance +
+    ---SETUP_HUSK_LEAN_W x min(max(s, 0), LEAN_TOL) - the far penalty. A lean
+    ---toward the target up to LEAN_TOL only; never a prize for one side.
+    Bot.SETUP_HUSK_LEAN_TOL = 3
+    Bot.SETUP_HUSK_LEAN_W = 0.5
+    Bot.SETUP_HUSK_SUM_W = 0.5
     ---S192: the target corner per seat for THIS game, { epoch =
     ---State._game_epoch, player1 = c, player2 = c } (a new game -- State.init
     ---moves the epoch -- starts it empty). Read by the harness probe.
@@ -10721,13 +10754,89 @@ do
         return out
     end
 
+    -- S193 (the blind judges failed ship bar (b): husks stacked by the
+    -- target, bids mis-sized, corners picked against the walking distances).
+    -- One measure of a husk's worth to a corner over its opposite serves the
+    -- husk spot, the corner pick and the bid: the capped path race
+    -- (SetupEval's), + SETUP_PICK_NEAR_W x (near(dist[c]) - near(dist[opp]))
+    -- -- near(d) = max(0, NEAR_R - d) / NEAR_R, a husk claimable in round 1
+    -- -- + SETUP_PICK_HOLD_W x (hold[c] - hold[opp]) (lighter than
+    -- corner_value's W.hold: judges read walking distances first).
+    Bot.SETUP_PICK_NEAR_R = 8
+    Bot.SETUP_PICK_NEAR_W = 4
+    Bot.SETUP_PICK_HOLD_W = 1
+    ---S193: the pick's weight per husk hidden from the opposite corner's
+    ---straight line (corner_value's W.lines is 1.5).
+    Bot.SETUP_PICK_LINES_W = 0.75
+
+    ---S193: near(d) (see above); 0 for an unreached husk.
+    function Bot._setup_near(d)
+        if d == nil then
+            return 0
+        end
+        local r = Bot.SETUP_PICK_NEAR_R
+        return math.max(0, r - d) / r
+    end
+
+    ---S193: the worth of a husk at path inches `dc` from corner c and `do_`
+    ---from its opposite (nil: unreached), with holds `hc` / `ho`, to c.
+    ---Antisymmetric in (c, opp).
+    function Bot._setup_husk_worth(dc, do_, hc, ho)
+        local cap = SetupEval.W.race_cap
+        local race = 0
+        if dc and do_ then
+            race = do_ - dc
+        elseif dc then
+            race = cap
+        elseif do_ then
+            race = -cap
+        end
+        race = math.max(-cap, math.min(cap, race))
+        return race
+            + Bot.SETUP_PICK_NEAR_W * (Bot._setup_near(dc) - Bot._setup_near(do_))
+            + Bot.SETUP_PICK_HOLD_W * ((hc and 1 or 0) - (ho and 1 or 0))
+    end
+
+    ---S193: a SetupEval.husk_race row's worth to corner c.
+    function Bot._setup_row_worth(row, c)
+        local o = SetupEval.opposite(c)
+        local dist, hold = row.dist or {}, row.hold or {}
+        return Bot._setup_husk_worth(dist[c], dist[o], hold[c], hold[o])
+    end
+
+    ---S193: the corner pick's value of each corner (the bid's and the pick's
+    ---read): the husks' worth (Bot._setup_row_worth) + corner_value's exit
+    ---term + SETUP_PICK_LINES_W per hidden husk. Antisymmetric like
+    ---corner_value. Nil when SetupEval cannot answer.
+    ---@return number[]|nil
+    function Bot.setup_pick_values()
+        if not (SetupEval and SetupEval.snapshot) then
+            return nil
+        end
+        local ok, snap = pcall(SetupEval.snapshot)
+        if not ok or type(snap) ~= "table" or type(snap.corners) ~= "table" then
+            return nil
+        end
+        local out = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            local t = (snap.corners[c] and snap.corners[c].terms) or {}
+            local v = (t.exit or 0) + Bot.SETUP_PICK_LINES_W * ((t.blocked or 0) - (t.blocked_opp or 0))
+            for _, row in ipairs(snap.husks or {}) do
+                v = v + Bot._setup_row_worth(row, c)
+            end
+            out[c] = v
+        end
+        return out
+    end
+
     ---S192: the best corner now and its edge value(best) - value(opp(best)),
     ---and the values; nil when SetupEval cannot answer. Ties: lowest index.
+    ---S193: by Bot.setup_pick_values (was SetupEval.corner_value).
     ---@return integer|nil best
     ---@return number|nil edge
     ---@return number[]|nil values
     function Bot.setup_edge()
-        local vals = Bot.setup_corner_values()
+        local vals = Bot.setup_pick_values()
         if not vals then
             return nil, nil, nil
         end
@@ -10741,11 +10850,12 @@ do
     end
 
     ---S192: the corners best first by corner_value (ties: Bot.corner_order's
-    ---order); Bot.corner_order when SetupEval cannot answer.
+    ---order); Bot.corner_order when SetupEval cannot answer. S193: by
+    ---Bot.setup_pick_values.
     ---@return integer[]
     function Bot.setup_corner_order()
         local base = Bot.corner_order()
-        local vals = Bot.setup_corner_values()
+        local vals = Bot.setup_pick_values()
         if not vals then
             return base
         end
@@ -11433,10 +11543,11 @@ do
     end
 
     ---S192 fix round (R2): the husk ranking's work units (SetupEval.COST):
-    ---one lattice point scored (three reach reads, the hold, its heap push),
-    ---the lattice and region boxes built, one Bot._husk_point_ok (and its
+    ---one lattice point scored (S193: four reach reads and two holds, was
+    ---three and one; its heap push), the lattice and region boxes built (and
+    ---S193: the husk race, charged apart), one Bot._husk_point_ok (and its
     ---heap pop).
-    Bot.HUSK_RANK_OPS = 15
+    Bot.HUSK_RANK_OPS = 24
     Bot.HUSK_LATTICE_OPS = 350
     Bot.HUSK_CHECK_OPS = 12
     ---The last husk ranking, for a probe and the re-ask: { key = board
@@ -11456,14 +11567,21 @@ do
             T = T,
             O = O,
             hr = hr,
-            fT = SetupEval.reach_field(T, SetupEval.LARGE_BASE),
-            fO = SetupEval.reach_field(O, SetupEval.LARGE_BASE),
-            fM = SetupEval.reach_field(T, SetupEval.MEDIUM_BASE),
+            f = {},
             reach = SetupEval.LARGE_BASE + hr,
-            reach_m = SetupEval.MEDIUM_BASE + hr,
+            -- S193: each pairing's husk worth so far, toward corner 1 (over
+            -- 4) and corner 2 (over 3)
+            I = { 0, 0 },
             regs = {},
             pts = {},
         }
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            ctx.f[c] = SetupEval.reach_field(c, SetupEval.LARGE_BASE)
+        end
+        for _, row in ipairs(SetupEval.husk_race()) do
+            ctx.I[1] = ctx.I[1] + Bot._setup_row_worth(row, 1)
+            ctx.I[2] = ctx.I[2] + Bot._setup_row_worth(row, 2)
+        end
         for _, e in ipairs(State.terrain_pieces or {}) do
             for _, r in ipairs(e.regions or {}) do
                 if (r.kind == "tall" or r.kind == "short") and type(r.polygon) == "table" and #r.polygon > 0 then
@@ -11498,23 +11616,33 @@ do
 
     ---S192: one husk lattice point's ranking row (see Bot.setup_husk_rank).
     function Bot._husk_rank_point(ctx, x, z)
-        local W = SetupEval.W
-        local cap = W.race_cap
-        local a, b = _setup_touch(ctx.fT, x, z, ctx.reach), _setup_touch(ctx.fO, x, z, ctx.reach)
-        local race = 0
-        if a and b then
-            race = b - a
-        elseif a then
-            race = cap
-        elseif b then
-            race = -cap
+        -- S193: the spot's effect on BOTH pairings (Bot.SETUP_HUSK_LEAN_TOL)
+        local d = {}
+        local dmin = nil
+        for c = 1, 4 do
+            d[c] = _setup_touch(ctx.f[c], x, z, ctx.reach)
+            if d[c] and (dmin == nil or d[c] < dmin) then
+                dmin = d[c]
+            end
         end
-        race = math.max(-cap, math.min(cap, race))
-        local hT, hO = _setup_hold(x, z, ctx.hr, ctx.T, ctx.O, ctx.regs)
-        local m = _setup_touch(ctx.fM, x, z, ctx.reach_m)
-        local far = m and math.max(0, m - Bot.SETUP_HUSK_REACH) or Bot.SETUP_HUSK_REACH
-        local score = race + W.hold * ((hT and 1 or 0) - (hO and 1 or 0)) - Bot.SETUP_HUSK_FAR_W * far
-        return { x, 1.05, z, score = score, dT = a or math.huge }
+        local h1, h4 = _setup_hold(x, z, ctx.hr, 1, 4, ctx.regs)
+        local h2, h3 = _setup_hold(x, z, ctx.hr, 2, 3, ctx.regs)
+        local I1 = ctx.I[1] + Bot._setup_husk_worth(d[1], d[4], h1, h4)
+        local I2 = ctx.I[2] + Bot._setup_husk_worth(d[2], d[3], h2, h3)
+        local T = ctx.T
+        local s, q
+        if T == 1 or T == 4 then
+            s, q = (T == 1) and I1 or -I1, I2
+        else
+            s, q = (T == 2) and I2 or -I2, I1
+        end
+        local tol = Bot.SETUP_HUSK_LEAN_TOL
+        local g = (s < 0) and -s or math.max(0, s - tol)
+        local aq = math.abs(q)
+        local imbalance = math.max(aq, g) + Bot.SETUP_HUSK_SUM_W * (aq + g)
+        local far = dmin and math.max(0, dmin - Bot.SETUP_HUSK_REACH) or Bot.SETUP_HUSK_REACH
+        local score = -imbalance + Bot.SETUP_HUSK_LEAN_W * math.min(math.max(s, 0), tol) - Bot.SETUP_HUSK_FAR_W * far
+        return { x, 1.05, z, score = score, dT = d[T] or math.huge }
     end
 
     ---The husk ranking's order: score, then nearer T, then x, then z.
@@ -11573,10 +11701,11 @@ do
     end
 
     ---S192: every husk lattice point (Bot.husk_points' 1" lattice) ranked for
-    ---target `T`: the capped path race toward T against opp(T) (SetupEval's
-    ---husk_race measure, large base), + W.hold x (hold[T] - hold[opp]), -
-    ---SETUP_HUSK_FAR_W x the path inches beyond SETUP_HUSK_REACH a 0.9" base
-    ---from T needs; ties nearer T, then x, then z. Points in a zone are
+    ---target `T`. S193: by its effect on both diagonal pairings (see
+    ---Bot.SETUP_HUSK_LEAN_TOL: the worst pairing's imbalance, a lean toward T
+    ---up to the tolerance), - SETUP_HUSK_FAR_W x the path inches beyond
+    ---SETUP_HUSK_REACH a large base from the nearest corner needs; ties nearer
+    ---T, then x, then z. Points in a zone are
     ---dropped (the validator refuses them); legality is NOT judged here.
     ---Synchronous (the API and specs); the bot's turn runs the same steps
     ---sliced (Bot.husk_search_step).
@@ -11603,6 +11732,12 @@ do
             tostring(W.hold),
             tostring(Bot.SETUP_HUSK_REACH),
             tostring(Bot.SETUP_HUSK_FAR_W),
+            tostring(Bot.SETUP_HUSK_LEAN_TOL),
+            tostring(Bot.SETUP_HUSK_LEAN_W),
+            tostring(Bot.SETUP_HUSK_SUM_W),
+            tostring(Bot.SETUP_PICK_NEAR_R),
+            tostring(Bot.SETUP_PICK_NEAR_W),
+            tostring(Bot.SETUP_PICK_HOLD_W),
         }, "|")
     end
 
@@ -11618,7 +11753,8 @@ do
     ---units (math.huge: to its end), and with `ms` no new unit once `ms`
     ---milliseconds of Bot._clock have run; always at least one unit. Stages:
     ---"target" (the four fields and the target, unless chosen), "fields" (the
-    ---target's two large and one medium field), "ctx" (regions and lattice),
+    ---four corners' large fields; S193), "ctx" (the husk race, regions and
+    ---lattice),
     ---"rank" (one point a unit, onto a heap), "check" (Bot._husk_point_ok down
     ---the heap, best first, until `limit` points pass). On its end the result is the memo
     ---(Bot._husk_memo). Faults propagate (the caller's pcall).
@@ -11689,19 +11825,23 @@ do
                     hs.stage = "fields"
                 end
             elseif stage == "fields" then
-                local L, M = SetupEval.LARGE_BASE, SetupEval.MEDIUM_BASE
-                hs.job = hs.job or SetupEval.job({ { hs.T, L }, { SetupEval.opposite(hs.T), L }, { hs.T, M } })
+                hs.job = hs.job or SetupEval.job(Bot._setup_want_all())
                 if not run_job() then
                     break
                 end
                 hs.job = nil
                 hs.stage = "ctx"
             elseif stage == "ctx" then
-                if stop(Bot.HUSK_LATTICE_OPS) then
+                local nh = 0
+                for _ in pairs(State.husks or {}) do
+                    nh = nh + 1
+                end
+                local cost = Bot.HUSK_LATTICE_OPS + Bot.SETUP_RACE_OPS + Bot.SETUP_RACE_HUSK_OPS * nh
+                if stop(cost) then
                     break
                 end
                 hs.ctx = Bot._husk_rank_ctx(hs.T)
-                spent = spent + Bot.HUSK_LATTICE_OPS
+                spent = spent + cost
                 hs.heap, hs.k = {}, 1
                 hs.stage = "rank"
             elseif stage == "rank" then
@@ -13231,6 +13371,122 @@ do
         return true
     end
 
+    ---S193: the opposing bid's distribution { [cost] = p } for an opponent
+    ---holding `n_hand` cards who contests with probability `pc` (see
+    ---Bot.SETUP_BID_C0): the costliest (contesting) or cheapest of its
+    ---non-unit cards, each drawn from Bot.SETUP_BID_PRIOR.
+    ---@param n_hand integer
+    ---@param pc number
+    ---@return table<integer, number>
+    function Bot.setup_bid_opp_dist(n_hand, pc)
+        local prior = Bot.SETUP_BID_PRIOR
+        local total, top = 0, 0
+        for k, v in pairs(prior) do
+            total = total + v
+            top = math.max(top, k)
+        end
+        local function F(k)
+            if total <= 0 then
+                return 1
+            end
+            local s = 0
+            for c, v in pairs(prior) do
+                if c <= k then
+                    s = s + v
+                end
+            end
+            return s / total
+        end
+        local m = math.max(1, math.floor((n_hand or 0) * Bot.SETUP_BID_NONUNIT + 0.5))
+        local out = {}
+        for k = 0, top do
+            local fk, fk1 = F(k), F(k - 1)
+            local pmax = fk ^ m - fk1 ^ m
+            local pmin = (1 - fk1) ^ m - (1 - fk) ^ m
+            out[k] = pc * pmax + (1 - pc) * pmin
+        end
+        return out
+    end
+
+    ---S193: the chance the opponent contests the bid (bids its costliest
+    ---non-unit card) when the best corner's pick value is `pv`.
+    ---@param pv number
+    ---@return number
+    function Bot.setup_bid_contest(pv)
+        return math.max(0, math.min(1, (pv - Bot.SETUP_BID_C0) / Bot.SETUP_BID_C1))
+    end
+
+    ---S193: the chance a bid of cost `b` wins against opposing-bid
+    ---distribution `od`: a lower bid, or half a tie (the tie is a roll).
+    ---@param od table<integer, number>
+    ---@param b number
+    ---@return number
+    function Bot.setup_bid_win_p(od, b)
+        local pw = 0
+        for k, p in pairs(od) do
+            if k < b then
+                pw = pw + p
+            elseif k == b then
+                pw = pw + 0.5 * p
+            end
+        end
+        return pw
+    end
+
+    ---S193: seat `pk`'s bid sized to `pv`, the best corner's pick value (see
+    ---Bot.SETUP_BID_G0): the hand card (any but the seeker) with the best
+    ---expected value -- ties: the smaller loss, a non-unit, then by name.
+    ---Nil when winning is worth nothing (the cheapest-card rule then).
+    ---@param pk string
+    ---@param pv number
+    ---@return string|nil
+    function Bot.setup_bid_pick(pk, pv)
+        local G = math.max(0, pv - Bot.SETUP_BID_G0) / Bot.SETUP_BID_PER_COST
+        if G ~= G or G <= 0 then
+            return nil
+        end
+        local hand = (State.players[pk] or {}).hand or {}
+        local other = (pk == "player1") and "player2" or "player1"
+        local n_opp = #((State.players[other] or {}).hand or {})
+        if n_opp == 0 then
+            n_opp = 6
+        end
+        local od = Bot.setup_bid_opp_dist(n_opp, Bot.setup_bid_contest(pv))
+        local copies = {}
+        for _, name in ipairs(hand) do
+            copies[name] = (copies[name] or 0) + 1
+        end
+        local best = nil
+        for _, name in ipairs(hand) do
+            local cd = CARD_DB and CARD_DB[name]
+            if cd and cd.card_type ~= "seeker" then
+                local b = (Config.printed_echo_cost and Config.printed_echo_cost(cd)) or tonumber(cd.echo_cost) or 0
+                local pw = Bot.setup_bid_win_p(od, b)
+                local unit = cd.card_type == "unit"
+                local loss = b
+                    * (unit and Bot.SETUP_BID_UNIT_W or 1)
+                    * ((copies[name] > 1) and Bot.SETUP_BID_DUP_W or 1)
+                local row = { name = name, ev = pw * G - Bot.SETUP_BID_LOSS_W * loss, loss = loss, unit = unit }
+                local better = best == nil
+                if not better then
+                    if math.abs(row.ev - best.ev) > 1e-9 then
+                        better = row.ev > best.ev
+                    elseif math.abs(row.loss - best.loss) > 1e-9 then
+                        better = row.loss < best.loss
+                    elseif row.unit ~= best.unit then
+                        better = not row.unit
+                    else
+                        better = row.name < best.name
+                    end
+                end
+                if better then
+                    best = row
+                end
+            end
+        end
+        return best and best.name or nil
+    end
+
     ---The cheapest non-unit card in the bot's own hand (BOT-j, the S68 rule).
     local function _bid_card(pk)
         -- Hard (fix rounds 1-2, ruling M4-ctl-6): bid to WIN the setup bid --
@@ -13242,7 +13498,9 @@ do
         -- S192 (setup v2): high iff the best corner by SetupEval.corner_value
         -- (at bid time: the opponent's placements may have moved it off the
         -- target) has an edge value(best) - value(opp(best)) of at least
-        -- SETUP_BID_EDGE; else Normal's cheapest bid.
+        -- SETUP_BID_EDGE; else Normal's cheapest bid. S193: sized by
+        -- expected value instead (Bot.setup_bid_pick), the cheapest non-unit
+        -- card when the corner is worth nothing.
         -- Without an answer from SetupEval (missing, or a fault) the S89 rule
         -- below stands.
         local high
@@ -13251,7 +13509,13 @@ do
             edge = select(2, Bot.setup_edge())
         end
         if edge ~= nil then
-            high = Bot.HARD.BID_HIGH and edge >= Bot.SETUP_BID_EDGE
+            if Bot.HARD.BID_HIGH then
+                local sized = Bot.setup_bid_pick(pk, edge / 2)
+                if sized then
+                    Bot._hit(pk, "bid")
+                    return sized
+                end
+            end
         else
             local rows = (Bot.is_hard(pk) and Bot.HARD.BID_HIGH) and Bot.corner_rows() or nil
             high = rows and rows[1] and rows[1].net >= Bot.HARD.BID_MIN_NET

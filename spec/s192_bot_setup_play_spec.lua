@@ -7,8 +7,10 @@
 --   T. the target corner: argmax SetupEval.corner_value, chosen once per game.
 --   P. terrain: the purpose search raises the target's board value; a
 --      Hazardous piece goes toward the opposite corner; State is untouched.
---   H. husks: on the target's side by path race; the mirror rule is off.
---   B. the bid: high only past SETUP_BID_EDGE; the corner by corner_value.
+--   H. husks: S193 -- balance both diagonal pairings (spec/s193_setup_balance_spec.lua);
+--      the mirror rule is off.
+--   B. the bid: S193 -- sized by expected value past SETUP_BID_G0; the corner
+--      by Bot.setup_pick_values (spec/s193_setup_balance_spec.lua has the rules).
 --
 -- Boards use REAL terrain (scripts/bot_match/terrain_fixture.lua, as
 -- spec/s192_setup_eval_spec.lua does): the board pieces through
@@ -481,17 +483,28 @@ end)
 
 -- =========================================================================
 describe("S192 B1 H -- husks for the target", function()
-    it("go on the target's side by path race; the mirror rule is off", function()
+    -- S193: v2 answers an unpaired husk on the pairing it unbalanced (the
+    -- judges' rule, spec/s193_setup_balance_spec.lua); the S100 mirror list
+    -- itself is never consulted.
+    it("answer the unpaired husk on its pairing; the mirror rule is off", function()
         husk_turn("hard")
-        State.husks.u = { guid = "g_u", position = { 5, 1.05, 9 }, active = true } -- unpaired: mirror (-5, -9)
+        State.husks.u = { guid = "g_u", position = { 5, 1.05, 9 }, active = true } -- leans 1-4 to corner 1
         set_target("player2", 2)
+        local real = Bot.husk_mirror_points
+        local asked = 0
+        finally(function()
+            Bot.husk_mirror_points = real
+        end)
+        Bot.husk_mirror_points = function(...)
+            asked = asked + 1
+            return real(...)
+        end
         local t0 = os.clock()
         local list = Bot.answers(Bot.next_item())
         print(string.format("[s192 B1] one v2 husk decision: %.1f ms (plain Lua)", (os.clock() - t0) * 1000))
+        assert.are.equal(0, asked, "the mirror list is not consulted")
         local p = first_point(list)
         assert.is_truthy(p)
-        assert.is_true(d2(p.x, p.z, 2) < d2(p.x, p.z, 3), "on corner 2's side: " .. p.x .. "," .. p.z)
-        assert.is_true(math.sqrt((p.x + 5) ^ 2 + (p.z + 9) ^ 2) > 3, "not the mirror point")
         for _, a in ipairs(list) do
             assert.is_true(Placement.validate_husk_placement({ a.point.x, 1.05, a.point.z }))
         end
@@ -499,7 +512,7 @@ describe("S192 B1 H -- husks for the target", function()
         SetupEval.clear_cache()
         for _, r in ipairs(SetupEval.husk_race()) do
             if r.id == "probe" then
-                assert.is_true(r.race[2] > 0, "corner 2 reaches it first")
+                assert.is_true(r.race[4] > 0, "corner 4 reaches it first: " .. p.x .. "," .. p.z)
             end
         end
     end)
@@ -507,7 +520,7 @@ end)
 
 -- =========================================================================
 describe("S192 B1 B -- the bid and the corner", function()
-    it("bids high only when the best corner's edge reaches SETUP_BID_EDGE", function()
+    it("bids the cheapest card on even corners; past SETUP_BID_G0 the bid is sized", function()
         Bot.set_level("player2", "hard")
         State.players.player2.hand = { "Unmake", "Twin Flames" }
         local d = { type = "setup_bid", player_key = "player2", context = {} }
@@ -516,23 +529,21 @@ describe("S192 B1 B -- the bid and the corner", function()
         husk("h2", -10, -10)
         local best, edge = Bot.setup_edge()
         assert.are.equal(4, best)
-        local saved = Bot.SETUP_BID_EDGE
+        local saved = Bot.SETUP_BID_G0
         finally(function()
-            Bot.SETUP_BID_EDGE = saved
+            Bot.SETUP_BID_G0 = saved
         end)
-        Bot.SETUP_BID_EDGE = edge + 0.01
-        assert.are.equal("bid Twin Flames", labels(Bot.decision_answers(d))[1], "just under the edge")
-        Bot.SETUP_BID_EDGE = edge - 0.01
-        assert.are.equal("bid Unmake", labels(Bot.decision_answers(d))[1], "past the edge")
-        Bot.SETUP_BID_EDGE = saved
-        assert.is_true(edge >= saved, "fixture: one husk by corner 4 clears the default edge")
+        Bot.SETUP_BID_G0 = edge / 2 + 0.01
+        assert.are.equal("bid Twin Flames", labels(Bot.decision_answers(d))[1], "worth nothing past G0")
+        Bot.SETUP_BID_G0 = saved
+        assert.is_true(edge / 2 > saved, "fixture: one husk by corner 4 is worth a card")
         assert.are.equal("bid Unmake", labels(Bot.decision_answers(d))[1])
     end)
 
     it("without SetupEval the S89 net-husk bid rule stands", function()
         Bot.set_level("player2", "hard")
         State.players.player2.hand = { "Unmake", "Twin Flames" }
-        husk("h", -10, -10) -- v2 edge far past SETUP_BID_EDGE; S89 net 1 < BID_MIN_NET
+        husk("h", -10, -10) -- v2 sizes it up (Bot.setup_bid_pick); S89 net 1 < BID_MIN_NET
         local d = { type = "setup_bid", player_key = "player2", context = {} }
         assert.are.equal("bid Unmake", labels(Bot.decision_answers(d))[1], "fixture: v2 bids high")
         local se = SetupEval
