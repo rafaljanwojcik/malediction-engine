@@ -120,8 +120,14 @@ Levels and the connector:
 - **The agent's text states facts, gains as well as risks; the PLAY line is the one deliberate steer**, towards
   proactive play even at poor odds. Owner, 2026-11-22 ("the bot is supposed to play, even if it's highly likely it
   will lose").
-- **`lupa` is optional.** With it the agent's view is built outside TTS (the mirror), so TTS does not freeze; without
-  it the mod builds each decision itself. Owner, 2026-11-24.
+- **`lupa` is required** (replaces "optional", 2026-11-24). Without the mirror the mod built every decision itself
+  and froze the game on each AI turn, so the connector does not play without it: the installer stops when lupa
+  cannot be installed, no TTS game starts without it, and a pairing the mirror cannot serve (other game code, another
+  `MIRROR_PROTOCOL`) is refused with the fix; after repeated mirror build failures the mod pauses the seat
+  instead of building the decisions itself. `AGENT_BRIDGE_ALLOW_SLOW=1` is for developers and tests only. Owner,
+  2026-12-05.
+- **The mirror runs the installed mod's engine code**, on the repository's own host and mock, so a player's clone
+  and the Workshop mod need not be the same commit, only the same `MIRROR_PROTOCOL`. Owner, 2026-12-05.
 
 Hidden information (anything an AI seat reads):
 - **An AI seat sees only what a player in that seat could see.** Every choice type and spell slot is classified

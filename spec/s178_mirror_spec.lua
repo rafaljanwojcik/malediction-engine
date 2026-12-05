@@ -604,7 +604,7 @@ describe("S178 AM -- AgentLink's mirror mode", function()
         SN.CODE = real_code
     end)
 
-    local function pair_mirror(stamp, rows_too)
+    local function pair_mirror(stamp, rows_too, slow_ok)
         stub(Setup, "start_standard", function() end)
         _G.setupVsAgent({ color = "Red" })
         _G.onAgentCodeChanged(nil, "123456")
@@ -612,7 +612,11 @@ describe("S178 AM -- AgentLink's mirror mode", function()
         reply(last("/pair"), 200, { ok = true, token = TOKEN, protocol = 1 })
         local h = last("/hello")
         assert.are.equal(STAMP, h.body.stamp, "the hello names the mod's stamp")
-        reply(h, 200, { ok = true, agent = "connected", resumed = false, mirror = { stamp = stamp } })
+        reply(
+            h,
+            200,
+            { ok = true, agent = "connected", resumed = false, mirror = { stamp = stamp, slow_ok = slow_ok } }
+        )
         if not rows_too then
             -- the AM specs: the body from the bridge, the rows built here (phase I); the AP specs: the rows too
             AgentView.rows_defer = nil
@@ -781,14 +785,31 @@ describe("S178 AM -- AgentLink's mirror mode", function()
         end
     )
 
-    it("AM8. the fallback cap: after MIRROR_FAIL_CAP refusals in a row the mod stops sending snapshots", function()
+    it("AM8. past the fail cap the mod never builds the agent's decision itself: the seat pauses", function()
         pair_mirror(STAMP)
         AgentLink.mirror_fails = AgentLink.MIRROR_FAIL_CAP
         blue_menu()
         tick()
         assert.are.equal(0, #all("/snapshot"))
-        assert.are.equal(1, #all("/decision"))
+        assert.are.equal(0, #all("/decision"), "no body built here: " .. trail())
+        assert.is_false(AgentLink.paired())
+        assert.are.equal("unpaired", AgentLink.state)
+        assert.is_nil(Bot.remote_sink, "the seat waits for a new pairing")
+        assert.are.equal(AgentLink.MIRROR_PAUSE_LINE, AgentLink.reason)
     end)
+
+    it(
+        "AM8b. a bridge that allows the slow path (AGENT_BRIDGE_ALLOW_SLOW): past the cap the body is built here",
+        function()
+            pair_mirror(STAMP, nil, true)
+            AgentLink.mirror_fails = AgentLink.MIRROR_FAIL_CAP
+            blue_menu()
+            tick()
+            assert.are.equal(0, #all("/snapshot"))
+            assert.are.equal(1, #all("/decision"))
+            assert.is_true(AgentLink.paired())
+        end
+    )
     -- review B: every exit of the capture and post path ends SHOWN, RESENT, LOCAL or MOVED ON (lua/agent_link.lua)
     local function frames()
         local q = {}
@@ -807,10 +828,10 @@ describe("S178 AM -- AgentLink's mirror mode", function()
             end
     end
 
-    it("AM9. after MIRROR_FAIL_CAP (5) bot-taken decisions in a row the mirror is off, and the chat says so", function()
+    local function am9(slow_ok)
         assert.are.equal(5, AgentLink.MIRROR_FAIL_CAP)
         assert.is_true(AgentLink.MIRROR_STALL_PUMPS <= 30, "a bounded latch")
-        pair_mirror(STAMP)
+        pair_mirror(STAMP, nil, slow_ok)
         local lines = {}
         stub(AgentLink, "_say", function(t)
             lines[#lines + 1] = t
@@ -825,8 +846,11 @@ describe("S178 AM -- AgentLink's mirror mode", function()
             assert.is_table(tell, trail())
             if k == 5 then
                 assert.is_true(tell.body.mirror_off, "the bridge is told the mirror is off")
+                assert.are.equal(not slow_ok or nil, tell.body.paused, "and whether the seat paused")
             end
-            reply(tell, 200, { ok = true })
+            if not (k == 5 and not slow_ok) then
+                reply(tell, 200, { ok = true })
+            end
             -- the bot's own answer moves the game on (here: the decision is simply cleared)
             State.pending_decision = nil
             State.current_activation = nil
@@ -838,11 +862,26 @@ describe("S178 AM -- AgentLink's mirror mode", function()
             local _ = st
         end
         assert.are.equal(5, AgentLink.mirror_fails)
-        assert.are.equal(2, #lines, "one line the first time the bot takes one, one when the mirror turns off")
+        if slow_ok then
+            assert.are.equal(2, #lines, "one line the first time the bot takes one, one when the mirror turns off")
+        else
+            assert.are.equal(2, #lines, "one line the first time the bot takes one, one when the seat pauses")
+            assert.truthy(lines[2]:find(AgentLink.MIRROR_PAUSE_LINE, 1, true), lines[2])
+            assert.is_false(AgentLink.paired(), "the link is dropped")
+            assert.are.equal(AgentLink.MIRROR_PAUSE_LINE, AgentLink.reason, "the pairing panel says why and the fix")
+        end
         blue_menu()
         tick()
         assert.are.equal(5, #all("/snapshot"), "no snapshot after the cap")
-        assert.are.equal(1, #all("/decision"), "built here: the mirror is off (the path before it existed)")
+        assert.are.equal(slow_ok and 1 or 0, #all("/decision"), "built here only when the bridge allows it")
+    end
+
+    it("AM9. after MIRROR_FAIL_CAP (5) bot-taken decisions in a row the seat pauses, and the chat says so", function()
+        am9(false)
+    end)
+
+    it("AM9b. with a bridge that allows the slow path the mirror turns off instead (the path before it)", function()
+        am9(true)
     end)
 
     it("AM10. an OK reply and a hello reset the fallback count", function()

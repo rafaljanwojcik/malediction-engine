@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -466,11 +467,25 @@ class Session:
             return "this is a two-agent game: its host started it, and start_mod_game is refused"
         if "mirror" not in kw:
             # S178 phase I: with lupa installed the bridge builds the agent's bodies and queries itself (the mod sends
-            # a snapshot when its code stamp is ours); without it the mod builds them, as before
+            # a snapshot when its code stamp is ours). (connector setup) The factory boots the source the adapter
+            # resolved for the game (the installed mod's code, or ours). (owner ruling 2026-12-05) The mirror is
+            # REQUIRED: without it the mod built every decision itself and froze the game on each AI turn. Without
+            # lupa no game starts; a game the mirror cannot run is refused at its pairing (HttpAdapter._refuse_hello).
+            # AGENT_BRIDGE_ALLOW_SLOW=1 (developers and tests only) lets the mod build the decisions, as before.
             import mirror as _mirror
 
-            if _mirror.available() and os.environ.get("AGENT_BRIDGE_MIRROR", "1") != "0":
-                kw["mirror"] = lambda: _mirror.MirrorSession(runtime=_mirror.default_runtime(), world="facts")
+            slow_ok = os.environ.get("AGENT_BRIDGE_ALLOW_SLOW") == "1"
+            mirror_off = os.environ.get("AGENT_BRIDGE_MIRROR", "1") == "0"
+            if not mirror_off and _mirror.available():
+                kw["mirror"] = lambda source=None: _mirror.MirrorSession(
+                    runtime=_mirror.default_runtime(), world="facts", source=source
+                )
+            elif mirror_off and not slow_ok:
+                return "CANNOT PLAY: AGENT_BRIDGE_MIRROR=0 turns the mirror off; set AGENT_BRIDGE_ALLOW_SLOW=1 as well."
+            elif not slow_ok:
+                return "CANNOT PLAY: " + _mirror.lupa_missing_note(sys.executable)
+            kw.setdefault("require_mirror", not slow_ok)
+            kw.setdefault("slow_ok", slow_ok)
         ad = HttpAdapter(seat=seat, **kw)
         want = MOD_PORT if port is None else int(port)
         # fix round B7: bind the new port BEFORE the old game is stopped, so a port that cannot be bound leaves the

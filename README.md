@@ -68,15 +68,28 @@ games are on the [Malediction Engine Lab](https://www.youtube.com/@male-lab) cha
 ### The Hard opponent (experimental)
 
 Hard is an AI model (Claude) playing one seat through its own chat window. It needs a small connector program on
-your computer, set up with one command from a copy of this repository:
+your computer, set up from a copy of this repository. You need git and a 64-bit Python 3.11 or newer
+([python.org](https://www.python.org/downloads/); on a Mac the command is `python3`, and the one macOS ships may be
+too old). The first time:
 
 ```
-python scripts/agent_bridge/install.py
+git clone https://github.com/rafaljanwojcik/malediction-engine.git
+cd malediction-engine
+python3 scripts/agent_bridge/install.py
 ```
+
+**Or let Claude Code set it up.** Paste this into the Code tab of the Claude desktop app, or into Claude Code in a
+terminal:
+
+> Set up the Malediction connector from https://github.com/rafaljanwojcik/malediction-engine (clone it if needed,
+> run scripts/agent_bridge/install.py, fix any problem it reports), then tell me to restart the Claude app.
 
 Then restart the Claude app, click **Hard** in the game, and ask Claude to play Malediction *with you in Tabletop
-Simulator*. Full steps: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your
-own machine, supports Claude only for now, is unofficial and is not an Anthropic product.
+Simulator*. After each update of the Workshop mod, run `git pull` and the installer again, and restart the Claude
+app. The installer sets up everything the connector needs (including lupa, which keeps the game from freezing while
+the AI takes its turn) in its own folder, and says plainly what to do if something is missing. Full steps:
+[scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your own machine, supports
+Claude only for now, is unofficial and is not an Anthropic product.
 
 ## Where it stands
 
@@ -92,7 +105,8 @@ Seekers were in play, the round, and what you clicked last.
 
 You need Python 3.11+, Lua 5.4 with [busted](https://lunarmodules.github.io/busted/) and
 [luacheck](https://github.com/lunarmodules/luacheck), and [StyLua](https://github.com/JohnnyMorganz/StyLua). No
-Python packages are needed for the build, the tests or the connector.
+Python packages are needed for the build or the tests; the connector needs `lupa` (its installer puts it in its own
+environment, `.connector-venv`).
 
 ```bash
 stylua lua/ spec/                       # format
