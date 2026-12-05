@@ -1421,7 +1421,9 @@ Movement.PREVIEW_NODE_CAP = 250
 --- run (0 when the chord answered or a guard refused, 2 when the hazard-free
 --- pass failed and the unrestricted one ran), `lattice_inches` the raw lattice
 --- route of the last pass that reached the goal (before string-pull and
---- refinement). Read-only for callers.
+--- refinement). S193: `subcell` the sub-cell fallback's answer ("found" |
+--- "no path" | "node cap"), nil when it did not run; its passes count in
+--- `passes` and its expansions in `expansions`. Read-only for callers.
 Movement._last_path_stats = { expansions = 0, cap_hit = false, passes = 0 }
 
 ---One segment of a move's path, judged by the SAME two predicates the chord
@@ -1638,6 +1640,30 @@ local GRID_OFFSET = 4096
 local GOAL_KEY = -1
 --- The refinement's probe steps, as fractions of the grid pitch (m3).
 local REFINE_FRACTIONS = { 0.5, 0.25, 0.125 }
+--- S193: the sub-cell offsets a lattice node that is not a legal waypoint
+--- probes, as fractions of the pitch: step/4 spacing, |di|, |dj| <= step/2,
+--- the centre left out, nearest first (ties by dj, then di -- a fixed order,
+--- so the search stays deterministic). See _theta_search's node_ok.
+local SUBCELL_OFFSETS = {}
+for dj = -2, 2 do
+    for di = -2, 2 do
+        if di ~= 0 or dj ~= 0 then
+            SUBCELL_OFFSETS[#SUBCELL_OFFSETS + 1] = { di / 4, dj / 4, di * di + dj * dj, dj, di }
+        end
+    end
+end
+table.sort(SUBCELL_OFFSETS, function(a, b)
+    if a[3] ~= b[3] then
+        return a[3] < b[3]
+    end
+    if a[4] ~= b[4] then
+        return a[4] < b[4]
+    end
+    return a[5] < b[5]
+end)
+--- S193: the farthest a sub-cell offset lies from its lattice point, as a
+--- fraction of the pitch (the corner offset, sqrt(0.5^2 + 0.5^2)).
+local SUBCELL_REACH = math.sqrt(0.5)
 
 ---Pull each interior waypoint of a string-pulled path toward a shorter
 ---position while both of its segments and its base stay legal (m3): the
@@ -1706,11 +1732,41 @@ local function _theta_search(s, seg_ok)
         if cached ~= nil then
             return cached
         end
-        local p = { ox + i * step, oy, oz + j * step }
+        local px, pz = ox + i * step, oz + j * step
+        local p = { px, oy, pz }
         pos[k], gi[k], gj[k] = p, i, j
         -- The ellipse |o-p| + |p-d| <= bound: no legal path leaves it. A pure
         -- prune -- the f <= bound test in relax is the binding one.
         local ok = (_dxz(origin, p) + _dxz(p, goal) <= bound) and s.waypoint_ok(p)
+        if not ok and s.subcell then
+            -- S193 (the fallback pass only, s.subcell -- see find_move_path):
+            -- a gap a hair wider than the base leaves a centre slot
+            -- narrower than the pitch that no lattice point lands in, and
+            -- nothing beyond it was ever expanded. Probe sub-cell offsets,
+            -- nearest first, and take the first legal one as this node's
+            -- position. Still sound: the node is a legal waypoint and its
+            -- edges are judged by seg_ok as before.
+            -- The core test is exact, not a heuristic: every offset q lies
+            -- within SUBCELL_REACH pitches of p, so a base at q contains the
+            -- core base at p (the radius less that reach); when the core is
+            -- not a legal waypoint, no offset is, and the probe is skipped.
+            local core_checked = false
+            for _, o in ipairs(SUBCELL_OFFSETS) do
+                local q = { px + o[1] * step, oy, pz + o[2] * step }
+                if _dxz(origin, q) + _dxz(q, goal) <= bound then
+                    if not core_checked then
+                        core_checked = true
+                        if s.core_ok and not s.core_ok(p) then
+                            break
+                        end
+                    end
+                    if s.waypoint_ok(q) then
+                        pos[k], ok = q, true
+                        break
+                    end
+                end
+            end
+        end
         admissible[k] = ok
         return ok
     end
@@ -1878,9 +1934,15 @@ end
 ---shorter legal position, m3). The lattice is searched up to PATH_SLACK over
 ---`max_inches` (a lattice route is longer than its witness); the WITNESS must
 ---fit `max_inches` + 0.001". At most PATH_NODE_CAP expansions over all passes (PF-a).
+---S193, the sub-cell FALLBACK: only when the lattice search answers "no path",
+---the passes run once more, sharing the cap, with every lattice point that is
+---not a legal waypoint probing sub-cell offsets (step/4 spacing, within half
+---a pitch, nearest first; the first legal one stands in as that node), so a
+---gap a hair wider than the base still gets a node in its slot and a route
+---may bend after it. A route the lattice finds is unchanged.
 ---SOUND, NOT COMPLETE: any path returned is a valid witness; a path that
----exists only through a configuration tighter than the grid (a gap a hair
----wider than the base that no expanded node sees straight through), or one
+---exists only through a configuration tighter than the sub-cell probe (a slot
+---no step/4 offset lands in, that no expanded node sees straight through), or one
 ---within the bound by less than the lattice slack (5%, see PATH_GRID_INCHES),
 ---may be missed and the move refused. Deterministic: the same board gives the
 ---same path.
@@ -1972,34 +2034,77 @@ function Movement.find_move_path(unit_id, destination, opts)
         stats = stats,
         waypoint_ok = waypoint_ok,
     }
+    -- S193: the sub-cell probe's core test (see _theta_search's node_ok): the
+    -- waypoint predicate for the radius less the farthest offset, built on
+    -- first use. None when that radius is not positive (no pruning). The
+    -- 1e-9 keeps rounding on the permissive side (a smaller core prunes less).
+    local core_r = radius - Movement.to_inches(s.step) * SUBCELL_REACH - 1e-9
+    if core_r > 0 then
+        local core_wp = nil
+        s.core_ok = function(p)
+            if core_wp == nil then
+                core_wp = select(2, Movement._find_path_predicates(core_r, guid, exclude_ids))
+            end
+            return core_wp(p)
+        end
+    end
     -- S185: `opts.hazards` names the pieces the hazard-free pass avoids (the
     -- move door's Movement.route_hazards); nil keeps every Hazardous piece.
     local hazards = (opts.avoid_hazards == false) and {} or opts.hazards
     if type(hazards) ~= "table" then
         hazards = _hazard_pieces()
     end
+    local dry_ok = nil
     if #hazards > 0 then
-        stats.passes = 1
-        local clean, clean_why = _theta_search(s, function(a, b)
+        dry_ok = function(a, b)
             for _, entry in ipairs(hazards) do
                 if Terrain.base_path_enters_terrain(a, b, radius, entry) then
                     return false
                 end
             end
             return plain_ok(a, b)
-        end)
-        if clean then
-            clean.hazard_free = true
-            return clean
-        end
-        -- S185: the door's chord-legal case asks for the hazard-free route
-        -- only; the chord is its fallback, not an unrestricted search.
-        if opts.dry_only then
-            return nil, clean_why
         end
     end
-    stats.passes = stats.passes + 1
-    return _theta_search(s, plain_ok)
+    -- The pre-S193 search: the hazard-free pass, then the unrestricted one.
+    local function run()
+        if dry_ok then
+            stats.passes = stats.passes + 1
+            local clean, clean_why = _theta_search(s, dry_ok)
+            if clean then
+                clean.hazard_free = true
+                return clean
+            end
+            -- S185: the door's chord-legal case asks for the hazard-free route
+            -- only; the chord is its fallback, not an unrestricted search.
+            if opts.dry_only then
+                return nil, clean_why
+            end
+        end
+        stats.passes = stats.passes + 1
+        return _theta_search(s, plain_ok)
+    end
+    local found, why = run()
+    if found or why ~= "no path" then
+        return found, why
+    end
+    -- S193: the sub-cell FALLBACK. Only when the lattice search answered "no
+    -- path" (never after a success or "node cap") the same passes run once
+    -- more with the sub-cell probe (see _theta_search's node_ok), on the
+    -- expansions the lattice passes left of the cap. Every route the lattice
+    -- finds is returned exactly as before; the fallback can only turn a
+    -- refusal into a route. When it finds nothing -- or runs out of the budget
+    -- -- the lattice's "no path" stands (and cap_hit stays the lattice's), so
+    -- a refusal reads as it did; stats.subcell records the fallback's own
+    -- answer ("found" | "no path" | "node cap"; nil when it did not run).
+    local lattice_cap_hit = stats.cap_hit
+    s.subcell = true
+    local sub, sub_why = run()
+    stats.subcell = sub and "found" or sub_why
+    if sub then
+        return sub
+    end
+    stats.cap_hit = lattice_cap_hit
+    return nil, why
 end
 
 ---THE movement-layer read for "does this unit fly" (S60, CA-19): the move
@@ -3125,10 +3230,48 @@ function Movement._query_memo_live()
     return memo
 end
 
+---S193 (item 4.2): a LoS blocker record as a player reads it. A unit is its
+---card name, a husk is "a husk", a terrain piece is its card name ("terrain"
+---when it has none). nil for no record.
+---@param blocker table|nil {kind="unit"|"husk", name} or a State.terrain_pieces entry
+---@return string|nil
+function Movement.blocker_name(blocker)
+    if type(blocker) ~= "table" then
+        return nil
+    end
+    if blocker.kind == "husk" then
+        return "a husk"
+    end
+    if blocker.kind == "unit" then
+        return tostring(blocker.name or blocker.id or "a unit")
+    end
+    local name = blocker.card_name
+    if type(name) == "string" and name ~= "" then
+        return name
+    end
+    return "terrain"
+end
+
+---S193 (item 4.2): the player-facing text of a charge refusal. A line-of-sight
+---refusal names its first blocker -- "no line of sight to target (blocked by
+---X)" -- and every other refusal is its `reason` untouched. The `reason` field
+---itself never changes (agent_view and specs match on it).
+---@param check table|nil a Movement.validate_charge result
+---@return string|nil
+function Movement.charge_refusal_text(check)
+    if type(check) ~= "table" then
+        return nil
+    end
+    if check.reason and check.blocked_by then
+        return tostring(check.reason) .. " (blocked by " .. tostring(check.blocked_by) .. ")"
+    end
+    return check.reason
+end
+
 ---The charge gate itself (uncached); Movement.validate_charge is the door.
 ---@param unit_id string
 ---@param target_id string
----@return table {valid=bool, reason=string|nil}
+---@return table {valid=bool, reason=string|nil, blocked_by=string|nil}
 function Movement._validate_charge_raw(unit_id, target_id)
     local unit = State.units[unit_id]
     if not unit then
@@ -3202,7 +3345,14 @@ function Movement._validate_charge_raw(unit_id, target_id)
     local los =
         Movement.has_los_to_base(unit.position, target.position, Movement.base_radius_of(target), exclude, los_opts)
     if not los.clear then
-        return { valid = false, reason = "no line of sight to target" }
+        -- S193 (online test, item 4.2): `reason` stays the exact text every
+        -- reader matches on; the first blocker of the centre line rides beside
+        -- it, and Movement.charge_refusal_text puts it in the player's line.
+        return {
+            valid = false,
+            reason = "no line of sight to target",
+            blocked_by = Movement.blocker_name(los.blockers and los.blockers[1]),
+        }
     end
 
     -- S133: Obscuring blocks the charge's LoS too. July 2026 FAQ p18,

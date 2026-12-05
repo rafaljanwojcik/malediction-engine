@@ -407,8 +407,11 @@ describe("S99 the turn strip during a roll-off prompt", function()
         assert.are.equal("P2 Turn", last_write("engineActivePlayer", "text"))
     end)
 
-    it("any other prompt leaves the strip on the active seat", function()
-        State.pending_decision = { type = "mulligan", player_key = "player2", context = { roll_for = "player2" } }
+    -- S193 (2.3) amended: turn-owner prompts (a mulligan among them) now move
+    -- the strip to their seat; a REACTION prompt is the "other prompt" that
+    -- must still leave it on the active seat.
+    it("a reaction prompt leaves the strip on the active seat", function()
+        State.pending_decision = { type = "swift_reaction", player_key = "player2", context = { roll_for = "player2" } }
 
         UI_Engine.update()
 

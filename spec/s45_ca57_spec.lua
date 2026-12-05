@@ -701,11 +701,15 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
             -- with no output at all.
             local said = {}
             local prev_print = _G.printToAll
+            -- S193 (online fix 5.2): debug output; the State detail line is gated behind Config.DEBUG_BEACONS
+            local prev_beacons = Config.DEBUG_BEACONS
+            Config.DEBUG_BEACONS = true
             _G.printToAll = function(msg)
                 table.insert(said, tostring(msg))
             end
             finally(function()
                 _G.printToAll = prev_print
+                Config.DEBUG_BEACONS = prev_beacons
             end)
             local uid, hid = claimable()
             State.relic_display_guids = {}
@@ -727,11 +731,15 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
         it("does not print that line for a DECK claim, which has its own path", function()
             local said = {}
             local prev_print = _G.printToAll
+            -- S193 (online fix 5.2): debug output; with the gate off this check would pass vacuously
+            local prev_beacons = Config.DEBUG_BEACONS
+            Config.DEBUG_BEACONS = true
             _G.printToAll = function(msg)
                 table.insert(said, tostring(msg))
             end
             finally(function()
                 _G.printToAll = prev_print
+                Config.DEBUG_BEACONS = prev_beacons
             end)
             local uid, hid = claimable()
 

@@ -412,6 +412,59 @@ local ACTIVATED_LABEL = {
     tooltip = "This unit has already activated this round",
 }
 
+-- S193 (6.3): the same plate on the unit that is still mid-activation. Its
+-- 10 glyphs need ~670 of width at font_size 100, so it is a little wider.
+local ACTIVATING_LABEL = {
+    label = "ACTIVATING",
+    width = 780,
+    tooltip = "This unit is activating now",
+}
+
+---S193 (5.1): what this module last painted on each standee, by GUID:
+---"activating", "activated", or false (known clear). A MISSING entry means
+---unknown (never touched since the last load or resync), which sweeps.
+---
+---WHY. On a round-ending End Activation the marker is cleared twice in ONE
+---frame: Actions.end_activation, then Phases._do_refresh. TTS removes a button
+---at the end of the frame, so the second clear's getButtons still listed the
+---first clear's button and its removeButton named an index that was already
+---gone: "<removeButton>: Could not find matching button index" in the log on
+---every round end (TTS logs it; it does not throw, so the pcall never hid it).
+---A standee known to be clear is now left alone, and a repaint of the same
+---kind is skipped, so the buttons are touched only when the marker changes.
+---resync_activated_labels forgets everything first and sweeps every standee.
+HudCompat._labelled = {}
+
+---S193 review R-RG2: forget every tracked marker (a new game, the manual
+---hand-over: Setup.reset_logical_state). Every standee then reads unknown, so
+---its next paint sweeps it first.
+function HudCompat.reset_labels()
+    HudCompat._labelled = {}
+end
+
+---The tracker key for a standee: its GUID, or the object itself when it has
+---no getGUID (spec stand-ins). Never raises.
+---@param obj userdata|table
+---@return any key
+local function _label_key(obj)
+    if obj.getGUID then
+        local ok, guid = pcall(obj.getGUID)
+        if ok and guid then
+            return guid
+        end
+    end
+    return obj
+end
+
+---Is `obj` the standee of the unit in State.current_activation?
+---@param key any _label_key(obj)
+---@return boolean
+local function _is_current_activation(key)
+    local act = State and State.current_activation
+    local unit = act and act.unit_id and State.units and State.units[act.unit_id]
+    return (unit ~= nil and unit.guid ~= nil and unit.guid == key)
+end
+
 ---Remove every marker this module has painted on `obj`.
 ---
 ---DESCENDING index order is mandatory: removeButton renumbers the buttons that
@@ -419,7 +472,8 @@ local ACTIVATED_LABEL = {
 ---into the freed slot. Bridge.clear_unit_buttons loops `#buttons, 1, -1` for
 ---exactly this reason (bridge.lua:4889).
 ---
----Runs before every paint. set_activated is called repeatedly with the same
+---Runs before a paint whenever the standee may carry a marker (S193: not when
+---HudCompat._labelled knows it is clear). set_activated is called repeatedly with the same
 ---value — Phases._do_refresh clears every unit each round, and a claimed
 ---standee may be a defeated unit's model — so without this a "true" paint
 ---would stack a second label each time. That is the createButton mirror of the
@@ -451,32 +505,58 @@ end
 ---where a throw would abort the game action mid-flight; house style is
 ---_sync_claimed_standee_hud (effects/skills.lua:1455) — pcall the whole block
 ---and treat failure as "the model keeps whatever it had".
+---
+---S193: the buttons are touched only when the marker CHANGES (see
+---HudCompat._labelled), and the unit being activated wears ACTIVATING.
 ---@param obj userdata TTS object
 ---@param activated boolean Whether to show the marker
+---@param activating boolean|nil true/false names the plate; nil decides from
+---  State.current_activation (the begin path paints before it opens one, so
+---  it must say true itself)
 ---@return boolean ok False when a TTS call faulted (diagnostics / tests)
-function HudCompat._paint_activated_label(obj, activated)
+function HudCompat._paint_activated_label(obj, activated, activating)
     if not obj then
         return false
     end
     local ok = pcall(function()
-        _remove_activated_labels(obj)
-        if not activated or not obj.createButton then
+        local key = _label_key(obj)
+        local want = false
+        if activated then
+            if activating == nil then
+                activating = _is_current_activation(key)
+            end
+            want = activating and "activating" or "activated"
+        end
+        local had = HudCompat._labelled[key]
+        if had == want then
             return
         end
+        -- Unknown (nil) or a marker of ours: sweep. Known clear: nothing to
+        -- remove, and reading getButtons in the frame of an earlier removal is
+        -- exactly what raised 5.1.
+        if had ~= false then
+            _remove_activated_labels(obj)
+        end
+        HudCompat._labelled[key] = false
+        if not want or not obj.createButton then
+            return
+        end
+        local plate = (want == "activating") and ACTIVATING_LABEL or ACTIVATED_LABEL
         obj.createButton({
             click_function = HudCompat.ACTIVATED_LABEL_CLICK_FN,
             function_owner = Global,
-            label = ACTIVATED_LABEL.label,
+            label = plate.label,
             position = ACTIVATED_LABEL.position,
             -- S99 F2: turned for the seat that reads it (bridge.lua).
             rotation = (Bridge and Bridge.button_facing) and Bridge.button_facing(obj) or { 0, 0, 0 },
-            width = ACTIVATED_LABEL.width,
+            width = plate.width or ACTIVATED_LABEL.width,
             height = ACTIVATED_LABEL.height,
             font_size = ACTIVATED_LABEL.font_size,
             color = ACTIVATED_LABEL.color,
             font_color = ACTIVATED_LABEL.font_color,
-            tooltip = ACTIVATED_LABEL.tooltip,
+            tooltip = plate.tooltip,
         })
+        HudCompat._labelled[key] = want
     end)
     return ok
 end
@@ -500,8 +580,10 @@ end
 ---return value stays a real diagnostic rather than a loop counter.
 ---@param obj userdata TTS object with a per-model script
 ---@param activated boolean Whether the unit is activated (exhausted)
+---@param activating boolean|nil S193 (6.3): true when this unit is the one
+---  being activated (ACTIVATING plate); nil decides from State.current_activation
 ---@return boolean ok True only if the marker AND the mod-side flag were written
-function HudCompat.set_activated(obj, activated)
+function HudCompat.set_activated(obj, activated, activating)
     -- Marker first, and independently guarded. Ordering is what gets both
     -- halves through a partial failure: a faulting createButton cannot cost us
     -- the mod-side flag below (the pcall swallows it and execution continues),
@@ -530,7 +612,7 @@ function HudCompat.set_activated(obj, activated)
     -- Caveat worth keeping: a CLR NRE raised by genuinely stale userdata can
     -- bypass Lua pcall entirely (see the project memory note). This covers the
     -- ordinary-error case, not that one. Cache GUIDs, not userdata.
-    local painted = HudCompat._paint_activated_label(obj, activated and true or false)
+    local painted = HudCompat._paint_activated_label(obj, activated and true or false, activating)
 
     local flagged = pcall(function()
         obj.call("ModifyCondition", { name = "Activated", amount = -99 })
@@ -562,6 +644,10 @@ function HudCompat.resync_activated_labels()
     if not (State and State.units and getObjectFromGUID) then
         return 0
     end
+    -- S193 (5.1): rebuild from the table, not from memory. After a load the
+    -- saved standees carry whatever buttons they were saved with, so every
+    -- standee is swept once here.
+    HudCompat._labelled = {}
     local count = 0
     for _, unit in pairs(State.units) do
         if unit and unit.guid then

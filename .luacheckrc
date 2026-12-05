@@ -46,6 +46,7 @@ globals = {
     "onObjectHover",
     "onObjectPageChange",
     "onObjectRandomize",
+    "onObjectNumberTyped",
 
     -- Engine module tables (created by our concatenated modules,
     -- read/written across file boundaries)
@@ -55,6 +56,8 @@ globals = {
     "SKILL_DB",
     "State",
     "Events",
+    -- S193 (item 6.13): lua/game_log.lua, the game log.
+    "GameLog",
     "Phases",
     "HudCompat",
     "ModIntegrity",

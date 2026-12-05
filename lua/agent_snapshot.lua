@@ -1278,6 +1278,11 @@ do
             _hand_discards_in_flight = "public",
             _hand_zone_guids = "public",
             _healed_dice = "public",
+            -- (S193) GUIDs of cards hidden from the opponent online: which objects are hidden both seats see on the
+            -- table; no face, name or deck order
+            _hidden_card_guids = "public",
+            -- (S193) the husk tray cue strip's GUID: a table object both seats see
+            _husk_cue_guid = "public",
             _in_flight_take_guids = "public",
             _initiative_token_guid = "public",
             _move_preview = "public",

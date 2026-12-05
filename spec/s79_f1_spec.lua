@@ -702,7 +702,8 @@ describe("S79 F1 -- rules m1 / m2 / m3", function()
         }
         onObjectDrop("Red", obj)
         assert.are.same(State.units.sm.position, snapped)
-        assert.is_true(said_any("Waiting for the opponent's swift decision"))
+        -- S193 review R-H6: the line no longer names a swift.
+        assert.is_true(said_any("Waiting for the other player."))
         assert.are.equal("proactive_swift_window", ptype())
         assert.are.equal(2, State.current_activation.ap)
     end)
@@ -724,7 +725,8 @@ describe("S79 F1 -- rules m1 / m2 / m3", function()
         end
         onObjectDrop("Red", card_obj("g-red"))
         assert.are.same({ "player1:g-red" }, homed)
-        assert.is_true(said_any("Wait — the opponent may cast a swift first."))
+        -- S193 review R-H6: the line no longer names a swift.
+        assert.is_true(said_any("Wait — the other player is still deciding."))
         assert.is_false(said_any("Not your card"))
         assert.is_false(said_any("Brutal Outburst"))
         assert.are.equal("proactive_swift_window", ptype())
