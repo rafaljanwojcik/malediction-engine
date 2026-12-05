@@ -82,6 +82,9 @@ At the table:
 - **A drop beyond the clamp tolerance is refused, not shortened**: a basic move held more than 0.5 in
   (`Config.PLACEMENT_AUTOCORRECT_TOLERANCE`) past its speed reads "Too far" in red and the drop is refused, as
   before. Owner, 2026-12-03.
+- **Husk-stage keep-out lines mark where the husk's base must stay outside, not its centre**: obstacle regions are
+  drawn on their own edges, a placed husk's ring at 10.4" (`Placement.husk_keepout_ring_radius`). The rule and the
+  validator are unchanged. Owner, 2026-12-05 ("it should be 1:1 where impassable parts are").
 
 The release:
 - **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One

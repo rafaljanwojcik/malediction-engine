@@ -210,8 +210,10 @@ Spacing, restated after S25 because two of these moved:
 | D3 size tie band | 0.30 on **area** (≈16% linear) — derived from the real per-piece scales in `data/terrain_textures.json`; must be ≥0.247 to merge Noxious Fleshgardens' smalls and <0.353 to keep Astarian Pathways' medium/large distinct | `Placement.SIZE_ORDER_TIE_BAND` |
 | Bid reveal hold | 3 s (S98) | `Bidding.REVEAL_PAUSE_SECONDS` |
 
-The husk keep-out **ring** drawn on the table has radius 10.8" (the centre threshold), not 10" — the
-overlay and the validator read the same function so they cannot drift again.
+The husk-stage keep-out lines mark where the new husk's **base** must stay outside (owner, 2026-12-05): a
+placed husk's ring has radius 10.4" (`Placement.husk_keepout_ring_radius()`, the 10.8" centre threshold less the
+new base's 0.4"), and obstacle regions are drawn on their own edges. Ring and validator read the same constants, so
+they cannot drift again.
 
 ---
 

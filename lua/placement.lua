@@ -79,6 +79,15 @@ function Placement.husk_min_center_distance()
     return Placement.HUSK_HUSK_DISTANCE + 2 * Placement.HUSK_BASE_RADIUS
 end
 
+---Radius of the keep-out ring drawn round a placed husk during the husk stage:
+---the line the NEW husk's BASE must stay outside (10.8 - 0.4 = 10.4"). Every
+---red line of the husk stage reads the same way -- keep the base out of it --
+---so the terrain regions are drawn on their own edges (owner, 2026-12-05).
+---@return number
+function Placement.husk_keepout_ring_radius()
+    return Placement.husk_min_center_distance() - Placement.HUSK_BASE_RADIUS
+end
+
 ---Relative tie band for the D3 large -> medium -> small ordering gate.
 ---
 ---Compared on AREA (scale x * scale z), so 0.30 here is ~16% on the linear
@@ -525,9 +534,10 @@ local ZONE_HATCH_MAX_STRIPES = 16
 local ZONE_WASH_MAX_LINES = 20
 
 -- The keep-out ring for "within `distance` of this polygon": the polygon's
--- true outward offset (Geometry.offset_polygon), which is where the
--- validators' edge-to-edge tests (polygon_min_distance for terrain,
--- circle_overlaps_footprint for husks) start accepting.
+-- true outward offset (Geometry.offset_polygon), which is where the terrain
+-- validator's edge-to-edge test (polygon_min_distance) starts accepting. The
+-- husk stage no longer grows its obstacle regions: it draws them on their own
+-- edges, the line a husk's base must stay outside (`_build_husk_keepout_lines`).
 --
 -- S98: this used to push each vertex `distance` radially from the centroid.
 -- That keeps a convex vertex the right distance from its own corner but cuts
@@ -578,26 +588,32 @@ local function _circle_polyline(cx, cz, radius, segments, y)
     return pts
 end
 
+---Append `ring` ({{x, z}, ...}) to `into` as one closed keep-out line.
+local function _append_ring(into, ring, color, thickness, y)
+    if type(ring) ~= "table" or #ring < 3 then
+        return
+    end
+    local points = {}
+    for _, p in ipairs(ring) do
+        table.insert(points, { p[1], y, p[2] })
+    end
+    -- Close the polygon explicitly (some TTS versions ignore `loop`).
+    table.insert(points, { ring[1][1], y, ring[1][2] })
+    table.insert(into, {
+        points = points,
+        color = color,
+        thickness = thickness,
+        rotation = { 0, 0, 0 },
+        loop = true,
+        square = false,
+    })
+end
+
 ---The keep-out line(s) of `poly` grown by `distance`: one per ring (a traced
 ---concave region can have a hole ring as well). Appended to `into`.
 local function _polygon_lines(into, poly, distance, color, thickness, y)
     for _, expanded in ipairs(_dilated_rings(poly, distance)) do
-        if #expanded >= 3 then
-            local points = {}
-            for _, p in ipairs(expanded) do
-                table.insert(points, { p[1], y, p[2] })
-            end
-            -- Close the polygon explicitly (some TTS versions ignore `loop`).
-            table.insert(points, { expanded[1][1], y, expanded[1][2] })
-            table.insert(into, {
-                points = points,
-                color = color,
-                thickness = thickness,
-                rotation = { 0, 0, 0 },
-                loop = true,
-                square = false,
-            })
-        end
+        _append_ring(into, expanded, color, thickness, y)
     end
     return into
 end
@@ -858,9 +874,16 @@ end
 ---dropped and `Bridge._deployment_zone_outline` returns nil for both players.
 ---The keep-out layer is what shows all four corners during that window.
 ---
----The ring radius is the CENTRE threshold (10.8"), not the rim-to-rim 10":
----the player is positioning a husk centre, so the ring has to be where a
----centre becomes legal.
+---Every line here is where the new husk's BASE must stay outside (owner,
+---2026-12-05: "it should be 1:1 where impassable parts are"). The rules and the
+---validator are unchanged -- a base may not overlap an obstacle region, and
+---husks keep 10" rim-to-rim -- only the drawing reads the base, not the centre:
+---  * an obstacle region is drawn on its own edges. It used to be grown by
+---    HUSK_BASE_RADIUS (the line a CENTRE must stay outside), so a husk whose
+---    base sat inside the line was still legal, and the line promised the
+---    player less ground than they had;
+---  * a placed husk's ring is `husk_keepout_ring_radius()` (10.4"), the
+---    centre threshold 10.8" less the new husk's own base radius.
 ---@return table[]
 function Placement._build_husk_keepout_lines()
     local lines = {}
@@ -872,7 +895,7 @@ function Placement._build_husk_keepout_lines()
                 _circle_line(
                     cx,
                     cz,
-                    Placement.husk_min_center_distance(),
+                    Placement.husk_keepout_ring_radius(),
                     HUSK_KEEPOUT_SEGMENTS,
                     KEEPOUT_COLOR,
                     KEEPOUT_THICKNESS,
@@ -885,55 +908,12 @@ function Placement._build_husk_keepout_lines()
         if entry.regions then
             for _, region in ipairs(entry.regions) do
                 if Placement._is_obstacle_region(region) and region.polygon and #region.polygon >= 3 then
-                    _polygon_lines(
-                        lines,
-                        region.polygon,
-                        Placement.HUSK_BASE_RADIUS,
-                        KEEPOUT_COLOR,
-                        KEEPOUT_THICKNESS,
-                        KEEPOUT_Y
-                    )
+                    _append_ring(lines, region.polygon, KEEPOUT_COLOR, KEEPOUT_THICKNESS, KEEPOUT_Y)
                 end
             end
         end
     end
     return lines
-end
-
----S98 round 4: trace the husk keep-out outline of every obstacle region that
----needs it (Geometry.dilation_rings; offset_polygon refuses it), ONE REGION PER
----FRAME, as the husk stage begins -- so the first husk pick-up finds them
----cached. Measured live: building them all inside that pick-up stalled TTS
----~7 s before the tracing was made cheaper, and still costs a visible hitch.
----No Wait.frames (busted, the harness): nothing; the pick-up builds them.
-function Placement._warm_husk_outlines()
-    if not (Wait and Wait.frames and Geometry and Geometry.dilation_rings) then
-        return
-    end
-    local todo = {}
-    for _, entry in ipairs(State.terrain_pieces or {}) do
-        for _, region in ipairs(entry.regions or {}) do
-            local poly = region.polygon
-            if Placement._is_obstacle_region(region) and poly and #poly >= 3 then
-                local grown = Geometry.offset_polygon(poly, Placement.HUSK_BASE_RADIUS)
-                if not (grown and #grown >= 3) then
-                    table.insert(todo, poly)
-                end
-            end
-        end
-    end
-    local k = 0
-    local function step()
-        k = k + 1
-        local poly = todo[k]
-        if poly then
-            pcall(Geometry.dilation_rings, poly, Placement.HUSK_BASE_RADIUS)
-            Wait.frames(step, 1)
-        end
-    end
-    if #todo > 0 then
-        Wait.frames(step, 1)
-    end
 end
 
 ---Build the persistent 1"-radius contested halo around each placed husk.
@@ -1157,7 +1137,6 @@ function Placement._enter_next_stage()
         -- Terrain phase done; remove unplaced pieces + bags now (rather than
         -- waiting for husks to finish) so the deploy zone is clear sooner.
         Placement._destruct_unplaced_and_bags()
-        Placement._warm_husk_outlines()
         Events.fire("on_placement_stage_change", { stage = "husks" })
     elseif next_stage == "done" then
         Placement.complete()
@@ -2745,7 +2724,6 @@ function Placement.request_skip(player)
         -- Same cleanup that runs on the normal (all-placed) terrain → husks
         -- transition: destruct unplaced tray pieces + the empty bags.
         Placement._destruct_unplaced_and_bags()
-        Placement._warm_husk_outlines()
         Events.fire("on_placement_stage_change", { stage = "husks" })
     else
         -- Only one player has skipped — switch turn so the other can decide.
