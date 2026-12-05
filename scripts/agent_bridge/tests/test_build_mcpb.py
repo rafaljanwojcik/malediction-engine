@@ -1,0 +1,237 @@
+"""The Claude Desktop extension's builder (scripts/build_mcpb.py): what goes into the bundle (the server and exactly
+what it reads, never saves, mods, caches, tests or secrets), that the manifest agrees with the server, that the bundle
+is self-contained (its code stamp is the repository's; the server answers initialize and tools/list from a copy of
+the bundle alone), and the extension's own fix texts.
+
+    python -m unittest discover -s scripts/agent_bridge/tests -p "test_build_mcpb.py" -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parents[1]
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "scripts"))
+import build_mcpb as B  # noqa: E402
+import mirror as MP  # noqa: E402
+
+
+class Files(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.files = B.staged_files()
+        cls.names = [dst for _, dst in cls.files]
+
+    def test_the_server_and_what_it_reads(self):
+        for need in (
+            "manifest.json",
+            "pyproject.toml",
+            "icon.png",
+            "LICENSE",
+            "NOTICE",
+            B.ENTRY_POINT,
+            "scripts/agent_bridge/session.py",
+            "scripts/agent_bridge/core.py",
+            "scripts/agent_bridge/http_adapter.py",
+            "scripts/agent_bridge/mirror.py",
+            "scripts/agent_bridge/mirror_host.lua",
+            "scripts/agent_bridge/HANDBOOK.md",
+            "scripts/agent_bridge/DECKS.md",
+            "scripts/build_lua.py",
+            "spec/tts_mock.lua",
+            "lua/_build_order.txt",
+            "lua/agent_view.lua",
+            "docs/reference/game_rules.md",
+            "data/card_database.json",
+        ):
+            self.assertIn(need, self.names, need)
+
+    def test_every_module_the_mirror_boots(self):
+        for rel in MP.mirror_files(REPO):
+            self.assertIn("lua/" + rel, self.names, rel)
+
+    def test_every_module_the_server_imports(self):
+        local = {p.stem for p in HERE.glob("*.py")}
+        shipped = {Path(n).stem for n in self.names if n.startswith("scripts/agent_bridge/") and n.endswith(".py")}
+        for name in sorted(shipped):
+            text = (HERE / f"{name}.py").read_text(encoding="utf-8")
+            for other in local - shipped:
+                for form in (f"import {other}\n", f"from {other} import", f"import {other} as"):
+                    self.assertNotIn(form, text, f"{name}.py imports {other}.py, which the bundle does not hold")
+
+    def test_nothing_forbidden(self):
+        self.assertEqual([n for n in self.names if B.forbidden(n)], [])
+        for n in self.names:
+            self.assertFalse(n.startswith(("Saves/", "Mods/", "dist/", "build/", "mod_extracts/")), n)
+            self.assertNotIn("/tests/", n)
+            self.assertNotIn("/cache/", n)
+        B.check_files(self.files)
+
+    def test_the_guard_refuses(self):
+        for bad in (
+            "Saves/TS_Save_1.json",
+            "Mods/Workshop/3850136294.json",
+            "scripts/cache/bridge_games/g1/markers.jsonl",
+            "scripts/agent_bridge/__pycache__/core.cpython-312.pyc",
+            "scripts/agent_bridge/tests/test_core.py",
+            ".env",
+            ".env.local",
+            ".connector-venv/pyvenv.cfg",
+            ".venv/Lib/site-packages/lupa/__init__.py",
+            "claude_desktop_config.json",
+            "claude_desktop_config.json.before-malediction",
+            "secrets.json",
+            "api_token.txt",
+            "dist/malediction.mcpb",
+        ):
+            self.assertIsNotNone(B.forbidden(bad), bad)
+            with self.assertRaises(B.BuildError):
+                B.check_files([(Path(), bad)])
+
+    def test_sorted_and_unique(self):
+        self.assertEqual(self.names, sorted(set(self.names)))
+
+    def test_a_missing_source_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(B.BuildError):
+            B.staged_files(Path(tmp))
+
+
+class Manifest(unittest.TestCase):
+    def setUp(self):
+        self.manifest = B.load_manifest()
+        self.files = B.staged_files()
+        self.tools = B.server_tool_names()
+
+    def test_agrees_with_the_server(self):
+        B.check_manifest(self.manifest, self.files, self.tools)
+        self.assertEqual([t["name"] for t in self.manifest["tools"]], self.tools)
+
+    def test_a_tool_list_out_of_step_fails(self):
+        m = json.loads(json.dumps(self.manifest))
+        m["tools"] = m["tools"][:-1]
+        with self.assertRaises(B.BuildError):
+            B.check_manifest(m, self.files, self.tools)
+
+    def test_the_uv_server(self):
+        s = self.manifest["server"]
+        self.assertEqual((self.manifest["manifest_version"], s["type"]), ("0.4", "uv"))
+        self.assertEqual(s["mcp_config"]["args"], ["run", "--directory", "${__dirname}", B.ENTRY_POINT])
+        self.assertEqual(s["mcp_config"]["env"], {MP.MOD_FILE_ENV: "${user_config.mod_file}"})
+        self.assertEqual(self.manifest["compatibility"]["platforms"], ["win32", "darwin"])
+
+    def test_lupa_is_required_and_never_compiled(self):
+        text = (REPO / "packaging" / "mcpb" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"lupa>=2.0"', text)
+        self.assertIn('no-build-package = ["lupa"]', text)
+        self.assertNotIn("[build-system]", text)
+
+
+class Bundle(unittest.TestCase):
+    """Stage and pack into a temporary folder (no uv.lock: no network in the tests)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.tmp.name)
+        cls.staging = cls.dir / "mcpb"
+        B.stage(B.staged_files(), cls.staging, B.load_manifest())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_the_code_stamp_is_the_repositorys(self):
+        self.assertEqual(MP.code_stamp(self.staging), MP.code_stamp(REPO))
+
+    def test_pack_is_a_zip_with_the_manifest_at_its_root_and_the_same_bytes_twice(self):
+        a, b = self.dir / "a.mcpb", self.dir / "b.mcpb"
+        names = B.pack(self.staging, a)
+        B.pack(self.staging, b)
+        self.assertEqual(a.read_bytes(), b.read_bytes())
+        with zipfile.ZipFile(a) as z:
+            self.assertEqual(sorted(z.namelist()), names)
+            self.assertIn("manifest.json", names)
+            self.assertEqual(json.loads(z.read("manifest.json"))["name"], "malediction")
+        self.assertEqual(names, [dst for _, dst in B.staged_files()])
+
+    def test_the_server_starts_from_the_bundle_alone(self):
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rules", "arguments": {}}},
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        r = subprocess.run(
+            [sys.executable, "-I", str(self.staging / B.ENTRY_POINT)],
+            input="".join(json.dumps(m) + "\n" for m in msgs),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=self.dir,
+            env=env,
+            timeout=120,
+        )
+        got = {m["id"]: m for m in map(json.loads, r.stdout.splitlines())}
+        self.assertEqual(got[1]["result"]["serverInfo"]["name"], "malediction-agent-bridge", r.stderr[-500:])
+        self.assertEqual([t["name"] for t in got[2]["result"]["tools"]], B.server_tool_names())
+        self.assertIn("Rule sections", got[3]["result"]["content"][0]["text"])
+
+    def test_the_bundle_knows_it_is_the_extension(self):
+        self.assertTrue(MP.is_extension(self.staging))
+        self.assertFalse(MP.is_extension(REPO))
+
+
+class ExtensionTexts(unittest.TestCase):
+    """The fixes the extension's player is given name the extension file, never git or the installer."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "manifest.json").write_text("{}", encoding="utf-8")
+        patcher = mock.patch.object(MP, "ROOT", root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_no_git_and_no_installer(self):
+        texts = [MP.mismatch_note(w, "/m.json", ["/w"], "darwin") for w in ("mod_newer", "mod_older", "no_mod_file")]
+        texts += [MP.mismatch_note("other_code", "/m.json", platform="win32"), MP.paused_note("win32")]
+        texts += [MP.lupa_missing_note("/x/python", "darwin")]
+        texts += [MP.refusal_line(w) for w in ("mod_newer", "mod_older", "no_mod_file", "other_code", "no_lupa")]
+        for t in texts:
+            self.assertNotIn("git pull", t)
+            self.assertNotIn("install.py", t)
+            self.assertNotIn("repository", t)
+        self.assertIn(MP.EXTENSION_FILE, MP.mismatch_note("mod_newer", platform="darwin"))
+        self.assertIn("Mod file", MP.mismatch_note("no_mod_file", looked=["/w"], platform="win32"))
+        self.assertIn("malediction.mcpb", MP.lupa_missing_note("/x/python", "darwin"))
+
+    def test_panel_lines_stay_short(self):
+        for why in ("mod_newer", "mod_older", "no_mod_file", "other_code", "no_stamp", "no_lupa"):
+            line = MP.refusal_line(why)
+            self.assertTrue(line.startswith("The AI connector cannot play: "), why)
+            self.assertLess(len(line), 200, why)
+
+    def test_an_empty_mod_file_setting_is_ignored(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {MP.MOD_FILE_ENV: "${user_config.mod_file}"}
+            self.assertEqual(MP.mod_file_candidates(env, "darwin", home), [])
+            self.assertEqual(MP.mod_file_candidates({MP.MOD_FILE_ENV: ""}, "darwin", home), [])
+            self.assertEqual(
+                MP.mod_file_candidates({MP.MOD_FILE_ENV: "/x/m.json"}, "darwin", home), [Path("/x/m.json")]
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

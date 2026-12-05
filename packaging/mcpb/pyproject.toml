@@ -1,0 +1,28 @@
+# The Claude Desktop extension's Python project (scripts/build_mcpb.py copies it to the bundle's root).
+# Claude Desktop installs a "uv" extension with its own uv: `uv sync` in the extension's folder at install time
+# (a .venv there, a Python uv downloads when the computer has none that fits), then `uv run` from the manifest to
+# start the server. The connector itself needs the standard library only, and lupa (required: the mirror).
+[project]
+name = "malediction-connector"
+version = "0.1.0"
+description = "Malediction connector for Claude Desktop: Claude plays Blue in the Malediction + Rules Engine mod"
+# lupa has ready-made packages (wheels) for CPython 3.11 to 3.14 on Windows (x64, ARM) and macOS (Apple silicon,
+# Intel); a Python outside this range may have none
+requires-python = ">=3.11,<3.15"
+license = "GPL-3.0-only"
+dependencies = [
+    "lupa>=2.0",
+]
+
+[tool.uv]
+# not a package: uv only makes the environment, the server runs from the files as they are
+package = false
+# a ready-made lupa only, never compiled (as scripts/agent_bridge/install.py: --only-binary lupa)
+no-build-package = ["lupa"]
+# `uv lock` fails unless lupa has a wheel for each of these
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'win32' and platform_machine == 'ARM64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]

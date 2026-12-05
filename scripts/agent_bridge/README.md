@@ -18,7 +18,26 @@ Claude app  <-- MCP (stdio) -->  mcp_server.py  <-- 127.0.0.1:8766 -->  the mod 
 - The AI sees only what a player in its seat could see: never your hand, the deck order, a face-down bid or a
   secret choice.
 
-## Setup
+## One-click install (Claude Desktop extension)
+
+For the Claude desktop app on Windows or macOS, without a terminal, Python or git:
+
+1. Download `malediction.mcpb` from the [releases page](https://github.com/rafaljanwojcik/malediction-engine/releases).
+2. Double-click it (or drag it into the Claude app, or Settings, Extensions, Advanced settings, Install
+   Extension...) and click **Install**. The first install fetches what the connector needs (lupa, and a Python
+   when the computer has none that fits), so it needs the internet and may take a minute or two.
+3. Quit the Claude app completely and start it again, then play as below.
+
+After an update of the Workshop mod, install the newest `malediction.mcpb` the same way (it replaces the old one).
+If Tabletop Simulator keeps its mods outside its usual folders, choose the mod's `.json` file under the extension's
+**Mod file** setting (Settings, Extensions, Malediction).
+
+The extension is the same connector as the one below: it runs on your computer, reads the game's code from the
+Workshop mod and needs lupa. It is a "uv" extension (Claude Desktop sets up its Python with its own copy of uv).
+Developers build it with `python scripts/build_mcpb.py` (writes `dist/malediction.mcpb`; `--validate` runs the
+official `mcpb validate` too); its manifest and Python project are in `packaging/mcpb/`.
+
+## Setup from the repository
 
 You need:
 
@@ -120,5 +139,5 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
   decisions itself, slowly), and `MALEDICTION_MOD_FILE` names the save or built `global.lua` to read the game's code
   from. A build you push with `tts_test_bridge.py` is mirrored from this folder's own code.
 
-Design and history: `docs/dev/agent_bridge.md`. Ways a player without Python could install it, none built yet:
-`docs/dev/agent_distribution_options.md`.
+Design and history: `docs/dev/agent_bridge.md`. Ways a player without Python could install it (the desktop
+extension above is the one built): `docs/dev/agent_distribution_options.md`.
