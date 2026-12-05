@@ -2663,8 +2663,9 @@ end
 ---@param _number integer
 ---@return boolean|nil
 function onObjectNumberTyped(obj, player_color, _number)
-    -- Not (yet) in EngineMode.ROUTES, so this binding is live with the engine
-    -- switch off too: the official mod must keep TTS's default there.
+    -- Routed "engine_event" in EngineMode.ROUTES, so with the switch off the
+    -- dispatcher never calls this; the check stays as a second gate (the
+    -- official mod must keep TTS's default). s193_number_typed_engine_off_spec.
     if EngineMode and EngineMode.enabled ~= true then
         return nil
     end

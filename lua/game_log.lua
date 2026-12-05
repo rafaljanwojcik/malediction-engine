@@ -281,8 +281,20 @@ end
 ---Rewrite the "Game log" Notebook tab: the last NOTEBOOK_LINES lines, newest first.
 function GameLog.flush_notebook()
     GameLog._nb_unflushed = 0
+    -- Live S193: in TTS `Notes` is a CLR userdata and its members are not Lua
+    -- "function"s, so type() checks read false there and the tab was never
+    -- written. Test presence only, and call through pcall.
     local notes = rawget(_G, "Notes")
-    if type(notes) ~= "table" or type(notes.editNotebookTab) ~= "function" then
+    if notes == nil then
+        return
+    end
+    local function member(name)
+        local ok, f = pcall(function()
+            return notes[name]
+        end)
+        return ok and f or nil
+    end
+    if member("editNotebookTab") == nil then
         return
     end
     local lines = GameLog.lines(GameLog.NOTEBOOK_LINES)
@@ -294,7 +306,7 @@ function GameLog.flush_notebook()
         .. (#body > 0 and table.concat(body, "\n") or "(nothing yet)")
     -- the tab's index: found by title (a load, another session's tab), else made
     local idx = GameLog._nb_index
-    if idx == nil and type(notes.getNotebookTabs) == "function" then
+    if idx == nil and member("getNotebookTabs") ~= nil then
         local ok, tabs = pcall(notes.getNotebookTabs)
         for _, t in ipairs(ok and type(tabs) == "table" and tabs or {}) do
             if type(t) == "table" and t.title == GameLog.NOTEBOOK_TITLE then
@@ -302,7 +314,7 @@ function GameLog.flush_notebook()
             end
         end
     end
-    if idx == nil and type(notes.addNotebookTab) == "function" then
+    if idx == nil and member("addNotebookTab") ~= nil then
         local ok, i = pcall(notes.addNotebookTab, { title = GameLog.NOTEBOOK_TITLE, body = text, color = "Grey" })
         if ok and tonumber(i) then
             GameLog._nb_index = tonumber(i)

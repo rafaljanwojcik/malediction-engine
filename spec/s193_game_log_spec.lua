@@ -322,6 +322,32 @@ describe("S193 6.13 -- the game log", function()
             assert.is_true(i2 < i1, last.body)
         end)
 
+        it("is written when TTS's Notes members are not Lua functions (live: CLR userdata)", function()
+            -- callable tables stand in for the CLR members: type() is "table", not "function"
+            local added = {}
+            local function callable(f)
+                return setmetatable({}, {
+                    __call = function(_, ...)
+                        return f(...)
+                    end,
+                })
+            end
+            _G.Notes = {
+                getNotebookTabs = callable(function()
+                    return {}
+                end),
+                addNotebookTab = callable(function(p)
+                    added[#added + 1] = p
+                    return 4
+                end),
+                editNotebookTab = callable(function() end),
+            }
+            GameLog.add("line-A")
+            GameLog.flush_notebook()
+            assert.are.equal(1, #added, "the tab is made")
+            assert.are.equal("Game log", added[1].title)
+        end)
+
         it("is rewritten every NOTEBOOK_EVERY lines, and at once at a phase change", function()
             local writes = 0
             _G.Notes = {

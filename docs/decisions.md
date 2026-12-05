@@ -43,6 +43,10 @@ Owner rulings:
 - **A Chaotic Impulse spell that is not played stays on top of the deck.** Owner, 2026-11-15.
 - **A human charge onto a landing with no line of effect to the target is refused** like any other illegal charge
   drop: standee back, no AP spent. Owner, 2026-11-06.
+- **A base that already clips an obstacle region may not move deeper into it**; along the edge or out is free.
+  Moves and charges (`Terrain.band_blocked_by_region` exemption 2) use the forced-move stop's measure: the centre
+  may not come nearer the region than at the start (`Terrain.CLIP_DEPTH_EPS_SQ`). Flyers skip the band (game_rules.md,
+  Flying: "Can move over obstacles and other models"). Owner, 2026-12-05.
 
 From card text or the FAQ (recorded because the engine once did otherwise):
 - **Runefold Acquisition then Dual Spell:** a discard cast uses the activation's one channel; Dual Spell needs a
