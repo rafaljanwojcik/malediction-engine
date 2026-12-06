@@ -610,25 +610,24 @@ class TestFixRound(unittest.TestCase):
         self.assertEqual((d["status"], d["winner"]), ("over", "player2"))
 
     # B3 / B5 -------------------------------------------------------------
-    def test_b3_an_answer_whose_poll_reply_was_lost_is_reopened(self):
+    def test_b3_an_answer_whose_poll_reply_was_lost_is_handed_out_again(self):
+        """Amended after live_setup_g1 (fault 1, docs/dev/agent_bridge.md "Live game live_setup_g1"): this test used
+        to let the mod fall silent after the serving poll and expected the decision re-opened at the call's deadline.
+        A silent mod is also what a frozen or backgrounded TTS looks like, and there the game HAD taken the answer
+        (#48, #60). A lost reply is now the mod's next poll naming an older answer (`got`): it is handed out again."""
         self.pair()
         self.post("/decision", decision(i=1))
         self.ad.decision(0.05)
-        t, out = self.answer_in_thread(1, code="1", timeout_s=0.4)
+        t, out = self.answer_in_thread(1, code="1", timeout_s=2)
         self.wait_outbox()
-        item = self.poll()  # handed out; the reply is "lost": the mod never delivers it
+        item = self.post("/poll", {"got": 0})[1]  # handed out; the reply is "lost": the mod never receives it
         self.assertEqual(item["kind"], "answer")
-        t.join(5)
-        self.assertEqual(out["r"]["next"], {"status": "waiting"})
-        d = self.ad.decision(0.05)
-        self.assertEqual((d.get("status"), d.get("id")), ("decision", 1), "the same decision is open again")
-        t, out = self.answer_in_thread(1, code="2", timeout_s=2)
-        self.wait_outbox()
-        again = self.poll()
-        self.assertEqual((again["kind"], again["code"]), ("answer", "2"), "a re-answer is accepted and sent")
-        self.post("/delivered", {"id": 1, "ok": True})
+        again = self.post("/poll", {"got": 0})[1]
+        self.assertEqual((again["kind"], again["code"], again["seq"]), ("answer", "1", item["seq"]), "sent again")
+        self.post("/delivered", {"id": 1, "gen": 1, "ok": True, "seq": item["seq"]})
         self.post("/decision", decision(i=2))
         t.join(5)
+        self.assertNotIn("error", out["r"])
         self.assertEqual(out["r"]["next"]["id"], 2)
 
     def test_b3_an_acknowledged_answer_with_no_next_decision_is_not_reopened(self):

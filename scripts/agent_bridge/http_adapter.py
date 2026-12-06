@@ -8,9 +8,11 @@ view(), query(), stop(). The mod feeds it:
     POST /pair_request  {}                          -> {ok, issued}      (no token; a fresh code in the agent's chat)
     POST /hello         {game_id, seat, protocol}   -> {ok, agent, resumed}  (409: another game is connected)
     POST /decision      {game_id, <AgentView.payload>}  -> {ok}
-    POST /poll          {game_id, last_id}          -> held up to POLL_HOLD_S:
-                            {kind: "answer", id, gen, code | value} | {kind: "query", qid, req}
+    POST /poll          {game_id, last_id, got}     -> held up to POLL_HOLD_S:
+                            {kind: "answer", id, gen, seq, code | value} | {kind: "query", qid, req}
                             | {kind: "idle", agent_seen_s} | {kind: "bye", reason}
+                        `got` (live_setup_g1): the seq of the last answer a poll reply brought the mod on this link (0:
+                        none). An answer served to an earlier poll whose seq is not `got` was lost and is served again.
     POST /delivered     {game_id, id, ok, reason}   -> {ok}   (Bot.remote_answer's verdict on an answer)
     POST /query_result  {game_id, qid, result}      -> {ok}
     POST /bye           {game_id, reason: "switched" | "over" | "cancel", waited_s, result} -> {ok}
@@ -914,10 +916,31 @@ class HttpAdapter(GameAdapter):
         self.cv.notify_all()
         return 200, {"ok": True}
 
-    def _r_poll(self, _body: dict) -> tuple[int, dict]:
+    def _r_poll(self, body: dict) -> tuple[int, dict]:
         deadline = time.monotonic() + self.poll_hold_s
         with self.cv:
             self.stats["polls"] += 1
+            # (live_setup_g1, fault 1) the mod's poll names the last answer it received (`got`, its sequence number; 0
+            # none since its hello). An answer handed to an earlier poll and not received (that reply was lost: a
+            # failed request, or a reply of a link generation the mod dropped) is handed to it again; the mod drops a
+            # copy it already has (AL._poll_reply_in). A mod that names nothing (older) is never re-sent to, and a
+            # mod that is merely silent is never read as having lost it.
+            got = self._int(body.get("got"))
+            a = self.ans
+            if (
+                a is not None
+                and got is not None
+                and got != a["seq"]
+                and a["served"]
+                and a["ack"] is None
+                and not a["lost"]
+                and a.get("epoch") == self.link_epoch
+                and a["item"] not in self.outbox
+            ):
+                a["served"] = False
+                a["resent"] = a.get("resent", 0) + 1
+                self.outbox.appendleft(a["item"])
+                self._rec("resent", seq=a["seq"], id=a["item"].get("id"), gen=a["item"].get("gen"), t=time.time())
             while not self.outbox and not self.stopped:
                 left = deadline - time.monotonic()
                 if left <= 0:
@@ -987,6 +1010,10 @@ class HttpAdapter(GameAdapter):
                 if not body.get("ok") and n is not None:
                     key = (a.get("epoch"), a["item"].get("id"), a["item"].get("gen"))
                     self.refusals_told[key] = max(n, self.refusals_told.get(key, n))
+                if not body.get("ok") and not a.get("caller"):
+                    # (live_setup_g1, fault 1) a refusal that came after the answer's call returned (the mod was slow
+                    # or frozen past its deadline): nobody else re-opens the decision, so it is done here and said
+                    self._late_refusal(a, body.get("reason"))
                 self._rec(
                     "delivered",
                     seq=a.get("seq"),
@@ -1000,6 +1027,21 @@ class HttpAdapter(GameAdapter):
                 self.stats["refused"] += 1
             self.cv.notify_all()
         return 200, {"ok": True}
+
+    def _late_refusal(self, a: dict, reason) -> None:
+        """(under cv; live_setup_g1, fault 1) answer `a` was refused after its call returned: the decision it answered
+        is open again when it is still the last one posted (never one the built-in bot took), and a NOTICE says so."""
+        item = a["item"]
+        if self.bot_decided.get((self.link_epoch, item.get("id"), item.get("gen"))) is not None:
+            return
+        if self.cur is None or (self.cur.get("id"), self.cur.get("gen")) != (item.get("id"), item.get("gen")):
+            return
+        self.cur_open = True
+        why = reason if isinstance(reason, str) and reason else "the engine did not accept it"
+        self.notes.append(
+            f"your earlier answer ({a.get('label') or 'value'}) was refused by the game: {why}; that decision is open "
+            "again: read it and answer it again"
+        )
 
     def _r_query_result(self, body: dict) -> tuple[int, dict]:
         res = body.get("result")
@@ -1186,6 +1228,9 @@ class HttpAdapter(GameAdapter):
                 "reason": None,
                 "lost": False,
                 "epoch": self.link_epoch,
+                # (live_setup_g1) this call is still waiting for the answer's outcome (a refusal after it returned is
+                # told by _late_refusal)
+                "caller": True,
             }
             self.ans = ans
             self.outbox.append(item)
@@ -1205,70 +1250,77 @@ class HttpAdapter(GameAdapter):
             for o in self.cur.get("options") or []:
                 if value is None and o.get("code") == code:
                     label = o.get("label") or code
-            while True:
-                if ans["lost"]:
-                    # fix round B5: the mod reconnected before it confirmed this answer: it may never have arrived
-                    return {
-                        "error": "the TTS mod reconnected before your answer was confirmed: it did not reach the "
-                        "game; read the decision again (unit codes may have changed)",
-                        "next": {"status": "waiting"},
-                    }
-                if self.posts > posts0 and self.cur_open:
-                    nxt = self._decision_locked()
-                    ev = nxt.pop("events", [])
-                    out = {"delivered": label, "events": ev, "next": nxt}
-                    # the engine marks only a refusal of the agent's own answer: the same id sent again ("unchanged",
-                    # a bad answer) or the same question raised again straight off it ("reraised", a new id)
-                    rs = self._int(nxt.get("answer_seq"))
-                    if nxt.get("refused") and (rs is None or rs == ans["seq"]):
-                        out["refused"], out["reason"] = True, nxt.get("reason")
-                    return out
-                ack = (ans["ack"], ans["reason"]) if ans["ack"] is not None else None
-                bwhy = self._bot_why(dec_id)
-                if ack is not None and not ack[0] and bwhy is not None:
-                    # (round 5, L4; live04 #19) the mod's built-in bot took this decision before the answer was used:
-                    # never the stale decision re-opened ("ap left 2" after the bot moved); the next decision is built
-                    # from the state after the bot's action, so the caller waits for it
-                    return {
-                        "error": f"this decision was taken by the built-in bot: {bwhy}; read the next one",
-                        "bot_decided": True,
-                        "events": self._drain_events(),
-                        "next": {"status": "waiting"},
-                    }
-                if ack is not None and not ack[0]:
-                    # refused before delivery: the same decision is still the one to answer
-                    self.cur_open = True
-                    nxt = self._decision_locked()
-                    ev = nxt.pop("events", [])
-                    return {"delivered": label, "refused": True, "reason": ack[1], "events": ev, "next": nxt}
-                ended = self._ended()
-                if ended is not None:
-                    return {"delivered": label, "events": self._drain_events(), "next": ended}
-                left = deadline - time.monotonic()
-                if self.released() and left > 0 and not self.stopped:
-                    # LD3-2 (b): released by a newer call of the seat: the answer is on its way, nothing re-opened
-                    return {"delivered": label, "events": [], "next": {"status": "waiting"}}
-                if left <= 0 or self.stopped:
-                    if not self.stopped and ans["ack"] is None and self.ans is ans:
-                        if not ans["served"]:
-                            self.notes.append(
-                                "your answer is queued: the TTS mod has not picked it up yet (it is sent when it does)"
-                            )
-                        elif self.posts == posts0 and self.cur is not None and self.cur.get("id") == int(dec_id):
-                            # fix round B3: handed to a poll reply, never confirmed: the reply was probably lost.
-                            # The same decision is open again; the engine refuses a second delivery of one answer
-                            self.cur_open = True
-                            self.ans = None
-                            # verifier round V3: not "delivered": nothing says it reached the game
-                            return {
-                                "error": f"your answer ({label}) was not confirmed by the game: decision {dec_id} is "
-                                "open again; read it and answer it again",
-                                "not_confirmed": label,
-                                "events": [],
-                                "next": {"status": "waiting"},
-                            }
-                    return {"delivered": label, "events": [], "next": {"status": "waiting"}}
-                self.cv.wait(min(left, 1.0))
+            ans["label"] = label
+            try:
+                return self._await_answer(ans, dec_id, label, posts0, deadline)
+            finally:
+                ans["caller"] = False
+
+    def _await_answer(self, ans: dict, dec_id, label: str, posts0: int, deadline: float) -> dict:
+        """(under cv) answer()'s wait for the outcome of `ans`: the next decision, the mod's ack, the end, or the
+        call's deadline."""
+        while True:
+            if ans["lost"]:
+                # fix round B5: the mod reconnected before it confirmed this answer: it may never have arrived
+                return {
+                    "error": "the TTS mod reconnected before your answer was confirmed: it did not reach the "
+                    "game; read the decision again (unit codes may have changed)",
+                    "next": {"status": "waiting"},
+                }
+            if self.posts > posts0 and self.cur_open:
+                nxt = self._decision_locked()
+                ev = nxt.pop("events", [])
+                out = {"delivered": label, "events": ev, "next": nxt}
+                # the engine marks only a refusal of the agent's own answer: the same id sent again ("unchanged",
+                # a bad answer) or the same question raised again straight off it ("reraised", a new id)
+                rs = self._int(nxt.get("answer_seq"))
+                if nxt.get("refused") and (rs is None or rs == ans["seq"]):
+                    out["refused"], out["reason"] = True, nxt.get("reason")
+                return out
+            ack = (ans["ack"], ans["reason"]) if ans["ack"] is not None else None
+            bwhy = self._bot_why(dec_id)
+            if ack is not None and not ack[0] and bwhy is not None:
+                # (round 5, L4; live04 #19) the mod's built-in bot took this decision before the answer was used:
+                # never the stale decision re-opened ("ap left 2" after the bot moved); the next decision is built
+                # from the state after the bot's action, so the caller waits for it
+                return {
+                    "error": f"this decision was taken by the built-in bot: {bwhy}; read the next one",
+                    "bot_decided": True,
+                    "events": self._drain_events(),
+                    "next": {"status": "waiting"},
+                }
+            if ack is not None and not ack[0]:
+                # refused before delivery: the same decision is still the one to answer
+                self.cur_open = True
+                nxt = self._decision_locked()
+                ev = nxt.pop("events", [])
+                return {"delivered": label, "refused": True, "reason": ack[1], "events": ev, "next": nxt}
+            ended = self._ended()
+            if ended is not None:
+                return {"delivered": label, "events": self._drain_events(), "next": ended}
+            left = deadline - time.monotonic()
+            if self.released() and left > 0 and not self.stopped:
+                # LD3-2 (b): released by a newer call of the seat: the answer is on its way, nothing re-opened
+                return {"delivered": label, "events": [], "next": {"status": "waiting"}}
+            if left <= 0 or self.stopped:
+                if not self.stopped and ans["ack"] is None and self.ans is ans:
+                    if not ans["served"]:
+                        self.notes.append(
+                            "your answer is queued: the TTS mod has not picked it up yet (it is sent when it does)"
+                        )
+                    elif self.posts == posts0:
+                        # (live_setup_g1, fault 1; replaces fix round B3's re-open here) handed to a poll reply and
+                        # not confirmed yet. A deadline cannot tell a lost reply from a mod that is frozen (a long
+                        # capture) or throttled in the background, and re-opening a decision the game had taken made
+                        # the agent's second answer stale (#48, #60). A lost reply is found by the mod's next poll
+                        # (`got`, _r_poll), which is handed the answer again; here the answer stays out and the next
+                        # wait brings its outcome (a refusal after this call re-opens the decision: _late_refusal)
+                        self.notes.append(
+                            "your answer was handed to the TTS mod; the game has not confirmed it yet (TTS is busy or "
+                            "in the background): it is not lost, and the next wait_for_turn brings what it did"
+                        )
+                return {"delivered": label, "events": [], "next": {"status": "waiting"}}
+            self.cv.wait(min(left, 1.0))
 
     def query(self, op: str, **kw) -> dict:
         self._seen()

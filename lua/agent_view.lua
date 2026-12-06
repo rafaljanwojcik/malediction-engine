@@ -1494,11 +1494,18 @@ do
             end
             local u = State.units[uid]
             local dest = { q[1], (u.position[2] or u.position.y or 1.1), q[2] }
-            tries = tries + 1
-            local ok, v = pcall(AB.vm, uid, dest)
-            local legal = ok and type(v) == "table" and v.valid
-            local why = nil
-            if legal and accept then
+            local ok, v, legal, why = true, nil, false, nil
+            if q.pre then
+                -- (live_setup_g1) refused before any engine check (its reason is the move check's own): no try spent
+                why = q.pre
+            else
+                tries = tries + 1
+                ok, v = pcall(AB.vm, uid, dest)
+                legal = ok and type(v) == "table" and v.valid
+            end
+            if q.pre then
+                legal = false
+            elseif legal and accept then
                 local good, r = accept(dest)
                 legal, why = good, r
             elseif not legal then
@@ -2120,18 +2127,26 @@ do
     ---the engine's move check from where the last one ended: the unit is put there for the check only and put back):
     ---{ legs = { { x, z, moved, left, hazard } ... } } (`left` the route inches still to the goal). `any`: a Hazardous
     ---point counts as well as a dry one (a reach question).
-    function AB.route_legs(uid, route, moves, reach, any)
+    ---(live_setup_g1, fault 4a) `boost`: each later move's reach is `reach` plus what the SPD gained where the last
+    ---one ended (Boosting: +2 SPD on the next move for a base that ends on the piece, read by the engine's own stat
+    ---where the unit stands -- Terrain._register_boosting), as the engine's move check from there allows it.
+    function AB.route_legs(uid, route, moves, reach, any, boost)
         local u = State.units[uid]
         local old = u.position
         local y = old[2] or old.y or 1.1
         local legs, base = {}, 0
+        local spd0 = boost and spd_of(uid) or nil
         local ok, err = pcall(function()
             for _ = 1, moves do
                 local sub = cut_route(route, base)
                 if sub.len <= 0.05 then
                     break
                 end
-                local best, wet = walk_route(uid, sub, reach, nil, y, any)
+                local leg = reach
+                if spd0 and #legs > 0 then
+                    leg = reach + math.max(0, spd_of(uid) - spd0)
+                end
+                local best, wet = walk_route(uid, sub, leg, nil, y, any)
                 local hit = best or wet
                 if not hit then
                     break
@@ -2471,7 +2486,7 @@ do
             x.could = true -- in range already; something else stops it now (an enemy near the husk, an engagement)
             return x
         end
-        if moves > 0 and d <= moves * spd + 1.01 then
+        if moves > 0 and d <= moves * spd + AB.boost_allowance(moves) + 1.01 then
             local hx, hz = xz(h.position)
             local res = AB.reach_spot(uid, hx, hz, radius(u) + hr + 0.6, moves, 1.0)
             if res and res.left and res.left <= 0.4 then
@@ -2552,6 +2567,20 @@ do
         return (#out > 0) and out or nil
     end
 
+    ---(live_setup_g1, fault 4a) the inches a Boosting piece can add to `moves` moves: +2 SPD on each move after the
+    ---first (a move that ends on the piece boosts the next), 0 with no Boosting piece on the table.
+    function AB.boost_allowance(moves)
+        if (tonumber(moves) or 0) < 2 or not (Terrain and Terrain._has_skill) then
+            return 0
+        end
+        for _, e in ipairs(State.terrain_pieces or {}) do
+            if type(e) == "table" and Terrain._has_skill(e, "Boosting") then
+                return 2 * (moves - 1)
+            end
+        end
+        return 0
+    end
+
     ---Moves of `uid` toward a spot, up to `moves` of them, each by AB.toward from where the last one ended (the unit is
     ---put there for the check only and put back): the rim distance still left and the end point.
     function AB.reach_spot(uid, tx, tz, stop, moves, step)
@@ -2563,7 +2592,9 @@ do
             -- round 8: by path (AB.route, walked one move at a time); a Hazardous point counts (can it get there?); a
             -- route longer than this round's moves is not searched (none within them: it cannot get there this round)
             local spd = spd_of(uid)
-            local route, why = AB.route(uid, tx, tz, stop, { bound = moves * spd + 3 })
+            -- (live_setup_g1, fault 4a) a later move may start on a Boosting piece (+2 SPD): the route is searched as
+            -- far as that allows, and the legs walk it with the SPD where each starts
+            local route, why = AB.route(uid, tx, tz, stop, { bound = moves * spd + AB.boost_allowance(moves) + 3 })
             if not route and why == "no path" then
                 return { left = 99, moves = 0 }
             end
@@ -2571,7 +2602,7 @@ do
                 if route.len <= 0.05 then
                     return { x = nil, z = nil, left = 0, moves = 0 }
                 end
-                local okl, legs = pcall(AB.route_legs, uid, route, moves, spd, true)
+                local okl, legs = pcall(AB.route_legs, uid, route, moves, spd, true, true)
                 if okl and #legs > 0 then
                     local fin = legs[#legs]
                     return { x = fin.x, z = fin.z, left = fin.left, moves = #legs }
@@ -3023,7 +3054,22 @@ do
             if not loe({ px, 1.1, pz }, e.position, re) then
                 return
             end
-            cands[#cands + 1] = { px, pz, dd }
+            local q = { px, pz, dd }
+            -- (live_setup_g1, fault 3) a base on a terrain obstacle: the move check's own first refusal
+            -- (Movement.base_obstacle_reason, the clause validate_move reads), known without a path search, so it
+            -- never takes one of first_legal's capped engine checks (a piece across the near side of the move took
+            -- all 40 and hid the legal spot past it)
+            local okt, ob = pcall(Movement.base_obstacle_reason, { px, 1.1, pz }, ru)
+            if okt and ob then
+                q.pre = "destination " .. ob
+            end
+            cands[#cands + 1] = q
+        end
+        local function by_move(a, b)
+            return a[3] < b[3]
+        end
+        local function accept(dest)
+            return AB.attack_ok_from(uid, eid, dest, kind)
         end
         for _, frac in ipairs({ 0.9, 0.6, 0.3 }) do
             local ring = Movement.to_tts(ru + re + reach * frac)
@@ -3041,12 +3087,31 @@ do
             end
             r = r + 1
         end
-        table.sort(cands, function(a, b)
-            return a[3] < b[3]
-        end)
-        return first_legal(uid, cands, 40, function(dest)
-            return AB.attack_ok_from(uid, eid, dest, kind)
-        end)
+        table.sort(cands, by_move)
+        local hit, why = first_legal(uid, cands, 40, accept)
+        if hit then
+            return hit, why
+        end
+        -- (live_setup_g1, fault 3) none: the move disk again in half-inch rings half an inch apart, and its rim (a
+        -- legal corner past an obstacle fell between the 1" points); only the points not tried above
+        cands = {}
+        local h = 0.5
+        while h <= spd + 1e-6 do
+            local n = math.max(8, math.ceil(2 * math.pi * h / 0.5))
+            for k = 0, n - 1 do
+                local a = 2 * math.pi * k / n
+                add(ux + math.cos(a) * Movement.to_tts(h), uz + math.sin(a) * Movement.to_tts(h))
+            end
+            h = h + 0.5
+        end
+        local n = math.max(8, math.ceil(2 * math.pi * spd / 0.5))
+        for k = 0, n - 1 do
+            local a = 2 * math.pi * k / n
+            add(ux + math.cos(a) * Movement.to_tts(spd), uz + math.sin(a) * Movement.to_tts(spd))
+        end
+        table.sort(cands, by_move)
+        local hit2, why2 = first_legal(uid, cands, 40, accept)
+        return hit2, why or why2
     end
 
     ---A legal spot from which `uid` can attack `eid` this activation: the move passes the engine's move check (path
@@ -25021,7 +25086,7 @@ do
         local lr = last_roll
         last_roll = nil
         if type(lr) == "table" and lr.result == p.result and type(p.result) == "table" and lr.line then
-            lr.line.text = text
+            lr.line.text = (lr.tag or "") .. text
             return
         end
         AV.journal_note(owner_of(p.attacker_id), "result", text)
@@ -25047,8 +25112,13 @@ do
             kind = attack_type .. (opts.free_hit and ", free hit" or ", retaliation")
         end
         J.attacked[target_id] = true
-        AV.journal_note(owner_of(attacker_id), "result", attack_text(attacker_id, target_id, kind, r))
-        last_roll = { result = r, line = J.lines[#J.lines] }
+        -- (live_setup_g1, fault 4e) an attack an effect grants says which, as the game log's line does
+        -- (Combat.resolve_attack's opts.log_tag: "Divine Retribution: ...", "Tempest Scepter: ...")
+        local tag = (type(opts) == "table" and type(opts.log_tag) == "string" and opts.log_tag ~= "")
+                and (opts.log_tag .. ": ")
+            or nil
+        AV.journal_note(owner_of(attacker_id), "result", (tag or "") .. attack_text(attacker_id, target_id, kind, r))
+        last_roll = { result = r, line = J.lines[#J.lines], tag = tag }
     end
 
     ---S174 (anti-stall): each seat's attacks (the round of its last, how many this game) for AB.standoff, from the
