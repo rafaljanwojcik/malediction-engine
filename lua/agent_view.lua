@@ -1328,10 +1328,10 @@ do
     end
 
     ---Can `seat` aim spell `def` at anything now? Its unit slots are walked in order with the card's own slot
-    ---filters (filter + candidate_filter, which may read the earlier answers: Rebounding Throw's enemy must be in the
-    ---thrower's ranged attack); a slot of another kind, an optional slot or any error counts as answerable (falls
-    ---open, like Phases._slot_has_candidates). false only when no unit chain fits. `first` (live_g3): only chains
-    ---whose first unit answer is that unit (combos' "spell on it").
+    ---filters (filter + candidate_filter, which may read the earlier answers: Rebounding Throw's enemy must be
+    ---within 6 inches of the thrower, in its line of sight); a slot of another kind, an optional slot or any error
+    ---counts as answerable (falls open, like Phases._slot_has_candidates). false only when no unit chain fits.
+    ---`first` (live_g3): only chains whose first unit answer is that unit (combos' "spell on it").
     function AB.spell_has_targets(seat, def, first)
         local slots = type(def.target_slots) == "table" and def.target_slots or nil
         if not slots then
@@ -20748,8 +20748,8 @@ do
                 local not_now = nil
                 if on_it and type(def.target_slots) == "table" then
                     -- live_g3: the card's first filter is not the cast: every unit slot after it must have an answer
-                    -- with this unit first (Rebounding Throw's enemy must be in the thrower's ranged attack; the
-                    -- action menu said NOT OFFERED while this line said "spell on it")
+                    -- with this unit first (Rebounding Throw's enemy must be within the thrower's 6 inches, in line of
+                    -- sight; the action menu said NOT OFFERED while this line said "spell on it")
                     local okh, has = pcall(AB.spell_has_targets, seat, def, uid)
                     if okh and has == false then
                         not_now = "no valid target with it"

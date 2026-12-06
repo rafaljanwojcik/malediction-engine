@@ -1032,50 +1032,63 @@ describe("S31 Stage B Wave 1 target slots", function()
             assert_candidates({ "e1", "e_in" }, "Rebounding Throw slot 2, across the 6 inch rim boundary")
         end)
 
-        it("offers no enemy at all when the thrower has no ranged capability", function()
-            -- 🔴 THE SECOND CONJUNCT, ruled by the session owner so this slot
-            -- stops diverging from its structural sibling Trial of Stone (which
-            -- routes its own picker through `Combat.validate_melee_attack`).
-            -- The resolver re-checks NOTHING -- it rolls and calls
-            -- `Combat.resolve_attack(ally, enemy, "ranged", die)` -- so before
-            -- this, one card silently waived a rule every other ranged attack in
-            -- the engine obeys.
-            --
-            -- ⚠️ AND THE RULING HAS A PRICE THIS TEST RECORDS RATHER THAN HIDES.
-            -- `validate_ranged_attack` refuses on effective RNG <= 0, and most
-            -- printed units have no ranged attack at all -- so a_norng is still
-            -- OFFERED at slot 1 (that slot screens only "carries a non-relic
-            -- item") and the seat learns two clicks later that it cannot throw.
-            -- The candidate assertion below pins that as an observed
-            -- consequence, not an endorsement.
-            --
-            -- ⚠️ WHAT THIS FIXTURE CANNOT SEE: the validator's line-of-sight
-            -- half. `Movement.has_los` goes through `Physics.cast`, which the
-            -- spec mock answers with an empty hit list, so LoS is unconditionally
-            -- clear here and the wall-between-them case the finding described is
-            -- not reachable in a logical-only board.
+        -- AMENDED 2026-12-06 by the owner's ruling (docs/decisions.md, "Rebounding Throw"): "it should allow it even
+        -- for melee only units". The card's printed 6 inches is the throw's range for every thrower (RNG 0 or any
+        -- RNG); line of sight is still needed. Before, slot 2 ran `Combat.validate_ranged_attack` (S31 fix round F17)
+        -- and an RNG 0 thrower -- most units -- was offered nothing.
+        --
+        -- ⚠️ WHAT THIS FIXTURE CANNOT SEE: the line-of-sight half. `Movement.has_los` goes through `Physics.cast`,
+        -- which the spec mock answers with an empty hit list, so LoS is unconditionally clear here.
+        it("offers an RNG 0 (melee-only) thrower the enemies within the card's 6 inches", function()
             seed_board()
-            State.players.player1.echo = 10
-            spy_casts()
             make_unit("a_norng", "player1", { position = { 0, 1, 2 }, attachments = { "Scout's Boots" } })
             State.units["a_norng"].stats.rng = 0
             Engagement.update()
 
             cast("player1", "Rebounding Throw")
-            assert_candidates({ "a1", "a_norng" }, "slot 1 screens the ITEM, not the thrower's ranged capability")
+            assert_candidates({ "a1", "a_norng" }, "slot 1 screens the ITEM")
             answer({ target_id = "a_norng" })
+
+            assert_candidates({ "e1" }, "an RNG 0 thrower: the card's 6 inches, rim to rim")
+        end)
+
+        it("gives a thrower with a short RNG the card's 6 inches too, never more", function()
+            seed_board()
+            State.units["a1"].stats.rng = 3 -- e1 is 4.5" away rim to rim: past its RNG, inside the card's 6
+            make_unit("e_out", "player2", { position = { -8, 1, 0 } }) -- rim 6.5" -> outside
+            Engagement.update()
+
+            cast("player1", "Rebounding Throw")
+            answer({ target_id = "a1" })
+
+            assert_candidates({ "e1" }, "the card's 6 inches, whatever the thrower's RNG")
+        end)
+
+        it("offers no enemy to a thrower whose RNG is printed '-' (it can never make a ranged attack)", function()
+            -- RB: RNG "-" -> cannot make ranged attacks ever (docs/reference/game_rules.md); the ruling names
+            -- melee-only units (RNG 0). Paxos Gorehorn prints ACC and POW but no RNG.
+            seed_board()
+            State.players.player1.echo = 10
+            spy_casts()
+            make_unit("a_null", "player1", {
+                card_name = "Paxos Gorehorn",
+                position = { 0, 1, 2 },
+                attachments = { "Scout's Boots" },
+            })
+            Engagement.update()
+
+            cast("player1", "Rebounding Throw")
+            answer({ target_id = "a_null" })
 
             assert.is_true(
                 said_anything_about("No valid targets for Rebounding Throw"),
                 "an empty mandatory slot must say so: " .. table.concat(said, " | ")
             )
-            -- S110 (play-test: "says 'No valid targets' with no reason"): the
-            -- refusal names why -- the thrower needs a ranged attack.
             assert.is_true(
-                said_anything_about("needs a ranged attack"),
+                said_anything_about("printed '-'"),
                 "the refusal must give the reason: " .. table.concat(said, " | ")
             )
-            assert_aborted_clean("Rebounding Throw", "a thrower with no ranged attack must abort before the echo")
+            assert_aborted_clean("Rebounding Throw", "a thrower that can never shoot must abort before the echo")
         end)
     end)
 

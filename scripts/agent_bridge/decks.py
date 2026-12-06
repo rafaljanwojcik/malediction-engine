@@ -82,8 +82,9 @@ AP_FACT = {
 # A card whose text hides a requirement: the fact, from its card text and the engine's target slots
 # (lua/effects/spells.lua)
 SPELL_FACT = {
-    "Rebounding Throw": "the spell IS the attack: it needs an ally with a non-relic item AND RNG above 0, with line "
-    "of sight to an enemy within 6 inches and within its RNG; the item then returns to your hand",
+    "Rebounding Throw": "the spell IS the attack: an ally with a non-relic item throws it at an enemy within 6 inches "
+    "in line of sight, whatever its RNG (0 included: owner ruling 2026-12-06), unless its RNG is printed '-'; the item "
+    "then returns to your hand",
 }
 
 # Combos per deck, written from the card text (data/card_database.json, SKILL_DB in lua/cards.lua) and the rules
@@ -98,8 +99,9 @@ COMBOS = {
         "Barter (1) gives nothing unless you return an item in play of the same rank or higher; then the revealed "
         "item is equipped free. Call to Arms (2) plays the first item revealed free.",
         "Valorous Command (2): an ally attacks for 0 AP, also one that already activated (rules 6.7).",
-        "Rebounding Throw: no unit or item in this deck has RNG, so it needs a relic with Range (Veilpiercer, Tempest "
-        "Scepter, Trapjaw Chain) on an item bearer.",
+        "Rebounding Throw (2): any ally with an item (Feral Gauntlets, Horned Helmet) throws it at an enemy within 6 "
+        "inches in line of sight, +2 POW, melee units included; the item comes back to hand, and Hammerhaft draws "
+        "again when you play it.",
     ],
     "griza": [
         "Soul Sacrifice: in Griza's activation pay a spell's cost with her health instead of echo.",

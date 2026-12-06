@@ -150,6 +150,11 @@ fault above. Re-check with the same seating and the same "aggressive" instructio
 - Primal Totems that only pray, giving free hits and free kills; a Battlemaster that activated and stayed put.
 - Normal lost 4-54 in four rounds to a careful player on 2026-12-03.
 
+**The bot never casts Rebounding Throw** (`Bot.SPELL_EXCLUDED`: "the ally's item returns to hand", a value
+call, not a legality one). Since the owner's ruling of 2026-12-06 any ally with an item can throw it (6 inches,
+line of sight), so the card is live for every deck with items. Teaching the bot when the throw is worth the item's
+return (and its re-play echo) is a tuning change: ask the owner. Source: 2026-12-06.
+
 **Learned policy: parked.** The owner parked it on 2026-11-19 for the connector. No learned variant beat the
 built-in bot (see decisions.md, dead ends). Data and code are in the research repo. Pick up only with the owner.
 
@@ -275,11 +280,6 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 - Cursed Resolve and a spell cancelled by a counter (the less certain half of a delegated ruling).
 - Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
 - Duplicate finding no copy: the "no copy left" line is public. Private instead?
-- Rebounding Throw ("An ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6
-  inches"): may an ally with RNG 0 (most units) make this attack, the card's 6 inches standing in for its range? The
-  engine says no (S31 fix round F17: the thrower needs RNG above 0 and line of sight, within min(RNG, 6) inches; rules:
-  "0 = melee only, but can gain range from effects", FAQ: a RNG 0 unit that gains bonus RNG may). Auric's deck has no
-  RNG source, so the card is dead there (live_g3 M6, 2026-12-06).
 - Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
   retaliation-provoked free hit is the uncertain half), Spell Immunity against untargeted spells, and Warding
   Insight's placement being public. Listed in `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.

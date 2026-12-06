@@ -10,7 +10,7 @@ Deck: 14 unit, 10 channel, 5 attachment, 1 swift, 1 legacy, 1 seeker. By its tag
 Key cards (card text quoted from the data; the card itself is the authority):
 - Barter (x3, channel, cost 1): Search your deck for an item and reveal it. You may return an item you own in play of the same rank or higher to your deck. If you do, play the revealed item without spending echo and equip it to any ally you own. Shuffle your deck. (Fact: it gives nothing unless you return an item in play of the same rank or higher.)
 - Valorous Command (x3, channel, cost 2): An ally performs an attack.
-- Rebounding Throw (x2, channel, cost 2): An ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6 inches. After resolving the attack, return the equipped item to its owner's hand. (Fact: the spell IS the attack: it needs an ally with a non-relic item AND RNG above 0, with line of sight to an enemy within 6 inches and within its RNG; the item then returns to your hand.)
+- Rebounding Throw (x2, channel, cost 2): An ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6 inches. After resolving the attack, return the equipped item to its owner's hand. (Fact: the spell IS the attack: an ally with a non-relic item throws it at an enemy within 6 inches in line of sight, whatever its RNG (0 included: owner ruling 2026-12-06), unless its RNG is printed '-'; the item then returns to your hand.)
 - Twinblades Skirmisher (x3, unit, cost 4): skills: Hit and Run, Onslaught
 - Primal Totem (x3, unit, cost 2): skills: Clumsy, Inspire, Pray 3, Rally
 - Horned Helmet (x2, attachment, cost 2): skills: Knockback 4, Power
@@ -26,7 +26,7 @@ Combos (from the card text; AP / echo costs in brackets):
 - Item loop: while an ally attacks, Caldera's Fist destroys its item for +2 damage; Hammerhaft's Heritage refunds the item's cost in echo; Auric's Reforge (2 AP, provokes retaliation) plays it again free on an ally within 6", and Hammerhaft draws a card for playing it.
 - Barter (1) gives nothing unless you return an item in play of the same rank or higher; then the revealed item is equipped free. Call to Arms (2) plays the first item revealed free.
 - Valorous Command (2): an ally attacks for 0 AP, also one that already activated (rules 6.7).
-- Rebounding Throw: no unit or item in this deck has RNG, so it needs a relic with Range (Veilpiercer, Tempest Scepter, Trapjaw Chain) on an item bearer.
+- Rebounding Throw (2): any ally with an item (Feral Gauntlets, Horned Helmet) throws it at an enemy within 6 inches in line of sight, +2 POW, melee units included; the item comes back to hand, and Hammerhaft draws again when you play it.
 
 ## griza
 
