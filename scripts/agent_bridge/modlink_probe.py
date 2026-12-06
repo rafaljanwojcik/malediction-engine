@@ -375,6 +375,18 @@ class Pilot:
             self.rows.append(
                 {"cls": cls, "type": ty, "id": did, "cmd": cmd, "ok": ok, "round": self.round, "head": head[:1500]}
             )
+            # S194 (the aimed setup: another board, M1 boxed in where 'place near M1' is tried): the stop names the
+            # units that have a free legal point beside them and the command for the first -- take it, as
+            # tests/test_console.py's play_round3 does since S187; still the 'place near' command class
+            near = re.search(r"no free legal point next to M1.*\('(place near M\d+)'\)", head)
+            if not ok and cls == "place_near" and near and decision_of(rep)[0] is not None:
+                cmd = near.group(1)
+                rep = self.say("act", {"plan": [cmd]})
+                head = rep.split("\nDECISION #")[0]
+                ok = not any(w in head for w in REFUSED)
+                self.rows.append(
+                    {"cls": cls, "type": ty, "id": did, "cmd": cmd, "ok": ok, "round": self.round, "head": head[:1500]}
+                )
             if not ok and decision_of(rep)[0] is not None:
                 rep = self.say("act", {"plan": ["1!"]})
                 head = rep.split("\nDECISION #")[0]
