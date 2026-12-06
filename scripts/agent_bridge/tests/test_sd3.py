@@ -1,6 +1,6 @@
 """Stage 2 S-D, the verifier round (docs/progress/phase_4f.md section 7): a finished or switched agent game loaded again
-from a save goes on, a re-sent /decision never re-opens an answered one, and an answer re-opened after a timeout says
-it was not confirmed.
+from a save goes on, a re-sent /decision never re-opens an answered one, and (amended after live_setup_g1) an answer
+not confirmed by a call's timeout stays out instead of being re-opened.
 
     python -m unittest scripts/agent_bridge/tests/test_sd3.py -v
 """
@@ -201,20 +201,23 @@ class TestResentDecision(Base):
 
 # V3 -----------------------------------------------------------------------
 class TestUnconfirmedAnswer(Base):
-    def test_an_answer_reopened_after_a_timeout_says_it_was_not_confirmed(self):
+    def test_an_answer_unconfirmed_at_the_timeout_stays_out(self):
+        """Amended after live_setup_g1 (fault 1): an answer handed to a poll and not confirmed by the call's deadline
+        used to be re-opened as "not confirmed"; the mod was frozen or backgrounded, not lost, and the game had taken
+        it. It stays out now: no error, a NOTICE, the decision not open again (a lost reply: test_live_g1)."""
         self.pair()
         self.post("/decision", decision(i=1))
         self.ad.decision(0.05)
         t, out = self.answer_in_thread(1, code="1", timeout_s=0.4)
         self.wait_outbox()
-        self.poll()  # handed out; the reply is lost
+        self.poll()  # handed out; the mod then says nothing until the deadline
         t.join(5)
         r = out["r"]
-        self.assertNotIn("delivered", r)
-        self.assertIn("not confirmed", r["error"])
-        self.assertIn("open again", r["error"])
+        self.assertNotIn("error", r)
+        self.assertIn("delivered", r)
         self.assertEqual(r["next"], {"status": "waiting"})
-        self.assertEqual(self.ad.decision(0.05)["id"], 1)
+        self.assertTrue(any("not confirmed it yet" in s for s in self.ad.notices()))
+        self.assertEqual(self.ad.decision(0.05), {"status": "waiting"})
 
 
 # V4 -----------------------------------------------------------------------

@@ -1807,3 +1807,72 @@ describe("S156 V -- the verifier round", function()
         assert.are_not.equal("true", attrs["engineAgentPanel.active"])
     end)
 end)
+
+-- live_setup_g1 (fault 1): a frozen or backgrounded TTS read as a lost poll reply made the bridge re-open answered
+-- decisions. The poll now names the last answer it received (`got`); the bridge re-sends only on that word.
+describe("S156 G -- the poll names the answer it received (live_setup_g1)", function()
+    local function menu_and_end_code()
+        pair_from_menu()
+        blue_menu()
+        tick()
+        local b = last("/decision").body
+        reply(last("/decision"), 200, { ok = true })
+        local end_code = nil
+        for _, o in ipairs(b.options) do
+            if o.kind == "end" then
+                end_code = o.code
+            end
+        end
+        assert.is_string(end_code, "the menu lists end")
+        return b, end_code
+    end
+
+    it("G1. every poll names the last answer received: 0 before any, its seq after one", function()
+        local b, end_code = menu_and_end_code()
+        assert.are.equal(0, last("/poll").body.got, "nothing received yet")
+        reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = end_code, seq = 7 })
+        drain_posts()
+        assert.are.equal(7, last("/poll").body.got, trail())
+    end)
+
+    it("G2. a lost poll reply leaves `got` where it was", function()
+        local b, end_code = menu_and_end_code()
+        reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = end_code, seq = 3 })
+        drain_posts()
+        reply(last("/poll"), 0, nil)
+        for _ = 1, 40 do
+            AgentLink.pump()
+            AgentLink.run_parked()
+            if last("/poll") then
+                break
+            end
+        end
+        assert.is_table(last("/poll"), "polling again: " .. trail())
+        assert.are.equal(3, last("/poll").body.got)
+    end)
+
+    it("G3. a second copy of an answer already received is not delivered again", function()
+        local b, end_code = menu_and_end_code()
+        local calls = 0
+        local real = Bot.remote_answer
+        stub(Bot, "remote_answer", function(id, gen, ans)
+            calls = calls + 1
+            return real(id, gen, ans)
+        end)
+        reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = end_code, seq = 5 })
+        local acks = #all("/delivered")
+        reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = end_code, seq = 5 })
+        assert.are.equal(1, calls, "delivered once")
+        assert.are.equal(acks, #all("/delivered"), "no second ack (a refusal would read as the answer's outcome)")
+        assert.are.equal(1, #open("/poll"), "polling again: " .. trail())
+    end)
+
+    it("G4. a new hello starts `got` again at 0", function()
+        local b, end_code = menu_and_end_code()
+        reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = end_code, seq = 9 })
+        assert.are.equal(9, AgentLink.got_seq)
+        AgentLink._hello()
+        reply(last("/hello"), 200, { ok = true, agent = "connected", resumed = true })
+        assert.are.equal(0, AgentLink.got_seq)
+    end)
+end)

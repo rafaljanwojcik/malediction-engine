@@ -1782,6 +1782,7 @@ class Core:
         self.deck_enemy_said = False  # round 18 (P4): the `deck enemy` command named once a game
         self.done_said: set = set()  # round 18 (P1 / S6): (round, staged names) of a 'done' stop already made
         self._auto_activated: str | None = None  # the unit an auto-answered unit choice activated (said once)
+        self._auto_label: str | None = None  # its option's words ("M8 (Cabra Mauler)")
         self.notwin_said: set = set()  # E7: (round, card) of a hand swift a reaction window's line named
         self.sums_left_said = False  # H3: the spell sums' left-out list was said this game
         self.noattack_said = None  # H15: the round the 'end all' no-kill line was said in
@@ -2046,6 +2047,7 @@ class Core:
                     # no line that it had been activated): the forced pick is said, with the row's own facts
                     o1 = next((x for x in d.get("options") or [] if x.get("code") == code), {})
                     self._auto_activated = self._unit_of(o1)
+                    self._auto_label = re.sub(r"^\s*activate\s+", "", str(o1.get("label") or ""), flags=re.I) or None
                     # round 17 (M12): the row's text already holds its on_activation fact: said once
                     tx = "; ".join(
                         dict.fromkeys(
@@ -3962,19 +3964,22 @@ class Core:
             )
         mv = [o for o in all_opts if o.get("kind") == "move"]
         rnd = d.get("round", self.round_now)
+        # (live_setup_g1, fault 4c) once a round per unit and per kind of move: a free move's samples (Dash's [0AP])
+        # and the paid moves after it are two menus (the paid one showed one sample and no 'move X,Z' line)
+        mkey = (rnd, str(d.get("unit")), all(o.get("ap") == 0 for o in mv))
         if (
             d.get("type") == "action_choose_action"
             and mv
             and all(o.get("x") is not None for o in mv)
-            and (full_steps or self.moves_noted != rnd)
+            and (full_steps or self.moves_noted != mkey)
         ):
-            # round 15 (review12c C10: sample points read as the only legal moves); once a round
-            self.moves_noted = rnd
+            # round 15 (review12c C10: sample points read as the only legal moves)
+            self.moves_noted = mkey
             spd = (self.units_now.get(str(d.get("unit"))) or {}).get("spd")
             lines.append(
                 "MOVES: the listed points are samples; 'move X,Z' goes to any point"
                 + (f' within {_num(spd)}"' if isinstance(spd, int | float) else "")
-                + " by a legal path"
+                + " by a legal path; 'move to reach <enemy>' to a spot to attack it from"
             )
         if texts:
             lines.append("OPTION TEXT:")
@@ -5490,7 +5495,11 @@ class Core:
                 continue
             k = self._stop_kind(e)
             if k and k in self.DANGER_KINDS or (k and isinstance(e, dict)):
-                key = (self.round_now, str(unit), k)
+                # (live_setup_g2 R5: 'charge E1' sent as "stopped once this round already" after a stop of 'move to
+                # reach E3' at another landing) once per unit, round, kind AND landing (the stop's own "at (x,z)"):
+                # the same landing sent again goes, another one is judged on its own
+                at = re.search(r"\bat \((-?[\d.]+),(-?[\d.]+)\)", txt)
+                key = (self.round_now, str(unit), k, at.groups() if at else None)
                 if key in self.stops_said:
                     self.events.append(f"({txt}: stopped once this round already, so sent)")
                     continue
@@ -7208,6 +7217,15 @@ class Core:
                 if err:
                     # round 12c: the engine refuses this unit's end (Frenzied): stop once with it, never loop
                     return d, f"STOPPED in 'end all' at {d.get('unit')}: {err}"
+                if self._auto_activated and str(d.get("unit")).upper() == self._auto_activated and n > 0:
+                    # (live_setup_g1, fault 4d) a unit the unit choice's only answer activated during this run: its
+                    # end is said apart (it was never the agent's pick)
+                    lab = self._auto_label or self._auto_activated
+                    log.append(
+                        f"end all{'!' if force else ''}: {lab} was activated for you (the unit choice had one answer); "
+                        "its activation is ended too, unused"
+                    )
+                    self._auto_activated = None
                 self._ended.append(str(d.get("unit")))
             elif ty == "action_select_unit":
                 free = [o for o in opts if self._unit_of(o) not in held] if held else opts
@@ -7578,7 +7596,15 @@ class Core:
                 s += f"not now ({self._blocker_note(r.get('why'))})"
                 if r.get("after_move"):
                     m = r["after_move"]
-                    s += f'; after a move to ({_num(m["x"])},{_num(m["z"])}) [{_num(m.get("move"))}"]: {m.get("attack_type")} attack'
+                    dl = m.get("dash") if isinstance(m.get("dash"), dict) else None
+                    # (live_setup_g1, fault 4b) the free (Dash) leg first, then the paid move whose inches are shown:
+                    # said, so the spot is not read as one move of those inches from where the unit stands
+                    s += (
+                        f"; after the free move (Dash) to ({_num(dl.get('x'))},{_num(dl.get('z'))}), then a move"
+                        if dl and dl.get("x") is not None
+                        else "; after a move"
+                    )
+                    s += f' to ({_num(m["x"])},{_num(m["z"])}) [{_num(m.get("move"))}"]: {m.get("attack_type")} attack'
                     s += Core._free_hits(m.get("free_hits"))
                     if m.get("hazard"):
                         s += f" (the path crosses Hazardous {m['hazard']})"
