@@ -10,53 +10,113 @@ It is unofficial, it is not an Anthropic product, and it is the youngest part of
 Claude app  <-- MCP (stdio) -->  mcp_server.py  <-- 127.0.0.1:8766 -->  the mod in Tabletop Simulator
 ```
 
-- `mcp_server.py` is a small local program the Claude app starts. It uses the Python standard library only.
+- `mcp_server.py` is a small local program the Claude app starts. It needs the Python standard library and lupa
+  (a Lua runtime for Python), which runs the game's own rules code outside Tabletop Simulator so the game does not
+  freeze while the AI thinks.
 - The mod connects to it on your own machine. Nothing leaves your computer except what your chat app sends to its
   model, which is the text of the game as that seat sees it.
 - The AI sees only what a player in its seat could see: never your hand, the deck order, a face-down bid or a
   secret choice.
 
-## Setup
+## One-click install (Claude Desktop extension)
 
-You need Python 3.11 or newer ([python.org](https://www.python.org/downloads/)) and a copy of this repository
-(the green "Code" button on GitHub, "Download ZIP", unpacked anywhere; or a git clone). Then one command, in a
-terminal opened in the repository's folder:
+For the Claude desktop app on Windows or macOS, without a terminal, Python or git:
+
+1. Download `malediction.mcpb` from the [releases page](https://github.com/rafaljanwojcik/malediction-engine/releases).
+2. Double-click it (or drag it into the Claude app, or Settings, Extensions, Advanced settings, Install
+   Extension...) and click **Install**. The first install fetches what the connector needs (lupa, and a Python
+   when the computer has none that fits), so it needs the internet and may take a minute or two.
+3. Quit the Claude app completely and start it again, then play as below.
+
+After an update of the Workshop mod, install the newest `malediction.mcpb` the same way (it replaces the old one).
+If Tabletop Simulator keeps its mods outside its usual folders, choose the mod's `.json` file under the extension's
+**Mod file** setting (Settings, Extensions, Malediction).
+
+The extension is the same connector as the one below: it runs on your computer, reads the game's code from the
+Workshop mod and needs lupa. It is a "uv" extension (Claude Desktop sets up its Python with its own copy of uv).
+Developers build it with `python scripts/build_mcpb.py` (writes `dist/malediction.mcpb`; `--validate` runs the
+official `mcpb validate` too); its manifest and Python project are in `packaging/mcpb/`.
+
+## Setup from the repository
+
+You need:
+
+- **Python 3.11 or newer, 64-bit** ([python.org](https://www.python.org/downloads/); 3.12 is a safe choice). On a
+  Mac the command is `python3`, and the `python3` that comes with macOS may be too old: install one from python.org
+  (or Homebrew). On Windows the command is `python`.
+- **git**, and a copy of this repository made with it (first time only):
+
+  ```
+  git clone https://github.com/rafaljanwojcik/malediction-engine.git
+  ```
+
+Then, in a terminal opened in the repository's folder:
 
 ```
-python scripts/agent_bridge/install.py
+git pull
+python3 scripts/agent_bridge/install.py
 ```
 
-It registers the connector with the Claude desktop app, and with Claude Code when that is installed, and tells you
-what it did. Then quit the Claude app completely and start it again.
+(`python` instead of `python3` on Windows.) Then quit the Claude app completely and start it again.
 
-- `python scripts/agent_bridge/install.py --check` shows what is set up and changes nothing.
-- `python scripts/agent_bridge/install.py --uninstall` removes the connector again.
-- `--with-lupa` also installs the optional `lupa` package (same as `pip install lupa` or
-  `uv sync --extra connector`). With it the connector builds the AI's view of the board itself, so the game does
-  not stall while the AI thinks.
+**Or let Claude Code set it up.** Paste this into the Code tab of the Claude desktop app, or into Claude Code in a
+terminal:
 
-What the installer changes: one entry named `malediction` in the desktop app's `claude_desktop_config.json`. Every
-other entry is kept, and the file as it was is saved beside it as `claude_desktop_config.json.before-malediction`.
+> Set up the Malediction connector from https://github.com/rafaljanwojcik/malediction-engine (clone it if needed,
+> run scripts/agent_bridge/install.py, fix any problem it reports), then tell me to restart the Claude app.
+
+**Do this again after every update of the Workshop mod** (`git pull`, the installer, restart the Claude app): the
+connector reads the game's code from the mod on your computer, and the mod and the connector have to speak the same
+version.
+
+What the installer does:
+
+1. Makes the connector its own Python environment in the repository folder (`.connector-venv`). Nothing is
+   installed into your system's Python, so a Python from Homebrew, uv or your Linux distribution works too.
+2. Installs **lupa** into it. lupa is **required**: it lets the connector run its own copy of the game's rules, so
+   Tabletop Simulator does not freeze while the AI takes its turn. If lupa cannot be installed (no ready-made
+   package for your Python, no internet), the installer stops, sets up nothing, and says why and what to do
+   (usually: install Python 3.12 from python.org and run the installer with it).
+3. Registers the connector with the Claude desktop app, and with Claude Code when that is installed: one entry
+   named `malediction` in `claude_desktop_config.json`. Every other entry is kept, and the file as it was is saved
+   beside it as `claude_desktop_config.json.before-malediction`.
+
+Running it again is safe: it only changes what is missing or out of date.
+
+- `python3 scripts/agent_bridge/install.py --check` shows each part (the environment, lupa, the registration, the
+  Workshop mod it found and whether its version matches), with a `fix:` line under anything wrong. It changes
+  nothing.
+- `python3 scripts/agent_bridge/install.py --uninstall` removes the registration and the environment.
+- `--mod-file PATH` names the mod file when Tabletop Simulator keeps its mods somewhere the connector does not look
+  (it looks in `Documents/My Games/Tabletop Simulator/Mods` on Windows, `~/Library/Tabletop Simulator/Mods` on a
+  Mac, `~/.local/share/Tabletop Simulator/Mods` on Linux, and the Steam install folder).
+
 If you move or delete the repository folder later, run the installer again from the new place (or `--uninstall`).
+
+### When the connector cannot play
+
+The connector refuses a game it cannot run its own copy of, rather than let Tabletop Simulator freeze on every AI
+turn. The pairing panel in the game says so, and Claude tells you why and what to do. The usual fixes:
+
+- *the mod is newer than the connector's copy of the repository*: `git pull`, run the installer, restart the Claude
+  app;
+- *the connector's copy is newer than the mod*: restart Tabletop Simulator so Steam updates the mod, load it again
+  and start a new game;
+- *lupa is missing*: run the installer again (it says what stops it).
 
 <details>
 <summary>Doing it by hand</summary>
 
-- **Claude Code:** `claude mcp add --scope user malediction -- python /path/to/repo/scripts/agent_bridge/mcp_server.py`
-- **Claude desktop app:** Settings, Developer, Edit Config, and add:
+Make a virtual environment, install lupa into it, and register that environment's Python:
 
-  ```json
-  {
-    "mcpServers": {
-      "malediction": {
-        "command": "python",
-        "args": ["/path/to/repo/scripts/agent_bridge/mcp_server.py"]
-      }
-    }
-  }
-  ```
+```
+python3 -m venv .connector-venv
+.connector-venv/bin/python -m pip install "lupa>=2.0"        # .connector-venv\Scripts\python.exe on Windows
+claude mcp add --scope user malediction -- /path/to/repo/.connector-venv/bin/python /path/to/repo/scripts/agent_bridge/mcp_server.py
+```
 
-  Use the full path to your Python if `python` is not on the app's PATH. Restart the app afterwards.
+For the desktop app: Settings, Developer, Edit Config, and add the same command and script under `mcpServers`
+as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwards.
 
 </details>
 
@@ -75,6 +135,9 @@ If you move or delete the repository folder later, run the installer again from 
   whole headless game through it.
 - `HANDBOOK.md` and `DECKS.md`: what the AI is given to read.
 - `tests/`: `python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"`.
+- Developers only: `AGENT_BRIDGE_ALLOW_SLOW=1` lets a game start without the mirror (the mod then builds the AI's
+  decisions itself, slowly), and `MALEDICTION_MOD_FILE` names the save or built `global.lua` to read the game's code
+  from. A build you push with `tts_test_bridge.py` is mirrored from this folder's own code.
 
-Design and history: `docs/dev/agent_bridge.md`. Ways a player without Python could install it, none built yet:
-`docs/dev/agent_distribution_options.md`.
+Design and history: `docs/dev/agent_bridge.md`. Ways a player without Python could install it (the desktop
+extension above is the one built): `docs/dev/agent_distribution_options.md`.

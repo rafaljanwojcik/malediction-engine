@@ -116,6 +116,14 @@ def mirror_files(filenames):
 # boots on), relative to the repository root: the stamp covers them too, so a bridge whose host differs is another code
 MIRROR_EXTRA = ("scripts/agent_bridge/mirror_host.lua", "spec/tts_mock.lua")
 
+# The mirror protocol: what a mod's engine modules expect of the bridge-side files the mirror runs them on
+# (MIRROR_EXTRA) and of the snapshot format. The bridge takes the engine modules from the player's installed mod
+# (scripts/agent_bridge/mirror.py) and its host and mock from its own copy of the repository, so it mirrors a mod
+# built by another commit only when both name the same protocol. Bump it when a change to mirror_host.lua,
+# spec/tts_mock.lua or the snapshot means a mod built before the change can no longer be mirrored by the new host,
+# or the reverse. scripts/agent_bridge/tests/test_mod_source.py pins mirror_host.lua's hash to it.
+MIRROR_PROTOCOL = 1
+
 
 def mirror_sources(lua_dir, filenames):
     """S178 round 3: the mirror's sources, read ONCE: [(name, bytes)] -- "lua/<module>" for each mirrored module in
@@ -140,6 +148,41 @@ def stamp_of(sources):
         h.update(data.replace(b"\r\n", b"\n"))
         h.update(b"\0")
     return h.hexdigest()[:16]
+
+
+# split_built_script: a section marker as concatenate_lua writes it (at the start, or after the blank line that joins
+# two sections), a module's name, and the lines written after agent_snapshot.lua
+SECTION_MARKER_RE = re.compile(r"(?:\A|\n\n)-- ===== (.+?) =====\n")
+MODULE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.lua$")
+STAMP_TAIL_RE = re.compile(r'\n\nAgentSnapshot\.CODE = "([0-9a-f]*)"\n(?:AgentSnapshot\.MIRROR_PROTOCOL = (\d+)\n)?\Z')
+
+
+def split_built_script(script):
+    """The inverse of concatenate_lua, for the agent bridge's mirror: a built Global script (a mod's LuaScript, dev
+    or release) -> (module names in build order, {name: text}, its AgentSnapshot.CODE stamp or None, its
+    MIRROR_PROTOCOL or None). A module's text is its file's text with LF line ends (stamp_of normalises line ends the
+    same way). The sections that are not modules (the release flag, the author's Global, the install calls) are left
+    out. A module named twice is an error (ValueError)."""
+    text = script.replace("\r\n", "\n")
+    marks = list(SECTION_MARKER_RE.finditer(text))
+    order, modules, code, protocol = [], {}, None, None
+    for i, m in enumerate(marks):
+        name = m.group(1)
+        if not MODULE_NAME_RE.match(name):
+            continue
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        body = text[m.end() : end]
+        if name == SNAPSHOT_FILE:
+            tail = STAMP_TAIL_RE.search(body)
+            if tail:
+                body = body[: tail.start()]
+                code = tail.group(1) or None
+                protocol = int(tail.group(2)) if tail.group(2) else None
+        if name in modules:
+            raise ValueError(f"module {name} appears twice in the script")
+        order.append(name)
+        modules[name] = body
+    return order, modules, code, protocol
 
 
 def code_stamp(lua_dir, filenames):
@@ -175,8 +218,9 @@ def concatenate_lua(lua_dir, filenames, author_text=None, release=False):
         marker = f"-- ===== {filename} ====="
         sections.append(f"{marker}\n{content}")
         if filename == SNAPSHOT_FILE:
-            # S178 mirror: the engine code's stamp; the agent bridge mirrors only a mod whose stamp is its own
-            sections.append(f'AgentSnapshot.CODE = "{stamp}"\n')
+            # S178 mirror: the engine code's stamp, and the mirror protocol this build speaks (MIRROR_PROTOCOL);
+            # split_built_script reads both back
+            sections.append(f'AgentSnapshot.CODE = "{stamp}"\nAgentSnapshot.MIRROR_PROTOCOL = {MIRROR_PROTOCOL}\n')
         if author_text is not None and filename == ENGINE_MODE_FILE:
             sections.append(author_block(author_text))
             sections.append(f"{EXPORT_MARKER}\n{EXPORT_CALL}\n")

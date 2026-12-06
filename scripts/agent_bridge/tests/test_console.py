@@ -302,7 +302,7 @@ class TestRead(unittest.TestCase):
 
 
 class TestConsoleRound4(unittest.TestCase):
-    """Every decision a human seat makes reaches the agent, with every legal answer (seed 3, option 1 throughout);
+    """Every decision a human seat makes reaches the agent, with every legal answer (seed 5, option 1 throughout);
     the session records every request and reply in the game folder and flags automatic answers."""
 
     @classmethod
@@ -313,7 +313,10 @@ class TestConsoleRound4(unittest.TestCase):
 
         cls.dir = Path(tempfile.mkdtemp(prefix="ab_r4_"))
         cls.s = Session(workdir=cls.dir)
-        cls.s.call("start_game", {"seed": 3})
+        # AMENDED S193: seed 3 -> 5. The movement sub-cell fallback (routes the lattice refused) changes the seed-3
+        # game's course so no andravons_protection is ever raised for either seat (proved by toggling the fallback
+        # off); seed 5 reaches every decision this class checks
+        cls.s.call("start_game", {"seed": 5})
         cls.alarms = []
         real = cls.s.core.adapter.answer
 

@@ -44,13 +44,21 @@ the legacies only Andravon's Protection writes a line of its own. Check each aga
 
 **Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
-under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05: on the owner's Mac (git clone of main
-1aeeda4, Python 3.12) `install.py` registered the connector with the Claude desktop app and Claude Code, TTS reached
-it at 127.0.0.1:8766, pairing worked and a game played correctly. Still owed: one real run on the packaged Windows
+under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05 (old installer): on the owner's Mac (git clone of main
+1aeeda4, Python 3.12) `install.py` registered the connector, TTS reached it at 127.0.0.1:8766, pairing worked and a
+game played correctly. The installer now makes its own environment and installs lupa (2026-12-05); it was run for
+real on Windows against a scratch config only. Still owed: the new installer on the Mac and on the packaged Windows
 build, a person following the README on a machine that never had Python or the connector (the python.org install
-step), the "Download ZIP" route, a run with lupa installed, and a run from a fresh Python (no earlier packages).
+step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
+
+**A Workshop update is needed before the connector can play the Workshop release.** The release of 2026-12-04
+(`3850136294`, code `312f428f4ee3445b`) was built before `MIRROR_PROTOCOL` existed, and its modules on today's
+mirror host do not reproduce its stamp, so a connector from this branch refuses it (the player is told to update
+the mod). Upload a release built from this branch, then run the Mac check: on the Mac, `git pull`,
+`python3 scripts/agent_bridge/install.py`, `--check` shows the mod "can play it", restart the Claude app, a game
+against Hard with no freeze on AI turns. Source: connector setup, 2026-12-05.
 
 **A route with no Python at all.** The installer still needs Python and a copy of the repository. The owner
 leaned to an extension file with no `.exe`; options in `docs/dev/agent_distribution_options.md`. Source: owner,

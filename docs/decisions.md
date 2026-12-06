@@ -124,8 +124,23 @@ Levels and the connector:
 - **The agent's text states facts, gains as well as risks; the PLAY line is the one deliberate steer**, towards
   proactive play even at poor odds. Owner, 2026-11-22 ("the bot is supposed to play, even if it's highly likely it
   will lose").
-- **`lupa` is optional.** With it the agent's view is built outside TTS (the mirror), so TTS does not freeze; without
-  it the mod builds each decision itself. Owner, 2026-11-24.
+- **`lupa` is required** (replaces "optional", 2026-11-24). Without the mirror the mod built every decision itself
+  and froze the game on each AI turn, so the connector does not play without it: the installer stops when lupa
+  cannot be installed, no TTS game starts without it, and a pairing the mirror cannot serve (other game code, another
+  `MIRROR_PROTOCOL`) is refused with the fix; after repeated mirror build failures the mod pauses the seat
+  instead of building the decisions itself. `AGENT_BRIDGE_ALLOW_SLOW=1` is for developers and tests only. Owner,
+  2026-12-05.
+- **The mirror runs the installed mod's engine code**, on the repository's own host and mock, so a player's clone
+  and the Workshop mod need not be the same commit, only the same `MIRROR_PROTOCOL`. Owner, 2026-12-05.
+- **The mirror runs its engine code sandboxed** (security review, 2026-12-05): the code may come from a file on disk,
+  so the lupa runtime has no Python bridge (no `python.eval`, no builtins, no attribute access, the `python` table
+  removed), chunks load as text only, and the globals are cut to what TTS's MoonSharp offers (no `io`, `os` but
+  `time` / `clock` / `date`, no `load`, `require`, `package`, `debug`, `getfenv`, `dofile`, `string.dump`; `print`
+  is silent). Only the mirror's own host keeps the real functions, in an environment no global reaches. Residual
+  risk, accepted: a malicious mod can still compute wrong answers for its own game, and burn CPU or memory within
+  bounds: 3 GB per runtime (`max_memory`), 120 s per snapshot load or body build and the query budget per query
+  (count hooks). Code that loops inside a coroutine, or in a LuaJIT-compiled trace, escapes the count hook; the mod's
+  own stall timers then hand the decision to the built-in bot and, past the fail cap, pause the seat.
 
 Hidden information (anything an AI seat reads):
 - **An AI seat sees only what a player in that seat could see.** Every choice type and spell slot is classified

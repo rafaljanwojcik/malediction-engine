@@ -120,6 +120,8 @@ do
         -- mirror_pending: a capture under way ({ packet, serial, job, chain }; round 7, K-A: its chain owns it);
         -- mirror_terrain: the terrain the bridge holds
         AL.mirror = false
+        -- (connector setup) the bridge allows the slow path (AGENT_BRIDGE_ALLOW_SLOW; its hello's mirror.slow_ok)
+        AL.mirror_slow_ok = false
         AL.mirror_cur = nil
         AL.mirror_pending = nil
         AL.mirror_posting = nil
@@ -1041,6 +1043,11 @@ do
         -- S178 mirror: the bridge builds the body (and the rows) from a snapshot
         if AL._mirror_ok(packet) then
             AL._mirror_send(packet)
+            return
+        end
+        -- (connector setup) a mirror past its fail cap never falls back to building here, unless the bridge allows it
+        if AL.mirror == true and AL.mirror_fails >= AL.MIRROR_FAIL_CAP and not AL.mirror_slow_ok then
+            AL._mirror_pause(nil)
             return
         end
         AL._sink_local(packet)
@@ -2117,14 +2124,18 @@ do
                     .. "); the agent keeps the next ones."
             )
         end
-        if AL.mirror_fails == AL.MIRROR_FAIL_CAP then
+        -- (connector setup, owner ruling 2026-12-05) at the cap the seat PAUSES: the mod never builds the agent's
+        -- decisions itself (that froze the game on every AI turn). Only a bridge started with AGENT_BRIDGE_ALLOW_SLOW
+        -- (its hello said mirror.slow_ok) lets the game build them, as before.
+        local pause = off and not AL.mirror_slow_ok
+        if AL.mirror_fails == AL.MIRROR_FAIL_CAP and not pause then
             AL._say(
                 "[Agent] The agent bridge could not build "
                     .. AL.MIRROR_FAIL_CAP
                     .. " decisions in a row; the game builds them itself from now on (it may pause briefly)."
             )
         end
-        AL._post("/decided_by_bot", {
+        local tell = {
             game_id = AL.game_id,
             id = packet.id,
             gen = packet.gen,
@@ -2133,7 +2144,8 @@ do
             -- the agent reads only `reason`)
             detail = type(detail) == "string" and detail:sub(1, 200) or nil,
             mirror_off = off or nil,
-        })
+            paused = pause or nil,
+        }
         local parked = AL.mirror_parked
         AL.mirror_parked = nil
         if parked and tonumber(parked.id) == packet.id then
@@ -2141,7 +2153,29 @@ do
         elseif parked then
             AL._drop_parked(parked, "that decision is no longer open: read the current one")
         end
+        if pause then
+            AL._mirror_pause(tell)
+            return true
+        end
+        AL._post("/decided_by_bot", tell)
         return true
+    end
+
+    AL.MIRROR_PAUSE_LINE = "The AI connector cannot play: it could not build "
+        .. AL.MIRROR_FAIL_CAP
+        .. " of the AI's decisions in a row. Restart the Claude app (or run its installer with --check), pair again, "
+        .. "and report the connector's log if it happens again."
+
+    ---(connector setup) The mirror failed AL.MIRROR_FAIL_CAP times in a row and the bridge does not allow the slow
+    ---path: the bridge is told (`tell`, sent at once: the queue goes with the token), the link is dropped and the
+    ---seat waits on the pairing panel, which shows AL.MIRROR_PAUSE_LINE (also said in the chat). A new pairing's
+    ---hello starts the count again.
+    function AL._mirror_pause(tell)
+        if tell then
+            AL._request("/decided_by_bot", tell, function() end)
+        end
+        AL._token_refused(AL.MIRROR_PAUSE_LINE)
+        AL._say("[Agent] " .. AL.MIRROR_PAUSE_LINE)
     end
 
     ---Apply one write-back (a decoded JSON object, AgentSnapshot.apply_writeback) to the decision whose snapshot
@@ -2569,7 +2603,13 @@ do
                     AL.disarm()
                     return
                 end
-                AL._token_refused()
+                -- (connector setup, 2026-12-05) the bridge cannot play this game (no lupa, or other game code than
+                -- its own): its words go on the panel and into the chat; the seat waits for a pairing that works
+                local why = type(r) == "table" and type(r.refused) == "string" and r.refused:sub(1, 600) or nil
+                AL._token_refused(why)
+                if why then
+                    AL._say("[Agent] " .. why)
+                end
                 return
             end
             if status == 409 then
@@ -2616,6 +2656,7 @@ do
                 and type(stamp) == "string"
                 and stamp ~= ""
                 and r.mirror.stamp == stamp
+            AL.mirror_slow_ok = type(r.mirror) == "table" and r.mirror.slow_ok == true
             -- (the decision the bridge holds stays: write-backs a resumed link still owes for it apply; the item is
             -- sent again anyway, under a new capture serial)
             AL.mirror_terrain, AL.mirror_fails = nil, 0

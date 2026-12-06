@@ -275,7 +275,9 @@ class TestMcpModTools(unittest.TestCase):
         self.assertFalse(err, text)
         self.assertIn("PAIRING CODE " + code_of(ad), text)
         self.assertNotEqual(code_of(ad), None)
-        # the code it shows pairs the mod, over real HTTP
+        # the code it shows pairs the mod, over real HTTP. (connector setup) FakeMod names no code stamp, which a real
+        # bridge refuses (the mirror is required: test_mod_source.py); this test is about the MCP tools
+        ad.require_mirror = False
         mod = FakeMod(ad.server.port)
         self.assertTrue(mod.pair(code_of(ad))["ok"])
         self.assertIsNotNone(first)

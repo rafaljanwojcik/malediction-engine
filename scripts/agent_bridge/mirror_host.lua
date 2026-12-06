@@ -83,7 +83,8 @@ function Mirror.boot(root, opts)
     local function run(rel)
         local src = srcs and srcs[rel]
         if src then
-            return assert(load(src, "@" .. rel))()
+            -- (security review) as text only, in the global (sandboxed) environment: mirror.py _BOOT
+            return assert(load(src, "@" .. rel, "t"))()
         end
         assert(srcs == nil, "agent mirror: a source the stamp does not cover: " .. rel)
         return dofile(root .. "/" .. rel)

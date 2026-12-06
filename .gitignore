@@ -1,5 +1,6 @@
 # build output and caches
 build/
+dist/
 scripts/cache/
 __pycache__/
 *.pyc
@@ -20,3 +21,7 @@ scripts/tutorial_voice.py
 scripts/policy
 data/play_tests
 data/policy_testset
+
+# the Claude connector's own Python environment (scripts/agent_bridge/install.py)
+.connector-venv/
+*.egg-info/
