@@ -132,7 +132,8 @@ local function husk(id, x, z)
 end
 
 local function set_target(pk, c)
-    Bot._setup_target = { epoch = State._game_epoch, [pk] = c }
+    -- S194: a target holds for the board it was chosen on (Bot.setup_target)
+    Bot._setup_target = { epoch = State._game_epoch, [pk] = c, at = { [pk] = Bot._setup_board_key() } }
 end
 
 ---Each pairing's capped path race once a husk is at `p` (nil: as it stands),
@@ -238,7 +239,7 @@ describe("S193 D mutation cover", function()
         assert.are.equal(8, SetupEval.W.race_cap)
         assert.are.equal(3, Bot.SETUP_PICK_TEMPO)
         assert.are.equal(16, Bot.SETUP_PICK_CLAIM_W)
-        assert.are.equal(10, Bot.SETUP_PICK_CLAIM_R)
+        assert.are.equal(12, Bot.SETUP_PICK_CLAIM_R) -- S194: was 10
         assert.are.equal(4, Bot.SETUP_PICK_NEAR_W)
         assert.are.equal(8, Bot.SETUP_PICK_NEAR_R)
         assert.are.equal(1, Bot.SETUP_PICK_HOLD_W)
@@ -249,17 +250,17 @@ describe("S193 D mutation cover", function()
         -- = 0.5, x 4 = 2; hold 1 -> 7
         near(Bot._setup_husk_worth(2, 6, true, false), 7)
         near(Bot._setup_husk_worth(2, 6, true, false, false), 7)
-        -- corner pick: race 6 - 2 - 3 = 1; near (10-2)/10 - (10-6)/10 = 0.4, x 16
-        -- = 6.4; hold 1 -> 8.4
-        near(Bot._setup_husk_worth(2, 6, true, false, true), 8.4)
+        -- corner pick: race 6 - 2 - 3 = 1; near (12-2)/12 - (12-6)/12 = 1/3, x 16
+        -- = 16/3; hold 1 -> 2 + 16/3
+        near(Bot._setup_husk_worth(2, 6, true, false, true), 2 + 16 / 3)
         -- only c reaches it (dc 3): race = cap 8 (no tempo); spot near 5/8 x 4 =
-        -- 2.5 -> 10.5; pick near 7/10 x 16 = 11.2 -> 19.2
+        -- 2.5 -> 10.5; pick near 9/12 x 16 = 12 -> 20
         near(Bot._setup_husk_worth(3, nil, false, false), 10.5)
-        near(Bot._setup_husk_worth(3, nil, false, false, true), 19.2)
-        -- dc 9 (outside the spot's 8" radius, inside the pick's 10"): the spot's
-        -- near term is 0 -- race 20 - 9 capped 8 -> 8; the pick's 1/10 x 16 -> 9.6
+        near(Bot._setup_husk_worth(3, nil, false, false, true), 20)
+        -- dc 9 (outside the spot's 8" radius, inside the pick's 12"): the spot's
+        -- near term is 0 -- race 20 - 9 capped 8 -> 8; the pick's 3/12 x 16 -> 12
         near(Bot._setup_husk_worth(9, 20, false, false), 8)
-        near(Bot._setup_husk_worth(9, 20, false, false, true), 9.6)
+        near(Bot._setup_husk_worth(9, 20, false, false, true), 12)
     end)
 
     it("H6: the first husk on an empty board leans STRICTLY toward the target", function()

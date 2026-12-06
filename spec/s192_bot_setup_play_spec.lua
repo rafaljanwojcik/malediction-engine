@@ -240,7 +240,8 @@ local function d2(x, z, c)
 end
 
 local function set_target(pk, c)
-    Bot._setup_target = { epoch = State._game_epoch, [pk] = c }
+    -- S194: a target holds for the board it was chosen on (Bot.setup_target)
+    Bot._setup_target = { epoch = State._game_epoch, [pk] = c, at = { [pk] = Bot._setup_board_key() } }
 end
 
 before_each(function()
@@ -362,7 +363,7 @@ end)
 
 -- =========================================================================
 describe("S192 B1 T -- the target corner", function()
-    it("is argmax corner_value, chosen at the first placement decision and kept for the game", function()
+    it("is the pick's argmax, chosen at each placement turn on the board as it stands", function()
         -- corner 1 boxed in for a large base: corner 4 is best (s192 board 3)
         board_piece("londriel", 4, 7, 11.0, 90)
         board_piece("morrida", 4, 7, 6.8, 90)
@@ -374,14 +375,19 @@ describe("S192 B1 T -- the target corner", function()
         assert.is_table(Bot._setup_target)
         assert.are.equal(4, Bot._setup_target.player2)
         assert.are.equal(4, Bot.setup_target("player2"))
-        -- the board changes: the target stays
+        -- the board unchanged: the same target, not chosen again
+        assert.are.equal(1, Bot._setup_target.turns.player2)
+        -- the board changes (S194; it stayed before): corner 4 boxed now, so
+        -- its opposite 1 is the pick; the first turn's target is kept apart
         Terrain.reset()
         State.terrain_pieces = {}
         board_piece("londriel", 4, -7, -11.0, 90)
         board_piece("morrida", 4, -7, -6.8, 90)
         board_piece("polinore", 4, -11.0, -7, 0)
         SetupEval.clear_cache()
-        assert.are.equal(4, Bot.setup_target("player2"))
+        assert.are.equal(1, Bot.setup_target("player2"))
+        assert.are.equal(4, Bot._setup_target.first.player2)
+        assert.are.equal(2, Bot._setup_target.turns.player2)
         -- a new game chooses again
         State.init()
         State.terrain_pieces = {}

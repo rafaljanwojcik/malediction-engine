@@ -193,6 +193,16 @@ local function read_target(pk)
     if c and c >= 1 and c <= 4 then
         out.corner = c
     end
+    -- S194: the target is re-chosen at each placement turn; the first turn's
+    -- (the terrain's aim) and how many times it was chosen
+    local first = type(st.first) == "table" and tonumber(st.first[pk]) or nil
+    if first and first >= 1 and first <= 4 then
+        out.first = first
+    end
+    local turns = type(st.turns) == "table" and tonumber(st.turns[pk]) or nil
+    if turns then
+        out.turns = turns
+    end
     return out
 end
 
@@ -245,6 +255,14 @@ function SP.install(res)
         faults = 0,
     }
     res.setup = S
+    -- S194: CPU seconds from the probe's install (the game's start) to the end
+    -- of placement (cpu_place) and to the corner choice (cpu_setup)
+    local os_ = rawget(_G, "os")
+    local clock = type(os_) == "table" and os_.clock or nil
+    local t0 = clock and clock() or nil
+    local function since()
+        return (clock and t0) and (math.floor((clock() - t0) * 1000 + 0.5) / 1000) or nil
+    end
     local placed_by, order_of = {}, {}
     local saved = {}
     local function wrap(mod, name, fn)
@@ -308,6 +326,7 @@ function SP.install(res)
 
     local function board_snapshot()
         commit(current)
+        S.cpu_place = since()
         S.complete = true
         S.terrain_first = nil
         S.husk_first = nil
@@ -408,6 +427,7 @@ function SP.install(res)
                     end
                     S.initiative = State.initiative
                     S.targets.final = read_targets()
+                    S.cpu_setup = since()
                 end)
                 return cb(...)
             end
