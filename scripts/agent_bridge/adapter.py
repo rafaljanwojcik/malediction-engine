@@ -117,6 +117,11 @@ class GameAdapter:
         ev = self.interrupt
         return ev is not None and ev.is_set()
 
+    def answer_pending(self) -> bool:
+        """(live_g3, fault 1) an answer of this seat is out and the game has not confirmed it yet (no ack, no next
+        decision): a slow TTS, never the opponent's turn. Adapters whose answers are confirmed in the call: never."""
+        return False
+
     def start(self) -> None:
         raise NotImplementedError
 

@@ -63,7 +63,9 @@ leaned to an extension file with no `.exe`; options in `docs/dev/agent_distribut
 
 **Live checks still owed.** One real Save and Load of an agent game by a person (the reload driver could not prove
 it); the fixes for bids refused as unchanged, CLI timeouts and query timeouts on a slow table. Source: the connector's
-third live drive (2026-11-22).
+third live drive (2026-11-22). And a slow-game plan in a live game: a plan whose step the game confirms late reads
+`PAUSED` and the next wait carries the rest out (`RESUMED`), never "the opponent decides" (live_g3 fix, 2026-12-06;
+docs/dev/agent_bridge.md "Live game live_g3").
 
 **Stale bot plans force the slow path.** `Bot._m6_plan` (`S2.plan`) and `Bot._tether_plan` (`M5.tether_plan`) are
 not cleared between activations, so a leftover plan of the built-in bot can trap the agent's own relic, skill or
@@ -273,6 +275,11 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 - Cursed Resolve and a spell cancelled by a counter (the less certain half of a delegated ruling).
 - Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
 - Duplicate finding no copy: the "no copy left" line is public. Private instead?
+- Rebounding Throw ("An ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6
+  inches"): may an ally with RNG 0 (most units) make this attack, the card's 6 inches standing in for its range? The
+  engine says no (S31 fix round F17: the thrower needs RNG above 0 and line of sight, within min(RNG, 6) inches; rules:
+  "0 = melee only, but can gain range from effects", FAQ: a RNG 0 unit that gains bonus RNG may). Auric's deck has no
+  RNG source, so the card is dead there (live_g3 M6, 2026-12-06).
 - Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
   retaliation-provoked free hit is the uncertain half), Spell Immunity against untargeted spells, and Warding
   Insight's placement being public. Listed in `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.

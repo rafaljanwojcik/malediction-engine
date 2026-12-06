@@ -269,7 +269,6 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - When you must score, a low-odds attack that risks little beats a certain draw.
 - Every reply comes within 75 s; a longer call reads `STILL RUNNING` (or the CLI's `still waiting`): call `wait`,
   which returns the reply. A newer call of your seat releases an older one still waiting.
-
 ## The scoreless middle (every agent-vs-agent game so far)
 - The side that must score needs points before the short Refresh: start the push early. A push plan:
   - Arrive together: a group attack is a sequence of single activations (they alternate), so move the group in

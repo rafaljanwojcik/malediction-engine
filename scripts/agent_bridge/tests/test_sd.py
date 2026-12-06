@@ -728,13 +728,14 @@ class TestFixRound(unittest.TestCase):
         ad.new_code()
         self.pair()
         ad.notices()
-        self.clk.t += 59
+        # (live_g3, fault 2) a live TTS froze 78-91 s by the bot's thinking: MOD_GONE_S (180 s), not 3 poll holds
+        self.clk.t += 179
         ad.decision(0.01)
         self.assertFalse(any("not heard" in s for s in ad.notices()))
         self.clk.t += 2
         ad.decision(0.01)
         notes = ad.notices()
-        self.assertTrue(any("not heard from the TTS mod for 1:01" in s for s in notes), notes)
+        self.assertTrue(any("not heard from the TTS mod for 3:01" in s for s in notes), notes)
         ad.decision(0.01)
         self.assertFalse(any("not heard" in s for s in ad.notices()), "once per silence")
 

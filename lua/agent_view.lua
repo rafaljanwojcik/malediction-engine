@@ -1330,8 +1330,9 @@ do
     ---Can `seat` aim spell `def` at anything now? Its unit slots are walked in order with the card's own slot
     ---filters (filter + candidate_filter, which may read the earlier answers: Rebounding Throw's enemy must be in the
     ---thrower's ranged attack); a slot of another kind, an optional slot or any error counts as answerable (falls
-    ---open, like Phases._slot_has_candidates). false only when no unit chain fits.
-    function AB.spell_has_targets(seat, def)
+    ---open, like Phases._slot_has_candidates). false only when no unit chain fits. `first` (live_g3): only chains
+    ---whose first unit answer is that unit (combos' "spell on it").
+    function AB.spell_has_targets(seat, def, first)
         local slots = type(def.target_slots) == "table" and def.target_slots or nil
         if not slots then
             if not def.target_filter or not Phases then
@@ -1407,7 +1408,17 @@ do
                 return true
             end
             local ec = engine_cands(slot, i, answers)
-            for _, uid in ipairs(ec or cands(slot)) do
+            local list = ec or cands(slot)
+            if i == 1 and first ~= nil then
+                local only = {}
+                for _, uid in ipairs(list) do
+                    if uid == first then
+                        only[1] = uid
+                    end
+                end
+                list = only
+            end
+            for _, uid in ipairs(list) do
                 budget = budget - 1
                 if budget <= 0 then
                     return true
@@ -3120,6 +3131,25 @@ do
     ---Round 17 (review14b K1): the Dash route's two legs by the engine's own move check (Movement.validate_move): the
     ---free leg from where the unit stands, then the second leg with the unit put at the free leg's end. nil when both
     ---pass, else the refusal's words.
+    function AB.rounded_leg(uid, lx, lz)
+        local u = State.units[uid]
+        if not (u and u.position) then
+            return nil, nil
+        end
+        local ux, uz = xz(u.position)
+        local y = u.position[2] or u.position.y or 1.1
+        local dist = math.sqrt((lx - ux) ^ 2 + (lz - uz) ^ 2)
+        for k = 0, 5 do
+            local f = (dist > 1e-6) and math.max(0, (dist - Movement.to_tts(0.1 * k)) / dist) or 0
+            local px, pz = r1(ux + (lx - ux) * f), r1(lz and (uz + (lz - uz) * f))
+            local ok, v = pcall(AB.vm, uid, { px, y, pz })
+            if ok and type(v) == "table" and v.valid then
+                return px, pz
+            end
+        end
+        return nil, nil
+    end
+
     function AB.dash_route_refusal(uid, dash, am)
         local u = State.units[uid]
         if not (u and u.position and Movement and Movement.validate_move) then
@@ -3662,6 +3692,12 @@ do
                         lx, lz = leg.x, leg.z
                     end
                     if lx then
+                        -- PR #35 board (seed 3): the leg ends at full SPD and is sent as shown, rounded to 0.1; a
+                        -- rounded point past the SPD was refused ("exceeds speed"). The leg is the rounded point the
+                        -- move check takes, walked back toward the unit 0.1" at a time (up to 0.5")
+                        lx, lz = AB.rounded_leg(uid, lx, lz)
+                    end
+                    if lx then
                         local old = u.position
                         probe_put(u, { lx, (old[2] or old.y or 1.1), lz })
                         local okp, p = pcall(AB.reach_point, uid, eid)
@@ -3864,9 +3900,13 @@ do
             AB.attach_closes_in(res, pk, entry.card_name, p, r)
             return res
         end
+        -- PR #35 board (seed 11): the point farthest from the enemy closed in M1 ("no legal move once placed here")
+        -- and the step stopped there while other points next to M1 did not: a point that boxes in no unit of the seat
+        -- (AB.deploy_closes_in, the placed unit included) is taken first; one that does only when every point does
+        local boxed = nil
         for _, gap in ipairs({ 0.2, 0.5, 0.8 }) do
             local ring = Movement.to_tts(radius(u) + r + gap)
-            local best, bd = nil, nil
+            local cands = {}
             for k = 0, 15 do
                 local a = 2 * math.pi * k / 16
                 local p = { ux + math.cos(a) * ring, 1.1, uz + math.sin(a) * ring }
@@ -3877,18 +3917,28 @@ do
                     local eng = AB.engaged_near(pk, p, r)
                     if #eng == 0 then
                         local f = far(p, r)
-                        local d = f and f.d or 1e9
-                        if not bd or d > bd + 1e-6 then
-                            best, bd = p, d
-                        end
+                        cands[#cands + 1] = { p = p, d = f and f.d or 1e9, k = k }
                     else
                         wet = wet or { p = p, eng = eng }
                     end
                 end
             end
-            if best then
-                return result(best, nil)
+            table.sort(cands, function(a, b)
+                if math.abs(a.d - b.d) > 1e-6 then
+                    return a.d > b.d
+                end
+                return a.k < b.k
+            end)
+            for _, c in ipairs(cands) do
+                local okc, codes, self_closed = pcall(AB.deploy_closes_in, pk, entry.card_name, c.p, r, true)
+                if not (okc and type(codes) == "table") or (#codes == 0 and not self_closed) then
+                    return result(c.p, nil)
+                end
+                boxed = boxed or c.p
             end
+        end
+        if boxed then
+            return result(boxed, nil)
         end
         if wet then
             wet = result(wet.p, wet.eng)
@@ -15808,6 +15858,12 @@ do
                 .. cost_of(ctx.card)
                 .. "), the top card of your deck"
                 .. (fact and ("; " .. fact:gsub("^DECK: this takes", "DECK: discarding it takes")) or "")
+        elseif ty == "deploy_equip_select" and AB.has_legacy(item.pk, "Hammerhaft's Heritage") then
+            -- live_g3: the draws came after 'done', which the agent read as late. The engine is right (FAQ WILL OF THE
+            -- FORGE, phases.lua Phases._deploy_player_done -> Legacies.flush_deploy_hammerhaft)
+            out[#out + 1] = "Hammerhaft's Heritage: the card draw for each item you play in deployment is offered after "
+                .. "this deploy step ends (after 'done'), one prompt per item, not at each equip (FAQ WILL OF THE "
+                .. "FORGE: after all cards have been played)"
         end
         if ty == "setup_bid" then
             out[#out + 1] = 'RULES 3.7: "Players bid to choose EITHER their deployment zone OR initiative for round 1. '
@@ -20689,7 +20745,26 @@ do
                 for _, t in ipairs(okt and type(ts) == "table" and ts or {}) do
                     on_it = on_it or ((type(t) == "table" and (t.unit_id or t.id) or t) == uid)
                 end
-                if on_it then
+                local not_now = nil
+                if on_it and type(def.target_slots) == "table" then
+                    -- live_g3: the card's first filter is not the cast: every unit slot after it must have an answer
+                    -- with this unit first (Rebounding Throw's enemy must be in the thrower's ranged attack; the
+                    -- action menu said NOT OFFERED while this line said "spell on it")
+                    local okh, has = pcall(AB.spell_has_targets, seat, def, uid)
+                    if okh and has == false then
+                        not_now = "no valid target with it"
+                        for k = 2, #def.target_slots do
+                            local sl = def.target_slots[k]
+                            if type(sl) == "table" and type(sl.empty_reason) == "string" then
+                                not_now = sl.empty_reason
+                                break
+                            end
+                        end
+                    end
+                end
+                if not_now then
+                    lines[#lines + 1] = "  spell on it, not now: " .. card .. " (" .. not_now .. ")"
+                elseif on_it then
                     local gt = AB.grant_terms(card)
                     lines[#lines + 1] = "  spell on it: "
                         .. card

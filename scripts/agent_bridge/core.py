@@ -1690,6 +1690,10 @@ class Core:
         self.trail = lambda fn, args, reply: None  # set by the session: the agent-facing record
         self.seat: str | None = None
         self.alarms: list[str] = []  # what the enemy did to the agent's units since the plan's last activation
+        # (live_g3, fault 1) a plan whose last sent step the game had not confirmed when the act returned (a slow TTS):
+        # its remaining steps, carried out by the next wait when the confirmation and this seat's next decision come
+        self.paused_plan: dict | None = None
+        self._ans_round = None  # the round of this seat's last answered decision
         self.stat_keys: dict = {}  # unit id -> its printed-stats part, shown again only when it changes
         self.score: tuple | None = None  # (your mastery, the enemy's, the win mark) of the last view
         self.hand_types: dict = {}  # card name (lower case) -> its type, from the last view's hand
@@ -1903,6 +1907,7 @@ class Core:
         nxt = r.get("next") if isinstance(r, dict) else None
         nkey = self._dkey(nxt) if isinstance(nxt, dict) and nxt.get("status") == "decision" else None
         self._dno_ans = (self._dkey(d), refused, nkey)
+        self._ans_round = d.get("round") if isinstance(d, dict) else None
 
     def taken_elsewhere(self) -> None:
         """S180 fix round (REVIEW180B M1): the decision this seat was shown was answered for it (the two-seat timeout's
@@ -3793,7 +3798,7 @@ class Core:
                     "STATUS: the turn passed (the opponent decides now): NEXT call wait_for_turn (CLI: wait); an act "
                     "before it is refused"
                 )
-            return "STATUS: waiting (the opponent is playing); call wait_for_turn again (CLI: wait)"
+            return self._waiting_status()
         opts = []
         all_opts = d.get("options") or []
         dup = self._dup_labels(d)
@@ -4113,6 +4118,15 @@ class Core:
         if d.get("status") == "waiting" and fold:
             self._turn_passed = passed
             return None
+        if d.get("status") == "waiting" and (self.paused_plan is not None or self._answer_pending()):
+            # (live_g3, fault 1) this seat's own answer is still out: never "the opponent is playing"
+            return self._waiting_status()
+        if d.get("status") != "decision" and self.paused_plan is not None:
+            self.paused_plan = None  # the game ended: nothing goes on
+        if d.get("status") == "decision" and self.paused_plan is not None and not fold:
+            res = self._resume(d)
+            if res is not None:
+                return lead + res
         if d.get("status") == "waiting":
             if self.two_seat:
                 # the events seen meanwhile stay for the next reply that renders the view; round 17 (review14b
@@ -5055,7 +5069,9 @@ class Core:
                         return None, None, f"'move to reach {tgt_id}': its free (Dash) leg: {bad}{alt}"
                     # round 16 (review13c G4, the Lua reach_point's own two-leg route): the free (Dash) leg first,
                     # then this point
-                    self._extra_steps = [f"move {_num(float(q['x']))},{_num(float(q['z']))}"]
+                    # (PR #35 board, seed 3) the step's '!' holds for its second leg too: a plain leg stopped on the
+                    # EXPOSURE stop the agent had overridden
+                    self._extra_steps = [f"move {_num(float(q['x']))},{_num(float(q['z']))}" + ("!" if force_r else "")]
                     self.events.append(
                         f"(move to reach {str(step['move_reach']).upper()}: {q.get('text') or 'Dash first'})"
                     )
@@ -5076,7 +5092,8 @@ class Core:
             if len(legs) > 1:
                 # 'move toward X all': this step goes to the first leg, the rest follow as their own moves
                 q = dict(q, x=legs[0]["x"], z=legs[0]["z"], moved=legs[0].get("moved"), left=legs[0].get("left"))
-                self._extra_steps = [f"move {_num(float(g['x']))},{_num(float(g['z']))}" for g in legs[1:]]
+                bang = "!" if isinstance(step, dict) and step.get("force") else ""
+                self._extra_steps = [f"move {_num(float(g['x']))},{_num(float(g['z']))}{bang}" for g in legs[1:]]
                 self.events.append(
                     f"(move toward all: {len(legs)} moves, ends {_num(legs[-1].get('left'))}\" short"
                     + (f"; still available: {q['moves_left']} move(s)" if q.get("moves_left") else "")
@@ -6039,6 +6056,20 @@ class Core:
     def _act(self, plan) -> str:
         """Run `plan` (a list of steps, or one step) on the current decision; see the module doc."""
         if self.cur is None or self.cur.get("status") != "decision":
+            pp = self.paused_plan
+            if pp is not None and self.cur is not None and self.cur.get("status") == "waiting":
+                # (live_g3, fault 1) never "the opponent decides": the seat's own answer is still being confirmed
+                what = (
+                    f"the game has not confirmed step {pp['no']} ({pp['step']!r}) of your last plan yet"
+                    if self._answer_pending()
+                    else f"step {pp['no']} ({pp['step']!r}) of your last plan went through and your next decision has "
+                    "not come yet"
+                )
+                return (
+                    f"Nothing was sent: {what} (TTS is slow or busy). Its remaining steps are kept "
+                    f"({self._steps_text(pp['rest'])}): call wait_for_turn (CLI: wait); it carries them out at your "
+                    "next decision, or says why not."
+                )
             if self.cur is not None and self.cur.get("status") == "waiting":
                 # round 18 (review15b R4): a decision IS pending, the opponent's; this plan waits for this seat's
                 return (
@@ -6347,6 +6378,15 @@ class Core:
                 d = nxt
                 i += 1
                 break
+            pushed = None if last else self._pushed_on_move(d, code, value, n_ev)
+            if pushed:
+                # PR #35 board (seed 11): a free hit drawn by leaving an engagement pushed the mover (Knockback); the
+                # engine ends the move at the push spot (phases.lua `was_force_moved`), so the next step's reach,
+                # worked out for the planned landing, no longer holds: the plan stops there, as any enemy act
+                stop = f"STOPPED before step {i + 2}: the enemy acted against you: " + "; ".join([*self.alarms, pushed])
+                d = nxt if nxt.get("status") == "decision" else d
+                i += 1
+                break
             # a plan may start by choosing the unit to activate: its steps then play that unit's activation
             picked = d.get("type") != "action_choose_action"
             if nxt.get("type") == "action_choose_action" and picked:
@@ -6570,6 +6610,42 @@ class Core:
             self.over = self._seat_result(d)
         # every step not carried out, and why, every time a plan is cut short
         left = plan[i:] if i < len(plan) else []
+        # (live_g3, fault 1) the last step sent is not confirmed yet (a slow TTS: the bot's thinking froze it 78 s):
+        # nothing says the opponent decides; the plan pauses and its remaining steps are kept for the next wait
+        # (live_g3 #11: the step was confirmed 1 s before the act's wait was released and the next decision came 40 s
+        # later; a single seat's act that gets no decision after a step that keeps the turn is the same slow game)
+        idle = bool(left) and not stop and not hide and i > 0 and d.get("status") == "waiting"
+        unconfirmed = idle and self._answer_pending()
+        no_next = idle and not unconfirmed and not self.two_seat and not self._is_end(plan[i - 1])
+        if unconfirmed or no_next:
+            slow = (
+                f"the game has not confirmed step {i} ({plan[i - 1]!r}) yet (TTS is slow or busy, e.g. the bot is "
+                "thinking); nothing is lost"
+                if unconfirmed
+                else f"step {i} ({plan[i - 1]!r}) went through, and the game has not shown your next decision yet "
+                "(TTS is slow or busy, or the enemy is reacting)"
+            )
+            if self._is_end(plan[i - 1]):
+                stop = (
+                    f"STOPPED before step {i + 1}: {slow}; steps after an 'end' are dropped (the turn passes there): "
+                    "send them after wait_for_turn shows your next decision"
+                )
+            else:
+                self.paused_plan = {
+                    "rest": list(left),
+                    "no": i,
+                    "step": plan[i - 1],
+                    "key": self._dno_ans[0] if self._dno_ans else None,
+                    "round": self._ans_round,
+                    "unit": start_unit or (activated or None),
+                    "epoch": self.link_epoch,
+                    "alarms": len(self.alarms),
+                }
+                stop = (
+                    f"PAUSED before step {i + 1}: {slow}. The rest of this plan is kept: your next wait_for_turn "
+                    "(CLI: wait) carries it out at your next decision (a step that does not answer that decision is "
+                    "not sent, and the reply says so)"
+                )
         if left and not stop:
             # round 14 (review11d Q16(3)): the same words whatever the opponent now decides (its activation, or a
             # window only a held card opens): never "the turn passed", which an out-of-turn answer made untrue
@@ -6601,7 +6677,8 @@ class Core:
                     "" if ap_known is not None else " (an activation gives 2)"
                 )
         if left:
-            stop += f"\nNOT CARRIED OUT ({len(left)}): " + " | ".join(repr(x) for x in left)
+            kept = self.paused_plan is not None and self.paused_plan.get("rest") == list(left)
+            stop += f"\nNOT CARRIED OUT{' YET' if kept else ''} ({len(left)}): " + self._steps_text(left)
         # round 11b (review8 B5): a prompt raised inside an attack (mid_attack): the attack is declared, not done
         done = "attack declared; it resolves after this answer" if d.get("mid_attack") else "plan done"
         if done == "plan done" and d.get("status") == "decision" and not hide and self.two_seat:
@@ -6825,6 +6902,105 @@ class Core:
             # round 13 (review10a T12(2)): the total, no guess at its source (it was a Seeker's defeat, read "a claim?")
             out.append(f"the enemy gained {_num(now['opp_m'] - snap['opp_m'])} mastery")
         return out
+
+    def _answer_pending(self) -> bool:
+        """(live_g3, fault 1) the adapter says this seat's last answer is out and not confirmed by the game yet."""
+        fn = getattr(self.adapter, "answer_pending", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn())
+        except Exception:  # noqa: BLE001 (an adapter's own failure is never a pending answer)
+            return False
+
+    PUSHED_LINE = re.compile(r"^\[moved\] ([ME]\d+) \([^)]*\) (was pushed|was pulled)\b(.*)$")
+
+    def _pushed_on_move(self, d: dict, code, value, n_ev: int) -> str | None:
+        """(PR #35 board, seed 11) a move step whose mover was pushed or pulled while it moved (a free hit's Knockback
+        when it left an engagement: the engine ends the move at the push spot): the words, else None."""
+        if d.get("type") != "action_choose_action":
+            return None
+        o = next((x for x in d.get("options") or [] if code is not None and x.get("code") == code), {})
+        if not (o.get("kind") == "move" or (isinstance(value, dict) and "destination" in value)):
+            return None
+        mover = str(d.get("unit") or "")
+        for e in self.events[n_ev:]:
+            m = self.PUSHED_LINE.match(str(e))
+            if m and m.group(1) == mover:
+                return (
+                    f"{mover} {m.group(2)} during this move{m.group(3)}: the move ends where it was pushed, not at its "
+                    "planned point, so the next steps (worked out for that point) were not sent"
+                )
+        return None
+
+    @staticmethod
+    def _steps_text(steps) -> str:
+        return " | ".join(repr(x) for x in steps)
+
+    def _waiting_status(self) -> str:
+        """The STATUS line of a reply with no decision of this seat: the opponent plays, or (live_g3, fault 1) the
+        game has not confirmed this seat's own answer yet (a slow TTS)."""
+        pp = self.paused_plan
+        rest = " and carries out the rest of your plan" if pp is not None else ""
+        if self._answer_pending():
+            return (
+                "STATUS: waiting for the game to confirm your answer (TTS is slow or busy); call wait_for_turn (CLI: "
+                f"wait): it brings the outcome{rest}"
+            )
+        if pp is not None:
+            return (
+                "STATUS: waiting for your next decision (TTS is slow or busy, or the enemy is reacting); call "
+                f"wait_for_turn (CLI: wait): it shows it{rest}"
+            )
+        return "STATUS: waiting (the opponent is playing); call wait_for_turn again (CLI: wait)"
+
+    def _resume_refusal(self, pp: dict, d: dict) -> str | None:
+        """(live_g3, fault 1) why paused plan `pp` is not carried out at decision `d` (this seat's next decision after
+        the pause), or None: it goes on exactly as it would have had the game confirmed in time (the same checks as a
+        plan's own next step: the same unit's activation, no enemy act against the seat, a step naming this prompt)."""
+        if pp.get("epoch") != self.link_epoch:
+            return "the TTS mod reconnected meanwhile (unit codes may have changed)"
+        if pp.get("key") is not None and self._dkey(d) == pp["key"]:
+            return f"the game did not take step {pp['no']} ({pp['step']!r}): its decision is open again"
+        if pp.get("round") is not None and d.get("round") is not None and d.get("round") != pp["round"]:
+            return "a new round began meanwhile"
+        unit = pp.get("unit")
+        ty = str(d.get("type") or "")
+        if unit and (ty == "action_select_unit" or (ty == "action_choose_action" and d.get("unit") != unit)):
+            return f"{unit}'s activation ended (a step is never played by another unit)"
+        if len(self.alarms) > int(pp.get("alarms") or 0):
+            return "the enemy acted against you: " + "; ".join(self.alarms[int(pp.get("alarms") or 0) :])
+        step = pp["rest"][0]
+        am = re.match(r"^\s*activate\s+([me]\d+)\s*!?\s*$", step, re.I) if isinstance(step, str) else None
+        if am and ty == "action_choose_action" and str(d.get("unit")).upper() == am.group(1).upper():
+            return None
+        try:
+            c, v, e = self._match(step, d, False)
+        except Exception as ex:  # noqa: BLE001 (a check that fails drops the plan; the decision is shown as usual)
+            c, v, e = None, None, f"the bridge could not work it out ({type(ex).__name__})"
+        self._extra_steps, self._want_target = [], None  # this check's own side effects (the act matches it again)
+        takes_value = ty == "deploy_place" or bool(TARGET_PROMPTS.search(ty))
+        if e or (c is None and not (v is not None and takes_value)):
+            return f"its next step {step!r} does not answer this decision ({ty})" + (f": {e}" if e else "")
+        return None
+
+    def _resume(self, d: dict) -> str | None:
+        """(live_g3, fault 1) the paused plan at this seat's next decision `d` (spent either way): its act's reply,
+        or None with the reason it was dropped in `self.events` (the decision is then shown as usual)."""
+        pp, self.paused_plan = self.paused_plan, None
+        why = self._resume_refusal(pp, d)
+        if why is not None:
+            self.events.append(
+                f"PAUSED PLAN DROPPED: {why}; NOT CARRIED OUT ({len(pp['rest'])}): {self._steps_text(pp['rest'])}; "
+                "send them again if they still apply"
+            )
+            return None
+        self.cur = d
+        head = (
+            f"RESUMED: step {pp['no']} ({pp['step']!r}) of your plan went through; its remaining steps go on at the "
+            f"decision that followed ({d.get('type')}), numbered from 1 below:\n"
+        )
+        return head + self._act(pp["rest"])
 
     @staticmethod
     def _is_end(step) -> bool:
