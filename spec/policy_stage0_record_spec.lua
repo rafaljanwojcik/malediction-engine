@@ -67,6 +67,9 @@ local function at_menu(want)
         seed = 7,
         p1 = { seeker = "sigrith", level = "hard", off = off },
         p2 = { seeker = "thundersteps", level = "hard", off = off },
+        -- S194: on the old setup's board (setup v2 off): the cases are properties of it, and the
+        -- default setup changed (SetupEval's sub-cells and checked closing moves)
+        flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
         max_rounds = 3,
         freeze = function()
             local d = State.pending_decision

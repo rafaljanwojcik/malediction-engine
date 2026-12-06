@@ -219,6 +219,34 @@ Online play (two human seats; how it works: `docs/dev/online_play.md`; found in 
   target, and bids by expected value for the corner it values most. The corner pick (not the husk spot) counts the
   first-turn tempo of the side that picks (3") and husks just outside the zone edge (claim weight 16 within 10").
   Easy and remote (agent) seats are unchanged; the agent is shown the same facts as text.
+- **The setup target is the corner the bot would pick, re-chosen at every placement turn** (2026-12-06). It was
+  the best `corner_value` at the first turn, kept for the game; the pick uses other weights (tempo, claim), and in
+  the 200-game ship-bar run the bot won the bid 167 times but took its target in 6. Now `Bot.setup_target` is the
+  argmax of `Bot.setup_pick_values` on the board as it stands, and a husk spot is scored in that same measure: the
+  leans are half the pick edges, plus a penalty (x2) when a side corner comes within 1 of out-picking the target.
+  The lean toward the target stays capped at 3", so when the opponent wins the bid and takes the target, the loss
+  is small. The terrain value needs no change: with no husks down the pick value is the exit term it already uses.
+- **Second judge round on the aimed setup** (2026-12-06, run `shipbar_aim2_200`, 15 of 20 all good). Two faults
+  fixed: the corner pick's claim radius is 12" (was 10", still inside the fitted 10-12): a husk 7" out had counted
+  about as little as one 15" out, so a corner of 0.2" + 6.9" lost to one of 0.2" + 15.2", and a clear 0.2" + 5.9"
+  corner drew only the cheapest bid; and a husk spot no corner can walk to scores far below every other (the balance
+  terms alone had ranked it among the best). Judgment calls left as they are: Boosting is not part of the terrain
+  value, and a board the bot reads as level still gets the cheapest bid.
+- **The aimed setup shipped on the owner's ruling** (2026-12-06): "ship this ... we can always tune it following
+  PRs"; a different corner from the terrain's aim is normal, since half the terrain and husks are the opponent's.
+  Final round (`shipbar_aim3_200`): 48.5% against old Normal (Wilson 41.7-55.4; the two rounds before, 50.5% and
+  54.5%), target corner taken 144 of 200 (before: 17). Blind judges 15 of 20 all good in rounds 2 and 3, against 17
+  of 20 for the previous setup judged by the same panel as a control (and 4-7 of 20 for old Normal), so below the 16
+  of 20 bar by one game. Tuning goes to follow-up PRs (`TODO.md`).
+- **SetupEval probes sub-cells** (2026-12-06), as the path search does: a cell whose centre is illegal tries the
+  eight half-inch offsets (skipped when a smaller "core" base does not fit; along the board edge, offsets toward a
+  legal cell are skipped). The node's edges are checked by legal waypoints a quarter radius apart, and the straight
+  move that closes on a husk (up to 1.5 pitches, unchecked before) is checked the same way past half a pitch. The
+  first judge round on these boards failed the corner pick 8 times: with sparser samples and an unchecked closing
+  move, bases squeezed through wall gaps the engine refuses (a husk read 7" away against a 22" walk). On all 32 judged boards every husk walk now lies within
+  2" shorter to 3" longer than the dossiers' 0.5" grid. Exit room still counts lattice cells only. A cold
+  four-corner build costs about 25% more work. Known limit, from before: a lattice step between two legal centres
+  is not swept, so a wall bulging less than 0.11" into it is missed.
 - **Setup play's ship bar** (owner, 2026-12-04): (a) at least even against old Normal over 200 seat-swapped games;
   (b) an independent blind judge, one seat at a time, rules terrain, husks and corner choice all good in at least 16
   of 20 games, and clearly above old Normal. Rubric: `docs/dev/setup_judge_rubric.md`. Result 2026-12-06 (third

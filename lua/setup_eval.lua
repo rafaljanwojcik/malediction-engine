@@ -174,6 +174,8 @@ function SetupEval.board_signature()
         .. _f(Config.SCALE_FACTOR)
         .. ","
         .. tostring(SetupEval.EXTRA_EDGES)
+        .. ","
+        .. tostring(SetupEval.SUBCELL)
     p[#p + 1] = _f(Placement and Placement.HUSK_BASE_RADIUS)
     p[#p + 1] = "T"
     for _, e in ipairs(State.terrain_pieces or {}) do
@@ -311,6 +313,8 @@ SetupEval.stats = {
     enters = 0,
     jobs = 0,
     segs = 0,
+    -- S194: sub-cell offsets probed
+    subs = 0,
     -- reads computed (memo misses): husk races, lines, snapshots
     races = 0,
     lines = 0,
@@ -349,8 +353,9 @@ local function _hyp_box()
 end
 
 ---The reach field object over `dist` (see SetupEval.reach_field).
-local function _make_field(corner_idx, radius, dist)
+local function _make_field(corner_idx, radius, dist, sub)
     local x0, z0, g, nx, nz = _lattice()
+    sub = sub or {}
     local reached = 0
     for _ in pairs(dist) do
         reached = reached + 1
@@ -359,6 +364,8 @@ local function _make_field(corner_idx, radius, dist)
         corner = corner_idx,
         radius = radius,
         dist = dist,
+        -- S194: { [idx] = {x, z} } the cells whose node is a sub-cell offset
+        sub = sub,
         reached = reached,
         x0 = x0,
         z0 = z0,
@@ -377,9 +384,14 @@ local function _make_field(corner_idx, radius, dist)
             if iz >= 0 and iz < nz then
                 for ix = ix0, ix0 + 1 do
                     if ix >= 0 and ix < nx then
-                        local d = dist[iz * nx + ix + 1]
+                        local idx = iz * nx + ix + 1
+                        local d = dist[idx]
                         if d then
                             local ex, ez = (fx - ix) * g, (fz - iz) * g
+                            local q = sub[idx]
+                            if q then
+                                ex, ez = x - q[1], z - q[2]
+                            end
                             local v = d + math.sqrt(ex * ex + ez * ez)
                             if best == nil or v < best then
                                 best = v
@@ -412,6 +424,88 @@ end
 ---The extra edges on (false: the plain 8-connected lattice, before R8).
 SetupEval.EXTRA_EDGES = true
 
+-- ---- the sub-cell nodes (S194) ----
+--
+-- A corridor a base fits through with its centre in a band narrower than
+-- the lattice (judged boards P8b647-02 / 11 / 16: walks of 6-10" read
+-- 17-19") holds no legal lattice centre, and the R8 edges only help where
+-- a straight move between two legal cells crosses it. So, as the path
+-- search's own fallback does (movement.lua SUBCELL_OFFSETS, docs/decisions.md
+-- "Path search falls back to sub-cell probing"): once every centre is
+-- known, a cell whose centre is not a legal waypoint probes the eight
+-- half-pitch offsets (the midpoints toward its lattice neighbours: an
+-- effective 0.5" grid, the judging dossiers' own), nearest first, and the
+-- first legal one becomes the cell's NODE (grid.sub[idx] = {x, z};
+-- grid.legal[idx] stays false, so every lattice step and R8 edge is exactly
+-- as before). The probe is skipped when the CORE -- the base less the
+-- farthest offset, at the centre -- is not legal (then no offset is); see
+-- _sub_run for the board-edge ring. A sub-cell node's edges, to each of its
+-- 8 lattice neighbours that is a node, are judged by legal waypoints
+-- sampled along the move SUB_SAMPLE radii apart (adjacent discs then cover
+-- the swept band to within 0.008 radius) and have the move's length
+-- (grid.subedges). The exit room counts lattice cells only, as before.
+-- KNOWN LIMIT (from S192, unchanged): an orthogonal lattice step between two
+-- legal centres is not tested -- the two discs cover its swept band to
+-- within 0.11" for a 1.2" base, so a wall bulging into that sliver is missed
+-- (P5b9b7-07, x = 10, z 6-7). No judged walk turns on it.
+-- Cost (spec/s194_setup_aim_spec.lua): a cold four-corner build of a judged
+-- 8-piece board ~25% more work units.
+
+---The sub-cell nodes on (false: the lattice as before S194).
+SetupEval.SUBCELL = true
+---S194 (the judge round on run shipbar_aim_200): a sub-cell edge is judged
+---by legal waypoints at most SUB_SAMPLE x the radius apart. At 1 x (adjacent
+---discs miss up to 0.13 r of the swept band) and 0.5 x, bases squeezed past
+---wall bulges the engine's own segment predicate refuses (P5b9b7-07 / 14 /
+---20: husks read 5-8" nearer than the dossiers' walks); at 0.25 x every
+---judged walk agrees (spec/s194_setup_aim_spec.lua).
+SetupEval.SUB_SAMPLE = 0.25
+---A husk is touched from a reached node at most TOUCH_SLACK pitches beyond
+---the base-touching distance (SetupEval.touch; S194: a closing move longer
+---than TOUCH_FREE pitches is checked).
+SetupEval.TOUCH_SLACK = 1.5
+---S194: closing moves up to this many pitches are taken unchecked (a reached
+---node that near the touching ring is clear of any wall worth the name).
+SetupEval.TOUCH_FREE = 0.5
+---S194: how many long closing moves SetupEval.touch checks, best first.
+SetupEval.TOUCH_TRIES = 4
+
+local SUB_OFFSETS = {}
+for dj = -1, 1 do
+    for di = -1, 1 do
+        if di ~= 0 or dj ~= 0 then
+            SUB_OFFSETS[#SUB_OFFSETS + 1] = { di / 2, dj / 2, di * di + dj * dj, dj, di }
+        end
+    end
+end
+table.sort(SUB_OFFSETS, function(a, b)
+    if a[3] ~= b[3] then
+        return a[3] < b[3]
+    end
+    if a[4] ~= b[4] then
+        return a[4] < b[4]
+    end
+    return a[5] < b[5]
+end)
+---How many of SUB_OFFSETS a base of radius `r` probes on pitch `g` (those
+---within 0.9 r of the centre, so a small base's core stays positive) and
+---the core radius (r less the farthest of them; the probe is skipped where
+---the core is not legal: no offset then is).
+---@return integer n
+---@return number core_r
+local function _sub_probe(r, g)
+    local n, far = 0, 0
+    for i, o in ipairs(SUB_OFFSETS) do
+        local d = math.sqrt(o[1] * o[1] + o[2] * o[2]) * g
+        if d > 0.9 * r then
+            break
+        end
+        n, far = i, d
+    end
+    return n, r - far - 1e-9
+end
+local SUB_DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
+
 local EDGE_DIRS = {
     { 1, 1 },
     { 1, -1 },
@@ -435,49 +529,120 @@ _edges_run = function(G, r, ops, spent)
     local S = SetupEval.stats
     local x0, z0, g, nx, nz = _lattice()
     local legal, edges, ecells = G.legal, G.edges, G.ecells
+    local sub, subedges = G.sub, G.subedges
     local total = ecells and #ecells or nx * nz
-    local seg_ok = nil
+    -- the R8 directions first (when on), then (S194) the sub-cell edges'
+    local nr8 = G.r8 and #EDGE_DIRS or 0
+    local ndirs = nr8 + ((next(sub) ~= nil) and #SUB_DIRS or 0)
+    local seg_ok, wp_ok = nil, nil
     while G.ek <= total do
         local idx = ecells and ecells[G.ek] or G.ek
-        if legal[idx] then
+        if legal[idx] or sub[idx] then
             local i0 = idx - 1
             local ix, iz = i0 % nx, math.floor(i0 / nx)
-            while G.ed <= #EDGE_DIRS do
+            while G.ed <= ndirs do
                 if spent > 0 and spent + C.edge + C.seg > ops then
                     return spent
                 end
-                local dir = EDGE_DIRS[G.ed]
-                G.ed = G.ed + 1
-                spent = spent + C.edge
-                local dx, dz = dir[1], dir[2]
-                local jx, jz = ix + dx, iz + dz
-                if jx >= 0 and jx < nx and jz >= 0 and jz < nz and legal[jz * nx + jx + 1] then
-                    -- every cell of the box between the two, the ends aside
-                    local open = true
-                    local sx, sz = (dx > 0) and 1 or -1, (dz > 0) and 1 or -1
-                    for ax = 0, dx * sx do
-                        for az = 0, dz * sz do
-                            if not ((ax == 0 and az == 0) or (ax == dx * sx and az == dz * sz)) then
-                                if not legal[(iz + az * sz) * nx + ix + ax * sx + 1] then
-                                    open = false
+                local ed = G.ed
+                G.ed = ed + 1
+                if ed > nr8 then
+                    -- S194: a sub-cell edge (see "the sub-cell nodes"):
+                    -- either end a sub-cell node, the other a node; legal
+                    -- waypoints sampled along the move SUB_SAMPLE x r apart.
+                    -- Directed (idx -> j); j's own pass adds j -> idx.
+                    local dir = SUB_DIRS[ed - nr8]
+                    local jx, jz = ix + dir[1], iz + dir[2]
+                    if jx >= 0 and jx < nx and jz >= 0 and jz < nz then
+                        local j = jz * nx + jx + 1
+                        local qa, qb = sub[idx], sub[j]
+                        local pk = (idx < j) and (idx * 65536 + j) or (j * 65536 + idx)
+                        local known = (qa or qb) and G.pairs[pk]
+                        if known ~= nil and known ~= false then
+                            local e = subedges[idx]
+                            if not e then
+                                e = {}
+                                subedges[idx] = e
+                            end
+                            e[#e + 1] = j
+                            e[#e + 1] = known
+                        elseif known == nil and (qa or qb) and (legal[j] or qb) then
+                            spent = spent + C.edge
+                            local ax, az = x0 + ix * g, z0 + iz * g
+                            if qa then
+                                ax, az = qa[1], qa[2]
+                            end
+                            local bx, bz = x0 + jx * g, z0 + jz * g
+                            if qb then
+                                bx, bz = qb[1], qb[2]
+                            end
+                            local len = math.sqrt((bx - ax) ^ 2 + (bz - az) ^ 2)
+                            local n = math.max(1, math.ceil(len / (SetupEval.SUB_SAMPLE * r) - 1e-9))
+                            if not wp_ok then
+                                local _, w = Movement._find_path_predicates(r, nil, {})
+                                wp_ok = w
+                            end
+                            local ok = true
+                            local p = { 0, 0, 0 }
+                            for k = 1, n - 1 do
+                                local t = k / n
+                                p[1], p[3] = ax + t * (bx - ax), az + t * (bz - az)
+                                spent = spent + C.cell
+                                S.cells = S.cells + 1
+                                if not wp_ok(p) then
+                                    ok = false
+                                    break
                                 end
+                            end
+                            -- the samples are the same either way: j's pass reads this
+                            G.pairs[pk] = ok and len or false
+                            if ok then
+                                local e = subedges[idx]
+                                if not e then
+                                    e = {}
+                                    subedges[idx] = e
+                                end
+                                e[#e + 1] = j
+                                e[#e + 1] = len
                             end
                         end
                     end
-                    if not open then
-                        if not seg_ok then
-                            seg_ok = Movement._find_path_predicates(r, nil, {})
-                        end
-                        spent = spent + C.seg
-                        S.segs = S.segs + 1
-                        if seg_ok({ x0 + ix * g, 0, z0 + iz * g }, { x0 + jx * g, 0, z0 + jz * g }) then
-                            local e = edges[idx]
-                            if not e then
-                                e = {}
-                                edges[idx] = e
+                elseif not legal[idx] then
+                    -- a sub-cell node has no R8 edges: on to its own
+                    G.ed = nr8 + 1
+                else
+                    local dir = EDGE_DIRS[ed]
+                    spent = spent + C.edge
+                    local dx, dz = dir[1], dir[2]
+                    local jx, jz = ix + dx, iz + dz
+                    if jx >= 0 and jx < nx and jz >= 0 and jz < nz and legal[jz * nx + jx + 1] then
+                        -- every cell of the box between the two, the ends aside
+                        local open = true
+                        local sx, sz = (dx > 0) and 1 or -1, (dz > 0) and 1 or -1
+                        for ax = 0, dx * sx do
+                            for az = 0, dz * sz do
+                                if not ((ax == 0 and az == 0) or (ax == dx * sx and az == dz * sz)) then
+                                    if not legal[(iz + az * sz) * nx + ix + ax * sx + 1] then
+                                        open = false
+                                    end
+                                end
                             end
-                            e[#e + 1] = jz * nx + jx + 1
-                            e[#e + 1] = g * math.sqrt(dx * dx + dz * dz)
+                        end
+                        if not open then
+                            if not seg_ok then
+                                seg_ok = Movement._find_path_predicates(r, nil, {})
+                            end
+                            spent = spent + C.seg
+                            S.segs = S.segs + 1
+                            if seg_ok({ x0 + ix * g, 0, z0 + iz * g }, { x0 + jx * g, 0, z0 + jz * g }) then
+                                local e = edges[idx]
+                                if not e then
+                                    e = {}
+                                    edges[idx] = e
+                                end
+                                e[#e + 1] = jz * nx + jx + 1
+                                e[#e + 1] = g * math.sqrt(dx * dx + dz * dz)
+                            end
                         end
                     end
                 end
@@ -547,6 +712,8 @@ local function _dij_new(corner, radius, grid)
     return {
         legal = grid.legal,
         edges = grid.edges or {},
+        sub = grid.sub or {},
+        subedges = grid.subedges or {},
         dist = {},
         hk = {},
         hv = {},
@@ -559,6 +726,24 @@ local function _dij_new(corner, radius, grid)
     }
 end
 
+---Relax an edge list {j, len, j, len, ...} (R8's or a sub-cell node's)
+---from a node at distance `d`.
+local function _relax_list(D, d, sp)
+    if not sp then
+        return
+    end
+    local dist = D.dist
+    for k = 1, #sp, 2 do
+        local j = sp[k]
+        local nd = d + sp[k + 1]
+        local old = dist[j]
+        if old == nil or nd < old - 1e-12 then
+            dist[j] = nd
+            _heap_push(D, nd, j)
+        end
+    end
+end
+
 ---Advance Dijkstra `D` from `used` units spent in this step up to `ops`
 ---(at least one unit when `used` is 0). Returns the units spent and whether
 ---it is finished.
@@ -567,6 +752,7 @@ local function _dij_run(D, ops, used)
     local S = SetupEval.stats
     local x0, z0, g, nx, nz = _lattice()
     local legal, dist, edges = D.legal, D.dist, D.edges
+    local sub, subedges = D.sub, D.subedges
     if D.seeding then
         local n = nx * nz
         while D.k <= n do
@@ -577,9 +763,13 @@ local function _dij_run(D, ops, used)
             D.k = idx + 1
             used = used + C.seed
             S.seeds = S.seeds + 1
-            if legal[idx] then
+            local q = sub[idx]
+            if legal[idx] or q then
                 local i0 = idx - 1
                 local dx, dz = x0 + (i0 % nx) * g - D.cx, z0 + math.floor(i0 / nx) * g - D.cz
+                if q then
+                    dx, dz = q[1] - D.cx, q[2] - D.cz
+                end
                 if dx * dx + dz * dz <= D.lim2 then
                     dist[idx] = 0
                     _heap_push(D, 0, idx)
@@ -596,7 +786,10 @@ local function _dij_run(D, ops, used)
         used = used + C.pop
         S.pops = S.pops + 1
         local d, idx = _heap_pop(D)
-        if d <= dist[idx] then
+        -- (S194: a sub-cell node takes no lattice step: only its own edges)
+        if d <= dist[idx] and not legal[idx] then
+            _relax_list(D, d, subedges[idx])
+        elseif d <= dist[idx] then
             local i0 = idx - 1
             local ix = i0 % nx
             local iz = math.floor(i0 / nx)
@@ -627,18 +820,8 @@ local function _dij_run(D, ops, used)
                     end
                 end
             end
-            local sp = edges[idx]
-            if sp then
-                for k = 1, #sp, 2 do
-                    local j = sp[k]
-                    local nd = d + sp[k + 1]
-                    local old = dist[j]
-                    if old == nil or nd < old - 1e-12 then
-                        dist[j] = nd
-                        _heap_push(D, nd, j)
-                    end
-                end
-            end
+            _relax_list(D, d, edges[idx])
+            _relax_list(D, d, subedges[idx])
         end
     end
     return used, true
@@ -666,6 +849,114 @@ end
 function SetupEval.max_unit()
     local C = SetupEval.COST
     return C.enter + math.max(C.sig, C.copy + C.cell)
+end
+
+---The lattice cells within `m` of box `b` (a patch's region), {} when `b`
+---is false (a piece with no region: nothing to patch).
+local function _box_cells(b, m)
+    local cells = {}
+    if b then
+        local x0, z0, g, nx, nz = _lattice()
+        local ix_lo = math.max(0, math.floor((b.x0 - m - x0) / g))
+        local ix_hi = math.min(nx - 1, math.ceil((b.x1 + m - x0) / g))
+        local iz_lo = math.max(0, math.floor((b.z0 - m - z0) / g))
+        local iz_hi = math.min(nz - 1, math.ceil((b.z1 + m - z0) / g))
+        for iz = iz_lo, iz_hi do
+            for ix = ix_lo, ix_hi do
+                cells[#cells + 1] = iz * nx + ix + 1
+            end
+        end
+    end
+    return cells
+end
+
+---S194: advance grid `G`'s sub-cell pass (cursor G.pk over G.pcells or
+---every cell, offset cursor G.subk) from `spent` units up to `ops`, inside
+---the board's scope; one unit per waypoint test. A cell whose centre is
+---legal has no sub-cell node. Otherwise: its core (skipped for a base too
+---small to have one), then the offsets nearest first -- each the midpoint
+---toward a lattice neighbour j. An offset whose base would leave the
+---battlefield is not probed (the predicate refuses it), nor -- for a cell
+---whose centre's base leaves the battlefield, the ring along the edges --
+---one toward a LEGAL j (j's own centre is a node a step inward; the ring's
+---nodes doubled the field's work and edges for nothing). Away from the
+---edge an offset toward a legal j IS probed: corridor mouths need it
+---(judged boards P8b647-02 / 11 read 6" long without). Returns the units
+---spent.
+local function _sub_run(G, r, ops, spent)
+    local C = SetupEval.COST
+    local S = SetupEval.stats
+    local x0, z0, g, nx, nz = _lattice()
+    local legal, sub, pcells = G.legal, G.sub, G.pcells
+    local total = pcells and #pcells or nx * nz
+    local nsub, core_r = _sub_probe(r, g)
+    local waypoint_ok, core_ok = nil, nil
+    local p = { 0, 0, 0 }
+    while G.pk <= total do
+        local idx = pcells and pcells[G.pk] or G.pk
+        local sk = G.subk
+        if sk == nil then
+            sub[idx] = nil
+            if legal[idx] or nsub == 0 then
+                G.pk = G.pk + 1
+            else
+                G.subk = (core_r > 0) and 0 or 1
+            end
+        else
+            local i0 = idx - 1
+            local ix, iz = i0 % nx, math.floor(i0 / nx)
+            local cx, cz = x0 + ix * g, z0 + iz * g
+            local done = true
+            if G.ring == nil then
+                p[1], p[3] = cx, cz
+                G.ring = not Movement.base_in_bounds(p, r)
+            end
+            if sk == 0 then
+                if spent > 0 and spent + C.cell > ops then
+                    return spent
+                end
+                if not core_ok then
+                    local _, w = Movement._find_path_predicates(core_r, nil, {})
+                    core_ok = w
+                end
+                p[1], p[3] = cx, cz
+                spent = spent + C.cell
+                S.cells = S.cells + 1
+                if core_ok(p) then
+                    G.subk, done = 1, false
+                end
+            else
+                local o = SUB_OFFSETS[sk]
+                local jx, jz = ix + 2 * o[1], iz + 2 * o[2]
+                local skip = G.ring and jx >= 0 and jx < nx and jz >= 0 and jz < nz and legal[jz * nx + jx + 1]
+                p[1], p[3] = cx + o[1] * g, cz + o[2] * g
+                local found = false
+                if not skip and Movement.base_in_bounds(p, r) then
+                    if spent > 0 and spent + C.cell > ops then
+                        return spent
+                    end
+                    if not waypoint_ok then
+                        local _, w = Movement._find_path_predicates(r, nil, {})
+                        waypoint_ok = w
+                    end
+                    spent = spent + C.cell
+                    S.cells = S.cells + 1
+                    S.subs = S.subs + 1
+                    if waypoint_ok(p) then
+                        sub[idx] = { p[1], p[3] }
+                        found = true
+                    end
+                end
+                if not found and sk < nsub then
+                    G.subk, done = sk + 1, false
+                end
+            end
+            if done then
+                G.pk, G.subk, G.ring = G.pk + 1, nil, nil
+            end
+        end
+    end
+    return spent
 end
 
 local function _in_scope(job, fn)
@@ -734,29 +1025,22 @@ function SetupEval.job_step(job, ops)
                     if not room(C.copy + C.cell + (job.enter and C.enter or 0)) then
                         break
                     end
-                    G = { radius = r, rk = _grid_key(r), legal = {}, k = 1 }
+                    G = { radius = r, rk = _grid_key(r), legal = {}, sub = {}, k = 1 }
                     local base = job.base_legal and job.base_legal[G.rk]
                     if base and job.box ~= nil and base.nx == nx and base.nz == nz then
                         for i = 1, nx * nz do
                             G.legal[i] = base.legal[i]
                         end
-                        spent = spent + C.copy
-                        local cells = {}
-                        local b = job.box
-                        if b then
-                            local m = r + g
-                            local ix_lo = math.max(0, math.floor((b.x0 - m - x0) / g))
-                            local ix_hi = math.min(nx - 1, math.ceil((b.x1 + m - x0) / g))
-                            local iz_lo = math.max(0, math.floor((b.z0 - m - z0) / g))
-                            local iz_hi = math.min(nz - 1, math.ceil((b.z1 + m - z0) / g))
-                            for iz = iz_lo, iz_hi do
-                                for ix = ix_lo, ix_hi do
-                                    cells[#cells + 1] = iz * nx + ix + 1
-                                end
-                            end
+                        for i, q in pairs(base.sub or {}) do
+                            G.sub[i] = q
                         end
-                        G.cells = cells
+                        spent = spent + C.copy
+                        G.cells = _box_cells(job.box, r + g)
+                        -- (S194: a cell's sub-cell node reads its
+                        -- neighbours' centres, one pitch further out)
+                        G.pcells = _box_cells(job.box, r + 2 * g)
                     end
+                    G.pk = 1
                     job.G = G
                 end
                 local total = G.cells and #G.cells or nx * nz
@@ -787,13 +1071,34 @@ function SetupEval.job_step(job, ops)
                 if G.k <= total then
                     break
                 end
+                -- S194: the sub-cell nodes, once every centre is known
+                local ptotal = G.pcells and #G.pcells or nx * nz
+                if not SetupEval.SUBCELL then
+                    G.pk = ptotal + 1
+                end
+                if G.pk <= ptotal then
+                    if not room(C.cell + (job.enter and C.enter or 0)) then
+                        break
+                    end
+                    spent = spent + (job.enter and C.enter or 0)
+                    _in_scope(job, function()
+                        spent = _sub_run(G, r, ops, spent)
+                    end)
+                end
+                if G.pk <= ptotal then
+                    break
+                end
                 -- the extra edges (R8): set up once the grid is complete
                 if G.ecells == nil then
                     local base = job.base_legal and job.base_legal[G.rk]
-                    G.edges, G.ek, G.ed = {}, 1, 1
+                    G.edges, G.subedges, G.pairs, G.ek, G.ed = {}, {}, {}, 1, 1
+                    G.r8 = SetupEval.EXTRA_EDGES
                     if G.cells and base and base.edges then
                         for i, e in pairs(base.edges) do
                             G.edges[i] = e
+                        end
+                        for i, e in pairs(base.subedges or {}) do
+                            G.subedges[i] = e
                         end
                         local ecells = {}
                         local b = job.box
@@ -808,6 +1113,7 @@ function SetupEval.job_step(job, ops)
                                     local idx = iz * nx + ix + 1
                                     ecells[#ecells + 1] = idx
                                     G.edges[idx] = nil
+                                    G.subedges[idx] = nil
                                 end
                             end
                         end
@@ -817,7 +1123,7 @@ function SetupEval.job_step(job, ops)
                     end
                 end
                 local etotal = G.ecells and #G.ecells or nx * nz
-                if not SetupEval.EXTRA_EDGES then
+                if not G.r8 and next(G.sub) == nil then
                     G.ek = etotal + 1
                 end
                 if G.ek <= etotal then
@@ -830,7 +1136,14 @@ function SetupEval.job_step(job, ops)
                     end)
                 end
                 if G.ek > etotal then
-                    job.entry.legal[G.rk] = { legal = G.legal, nx = nx, nz = nz, edges = G.edges }
+                    job.entry.legal[G.rk] = {
+                        legal = G.legal,
+                        nx = nx,
+                        nz = nz,
+                        edges = G.edges,
+                        sub = G.sub,
+                        subedges = G.subedges,
+                    }
                     job.G = nil
                     job.ri = job.ri + 1
                 else
@@ -851,7 +1164,7 @@ function SetupEval.job_step(job, ops)
                 local fin
                 spent, fin = _dij_run(D, ops, spent)
                 if fin then
-                    job.entry.fields[w.key] = _make_field(w.corner, w.radius, D.dist)
+                    job.entry.fields[w.key] = _make_field(w.corner, w.radius, D.dist, D.sub)
                     job.D = nil
                     job.fi = job.fi + 1
                 else
@@ -927,31 +1240,103 @@ end
 ---Path inches from the field's zone to the point where the base's rim
 ---touches the husk's rim: least over the cells near the husk of (cell
 ---distance + the straight inches still to close to touching).
-local function _reach_husk(field, hx, hz, reach)
+local function _reach_husk(field, hx, hz, reach, wp)
+    return SetupEval.touch(field, hx, hz, reach, field.radius, wp)
+end
+
+---S194: the reach of field `field` to a husk at (hx, hz): path inches from
+---the zone to where a base of radius `r` touches it (`reach` = r + the husk's
+---radius): the least, over reached nodes within reach + TOUCH_SLACK pitches,
+---of the node's distance + the straight inches still to close. That closing
+---move was never checked; with sub-cell nodes close to a wall it crossed the
+---wall (P5b9b7-13: a husk in a pocket read 7" from corner 1 against a 22"
+---walk). So with `wp` (the base's waypoint predicate, on the board being
+---read) a node whose closing is longer than TOUCH_FREE pitches counts only
+---when legal waypoints sampled SUB_SAMPLE radii apart along the move up to
+---touching (less 0.02") hold: the TOUCH_TRIES best such nodes are tried in
+---order, against the best node whose closing is within TOUCH_FREE (nil
+---when nothing holds). Without `wp`, the unchecked best.
+---@return number|nil
+function SetupEval.touch(field, hx, hz, reach, r, wp)
     local g = field.grid
-    local span = reach + 1.5 * g
+    local span = reach + SetupEval.TOUCH_SLACK * g
+    local free = SetupEval.TOUCH_FREE * g
     local ix_lo = math.max(0, math.floor((hx - span - field.x0) / g))
     local ix_hi = math.min(field.nx - 1, math.ceil((hx + span - field.x0) / g))
     local iz_lo = math.max(0, math.floor((hz - span - field.z0) / g))
     local iz_hi = math.min(field.nz - 1, math.ceil((hz + span - field.z0) / g))
-    local best = nil
+    local best, near = nil, nil
+    local far = {} -- { v, x, z, gap } closing longer than `free`
     local dist, nx = field.dist, field.nx
+    local sub = field.sub or {}
     for iz = iz_lo, iz_hi do
         for ix = ix_lo, ix_hi do
-            local d = dist[iz * nx + ix + 1]
+            local idx = iz * nx + ix + 1
+            local d = dist[idx]
             if d then
-                local ex, ez = field.x0 + ix * g - hx, field.z0 + iz * g - hz
+                local px, pz = field.x0 + ix * g, field.z0 + iz * g
+                local q = sub[idx]
+                if q then
+                    px, pz = q[1], q[2]
+                end
+                local ex, ez = px - hx, pz - hz
                 local gap = math.sqrt(ex * ex + ez * ez)
                 if gap <= span then
-                    local v = d + math.max(0, gap - reach)
+                    local close = math.max(0, gap - reach)
+                    local v = d + close
                     if best == nil or v < best then
                         best = v
+                    end
+                    if close <= free then
+                        if near == nil or v < near then
+                            near = v
+                        end
+                    elseif wp then
+                        far[#far + 1] = { v, px, pz, gap }
                     end
                 end
             end
         end
     end
-    return best
+    if not wp or best == nil or (near ~= nil and best >= near) then
+        return best
+    end
+    -- the long closing moves, best first, until one holds (TOUCH_TRIES)
+    table.sort(far, function(a, b)
+        if a[1] ~= b[1] then
+            return a[1] < b[1]
+        end
+        if a[2] ~= b[2] then
+            return a[2] < b[2]
+        end
+        return a[3] < b[3]
+    end)
+    local step = SetupEval.SUB_SAMPLE * (r or reach)
+    local p = { 0, 0, 0 }
+    for i = 1, math.min(#far, SetupEval.TOUCH_TRIES) do
+        local c = far[i]
+        if near ~= nil and c[1] >= near then
+            break
+        end
+        local bx, bz, gap = c[2], c[3], c[4]
+        local len = gap - reach - 0.02
+        local ux, uz = (hx - bx) / gap, (hz - bz) / gap
+        local n = math.max(1, math.ceil(len / step - 1e-9))
+        local ok = true
+        for k = 1, n do
+            local t = len * k / n
+            p[1], p[3] = bx + ux * t, bz + uz * t
+            SetupEval.stats.cells = SetupEval.stats.cells + 1
+            if not wp(p) then
+                ok = false
+                break
+            end
+        end
+        if ok then
+            return c[1]
+        end
+    end
+    return near
 end
 
 ---Nearest point of polygon `poly` ({{x, z}...}) to (px, pz), and the
@@ -1085,12 +1470,14 @@ _husk_race = function(radius)
     end
     local cap = SetupEval.W.race_cap
     local rows = {}
+    -- S194: the base's waypoint predicate, to check a long closing move
+    local _, wp = Movement._find_path_predicates(radius, nil, {})
     for _, hk in ipairs(_husks()) do
         local reach = radius + hk.r
         local dist = {}
         local first, best, second = nil, nil, nil
         for c = 1, #fields do
-            local d = _reach_husk(fields[c], hk.x, hk.z, reach)
+            local d = _reach_husk(fields[c], hk.x, hk.z, reach, wp)
             dist[c] = d
             if d ~= nil then
                 if best == nil or d < best then
@@ -1201,8 +1588,10 @@ _lines = function(corner_idx, radius)
     local field = SetupEval.reach_field(corner_idx, radius)
     local room = 0
     local lim = SetupEval.EXIT_RANGE + 1e-9
-    for _, d in pairs(field.dist) do
-        if d <= lim then
+    -- (S194: lattice cells only; a sub-cell node is not one)
+    local sub = field.sub or {}
+    for idx, d in pairs(field.dist) do
+        if d <= lim and not sub[idx] then
             room = room + 1
         end
     end

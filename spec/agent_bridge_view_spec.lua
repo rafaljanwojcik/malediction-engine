@@ -402,13 +402,16 @@ describe("agent bridge: the seat's view", function()
     for _, g in ipairs({
         { seed = 7, p1 = "sigrith", p2 = "thundersteps" },
         { seed = 11, p1 = "morrida", p2 = "vorendal" },
-        { seed = 23, p1 = "auric", p2 = "griza" },
+        -- S194: seed 23 on the old setup's board (OLD_SETUP): with the default setup (the target follows the pick)
+        -- its round-2 menu had no attack to check
+        { seed = 23, p1 = "auric", p2 = "griza", flags = OLD_SETUP },
     }) do
         it("threats, dangers and husks agree with reach and the claim check (seed " .. g.seed .. ")", function()
             Game.play_one({
                 seed = g.seed,
                 p1 = { seeker = g.p1, level = "hard" },
                 p2 = { seeker = g.p2, level = "hard" },
+                flags = g.flags,
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -4010,6 +4013,9 @@ describe("agent bridge: the seat's view", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard" },
                 p2 = { seeker = "thundersteps", level = "hard" },
+                -- S194: the old setup's board (OLD_SETUP): B5's husk and approach are properties of it, and the
+                -- default setup changed (the target follows the pick)
+                flags = OLD_SETUP,
                 max_rounds = 3,
                 freeze = function()
                     local x = State.pending_decision

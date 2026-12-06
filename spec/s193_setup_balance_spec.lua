@@ -119,7 +119,8 @@ local function husk(id, x, z)
 end
 
 local function set_target(pk, c)
-    Bot._setup_target = { epoch = State._game_epoch, [pk] = c }
+    -- S194: a target holds for the board it was chosen on (Bot.setup_target)
+    Bot._setup_target = { epoch = State._game_epoch, [pk] = c, at = { [pk] = Bot._setup_board_key() } }
 end
 
 local function first_point(list)
@@ -257,10 +258,13 @@ describe("S193 H -- husks balance both diagonal pairings", function()
 
     it("answers on the other side for the other seat's shape (P4c8c6-07 / 13 Blue)", function()
         -- Red's A by corner 3; the bot (target 1). v2 before S193 put B by corner 1.
+        -- S194: the target is the pick's argmax at the turn (corner 3, A's
+        -- side), no longer a corner fixed earlier: a pinned target 1 here is
+        -- a state the bot cannot reach (the pick then pulled the husk to 1).
         husk_turn()
         husk("A", 12, -9)
-        set_target("player2", 1)
         local p = bot_husk_point()
+        assert.are.equal(3, Bot._setup_target.player2, "the target is the pick's corner")
         local after, row = pairings_with(p)
         assert.is_true(row.race[2] > 0, "nearer corner 2 than corner 3: " .. p.x .. "," .. p.z)
         assert.is_true(math.abs(after[2]) <= tol + 1e-6, "2-3 near even: " .. after[2])

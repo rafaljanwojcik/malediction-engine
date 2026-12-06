@@ -628,13 +628,17 @@ distances in inches, board x/z in [-15, 15]. An empty Lua table arrives as [].
   reward        what the bid winner took: "deployment_zone" or "initiative";  chooser: the seat that picked the corner
   zones         {player1: corner, player2: corner} as deployed;  initiative: the round-1 holder
                 (bid / reward / chooser / zones / initiative are absent when the game ended before the bid)
-  targets       {after_husks|bid|final: {seat: {corner}}} read from Bot._setup_target for this game's epoch
-                ({} for a seat with no target: only a setup-v2 seat picks one; Bot.setup_target is never called)
+  targets       {after_husks|bid|final: {seat: {corner, first, turns}}} read from Bot._setup_target for this
+                game's epoch ({} for a seat with no target: only a setup-v2 seat picks one; Bot.setup_target is
+                never called). S194: corner = the target of the seat's LAST placement turn (re-chosen at each),
+                first = its first turn's (the terrain's aim), turns = how many times it was chosen
   eval          {after_husks|bid: SetupEval.snapshot({})} = {corners: [4 x {value, terms}], husks: [{id,
                 pos {x, z}, dist [c], first, margin, race [c], hold [c]}]} (lua/setup_eval.lua)
   v2            the setup-v2 canary: {wrapped, player1: {on, off}, player2: {on, off}} = how many calls of
                 Bot.setup_v2(seat) answered true / false (wrapped false: the bot has no Bot.setup_v2)
   faults        probe faults (last_fault: the last one)
+  cpu_place / cpu_setup   CPU seconds from the game's start to the end of placement / to the corner choice
+                (S194; absent where the harness has no os.clock)
 Corner lists: a Lua array of four arrives as a JSON list, corner c at index c-1 (index 0 = corner 1); an array
 with a hole (e.g. dist[c] nil for a corner that cannot reach a husk) arrives as an OBJECT keyed by the corner
 number as a string ("1".."4", the missing ones absent). Readers take both (eval_corner, setup_dossier.py
@@ -716,13 +720,16 @@ def setup_summary(rs: list[dict]) -> dict:
                 em = eval_race_margin(ev, c)
                 if em is not None:
                     d["eval_race"].append(em)
-                tgt = None
+                tgt = first = None
                 for when in ("bid", "final", "after_husks"):
                     t = (targets.get(when) or {}) if isinstance(targets.get(when), dict) else {}
                     t = t.get(seat) if isinstance(t.get(seat), dict) else {}
                     tgt = tgt or _corner_of(t.get("corner"))
+                    first = first or _corner_of(t.get("first"))
                 if tgt:
                     d["target_hit"].append(1 if tgt == c else 0)
+                if first:
+                    d["first_hit"].append(1 if first == c else 0)
             v2 = su.get("v2") if isinstance(su.get("v2"), dict) else {}
             row = v2.get(seat) if isinstance(v2.get(seat), dict) else None
             if v2.get("wrapped") and row is not None:
@@ -742,6 +749,8 @@ def setup_summary(rs: list[dict]) -> dict:
             "eval_race_margin_mean": mean_of(d["eval_race"]),
             "target_known": len(d["target_hit"]),
             "target_hit": sum(d["target_hit"]),
+            "first_target_known": len(d["first_hit"]),
+            "first_target_hit": sum(d["first_hit"]),
             "v2_canary_games": len(d["v2_games"]),
             "v2_games": sum(d["v2_games"]),
         }
@@ -1051,6 +1060,8 @@ def print_setup(s: dict) -> None:
     for side in ("a", "b"):
         x = s.get(side) or {}
         tgt = f", target corner got {x['target_hit']}/{x['target_known']}" if x.get("target_known") else ""
+        if x.get("first_target_known"):
+            tgt += f" (first turn's target {x['first_target_hit']}/{x['first_target_known']})"
         if x.get("v2_canary_games"):
             tgt += f", setup v2 ran in {x['v2_games']}/{x['v2_canary_games']}"
         ev = f", SetupEval race {f(x['eval_race_margin_mean'])}" if x.get("eval_race_margin_mean") is not None else ""
@@ -1368,7 +1379,7 @@ def selftest(lua: str) -> int:
                     "chooser": a_seat,
                     "zones": {a_seat: corner, b_seat: 5 - corner},
                     "race": race,
-                    "targets": {"bid": {a_seat: {"corner": corner}, b_seat: []}},
+                    "targets": {"bid": {a_seat: {"corner": corner, "first": 5 - corner}, b_seat: []}},
                     "eval": {"bid": {"husks": [{"race": [1.5, 0, 0, -1.5]}, {"race": [20, 0, 0, -20]}]}},
                 },
             }
@@ -1379,6 +1390,7 @@ def selftest(lua: str) -> int:
     assert ss["a"]["corner_taken"] == {"1": 1, "4": 1} and ss["a"]["picked_corner"] == 2, ss
     assert ss["a"]["race_margin_mean"] == 0.0 and ss["b"]["race_margin_mean"] == 0.0, ss
     assert ss["a"]["target_hit"] == 2 and ss["a"]["target_known"] == 2 and ss["b"]["target_known"] == 0, ss
+    assert ss["a"]["first_target_hit"] == 0 and ss["a"]["first_target_known"] == 2, ss
     assert ss["a"]["eval_race_margin_mean"] == 0.0 and ss["b"]["eval_race_margin_mean"] == 0.0, ss
     snap = syn[0]["setup"]["eval"]["bid"]
     assert eval_race_margin(snap, 1) == 4.75 and eval_race_margin(snap, 4) == -4.75, "clamped to +/- 8"
