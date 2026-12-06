@@ -2316,6 +2316,38 @@ describe("Spells", function()
         end)
     end)
 
+    describe("Rebounding Throw by a melee-only (RNG 0) ally (owner ruling 2026-12-06)", function()
+        it("resolves with the unit's own ACC and POW (+2 POW) at up to 6 inches", function()
+            -- the unit has one attack profile (ACC, POW): a ranged attack uses the same numbers as its melee one
+            Combat._die_override = 18
+            CARD_DB["TestItem"] = { card_type = "attachment", echo_cost = 1, skills = {} }
+            local uid = make_unit({ unit_id = "caster", owner = "player1" })
+            local ally = make_unit({
+                unit_id = "thrower",
+                owner = "player1",
+                position = { 0, 1, 0 },
+                stats = { acc = 5, pow = "3/1", rng = 0, spd = 4, def = 3, hp = 10 },
+            })
+            EffectRegistry.equip_attachment(ally, "TestItem")
+            make_unit({
+                unit_id = "target",
+                owner = "player2",
+                max_health = 20,
+                position = { 4, 1, 0 },
+                stats = { acc = 0, pow = "1/1", rng = 0, spd = 4, def = 10, hp = 20 },
+            })
+            activate_unit(uid)
+            give_spell("player1", "Rebounding Throw", 10)
+            Spells.play_spell("player1", "Rebounding Throw", { ally, "target", "TestItem" })
+            assert.are.equal(15, State.units["target"].health) -- 20 - (3 + 2)
+            local in_hand = false
+            for _, c in ipairs(State.players.player1.hand) do
+                in_hand = in_hand or c == "TestItem"
+            end
+            assert.is_true(in_hand)
+        end)
+    end)
+
     -- =========================================================
     -- Phase 2E-2: Telekinesis
     -- =========================================================

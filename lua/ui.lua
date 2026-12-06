@@ -298,7 +298,7 @@ local ENGINE_XML = [[
          seat), saying what the owner is doing: Blue is bidding, Blue is
          deploying, Blue is activating Tarok Beast. Same place and size as
          enginePrompt, which that seat cannot see while the prompt is owned.
-         Never painted for a reaction window. UI_Decision._paint_waiting.
+         A reaction window reads only Waiting for the other player. UI_Decision._paint_waiting.
          ASCII only, and no double hyphen in this comment. -->
     <Panel id="engineWaiting"
         height="50"
@@ -3190,34 +3190,36 @@ end
 -- banner with no button). engineWaiting gives that seat one line saying what
 -- the owner is doing.
 --
--- 🔴 NEVER DURING A REACTION WINDOW. A reaction prompt (swift_reaction,
--- andravons_protection, damage_absorb, retaliation_offer, ...) is raised only
--- when its seat CAN react, so any line about it -- "Blue is reacting", or even
--- the generic "Blue is taking their turn" -- tells the other seat that Blue
--- holds a reaction. The safer choice is NOTHING: the line is hidden, never
--- replaced by a generic one. That is enforced twice: WAITING_NEVER names the
--- known reaction types (so the rule is greppable and pinned by spec), and the
--- texts are an ALLOWLIST, so a type nobody listed -- a reaction added later --
--- paints nothing either.
+-- A REACTION WINDOW GETS THE GENERIC LINE ONLY (owner ruling 2026-12-06,
+-- docs/decisions.md; before it the line was hidden). A reaction prompt
+-- (swift_reaction, andravons_protection, damage_absorb, retaliation_offer,
+-- ...) is raised only when its seat CAN react, so any line shown for it tells
+-- the other seat that a reaction is open. The owner accepted that: with
+-- nothing on screen the waiting player took the game for frozen. What is
+-- still kept back is WHAT the reaction is: every type in WAITING_GENERIC
+-- reads WAITING_GENERIC_TEXT ("Waiting for the other player"), never a card,
+-- a skill or a kind of reaction. The texts stay an ALLOWLIST, so a type nobody
+-- listed -- a reaction added later -- paints nothing until it is listed.
 --
--- THE ONE EXCEPTION (review R-D4), and it lives outside this panel:
--- Legacies._tell_damage_waiting (effects/legacies.lua) privately tells the
+-- Legacies._tell_damage_waiting (effects/legacies.lua) additionally tells the
 -- other seat "Waiting for <seat>: a reaction to the damage" when an
--- andravons_protection prompt holds their damage. That does disclose that the
--- seat can react -- accepted, because Andravon's Protection is a LEGACY, face
--- up on the table from the start of the game, so the other seat already knows
--- it is held; the line names no hand card and is not sent for any other
--- reaction. Do not generalise it to a reaction that can come from a hand.
+-- andravons_protection prompt holds their damage (a LEGACY, face up from the
+-- start of the game). Do not generalise that named line to a reaction that
+-- can come from a hand.
 --
 -- The one wider rule: during an activation, an `action_*` prompt of the
 -- ACTIVATING seat (its target pickers, its skill steps) reads "Blue is
 -- activating <unit>", the line the other seat already had for the action menu,
 -- so the line does not flicker on every sub-step. A prompt of the other seat
 -- (an `answered_by = "opponent"` slot) is not the activating seat's and paints
--- nothing.
+-- nothing. A reaction prompt of either seat reads the generic line, never
+-- "is activating".
 
----Reaction prompts: the waiting line is never painted for these.
-UI_Decision.WAITING_NEVER = {
+---The one line a reaction prompt paints for the other seat.
+UI_Decision.WAITING_GENERIC_TEXT = "Waiting for the other player"
+
+---Reaction prompts: these paint WAITING_GENERIC_TEXT and nothing more specific.
+UI_Decision.WAITING_GENERIC = {
     swift_reaction = true,
     proactive_swift_window = true,
     andravons_protection = true,
@@ -3327,8 +3329,8 @@ function UI_Decision.waiting_text(owner_pk)
         elseif stage and stage ~= "done" then
             doing = "placing terrain"
         end
-    elseif UI_Decision.WAITING_NEVER[d.type] then
-        return nil
+    elseif UI_Decision.WAITING_GENERIC[d.type] then
+        return UI_Decision.WAITING_GENERIC_TEXT
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then

@@ -1489,8 +1489,9 @@ Spells.DEFINITIONS = {
                 -- S110: printed when this slot comes up empty (phases.lua's
                 -- slot walk). Slot 1 screens only the item, so a thrower with
                 -- RNG 0 -- most units -- reaches here with no enemy to offer.
-                empty_reason = "the thrower needs a ranged attack (RNG above 0) and line of sight "
-                    .. "to an enemy within both its RNG and 6 inches",
+                empty_reason = "the thrower needs line of sight to an enemy within 6 inches (any RNG, 0 included: "
+                    .. "the card's 6 inches is the throw's range), and a unit whose RNG is printed '-' can never "
+                    .. "make a ranged attack",
                 -- 🔴 THE ONLY ENFORCEMENT OF EITHER RULE. The resolver
                 -- re-checks the SIDES (S31 follow-up) and nothing else — not
                 -- the range, not the item, not the attack — it rolls and calls
@@ -1499,33 +1500,36 @@ Spells.DEFINITIONS = {
                 -- distance, and anchored on the ALLY (answers[1]) rather than
                 -- on the caster, who need not be the thrower.
                 --
-                -- 🔴 S31 Stage B fix round F17 — `Combat.validate_ranged_attack`
-                -- IS THE SECOND CONJUNCT, ruled by the session owner so this
-                -- slot stops diverging from its structural sibling Trial of
-                -- Stone (which routes its picker through
-                -- `Combat.validate_melee_attack` for the same reason). Before
-                -- it, the predicate was a bare distance test: an ally with no
-                -- ranged capability at all, or with a wall between it and the
-                -- target, was offered the shot and the resolver took it — one
-                -- card silently waiving a rule every other ranged attack in the
-                -- engine obeys.
+                -- HISTORY: S31 Stage B fix round F17 made
+                -- `Combat.validate_ranged_attack` the second conjunct (the
+                -- thrower needed RNG above 0, and the band was min(RNG, 6)
+                -- inches). Before it the predicate was a bare distance test
+                -- with no line of sight. The ruling below replaces the RNG half;
+                -- the line-of-sight half stays. The printed 6 stays the first
+                -- conjunct: a 10 RNG archer never throws past it.
                 --
-                -- ⚠️ IT ALSO NARROWS THE RANGE, and that is a real consequence
-                -- rather than a side note: `validate_ranged_attack` runs its own
-                -- `Movement.is_within(attacker, target, effective RNG)` check,
-                -- so the reachable band is now min(RNG, 6) inches, not the
-                -- printed 6. The printed clause is kept as the first conjunct
-                -- because the validator does NOT imply it — a 10 RNG archer
-                -- would otherwise throw its boots across the board.
+                -- 🔴 AMENDED 2026-12-06 by the owner's ruling (docs/decisions.md, "Rebounding Throw"): "it should
+                -- allow it even for melee only units". The thrower's RNG no longer gates the throw: the card's
+                -- printed 6 inches is its range for every thrower (an RNG 0 unit throws 6", an RNG 3 unit 6", an
+                -- RNG 12 unit still 6"). Kept: an enemy (Combat.validate_ranged_attack's owner clause), a thrower
+                -- whose RNG / ACC / POW is not printed '-' (Combat.has_ranged_stats: RB "RNG '-' -> cannot make
+                -- ranged attacks ever"), and the ranged geometry -- line of sight (Pinpoint), Obscuring /
+                -- Veilpiercer -- through the one geometry clause at rng = 6.
                 candidate_filter = function(unit_id, answers)
                     local ally_id = answers and answers[1]
                     if not ally_id or not State.units[ally_id] or not State.units[unit_id] then
                         return false
                     end
+                    if State.units[ally_id].owner == State.units[unit_id].owner then
+                        return false
+                    end
                     if not Movement.is_within(ally_id, unit_id, 6) then
                         return false
                     end
-                    local check = Combat.validate_ranged_attack(ally_id, unit_id)
+                    if not Combat.has_ranged_stats(ally_id) then
+                        return false
+                    end
+                    local check = Combat.validate_attack_geometry(ally_id, unit_id, "ranged", { rng = 6 })
                     return (check and check.valid) and true or false
                 end,
             },

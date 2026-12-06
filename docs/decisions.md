@@ -17,6 +17,19 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Online, a reaction window shows the waiting player "Waiting for the other player".** Owner, 2026-12-06, after
+  the online test: with no line "it seems as if engine is broken for the player who is waiting". Replaces the S193
+  rule that painted nothing (so as not to reveal that a reaction is open). The line is the same for every reaction
+  prompt and names no card, skill or kind of reaction (`UI_Decision.WAITING_GENERIC`, ui.lua). Applied by the
+  developer to every listed reaction prompt, not only swift spells: the owner named the swift window.
+- **Rebounding Throw works for a melee-only ally.** Asked: may an ally with RNG 0 make the card's ranged attack ("An
+  ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6 inches")? Owner,
+  2026-12-06, verbatim: "it should allow it even for melee only units". Built (spells.lua slot 2): the card's 6
+  inches is the throw's range for every thrower (RNG 0, a short RNG, or a long one: never past 6); line of sight,
+  Pinpoint and Obscuring / Veilpiercer as for any ranged attack; the thrower's own ACC and POW (a unit has one
+  attack profile) +2 POW. Kept by the developer's reading, not the ruling: a unit whose RNG is printed '-' never
+  throws (rules: RNG '-' "cannot make ranged attacks ever"; Paxos Gorehorn, Discordant Voice). Replaces S31 fix round
+  F17's RNG-above-0 requirement.
 - **A spell being resolved cannot be discarded** (Jinx). Owner, 2026-11-16.
 - **A granted ranged attack by an engaged unit provokes free hits**, like the same shot in its own activation
   (FAQ p11). Owner, 2026-11-16.

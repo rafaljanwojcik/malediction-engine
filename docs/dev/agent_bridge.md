@@ -3409,8 +3409,9 @@ thinking; an accepted cost, decisions.md "Dead ends"). Tests: `scripts/agent_bri
   action menu said NOT OFFERED and the cast was refused. The engine is right by its standing rule (slot 2:
   `Combat.validate_ranged_attack`, RNG above 0 and line of sight within min(RNG, 6) inches; spells.lua, S31 fix round
   F17); the line now walks the later slots with the unit as the first answer and says `spell on it, not now: <card>
-  (<the slot's empty_reason>)`. Whether a RNG 0 unit may make this ranged attack at all is listed for the owner in
-  docs/TODO.md.
+  (<the slot's empty_reason>)`. Amended by the owner's ruling of 2026-12-06 (docs/decisions.md): an RNG 0
+  thrower now throws within the card's 6 inches, so M6 is listed; the whole-cast check stays (a printed '-' RNG
+  thrower reads "not now").
 - **Hammerhaft's Heritage in deployment**: the draws came after `done`, which the agent read as late. The engine is
   right (FAQ WILL OF THE FORGE: "After all cards have been played (meaning, after staging)"; `Phases._deploy_player_done`
   -> `Legacies.flush_deploy_hammerhaft`). The deploy equip prompt's INFO now says so for a seat with the legacy.

@@ -1,8 +1,8 @@
 -- live_g3 (2026-12-06, Opus on Blue/Auric vs the Normal bot): 'combos M6' listed "spell on it: Rebounding Throw" for
 -- a melee unit (RNG 0) with Feral Gauntlets, while the action menu said "NOT OFFERED (no valid target now)" and the
--- cast was refused. The engine is right (the card's slot 2 needs a ranged attack: RNG above 0 and line of sight,
--- within min(RNG, 6) inches; spells.lua, S31 Stage B fix round F17): only `combos` misled. It read the card's first
--- filter alone ("allies") and never the rest of the cast's slots.
+-- cast was refused. The engine then followed S31 fix round F17 (the thrower needed RNG above 0); `combos` read the
+-- card's first filter alone ("allies") and never the rest of the cast's slots. The owner's ruling of 2026-12-06 lets
+-- an RNG 0 thrower throw (the card's 6 inches); combos keeps the whole-cast check.
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
@@ -73,30 +73,26 @@ describe("S195 live_g3 (Lua view): combos and Rebounding Throw", function()
         State.players.player2.echo = 13
     end
 
-    it("a melee thrower (RNG 0) is not listed as a target of Rebounding Throw", function()
+    -- AMENDED 2026-12-06 by the owner's ruling (docs/decisions.md, "Rebounding Throw": "it should allow it even for
+    -- melee only units"): M6 (Auric, RNG 0, Feral Gauntlets) now throws at E1 4.5" away, and combos says so. The
+    -- whole-cast check stays: a thrower whose RNG is printed '-' gets "spell on it, not now".
+    it("a melee thrower (RNG 0) is listed for Rebounding Throw; a printed '-' RNG thrower is not", function()
         setup(AURIC)
-        -- another ally that CAN throw: the cast is legal, just not with M6 throwing
-        card_unit("M2", "player2", { 2, 1.1, 3 }, AMBUSHER)
-        State.units.M2.attachments = { "Feral Gauntlets" }
         local AV = av()
-        assert.is_true(AV.spell_has_targets("player2", Spells.DEFINITIONS["Rebounding Throw"]), "fixture: M2 can")
-        -- preconditions: the engine's own answer (slot 2 has no enemy for this thrower) and the old reading (the
-        -- card's first filter names M6)
         local def = Spells.DEFINITIONS["Rebounding Throw"]
-        assert.is_false(Combat.validate_ranged_attack("M6", "E1").valid, "fixture: M6 has no ranged attack")
-        local ts = Phases._get_valid_spell_targets("player2", def)
-        local listed = false
-        for _, t in ipairs(ts) do
-            listed = listed or ((type(t) == "table" and (t.unit_id or t.id) or t) == "M6")
-        end
-        assert.is_true(listed, "fixture: the first filter alone names M6")
-        local text = table.concat(AV.combos("M6").lines or {}, "\n")
-        if text == "" then
-            text = tostring(AV.combos("M6").text)
-        end
+        assert.is_false(Combat.validate_ranged_attack("M6", "E1").valid, "fixture: M6 has no ranged attack of its own")
+        assert.is_true(AV.spell_has_targets("player2", def, "M6"), "the card's 6 inches: M6 throws")
+        local text = tostring(AV.combos("M6").text)
+        assert.truthy(text:find("spell on it: Rebounding Throw", 1, true), text)
+        -- a thrower that can never make a ranged attack (RNG printed '-'), and no other thrower
+        State.units.M6.card_name = "Paxos Gorehorn"
+        assert.is_true(Combat.printed_stat_is_null("M6", "rng"), "fixture: RNG '-'")
+        AV._rc = {}
+        assert.is_false(AV.spell_has_targets("player2", def))
+        text = tostring(AV.combos("M6").text)
         assert.is_nil(text:find("spell on it: Rebounding Throw", 1, true), text)
-        assert.truthy(text:find("not now", 1, true), text)
-        assert.truthy(text:find("RNG above 0", 1, true), text)
+        assert.truthy(text:find("spell on it, not now: Rebounding Throw", 1, true), text)
+        assert.truthy(text:find("printed '-'", 1, true), text)
     end)
 
     it(
