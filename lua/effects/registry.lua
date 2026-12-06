@@ -2590,6 +2590,10 @@ function EffectRegistry._sync_max_health(unit_id)
             -- Increasing max: add bonus health (rule: Max Health +N raises
             -- both current and max).
             unit.health = unit.health + delta
+            if GameLog and GameLog.max_health then
+                -- S194: a health write outside Combat.apply_damage, so its own line
+                pcall(GameLog.max_health, unit_id, old_max, new_max, old_health, unit.health)
+            end
         else
             -- S128 (owner call 2026-11-15; S126 did this for Caldera's Fist
             -- only): July 2026 rulebook p27 "Health: A unit's health is their
@@ -2611,6 +2615,11 @@ function EffectRegistry._sync_max_health(unit_id)
                 unit.health = math.max(1, math.min(unit.health, new_max))
             else
                 unit.health = unit.health + delta
+                -- S194: the game log's line (a unit leaving play, above, is
+                -- not logged: its health is moot and its exit has its own line)
+                if GameLog and GameLog.max_health then
+                    pcall(GameLog.max_health, unit_id, old_max, new_max, old_health, unit.health)
+                end
             end
             if unit.health <= 0 and old_health > 0 then
                 EffectRegistry._settle_hp_loss(unit_id)

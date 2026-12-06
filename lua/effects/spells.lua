@@ -11530,7 +11530,13 @@ local function _pay_cast_cost_core(player_key, card_name, cost, async_ok, on_pai
 
     local function sacrifice(uid)
         local u = State.units[uid]
+        local before = u.health
         u.health = u.health - cost
+        -- S194: a health write outside Combat.apply_damage -> its own game-log
+        -- line. The spell is named when it is played, not here.
+        if GameLog and GameLog.health_lost then
+            pcall(GameLog.health_lost, uid, before, u.health, "Soul Sacrifice, instead of " .. cost .. " Echo")
+        end
         local obj = getObjectFromGUID and u.guid and getObjectFromGUID(u.guid) or nil
         if obj and HudCompat and HudCompat.modify_health then
             HudCompat.modify_health(obj, -cost)

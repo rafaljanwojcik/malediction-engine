@@ -7,13 +7,33 @@
 --
 -- WHAT IT RECORDS. Mostly by SUBSCRIBING to the engine's own events (priority 5,
 -- unowned: after every rules handler, never part of a concurrent-trigger order),
--- so the modules that emit them do not change. Four facts have no event and are
--- added by a direct `GameLog` call at the one place they happen:
---   * an attack's roll      -- Combat.resolve_attack (not a preview);
+-- so the modules that emit them do not change. Facts with no event are added by
+-- a direct `GameLog` call at the one place they happen:
+--   * an attack's roll      -- Combat.resolve_attack (not a preview); a free
+--                              attack an effect grants is tagged (opts.log_tag:
+--                              "Divine Retribution: ...", "Tempest Scepter: ...");
 --   * damage landing        -- Combat.apply_damage, at THE health write (before,
---                              after, and what a prevention took off);
+--                              after, what a prevention took off, and the
+--                              effect's name when the context carries one);
 --   * Retribution's reflect -- spells_swift.lua, beside its chat line;
---   * Andravon's Protection -- legacies.lua, beside its chat line.
+--   * S194, every OTHER health write (a walk of `.health =` in lua/):
+--       the Protection skill's absorb (templates.lua) and Martyr's Vexillum's
+--       (legacies.lua) -> GameLog.absorb; Soul Sacrifice (spells.lua) and Somber
+--       Surrender's sacrifice (spells_swift.lua) -> GameLog.health_lost; a Max
+--       Health change (EffectRegistry._sync_max_health) -> GameLog.max_health;
+--       Everlasting Heart and Last Wail -> their legacy lines. Not logged: a
+--       unit leaving play (_hp_silent: its health is moot) and Flow's reload
+--       settle of a Last Wail spirit (a restore, not an event). Heals have one
+--       writer, Combat.recover_health, whose on_health_recovered line says
+--       before -> after and what healed.
+--   * S194, the legacies that resolve on the table (legacies.lua, `glog`):
+--       Andravon's Protection, Cursed Resolve, Relentless Surge, Call the
+--       Fallen, Hammerhaft's Heritage, Liastrum Transmuter, Death's Whisper,
+--       Everlasting Heart, Caldera's Fist, Dreadful Command, Warding Insight,
+--       Ark's Vision, Runefold Acquisition, Molech's Augury, Chaotic Impulse,
+--       Soul Tethering, Last Wail. Essence Burst is named by its damage line,
+--       Divine Retribution and Tempest Scepter by their roll lines' tags, and
+--       Entrap the Mind is a spell (its cast line).
 -- Round changes, and each seat's Echo and Mastery, are read off State whenever
 -- a line is added (a few numbers compared: no event, no per-frame work).
 --
@@ -21,7 +41,11 @@
 -- spell is named once it is PLAYED (face up); its targets only when they are
 -- units on the board (a card-name target came out of a hand or a deck). A bid
 -- card is named only at the reveal (on_card_banished, source "bid"). Draws,
--- peeks, staged cards and the relic inside a husk are never named.
+-- peeks, staged cards and the relic inside a husk are never named; nor is a
+-- card discarded from the hand to pay an effect (Andravon's Protection,
+-- Relentless Surge, Soul Tethering). A card an effect REVEALS is named (Call
+-- the Fallen, Ark's Vision, Molech's Augury, Chaotic Impulse), as is one played
+-- from the discard pile (Runefold Acquisition).
 --
 -- STORAGE. `State.game_log`, an array of { round, phase, text }, bounded to
 -- GameLog.MAX entries (trimmed to GameLog.KEEP in one step past the bound).
@@ -116,6 +140,7 @@ local function seat(pk)
     end
     return tostring(pk)
 end
+GameLog.seat = seat
 
 ---The memo for `log`, (re)started when the log is a new table (a new game, a load).
 local function memo_for(log)
@@ -180,6 +205,13 @@ function GameLog.add(text, flush)
     push(log, text)
     note_resources(log, m)
     GameLog._dirty(flush)
+end
+
+---GameLog.add for the engine's own call sites: never throws (a fault in a
+---line is swallowed, the game goes on).
+---@param text string
+function GameLog.note(text)
+    pcall(GameLog.add, text)
 end
 
 ---Empty the log (a new game). State.init does the same by giving State a new
@@ -425,18 +457,21 @@ function GameLog.attack_line(attacker_id, target_id, attack_type, r, opts)
     if type(opts) == "table" and opts.retaliation then
         kind = kind .. (opts.free_hit and ", free hit" or ", retaliation")
     end
-    return string.format(
-        "%s attacks %s (%s): d20 %s + ACC %s = %s vs DEF %s, %s (rolled damage %s)",
-        unit_name(attacker_id),
-        unit_name(target_id),
-        kind,
-        tostring(r.die_value),
-        tostring(r.acc),
-        tostring(r.total),
-        tostring(r.def),
-        RESULT_WORDS[r.result_type] or tostring(r.result_type),
-        tostring(r.damage)
-    )
+    -- S194: a free attack an effect grants says which (Divine Retribution, Tempest Scepter)
+    local tag = type(opts) == "table" and type(opts.log_tag) == "string" and (opts.log_tag .. ": ") or ""
+    return tag
+        .. string.format(
+            "%s attacks %s (%s): d20 %s + ACC %s = %s vs DEF %s, %s (rolled damage %s)",
+            unit_name(attacker_id),
+            unit_name(target_id),
+            kind,
+            tostring(r.die_value),
+            tostring(r.acc),
+            tostring(r.total),
+            tostring(r.def),
+            RESULT_WORDS[r.result_type] or tostring(r.result_type),
+            tostring(r.damage)
+        )
 end
 
 function GameLog.attack(attacker_id, target_id, attack_type, r, opts)
@@ -461,12 +496,31 @@ function GameLog.damage_line(target_id, amount, before, after, original, context
         text = text .. " (" .. tostring(orig - tonumber(amount)) .. " prevented of " .. tostring(orig) .. ")"
     end
     text = text .. string.format(": %s -> %s", tostring(before), tostring(after))
-    local src = type(context) == "table" and context.source or nil
-    local from = type(context) == "table" and context.source_unit_id or nil
-    if type(src) == "string" and src ~= "attack" then
-        text = text .. " (" .. src .. ")"
+    return text .. GameLog.cause(context, target_id)
+end
+
+---" (what) from <unit>" for a damage or heal line: the effect's name when the
+---context carries one (skill_name -- an effect on the table, never a hidden
+---card), else its source word; an attack says nothing (the roll line above it does).
+---@param context table|nil
+---@param self_id string|nil
+---@return string
+function GameLog.cause(context, self_id)
+    if type(context) ~= "table" then
+        return ""
     end
-    if type(from) == "string" and from ~= target_id then
+    local text = ""
+    local src = context.source
+    local what = context.skill_name
+    if src ~= "attack" then
+        if type(what) == "string" and what ~= "" then
+            text = text .. " (" .. what .. ")"
+        elseif type(src) == "string" then
+            text = text .. " (" .. src .. ")"
+        end
+    end
+    local from = context.source_unit_id
+    if type(from) == "string" and from ~= self_id then
         text = text .. " from " .. unit_name(from)
     end
     return text
@@ -474,6 +528,59 @@ end
 
 function GameLog.damage(target_id, amount, before, after, original, context)
     GameLog.add(GameLog.damage_line(target_id, amount, before, after, original, context))
+end
+
+---S194: a health write outside Combat.apply_damage that is damage all the
+---same (a sacrifice, a cost paid in health): the damage line's shape.
+---@param target_id string
+---@param before number
+---@param after number
+---@param why string what did it (an effect on the table)
+function GameLog.health_lost(target_id, before, after, why)
+    local b, a = tonumber(before), tonumber(after)
+    if not b or not a then
+        return
+    end
+    GameLog.note(
+        string.format("%s takes %s damage: %s -> %s (%s)", unit_name(target_id), tostring(b - a), b, a, tostring(why))
+    )
+end
+
+---S194: an absorb (the Protection skill, Martyr's Vexillum) writes the
+---absorber's health directly, inside the original target's damage pipeline.
+---@param absorber_id string
+---@param target_id string the unit whose damage was taken
+---@param amount number what the absorber suffered
+---@param before number
+---@param after number
+---@param label string|nil the effect ("Protection Lv 2", "Martyr's Vexillum")
+function GameLog.absorb(absorber_id, target_id, amount, before, after, label)
+    GameLog.note(
+        string.format(
+            "%s absorbs %s damage for %s%s: %s -> %s",
+            unit_name(absorber_id),
+            tostring(amount),
+            unit_name(target_id),
+            label and (" (" .. tostring(label) .. ")") or "",
+            tostring(before),
+            tostring(after)
+        )
+    )
+end
+
+---S194: a Max Health change (EffectRegistry._sync_max_health, the one writer
+---of max_health after a unit is made: an item with +HP equipped or lost).
+function GameLog.max_health(unit_id, old_max, new_max, before, after)
+    GameLog.note(
+        string.format(
+            "%s: max health %s -> %s, health %s -> %s",
+            unit_name(unit_id),
+            tostring(old_max),
+            tostring(new_max),
+            tostring(before),
+            tostring(after)
+        )
+    )
 end
 
 -- =========================================================
@@ -544,14 +651,15 @@ end
 
 function H.on_health_recovered(p)
     if type(p) == "table" and type(p.unit_id) == "string" then
-        GameLog.add(
-            string.format(
-                "%s recovers %s health (now %s)",
-                unit_name(p.unit_id),
-                tostring(p.amount),
-                tostring(p.health)
-            )
-        )
+        -- S194: before -> after, and what healed (the damage line's shape)
+        local now, amt = tonumber(p.health), tonumber(p.amount)
+        local text = string.format("%s recovers %s health", unit_name(p.unit_id), tostring(p.amount))
+        if now and amt then
+            text = text .. string.format(": %s -> %s", tostring(now - amt), tostring(now))
+        else
+            text = text .. " (now " .. tostring(p.health) .. ")"
+        end
+        GameLog.add(text .. GameLog.cause(p, p.unit_id))
     end
 end
 

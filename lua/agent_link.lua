@@ -146,6 +146,10 @@ do
         AL.mirror_serial = AL.mirror_serial or 0
         AL.reply_epoch = AL.reply_epoch or 0
         AL.stats.rows_mirrored = 0
+        -- (live_setup_g1, fault 1) the sequence number of the last answer a poll reply brought on this link (0: none
+        -- since the hello). Every poll names it (`got`): the bridge hands an answer out again only when the poll
+        -- after the one that carried it says it never arrived, and a copy of one already received is dropped
+        AL.got_seq = 0
     end
     ---The link generation (bumped by a pairing, a cancelled pairing, a lost token, a disarm and AL._unstick, a lane
     ---whose callback never came; always through AL._new_gen, which ends the older generation's chains with their
@@ -933,7 +937,7 @@ do
         AL.ages.poll = 0
         AL.stats.polls = AL.stats.polls + 1
         local st = Bot and Bot.remote_status and Bot.remote_status() or {}
-        AL._request("/poll", { game_id = AL.game_id, last_id = st.id }, function(status, r)
+        AL._request("/poll", { game_id = AL.game_id, last_id = st.id, got = AL.got_seq or 0 }, function(status, r)
             if type(r) == "string" then
                 -- (round 4, F-C) a big reply: decoded over frames, then read as any reply (the lane stays busy)
                 local gen0 = AL.gen
@@ -1007,6 +1011,17 @@ do
                 AL.agent_seen_s = r.agent_seen_s
             end
             local pgen = AL.gen
+            if r.kind == "answer" then
+                -- (live_setup_g1, fault 1) received: the next poll says so. A copy of an answer already received
+                -- (the bridge re-sent it after a poll that left before this one's reply was read) is not delivered
+                -- twice: the engine would refuse the second and its refusal would read as this answer's outcome
+                local aseq = AL.answer_seq(r.seq)
+                if aseq ~= nil and aseq == AL.got_seq then
+                    r = { kind = "idle", writebacks = r.writebacks }
+                elseif aseq ~= nil then
+                    AL.got_seq = aseq
+                end
+            end
             local function item()
                 if pgen ~= AL.gen then
                     return -- the link started again meanwhile (its own poll runs)
@@ -2646,6 +2661,8 @@ do
             AL._ok()
             AL.conflicts = 0
             AL.hello_done = true
+            -- (live_setup_g1) a new link: the bridge's answers on it are numbered past anything received before
+            AL.got_seq = 0
             -- (round 6, REVIEW6A I-E) a hello that does not resume the bridge's game starts a new game's timers: a
             -- report belongs to one game
             if r.resumed ~= true and AL.perf_reset then

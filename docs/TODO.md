@@ -39,9 +39,6 @@ Game log tab reads right, and a leave-and-return of one player waits for them. S
 - After a reload a hidden card (staged deploy, bid) may show to the opponent until it is picked up again: whether TTS
   keeps `setHiddenFrom` across a load is not measured.
 
-**Game log gaps.** Health written outside `Combat.apply_damage` (a few effects set it directly) is not logged, and of
-the legacies only Andravon's Protection writes a line of its own. Check each against the code before adding.
-
 **Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
 under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05 (old installer): on the owner's Mac (git clone of main
@@ -84,7 +81,6 @@ Source: found 2026-11-29.
   reached this activation.
 - Enforce Balance: no line that the second discard went by itself (two identical cards).
 - A second channel card offered after one was cast (Quicken made it legal) with no word why.
-- A Divine Retribution counter-attack's roll line has no tag saying what it is.
 - Health shown to the agent did not follow heals (10/12 right after 5; "12 -> 8" then "12 -> 9" with Healing
   Light and a Heal in between, no heal line in EVENTS).
 - The `concurrent_trigger_order` menu (Relentless Surge / Regeneration) comes up at every Thundersteps activation
@@ -96,6 +92,12 @@ Source: found 2026-11-29.
   interrupted the plan (it took a card off the deck); the Everkeep Reliquary trade prompt on every attack; the
   warning about leaving a husk's 1 in only after the move; the last unit left auto-activated into Hazardous at 2 hp.
 - Agent-facing end text: "GAME OVER: YOU WON" arrived while a unit still showed as active, with no End Phase text.
+- Multi-second pauses in the mod during agent games, with TTS in front too (live_setup_g2: tick.other 9.8 s, encode
+  4.8 s, an idle poll reply 5.6 s; docs/dev/agent_bridge.md "Live game live_setup_g1"). The timers are wall clock;
+  a CPU clock beside them (if MoonSharp's `os.clock` is one) would tell a slow step from a VM-wide stall.
+- A `move toward husk_2` stop (live_setup_g1 #35) said "the way round is 17.0" (11.7" in a straight line,
+  blocked); your own M2, M3 make the way 5.3" longer: move M2 first", and the next two moves took 5.7" and 6"
+  (`AB.route`'s lattice was longer than the way the engine's move check allowed past M2). Not traced.
 
 **One Lua error in a live agent game, not traced.** "Object reference not set to an instance of an object" (a dead
 object handle, no stack). Suspects: a deploy that claimed a standee, or a walk on a standee defeated meanwhile.

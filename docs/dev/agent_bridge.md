@@ -3334,3 +3334,45 @@ real bridge, plans and typed values driven). Specs: `spec/s178_*`. Bridge tests:
 `test_r4.py` to `test_r8.py`, `test_s178_r9.py`.
 
 Live check after an agent game: `AgentLink.perf_report()` and `AgentLink.stats` through `exec`.
+
+## Live game live_setup_g1 (2026-12-06): fixes
+
+Evidence: `scripts/cache/bridge_games/live_setup_g1/` in the main checkout (Opus on Blue against the Normal bot, 7
+rounds). Tests: `scripts/agent_bridge/tests/test_live_g1.py`, `spec/s194_live_g1_view_spec.lua`,
+`spec/s156_agent_link_spec.lua` section G.
+
+- **An answer handed to the mod is never re-opened at a deadline** (`HttpAdapter._await_answer`). Fix round B3 used to
+  re-open the decision when an answer served to a poll had no ack by the call's deadline ("not confirmed ... open
+  again"). A frozen or backgrounded TTS looks the same, and there the game had taken the answer, so the agent's second
+  answer was stale (#48, #60, #78). Now the answer stays out, the reply says "handed to the TTS mod; the game has not
+  confirmed it yet", and the next wait brings its outcome. A refusal that comes after the call returned re-opens the
+  decision with a NOTICE (`HttpAdapter._late_refusal`). live_setup_g2 had both halves: answers the game took late
+  (the resend refused "no longer pending" / "stale decision id") and answers that never acted (resending worked).
+  For the second half the old code recorded nothing: once B3 cleared the answer, a later ack of it was dropped
+  unrecorded, so a lost reply and a late refusal cannot be told apart from the markers. Both are now visible: a lost
+  reply is re-sent (below), a refusal is said with the mod's reason.
+- **A lost poll reply is found by the mod's own word.** Every `/poll` names `got`, the sequence number of the last
+  answer a poll reply brought on this link (0 after a hello; `AL.got_seq`). A served, unacknowledged answer whose
+  number is not `got` is handed out again in that poll's reply; the mod drops a copy it already has (it would refuse
+  the second and the refusal would read as the answer's outcome). A mod that sends no `got` (an older one) is never
+  sent a second copy. No protocol bump: the field is optional both ways.
+- **Reach spots past an obstacle** (`AB.attack_spot`): a candidate whose base stands on a terrain obstacle is refused
+  before the engine check (`Movement.base_obstacle_reason`, the move check's own first clause) and no longer uses
+  one of the 40 capped checks; when the 1" grid finds no spot, the move disk is searched again in half-inch rings and
+  on its rim. Outputs where the first pass found a spot are unchanged.
+- **Boosting in two-move reach** (`AB.boost_allowance`, `AB.route_legs(..., boost)`): a later move may start on a
+  Boosting piece (+2 SPD, read by the engine's stat where the unit stands), so husk reach (`AB.husk_reach`,
+  `AB.reach_spot`) searches that far and walks each leg with the SPD where it starts.
+- **Text**: a reach row whose spot needs the free (Dash) leg first says "after the free move (Dash) to (x,z), then a
+  move to ..."; the MOVES line is said once a round per unit and per kind of move (free, paid) and names
+  `move to reach <enemy>`; `end all` names a unit the unit choice's only answer activated before ending it; a
+  tagged attack's roll line (Divine Retribution, Tempest Scepter) carries the tag in EVENTS as in the game log.
+- **A danger stop is once a round per landing** (`Core._stop_texts`): the key is (round, unit, kind, the stop's own
+  "at (x,z)"). In live_setup_g2 R5 a stop of 'move to reach E3' at (-8,3.7) let the different step 'charge E1'
+  (landing (-10,0.2), next-round kill 10% -> 83%) through as "stopped once this round already".
+- **The mod's timers are wall clock** (`AL._clock` is `os.time()`, fractional in TTS). The outliers (g1: encode
+  8.9 s, freeze 4.0 s, answer 15.4 s; g2 with TTS in front: tick.other 9.8 s, encode 4.8 s, freeze 3.8 s, answer
+  5.2 s, and `poll.reply` 5.6 s for an IDLE reply) are spread over every step kind, including steps that do almost no
+  work, while the averages stay at 20-190 ms and an encode step stops at its 12 ms budget every 25 entries. That
+  reads as whole-VM pauses landing inside whatever step runs (a host or garbage-collection stall), not a slow path in
+  `agent_snapshot.lua`; it is not proven, and nothing was changed for it. Open in docs/TODO.md.
