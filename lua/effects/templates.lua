@@ -2510,7 +2510,21 @@ local function _create_protection_handler(effect, def)
                             local unreduced = payload.amount + target_reduction
                             local absorb = math.min(unreduced, protector.health)
                             local suffered = Templates.reduced_for(effect.unit_id, absorb)
+                            local protector_before = protector.health
                             protector.health = math.max(0, protector.health - suffered)
+                            -- S194: the protector's health is written here, not in
+                            -- Combat.apply_damage, so the game log's line is here too
+                            if GameLog and GameLog.absorb then
+                                pcall(
+                                    GameLog.absorb,
+                                    effect.unit_id,
+                                    payload.target_id,
+                                    suffered,
+                                    protector_before,
+                                    protector.health,
+                                    "Protection Lv " .. tostring(effect.level)
+                                )
+                            end
                             local overflow = math.max(0, unreduced - absorb - target_reduction)
                             payload.amount = overflow
                             -- S126: an absorb still counts as damage dealt (FAQ p24

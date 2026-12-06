@@ -63,7 +63,11 @@ and switches only when both accept. An open vote is kept on a second press; a re
 
 `lua/game_log.lua`: `State.game_log` (not in `State.serialize`; saved beside it, `main.lua:812`, loaded `main.lua:170`),
 a Grey "Game log" Notebook tab, `GameLog.text(n)` for the bridge. Public lines only; hidden cards are never named.
-Header comment lists what is recorded and what is not.
+Header comment lists what is recorded and what is not. Since 2026-12-06 every health write is logged, not only
+`Combat.apply_damage`'s: absorbs (Protection, Martyr's Vexillum), Soul Sacrifice, Somber Surrender, Max Health
+changes, Everlasting Heart, Last Wail; a heal reads "X recovers 2 health: 5 -> 7 (Regeneration)". Each legacy that
+resolves on the table writes its own line ("Cursed Resolve: Red gains 2 Echo"), and a granted free attack's roll
+line is tagged ("Divine Retribution: ...", "Tempest Scepter: ..."). Spec: `spec/s194_game_log_gaps_spec.lua`.
 
 ## Path search
 

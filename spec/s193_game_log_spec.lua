@@ -228,7 +228,7 @@ describe("S193 6.13 -- the game log", function()
             at("Blue: Mastery 0 -> 4")
             at("--- Round 3 ---")
             at("Healer: all 5 damage prevented")
-            at("Healer recovers 2 health (now 9)")
+            at("Healer recovers 2 health: 7 -> 9")
         end)
 
         it("a preview attack is not logged; a real one is", function()

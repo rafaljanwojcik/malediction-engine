@@ -39,9 +39,6 @@ Game log tab reads right, and a leave-and-return of one player waits for them. S
 - After a reload a hidden card (staged deploy, bid) may show to the opponent until it is picked up again: whether TTS
   keeps `setHiddenFrom` across a load is not measured.
 
-**Game log gaps.** Health written outside `Combat.apply_damage` (a few effects set it directly) is not logged, and of
-the legacies only Andravon's Protection writes a line of its own. Check each against the code before adding.
-
 **Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
 dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
 under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05 (old installer): on the owner's Mac (git clone of main
@@ -84,7 +81,8 @@ Source: found 2026-11-29.
   reached this activation.
 - Enforce Balance: no line that the second discard went by itself (two identical cards).
 - A second channel card offered after one was cast (Quicken made it legal) with no word why.
-- A Divine Retribution counter-attack's roll line has no tag saying what it is.
+- A Divine Retribution counter-attack's roll line has no tag saying what it is (in the agent's EVENTS text,
+  `lua/agent_view.lua`; the game log tags it "Divine Retribution: ..." since 2026-12-06).
 - Health shown to the agent did not follow heals (10/12 right after 5; "12 -> 8" then "12 -> 9" with Healing
   Light and a Heal in between, no heal line in EVENTS).
 - The `concurrent_trigger_order` menu (Relentless Surge / Regeneration) comes up at every Thundersteps activation

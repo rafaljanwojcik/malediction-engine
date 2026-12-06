@@ -2052,6 +2052,9 @@ function Combat.recover_health(unit_id, amount, context)
             amount = actual,
             health = unit.health,
             source = context.source,
+            -- S194: what healed, for the game log's heal line
+            skill_name = context.skill_name,
+            source_unit_id = context.source_unit_id,
         })
     end
 end

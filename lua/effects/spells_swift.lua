@@ -353,7 +353,13 @@ _swift_resolvers["sacrifice_heal"] = function(_def, targets, player_key, _trigge
     -- ally_lethal_damage) on purpose -- the sacrifice is a voluntary COST the
     -- card's own text sets, not dealt damage. The defeat processing below is
     -- not prevention and does not change this.
+    local sacrificed_from = source_unit.health
     source_unit.health = math.max(0, source_unit.health - amount)
+    -- S194: a health write outside Combat.apply_damage -> its own game-log line
+    -- (the spell is public: its cast line came first)
+    if GameLog and GameLog.health_lost then
+        pcall(GameLog.health_lost, source_id, sacrificed_from, source_unit.health, "Somber Surrender")
+    end
     local obj = getObjectFromGUID(source_unit.guid)
     if obj then
         HudCompat.modify_health(obj, -amount)
