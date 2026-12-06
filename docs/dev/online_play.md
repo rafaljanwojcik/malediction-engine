@@ -41,9 +41,10 @@ after a reload a hidden card may show until it is picked up again (not measured 
 ## The waiting panel and absent seats
 
 `UI_Decision.waiting_text` (`ui.lua:3309`) paints "<Colour> is <doing>" for the off-turn seat from an allowlist
-(`WAITING_TEXTS`). Reaction types are in `WAITING_NEVER` (`ui.lua:3220`) and paint nothing, so the panel never says a
-seat can react. The one exception, Andravon's Protection (a legacy, face up), is `Legacies._tell_damage_waiting`
-(`effects/legacies.lua:95`). A prompt owned by an absent seat reads "Waiting for <Colour> to return to their seat"
+(`WAITING_TEXTS`). Reaction types are in `WAITING_GENERIC` and paint only "Waiting for the other player" (owner ruling 2026-12-06:
+with nothing on screen the waiting player took the game for frozen), never the card, skill or kind of reaction; a
+type in neither list paints nothing. Andravon's Protection (a legacy, face up) also sends a named line,
+`Legacies._tell_damage_waiting` (`effects/legacies.lua`). A prompt owned by an absent seat reads "Waiting for <Colour> to return to their seat"
 (`UI_Decision.absent_text`, `ui.lua:2711`) and opens no buttons. Roll prompts are owned by the roller online
 (`UI_Decision._roll_prompt_owned`, `ui.lua:3358`).
 

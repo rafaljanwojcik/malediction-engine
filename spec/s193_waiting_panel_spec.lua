@@ -259,7 +259,7 @@ describe("S193 2.2: the waiting line", function()
 end)
 
 -- ===========================================================================
-describe("S193 2.2: never during a reaction window", function()
+describe("S193 2.2: a reaction window reads only the generic line (owner ruling 2026-12-06)", function()
     local REACTIONS = {
         "swift_reaction",
         "proactive_swift_window",
@@ -278,24 +278,24 @@ describe("S193 2.2: never during a reaction window", function()
     }
 
     for _, t in ipairs(REACTIONS) do
-        it(t .. " owned by the NON-active seat: nothing", function()
+        it(t .. " owned by the NON-active seat: the generic line", function()
             online()
             State.units.u1 = { unit_id = "u1", owner = "player1", card_name = "Knight" }
             State.current_activation = { unit_id = "u1", ap = 1 }
             State.pending_decision = { type = t, player_key = "player2", context = {} }
-            assert.is_nil(UI_Decision.waiting_text("player2"))
+            assert.are.equal("Waiting for the other player", UI_Decision.waiting_text("player2"))
         end)
 
-        it(t .. " owned by the ACTIVE seat: nothing either (no 'is activating' line)", function()
+        it(t .. " owned by the ACTIVE seat: the generic line too (no 'is activating' line)", function()
             online()
             State.units.u1 = { unit_id = "u1", owner = "player1", card_name = "Knight" }
             State.current_activation = { unit_id = "u1", ap = 1 }
             State.pending_decision = { type = t, player_key = "player1", context = {} }
-            assert.is_nil(UI_Decision.waiting_text("player1"))
+            assert.are.equal("Waiting for the other player", UI_Decision.waiting_text("player1"))
         end)
     end
 
-    it("through the real show(): Red's own activation, Blue's swift window -> Red's line comes down", function()
+    it("through the real show(): Red's own activation, Blue's swift window -> Red reads the generic line", function()
         online()
         State.units.u1 = { unit_id = "u1", owner = "player1", card_name = "Knight" }
         State.current_activation = { unit_id = "u1", ap = 1 }
@@ -303,8 +303,26 @@ describe("S193 2.2: never during a reaction window", function()
         assert.are.equal("Red is activating Knight", UI_Decision.get_waiting())
         show({ type = "swift_reaction", player_key = "player2", context = { available_swifts = { "Bone Shard" } } })
         assert.are.equal("Blue", attrs["enginePrompt.visibility"])
+        assert.are.equal("Waiting for the other player", UI_Decision.get_waiting())
+        assert.are.equal("Waiting for the other player", attrs["engineWaitingText.text"])
+        assert.are.equal("Red", attrs["engineWaiting.visibility"])
+        assert.are.equal("true", attrs["engineWaiting.active"])
+    end)
+
+    it("the generic line names no card, skill or kind of reaction", function()
+        online()
+        State.pending_decision =
+            { type = "swift_reaction", player_key = "player2", context = { available_swifts = { "Bone Shard" } } }
+        local text = UI_Decision.waiting_text("player2")
+        assert.is_nil(text:find("Bone Shard", 1, true))
+        assert.is_nil(text:lower():find("swift", 1, true))
+        assert.is_nil(text:lower():find("react", 1, true))
+    end)
+
+    it("hot seat: no line for a reaction window either", function()
+        State.hot_seat = true
+        show({ type = "swift_reaction", player_key = "player2", context = { available_swifts = { "Bone Shard" } } })
         assert.is_nil(UI_Decision.get_waiting())
-        assert.are.equal("false", attrs["engineWaiting.active"])
     end)
 
     it("a type nobody listed (a reaction added later) paints nothing: the texts are an allowlist", function()
@@ -314,7 +332,7 @@ describe("S193 2.2: never during a reaction window", function()
     end)
 
     it("the reaction list and the text list never overlap", function()
-        for t in pairs(UI_Decision.WAITING_NEVER) do
+        for t in pairs(UI_Decision.WAITING_GENERIC) do
             assert.is_nil(UI_Decision.WAITING_TEXTS[t], t)
             assert.is_nil(UI_Engine.TURN_OWNER_TYPES[t], t)
         end
