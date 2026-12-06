@@ -235,7 +235,8 @@ Online play (two human seats; how it works: `docs/dev/online_play.md`; found in 
 - **The aimed setup shipped on the owner's ruling** (2026-12-06): "ship this ... we can always tune it following
   PRs"; a different corner from the terrain's aim is normal, since half the terrain and husks are the opponent's.
   Final round (`shipbar_aim3_200`): 48.5% against old Normal (Wilson 41.7-55.4; the two rounds before, 50.5% and
-  54.5%), target corner taken 144 of 200 (before: 17). Blind judges 15 of 20 all good in rounds 2 and 3, against 17
+  54.5%; with 200 more games of the final version, `shipbar_aim3b_200` at 51.0%, pooled 199 of 400 = 49.75%,
+  Wilson 44.9-54.6), target corner taken 144 of 200 (before: 17). Blind judges 15 of 20 all good in rounds 2 and 3, against 17
   of 20 for the previous setup judged by the same panel as a control (and 4-7 of 20 for old Normal), so below the 16
   of 20 bar by one game. Tuning goes to follow-up PRs (`TODO.md`).
 - **SetupEval probes sub-cells** (2026-12-06), as the path search does: a cell whose centre is illegal tries the
