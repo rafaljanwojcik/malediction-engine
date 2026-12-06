@@ -10639,8 +10639,10 @@ do
     ---purpose evaluation; the best TERRAIN_KEEP of them by purpose are offered.
     Bot.SETUP_EVAL_K = 16
     ---S193 (was S192's "the costliest card past an edge of 6"): the bid is
-    ---sized by expected value. With `pv` the best corner's pick value
-    ---(Bot.setup_pick_values; the edge is 2 x pv): winning is worth
+    ---sized by expected value. With `pv` half the best corner's edge
+    ---(Bot.setup_edge: pick value of the best corner minus its opposite's;
+    ---before the S193 second judging the values were antisymmetric and pv
+    ---was the best corner's value itself): winning is worth
     ---G = max(0, pv - SETUP_BID_G0) / SETUP_BID_PER_COST card-cost points
     ---(nothing on near-even corners: then the cheapest non-unit card, the S68
     ---rule); a card of cost b wins with P(opposing bid < b) + half P(= b)
@@ -10768,24 +10770,44 @@ do
     ---S193: the pick's weight per husk hidden from the opposite corner's
     ---straight line (corner_value's W.lines is 1.5).
     Bot.SETUP_PICK_LINES_W = 0.75
+    ---S193 second judging (P8b647-01/03/04/18/19: the winner took a corner of
+    ---slow races over one with two husks at its zone edge). The CORNER PICK
+    ---(not the husk spot: when husks go down nobody knows who will choose)
+    ---reads the race as the chooser's: taking the corner hands the opponent
+    ---the first turn, so a race is SETUP_PICK_TEMPO path inches shorter for
+    ---the opponent; and a husk claimable at once weighs SETUP_PICK_CLAIM_W x
+    ---near(d) with near's radius SETUP_PICK_CLAIM_R (the husk spot keeps
+    ---SETUP_PICK_NEAR_W / NEAR_R). Fitted on the 39 judged boards of both
+    ---judging rounds (spec/s193_setup_balance_spec.lua "S193 C2"): a plateau
+    ---at tempo 2-3, claim weight 12-20, radius 10-12.
+    Bot.SETUP_PICK_TEMPO = 3
+    Bot.SETUP_PICK_CLAIM_W = 16
+    Bot.SETUP_PICK_CLAIM_R = 10
 
-    ---S193: near(d) (see above); 0 for an unreached husk.
-    function Bot._setup_near(d)
+    ---S193: near(d) (see above); 0 for an unreached husk. `r` defaults to
+    ---SETUP_PICK_NEAR_R.
+    function Bot._setup_near(d, r)
         if d == nil then
             return 0
         end
-        local r = Bot.SETUP_PICK_NEAR_R
+        r = r or Bot.SETUP_PICK_NEAR_R
         return math.max(0, r - d) / r
     end
 
     ---S193: the worth of a husk at path inches `dc` from corner c and `do_`
     ---from its opposite (nil: unreached), with holds `hc` / `ho`, to c.
-    ---Antisymmetric in (c, opp).
-    function Bot._setup_husk_worth(dc, do_, hc, ho)
+    ---Antisymmetric in (c, opp) -- the husk spot's measure. With `pick` true
+    ---it is the corner pick's: the chooser's race less SETUP_PICK_TEMPO (the
+    ---opponent moves first) and the SETUP_PICK_CLAIM_W / CLAIM_R near term;
+    ---no longer antisymmetric.
+    function Bot._setup_husk_worth(dc, do_, hc, ho, pick)
         local cap = SetupEval.W.race_cap
+        local tempo = pick and Bot.SETUP_PICK_TEMPO or 0
+        local near_w = pick and Bot.SETUP_PICK_CLAIM_W or Bot.SETUP_PICK_NEAR_W
+        local near_r = pick and Bot.SETUP_PICK_CLAIM_R or Bot.SETUP_PICK_NEAR_R
         local race = 0
         if dc and do_ then
-            race = do_ - dc
+            race = do_ - dc - tempo
         elseif dc then
             race = cap
         elseif do_ then
@@ -10793,21 +10815,23 @@ do
         end
         race = math.max(-cap, math.min(cap, race))
         return race
-            + Bot.SETUP_PICK_NEAR_W * (Bot._setup_near(dc) - Bot._setup_near(do_))
+            + near_w * (Bot._setup_near(dc, near_r) - Bot._setup_near(do_, near_r))
             + Bot.SETUP_PICK_HOLD_W * ((hc and 1 or 0) - (ho and 1 or 0))
     end
 
-    ---S193: a SetupEval.husk_race row's worth to corner c.
-    function Bot._setup_row_worth(row, c)
+    ---S193: a SetupEval.husk_race row's worth to corner c (`pick`: the corner
+    ---pick's measure, see Bot._setup_husk_worth).
+    function Bot._setup_row_worth(row, c, pick)
         local o = SetupEval.opposite(c)
         local dist, hold = row.dist or {}, row.hold or {}
-        return Bot._setup_husk_worth(dist[c], dist[o], hold[c], hold[o])
+        return Bot._setup_husk_worth(dist[c], dist[o], hold[c], hold[o], pick)
     end
 
     ---S193: the corner pick's value of each corner (the bid's and the pick's
     ---read): the husks' worth (Bot._setup_row_worth) + corner_value's exit
-    ---term + SETUP_PICK_LINES_W per hidden husk. Antisymmetric like
-    ---corner_value. Nil when SetupEval cannot answer.
+    ---term + SETUP_PICK_LINES_W per hidden husk: the value of CHOOSING c
+    ---(the opponent then moves first; S193 second judging), so not
+    ---antisymmetric. Nil when SetupEval cannot answer.
     ---@return number[]|nil
     function Bot.setup_pick_values()
         if not (SetupEval and SetupEval.snapshot) then
@@ -10822,7 +10846,7 @@ do
             local t = (snap.corners[c] and snap.corners[c].terms) or {}
             local v = (t.exit or 0) + Bot.SETUP_PICK_LINES_W * ((t.blocked or 0) - (t.blocked_opp or 0))
             for _, row in ipairs(snap.husks or {}) do
-                v = v + Bot._setup_row_worth(row, c)
+                v = v + Bot._setup_row_worth(row, c, true)
             end
             out[c] = v
         end
@@ -10831,7 +10855,10 @@ do
 
     ---S192: the best corner now and its edge value(best) - value(opp(best)),
     ---and the values; nil when SetupEval cannot answer. Ties: lowest index.
-    ---S193: by Bot.setup_pick_values (was SetupEval.corner_value).
+    ---S193: by Bot.setup_pick_values (was SetupEval.corner_value); the two
+    ---values are read directly (the pick values are not antisymmetric: both
+    ---carry the chooser's tempo, so it cancels in the edge -- the edge is the
+    ---corners' own difference, not the initiative's).
     ---@return integer|nil best
     ---@return number|nil edge
     ---@return number[]|nil values

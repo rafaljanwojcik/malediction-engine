@@ -293,14 +293,132 @@ describe("S193 C -- the corner pick reads the full husk picture", function()
         assert.is_true(pv[3] > pv[1] + 1, "the near claim counts")
         local z = Bot.decision_answers({ type = "deployment_zone_choice", player_key = "player2", context = {} })
         assert.are.equal(3, z[1].value)
-        -- antisymmetric, like corner_value
-        assert.is_true(math.abs(pv[3] + pv[2]) < 1e-6)
-        assert.is_true(math.abs(pv[1] + pv[4]) < 1e-6)
+        -- S193 second judging: the value of CHOOSING a corner carries the
+        -- tempo the chooser hands over, so a corner and its opposite no longer
+        -- sum to 0: both are worse by up to 2 x the tempo per husk (less where
+        -- the cap bites). Without the tempo it is antisymmetric.
+        local M = Bot.SETUP_PICK_TEMPO
+        assert.is_true(M > 0)
+        for _, pair in ipairs({ { 3, 2 }, { 1, 4 } }) do
+            local sum = pv[pair[1]] + pv[pair[2]]
+            assert.is_true(sum < -1e-6 and sum >= -2 * M * 2 - 1e-6, pair[1] .. "+" .. pair[2] .. ": " .. sum)
+        end
+        Bot.SETUP_PICK_TEMPO = 0
+        local sym = Bot.setup_pick_values()
+        Bot.SETUP_PICK_TEMPO = M
+        assert.is_true(math.abs(sym[3] + sym[2]) < 1e-6)
+        assert.is_true(math.abs(sym[1] + sym[4]) < 1e-6)
+        -- the edge reads both values directly: the tempo cancels in it
+        local best, edge = Bot.setup_edge()
+        assert.are.equal(3, best)
+        assert.is_true(math.abs(edge - (pv[3] - pv[2])) < 1e-6)
+        assert.is_true(math.abs(edge - (sym[3] - sym[2])) < 1e-6, "edge is tempo-free")
     end)
 
     it("a hold weighs less than a husk's race", function()
         assert.is_true(Bot.SETUP_PICK_HOLD_W < SetupEval.W.hold)
         assert.is_true(Bot.SETUP_PICK_HOLD_W < SetupEval.W.race_cap / 4)
+    end)
+
+    it("the husk spot's measure stays antisymmetric (nobody knows the chooser yet)", function()
+        for _, d in ipairs({ { 3, 9 }, { 0.5, 30 }, { 12, 14 }, { 5, nil } }) do
+            local a = Bot._setup_husk_worth(d[1], d[2], true, false)
+            local b = Bot._setup_husk_worth(d[2], d[1], false, true)
+            assert.is_true(math.abs(a + b) < 1e-9)
+        end
+    end)
+end)
+
+-- =========================================================================
+-- S193 second judging (run shipbar2_20261206, 20 boards): the winner of the
+-- bid took a corner of slow races (P8b647-01/03, 04, 18, 19: nearest husks
+-- 13-16") over one with two husks at its zone edge, and bid low for a corner
+-- of two husks at its edge (02, 16). The pick now reads the race as the
+-- chooser's -- the opponent moves first, Bot.SETUP_PICK_TEMPO -- and weighs a
+-- husk claimable at once by Bot.SETUP_PICK_CLAIM_W. The boards are the real
+-- ones (spec/fixtures/s193_judged_boards.lua, from the judging dossiers).
+local JUDGED = dofile("spec/fixtures/s193_judged_boards.lua")
+
+local function judged_board(id)
+    local b = assert(JUDGED[id], "no judged board " .. id)
+    for i, t in ipairs(b.terrain) do
+        Terrain.register_terrain({
+            guid = "judged_" .. i,
+            card_name = t.name,
+            position = { t.x, 1, t.z },
+            footprint = Geometry.make_footprint(t.polygons, { t.x, t.z }, 0),
+            regions = t.regions,
+            skills = {},
+        })
+    end
+    for _, h in ipairs(b.husks) do
+        husk(h.id, h.x, h.z)
+    end
+    SetupEval.clear_cache()
+    return b
+end
+
+local function zone_pick(pk)
+    local z = Bot.decision_answers({ type = "deployment_zone_choice", player_key = pk, context = {} })
+    return z[1].value
+end
+
+describe("S193 C2 -- the judged corners (second judging)", function()
+    before_each(function()
+        Bot.set_level("player1", "hard")
+        Bot.set_level("player2", "hard")
+    end)
+    after_each(function()
+        Bot.set_level("player1", nil)
+    end)
+
+    for _, id in ipairs({ "P8b647-01", "P8b647-04", "P8b647-18", "P8b647-19" }) do
+        it(id .. ": the corner with two husks at its zone edge, not the slow races of corner 3", function()
+            local b = judged_board(id)
+            assert.are.equal(1, b.want)
+            assert.are.equal(3, b.taken.Red, "fixture: the bot took corner 3 in the run")
+            assert.are.equal(1, zone_pick("player1"))
+        end)
+    end
+
+    it("P8b647-02: corner 3 (A 0.2, C 5.9 against B 3.4)", function()
+        judged_board("P8b647-02")
+        assert.are.equal(3, zone_pick("player2"))
+    end)
+
+    it("judged-good picks stay (P8b647-11 corner 1, P8b647-13 corner 2)", function()
+        judged_board("P8b647-11")
+        assert.are.equal(1, zone_pick("player2"))
+        State.husks = {}
+        Terrain.reset()
+        State.terrain_pieces = {}
+        judged_board("P8b647-13")
+        assert.are.equal(2, zone_pick("player2"))
+    end)
+
+    it("P8b647-16: a corner of two husks at its edge is worth a mid-cost card", function()
+        judged_board("P8b647-16")
+        State.players.player1.hand = { "a", "b", "c", "d", "e", "f", "g" }
+        local _, edge = Bot.setup_edge()
+        local d = { type = "setup_bid", player_key = "player2", context = {} }
+        -- the run's hand: two 2-cost cards, a 2-cost unit and units of 6 / 6 / 9;
+        -- the bot bid a duplicate 2 and lost the tie roll
+        State.players.player2.hand = {
+            "Tarok Beast",
+            "Boneclaw Raider",
+            "Consume Carcass",
+            "Consume Carcass",
+            "Muq'Tovor, Bodybreaker",
+            "Farsight Ambusher",
+        }
+        local name = Bot.decision_answers(d)[1].value
+        assert.is_true(
+            Config.printed_echo_cost(CARD_DB[name]) > 2,
+            "more than the cheapest: " .. name .. " edge " .. edge
+        )
+        -- with a mid-cost non-unit in hand, that goes (not the 6, not the 1-2)
+        State.players.player2.hand = { "Liastrum Stride", "Twin Flames", "Thunderous Devastation", "Demanifest" }
+        assert.are.equal("Thunderous Devastation", Bot.decision_answers(d)[1].value, "edge " .. edge)
     end)
 end)
 
