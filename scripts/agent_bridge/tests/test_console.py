@@ -167,7 +167,7 @@ def play_round3(core: Core, ad: ConsoleAdapter, rounds: int) -> dict:
                 # AMENDED round 15 (item 0): round 14's DRAWS stop (an engaged shooter's free hit) may stop the
                 # attack; this test is about the landing's promised reach, so the attack ends with '!' too
                 out = core.act([f"move to reach {e}!", f"attack {e}!"])
-                st["promised"].append(out)
+                st["promised"].append((d.get("unit"), out))
                 continue
             enemies = r.get("reach") or []
             if enemies and (d.get("ap") or 0) >= 1:
@@ -239,7 +239,7 @@ class TestConsoleRound3(unittest.TestCase):
 
     def test_move_to_reach_keeps_the_promise_of_reach(self):
         self.assertGreaterEqual(len(self.st["promised"]), 2)
-        for out in self.st["promised"]:
+        for unit, out in self.st["promised"]:
             # amended round 16: with the round-16 Lua the seed-3 game reaches a landing in Hazardous terrain whose
             # lethal damage window (an Andravon's prompt, held by the guard) comes before the attack step; the move
             # was carried out and the attack is still offered from the landing (the promise holds)
@@ -253,6 +253,12 @@ class TestConsoleRound3(unittest.TestCase):
             if "plan done" not in out and "has not moved yet" in out:
                 self.assertRegex(out, r"has not moved yet [^\n]*waits on the \w+ prompt", out[:600])
                 self.assertIn("STOPPED before step 2: a new prompt needs a choice", out)
+            elif "plan done" not in out and f"the enemy acted against you: {unit} defeated" in out:
+                # AMENDED S192 (the hard seats' setup play: another board): the mover leaves an engagement and the
+                # free hits it draws (reach names them: "leaving its engagement draws free hits") defeat it on the
+                # way -- it never lands, so the step reads "move to", not "moved to", and the unit is gone
+                self.assertRegex(out, r"move to \(.*\)\nSTOPPED before step 2: the enemy acted against you", out[:600])
+                self.assertIn(f"GONE (defeated or removed): {unit}", out)
             elif "plan done" not in out and "the enemy acted against you" in out:
                 self.assertRegex(out, r"moved to .*\nSTOPPED before step 2: the enemy acted against you", out[:600])
             elif "plan done" not in out:
@@ -296,7 +302,7 @@ class TestRead(unittest.TestCase):
 
 
 class TestConsoleRound4(unittest.TestCase):
-    """Every decision a human seat makes reaches the agent, with every legal answer (seed 5, option 1 throughout);
+    """Every decision a human seat makes reaches the agent, with every legal answer (seed 11, option 1 throughout);
     the session records every request and reply in the game folder and flags automatic answers."""
 
     @classmethod
@@ -310,7 +316,9 @@ class TestConsoleRound4(unittest.TestCase):
         # AMENDED S193: seed 3 -> 5. The movement sub-cell fallback (routes the lattice refused) changes the seed-3
         # game's course so no andravons_protection is ever raised for either seat (proved by toggling the fallback
         # off); seed 5 reaches every decision this class checks
-        cls.s.call("start_game", {"seed": 5})
+        # AMENDED S192: seed 5 -> 11. With setup play (the bot's terrain, husks and corner bid) the seed-5 game raises
+        # no end_phase_claim_order; a scan of seeds 1-13 found 11 reaching every decision checked here (retaliation too)
+        cls.s.call("start_game", {"seed": 11})
         cls.alarms = []
         real = cls.s.core.adapter.answer
 
@@ -535,15 +543,19 @@ def confirmed(reach: dict, target: str, via: str) -> bool:
 
 
 def play_checks(seed: int, p1: str, p2: str, menus: int = 3) -> dict:
-    """One console game, option 1 throughout; at the seat's first `menus` action menus from round 2: threats, the
-    view's race and husks, and kill_plan on each enemy, every attack they name put to reach of its attacker."""
+    """One console game, option 1 throughout; at the seat's action menus from round 2 until `menus` of them had an
+    attack named (contact): threats, the view's race and husks, and kill_plan on each enemy, every attack they name
+    put to reach of its attacker.
+    AMENDED S192: the hard seats' setup play (lua/setup_eval.lua) can leave the armies out of reach of each other
+    through round 2 (seed 3: 17" apart, nothing named at the first three menus), so the checks run on until contact
+    (round 7 at the latest) rather than at the first three menus."""
     ad = ConsoleAdapter(seed=seed, p1=p1, p2=p2)
     ad.start()
-    st = {"named": 0, "bad": [], "menus": 0, "kill_steps": 0, "deny": 0}
+    st = {"named": 0, "bad": [], "menus": 0, "kill_steps": 0, "deny": 0, "contact": 0}
     try:
         d = ad.decision(60)
-        for _ in range(900):
-            if d.get("status") != "decision" or (d.get("round") or 0) > 5 or st["menus"] >= menus:
+        for _ in range(1500):
+            if d.get("status") != "decision" or (d.get("round") or 0) > 7 or st["contact"] >= menus:
                 break
             if d.get("type") == "action_choose_action" and d.get("unit_mine") and (d.get("round") or 0) >= 2:
                 st["menus"] += 1
@@ -555,7 +567,10 @@ def play_checks(seed: int, p1: str, p2: str, menus: int = 3) -> dict:
                     return reach_of[u]
 
                 text = ad.query("threats").get("text") or ""
-                for a, t, via in named_attacks(text):
+                named = named_attacks(text)
+                if named:
+                    st["contact"] += 1
+                for a, t, via in named:
                     st["named"] += 1
                     if not confirmed(reach(a), t, via):
                         st["bad"].append(("threats", seed, a, t, via))

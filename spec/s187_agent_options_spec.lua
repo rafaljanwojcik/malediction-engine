@@ -3,8 +3,10 @@
 -- file: the seed-7 game's unit ids run on across the games one file plays, and the case the drift review measured
 -- (decision 3 of the game played with the S187 keys ON: the Armored Revenant's move to 14.0,4.5 lost) is the one
 -- this file's first three games reach. The helpers are s177_agent_options_spec.lua's.
-local Game = dofile("scripts/bot_match/game.lua")
-Game.load_engine(".")
+-- The S192 shadow case is a constructed board (spec/fixtures/s187_boards.lua via spec/helpers/s187_board.lua,
+-- s187_formup_spec.lua's), not a decision of the seeded game: that pin moved with every change to the game's course.
+local L = dofile("spec/helpers/s187_board.lua")
+local Game = L.Game
 
 local function ser(v, seen, depth)
     depth = depth or 0
@@ -51,6 +53,150 @@ local function ident(o)
     end
     return tostring(o.kind) .. "|" .. tostring(o.target or "")
 end
+
+-- S192: the form-up moves the slot every slot reader reads (PP.joint_refusal's "closing step it likely dies at",
+-- the idle unit's post, the reposition), so a move the old slot let through can vanish with it. The agent's list
+-- adds the form-up-off moves behind End (Bot.s187_shadow_moves); reading them changes nothing the bot plays.
+-- Board: s187_formup_spec.lua's R5 Berserker #10 (formed up where it stands -- its slot a "hold" at its own spot;
+-- with the key off it walks back). The S177 and S186 keys are off, as the agent seat reads them.
+describe("S192: the form-up-off moves are read without a trace (R5 Berserker #10, constructed)", function()
+    after_each(function()
+        L.teardown()
+    end)
+    local X = L.FX.ids
+    local function keys_off()
+        local off = {}
+        for _, k in ipairs(Bot.S177_KEYS) do
+            off[#off + 1] = k
+        end
+        for _, k in ipairs(Bot.S186_KEYS) do
+            off[#off + 1] = k
+        end
+        return off
+    end
+    ---The R5 board with Berserker #10's action menu pending (its Relentless Surge prompt, if any, answered as the
+    ---bot answers it).
+    local function menu()
+        L.board("R5_berserker10", { off = keys_off() })
+        Phases._prompt_activate("player1")
+        local d = State.pending_decision
+        assert(d and d.type == "action_select_unit", "fixture: no unit picker")
+        State.resolve_decision({ unit_id = X.BERS10 })
+        for _ = 1, 10 do
+            d = State.pending_decision
+            if not d or d.type == "action_choose_action" then
+                break
+            end
+            local a = Bot.decision_answers(d)[1]
+            State.resolve_decision(a and a.value ~= Bot.NIL and a.value or nil)
+        end
+        d = State.pending_decision
+        assert(d and d.type == "action_choose_action", "fixture: no action menu")
+        assert.are.equal(X.BERS10, d.context and d.context.unit_id, "fixture: the Berserker's menu")
+        return d
+    end
+    local function moves_of(list)
+        local out = {}
+        for _, a in ipairs(list) do
+            local v = type(a) == "table" and a.value or nil
+            if type(v) == "table" and v.action == "move" then
+                out[string.format("%.2f,%.2f", v.destination[1], v.destination[3])] = v.destination
+            end
+        end
+        return out
+    end
+    ---Every data field of PP and every private (`_`) data field of Bot -- the state the shadow promises to put back.
+    local function memory()
+        local m = { pp = {}, bot = {} }
+        for k, v in pairs(Bot._PP) do
+            if type(v) ~= "function" then
+                m.pp[k] = v
+            end
+        end
+        for k, v in pairs(Bot) do
+            if type(v) ~= "function" and type(k) == "string" and k:sub(1, 1) == "_" and k ~= "_PP" then
+                m.bot[k] = v
+            end
+        end
+        return ser(m)
+    end
+
+    it("the shadow holds a walk-back move the form-up's hold takes away; the bot's state is untouched", function()
+        local d = menu()
+        local ON = Bot.TUNE_OFF.player1
+        assert.is_nil(ON.formup, "fixture: the form-up is on")
+        local kind = Bot._H.scope(function()
+            return select(2, Bot._PP.s187_slot(X.BERS10))
+        end)
+        assert.are.equal("hold", kind, "fixture: the Berserker's slot is a form-up hold")
+        local on_seat_before = ser(ON)
+        Bot.eval_reset()
+        local before = ser(Bot.decision_answers(d))
+        local mem_before = memory()
+        local shadow = Bot.s187_shadow_moves(d)
+        assert.are.equal(ON, Bot.TUNE_OFF.player1, "the seat's TUNE_OFF table is put back, not replaced")
+        assert.are.equal(on_seat_before, ser(ON), "the seat's TUNE_OFF table is never written")
+        assert.are.equal(mem_before, memory(), "the bot's own memory is put back")
+        Bot.eval_reset()
+        assert.are.equal(before, ser(Bot.decision_answers(d)), "the bot's own answers are unchanged")
+        -- the lost moves: in the shadow, not in the bot's own list -- and among them a walk back, away from
+        -- the enemy (the key-off play this hold replaces: s187_formup_spec "R5 Berserker")
+        local own = moves_of(Bot.decision_answers(d))
+        local here = L.nearest_enemy(X.BERS10)
+        local lost, back = {}, false
+        for k, p in pairs(moves_of(shadow)) do
+            if not own[k] then
+                lost[#lost + 1] = k
+                local u = State.units[X.BERS10]
+                local was = u.position
+                u.position = { p[1], was[2], p[3] }
+                local there = L.nearest_enemy(X.BERS10)
+                u.position = was
+                back = back or there > here + 2
+            end
+        end
+        table.sort(lost)
+        assert.is_true(#lost > 0, "no move of the shadow is missing from the bot's own list")
+        assert.is_true(back, "no lost move walks back: " .. table.concat(lost, " "))
+        for _, a in ipairs(shadow) do
+            assert.is_true(a.after_end)
+            assert.are.equal("move", a.label)
+        end
+    end)
+
+    -- (on this board the key-off read leaves PP's data as it found it, so the put-back of PP is measured with a
+    -- list source that writes: AgentView passes its own source the same way)
+    it("whatever the read writes into PP or Bot's private fields is put back; the read sees the form-up off", function()
+        local d = menu()
+        local PP = Bot._PP
+        Bot.eval_reset()
+        local mem_before = memory()
+        local saw_formup = nil
+        local joint = PP.joint_mem
+        local shadow = Bot.s187_shadow_moves(d, function(x)
+            saw_formup = Bot.tuned("player1", "formup")
+            PP.joint_mem.s192_probe = true
+            PP.s192_probe = { 1 }
+            PP.joint_mem = { replaced = true }
+            Bot._s192_probe = true
+            Bot._walk_goals = { replaced = true }
+            return Bot.decision_answers(x)
+        end)
+        assert.is_false(saw_formup, "the list is read with the form-up off")
+        assert.are.equal(joint, PP.joint_mem, "a replaced PP table is put back")
+        assert.is_nil(joint.s192_probe, "a key written into a PP table is taken out")
+        assert.is_nil(PP.s192_probe, "a new PP field is taken out")
+        assert.is_nil(Bot._s192_probe, "a new private Bot field is taken out")
+        assert.are.equal(mem_before, memory(), "the bot's own memory is put back")
+        assert.is_true(#shadow > 0)
+    end)
+
+    it("with the form-up off there is nothing to add", function()
+        local d = menu()
+        Bot.TUNE_OFF.player1.formup = true
+        assert.are.same({}, Bot.s187_shadow_moves(d))
+    end)
+end)
 
 -- S187 fix round (review m1, the S177 ruling and S186's requirement 3 extended): the S187 keys add to the agent
 -- seat's options, never take one away (the agent's seat is paired at level `hard`, so every S187 key runs in its

@@ -5,6 +5,11 @@
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
 
+-- S192: the seed-7 boards the round 4 / 9 / 10 cases were written against come from the OLD setup play (setup v2,
+-- the Normal bot's default since S192, places the terrain and husks elsewhere); those cases test mid-game agent text
+-- on a fixed board, not setup. play_one hands these to Bot.seat_flags and clears them when the game ends.
+local OLD_SETUP = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } }
+
 local function hidden(cards, what)
     return setmetatable({}, {
         __len = function()
@@ -552,6 +557,7 @@ describe("agent bridge: the seat's view", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S177_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S177_OFF },
+                flags = OLD_SETUP,
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -562,6 +568,7 @@ describe("agent bridge: the seat's view", function()
                 end,
             })
             assert.is_nil(Movement.HAZARD_ROUTE_SEATS, "S185: the harness ends the old-engine switch with the game")
+            assert.is_nil(Bot.seat_flags, "S192: the harness ends the seat flags with the game")
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)
             rawset(_G, "C", {
@@ -1792,6 +1799,7 @@ describe("agent bridge: the seat's view", function()
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
+                flags = OLD_SETUP, -- S192: the old setup's board (OLD_SETUP)
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -2446,11 +2454,14 @@ describe("agent bridge: the seat's view", function()
         for _, k in ipairs(Bot.S187_KEYS or {}) do
             S187_OFF[k] = true
         end
-        before_each(function()
+        -- S192: `flags` nil plays the bot's default setup (v2 for `hard`); OLD_SETUP the board the pocket cases were
+        -- written against
+        local function play(flags)
             Game.play_one({
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
+                flags = flags,
                 max_rounds = 4,
                 freeze = function()
                     local x = State.pending_decision
@@ -2460,6 +2471,7 @@ describe("agent bridge: the seat's view", function()
                         and (State.round or 1) >= 2
                 end,
             })
+            assert.is_nil(Bot.seat_flags, "S192: the harness ends the seat flags with the game")
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)
             rawset(_G, "C", {
@@ -2471,6 +2483,9 @@ describe("agent bridge: the seat's view", function()
             })
             AB = dofile("scripts/agent_bridge/bridge.lua")
             AB._rc = {}
+        end
+        before_each(function()
+            play(OLD_SETUP)
         end)
         after_each(function()
             if AB then
@@ -2627,7 +2642,79 @@ describe("agent bridge: the seat's view", function()
             assert.truthy(tostring(res.error):find("move " .. res.own_blockers[1] .. " first", 1, true), res.error)
         end)
 
+        -- merge of main into setup play: a point along a bending route was told 12.4" still to go where the search
+        -- from it (a lattice laid from that point misses a gap the first one threaded) finds 18.7", farther than the
+        -- 15.9" it started from. AB.route is made to answer longer from anywhere but the start, as that search did.
+        it(
+            "item 1: the way left is the search's own from where the move ends; no nearer there is passed over",
+            function()
+                local mover, goal = pocket(true)
+                local u = State.units[mover]
+                local p0 = u.position
+                local real, real_ts = AB.route, AB.toward_straight
+                local start = real(mover, goal[1], goal[3], 0)
+                assert(start and start.len > 0.5, "precondition: a route out of the pocket")
+                local function moved()
+                    return Movement.to_inches(math.sqrt((u.position[1] - p0[1]) ^ 2 + (u.position[3] - p0[3]) ^ 2))
+                end
+                local pad = nil
+                AB.route = function(id, tx, tz, stop, o)
+                    local r, why = real(id, tx, tz, stop, o)
+                    if r and id == mover then
+                        r.len = pad(r.len, moved())
+                    end
+                    return r, why
+                end
+                local ok, err = pcall(function()
+                    -- 2" longer from wherever it ends, still nearer than the start: told the longer way
+                    pad = function(len, m)
+                        return (m > 0.01) and (len + 2) or len
+                    end
+                    local res = AB.toward(mover, goal[1], goal[3], nil, 0)
+                    assert.is_number(res.x, Game.json(res))
+                    u.position = { res.x, 1.1, res.z }
+                    local after = AB.route(mover, goal[1], goal[3], 0)
+                    u.position = p0
+                    assert.is_true(after.len < start.len - 0.05, start.len .. " -> " .. after.len)
+                    assert.is_true(math.abs(res.left - after.len) <= 0.05, Game.json(res) .. " vs " .. after.len)
+                    -- the farthest point along the route alone (the straight-line search's point, which might
+                    -- stand in for it, taken away); then no nearer from anywhere farther than it less a cut-off:
+                    -- a shorter point is the move
+                    AB.toward_straight = function()
+                        return { error = "spec: no straight-line point", no_closer = true }
+                    end
+                    res = AB.toward(mover, goal[1], goal[3], nil, 0)
+                    assert.is_number(res.x, Game.json(res))
+                    u.position = { res.x, 1.1, res.z }
+                    local far = moved()
+                    u.position = p0
+                    -- (several cut-offs: the points past one may be Hazardous ones the move would not take anyway)
+                    for _, cut in ipairs({ 0.2, 0.5, 0.8 }) do
+                        local th = far - cut
+                        pad = function(len, m)
+                            return (m > th) and (start.len + 1) or len
+                        end
+                        res = AB.toward(mover, goal[1], goal[3], nil, 0)
+                        assert.is_number(res.x, Game.json(res))
+                        u.position = { res.x, 1.1, res.z }
+                        local dm = moved()
+                        after = AB.route(mover, goal[1], goal[3], 0)
+                        u.position = p0
+                        assert.is_true(dm <= th, dm .. " > " .. th .. " " .. Game.json(res))
+                        assert.is_true(after.len < start.len - 0.05, start.len .. " -> " .. after.len)
+                    end
+                    AB.toward_straight = real_ts
+                end)
+                AB.route, AB.toward_straight = real, real_ts
+                u.position = p0
+                assert(ok, tostring(err))
+            end
+        )
+
         it("item 1: on the real board no move toward ends farther by path than it started", function()
+            -- S192: a sweep of a general invariant, not a board fixture: it runs on the board the bot's default
+            -- setup makes (setup v2), not the pinned old one
+            play(nil)
             local n = 0
             for _, uid in ipairs(ids_of("player1")) do
                 local u = State.units[uid]
@@ -2657,6 +2744,13 @@ describe("agent bridge: the seat's view", function()
                                 AB.code(uid) .. " -> " .. g .. ": " .. r0.len .. " -> " .. tostring(r1 and r1.len)
                             )
                             assert.is_true(Movement.validate_move(uid, { res.x, p0[2] or 1.1, res.z }).valid)
+                            -- the way still to go it tells is the way the next move starts from (merge of main into
+                            -- setup play: a point along a bending route was told 12.4" left where the search from it
+                            -- finds 18.7")
+                            assert.is_true(
+                                math.abs(res.left - r1.len) <= 0.5,
+                                AB.code(uid) .. " -> " .. g .. ": told " .. res.left .. ", by path " .. r1.len
+                            )
                         end
                     end
                 end
@@ -3209,6 +3303,39 @@ describe("agent bridge: the seat's view", function()
             Engagement.update()
         end
 
+        -- merge of main into setup play: the bot's default setup now stands a husk in the middle of the board
+        -- (husk_1 at (1, 0) on this seed), across the line the scenarios below were laid on (the move and the pull
+        -- were stopped by it). A scenario is laid where its base of `r` inches at every point of `offs` (table units,
+        -- from the scenario's origin) and along the lines between them is clear of terrain, husks and every unit but
+        -- `keep`: the origin itself first, then nearby. Returns the origin's x, z.
+        local function open_lane(r, offs, keep)
+            local step = Movement.to_tts(0.25)
+            local function clear(x, z)
+                local p = { x, 1.1, z }
+                return Movement.base_in_bounds(p, r)
+                    and not Terrain.circle_overlaps_region(p, r + 0.3, { tall = true, short = true })
+                    and not Movement.position_blocked_by_model(p, r + 0.2, keep)
+            end
+            for _, cz in ipairs({ 0, -2, 2, -4, 4, -6, 6 }) do
+                for _, cx in ipairs({ 0, -2, 2, -4, 4, -6, 6 }) do
+                    local fine = true
+                    for i = 1, #offs do
+                        local a, b = offs[i], offs[math.min(i + 1, #offs)]
+                        local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+                        local n = math.max(1, math.ceil(len / step))
+                        for k = 0, n do
+                            local t = k / n
+                            fine = fine and clear(cx + a[1] + (b[1] - a[1]) * t, cz + a[2] + (b[2] - a[2]) * t)
+                        end
+                    end
+                    if fine then
+                        return cx, cz
+                    end
+                end
+            end
+            return nil
+        end
+
         ---The engine's own draw rule, run: `extra` effect draws now (Phases._draw_card), then one Refresh draw of
         ---Config.CARDS_DRAWN_PER_REFRESH per round from `first` on, until a draw fails. The round whose Refresh comes
         ---up short (nil: an extra draw already lost), measured on the engine's deck, never on a formula.
@@ -3302,12 +3429,18 @@ describe("agent bridge: the seat's view", function()
             local m, h = State.units[mover], State.units[holder]
             h.exhausted = false
             EffectRegistry.grant_skill(holder, { skill_name = "Overwatch", source_id = "spec_r9_ow", level = 2 })
-            h.position = { 0, 1.1, 0 }
             local rm, rh = Movement.base_radius_of(mover), Movement.base_radius_of(holder)
-            m.position = { Movement.to_tts(rm + rh + 4.5), 1.1, 0 }
+            local mx = Movement.to_tts(rm + rh + 4.5)
+            local ox, oz = open_lane(math.max(rm, rh), { { 0, 0 }, { mx, 0 }, { mx, Movement.to_tts(3) } }, {
+                [mover] = true,
+                [holder] = true,
+            })
+            assert(ox, "precondition: an open lane for the move")
+            h.position = { ox, 1.1, oz }
+            m.position = { ox + mx, 1.1, oz }
             -- the landing 0.6" from the holder's rim: inside "nearby" whatever its RNG
-            local dest = { Movement.to_tts(rm + rh + 0.6), 1.1, 0 }
-            local far = { Movement.to_tts(rm + rh + 4.5), 1.1, Movement.to_tts(3) }
+            local dest = { ox + Movement.to_tts(rm + rh + 0.6), 1.1, oz }
+            local far = { ox + mx, 1.1, oz + Movement.to_tts(3) }
             Engagement.update()
             local v = Movement.validate_move(mover, dest)
             assert(v.valid, "precondition: the move is legal: " .. tostring(v.reason))
@@ -3495,8 +3628,11 @@ describe("agent bridge: the seat's view", function()
             local mover = State.current_activation.unit_id
             local enemy = ids_of("player2")[1]
             clear_board({ [mover] = true, [enemy] = true })
-            State.units[mover].position = { -3, 1.1, 0 }
-            State.units[enemy].position = { 3, 1.1, 0 }
+            local r = math.max(Movement.base_radius_of(mover), Movement.base_radius_of(enemy))
+            local ox, oz = open_lane(r, { { -3, 0 }, { 3, 0 } }, { [mover] = true, [enemy] = true })
+            assert(ox, "precondition: an open lane for the pull")
+            State.units[mover].position = { ox - 3, 1.1, oz }
+            State.units[enemy].position = { ox + 3, 1.1, oz }
             local opts = AB.full_options({
                 pk = "player1",
                 decision = {
@@ -3746,7 +3882,8 @@ describe("agent bridge: the seat's view", function()
                 hs = hs + ((h.active ~= false and h.position) and 1 or 0)
             end
             assert(hs > 0, "precondition: husks on the board")
-            assert.truthy(info:find("nearer this corner than corner", 1, true), info)
+            -- S192 B2 (amended): "nearer" by straight line became the husks a corner reaches first BY PATH
+            assert.truthy(info:find("first vs corner", 1, true), info)
         end)
 
         it("item 5: Reforge lists the discard's items and sends its target confirmed; no generic junk", function()

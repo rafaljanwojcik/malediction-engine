@@ -212,6 +212,19 @@ Online play (two human seats; how it works: `docs/dev/online_play.md`; found in 
   extra passes on a move that would be refused anyway. It is sound, not complete: some tight slots stay refused.
 - **Fix all online findings before bot setup play.** Owner, 2026-12-05: the two-machine test's findings come first.
   The clip-deeper rule (above, Rule rulings) came from the same test.
+- **Setup play (Normal = code key `hard`, per seat `Bot.setup_v2`).** Owner, 2026-12-03/04. `lua/setup_eval.lua`
+  measures, on a 1" grid with the move search's own legality, how far each corner's units travel to each husk
+  (`husk_race`) and gives each corner a value. The bot picks a target corner, places terrain to help it and hinder
+  the opposite corner, places husks that keep both diagonal pairings level with a small lean (at most 3") to the
+  target, and bids by expected value for the corner it values most. The corner pick (not the husk spot) counts the
+  first-turn tempo of the side that picks (3") and husks just outside the zone edge (claim weight 16 within 10").
+  Easy and remote (agent) seats are unchanged; the agent is shown the same facts as text.
+- **Setup play's ship bar** (owner, 2026-12-04): (a) at least even against old Normal over 200 seat-swapped games;
+  (b) an independent blind judge, one seat at a time, rules terrain, husks and corner choice all good in at least 16
+  of 20 games, and clearly above old Normal. Rubric: `docs/dev/setup_judge_rubric.md`. Result 2026-12-06 (third
+  round): (a) 103 of 200 (51.5%, 95% CI 44.6 to 58.3); (b) new 19 of 20, old 1 of 20. Earlier rounds failed (b) at 7
+  of 20; the judges' reasons led to the husk balance, the expected-value bid and the pick tempo. The judges are
+  noisy (old Normal scored 12, then 1, then 1 of 20), so (b) is a guide, not a proof.
 
 ## Dead ends worth not repeating
 

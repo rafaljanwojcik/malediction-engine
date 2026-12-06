@@ -100,6 +100,8 @@ globals = {
     "SoulMimicry",
     -- S81 (Stage 3 milestone 1): lua/bot.lua, the Clash vs Bot opponent.
     "Bot",
+    -- S192: lua/setup_eval.lua, the setup corner judge (path reach per corner).
+    "SetupEval",
     -- S99: lua/tutorial.lua, the guided first game (tips panel).
     "Tutorial",
     -- S154 (agent connector S-C): lua/agent_view.lua, the agent seat's view, options and journal.
