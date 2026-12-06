@@ -3376,3 +3376,67 @@ rounds). Tests: `scripts/agent_bridge/tests/test_live_g1.py`, `spec/s194_live_g1
   work, while the averages stay at 20-190 ms and an encode step stops at its 12 ms budget every 25 entries. That
   reads as whole-VM pauses landing inside whatever step runs (a host or garbage-collection stall), not a slow path in
   `agent_snapshot.lua`; it is not proven, and nothing was changed for it. Open in docs/TODO.md.
+
+## Live game live_g3 (2026-12-06): a slow game
+
+Evidence: `scripts/cache/bridge_games/live_g3/` in the main checkout (Opus on Blue/Auric against Normal on Red/Griza,
+lost 21-43 in round 8). In setup and deploy TTS made no request at all for 78-91 s at a time (the Normal bot's own
+thinking; an accepted cost, decisions.md "Dead ends"). Tests: `scripts/agent_bridge/tests/test_live_g3.py`,
+`spec/s195_live_g3_combos_spec.lua`.
+
+- **A plan pauses when the game is slow; it never says the opponent decides** (`Core._act` tail, `Core._resume`,
+  `HttpAdapter.answer_pending`). A staging plan (#11, #12) read "STOPPED before step 2: the decision is the opponent's
+  now" and dropped its other steps, and the next wait showed the seat's own deploy_select. The act's wait had been
+  released by the agent's next call after STILL RUNNING; at #12 the answer was out unconfirmed, at #11 it had been
+  confirmed 1 s before and the next decision came 40 s later. Now, when a single-seat plan's step leaves no decision
+  (the answer not confirmed: `answer_pending`; or confirmed with no decision yet, the step not an `end`), the reply
+  says `PAUSED before step N: the game has not confirmed step N-1 ...` (or "went through, and the game has not shown
+  your next decision yet"), lists the steps as `NOT CARRIED OUT YET`, and keeps them (`Core.paused_plan`). The next
+  `wait_for_turn` that gets this seat's decision carries them out (`RESUMED: ...`, the act's own reply, steps
+  numbered from 1), with the checks a plan's next step has: the same link, the same round, the same unit's activation
+  (an `action_select_unit`, or another unit's menu, drops it), no new alarm, and the next step answering the prompt
+  by name (a bare number never). Else `PAUSED PLAN DROPPED: <why>; NOT CARRIED OUT (k): ...` in EVENTS and the
+  decision as usual. A decision re-opened by a late refusal is never resumed on. An `act` while paused sends nothing
+  and says the steps are kept; a wait before the confirmation reads `STATUS: waiting for the game to confirm your
+  answer` (or `waiting for your next decision`), never "the opponent is playing". Steps after an unconfirmed `end` are
+  dropped as before, with the true reason. Two seats keep the old words (their adapter says who decides). The
+  session's markers record a resumed plan's answers as `by: bridge` (the call was a wait).
+- **The re-pair hint is for a mod that is gone** (`HttpAdapter._silence_note`, `MOD_GONE_S`). "not heard from the TTS
+  mod for 1:26 ... the player may need to pair again" came at 3 poll holds (60 s) during a normal slow confirm. Now
+  180 s with no request at all, and 360 s while an answer of the agent is out (TTS is busy with it).
+- **`combos` checks the whole cast** (`AB.combos`, `AB.spell_has_targets(seat, def, first)`). It listed "spell on it:
+  Rebounding Throw" for M6 (Auric, RNG 0, Feral Gauntlets) from the card's first filter ("allies") alone, while the
+  action menu said NOT OFFERED and the cast was refused. The engine is right by its standing rule (slot 2:
+  `Combat.validate_ranged_attack`, RNG above 0 and line of sight within min(RNG, 6) inches; spells.lua, S31 fix round
+  F17); the line now walks the later slots with the unit as the first answer and says `spell on it, not now: <card>
+  (<the slot's empty_reason>)`. Whether a RNG 0 unit may make this ranged attack at all is listed for the owner in
+  docs/TODO.md.
+- **Hammerhaft's Heritage in deployment**: the draws came after `done`, which the agent read as late. The engine is
+  right (FAQ WILL OF THE FORGE: "After all cards have been played (meaning, after staging)"; `Phases._deploy_player_done`
+  -> `Legacies.flush_deploy_hammerhaft`). The deploy equip prompt's INFO now says so for a seat with the legacy.
+- **A move pushed on the way stops the plan** (`Core._pushed_on_move`; found on PR #35's setup boards,
+  `test_console.TestConsoleRound3` seed 11). 'move to reach E7!' planned a 2.7" move to (-1.1,8.3); leaving the
+  engagement drew a Cabra Mauler free hit whose Knockback pushed M1 1" to (1.5,8), where the engine ends the move
+  (phases.lua `was_force_moved`, by design since 2026-05-26), and the plan went on to 'attack E7!', refused "out of
+  range by 2.5"". The reach planner's distance was right (it names the free hits: "leaving its engagement draws free
+  hits"); the plan ignored the push because an alarm at the unit's own menu never stops a plan. Now a move step whose
+  mover has a `[moved] <unit> ... was pushed / was pulled` line in its events stops before the next step: "STOPPED
+  before step N: the enemy acted against you: <alarms>; M1 was pushed during this move ...". A free hit with no push
+  keeps the landing and the plan goes on as before.
+- **A Dash leg is the rounded point the move check takes** (`AB.rounded_leg`; PR #35's boards,
+  `test_console.TestConsoleRound3` seed 3). Reach promised M5 an attack after its free (Dash) move, and 'move to reach
+  E2!' stopped "the free move (Dash) leg to (-1.2,5.8) is refused by the move check (exceeds speed)" while the menu's
+  own free move offered (-1.2,6). The leg (`AB.toward`) ends at full SPD and was stored rounded to 0.1 (`r1`), the
+  form core.py sends; a rounded point can lie past the SPD. Now the leg is the rounded point walked back toward the
+  unit 0.1" at a time (up to 0.5") until `Movement.validate_move` takes it, and the paid leg is searched from there.
+  Spec: `spec/s195_live_g3_combos_spec.lua` (12 bearings; k=0 failed before).
+- **A forced step's added legs keep its '!'** (`Core._match_step`, 'move to reach' / 'move toward ... all'). With the
+  Dash leg fixed, the seed-3 'move to reach E2!' went on to its second leg, added as a plain 'move -2.3,3.2', which
+  stopped on an EXPOSURE stop the agent's '!' had overridden (and named it "step 2", the agent's 'attack E2!' being
+  step 2). The added legs now carry the step's '!'.
+- **'place near' avoids a point that boxes in an own unit** (`AB.place_near`; PR #35's boards, seed 11
+  `test_place_near_lands_next_to_the_unit`, reached once the push stop above changed that game's path). It took the
+  point farthest from the enemy, then the step stopped "closes in your M1 (no legal move once placed here)" while
+  other points next to M1 boxed in nothing. Now, per ring, the points are tried farthest first and the first that
+  boxes in no unit of the seat (`AB.deploy_closes_in`, the placed unit included) is taken; when every point does, the
+  farthest is given with the words, as before. Points that box in nothing are picked exactly as before.

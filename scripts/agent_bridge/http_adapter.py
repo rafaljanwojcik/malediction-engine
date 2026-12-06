@@ -75,6 +75,11 @@ MAX_SNAPSHOT_BODY = 4 * 1024 * 1024
 # (tests/test_mirror.py checks it against lua/agent_link.lua)
 MIRROR_QUERY_OPS = (frozenset(ConsoleAdapter.QUERY_OPS) - {"orders"}) | {"view"}
 WAITED_NOTICE_S = 90.0
+# (live_g3, fault 2) how long the mod may be silent (no request at all) before the agent is told it may be gone and the
+# player may need to pair again. live_g3: the Normal bot's setup and deploy thinking froze TTS 78-91 s with no poll, the
+# mod alive; the old bound (3 poll holds, 60 s) told the agent to re-pair in a normal slow window. With an answer of the
+# agent out and not confirmed, TTS is busy with it: twice as long.
+MOD_GONE_S = 180.0
 GAME_ID = re.compile(r"^[A-Za-z0-9]{4,40}$")
 NO_TOKEN_ROUTES = ("/pair", "/pair_request")
 ROUTES = (
@@ -1119,12 +1124,35 @@ class HttpAdapter(GameAdapter):
         self.epoch_served = self.link_epoch
         return d
 
+    def _in_flight(self) -> bool:
+        """(under cv; live_g3) an answer of the agent is out on this link and not confirmed: no ack, not lost, no newer
+        decision posted."""
+        a = self.ans
+        return (
+            a is not None
+            and a["ack"] is None
+            and not a["lost"]
+            and a.get("epoch") == self.link_epoch
+            and not self.cur_open
+            and self._ended() is None
+            and not self.stopped
+        )
+
+    def answer_pending(self) -> bool:
+        """(live_g3, fault 1) the agent's last answer is out and the game has not confirmed it yet (a slow or frozen
+        TTS): the core says so and keeps the plan's remaining steps, never "the opponent decides"."""
+        with self.cv:
+            return self._in_flight()
+
     def _silence_note(self) -> None:
-        """Fix round B6: a NOTICE (once per silence) when the mod has not been heard from for 3 poll holds."""
+        """Fix round B6: a NOTICE (once per silence) when the mod has not been heard from for a long time. (live_g3,
+        fault 2) Not within a normal slow window: MOD_GONE_S (and never less than 3 poll holds), twice that while an
+        answer of the agent is out (TTS is busy with it)."""
         if self.mod_seen is None or self.game_id is None:
             return
         quiet = self.clock() - self.mod_seen
-        if quiet >= 3 * self.poll_hold_s and self.silent_told != self.mod_seen:
+        bound = max(3 * self.poll_hold_s, MOD_GONE_S) * (2 if self._in_flight() else 1)
+        if quiet >= bound and self.silent_told != self.mod_seen:
             self.silent_told = self.mod_seen
             self.notes.append(
                 f"not heard from the TTS mod for {clock_text(quiet)}: TTS may be closed, reloading or paused; the "
