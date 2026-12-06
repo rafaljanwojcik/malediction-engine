@@ -302,7 +302,7 @@ class TestRead(unittest.TestCase):
 
 
 class TestConsoleRound4(unittest.TestCase):
-    """Every decision a human seat makes reaches the agent, with every legal answer (seed 5, option 1 throughout);
+    """Every decision a human seat makes reaches the agent, with every legal answer (seed 11, option 1 throughout);
     the session records every request and reply in the game folder and flags automatic answers."""
 
     @classmethod
@@ -316,7 +316,9 @@ class TestConsoleRound4(unittest.TestCase):
         # AMENDED S193: seed 3 -> 5. The movement sub-cell fallback (routes the lattice refused) changes the seed-3
         # game's course so no andravons_protection is ever raised for either seat (proved by toggling the fallback
         # off); seed 5 reaches every decision this class checks
-        cls.s.call("start_game", {"seed": 5})
+        # AMENDED S192: seed 5 -> 11. With setup play (the bot's terrain, husks and corner bid) the seed-5 game raises
+        # no end_phase_claim_order; a scan of seeds 1-13 found 11 reaching every decision checked here (retaliation too)
+        cls.s.call("start_game", {"seed": 11})
         cls.alarms = []
         real = cls.s.core.adapter.answer
 

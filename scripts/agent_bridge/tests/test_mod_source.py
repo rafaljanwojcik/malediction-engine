@@ -681,7 +681,9 @@ class Sandbox(unittest.TestCase):
 class ProtocolPin(unittest.TestCase):
     # mirror_host.lua's hash under each protocol. A change to the host that a mod built before it can still be
     # mirrored by: update the hash. One that it cannot: bump build_lua.MIRROR_PROTOCOL and add its hash.
-    HOST = {1: "9cbf352e8214b822"}
+    # S192: the host also reads a terrain piece's image (f[33]) and obstacle tag (f[34]); an older mod's facts lack
+    # them and read as nil / no tag, so the old mod is still mirrored: hash updated, protocol kept
+    HOST = {1: "4dfe0d598ad1d3bf"}
 
     def test_the_host_is_the_protocols(self):
         with open(BRIDGE / "mirror_host.lua", "rb") as f:

@@ -110,13 +110,11 @@ charge) and the Opus against Fable comparison. Ask before running either.
 
 ## Bots and the Hard agent
 
-**Setup play: terrain, husks and the bid for the corner.** Owner, 2026-12-03: the Normal bot and above all the Hard
-agent should place terrain for a purpose (cover for its own corner and approach, blocking the enemy's lines,
-shaping where the fight happens), place husks where its own units reach them first and can hold them, and value
-the choice of corner (given terrain and husks as placed) in the setup bid. Measure first: what each does today
-(the Normal bot's placement and bid code in `lua/bot.lua`; what the agent is shown and asked during setup, and
-whether the bridge hands any setup step to the built-in bot), and what the order placement, mulligan, setup bid,
-deploy lets a side know when it places (the corner is not known yet).
+**Setup play follow-ups** (setup play itself shipped 2026-12-06, see `decisions.md`):
+- The terrain target (`Bot.setup_target`, by `SetupEval.corner_value`) and the corner the bot finally takes (by the
+  pick values, with tempo) often differ: the target corner was taken in 17 of 200 games. Aim terrain at the pick.
+- The 1" reach grid misses narrow corridors a small base can use (judged boards P4c8c6-03, -10, P8b647-16, -17).
+- Live agent games with setup play (Opus as Hard against Normal) and the judge on their setup: not run yet.
 
 **The agent boxes in its own units.** Owner, 2026-12-01: in game 4 Thundersteps (base radius 1.18) hardly moved in
 round 1, blocked by its own husk, a terrain piece and its own units deployed in front. To build, as facts in the
