@@ -2071,8 +2071,9 @@ do
 
     ---The farthest point along `route` that the engine's move check accepts for `uid` (with `move_opts`) within `reach`
     ---inches of path: { x, z, run (inches along the route), left (route inches still to the goal), hazard, path }; the
-    ---first dry one, else the first wet one (and that wet one).
-    local function walk_route(uid, route, reach, move_opts, y, any)
+    ---first dry one, else the first wet one (and that wet one). `accept` (optional): a point it refuses (returns false)
+    ---is passed over; it may set the point's `left` (its own measure of the way still to go).
+    local function walk_route(uid, route, reach, move_opts, y, any, accept)
         local wet = nil
         for _, s in ipairs(route_runs(route, reach)) do
             local px, pz = AB.route_point(route, s)
@@ -2085,10 +2086,13 @@ do
                 local okh, _, stay = pcall(Bot.hazard_cost, uid, u0 and u0.position, v.path, dest)
                 local ends_wet = okh and (tonumber(stay) or 0) > 0
                 local hit = { x = px, z = pz, run = s, left = math.max(0, route.len - s), hazard = h, moved = s }
-                if (h <= 0 and not ends_wet) or any then
-                    return hit, wet
+                local dry = (h <= 0 and not ends_wet) or any
+                if (dry or not wet) and (not accept or accept(hit)) then
+                    if dry then
+                        return hit, wet
+                    end
+                    wet = hit
                 end
-                wet = wet or hit
             end
         end
         return nil, wet
@@ -2196,7 +2200,25 @@ do
         if route.len <= 0.05 then
             return { error = "already there", moved = 0 }
         end
-        local best, wet = walk_route(uid, route, reach, opts.move_opts, y)
+        -- a point along a route that bends is measured by path from where it ends (AB.route, the measure the next move
+        -- starts from): the lattice there is laid from that point, so a narrow gap the first search threaded can be
+        -- missed and the way from there be longer than the rest of this route (measured: 12.4" along it, 18.7" by
+        -- the search from there, 15.9" from the start). A point that leaves no less than the start is passed over.
+        local accept = nil
+        if route.len > straight + 0.5 then
+            accept = function(hit)
+                local old = u.position
+                probe_put(u, { hit.x, y, hit.z })
+                local okr, r2 = pcall(AB.route, uid, tx, tz, stop)
+                u.position = old
+                if not (okr and r2 and r2.len < route.len - 0.05) then
+                    return false
+                end
+                hit.left = r2.len
+                return true
+            end
+        end
+        local best, wet = walk_route(uid, route, reach, opts.move_opts, y, nil, accept)
         -- the shortest route crosses Hazardous ground (its dry point stops short, or none is dry): the shortest route
         -- that enters no Hazardous piece too, and the nearer of the two dry points
         if (wet or not best or best.run < math.min(reach, route.len) - 0.3) and #hazard_pieces() > 0 then
