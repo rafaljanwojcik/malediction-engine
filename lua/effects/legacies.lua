@@ -62,6 +62,37 @@ local function guarded_bridge_call(label, fn, attention)
     return ok
 end
 
+-- S194: the game log's line for a legacy that resolves visibly on the table.
+-- Public facts only: a card still hidden (a peek, a draw, a card discarded from
+-- the hand) is never named; a card the effect REVEALS is.
+local function glog(text)
+    if GameLog and GameLog.note then
+        GameLog.note(text)
+    end
+end
+local function gseat(pk)
+    if GameLog and GameLog.seat then
+        return GameLog.seat(pk)
+    end
+    return tostring(pk)
+end
+local function gunit(uid)
+    if GameLog and GameLog.unit_name then
+        return GameLog.unit_name(uid)
+    end
+    return tostring(uid)
+end
+---Death's Whisper / Warding Insight: a look at the top card (never named).
+local function glog_peek(source, pk, bottom)
+    glog(
+        source
+            .. ": "
+            .. gseat(pk)
+            .. " looks at the top card of their deck and "
+            .. (bottom and "puts it on the bottom" or "keeps it on top")
+    )
+end
+
 ---S92 (RP-10): the legacies' hand -> discard mirror. The four sites (Relentless
 ---Surge, Liastrum Transmuter, Andravon's Protection, Soul Tethering) called
 ---`Bridge.discard_hand_card_by_name` and DROPPED its return, so a card the hand
@@ -264,6 +295,7 @@ function Legacies._register_cursed_resolve(player_key)
             return
         end
         State.players[player_key].echo = State.players[player_key].echo + 2
+        glog("Cursed Resolve: " .. gseat(player_key) .. " gains 2 Echo")
     end, {
         source_id = "legacy:cursed_resolve:" .. player_key,
         owner = player_key,
@@ -717,6 +749,13 @@ function Legacies._register_relentless_surge(player_key)
                     -- and announces it (flow.lua _is_door_grant, S68 R4).
                     local ga = { unit_id = uid, action = "move", max_inches = 3, door = "relentless_surge" }
                     table.insert(act.granted_actions, ga)
+                    glog(
+                        "Relentless Surge: "
+                            .. gseat(player_key)
+                            .. " discards a card; "
+                            .. gunit(uid)
+                            .. ' may move up to 3"'
+                    )
                     -- Reuses the granted-move pipeline (Phase 2H-51) directly --
                     -- NOT via Phases._drain_granted_actions, which nothing else
                     -- would re-invoke on this entry -- so retaliation, Overwatch
@@ -905,6 +944,13 @@ function Legacies._register_call_the_fallen(player_key)
                     Phases._shuffle_deck(player_key)
 
                     -- "Reveal it" -- name the card so the opponent sees it.
+                    glog(
+                        "Call the Fallen: "
+                            .. gseat(player_key)
+                            .. " reveals "
+                            .. tostring(choice.card_name)
+                            .. " and takes it into hand"
+                    )
                     if printToAll then
                         printToAll(
                             "[Call the Fallen] " .. player_key .. " reveals " .. choice.card_name .. ".",
@@ -1212,6 +1258,7 @@ function Legacies._offer_hammerhaft_draw(player_key, item_name, unit_id, after)
                 -- in this file -- see the CA-46 note above and the
                 -- source-scan fence in spec/s37_deck_mirror_spec.lua.
                 Phases.draw_card(player_key)
+                glog("Hammerhaft's Heritage: " .. gseat(player_key) .. " draws a card")
             end
             next_step()
         end,
@@ -1279,6 +1326,8 @@ function Legacies._register_hammerhafts_heritage(player_key)
         local cost = card and card.echo_cost or 0
         if cost > 0 then
             player.echo = (player.echo or 0) + cost
+            -- the item is not named: Deadly Bargain's banished kit never reached the table
+            glog("Hammerhaft's Heritage: " .. gseat(player_key) .. " gains " .. cost .. " Echo for a destroyed item")
         end
     end, {
         source_id = "legacy:hammerhafts_heritage_destroy:" .. player_key,
@@ -1602,6 +1651,8 @@ function Legacies._register_liastrum_transmuter(player_key)
                             done_once()
                             return
                         end
+                        -- the spell is named by its own cast line, once it is played
+                        glog("Liastrum Transmuter: " .. gseat(player_key) .. " plays a spell for 2 Echo less")
                         State.players[player_key].echo = State.players[player_key].echo - charged
                         local saved_channel = activation_ref.channel_played
                         -- Fix round 1, finding 4: this free cast is not the
@@ -2059,16 +2110,22 @@ function Legacies._enqueue_deaths_whisper(player_key, card, done_once)
                     if removed then
                         table.insert(State.players[player_key].deck, removed)
                     end
-                elseif printToAll then
-                    printToAll(
-                        "[Death's Whisper] "
-                            .. player_key
-                            .. "'s deck could not be physically reordered ("
-                            .. tostring(no_op_reason or "unknown reason")
-                            .. ") -- keeping it on top.",
-                        { 1, 0.8, 0.4 }
-                    )
+                    glog_peek("Death's Whisper", player_key, true)
+                else
+                    glog_peek("Death's Whisper", player_key, false)
+                    if printToAll then
+                        printToAll(
+                            "[Death's Whisper] "
+                                .. player_key
+                                .. "'s deck could not be physically reordered ("
+                                .. tostring(no_op_reason or "unknown reason")
+                                .. ") -- keeping it on top.",
+                            { 1, 0.8, 0.4 }
+                        )
+                    end
                 end
+            else
+                glog_peek("Death's Whisper", player_key, false)
             end
             -- else leave on top (default)
             --
@@ -2411,6 +2468,17 @@ function Legacies._register_everlasting_heart(player_key)
         State.end_activation_if_active(data.target_id, unit)
 
         State.units[data.target_id] = nil
+        -- S194: the game log (no on_unit_defeated fires on this path, and the
+        -- health reset above is moot: the unit has left the table)
+        glog(
+            "Everlasting Heart: "
+                .. tostring(card_name)
+                .. " ("
+                .. gseat(owner)
+                .. ") is defeated and returns to "
+                .. gseat(owner)
+                .. "'s hand"
+        )
 
         -- Spawn the husk at the death position. spawn_husk pulls a free
         -- husk standee from State.husk_tray, pushes "Everlasting Heart" to
@@ -3516,6 +3584,18 @@ function Legacies._register_calderas_fist(player_key)
                         -- when that legacy is also in play.
                         payload.amount = math.max(0, payload.amount - 2)
                     end
+                    -- S194: the item was equipped (public) and goes to the discard
+                    glog(
+                        "Caldera's Fist: "
+                            .. gseat(player_key)
+                            .. " destroys "
+                            .. tostring(pick.item)
+                            .. " on "
+                            .. gunit(pick.unit_id)
+                            .. "; the attack deals 2 "
+                            .. (pick.modifier > 0 and "more" or "less")
+                            .. " damage"
+                    )
                     -- S126: July 2026 FAQ p25, WILL OF THE FORGE: an [HP] item
                     -- destroyed, "decreasing its health to 0 or less, is the unit
                     -- defeated? A: Yes. Follow-up Question: If this unit is
@@ -3726,7 +3806,14 @@ function Legacies._register_divine_retribution(player_key)
                                 attacker_id,
                                 "Divine Retribution attack",
                                 function(die_value)
-                                    local result = Combat.resolve_attack(ally_id, attacker_id, attack_type, die_value)
+                                    -- S194: the game log's roll line says what this attack is
+                                    local result = Combat.resolve_attack(
+                                        ally_id,
+                                        attacker_id,
+                                        attack_type,
+                                        die_value,
+                                        { log_tag = "Divine Retribution" }
+                                    )
 
                                     -- One-shot guarded: this tail is reached from INSIDE
                                     -- apply_damage's continuation drain whenever a reaction
@@ -4078,6 +4165,7 @@ function Legacies._register_dreadful_command(player_key)
                     -- Battle Cry grant to the same ally is drain-driven.
                     local ga = { unit_id = ally_id, action = "attack_or_move", door = "dreadful_command" }
                     table.insert(act.granted_actions, ga)
+                    glog("Dreadful Command: " .. gunit(ally_id) .. " may attack or move")
                     Phases._prompt_granted_choice(ga, function()
                         -- Declined / auto-skipped: hand the once-per-activation
                         -- grant back rather than burning it on an action that
@@ -4220,6 +4308,7 @@ function Legacies._register_warding_insight(player_key)
                     callback = function(choice)
                         if not (choice and choice.place == "bottom") then
                             -- "Keep on top" is a real answer, not a refusal.
+                            glog_peek("Warding Insight", player_key, false)
                             finish()
                             return
                         end
@@ -4265,6 +4354,7 @@ function Legacies._register_warding_insight(player_key)
                                 no_op_reason = reason
                             end
                         end
+                        glog_peek("Warding Insight", player_key, mirrored)
                         if mirrored then
                             local removed = table.remove(deck, 1)
                             if removed then
@@ -4494,6 +4584,7 @@ function Legacies._arks_vision_offer(player_key, data, done)
             printToAll("[Ark's Vision] reveals " .. tostring(name) .. ".", { 0.8, 0.8, 1 })
         end
         if Legacies.arks_vision_is_spell(name) then
+            glog("Ark's Vision: " .. gseat(player_key) .. " reveals " .. tostring(name) .. " (a spell) and draws it")
             -- "If it is a spell, draw that card." Taken from ITS position.
             table.remove(deck, index)
             table.insert(p.hand, name)
@@ -4538,6 +4629,13 @@ function Legacies._arks_vision_offer(player_key, data, done)
             )
         end
         p.echo = (p.echo or 0) + 2
+        glog(
+            "Ark's Vision: "
+                .. gseat(player_key)
+                .. " reveals "
+                .. tostring(name)
+                .. ", leaves it on top and gains 2 Echo"
+        )
         data.arks_vision = { index = index, name = name, drawn = false }
         finish()
     end
@@ -5233,6 +5331,8 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
     if rf_card and rf_card.card_type == "channel" then
         act._cast_from_discard = player_key
     end
+    -- S194: a card in the discard pile is public
+    glog("Runefold Acquisition: " .. gseat(player_key) .. " plays " .. tostring(card_name) .. " from the discard pile")
     local ok_cast, cast_err = pcall(Spells.play_spell, player_key, card_name, targets or {}, function(result)
         if tail_ran then
             return
@@ -5264,7 +5364,9 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
         end
         local cancelled = (result and result.cancelled) and true or false
         if not cancelled then
-            _banish()
+            if _banish() then
+                glog("Runefold Acquisition: " .. tostring(card_name) .. " is banished")
+            end
             -- Molech's Augury reads "After you RESOLVE a spell played from
             -- your discard pile", so it rides the same ruling.
             Events.fire("on_spell_played_from_discard", {
@@ -5431,6 +5533,13 @@ function Legacies._register_molechs_augury(player_key)
                     -- disagree for the rest of the turn. A failed take needs no undo
                     -- here: the wrapper has already pulled the card back out of hand
                     -- and put it on top.
+                    glog(
+                        "Molech's Augury: "
+                            .. gseat(player_key)
+                            .. " reveals "
+                            .. tostring(shown)
+                            .. " (a spell) and draws it"
+                    )
                     Phases._remove_from_deck(player_key, shown)
                     table.insert(State.players[player_key].hand, shown)
                     _mirror_deck_takes(player_key, { { name = shown, dest = "hand" } }, function()
@@ -5470,6 +5579,13 @@ function Legacies._register_molechs_augury(player_key)
                     callback = function(choice)
                         if not (choice and choice.place == "discard") then
                             -- "Keep on top" is a real answer, not a refusal.
+                            glog(
+                                "Molech's Augury: "
+                                    .. gseat(player_key)
+                                    .. " reveals "
+                                    .. tostring(shown)
+                                    .. " and keeps it on top"
+                            )
                             finish()
                             return
                         end
@@ -5503,6 +5619,13 @@ function Legacies._register_molechs_augury(player_key)
                         -- this cannot re-enter it either way.
                         _mirror_deck_takes(player_key, { { name = removed, dest = "discard" } }, function(results)
                             local res = results and results[1]
+                            glog(
+                                "Molech's Augury: "
+                                    .. gseat(player_key)
+                                    .. " reveals "
+                                    .. tostring(removed)
+                                    .. ((res and res.ok) and " and discards it" or " and keeps it on top")
+                            )
                             if res and res.ok then
                                 -- (b): this is a discard, so say so.
                                 pcall(Events.fire, "on_card_discarded", {
@@ -5729,6 +5852,8 @@ function Legacies._register_chaotic_impulse(player_key)
                     return
                 end
                 local revealed = after[1]
+                -- S194: the card says "reveal": public from here on
+                glog("Chaotic Impulse: " .. gseat(player_key) .. " reveals " .. tostring(revealed))
 
                 ---The LOGICAL half of the discard: move the revealed card off the
                 ---top of the engine's deck into the engine's discard list, but only
@@ -5784,6 +5909,7 @@ function Legacies._register_chaotic_impulse(player_key)
                     _mirror_deck_takes(player_key, { { name = removed, dest = "discard" } }, function(results)
                         local res = results and results[1]
                         if res and res.ok then
+                            glog("Chaotic Impulse: " .. tostring(removed) .. " is discarded")
                             -- pcall'd: `settle` is this branch's only route back to
                             -- the drain, and a throwing listener would otherwise be
                             -- swallowed by the mirror's own pcall with finish()
@@ -6791,6 +6917,17 @@ function Legacies._register_soul_tethering(player_key)
                         source_type = "legacy",
                         owner = player_key,
                     })
+                    glog(
+                        "Soul Tethering: "
+                            .. gseat(player_key)
+                            .. " discards a card; "
+                            .. gunit(ally_id)
+                            .. " gains "
+                            .. tostring(sk_name)
+                            .. " "
+                            .. tostring(sk_level)
+                            .. " until the end of the activation"
+                    )
                     -- Remove at activation end. S69 (D-23): the ungrant is a
                     -- RECORD now, not a bare closure -- see the "soul_tethering"
                     -- builder below this function. The grant came back from a
@@ -7211,7 +7348,20 @@ function Legacies._register_martyrs_vexillum(player_key)
                                     if b then
                                         absorbed = true
                                         local absorb = math.min(payload.amount, b.health)
+                                        local bearer_before = b.health
                                         b.health = math.max(0, b.health - absorb)
+                                        -- S194: written here, not in Combat.apply_damage
+                                        if GameLog and GameLog.absorb then
+                                            pcall(
+                                                GameLog.absorb,
+                                                bearer_id,
+                                                payload.target_id,
+                                                absorb,
+                                                bearer_before,
+                                                b.health,
+                                                "Martyr's Vexillum"
+                                            )
+                                        end
                                         local overflow = payload.amount - absorb
                                         payload.amount = overflow
                                         -- S126: an absorb counts as dealt (FAQ p24
@@ -7538,7 +7688,13 @@ function Legacies._register_tempest_scepter(player_key)
                             path_uid,
                             "Tempest Scepter attack",
                             function(die_value)
-                                local result = Combat.resolve_attack(attacker_id, path_uid, "ranged", die_value)
+                                local result = Combat.resolve_attack(
+                                    attacker_id,
+                                    path_uid,
+                                    "ranged",
+                                    die_value,
+                                    { log_tag = "Tempest Scepter" } -- S194: the roll line says what it is
+                                )
                                 -- S117 (play-test O): each free attack is an attack and
                                 -- prints its line like every other one (only the d20
                                 -- roll line was printed, so a path ally losing 6 health
@@ -7809,6 +7965,9 @@ function Legacies._register_last_wail(player_key)
                     -- if the spirit died outside anyone's activation) into
                     -- Actions._saved_activation.
                     spirit_unit.health = 1
+                    -- S194: a health write outside Combat.apply_damage. The return
+                    -- to 0 in `finish` below is followed by the defeat's own line.
+                    glog("Last Wail: " .. tostring(card_name) .. " acts once more at 1 health (up to 2 AP)")
                     local began = Actions.begin_sub_activation(spirit_id, 2, { controlled_by = player_key })
                     if not began then
                         -- Unit vanished in this same synchronous frame
