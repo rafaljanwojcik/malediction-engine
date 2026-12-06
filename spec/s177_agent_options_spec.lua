@@ -177,6 +177,10 @@ describe("S186: the agent seat's options with the S186 keys on are a superset (t
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = OFF },
+                -- S194: on the old setup's board (setup v2 off): decision 5's superset fails on the new default
+                -- setup's board (a move offered with the S186 keys off and not on); the eight decisions are
+                -- properties of this board
+                flags = { player1 = { setup_v2 = false }, player2 = { setup_v2 = false } },
                 max_rounds = 5,
                 freeze = function()
                     local x = State.pending_decision

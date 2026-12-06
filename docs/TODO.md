@@ -115,10 +115,14 @@ charge) and the Opus against Fable comparison. Ask before running either.
 ## Bots and the Hard agent
 
 **Setup play follow-ups** (setup play itself shipped 2026-12-06, see `decisions.md`):
-- The terrain target (`Bot.setup_target`, by `SetupEval.corner_value`) and the corner the bot finally takes (by the
-  pick values, with tempo) often differ: the target corner was taken in 17 of 200 games. Aim terrain at the pick.
-- The 1" reach grid misses narrow corridors a small base can use (judged boards P4c8c6-03, -10, P8b647-16, -17).
-- Live agent games with setup play (Opus as Hard against Normal) and the judge on their setup: not run yet.
+- Target aimed at the pick and sub-cell reach: shipped 2026-12-06 (see `decisions.md`). Tuning left: the corner
+  pick still sometimes takes a corner with one husk at its edge over one with two husks 4-8" out (judged boards
+  P00359-01, -07, -08); Boosting pieces are not part of the terrain value; a board the bot reads as near-even gets
+  its cheapest bid (also at a 10" edge).
+- The agent's options at seed 7's decision 5 on the new default setup board offered a move with the S186 keys off
+  but not on (`spec/s177_agent_options_spec.lua` now plays that game on the old setup's board). Not investigated.
+- Live agent games with setup play: three played 2026-12-06 (agent won 41-21 and 42-33, lost 21-43). The judge
+  rated game 2's Normal setup good on all three and the agent's corner pick "not good" (0.55).
 
 **The agent boxes in its own units.** Owner, 2026-12-01: in game 4 Thundersteps (base radius 1.18) hardly moved in
 round 1, blocked by its own husk, a terrain piece and its own units deployed in front. To build, as facts in the

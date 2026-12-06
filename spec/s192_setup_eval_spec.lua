@@ -454,10 +454,14 @@ end
 describe("S192 fix round R8 -- a gap a hair wider than the base", function()
     after_each(function()
         SetupEval.EXTRA_EDGES = true
+        SetupEval.SUBCELL = true
     end)
 
     it("the plain lattice reads corner 1 sealed; the extra edges find the way out", function()
         board_r8()
+        -- (S194: the sub-cell nodes find these gaps too: off for both reads,
+        -- so this is the extra edges' own cover)
+        SetupEval.SUBCELL = false
         local rows = SetupEval.husk_race() -- the default: extra edges on
         SetupEval.EXTRA_EDGES = false
         local plain = SetupEval.husk_race()

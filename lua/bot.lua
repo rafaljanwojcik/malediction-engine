@@ -10699,6 +10699,23 @@ do
     Bot.SETUP_HUSK_LEAN_TOL = 3
     Bot.SETUP_HUSK_LEAN_W = 0.5
     Bot.SETUP_HUSK_SUM_W = 0.5
+    ---S194 (second judge round, Pd68d0-20): a husk spot no corner reaches
+    ---(a large base) scores this far below the rest: it changes no race, so
+    ---the balance terms alone ranked it among the best.
+    Bot.SETUP_HUSK_DEAD_PEN = 100
+    ---S194: husk spots in the pick's own measure (Bot._husk_rank_point): the
+    ---leans s and q are half the pick edges of the target's and the other
+    ---pairing, and a spot that lets a side corner come within
+    ---SETUP_HUSK_PICK_MARGIN of out-picking the target is penalised by
+    ---SETUP_HUSK_OVER_W x the shortfall, as an imbalance. False: the S193
+    ---husk-spot measure. (Measured on 48 random husk sequences over the
+    ---judged boards' terrain: the pick stayed on the target after the bot's
+    ---last husk in 15 with the S193 measure, 30 with this one at OVER_W 2,
+    ---34 at OVER_W 4 for a lean 0.7" larger; the opposing husks are random
+    ---there, so a single husk often cannot settle both.)
+    Bot.SETUP_HUSK_PICK = true
+    Bot.SETUP_HUSK_PICK_MARGIN = 1
+    Bot.SETUP_HUSK_OVER_W = 2
     ---S192: the target corner per seat for THIS game, { epoch =
     ---State._game_epoch, player1 = c, player2 = c } (a new game -- State.init
     ---moves the epoch -- starts it empty). Read by the harness probe.
@@ -10782,7 +10799,10 @@ do
     ---at tempo 2-3, claim weight 12-20, radius 10-12.
     Bot.SETUP_PICK_TEMPO = 3
     Bot.SETUP_PICK_CLAIM_W = 16
-    Bot.SETUP_PICK_CLAIM_R = 10
+    ---S194 (second judge round, Pd68d0-17 / 11): 10 -> 12, the top of that
+    ---plateau -- at 10 a husk 7" out of the zone counted about as little as
+    ---one 15" out, so a corner of 0.2" + 6.9" lost to one of 0.2" + 15.2".
+    Bot.SETUP_PICK_CLAIM_R = 12
 
     ---S193: near(d) (see above); 0 for an unreached husk. `r` defaults to
     ---SETUP_PICK_NEAR_R.
@@ -10904,9 +10924,28 @@ do
         return out
     end
 
-    ---S192: seat `pk`'s target corner for this game: chosen once (lazily, at
-    ---the bot's first placement decision) as argmax corner_value on the board
-    ---then -- ties keep Bot.planned_corner -- and kept until a new game.
+    ---S194: the board a target was chosen on (SetupEval.board_signature:
+    ---every terrain piece and husk as it stands), or nil when SetupEval
+    ---cannot say.
+    ---@return string|nil
+    function Bot._setup_board_key()
+        if not (SetupEval and SetupEval.board_signature) then
+            return nil
+        end
+        local ok, sig = pcall(SetupEval.board_signature)
+        return ok and sig or nil
+    end
+
+    ---S192: seat `pk`'s target corner. S194 (was: argmax corner_value, fixed
+    ---at the first placement turn -- the bot then took that corner in 6 of
+    ---the 167 games it won the bid, shipbar3_20261206): the corner the bot
+    ---would PICK on the board as it stands, argmax Bot.setup_pick_values (the
+    ---bid's and the pick's own measure), re-chosen whenever the board has
+    ---changed since the last choice -- so at each of the seat's placement
+    ---turns. Ties keep the previous target (the first time Bot.planned_corner).
+    ---Never re-chosen inside a hypothetical scope (Bot.setup_with_piece).
+    ---The record also keeps `first` (the first turn's target) and `turns`
+    ---(how many times it was chosen) per seat, for the harness probe.
     ---@param pk string
     ---@return integer
     function Bot.setup_target(pk)
@@ -10916,13 +10955,20 @@ do
             rec = { epoch = ep }
             Bot._setup_target = rec
         end
-        if rec[pk] then
+        rec.at = rec.at or {}
+        rec.first = rec.first or {}
+        rec.turns = rec.turns or {}
+        if rec[pk] and Bot._hyp_scope then
             return rec[pk]
         end
-        local pick = Bot.planned_corner(pk)
-        local vals = Bot.setup_corner_values()
+        local key = Bot._setup_board_key()
+        if rec[pk] and key ~= nil and rec.at[pk] == key then
+            return rec[pk]
+        end
+        local pick = rec[pk] or Bot.planned_corner(pk)
+        local vals = Bot.setup_pick_values()
         if vals then
-            local best = vals[pick] or 0
+            local best = vals[pick] or -math.huge
             for c = 1, #vals do
                 if vals[c] > best + 1e-9 then
                     pick, best = c, vals[c]
@@ -10930,6 +10976,9 @@ do
             end
         end
         rec[pk] = pick
+        rec.at[pk] = key
+        rec.first[pk] = rec.first[pk] or pick
+        rec.turns[pk] = (rec.turns[pk] or 0) + 1
         return pick
     end
 
@@ -11156,7 +11205,8 @@ do
     ---mostly board signatures, one per SetupEval read. A hypothetical
     ---board's read is charged a scope entry (SetupEval.COST.enter) on top.
     Bot.SETUP_RACE_OPS = 30
-    Bot.SETUP_RACE_HUSK_OPS = 60
+    ---(S194: + SetupEval.touch's closing-move checks, was 60)
+    Bot.SETUP_RACE_HUSK_OPS = 80
     Bot.SETUP_LINES_OPS = 90
     Bot.SETUP_VALUE_OPS = 200
     Bot.SETUP_SNAP_OPS = 250
@@ -11275,10 +11325,15 @@ do
         return true
     end
 
-    ---Has seat `pk` chosen its target corner for this game?
+    ---Has seat `pk` chosen its target corner on the board as it stands
+    ---(S194: a target is re-chosen whenever the board changed)?
     function Bot._setup_target_known(pk)
         local rec = Bot._setup_target
-        return type(rec) == "table" and rec.epoch == (State and State._game_epoch) and rec[pk] ~= nil
+        if not (type(rec) == "table" and rec.epoch == (State and State._game_epoch) and rec[pk] ~= nil) then
+            return false
+        end
+        local key = Bot._setup_board_key()
+        return key ~= nil and type(rec.at) == "table" and rec.at[pk] == key
     end
 
     ---S192: end the purpose stage of search `st`: st.out sorted by purpose +
@@ -11492,30 +11547,9 @@ do
     ---zone to the point where a base touching it stands (SetupEval's own
     ---measure: least over nearby reached cells of distance + the straight
     ---inches still to close to `reach` = base + husk radius), or nil.
-    local function _setup_touch(f, x, z, reach)
-        local g = f.grid
-        local span = reach + 1.5 * g
-        local best = nil
-        local ix_lo = math.max(0, math.floor((x - span - f.x0) / g))
-        local ix_hi = math.min(f.nx - 1, math.ceil((x + span - f.x0) / g))
-        local iz_lo = math.max(0, math.floor((z - span - f.z0) / g))
-        local iz_hi = math.min(f.nz - 1, math.ceil((z + span - f.z0) / g))
-        for iz = iz_lo, iz_hi do
-            for ix = ix_lo, ix_hi do
-                local d = f.dist[iz * f.nx + ix + 1]
-                if d then
-                    local ex, ez = f.x0 + ix * g - x, f.z0 + iz * g - z
-                    local gap = math.sqrt(ex * ex + ez * ez)
-                    if gap <= span then
-                        local v = d + math.max(0, gap - reach)
-                        if best == nil or v < best then
-                            best = v
-                        end
-                    end
-                end
-            end
-        end
-        return best
+    local function _setup_touch(f, x, z, reach, wp)
+        -- S194: SetupEval's own measure, a long closing move checked
+        return SetupEval.touch(f, x, z, reach, SetupEval.LARGE_BASE, wp)
     end
 
     ---S192: SetupEval's hold for a husk at (x, z) of radius `hr`, for corners
@@ -11575,6 +11609,9 @@ do
     ---S193: the husk race, charged apart), one Bot._husk_point_ok (and its
     ---heap pop).
     Bot.HUSK_RANK_OPS = 24
+    ---S194: the room a point keeps for SetupEval.touch's closing-move checks
+    ---(it pays what it used).
+    Bot.HUSK_TOUCH_OPS = 40
     Bot.HUSK_LATTICE_OPS = 350
     Bot.HUSK_CHECK_OPS = 12
     ---The last husk ranking, for a probe and the re-ask: { key = board
@@ -11609,6 +11646,11 @@ do
             ctx.I[1] = ctx.I[1] + Bot._setup_row_worth(row, 1)
             ctx.I[2] = ctx.I[2] + Bot._setup_row_worth(row, 2)
         end
+        -- S194: the pick values of the board as it stands (a spot adds its
+        -- husk's pick worth to each)
+        ctx.P = Bot.setup_pick_values() or { 0, 0, 0, 0 }
+        -- S194: the large base's waypoint predicate (SetupEval.touch)
+        ctx.wp = select(2, Movement._find_path_predicates(SetupEval.LARGE_BASE, nil, {}))
         for _, e in ipairs(State.terrain_pieces or {}) do
             for _, r in ipairs(e.regions or {}) do
                 if (r.kind == "tall" or r.kind == "short") and type(r.polygon) == "table" and #r.polygon > 0 then
@@ -11647,28 +11689,53 @@ do
         local d = {}
         local dmin = nil
         for c = 1, 4 do
-            d[c] = _setup_touch(ctx.f[c], x, z, ctx.reach)
+            d[c] = _setup_touch(ctx.f[c], x, z, ctx.reach, ctx.wp)
             if d[c] and (dmin == nil or d[c] < dmin) then
                 dmin = d[c]
             end
         end
         local h1, h4 = _setup_hold(x, z, ctx.hr, 1, 4, ctx.regs)
         local h2, h3 = _setup_hold(x, z, ctx.hr, 2, 3, ctx.regs)
-        local I1 = ctx.I[1] + Bot._setup_husk_worth(d[1], d[4], h1, h4)
-        local I2 = ctx.I[2] + Bot._setup_husk_worth(d[2], d[3], h2, h3)
         local T = ctx.T
         local s, q
-        if T == 1 or T == 4 then
-            s, q = (T == 1) and I1 or -I1, I2
+        local over = 0
+        if Bot.SETUP_HUSK_PICK and ctx.P then
+            -- S194: in the pick's own measure (Bot.setup_pick_values): each
+            -- corner's pick value with this husk down; s / q are half the
+            -- target's / the other pairing's pick edge (the tempo cancels in
+            -- an edge), `over` how far a side corner would out-pick T
+            local hold = { h1, h2, h3, h4 }
+            local P = {}
+            for c = 1, 4 do
+                local o = SetupEval.opposite(c)
+                P[c] = ctx.P[c] + Bot._setup_husk_worth(d[c], d[o], hold[c], hold[o], true)
+            end
+            local O = SetupEval.opposite(T)
+            local S1 = (T == 1 or T == 4) and 2 or 1
+            local S2 = SetupEval.opposite(S1)
+            s = (P[T] - P[O]) / 2
+            q = (P[S1] - P[S2]) / 2
+            over = Bot.SETUP_HUSK_OVER_W * math.max(0, math.max(P[S1], P[S2]) - P[T] + Bot.SETUP_HUSK_PICK_MARGIN)
         else
-            s, q = (T == 2) and I2 or -I2, I1
+            local I1 = ctx.I[1] + Bot._setup_husk_worth(d[1], d[4], h1, h4)
+            local I2 = ctx.I[2] + Bot._setup_husk_worth(d[2], d[3], h2, h3)
+            if T == 1 or T == 4 then
+                s, q = (T == 1) and I1 or -I1, I2
+            else
+                s, q = (T == 2) and I2 or -I2, I1
+            end
         end
         local tol = Bot.SETUP_HUSK_LEAN_TOL
         local g = (s < 0) and -s or math.max(0, s - tol)
         local aq = math.abs(q)
-        local imbalance = math.max(aq, g) + Bot.SETUP_HUSK_SUM_W * (aq + g)
+        local imbalance = math.max(aq, g, over) + Bot.SETUP_HUSK_SUM_W * (aq + g + over)
         local far = dmin and math.max(0, dmin - Bot.SETUP_HUSK_REACH) or Bot.SETUP_HUSK_REACH
         local score = -imbalance + Bot.SETUP_HUSK_LEAN_W * math.min(math.max(s, 0), tol) - Bot.SETUP_HUSK_FAR_W * far
+        if dmin == nil then
+            -- S194: no corner walks to it -- a wasted husk, however level it
+            -- leaves the pairings (Pd68d0-20)
+            score = score - Bot.SETUP_HUSK_DEAD_PEN
+        end
         return { x, 1.05, z, score = score, dT = d[T] or math.huge }
     end
 
@@ -11765,6 +11832,15 @@ do
             tostring(Bot.SETUP_PICK_NEAR_R),
             tostring(Bot.SETUP_PICK_NEAR_W),
             tostring(Bot.SETUP_PICK_HOLD_W),
+            -- S194: the pick's measure
+            tostring(Bot.SETUP_HUSK_PICK),
+            tostring(Bot.SETUP_HUSK_PICK_MARGIN),
+            tostring(Bot.SETUP_HUSK_OVER_W),
+            tostring(Bot.SETUP_HUSK_DEAD_PEN),
+            tostring(Bot.SETUP_PICK_TEMPO),
+            tostring(Bot.SETUP_PICK_CLAIM_W),
+            tostring(Bot.SETUP_PICK_CLAIM_R),
+            tostring(Bot.SETUP_PICK_LINES_W),
         }, "|")
     end
 
@@ -11863,7 +11939,12 @@ do
                 for _ in pairs(State.husks or {}) do
                     nh = nh + 1
                 end
-                local cost = Bot.HUSK_LATTICE_OPS + Bot.SETUP_RACE_OPS + Bot.SETUP_RACE_HUSK_OPS * nh
+                -- (S194: + the snapshot the pick values read; memoised, so
+                -- usually already built by the target stage)
+                local cost = Bot.HUSK_LATTICE_OPS
+                    + Bot.SETUP_RACE_OPS
+                    + Bot.SETUP_RACE_HUSK_OPS * nh
+                    + Bot.SETUP_SNAP_OPS
                 if stop(cost) then
                     break
                 end
@@ -11876,11 +11957,15 @@ do
                 -- (a total order: no two points share x and z), so the
                 -- check pops them best first with no whole-list sort
                 local pts = hs.ctx.pts
-                while hs.k <= #pts and not stop(Bot.HUSK_RANK_OPS) do
+                -- (S194: a point also pays the closing-move checks its
+                -- touches made, SetupEval.touch; room for HUSK_TOUCH_OPS)
+                local S = SetupEval.stats
+                while hs.k <= #pts and not stop(Bot.HUSK_RANK_OPS + Bot.HUSK_TOUCH_OPS) do
                     local p = pts[hs.k]
+                    local c0 = S.cells
                     Bot._rank_heap_push(hs.heap, Bot._husk_rank_point(hs.ctx, p[1], p[2]))
                     hs.k = hs.k + 1
-                    spent = spent + Bot.HUSK_RANK_OPS
+                    spent = spent + Bot.HUSK_RANK_OPS + (S.cells - c0)
                 end
                 if hs.k <= #pts then
                     break
