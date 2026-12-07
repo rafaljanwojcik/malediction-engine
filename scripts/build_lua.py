@@ -315,6 +315,49 @@ def patch_player_hand_zones(data):
     return patched
 
 
+# The loading overlay in the save's own XmlUI (2026-12-07). The engine installs its panels with UI.setXml during
+# onLoad, and TTS applies that document seconds later: an overlay that only lives in that document appears when the
+# wait is over. TTS shows a save's stored XmlUI from the first frame and keeps that stored text in every later save
+# of the table, so the release save carries the overlay itself, declared active, between the same two sentinels
+# lua/main.lua strips before it appends the engine's block. The XML is Loading.get_xml's (lua/loading.lua), run
+# with the `lua` on PATH, else lupa: one definition.
+ENGINE_XML_START = '<Panel id="engineXmlBlockStart" active="false" />'
+ENGINE_XML_END = '<Panel id="engineXmlBlockEnd" active="false" />'
+_OVERLAY_LUA = "io.write(Loading.get_xml(true))"
+
+
+def loading_overlay_xml(lua_dir=None):
+    """Loading.get_xml(true): the overlay declared active, with the "engine" title and hint."""
+    import shutil
+    import subprocess
+
+    path = os.path.join(lua_dir or LUA_DIR, "loading.lua")
+    exe = shutil.which("lua") or shutil.which("lua5.4") or shutil.which("lua5.1") or shutil.which("luajit")
+    if exe:
+        res = subprocess.run(
+            [exe, "-e", f"dofile([[{path}]]) {_OVERLAY_LUA}"], capture_output=True, text=True, encoding="utf-8"
+        )
+        if res.returncode == 0 and res.stdout.startswith("<Panel"):
+            return res.stdout
+    try:
+        import lupa
+    except ImportError:
+        raise RuntimeError("the loading overlay needs `lua` on PATH or the lupa package") from None
+    rt = lupa.LuaRuntime(unpack_returned_tuples=True)
+    with open(path, encoding="utf-8") as fh:
+        rt.execute(fh.read())
+    return str(rt.eval("Loading.get_xml(true)"))
+
+
+def add_loading_overlay(data, overlay_xml=None):
+    """Append the overlay block to a save's XmlUI. False when the save already has one (nothing is changed)."""
+    xml = data.get("XmlUI") or ""
+    if 'id="engineXmlBlockStart"' in xml:
+        return False
+    data["XmlUI"] = xml + ENGINE_XML_START + (overlay_xml or loading_overlay_xml()) + ENGINE_XML_END
+    return True
+
+
 def inject_into_save(save_path, output_path, lua_script, clear_state, save_name=None):
     """Replace LuaScript in a TTS save JSON file (and SaveName, when given and present)."""
     with open(save_path, encoding="utf-8") as f:

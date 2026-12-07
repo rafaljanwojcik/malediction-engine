@@ -227,7 +227,13 @@ do
             pcall(bridge.refresh_hot_seat)
         end
         local mi = rawget(_G, "ModIntegrity")
-        if not EngineMode.integrity_checked and type(mi) == "table" and type(mi.check_all) == "function" then
+        -- Not in a release build (main.lua's onLoad says why, 2026-12-07).
+        if
+            rawget(_G, "MALEDICTION_RELEASE") ~= true
+            and not EngineMode.integrity_checked
+            and type(mi) == "table"
+            and type(mi.check_all) == "function"
+        then
             EngineMode.integrity_checked = true
             local function check()
                 pcall(mi.check_all)

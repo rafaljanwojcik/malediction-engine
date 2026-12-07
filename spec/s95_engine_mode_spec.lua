@@ -889,6 +889,21 @@ describe("S95 EngineMode", function()
             assert.are.equal(1, checks, "the mod check runs once per session")
         end)
 
+        it("a release build runs no mod check on a switch-on (2026-12-07)", function()
+            local checks = 0
+            _G.ModIntegrity = {
+                check_all = function()
+                    checks = checks + 1
+                end,
+            }
+            rawset(_G, "MALEDICTION_RELEASE", true)
+            EM.enabled = false
+            local ok, err = pcall(EM.set_enabled, true)
+            rawset(_G, "MALEDICTION_RELEASE", nil)
+            assert.is_true(ok, tostring(err))
+            assert.are.equal(0, checks)
+        end)
+
         it("an onLoad that already checked the mod (engine on) leaves the switch-on check out", function()
             local checks = 0
             _G.ModIntegrity = {

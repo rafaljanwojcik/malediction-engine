@@ -212,6 +212,26 @@ describe("S95 main.lua onLoad and the engine switch", function()
         assert.is_true(EngineMode.integrity_checked)
     end)
 
+    -- 2026-12-07: the check walks every object's getData() (4.1 s measured on
+    -- the release save, one frame after onLoad, freezing the opening menu). A
+    -- release save is built from the patched mod and make_release.py runs the
+    -- same check at build time, so a release build does not run it.
+    it("enabled, dev build: the mod check runs", function()
+        _G.EngineMode = { enabled = true, integrity_checked = false }
+        onLoad("IN-PROGRESS")
+        assert.are.equal(1, checks)
+    end)
+
+    it("enabled, release build: no mod check, and the session counts as checked", function()
+        _G.EngineMode = { enabled = true, integrity_checked = false }
+        rawset(_G, "MALEDICTION_RELEASE", true)
+        local ok, err = pcall(onLoad, "IN-PROGRESS")
+        rawset(_G, "MALEDICTION_RELEASE", nil)
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(0, checks)
+        assert.is_true(EngineMode.integrity_checked)
+    end)
+
     it("enabled: everything runs as before", function()
         _G.EngineMode = { enabled = true }
         onLoad("IN-PROGRESS")

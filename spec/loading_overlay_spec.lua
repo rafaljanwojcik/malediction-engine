@@ -454,7 +454,12 @@ describe("Loading overlay", function()
             onLoad("")
             assert.are.equal("false", overlay_declared(xml))
             assert.is_false(Loading.shown)
-            assert.are.equal(0, #ui.active)
+            -- 2026-12-07: the release save's own XmlUI carries the overlay
+            -- declared active, so the off path hides it (and never shows it).
+            assert.is_true(#ui.active >= 1)
+            for _, v in ipairs(ui.active) do
+                assert.are.equal("false", v)
+            end
             assert.are.equal(0, printed_timeouts(printed))
         end)
 
@@ -468,5 +473,141 @@ describe("Loading overlay", function()
             _tts_mock.wait_timeout()
             assert.are.equal(0, printed_timeouts(printed), "the old failsafe is stale")
         end)
+    end)
+end)
+
+-- 2026-12-07 (owner): the overlay at the opening menu was a blip. It is now in
+-- the release save's own XmlUI (up from the first frame), its small line names
+-- the engine code, and its bar runs on a clock up to CREEP_MAX and waits there.
+describe("Loading overlay: the opening-menu bar", function()
+    local saved_em
+
+    local function spy_hint()
+        local log = { hint = {}, percentage = {}, active = {} }
+        _G.UI.setAttribute = function(id, attr, value)
+            if id == Loading.HINT_ID and attr == "text" then
+                log.hint[#log.hint + 1] = value
+            elseif id == Loading.BAR_ID and attr == "percentage" then
+                log.percentage[#log.percentage + 1] = value
+            elseif id == Loading.PANEL_ID and attr == "active" then
+                log.active[#log.active + 1] = value
+            end
+        end
+        return log
+    end
+
+    before_each(function()
+        State.init()
+        saved_em = rawget(_G, "EngineMode")
+        Loading.cancel()
+    end)
+
+    after_each(function()
+        rawset(_G, "EngineMode", saved_em)
+        _G.UI.loading = nil
+    end)
+
+    it("the XML's small line has an id and names the engine code by default", function()
+        local xml = Loading.get_xml(true)
+        assert.is_truthy(
+            xml:find('<Text id="engineLoadingHint" text="Please wait until the engine code loads."', 1, true)
+        )
+        assert.is_truthy(Loading.get_xml(true, "T", "H"):find('id="engineLoadingHint" text="H"', 1, true))
+    end)
+
+    it("begin writes the line of its kind", function()
+        local ui = spy_hint()
+        Loading.begin("seekers", { "Red" })
+        assert.are.equal("Please wait until the table is ready.", last(ui.hint))
+        Loading.begin("engine", { "ui" })
+        assert.are.equal("Please wait until the engine code loads.", last(ui.hint))
+    end)
+
+    it("the engine bar runs on its clock to CREEP_MAX, holds there, and ignores a stale session", function()
+        assert.are.equal(99, Loading.CREEP_MAX)
+        local ui = spy_hint()
+        local old = Loading.begin("engine", { "ui", "restore" })
+        local id = Loading.begin("engine", { "ui", "restore" })
+        local steps = math.floor(Loading.CREEP_SECONDS / Loading.CREEP_INTERVAL + 0.5)
+        assert.is_true(steps >= 5)
+        assert.is_true(Loading.creep_step(id, 1))
+        local first = tonumber(last(ui.percentage))
+        assert.is_true(first > 0 and first < 99)
+        assert.are.equal("true", last(ui.active), "each step shows the panel again")
+        assert.are.equal(Loading.HINTS.engine, last(ui.hint))
+        assert.is_true(Loading.creep_step(id, steps))
+        assert.are.equal("99", last(ui.percentage))
+        assert.is_true(Loading.creep_step(id, steps * 4))
+        assert.are.equal("99", last(ui.percentage), "held until the load ends")
+        local n = #ui.percentage
+        assert.is_false(Loading.creep_step(old, 1))
+        assert.is_false(Loading.creep_step(nil, 1))
+        assert.are.equal(n, #ui.percentage, "a stale session writes nothing")
+    end)
+
+    it("an engine part that finishes at once does not move the bar; the last one fills it", function()
+        local ui = spy_hint()
+        local id = Loading.begin("engine", { "ui", "restore" })
+        Loading.set_part(id, "restore", 1)
+        assert.are.equal("0", last(ui.percentage))
+        Loading.set_part(id, "ui", 1)
+        assert.are.equal("100", last(ui.percentage))
+    end)
+
+    it("a seekers bar is still the mean of its parts", function()
+        local ui = spy_hint()
+        local id = Loading.begin("seekers", { "Red", "Blue" })
+        Loading.set_part(id, "Red", 1)
+        assert.are.equal("50", last(ui.percentage))
+    end)
+
+    it("the clock ticks every CREEP_INTERVAL while the load lasts and stops with it", function()
+        _tts_mock.wait_time_defer(true)
+        _G.UI.loading = true
+        local ui = spy_hint()
+        onLoad("")
+        assert.is_true(Loading.shown)
+        local before = tonumber(last(ui.percentage))
+        local ticks = 0
+        for i = 1, _tts_mock.wait_time_pending() do
+            if _tts_mock.wait_time_seconds(i) == Loading.CREEP_INTERVAL then
+                ticks = ticks + 1
+            end
+        end
+        assert.are.equal(1, ticks, "one tick is armed")
+        _tts_mock.wait_time_step()
+        assert.is_true(tonumber(last(ui.percentage)) > before)
+        _G.UI.loading = false
+        _tts_mock.wait_settle()
+        assert.is_false(Loading.shown)
+        local n = #ui.percentage
+        _tts_mock.wait_time_step()
+        _tts_mock.wait_time_step()
+        assert.are.equal(n, #ui.percentage, "no tick writes after the load")
+        _tts_mock.wait_time_defer(false)
+    end)
+
+    it("a load whose XML is already in arms no clock", function()
+        _tts_mock.wait_time_defer(true)
+        onLoad("")
+        assert.is_false(Loading.shown)
+        for i = 1, _tts_mock.wait_time_pending() do
+            assert.are_not.equal(Loading.CREEP_INTERVAL, _tts_mock.wait_time_seconds(i))
+        end
+        _tts_mock.wait_time_defer(false)
+    end)
+
+    it("engine off: an overlay the save itself declares is hidden at once and again once the XML is in", function()
+        _G.EngineMode = { enabled = false }
+        _G.UI.loading = true
+        local ui = spy_hint()
+        onLoad("")
+        assert.are.equal("false", ui.active[1])
+        local n = #ui.active
+        _G.UI.loading = false
+        _tts_mock.wait_settle()
+        assert.is_true(#ui.active > n)
+        assert.are.equal("false", last(ui.active))
+        assert.is_false(Loading.shown)
     end)
 end)
