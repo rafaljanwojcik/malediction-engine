@@ -95,6 +95,7 @@
 
 | [Release: author hand-off](release/author_handoff.md) | S95 — for the mod's author: what the extension is, how it wraps the official Global, every change to the mod file, files, known limits |
 | [Release: Workshop description](release/workshop_description.md) | S95 — player-facing description draft |
+| [Release: GitHub release notes](release/github_release_notes.md) | Draft notes for the release that carries `malediction.mcpb`: install steps per system, how to pair |
 
 ## Verification Trackers
 

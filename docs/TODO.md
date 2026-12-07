@@ -50,6 +50,13 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
+**Windows helper: its launch step is not tested.** The packaged Windows Claude app (6.x) registers no file type,
+so `malediction.mcpb` does not open by double-click there (macOS does). `packaging/windows/Install-on-Windows.cmd`
+(owner's decision, 2026-12-07; copied to `dist/` by `build_mcpb.py`) runs `claude-desktop.exe "<the .mcpb beside
+it>"`, the command the owner installed with by hand. Checked: the file-missing message and that the launch name
+resolves. Owed: one real double-click of the downloaded helper by the owner (does Windows warn, does the install
+screen open). Source: 2026-12-07.
+
 **A Workshop update is needed before the connector can play the Workshop release.** The release of 2026-12-04
 (`3850136294`, code `312f428f4ee3445b`) was built before `MIRROR_PROTOCOL` existed, and its modules on today's
 mirror host do not reproduce its stamp, so a connector from this branch refuses it (the player is told to update

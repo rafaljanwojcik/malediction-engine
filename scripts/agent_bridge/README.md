@@ -18,19 +18,25 @@ Claude app  <-- MCP (stdio) -->  mcp_server.py  <-- 127.0.0.1:8766 -->  the mod 
 - The AI sees only what a player in its seat could see: never your hand, the deck order, a face-down bid or a
   secret choice.
 
-## One-click install (Claude Desktop extension)
+## Single-file install (Claude Desktop extension)
 
 For the Claude desktop app on Windows or macOS, without a terminal, Python or git:
 
-1. Download `malediction.mcpb` from the [releases page](https://github.com/rafaljanwojcik/malediction-engine/releases).
-2. Double-click it (or drag it into the Claude app, or Settings, Extensions, Advanced settings, Install
-   Extension...) and click **Install**. The first install fetches what the connector needs (lupa, and a Python
-   when the computer has none that fits), so it needs the internet and may take a minute or two.
-3. Quit the Claude app completely and start it again, then play as below.
+1. Download `malediction.mcpb` from the [releases page](https://github.com/rafaljanwojcik/malediction-engine/releases);
+   on Windows also download `Install-on-Windows.cmd` into the same folder.
+2. Open it with the Claude app:
+   - **macOS:** double-click `malediction.mcpb` (tested by the owner, 2026-12-06).
+   - **Windows:** double-click `Install-on-Windows.cmd` (Windows may ask whether to run it). A double-click on the
+     `.mcpb` does nothing there, because the Windows app registers no file type; the helper hands the file to the
+     app. By hand: Win+R, `claude-desktop.exe "%USERPROFILE%\Downloads\malediction.mcpb"` (tested by the owner,
+     2026-12-07).
+3. Click **Install** on the screen the app shows. The first install fetches what the connector needs (lupa, and a
+   Python when the computer has none that fits), so it needs the internet and may take a minute or two.
+4. Quit the Claude app completely and start it again, then play as below.
 
 After an update of the Workshop mod, install the newest `malediction.mcpb` the same way (it replaces the old one).
 If Tabletop Simulator keeps its mods outside its usual folders, choose the mod's `.json` file under the extension's
-**Mod file** setting (Settings, Extensions, Malediction).
+**Mod file** setting.
 
 The extension is the same connector as the one below: it runs on your computer, reads the game's code from the
 Workshop mod and needs lupa. It is a "uv" extension (Claude Desktop sets up its Python with its own copy of uv).

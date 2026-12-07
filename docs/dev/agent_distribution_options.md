@@ -2,7 +2,7 @@
 
 Status: **exploration, 2026-11-22. Update 2026-12-05: an extension file (`.mcpb`) was built after all, without
 an `.exe` and without a port: the "uv" server type (MCPB manifest 0.4) lets Claude Desktop install the Python
-connector itself with its own uv (`packaging/mcpb/`, `scripts/build_mcpb.py`, the connector README's "One-click
+connector itself with its own uv (`packaging/mcpb/`, `scripts/build_mcpb.py`, the connector README's "Single-file
 install"). Routes A and B below are superseded by it.**
 
 ## The question
