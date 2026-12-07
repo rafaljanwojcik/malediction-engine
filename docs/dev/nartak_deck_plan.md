@@ -1,0 +1,263 @@
+# Nar'Tak Bluebane deck: build plan
+
+Written 2026-12-07 from a read-only planning pass over `main` at `3cb6611`. Line numbers are from that commit and
+move; names are what to search for. Nothing here was executed: each stage confirms what it uses and corrects this
+page. General rules for adding a card: [adding_cards.md](adding_cards.md). Card texts:
+[new_seeker_decks_scope.md](new_seeker_decks_scope.md).
+
+Owner's instructions for this work (2026-12-07): build both decks to completion, playtest with Normal bots, then
+play against Hard; fix bugs found on the way; rule questions are settled by card text, then FAQ, then rulebook,
+then the builder's judgment, asking the owner only when unsure; one Workshop upload after both decks, after the
+owner's own hot-seat game.
+
+## What the planning pass corrected
+
+- **Quicken exists.** `def.quicken = { condition = ... }` on Consume Carcass and Ravenous Swarm
+  (`lua/effects/spells.lua`), `Spells.quicken_holds`, `Spells._register_quicken_tracking`, and
+  `SpellsSwift.proactive_window_swifts` offers a quickened channel to the non-active seat. For Hate's Sake needs one
+  new condition and one tracking flag.
+- **Spell cost has one seam in three parts.** `Spells.get_echo_cost` (Arcane, Spell Focus, X-cost, free-cast flag);
+  `Spells.pay_cast_cost` = stage 1 `Spells.offer_catalyst` (optional reduction prompts, committed only when the
+  cast pays) then stage 2 `_pay_cast_cost_core`; affordability is `Spells.cast_cost_affordable` and
+  `Spells.catalyst_min_cost`. All three cast doors use it.
+- **Fervor's limit** is hard-coded in `lua/effects/skills.lua` (`echo_max = 2`, read in two more places) and in
+  `lua/bot.lua` (two places). The resolver ignores its level argument.
+- **Level texts held back** on the data branch under `levels_unsupported` (Fervor 1, Rend 4, Accuracy 1, Aura of
+  Fear 3) must be moved into `levels` when their card is built.
+- **A new decision type** costs about 11 edits in 5 files, not six places, and no tutorial lesson
+  (`Tutorial.lesson_key` falls back to `"effect"`): `lua/flow.lua` (`Flow.CLASS`, label table); `lua/ui.lua` (show
+  arm, `DECISION_BTN_CHOICES`, a show function, the owner-routed set for a prompt at the non-active seat);
+  `lua/test_harness.lua` (render list); `lua/agent_view.lua` (`AB.CHOICE_CLASS`, label table, `AB.GIVE_UP_LAST`,
+  usually `AB.CHOICE_INFO`); `lua/bot.lua` (default-answer table, a policy function, `Bot.SPECIFIC`);
+  `spec/s81_bot_census_spec.lua` pins 96 types.
+- **The equip-gate fence** (`spec/s56_ca38_equip_gate_spec.lua`) refuses a `BUILTIN_SKILLS` or
+  `UNIMPLEMENTED_SKILLS` name printed on no `CARD_DB` card: a builtin entry and its card's unmark land together.
+- **Speak no Evil's first sentence** is word for word that of Curse of Lethargy and Dreadheart's Presence, which
+  use the existing window `enemy_activation_start`. No new swift window is needed for this deck.
+
+## Design per mechanic
+
+Sizes: S = data or under 30 lines; M = one handler plus wiring; L = a new seam across several files.
+
+**Relentless (L)**, `BUILTIN_SKILLS`, read in the damage pipeline. Compute one flag at the top of
+`Combat.apply_damage` (true when `context.source_unit_id` has Relentless), put it on the pipeline payload and on
+both window contexts; each mitigating handler returns early on the flag. A blind skip of the pipeline is wrong: it
+also carries increases (Empower Spell, Witchcraft, Frailty, Caldera's plus 2). Mitigation sites to cover:
+- `lua/effects/templates.lua`: Resistance and Shielded; Guardian's Aegis aura; Phasing; Protection (absorb);
+  `Templates.reduced_for` (the absorber's own reductions);
+- `lua/effects/legacies.lua`: Andravon's Protection; Caldera's Fist (its minus 2 half only); Martyr's Vexillum;
+- `lua/effects/spells_swift.lua`: wards (`prevent_damage`); Resonant Guard; Price of Devotion (also read in
+  `lua/combat.lua`, outside the pipeline);
+- `lua/actions.lua`: Rush of Salvation (absorb outside the pipeline);
+- the `damage_about_to_be_dealt` swift window in `lua/combat.lua`, which would offer wards that cannot work.
+Guard it with a census spec: fire the pipeline with the flag against a board holding every mitigator, assert the
+amount never drops and no absorb is queued, so a new mitigator fails the spec. Attribution gaps to fix: Rend and
+Devastate bonus damage and Dire and Noxious Fumes are applied with a nil context (no `source_unit_id`); check the
+four attack paths that fire only `on_attack_outcome` (Trial of Stone, Rebounding Throw, Divine Retribution,
+Tempest Scepter).
+
+**Spotter (M to L)**, `BUILTIN_SKILLS`. Pinpoint is read in `lua/combat.lua` (ranged) and `lua/movement.lua`
+(charge declaration), both passing `{ ignore_units = true }` to `Movement.has_los_to_base`. Add a helper such as
+`Movement.spotter_covers(unit_id, target_id)` (a unit of the attacker's side with Spotter within 6 inches of the
+target) and OR it into both reads. For the charge path add an `ignore_units` option to
+`Movement.has_clear_charge_path` that skips the unit sweep but keeps husks and terrain (Flying's `fly` also skips
+terrain, so it cannot be reused; Overrun's path is the closest precedent). The landing must still be free of
+models. The memoised path predicates key on the exclude set and need care.
+
+**Disruptor (M)**, `BUILTIN_SKILLS`, read in `Spells.get_echo_cost`, added before the free-cast override so a
+free cast stays free and reducers apply to the raised price. Condition at the moment of pricing: a bearer the
+caster does not own, and the active unit is that bearer or an enemy of the bearer within 3 inches. Check the doors
+that price outside the seam (`legacies.lua` two sites, `pack_spells_a.lua` one).
+
+**Syphon and Harvest (M together)**. Syphon in `BUILTIN_SKILLS`; Harvest on Warana's spell def (`harvest = 2`).
+Generalise stage 1 of the cost seam: `Spells.offer_catalyst` becomes an ordered list of reducer offers (Catalyst
+bearers, Syphon, each Warana in hand), keeping accept-then-commit so nothing is discarded when the cast is
+refused. Widen `Spells.catalyst_min_cost` and `cast_cost_affordable`. The cast card is still in hand during the
+offer: exclude one copy of it (`SpellsSwift.free_copies`). Discard through `Phases._discard_from_hand`. Bots are
+offered only when `opts.bot_ask` is true.
+
+**Spellbreaker (L), then Bloodboil (M)**. Spellbreaker in `Templates.DEFINITIONS` beside `interactive_overwatch`;
+Bloodboil in `Legacies._handlers`. Today a play fires `on_spell_played` with a bare `Events.fire` (cannot suspend)
+and then opens the `spell_play` swift window; a cancelled spell is spent with its echo. New seam: one async
+function such as `Spells.spell_played_reactions(ctx, on_done)` called by the three cast doors (channel door in
+`spells.lua`, reactive and proactive doors in `spells_swift.lua`) just before the `spell_play` window, returning
+`{ cancelled }`; if cancelled the swift window is skipped. Decide whether Spell Recall (fires `on_spell_played`
+itself, `skills.lua`) joins the seam. The granted attack is Overwatch's: `_overwatch_in_band` for "nearby or
+within RNG", validate before exhausting, a temporary `pow_mod`, then `Actions._resolve_free_attack` with
+`undeclared = true`; a ranged shot by an engaged holder gives free hits first. Overwatch hard-codes plus 2;
+Spellbreaker reads its level. Bloodboil: once per enemy activation, a discard, an ally pick among those with a
+valid melee attack on the active unit, then the same free attack (Dreadful Command is the legacy precedent).
+
+**For Hate's Sake (M)**. New quicken condition `opponent_channel_played`; record channels played per seat in
+`_cast_after_payment`. Base effect is Valorous Command's `grant_attack`. The quickened mode needs a granted entry
+limited to the active enemy with `allow_charge`; a fixed-target field on a granted entry is new
+(`Phases._prompt_granted_attack` filters by `attack_type` only).
+
+**Triumph Over Weakness (L)**. Target slots as Decree of Valcaris: a unit slot, then a `card_name` slot from the
+hand with a cost filter. Defeat-then-deploy-in-place with the kit follows Convoke Fallen
+(`lua/effects/convoke.lua`): deploy inside `Combat.process_defeat`'s after-defeat window, after mastery and
+before the relic and discard sweep; equip first, unequip only on success; `Spells._deploy_unit`,
+`Spells._snapshot_attachments`, `_reequip_snapshot`, `EffectRegistry.transfer_attachments`.
+
+**Speak no Evil (M)**. Swift, `timing = { window = "enemy_activation_start" }`, resolver mirrors
+`dreadheart_presence` (which sets `current_activation.cannot_attack`). Two new activation flags. "Cannot use
+action abilities" gates `APSkills.can_use_skill`, `get_available_skills`, the granted AP door. "Spells cannot be
+played" has no precedent: gate at the top of `Spells.can_play_spell`, in Spell Recall's own copy of the gate, and
+in the reactive scan in `spells_swift.lua` (which does not call `can_play_spell` per card). The bot reads
+`act.cannot_attack` in two places; add the same reads.
+
+**Rushdown (M)**, `APSkills.DEFINITIONS`, `ap_cost = 2`. Reuse the charge flow (`Phases._action_charge_drag`,
+`_action_charge_execute`, `_charge_run`) with a marker; on a hit bank one free melee attack and drain it through
+Cleave's path (`Phases._drain_cleave_attacks`, decision `cleave_attack`) with a label option for its chat lines.
+
+**Demand Spell (M)**, `APSkills.DEFINITIONS` (`skill_attack`, melee, as Feign Opening). `_run_skill_attack` needs a
+hook between `Combat.resolve_attack` and `_apply_skill_attack_damage` that asks the defender's seat. Always ask,
+even when the defender holds no spell: skipping the prompt would reveal the hand.
+
+**Discharge Spell (S to M)**, `APSkills.DEFINITIONS`, Fervor's shape: `slots` walked by
+`Phases._prompt_skill_slots` (already supports `card_name` from the hand); `APSkills.skill_slots` gets a third arm.
+
+**Tremor (S to M)**, `APSkills.DEFINITIONS`. Victim list as Relocate; damage then push as Heartstab Blast (farthest
+first, push survivors with `Movement.force_push`). The push is exactly 2 inches: no Knockback prompt.
+
+**Stance (M)**, `Templates.DEFINITIONS`, a new type on `on_activation_start` (precedents: Necrophage, Unleash,
+Command Beast, all continuations in the ordered fire). The buff is the existing `damage_and_buff` activation
+effect (Raptor's Lift).
+
+**Heavy (M)**, `BUILTIN_SKILLS`. The forced-move functions are synchronous (`Movement.force_push`, `force_pull`,
+`teleport_unit`, `fire_swap_moves`), so a prompt cannot sit inside them. Sites: Knockback (`registry.lua`), Pull
+and Repelled (`templates.lua`), Heartstab Blast push, spell place, spell swap, Thunderous Devastation push
+(`spells.lua`), Teleport, Relocate, Swap Spellbound (`skills.lua`), Tremor. Chosen design: no prompt; see the
+ruling below.
+
+**Stone's Dominance (M)**, `Legacies._handlers`, on `on_attack_outcome` (it covers every attack path). Two
+once-per-activation flags per seat. The engine has no "damage this attack dealt" figure on the event
+(`context.tally` exists only for Trial of Stone): the stage adds one.
+
+**The rest**
+- Fervor 1: make `echo_max` per level (engine three places, bot two); move the level text. S.
+- Rend 4, Accuracy 1: read by level already; move the level texts. S.
+- Max Health 5, Deadly Shot 1, Nimble, Clumsy: no change.
+- Ritual of the Bloodfruit: proactive swift, three `damage_and_buff` records (as Raptor's Lift). S.
+- Warana: Rites of Might's `bonus_damage` latch with a fixed plus 2; Harvest via the cost seam. S.
+- Break the Striga: as Rites of Might but X is read at the attack; confirm the stat context carries the defender.
+- Intemerate Charm (after Disruptor), Anga-Kith Fangs (after Relentless): data plus `ITEM_ROLES`. S.
+
+## Decision types
+
+Two generic new types for the whole deck, reusable by Mad Jonru's deck; everything else reuses existing ones.
+- **`optional_discard`**: a card pick from the seat's own hand plus Decline, with `context.source` and a candidate
+  list. Used by Syphon, Harvest, Demand Spell, Bloodboil's discard.
+- **`ability_choice`**: labelled buttons with `context.source`. Used by Stance, Spellbreaker, Stone's Dominance's
+  draw.
+The bot and the agent view branch on `context.source` inside one entry each.
+Reused: the spell slot walk (`action_select_spell_target`, `action_select_spell_slot_card_name`) for Discharge
+Spell, Triumph and For Hate's Sake; `action_granted_attack_target`, `action_granted_charge_pick`;
+`action_charge_pick_target` and `cleave_attack` for Rushdown; `Phases._prompt_spell_target` for Bloodboil's ally.
+
+## Deck-level work
+
+- Menu row in `SEEKER_LIST` (`lua/setup.lua`): `{ key = "nartak", name = "Nar'Tak Bluebane", faction = "primal",
+  guid = "c6c7e7" }` after `ingor`. The bot's auto-pick draws from `SEEKER_LIST`, so the row lands only when the
+  bot can play the deck without stalling.
+- Unpack: every bag card resolves through `CARD_ID_MAP` (ids 18100-19700). Live check, with the 16 miniatures.
+- Terrain: Astarian Pathways exists (captured for `auric`); the deck needs its own five pieces in
+  `scripts/bot_match/terrain_fixture.lua` (`scripts/capture_terrain_fixture.py` live, then
+  `gen_terrain_fixture.py`).
+- Harness deck list: `scripts/gen_seeker_decks.py`; `spec/s87_bot_match_smoke_spec.lua` pins 10 decks.
+- Bot tables in `lua/bot.lua`: `SKILL_MODEL`, `SPELL_EXCLUDED`, `SKILL_KINDS`, `ITEM_ROLES`, `PP.SKILL_TAGS`
+  (guards `s104`, `s88`, `s96_item_roles`). Each stage adds the minimum; tuning is the bot stage.
+- Agent: `data/card_effect_tags.json` (`decks.nartak`), `scripts/agent_bridge/decks.py` (`COMBOS`), regenerated
+  `DECKS.md`.
+
+## Stages
+
+Every card stage edits the same hubs (both data files, generated `lua/cards.lua`, `spec/cards_spec.lua`,
+`spec/effects/validation_spec.lua`, `spec/s35_prestage3_rules_spec.lua`, `lua/test_harness.lua`,
+`lua/effects/registry.lua`, `lua/bot.lua`), so the chain is serial. A card is unmarked in the stage that completes
+its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 26).
+
+| # | Stage | Cards unmarked | Files beyond the hubs | Specs to write first |
+|---|---|---|---|---|
+| 0 | Merge the data branch | none | | |
+| 1 | Relentless | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
+| 2 | Disruptor | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
+| 3 | Level units and Stance | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
+| 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
+| 5 | Tremor | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
+| 6 | Spotter | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
+| 7 | Cost reducers and Discharge | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
+| 8 | Demand Spell and Heavy | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
+| 9 | Spell-played reactions | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua` | the seam at the three doors; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
+| 10 | Legacy | Guise of the Videre | `legacies.lua` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
+| 11 | Simple spells | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
+| 12 | Speak no Evil | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
+| 13 | For Hate's Sake | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `phases.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |
+| 14 | Triumph Over Weakness | Triumph Over Weakness | `nartak_spells.lua`, `combat.lua`, `convoke.lua` or a shared helper | cancelled means no defeat; mastery; kit transfer including a relic; no room |
+| 15 | Deck | none | `setup.lua`, harness fixtures, agent files, docs | `s87` 11 decks; a full headless bot match on the deck |
+
+Then: playtest every card live, Normal bots on the deck, and games against Hard.
+
+## Rulings made by the builder (owner may overturn)
+
+Made 2026-12-07 under the owner's instruction to settle rule questions by card text, then FAQ, then rulebook, then
+judgment. Each is to be copied into `docs/decisions.md` by the stage that builds it.
+
+1. **Relentless** beats everything whose text says prevent, absorb, reduce or "fewer": Phasing, Shielded,
+   Resistance, wards, Protection, Martyr's Vexillum, Rush of Salvation, Andravon's Protection, Caldera's "2
+   fewer", Price of Devotion ("Prevent"). It does not beat effects that do not use those words: Persist ("survives
+   with 1 health"), and Distract and Disembody (they change the attack's result, not the damage).
+2. A ward is not offered and not spent against Relentless damage.
+3. Rend's extra damage is damage dealt by the unit (the text says "it deals 4 extra damage"). Other triggered
+   damage counts only where its text says the unit deals it; each is read when built.
+4. **Disruptor**: on one unit only the highest applies (rulebook, same ability twice on a unit). Two different
+   bearers both apply, so they add up. The 3-inch check is made when the spell is priced (as Catalyst is read). A
+   free cast stays free; X-cost and other extra costs still pay the surcharge. Add the surcharge first, then
+   reduce.
+5. **Syphon and Harvest** cannot discard the spell being played (owner, 2026-11-16: a spell being resolved cannot
+   be discarded). Each other Warana is its own offer; Syphon and Harvest combine. Harvest works on any spell its
+   owner plays, on either player's activation, including a swift ("Whenever you play a spell").
+6. **Cancel** (Spellbreaker): the echo stays spent and the card goes to the discard, as the engine already does.
+7. **Spellbreaker** needs a legal attack (range and line of sight); a ranged attack while engaged gives free hits
+   first, as Overwatch; the Hunter is not exhausted when no attack is legal. Its attack and Bloodboil's do not
+   open the declared-attack window (the target is fixed by the card).
+8. Spell-played reactions resolve before counter swifts are offered; within one owner, the owner orders them.
+9. **Bloodboil**: an exhausted ally may attack (extra actions); no offer when no ally can legally attack the
+   active enemy.
+10. **Tremor**: each other unit nearby, allies included; pushes go directly away; the owner orders them.
+11. **Heavy**: only the movement is ignored; damage or other parts of the same card still apply. No prompt:
+    forced movement from an enemy source is always ignored, from its own side always accepted (a simplification of
+    "may", as Andravon's Protection is simplified). Its own Teleport or a swap it starts is accepted.
+12. **Spotter**: includes the Scenthound itself (FAQ: "an ally" includes itself); units only, not husks; charges
+    and ranged attacks only; Obscuring terrain still applies.
+13. **Stone's Dominance**: damage is counted after reduction (FAQ, Trial of Stone); Rend's extra damage counts;
+    one attack can trigger both halves.
+14. **Demand Spell**: the defender decides after seeing the roll ("Before resolving damage").
+15. **Discharge Spell**: not usable with no spell in hand (as Fervor's "if you do").
+16. **Rushdown**: the extra melee attack may target any enemy it can legally attack; a hit or a critical hit
+    triggers it, a graze does not.
+17. **Speak no Evil**: played only as the enemy's activation starts; the spell ban binds both players; if the
+    chosen enemy ignores the spell through Spell Immunity, the whole spell is ignored (glossary: must ignore the
+    entire effect). "Action abilities" are abilities with an AP cost.
+18. **For Hate's Sake**: a channel that was played counts even if it was cancelled; the attack is by an ally of
+    the player who played For Hate's Sake.
+19. **Triumph Over Weakness**: the replacement comes from the hand (no "search your deck", unlike Jonru's
+    Mastercraft); "cost" is the printed cost; the deployed unit arrives as any deployed unit does; a Seeker may be
+    chosen (the text has no limit).
+20. **Break the Striga**: X is read when the attack is made (the defender is unknown at cast).
+
+## Risks
+
+- Stage 1 touches `Combat.apply_damage`, which has four one-shot latches and three suspension points: only the
+  flag and the two window contexts change there.
+- Stage 9 changes all three cast doors. A reaction that never calls back stalls the cast silently.
+- Spirit Master's proxy attacks "using this unit's abilities" (`EffectRegistry.with_spirit_master_view`); whether
+  that view is active when damage is applied is not checked.
+- Level-blind constants: Overwatch plus 2, Catalyst minus 2, Aura of Fear minus 2 (`templates.lua`). The last
+  matters for Tormented Head (Aura of Fear 3) in Mad Jonru's deck.
+- Cards land over many stages: a card unmarked before the menu row can still arrive through the Deck Importer,
+  fully built, while its deck-mates are still refused.
+- Not verified: whether `spec/s68_harness_scenarios_spec.lua` pins a count; whether Ka'Raa and Helena carry a
+  subtype the specs pin; whether the Harvest and Quicken taxonomy entries (named by no card's skill list) trip a
+  guard when unmarked; whether `lua/mod_integrity.lua` or `scripts/gen_card_spawn_db.py` need rows; how
+  `_deploy_unit` sets the exhausted state; whether the stat context carries the defender for Break the Striga.
