@@ -7,7 +7,10 @@ Subscribing to a Workshop update overwrites the mod file and reintroduces
 the bugs, so the patches must be re-applied each time.
 
 To make this self-detecting, `ModIntegrity.check_all()` runs on every
-`onLoad` and scans top-level objects + their `ContainedObjects` for the
+`onLoad` of a development build (not of a release build since 2026-12-07:
+the scan took 4.1 s and froze the opening menu; `scripts/make_release.py`
+runs the same Lua check on the save it builds and fails on a missing patch)
+and scans top-level objects + their `ContainedObjects` for the
 known-bad patterns. If any unpatched standee is found, the engine prints
 a loud red warning in the TTS chat log with the exact command to run.
 It covers `fix_max_health_bump`, `disable_standee_hp_clicks` and

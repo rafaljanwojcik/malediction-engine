@@ -14,7 +14,13 @@ harness. This writes a SEPARATE save a player (and the mod's author) can load:
 3. Hands=true on the Red / Blue hand zones and
 4. the release Global script (build_lua.py --release: no dev modules, the
    author Global verbatim inside) -- both via build_lua.inject_into_save, with
-   LuaScriptState NOT cleared.
+   LuaScriptState NOT cleared;
+5-6. the tags and the player count;
+7. the loading overlay goes into the save's own XmlUI, declared active (TTS
+   shows a save's XmlUI from the first frame; the engine's own document lands
+   seconds later and replaces the block);
+8. the game's mod-patch check (lua/mod_integrity.lua) runs on the result and a
+   missing patch fails the build -- a release build does not run it in the game.
 
 Idempotent: every run starts from the pristine file, so two runs write the same
 bytes. Writes nothing but the output save (a failed run deletes its partial
@@ -86,6 +92,100 @@ def stale_extract_warning(author_lua: str, extract: pathlib.Path) -> str | None:
     return None
 
 
+def _lua_string(text: str) -> str:
+    """A Lua string literal for `text` (control characters as decimal escapes)."""
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch in ('"', "\\"):
+            out.append("\\" + ch)
+        elif code < 32 or code == 127:
+            out.append(f"\\{code:03d}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _lua_node(node: dict) -> str:
+    """The fields ModIntegrity reads from a getData() node, as a Lua table."""
+    parts = []
+    if isinstance(node.get("Nickname"), str):
+        parts.append("Nickname=" + _lua_string(node["Nickname"]))
+    if isinstance(node.get("LuaScript"), str) and node["LuaScript"]:
+        parts.append("LuaScript=" + _lua_string(node["LuaScript"]))
+    decks = node.get("CustomDeck")
+    if isinstance(decks, dict):
+        sheets = [
+            f"[{_lua_string(str(k))}]={{FaceURL={_lua_string(str(v.get('FaceURL') or ''))}}}"
+            for k, v in decks.items()
+            if isinstance(v, dict)
+        ]
+        parts.append("CustomDeck={" + ",".join(sheets) + "}")
+    kids = node.get("ContainedObjects")
+    if isinstance(kids, list) and kids:
+        parts.append("ContainedObjects={" + ",".join(_lua_node(k) for k in kids if isinstance(k, dict)) + "}")
+    return "{" + ",".join(parts) + "}"
+
+
+_CHECK_DRIVER = """
+getAllObjects = function()
+    local out = {}
+    for i, data in ipairs(OBJS) do
+        out[i] = {
+            getData = function() return data end,
+            getName = function() return data.Nickname or "" end,
+            getDescription = function() return "" end,
+        }
+    end
+    return out
+end
+local r = ModIntegrity._scan_standees()
+for _, key in ipairs({ "max_health", "hp_click", "pack_ids" }) do
+    if r[key] then
+        io.write(key, "\\t", tostring(r[key .. "_sample"] or "?"), "\\n")
+    end
+end
+io.write("SCANNED\\t", #OBJS, "\\n")
+"""
+
+
+def missing_patches(data: dict) -> list[str]:
+    """Run the game's own mod-patch check (lua/mod_integrity.lua) on a save. One line per missing patch.
+
+    A release build does not run that check in the game: it reads every object's data (4.1 s measured on the
+    release save, freezing the opening menu), so it runs here, once, on the save about to ship. Needs `lua` on
+    PATH, else lupa. Each top-level object is built in its own function, so no chunk outgrows Lua's limits.
+    """
+    objects = [o for o in data.get("ObjectStates") or [] if isinstance(o, dict)]
+    lines = ["OBJS = {}"]
+    lines += [f"OBJS[#OBJS + 1] = (function() return {_lua_node(o)} end)()" for o in objects]
+    check = (ROOT / "lua" / "mod_integrity.lua").read_text(encoding="utf-8")
+    exe = shutil.which("lua") or shutil.which("lua5.4") or shutil.which("lua5.1") or shutil.which("luajit")
+    output = None
+    with tempfile.TemporaryDirectory() as tmp:
+        source = pathlib.Path(tmp) / "patch_check.lua"
+        source.write_text("\n".join(lines) + "\n" + check + "\n" + _CHECK_DRIVER, encoding="utf-8", newline="\n")
+        if exe:
+            res = subprocess.run([exe, str(source)], capture_output=True, text=True, encoding="utf-8")
+            if res.returncode != 0:
+                raise RuntimeError(f"the mod-patch check failed to run: {res.stderr.strip()[:500]}")
+            output = res.stdout
+        else:
+            try:
+                import lupa
+            except ImportError:
+                raise RuntimeError("the mod-patch check needs `lua` on PATH or the lupa package") from None
+            rt = lupa.LuaRuntime(unpack_returned_tuples=True)
+            written = []
+            rt.globals().io.write = lambda *a: written.append("".join(str(x) for x in a))
+            rt.execute(source.read_text(encoding="utf-8"))
+            output = "".join(written)
+    rows = [row for row in output.splitlines() if row]
+    if not rows or rows[-1] != f"SCANNED\t{len(objects)}":
+        raise RuntimeError(f"the mod-patch check did not finish: {output[-300:]!r}")
+    return [f"{row.split(chr(9))[0]} (first seen on {row.split(chr(9))[1]!r})" for row in rows[:-1]]
+
+
 def build(pristine: pathlib.Path, out: pathlib.Path) -> int:
     for forbidden in (pristine, pathlib.Path(build_lua.DEFAULT_SAVE), pathlib.Path(build_lua.DEFAULT_MOD)):
         if _same(out, forbidden):
@@ -144,9 +244,18 @@ def build(pristine: pathlib.Path, out: pathlib.Path) -> int:
             print(f"6. player count {data.get('PlayerCounts')} -> {PLAYER_COUNTS}")
             data["PlayerCounts"] = list(PLAYER_COUNTS)
             changed = True
+        if build_lua.add_loading_overlay(data):
+            changed = True
+            print("7. the loading overlay is in the save's own XmlUI (up from the first frame)")
         if changed:
             with out.open("w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
+        missing = missing_patches(data)
+        for line in missing:
+            print(f"ERROR: mod patch missing: {line}", file=sys.stderr)
+        if missing:
+            raise RuntimeError("mod patches")
+        print(f"8. mod-patch check (lua/mod_integrity.lua, {len(data.get('ObjectStates') or [])} objects): clean")
         if data.get("LuaScriptState", "") != author_state:
             print("ERROR: the author's LuaScriptState did not survive", file=sys.stderr)
             raise RuntimeError("LuaScriptState")

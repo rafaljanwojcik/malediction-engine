@@ -268,6 +268,17 @@ Online play (two human seats; how it works: `docs/dev/online_play.md`; found in 
   of 20; the judges' reasons led to the husk balance, the expected-value bid and the pick tempo. The judges are
   noisy (old Normal scored 12, then 1, then 1 of 20), so (b) is a guide, not a proof.
 
+The loading overlay at the opening menu (owner, 2026-12-07):
+- **It ships inside the release save's own XmlUI**, declared active, between the sentinels `lua/main.lua` strips. TTS
+  shows a save's stored XmlUI from the first frame and applies a `UI.setXml` document seconds later, so an overlay
+  that lives only in the engine's document appears when the wait is over (the blip the owner reported).
+- **Its bar runs on a clock** (to 99% over one second, then it waits): nothing measurable happens while TTS applies
+  the document. No script runs for the first 1.3 to 1.5 s after the table appears, so the bar stands at 0 that long.
+- **A release build does not run the mod-patch check in the game.** One frame after onLoad it read every object's
+  data: 4.1 s with the game frozen (timers too). `make_release.py` runs the same check on the save it builds.
+  Measured on the release save: table visible to engine menu 6.5 s before, about 2 s after.
+- With the engine off the overlay still shows for that first 1.4 s (no script can hide it sooner).
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

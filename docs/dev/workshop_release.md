@@ -44,7 +44,8 @@ How to notice: the official item's change notes page; check it before each of ou
    last run: a count of 0 means the author changed the code the patch looks for.
 6. Full gates, and the in-game suite on a game loaded from the patched mod file.
 7. Point `PRISTINE` in `scripts/make_release.py` at the new copy and run it (two runs give the same bytes).
-8. Load the release save from disk: the menu with "Rules engine: OFF", no "mod patch missing" lines.
+8. Check the build log: step 7 (the loading overlay is in the save's own XmlUI) and step 8 ("mod-patch check ... clean"). A release build does not run the mod-patch check in the game, so step 8 is the only check; a missing patch fails the build.
+9. Load the release save from disk: "Loading the engine..." is up together with the game-mode menu and goes when the engine's part appears (about 2 s), then the menu with "Rules engine: ON".
 9. Update the Workshop item by its id, then load it from the Workshop list and start a game.
 10. Add a change note on the Steam page: the official version it is built on and what changed on our side.
 

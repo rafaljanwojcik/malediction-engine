@@ -673,9 +673,16 @@ function onLoad(saved_data)
         if EngineMode then
             EngineMode.integrity_checked = true
         end
-        Wait.frames(function()
-            ModIntegrity.check_all()
-        end, 1)
+        -- 2026-12-07: not in a release build. The check walks every object's
+        -- getData() (4.1 s measured on the release save, one frame after
+        -- onLoad: the opening menu froze under the loading overlay). A release
+        -- save is built from the patched mod, and make_release.py runs this
+        -- same check on it at build time.
+        if rawget(_G, "MALEDICTION_RELEASE") ~= true then
+            Wait.frames(function()
+                ModIntegrity.check_all()
+            end, 1)
+        end
     end
 
     -- S178 mirror: the function fields every root module has after the load (a snapshot names only the ones that

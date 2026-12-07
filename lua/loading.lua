@@ -32,12 +32,32 @@ do
     Loading.PANEL_ID = "engineLoadingOverlay"
     Loading.TITLE_ID = "engineLoadingTitle"
     Loading.BAR_ID = "engineLoadingBar"
+    Loading.HINT_ID = "engineLoadingHint"
 
     ---ASCII only: these strings go into a UI.setXml document and setAttribute.
     Loading.TITLES = {
         seekers = "Preparing the table...",
         engine = "Loading the engine...",
     }
+
+    ---The small line under the bar, per kind (owner, 2026-12-07).
+    Loading.HINTS = {
+        seekers = "Please wait until the table is ready.",
+        engine = "Please wait until the engine code loads.",
+    }
+
+    ---The "engine" session has nothing to measure while TTS applies the
+    ---engine's XmlUI document, so its bar runs on a clock (owner, 2026-12-07):
+    ---up to CREEP_MAX percent over CREEP_SECONDS, one step every
+    ---CREEP_INTERVAL, and it waits there until the load ends. Measured live on
+    ---the release save: the menu is ready 0.6 to 1.4 s after onLoad (the table
+    ---is visible about 1.5 s before onLoad, when no script runs, so the bar
+    ---stands at 0 for that long). Each step writes the attributes again, so a
+    ---document that lands in between cannot leave the bar at the value it
+    ---declares.
+    Loading.CREEP_MAX = 99
+    Loading.CREEP_SECONDS = 1
+    Loading.CREEP_INTERVAL = 0.1
 
     ---Seconds before a session gives up and unlocks the screen.
     Loading.FAILSAFE_SECONDS = 40
@@ -66,7 +86,7 @@ do
     ---@param show boolean|nil
     ---@param title string|nil
     ---@return string
-    function Loading.get_xml(show, title)
+    function Loading.get_xml(show, title, hint)
         return '<Panel id="'
             .. Loading.PANEL_ID
             .. '" width="100%" height="100%" rectAlignment="MiddleCenter"'
@@ -88,7 +108,11 @@ do
             .. '" percentage="0" color="#2a2a3a" fillImageColor="#C9A23A" percentageTextFormat="0"'
             .. ' textColor="#FFFFFF" fontSize="16" rectAlignment="MiddleCenter" width="500" height="28"'
             .. ' offsetXY="0 -4" />'
-            .. '<Text text="Please wait until the table is ready." color="#C8C0B8" fontSize="16"'
+            .. '<Text id="'
+            .. Loading.HINT_ID
+            .. '" text="'
+            .. (hint or Loading.HINTS.engine)
+            .. '" color="#C8C0B8" fontSize="16"'
             .. ' alignment="MiddleCenter" rectAlignment="LowerCenter" width="520" height="24" offsetXY="0 16" />'
             .. "</Panel>"
             .. "</Panel>"
@@ -135,6 +159,7 @@ do
         end
         Loading.percent = 0
         Loading._set(Loading.TITLE_ID, "text", Loading.TITLES[kind] or Loading.TITLES.engine)
+        Loading._set(Loading.HINT_ID, "text", Loading.HINTS[kind] or Loading.HINTS.engine)
         Loading._set(Loading.BAR_ID, "percentage", "0")
         Loading._set(Loading.PANEL_ID, "active", "true")
         return Loading._session
@@ -173,6 +198,12 @@ do
             return
         end
         Loading.parts[key] = f
+        -- The "engine" bar runs on its clock (creep_step); its parts only say
+        -- when it is done, so a part that finishes at once (no game to restore)
+        -- does not start the bar at half.
+        if Loading.kind == "engine" and not Loading.all_done() then
+            return
+        end
         local pct = Loading._compute_percent()
         if pct > Loading.percent then
             Loading.percent = pct
@@ -261,6 +292,67 @@ do
         end
     end
 
+    ---One creep step of an "engine" session (see CREEP_MAX): the bar's floor
+    ---rises with the steps taken, never above CREEP_MAX and never below what
+    ---the parts have reached; the panel, title, hint and bar are written
+    ---again. Returns false once the session has ended.
+    ---@param id integer|nil
+    ---@param step integer steps taken so far, this one included
+    ---@return boolean
+    function Loading.creep_step(id, step)
+        if not id or not Loading.is_current(id) then
+            return false
+        end
+        local steps = math.max(1, math.floor(Loading.CREEP_SECONDS / Loading.CREEP_INTERVAL + 0.5))
+        local pct = math.floor(Loading.CREEP_MAX * math.min(1, step / steps))
+        if pct > Loading.percent then
+            Loading.percent = pct
+        end
+        Loading._set(Loading.PANEL_ID, "active", "true")
+        Loading._set(Loading.TITLE_ID, "text", Loading.TITLES[Loading.kind] or Loading.TITLES.engine)
+        Loading._set(Loading.HINT_ID, "text", Loading.HINTS[Loading.kind] or Loading.HINTS.engine)
+        Loading._set(Loading.BAR_ID, "percentage", tostring(Loading.percent))
+        return true
+    end
+
+    ---Run creep_step every CREEP_INTERVAL until the session ends or the bar
+    ---has reached CREEP_MAX (it then waits there; nothing is left to write).
+    ---@param id integer|nil
+    function Loading.start_creep(id)
+        local wait = rawget(_G, "Wait")
+        if not id or wait == nil or not wait.time then
+            return
+        end
+        local steps = math.max(1, math.floor(Loading.CREEP_SECONDS / Loading.CREEP_INTERVAL + 0.5))
+        local step = 0
+        local function tick()
+            step = step + 1
+            if Loading.creep_step(id, step) and step < steps then
+                wait.time(tick, Loading.CREEP_INTERVAL)
+            end
+        end
+        wait.time(tick, Loading.CREEP_INTERVAL)
+    end
+
+    ---The onLoad half with the engine OFF: the save's own XmlUI may carry the
+    ---overlay declared active (the release save does, so it is up from the
+    ---first frame), and the document main.lua has just set declares it hidden
+    ---but lands some seconds later. Hide it now, and again once that document
+    ---is in.
+    function Loading.hide_when_off()
+        Loading._set(Loading.PANEL_ID, "active", "false")
+        local wait = rawget(_G, "Wait")
+        if wait ~= nil and wait.frames and wait.condition then
+            wait.frames(function()
+                wait.condition(function()
+                    if not Loading.shown then
+                        Loading._set(Loading.PANEL_ID, "active", "false")
+                    end
+                end, Loading.ui_ready)
+            end, Loading.ONLOAD_SETTLE_FRAMES)
+        end
+    end
+
     ---True once TTS has the XmlUI document in (UI.loading not true).
     ---@return boolean
     function Loading.ui_ready()
@@ -284,6 +376,7 @@ do
             Loading.shown = false
             Loading.kind = nil
             Loading.parts = {}
+            Loading.hide_when_off()
             return nil
         end
         local id = Loading.begin("engine", { "ui", "restore" })
@@ -319,6 +412,9 @@ do
     ---the document is in.
     ---@param id integer|nil
     function Loading.arm_on_load(id)
+        if id and Loading.is_current(id) then
+            Loading.start_creep(id)
+        end
         Loading.arm_failsafe(id, Loading.FAILSAFE_SECONDS, function()
             local wait = rawget(_G, "Wait")
             if wait ~= nil and wait.condition then

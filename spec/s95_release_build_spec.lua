@@ -249,7 +249,7 @@ describe("S95 R-8: the release build", function()
     -- is GIVEN, not the tracked mod_extracts/global_script.lua, and warns when
     -- the two differ. The patchers are skipped (PATCHERS = ()); everything
     -- else is the real build into a temp output.
-    local function make_release(author_lua)
+    local function make_release(author_lua, objects_json)
         local pristine = tmp_path("pristine"):gsub("%.lua$", ".json")
         local out = tmp_path("out"):gsub("%.lua$", ".json")
         local driver = tmp_path("driver"):gsub("%.lua$", ".py")
@@ -260,11 +260,19 @@ describe("S95 R-8: the release build", function()
             "import make_release as m",
             "author = pathlib.Path(sys.argv[1]).read_bytes().decode('utf-8')",
             "pathlib.Path(sys.argv[2]).write_text(json.dumps({'SaveName': 'x', 'LuaScript': author, "
-                .. "'LuaScriptState': '', 'ObjectStates': []}), encoding='utf-8')",
+                .. "'LuaScriptState': '', 'XmlUI': '<Panel id=\"mainMenu\" />', "
+                .. "'ObjectStates': json.loads(pathlib.Path(sys.argv[4]).read_text(encoding='utf-8'))}), "
+                .. "encoding='utf-8')",
             "m.PATCHERS = ()",
             "rc = m.build(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))",
             "script = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8'))['LuaScript']",
             "print('RC', rc)",
+            "xml = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8'))['XmlUI']",
+            "print('XML_KEEPS_AUTHOR', xml.startswith('<Panel id=\"mainMenu\" />'))",
+            "print('OVERLAYS', xml.count('id=\"engineLoadingOverlay\"'))",
+            "print('OVERLAY_ACTIVE', 'raycastTarget=\"true\" active=\"true\"' in xml)",
+            "print('OVERLAY_HINT', 'Please wait until the engine code loads.' in xml)",
+            "print('SENTINELS', xml.count('id=\"engineXmlBlockStart\"'), xml.count('id=\"engineXmlBlockEnd\"'))",
             "print('HAS_MARK', 'S95_F14_PRISTINE_MARK' in script)",
             "print('HAS_EXTRACT', 'function setupBasic' in script)",
         }, "\n"))
@@ -273,12 +281,28 @@ describe("S95 R-8: the release build", function()
         f = assert(io.open(author_file, "wb"))
         f:write(author_lua)
         f:close()
+        local objects_file = tmp_path("objects")
+        f = assert(io.open(objects_file, "wb"))
+        f:write(objects_json or "[]")
+        f:close()
         local ph = assert(
-            io.popen('python "' .. driver .. '" "' .. author_file .. '" "' .. pristine .. '" "' .. out .. '" 2>&1')
+            io.popen(
+                'python "'
+                    .. driver
+                    .. '" "'
+                    .. author_file
+                    .. '" "'
+                    .. pristine
+                    .. '" "'
+                    .. out
+                    .. '" "'
+                    .. objects_file
+                    .. '" 2>&1'
+            )
         )
         local log = ph:read("a")
         ph:close()
-        for _, p in ipairs({ pristine, out, driver, author_file }) do
+        for _, p in ipairs({ pristine, out, driver, author_file, objects_file }) do
             os.remove(p)
         end
         return log
@@ -290,6 +314,41 @@ describe("S95 R-8: the release build", function()
         assert.truthy(log:find("HAS_MARK True", 1, true), log)
         assert.truthy(log:find("HAS_EXTRACT False", 1, true), "the tracked extract was wrapped: " .. log)
         assert.truthy(log:find("WARNING: .-global_script%.lua is stale"), log)
+    end)
+
+    -- 2026-12-07: TTS shows a save's own XmlUI from the first frame, and the
+    -- engine's document lands seconds later, so the release save carries the
+    -- loading overlay itself, between the sentinels main.lua strips.
+    it("make_release puts the loading overlay, declared active, into the save's own XmlUI", function()
+        local log = make_release("function onSave() return '' end\n")
+        assert.truthy(log:find("RC 0", 1, true), log)
+        assert.truthy(log:find("XML_KEEPS_AUTHOR True", 1, true), log)
+        assert.truthy(log:find("OVERLAYS 1", 1, true), log)
+        assert.truthy(log:find("OVERLAY_ACTIVE True", 1, true), log)
+        assert.truthy(log:find("OVERLAY_HINT True", 1, true), log)
+        assert.truthy(log:find("SENTINELS 1 1", 1, true), log)
+    end)
+
+    -- 2026-12-07: a release build does not run ModIntegrity in the game (it
+    -- froze the opening menu for 4 s), so make_release runs the same Lua check
+    -- on the save it built and refuses a save with a patch missing.
+    it("make_release runs the mod-patch check and passes a clean save", function()
+        local log = make_release(
+            "function onSave() return '' end\n",
+            [=[[{"Nickname":"Bag","ContainedObjects":[{"Nickname":"ok","LuaScript":"function f() end"}]}]]=]
+        )
+        assert.truthy(log:find("RC 0", 1, true), log)
+        assert.truthy(log:find("mod-patch check", 1, true), log)
+    end)
+
+    it("make_release refuses a save whose standee still has the author's HP-bar click", function()
+        local log = make_release(
+            "function onSave() return '' end\n",
+            [=[[{"Nickname":"Bag","ContainedObjects":[{"Nickname":"s",]=]
+                .. [=["LuaScript":"<Text id=x onClick='UI_ModifyHealth' />"}]}]]=]
+        )
+        assert.is_nil(log:find("RC 0", 1, true), log)
+        assert.truthy(log:find("ERROR: mod patch missing: hp_click", 1, true), log)
     end)
 
     it("make_release prints no stale warning when the extract matches (CRLF-normalised)", function()
