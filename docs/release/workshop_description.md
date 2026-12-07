@@ -2,11 +2,8 @@
 
 **Malediction: Rules Engine.** An optional automated referee for Clash, plus bots to learn against.
 
-This is the official Malediction mod with one addition: a **Rules engine** switch in the main menu.
-
-**Switch it OFF** (the default) and you are playing the official mod: every mode plays as it always has.
-
-**Switch it ON** and Clash (Standard Duel) runs on an automated rules engine:
+This is the official Malediction mod with an automated **rules engine** added. It is on when you open the table
+(the **Rules engine** switch in the main menu), and Clash (Standard Duel) runs on it:
 - **Setup, guided:** seekers, terrain and husk placement (with keep-out zones shown), mulligan, the setup bid,
   deployment.
 - **Every round, handled:** refresh, the initiative bid, activations and AP, movement ranges and paths, line of
