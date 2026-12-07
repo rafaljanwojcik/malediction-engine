@@ -16610,31 +16610,54 @@ do
     end
 
     ---S200: the generic labelled-button choice (effects/templates.lua Templates.ability_choice): one row per option,
-    ---sent as the option's key; an answer naming none takes `context.default` (a choice the card lets you decline
-    ---lists its decline as an option).
+    ---sent as the option's key. An answer naming none is refused (the prompt comes back); the prompt's fallback
+    ---(`context.default`, else the option flagged `decline`, else the first) is what an unanswered prompt takes.
+    ---S200 fix round (F4a): an option flagged `decline` (a "may" the seat refuses) is ordered LAST among the rows,
+    ---per option, the way AB.GIVE_UP_LAST orders the giving-up answer of other types (FULL rows keep their own
+    ---order, so the ordering is done here, whatever order the context lists them in).
     FULL.ability_choice = function(d)
         local ctx = d.context or {}
-        local out = {}
+        local out, declines = {}, {}
         for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
             if type(o) == "table" and o.key ~= nil then
-                out[#out + 1] = {
+                local row = {
                     kind = "choose",
                     label = tostring(o.label or o.key) .. (o.tooltip and (": " .. tostring(o.tooltip)) or ""),
                     send = o.key,
                 }
+                if o.decline == true then
+                    declines[#declines + 1] = row
+                else
+                    out[#out + 1] = row
+                end
             end
+        end
+        for _, row in ipairs(declines) do
+            out[#out + 1] = row
         end
         return (#out > 0) and out or nil
     end
     AB.CHOICE_INFO.ability_choice = function(_item, _d, ctx)
         local src = tostring(ctx.source or "ability")
         local labels = {}
+        local fb = Templates
+                and Templates.ability_choice_fallback
+                and Templates.ability_choice_fallback(ctx.options, ctx.default)
+            or ctx.default
+        local fb_label = nil
         for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
             if type(o) == "table" then
                 labels[#labels + 1] = tostring(o.label or o.key)
+                if fb ~= nil and o.key == fb then
+                    fb_label = tostring(o.label or o.key)
+                end
             end
         end
-        local text = (ctx.unit_id and State.units[ctx.unit_id]) and AB.skill_text(src, ctx.unit_id) or ctx.text
+        -- the prompt's own text first (it carries the level the prompt was raised at)
+        local text = ctx.text
+        if text == nil and ctx.unit_id and State.units[ctx.unit_id] then
+            text = AB.skill_text(src, ctx.unit_id)
+        end
         return string.upper(src)
             .. " ("
             .. unit_tag(ctx.unit_id)
@@ -16643,7 +16666,7 @@ do
             .. tostring(text or "")
             .. ". Choose one: "
             .. table.concat(labels, " / ")
-            .. (ctx.default and (" (no answer takes " .. tostring(ctx.default) .. ")") or "")
+            .. (fb_label and (" (default: " .. fb_label .. ")") or "")
     end
 
     ---Round 14 (review11c V1): what made each card of a quiet-point window castable NOW, by the engine's own check:

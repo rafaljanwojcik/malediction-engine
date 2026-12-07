@@ -1028,6 +1028,37 @@ local function _settle_attack_roll(ctx, what)
     State.clear_undo()
 end
 
+---S200 fix round (F2): a MANDATORY `ability_choice` (Stance: "choose one")
+---lost to a reload is not left unmade: while the activation it was raised for
+---is still live, its fallback pick is applied through the source's own path
+---(Templates.settle_lost_choice -> Templates.ABILITY_CHOICE_SETTLE[source]) and
+---one plain line says so -- "Reloaded: Red's Stance choice was made
+---automatically: +2 Accuracy." Returns false when nothing was applied (no
+---settle for the source, the activation gone, the pick already armed): the
+---caller then reads it as abandoned, as before.
+---@param p table the record's pending entry
+---@param ctx table its sanitized context
+---@return boolean settled
+local function _settle_mandatory_choice(p, ctx)
+    if not (Templates and Templates.settle_lost_choice) then
+        return false
+    end
+    local label = Templates.settle_lost_choice(ctx)
+    if not label then
+        return false
+    end
+    if printToAll then
+        local pdata = p.player_key and State.players and State.players[p.player_key]
+        local seat = pdata and pdata.color
+        local who = seat and (seat .. "'s ") or "the "
+        printToAll(
+            "Reloaded: " .. who .. _lost_what(p.type, ctx) .. " was made automatically: " .. label .. ".",
+            SETTLE_AMBER
+        )
+    end
+    return true
+end
+
 ---Q9: snap ONE standee to its State position (only the record's unit_id /
 ---mover_id -- a global snap would fight HudCompat and mid-flight smooth moves).
 ---@param uid any
@@ -1139,6 +1170,9 @@ local function _settle_record(rec)
             _settle_attack_roll(ctx)
         elseif p.type == "penance" and ctx.perform_attack == true then
             _settle_attack_roll(ctx, LOST_WHAT.penance)
+        elseif p.type == "ability_choice" and ctx.mandatory == true and _settle_mandatory_choice(p, ctx) then
+            -- S200 fix round (F2): settled and announced in place.
+            return
         else
             _announce_abandoned(p)
         end

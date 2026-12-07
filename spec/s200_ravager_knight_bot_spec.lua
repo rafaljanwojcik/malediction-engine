@@ -195,6 +195,21 @@ describe("S200 K3 -- the attack model with a printed Relentless and Rend 4", fun
         assert.are.equal(2, p.dmg.graze)
     end)
 
+    -- S200 fix round (F1): Rend pays on the SECOND hit only, so the model adds it to the next swing only when
+    -- exactly one melee hit on this enemy has been scored this activation.
+    it("Rend 4 is modelled on the second hit only: after 0 hits no, after 1 yes, after 2 no", function()
+        card_unit("ra", "player2", { 0, 1, 0 }, RAVAGER)
+        card_unit("rd", "player1", { 1.6, 1, 0 }, RAIDER)
+        activate("ra")
+        local hits = { [0] = 4, [1] = 8, [2] = 4 }
+        for n = 0, 2 do
+            State.current_activation.melee_hits.rd = n
+            Bot.eval_reset()
+            local p = Bot.attack_profile("ra", "rd", "melee")
+            assert.are.equal(hits[n], p.dmg.hit, "after " .. n .. " hits")
+        end
+    end)
+
     it("control: a Raider (no Relentless) on the same Corpse is modelled at 3", function()
         card_unit("rd", "player2", { 0, 1, 0 }, RAIDER)
         card_unit("co", "player1", { 1.6, 1, 0 }, CORPSE)

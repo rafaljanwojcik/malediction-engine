@@ -5283,8 +5283,9 @@ local DECISION_BTN_CHOICES = {
     arks_vision = { "decline" },
     -- ability_choice (S200): the options are card-pick slots ({ card_name =
     -- <key> }). btn1 paints only on the empty-panel fault exit, and answers
-    -- { auto = true } -- which names no option, so the engine takes the
-    -- prompt's `default` (Templates.ability_choice): never a freeze.
+    -- { auto = true } -- the engine's fallback answer (the prompt's `default`,
+    -- else its decline option, else the first: Templates.ability_choice_fallback);
+    -- never refused, never a freeze.
     ability_choice = { { auto = true } },
     -- soul_tethering (3 chained steps, one type each): btn1 = "Decline" →
     -- "decline" at every step. Each step's pick comes from a card-pick slot

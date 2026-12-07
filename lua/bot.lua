@@ -1500,7 +1500,8 @@ do
     --      is still above 0;
     --   p5 an armed floor_health (Diehard): health cannot fall below floor.
     --   Devastate (crit hit) and Rend (the attacker's SECOND melee hit on
-    --   this target this activation, Actions.melee_hits_by) are separate
+    --   this target this activation -- that hit only, not the third or a
+    --   later one: Actions.melee_hits_by == 1 before the swing) are separate
     --   apply_damage instances AFTER the attack: each is mitigated on its own
     --   (never by Phasing -- they carry no attack result).
     -- NOT modelled (interactive or chosen at the table): Protection, Distract,
@@ -1776,7 +1777,8 @@ do
         local dfn = _defence(t, a)
         local devastate = _live_level(a, "Devastate")
         local rend = 0
-        if kind == "melee" and Actions and Actions.melee_hits_by and Actions.melee_hits_by(a, t) >= 1 then
+        -- S200 fix round (F1): Rend pays on the SECOND hit only -- the next swing is it when one hit is in.
+        if kind == "melee" and Actions and Actions.melee_hits_by and Actions.melee_hits_by(a, t) == 1 then
             rend = _live_level(a, "Rend")
         end
         local hp = target.health or 0
@@ -12932,8 +12934,9 @@ do
         sentinel = { { charge = false } },
         unleash = { "decline" },
         command_beast = { "decline" },
-        -- S200: names no option, so the engine takes the prompt's `default`
-        -- (Templates.ability_choice) -- a mandatory pick is never skipped.
+        -- S200: the engine's fallback answer (the prompt's `default`, else its
+        -- decline option, else the first: Templates.ability_choice_fallback) --
+        -- never refused, so a mandatory pick is never skipped.
         ability_choice = { { auto = true } },
         convoke_fallen = { "decline" },
         salvage_pick = { "decline" },
@@ -20162,16 +20165,21 @@ do
     ---default rule (Templates.stance_default_pick -- the pick an undriven bot
     ---seat gets): +Speed when no enemy is attackable now but one comes into
     ---charge range with it, else +Accuracy; the other option behind it. Any
-    ---other source: its options in order. Every level answers the same (a
-    ---mandatory pick, no "may" for Easy to forget).
+    ---other source (S200 fix round, F4a): its `default` first, else the option
+    ---flagged `decline`, else the first option (Templates.ability_choice_fallback,
+    ---the engine's own fallback); then the rest in order. Every level answers the
+    ---same (Stance is a mandatory pick, no "may" for Easy to forget).
     function M5.ability_choice(d)
         local ctx = type(d.context) == "table" and d.context or {}
         local opts = type(ctx.options) == "table" and ctx.options or {}
         local first = nil
         if ctx.source == "Stance" and Templates and Templates.stance_default_pick then
             local uid = ctx.unit_id or d.unit_id
-            local lvl = uid and EffectRegistry.has_skill(uid, "Stance")
-            first = Templates.stance_default_pick(uid, tonumber(lvl) or 1)
+            local lvl = type(ctx.data) == "table" and tonumber(ctx.data.level) or nil
+            lvl = lvl or (uid and tonumber(EffectRegistry.has_skill(uid, "Stance")))
+            first = Templates.stance_default_pick(uid, lvl or 1)
+        elseif Templates and Templates.ability_choice_fallback then
+            first = Templates.ability_choice_fallback(opts, ctx.default)
         end
         local out = {}
         for _, o in ipairs(opts) do

@@ -1059,14 +1059,30 @@ local _attack_trigger_checks = {
         -- hits live in melee_hits[target], anyone else's (a granted ally,
         -- Spirit Master's proxy) in melee_hits_by[attacker][target], so a
         -- granted ally's first hit is never the activated unit's second.
-        if not State.current_activation or not State.current_activation.melee_hits then
+        local ca = State.current_activation
+        if not ca or not ca.melee_hits then
             return false
         end
-        local hits = State.current_activation.melee_hits[data.target_id] or 0
+        local hits = ca.melee_hits[data.target_id] or 0
         if Actions and Actions.melee_hits_by then
             hits = Actions.melee_hits_by(data.attacker_id, data.target_id)
         end
-        return hits >= 2
+        -- S200 fix round (F1, builder's ruling, docs/decisions.md): "scores a SECOND melee hit" is the
+        -- second hit only -- one bonus per attacker per enemy per activation, never the third or later.
+        -- The latch (`rend_paid[attacker][target]`, on the activation record, so it ends with it) makes a
+        -- re-fire of on_attack_resolved for the same hit -- the counter still reads 2 -- pay nothing again.
+        -- Only the live (is_primary) Rend reaches this check, so two Rend copies pay once, at the highest.
+        if hits ~= 2 then
+            return false
+        end
+        ca.rend_paid = ca.rend_paid or {}
+        local paid = ca.rend_paid[data.attacker_id] or {}
+        ca.rend_paid[data.attacker_id] = paid
+        if paid[data.target_id] then
+            return false
+        end
+        paid[data.target_id] = true
+        return true
     end,
 
     hit_against = function(data, effect)
@@ -2204,11 +2220,23 @@ end
 -- S200: the generic `ability_choice` prompt, and Stance
 -- =========================================================
 
+---An answer's text, trimmed and lower-cased (a non-string is returned as is).
+---@param s any
+---@return any
+local function _choice_norm(s)
+    if type(s) ~= "string" then
+        return s
+    end
+    local t = s:gsub("^%s+", ""):gsub("%s+$", "")
+    return t:lower()
+end
+
 ---The option key an `ability_choice` answer names, or nil when it names none of
 ---`options`. Accepted: the bare key (the bot, the agent, a script), a table
 ---carrying it as `key`, `card_name` (a card-pick slot click) or `value`, and an
----option's label (the bot's first-option fallback sends a label).
----@param options table[] { key, label, tooltip? }
+---option's label (the bot's first-option fallback sends a label). S200 fix
+---round (F4b): matched trimmed and case-insensitively, for the key and the label.
+---@param options table[] { key, label, tooltip?, decline? }
 ---@param choice any
 ---@return string|nil
 function Templates.ability_choice_key(options, choice)
@@ -2219,26 +2247,64 @@ function Templates.ability_choice_key(options, choice)
     if want == nil then
         return nil
     end
+    want = _choice_norm(want)
     for _, o in ipairs(type(options) == "table" and options or {}) do
-        if type(o) == "table" and o.key ~= nil and (o.key == want or o.label == want) then
+        if type(o) == "table" and o.key ~= nil and (_choice_norm(o.key) == want or _choice_norm(o.label) == want) then
             return o.key
         end
     end
     return nil
 end
 
+---The key an `ability_choice` falls back to (`{auto = true}`, on_refused, the
+---Continue fault exit, a mandatory prompt lost to a reload): `default` when it
+---names an option, else the option flagged `decline = true`, else the first.
+---@param options table[]
+---@param default any
+---@return string|nil
+function Templates.ability_choice_fallback(options, default)
+    local first, decline = nil, nil
+    for _, o in ipairs(type(options) == "table" and options or {}) do
+        if type(o) == "table" and o.key ~= nil then
+            if o.key == default then
+                return o.key
+            end
+            first = first or o.key
+            if o.decline == true and decline == nil then
+                decline = o.key
+            end
+        end
+    end
+    return decline or first
+end
+
+---How many answers naming no option in a row an `ability_choice` refuses (each
+---re-raises the prompt with a chat line) before it takes its fallback. The
+---same bound as phases.lua's MAX_UNRECOGNISED_REPROMPTS, for the same reason:
+---a sender re-sending a rejected answer (an inline auto-resolver, a
+---deterministic bot) must end somewhere, never loop or stall.
+Templates.ABILITY_CHOICE_MAX_REFUSALS = 3
+
 ---Raise the generic `ability_choice` prompt: labelled buttons, one per option
 ---(2 to 4), at `o.player_key` -- which may be the seat that is NOT active
----(owner-routed like every owned prompt). The answer is the option's key; an
----answer naming no option, an unrenderable prompt (on_refused) and a lost
----prompt all resolve to `o.default` (a choice the card says may be declined
----lists its decline as an option and names it the default; a mandatory one
----names the pick it falls back to). `o.on_choice(key)` runs EXACTLY ONCE, with
----nil only when `o.live` says the moment has passed (the prompt is then
----withdrawn) -- a lost prompt across a reload never calls back (Flow class B).
+---(owner-routed like every owned prompt). The answer is the option's key,
+---matched trimmed and case-insensitively against key and label.
+---S200 fix round (F4): an option flagged `decline = true` (a "may" the seat can
+---refuse) is listed LAST. The FALLBACK (Templates.ability_choice_fallback:
+---`o.default`, else the decline option, else the first) is what `{auto =
+---true}` (the bot's generic answer, the Continue fault exit), an unrenderable
+---prompt (on_refused) and -- for a `mandatory` source -- a reload resolve to.
+---An answer that names NO option is REFUSED: the prompt is raised again at
+---the head of the queue with a chat line naming the valid answers; after
+---Templates.ABILITY_CHOICE_MAX_REFUSALS such answers in a row it takes the
+---fallback (never a stall, never a loop). `o.on_choice(key)` runs EXACTLY
+---ONCE, with nil only when `o.live` says the moment has passed (the prompt is
+---then withdrawn). A prompt lost across a reload never calls back (Flow class
+---B); a `mandatory` one is settled by Flow through Templates.settle_lost_choice.
 ---@param o table { player_key, unit_id, source, card_name?, title?, text?,
----  options = { {key, label, tooltip?} }, default = key, live? = fn() -> bool,
----  on_choice = fn(key|nil) }
+---  options = { {key, label, tooltip?, decline?} }, default? = key,
+---  mandatory? = bool, data? = plain table (rides in the context, e.g. a
+---  level), live? = fn() -> bool, on_choice = fn(key|nil) }
 function Templates.ability_choice(o)
     local called = false
     local function finish(key)
@@ -2248,11 +2314,57 @@ function Templates.ability_choice(o)
         called = true
         o.on_choice(key)
     end
-    local options = {}
+    local options, declines = {}, {}
     for _, opt in ipairs(o.options or {}) do
-        options[#options + 1] = { key = opt.key, label = opt.label, tooltip = opt.tooltip }
+        local row = { key = opt.key, label = opt.label, tooltip = opt.tooltip }
+        if opt.decline == true then
+            row.decline = true
+            declines[#declines + 1] = row
+        else
+            options[#options + 1] = row
+        end
     end
-    State.enqueue_decision({
+    for _, row in ipairs(declines) do
+        options[#options + 1] = row
+    end
+    local fallback = Templates.ability_choice_fallback(options, o.default)
+    local refusals = 0
+    local function valid_answers()
+        local parts = {}
+        for _, opt in ipairs(options) do
+            parts[#parts + 1] = tostring(opt.key) .. " (" .. tostring(opt.label or opt.key) .. ")"
+        end
+        return table.concat(parts, ", ")
+    end
+    -- The raised entry, kept so a refusal can raise a FRESH copy of it (a
+    -- decision table is not re-queued: the queue's per-pass guards key on it).
+    local raised = nil
+    local function remember(entry)
+        raised = entry
+        return entry
+    end
+    ---A refused answer: the prompt again, where it stood -- at the HEAD of the
+    ---queue (the slot is empty: resolve_decision cleared it before the
+    ---callback), so nothing queued behind it (the action menu) jumps ahead.
+    ---With the inline auto-resolver the plain enqueue resolves at once,
+    ---bounded by `refusals`.
+    local function reraise()
+        local again = {}
+        for k, v in pairs(raised) do
+            if type(k) ~= "string" or k:sub(1, 1) ~= "_" then
+                again[k] = v
+            end
+        end
+        raised = again
+        if not State._decision_auto_resolver and type(State._decision_queue) == "table" then
+            again._queued = true
+            table.insert(State._decision_queue, 1, again)
+            State._drain_decision_queue()
+        else
+            State.enqueue_decision(again)
+        end
+    end
+    State.enqueue_decision(remember({
         type = "ability_choice",
         player_key = o.player_key,
         unit_id = o.unit_id,
@@ -2264,6 +2376,8 @@ function Templates.ability_choice(o)
             text = o.text,
             options = options,
             default = o.default,
+            mandatory = (o.mandatory == true) or nil,
+            data = o.data,
         },
         revalidate = function()
             if o.live and not o.live() then
@@ -2273,16 +2387,76 @@ function Templates.ability_choice(o)
             return true
         end,
         on_refused = function()
-            finish((o.live == nil or o.live()) and o.default or nil)
+            finish((o.live == nil or o.live()) and fallback or nil)
         end,
         callback = function(choice)
             if o.live and not o.live() then
                 finish(nil)
                 return
             end
-            finish(Templates.ability_choice_key(options, choice) or o.default)
+            if type(choice) == "table" and choice.auto == true then
+                finish(fallback)
+                return
+            end
+            local key = Templates.ability_choice_key(options, choice)
+            if key ~= nil then
+                finish(key)
+                return
+            end
+            refusals = refusals + 1
+            if refusals > Templates.ABILITY_CHOICE_MAX_REFUSALS then
+                finish(fallback)
+                return
+            end
+            if printToAll then
+                printToAll(
+                    tostring(o.source or "Choice")
+                        .. ": that answer names none of the choices -- answer one of: "
+                        .. valid_answers()
+                        .. ".",
+                    { r = 1, g = 0.7, b = 0.3 }
+                )
+            end
+            reraise()
         end,
-    })
+    }))
+end
+
+---Per-source settles for a MANDATORY `ability_choice` lost to a reload (Flow
+---class B): `fn(ctx, key) -> applied` where `ctx` is the record's sanitized
+---context and `key` the fallback. Returns true when it applied the pick.
+---@type table<string, fun(ctx: table, key: string): boolean>
+Templates.ABILITY_CHOICE_SETTLE = {}
+
+---S200 fix round (F2): settle a MANDATORY `ability_choice` lost to a reload --
+---its fallback pick is made, through the source's own apply path, when the
+---source has a settle and still applies. Called by Flow's B settle
+---(flow.lua _settle_record). Returns the chosen option's label (for the
+---notice) or nil when nothing was applied (Flow then reads it as abandoned).
+---@param ctx table the record's sanitized context
+---@return string|nil label
+function Templates.settle_lost_choice(ctx)
+    if type(ctx) ~= "table" or ctx.mandatory ~= true then
+        return nil
+    end
+    local fn = Templates.ABILITY_CHOICE_SETTLE[ctx.source]
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local key = Templates.ability_choice_fallback(ctx.options, ctx.default)
+    if key == nil then
+        return nil
+    end
+    local ok, applied = pcall(fn, ctx, key)
+    if not (ok and applied) then
+        return nil
+    end
+    for _, opt in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+        if type(opt) == "table" and opt.key == key then
+            return tostring(opt.label or key)
+        end
+    end
+    return tostring(key)
 end
 
 ---Stance's two options at level `level` (+N Accuracy, +N Speed).
@@ -2305,11 +2479,19 @@ function Templates.stance_options(level)
 end
 
 ---The default Stance pick -- the bot's rule, and the answer an undriven bot
----seat, an unrenderable prompt or an unknown answer gets: +Speed when the unit
----can attack no enemy from where it stands (Phases._get_valid_attack_targets,
----the menu's own list) but some enemy lies beyond its charge range now and
----within it with +N SPD (rim to rim, 2 x SPD + melee reach, as
+---seat, an unrenderable prompt, `{auto = true}` and a reload get: +Speed when
+---the unit can attack no enemy from where it stands
+---(Phases._get_valid_attack_targets, the menu's own list -- engagement, LoE and
+---range included) and is not engaged, but some enemy lies beyond its charge
+---range now and within it with +N SPD (rim to rim, 2 x SPD + melee reach, as
 ---Movement._validate_charge_raw bounds a charge); else +Accuracy.
+---STATED LIMIT (S200 fix round, F7): the "+N SPD brings it into charge range"
+---half is purely geometric -- rim-to-rim distance, no line of effect, no
+---terrain or models in the way, no landing check. The bot's own planners have
+---no cheap "could it charge one with S more inches" query (PP.reach /
+---PP.can_attack_from are rim distances too; Movement._validate_charge_raw
+---validates one charge at the unit's real SPD), so a +Speed pick can name an
+---enemy the charge then cannot reach; the cost is the +N ACC not taken.
 ---@param uid string
 ---@param level number
 ---@return string "acc" | "spd"
@@ -2320,6 +2502,11 @@ function Templates.stance_default_pick(uid, level)
     end
     local ok, targets = pcall(Phases._get_valid_attack_targets, uid)
     if ok and type(targets) == "table" and #targets > 0 then
+        return "acc"
+    end
+    -- F7: an engaged unit fights where it stands (a move or a charge out of
+    -- engagement draws free hits): Accuracy.
+    if Engagement and Engagement.is_engaged and Engagement.is_engaged(uid) then
         return "acc"
     end
     local base = unit.stats and unit.stats.spd
@@ -2382,6 +2569,50 @@ function Templates.apply_stance(uid, key, level)
     end
 end
 
+---Stance's printed text at `level`: SKILL_DB's row for that level, else the
+---printed level-2 row with its number replaced (no card prints another level
+---yet; a level-3 prompt must not read "+2").
+---@param level number
+---@return string|nil
+function Templates.stance_text(level)
+    local rows = SKILL_DB and SKILL_DB["Stance"] and SKILL_DB["Stance"].levels
+    if type(rows) ~= "table" then
+        return nil
+    end
+    local n = tonumber(level) or 1
+    if rows[n] then
+        return rows[n]
+    end
+    if type(rows[2]) ~= "string" then
+        return nil
+    end
+    local t = rows[2]:gsub("%+2 ", "+" .. n .. " ")
+    return t
+end
+
+---F2: a Stance prompt lost to a reload, the activation it was raised for still
+---live (the same unit active, alive, and no Stance record armed for it yet):
+---the fallback pick is applied through the same Templates.apply_stance path, at
+---the level the prompt carried.
+Templates.ABILITY_CHOICE_SETTLE["Stance"] = function(ctx, key)
+    local uid = ctx.unit_id
+    local act = State.current_activation
+    if type(uid) ~= "string" or not State.units[uid] or not act or act.unit_id ~= uid then
+        return false
+    end
+    for _, rec in ipairs(State.activation_spell_effects or {}) do
+        local d = type(rec) == "table" and rec.data or nil
+        if type(d) == "table" and d.spell_name == "Stance" and d.target_id == uid then
+            return false
+        end
+    end
+    local level = tonumber(type(ctx.data) == "table" and ctx.data.level or nil)
+        or tonumber(EffectRegistry.has_skill(uid, "Stance"))
+        or 1
+    Templates.apply_stance(uid, key, level)
+    return true
+end
+
 ---Stance: "Whenever this unit activates, choose one for it to get until the
 ---end of the activation: +N Accuracy. +N Speed." Builder's rulings (S200):
 ---mandatory (no decline), once per activation, before the unit acts. Queued
@@ -2390,7 +2621,11 @@ end
 ---(Last Wail, Entrap the Mind) fires no on_activation_start: a granted action,
 ---not an activation. A bot seat no loop answers gets the default pick without
 ---a prompt. A unit that gains Stance after its activation started is not asked
----(the fire is over).
+---(the fire is over). S200 fix round: a unit holding Stance twice is asked
+---ONCE, at the highest level (F6: same-name abilities collapse -- the `on`
+---wrapper in Templates.register_effect runs only the EffectRegistry.is_primary
+---entry); a reload at the open prompt makes the default pick (F2, the prompt
+---is `mandatory`; Templates.ABILITY_CHOICE_SETTLE.Stance).
 ---@param effect table
 ---@return function
 local function _create_stance_handler(effect)
@@ -2426,16 +2661,19 @@ local function _create_stance_handler(effect)
                 return
             end
             local name = tostring(bearer.card_name or bid)
-            local text = SKILL_DB and SKILL_DB["Stance"] and SKILL_DB["Stance"].levels
             Templates.ability_choice({
                 player_key = pk,
                 unit_id = bid,
                 source = "Stance",
                 card_name = bearer.card_name,
                 title = "Stance: choose for " .. name,
-                text = text and (text[level] or text[2]) or nil,
+                text = Templates.stance_text(level),
                 options = Templates.stance_options(level),
                 default = Templates.stance_default_pick(bid, level),
+                -- F2: "choose one" -- a reload at this prompt makes the default
+                -- pick (Templates.ABILITY_CHOICE_SETTLE.Stance), at this level.
+                mandatory = true,
+                data = { level = level },
                 live = live,
                 -- nil when the moment has passed (Templates.ability_choice checks `live`)
                 on_choice = function(key)

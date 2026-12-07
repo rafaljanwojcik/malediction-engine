@@ -173,20 +173,32 @@ effect (Raptor's Lift).
 - **Fervor.** The definition's `echo_max = 2` is gone. It is replaced by a marker, `echo_per_level = true`, and
   `APSkills.echo_max(unit_id, skill_name)`, which returns the `has_skill` level. That is read in four places, not
   five:
-  - the resolver, from its own `level` argument, so a lent Arcane Mirroring copy uses its lent level;
+  - the resolver, from its own `level` argument (the unit's Fervor level; Arcane Mirroring cannot lend Fervor:
+    `APSkills.grant_refusal` refuses every `slots` skill inside a grant, so it is never a mirror candidate);
   - the `skill_slots` maximum;
   - the bot's `_fervor_extra`;
   - the bot's `_slot_number_answers`, which now checks `echo_per_level` where it checked `echo_max`.
 
   `can_use_skill` never read the limit.
-- **Rend 4** needed only its level text. The trigger fires on every hit after the first, not on the second hit
-  only; this was already the case and is unchanged (see `docs/decisions.md`).
+- **Rend 4** needed only its level text. Fix round: the trigger now fires on the SECOND hit only (one bonus per
+  enemy per activation; a latch on the activation record stops a re-fire paying twice), which changes Feral
+  Gauntlets and Muq'Tovor too; the bot's model adds it only when exactly one hit is in (see `docs/decisions.md`).
 - **Stance** is `{ type = "stance" }`. It is registered on `on_activation_start` at the owned priority 3, as Command
   Beast, and does nothing on the synchronous `begin_activation` arm, as Command Beast. The engine pieces are:
   - `Templates.apply_stance` arms `damage_and_buff` with `spell_name = "Stance"` and `buff_value = level`.
-  - `Templates.stance_default_pick` is the rule shared by the bot and an undriven bot seat.
-  - `Templates.ability_choice` is the generic raise, and `Templates.ability_choice_key` its answer parser.
+  - `Templates.stance_default_pick` is the rule shared by the bot and an undriven bot seat. Fix round: an engaged
+    unit picks Accuracy. Stated limit: the "+N SPD brings an enemy into charge range" half is rim-to-rim distance
+    only (no line of effect, no terrain or models in the way, no landing check); the bot has no cheap "could it
+    charge one with S more inches" helper to reuse (its `PP.reach` / `PP.can_attack_from` are rim distances too).
+  - `Templates.ability_choice` is the generic raise, and `Templates.ability_choice_key` its answer parser
+    (fix round: trimmed, case-insensitive; an unmatched answer is refused and re-raised at the queue head, bounded
+    by `Templates.ABILITY_CHOICE_MAX_REFUSALS` = 3, then the fallback). `Templates.ability_choice_fallback` is the
+    fallback (`default`, else the option flagged `decline`, listed last, else the first). The prompt carries
+    `mandatory` and `data = { level }`; a mandatory prompt lost to a reload is settled by
+    `Templates.settle_lost_choice` (`ABILITY_CHOICE_SETTLE.Stance`), called from Flow's B settle.
+  - `Templates.stance_text(level)` writes the text for a level SKILL_DB does not print (Stance 3 reads "+3").
   - Its continuation checks `live()` (the same activation, the bearer still on the table), as Command Beast.
+  - Two Stances on one unit give one prompt at the higher level (the `is_primary` gate every template has).
 
   Stance needs no `_SPIRIT_MASTER_STAYS_TYPES` row: nothing reads it during an attack.
 - **`ability_choice`** is wired in 11 places across 6 files:
@@ -197,9 +209,11 @@ effect (Raptor's Lift).
     activating seat's own choice, the generic line otherwise). It is not in `TURN_OWNER_TYPES`;
   - the `test_harness.lua` render list;
   - in `agent_view.lua`: `AB.CHOICE_CLASS` (public), `FULL.ability_choice` and `AB.CHOICE_INFO.ability_choice`.
-    `GIVE_UP_LAST` was not needed: there is no give-up option;
-  - in `bot.lua`: `Bot.GENERIC` (`{ auto = true }`, the default), `M5.ability_choice` (a branch on
-    `context.source`) and `Bot.SPECIFIC`;
+    `GIVE_UP_LAST` was not needed: there is no give-up option for Stance. Fix round: `FULL.ability_choice` orders
+    an option flagged `decline` last, per option; the facts line names the fallback by its label ("default: +2
+    Accuracy");
+  - in `bot.lua`: `Bot.GENERIC` (`{ auto = true }`, the fallback), `M5.ability_choice` (a branch on
+    `context.source`; an unknown source puts the fallback first) and `Bot.SPECIFIC`;
   - `PROMPT_HELP` in `scripts/agent_bridge/core.py`.
 
   The routing to the owner's seat needed no list: every type except the roll prompts is routed to its owner. The

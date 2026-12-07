@@ -1,10 +1,13 @@
 -- S200 -- the generic `ability_choice` decision type (Nar'Tak stage 3; Stance is its first source).
 --
 -- Shape (effects/templates.lua Templates.ability_choice): labelled buttons, one per option (2 to 4);
--- context = { source, unit_id, card_name, title, text, options = { {key, label, tooltip?} }, default };
--- the answer is the option's key. Owner-routed: the prompt belongs to `player_key`, which may be the seat
--- that is NOT active. An answer naming no option, an unrenderable prompt and a lost moment resolve to
--- `default`; a reload loses the prompt (Flow class B) with one notice naming the source.
+-- context = { source, unit_id, card_name, title, text, options = { {key, label, tooltip?, decline?} }, default,
+-- mandatory?, data? }; the answer is the option's key (trimmed, case-insensitive; a label works too).
+-- Owner-routed: the prompt belongs to `player_key`, which may be the seat that is NOT active. The fallback
+-- (`default`, else the `decline` option, else the first) answers `{auto = true}` and an unrenderable prompt; an
+-- answer naming no option is REFUSED and the prompt raised again (bounded: the fourth in a row takes the
+-- fallback); a lost moment calls back nil; a reload loses a non-mandatory prompt (Flow class B) with one notice
+-- naming the source (a mandatory one is settled: spec/s200_ravager_knight_spec.lua R5).
 --
 -- Covered here: the answer parser, the raise / callback contract, the HUD (mocked UI), the owner routing for
 -- a synthetic NOT-active owner, the waiting line, the agent view (rows and the facts line), the bot's answer
@@ -91,6 +94,10 @@ local function raise(pk, extra)
     for k, v in pairs(extra or {}) do
         o[k] = v
     end
+    if o.no_default then
+        o.default = nil
+        o.no_default = nil
+    end
     Templates.ability_choice(o)
     return got
 end
@@ -146,6 +153,10 @@ describe("S200 AC1 -- the answer and the callback", function()
             assert.are.equal("right", k(OPTIONS, { card_name = "right" }))
             assert.are.equal("stay", k(OPTIONS, { value = "stay" }))
             assert.are.equal("left", k(OPTIONS, "Go left"))
+            -- S200 fix round (F4b): case-insensitive and trimmed, for the key and the label
+            assert.are.equal("left", k(OPTIONS, "  LEFT "))
+            assert.are.equal("right", k(OPTIONS, "go RIGHT"))
+            assert.are.equal("stay", k(OPTIONS, { card_name = " Stay" }))
             assert.is_nil(k(OPTIONS, "up"))
             assert.is_nil(k(OPTIONS, { auto = true }))
             assert.is_nil(k(OPTIONS, nil))
@@ -168,9 +179,69 @@ describe("S200 AC1 -- the answer and the callback", function()
         assert.are.same({ "right" }, got)
     end)
 
-    it("an answer naming no option takes the default", function()
-        local got = raise("player1")
+    -- S200 fix round (F4b): an answer naming no option is REFUSED -- the prompt is raised again, a chat line
+    -- names the valid answers -- rather than resolved to the default.
+    it("an answer naming no option is refused: the prompt stays up, the chat names the answers", function()
+        local got = raise("player2")
         State.resolve_decision("decline")
+        assert.are.same({}, got, "nothing resolved")
+        assert.are.equal("ability_choice", State.pending_decision and State.pending_decision.type)
+        assert.are.equal("player2", State.pending_decision.player_key, "still that seat's prompt")
+        local l = line_with("Test Rite") or ""
+        assert.is_truthy(l:find("left (Go left)", 1, true), chat())
+        assert.is_truthy(l:find("stay (Stay)", 1, true), chat())
+        State.resolve_decision("right")
+        assert.are.same({ "right" }, got, "the re-raised prompt answers once")
+        assert.is_nil(State.pending_decision)
+    end)
+
+    it("a refused answer keeps its place: re-raised ahead of what was queued behind it", function()
+        local got = raise("player1")
+        local menu_seen = false
+        State._decision_queue = {
+            {
+                type = "action_choose_action",
+                player_key = "player1",
+                _queued = true,
+                callback = function()
+                    menu_seen = true
+                end,
+            },
+        }
+        State.resolve_decision({ nonsense = true })
+        assert.are.equal("ability_choice", State.pending_decision and State.pending_decision.type)
+        assert.is_false(menu_seen)
+        State.resolve_decision("stay")
+        assert.are.same({ "stay" }, got)
+        assert.are.equal("action_choose_action", State.pending_decision and State.pending_decision.type)
+    end)
+
+    it("the refusal is bounded: a sender that never names an option ends at the default (no stall)", function()
+        local got = raise("player1")
+        for _ = 1, 3 do
+            State.resolve_decision("up")
+            assert.are.equal("ability_choice", State.pending_decision and State.pending_decision.type)
+        end
+        State.resolve_decision("up")
+        assert.are.same({ "stay" }, got)
+        assert.is_nil(State.pending_decision)
+    end)
+
+    it("an answering loop that only sends junk (the inline auto-resolver) ends at the default, once", function()
+        local calls = 0
+        State._decision_auto_resolver = function()
+            calls = calls + 1
+            return "junk"
+        end
+        local got = raise("player1")
+        State._decision_auto_resolver = nil
+        assert.are.same({ "stay" }, got)
+        assert.are.equal(4, calls, "three refusals, then the default")
+    end)
+
+    it("the bot's {auto = true} takes the default (kept)", function()
+        local got = raise("player1")
+        State.resolve_decision({ auto = true })
         assert.are.same({ "stay" }, got)
     end)
 
@@ -195,6 +266,105 @@ describe("S200 AC1 -- the answer and the callback", function()
         alive = false
         State.resolve_decision("left")
         assert.are.same({ "<nil>" }, got)
+    end)
+end)
+
+-- ===========================================================================
+-- S200 fix round (F4a): a choice the card lets the seat decline (the later yes / no uses, at the seat that is
+-- NOT active). The decline option is flagged `decline = true`: shown last, and what an unanswered prompt of a
+-- NON-mandatory source resolves to unless `default` names something else.
+describe("S200 AC1b -- a declinable choice (decline = true)", function()
+    local YES_NO = {
+        { key = "no", label = "No", decline = true },
+        { key = "yes", label = "Yes" },
+    }
+
+    local function raise_yn(extra)
+        local o = { options = YES_NO, no_default = true }
+        for k, v in pairs(extra or {}) do
+            o[k] = v
+            if k == "default" then
+                o.no_default = nil
+            end
+        end
+        return raise("player2", o)
+    end
+
+    it("the decline option is listed last and keeps its flag", function()
+        raise_yn()
+        local opts = State.pending_decision.context.options
+        assert.are.same({ "yes", "no" }, { opts[1].key, opts[2].key })
+        assert.is_true(opts[2].decline)
+        assert.is_nil(opts[1].decline)
+        assert.is_nil(State.pending_decision.context.default, "no default named")
+    end)
+
+    it("unrenderable (on_refused) with no default: the decline", function()
+        State._on_pending_decision = function(d)
+            if d.type == "ability_choice" then
+                error("no UI")
+            end
+        end
+        local got = raise_yn()
+        assert.are.same({ "no" }, got)
+    end)
+
+    it("{auto = true} with no default: the decline; with default = yes: yes", function()
+        local got = raise_yn()
+        State.resolve_decision({ auto = true })
+        assert.are.same({ "no" }, got)
+        local got2 = raise_yn({ default = "yes" })
+        State.resolve_decision({ auto = true })
+        assert.are.same({ "yes" }, got2)
+    end)
+
+    it("a real answer: yes", function()
+        local got = raise_yn()
+        State.resolve_decision("Yes")
+        assert.are.same({ "yes" }, got)
+    end)
+
+    it("the agent view lists the decline last (its label sorts first)", function()
+        raise_yn()
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player2"
+        local d = State.pending_decision
+        local opts = AgentView.options({ pk = "player2", kind = "decision", decision = d })
+        local sends = {}
+        for _, o in ipairs(opts) do
+            sends[#sends + 1] = o.send
+        end
+        assert.are.same({ "yes", "no" }, sends)
+        local info = AgentView.prompt_info({ pk = "player2", kind = "decision", decision = d }, d, d.context, opts)
+        assert.is_truthy(info:find("default: No", 1, true), info)
+    end)
+
+    it("the agent view orders the decline last per option, whatever order the context lists them in", function()
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player2"
+        local d = {
+            type = "ability_choice",
+            player_key = "player2",
+            context = { source = "Test Rite", options = YES_NO },
+        }
+        local opts = AgentView.options({ pk = "player2", kind = "decision", decision = d })
+        local sends = {}
+        for _, o in ipairs(opts) do
+            sends[#sends + 1] = o.send
+        end
+        assert.are.same({ "yes", "no" }, sends)
+    end)
+
+    it("the bot, for a source it has no rule for: the default, else the decline, else the first", function()
+        State.bot_players = { player2 = true }
+        raise_yn()
+        assert.are.equal("no", Bot.choose(State.pending_decision), "no default: the decline")
+        State.pending_decision = nil
+        raise_yn({ default = "yes" })
+        assert.are.equal("yes", Bot.choose(State.pending_decision), "the default")
+        State.pending_decision = nil
+        raise("player2", { no_default = true })
+        assert.are.equal("left", Bot.choose(State.pending_decision), "neither: the first")
     end)
 end)
 
@@ -329,6 +499,10 @@ describe("S200 AC3 -- the agent view", function()
         assert.is_truthy(info:find("activating", 1, true), info)
         assert.is_truthy(info:find("+2 ACC", 1, true), "the card's own text: " .. info)
         assert.is_truthy(info:find("+2 Accuracy / +2 Speed", 1, true), info)
+        -- S200 fix round (F4c): the default is named by its label, not its key
+        local def_label = (d.context.default == "acc") and "+2 Accuracy" or "+2 Speed"
+        assert.is_truthy(info:find("(default: " .. def_label .. ")", 1, true), info)
+        assert.is_nil(info:find("takes acc", 1, true), info)
     end)
 end)
 
@@ -339,10 +513,17 @@ describe("S200 AC4 -- the bot", function()
         assert.are.same({ { auto = true } }, Bot.GENERIC.ability_choice)
     end)
 
-    it("a source it has no rule for: the options in order", function()
+    -- S200 fix round (F4a): an unknown source takes its `default` first (here "stay"), then the options in order.
+    it("a source it has no rule for: its default first, then the options in order", function()
         raise("player2")
         State.bot_players = { player2 = true }
-        assert.are.equal("left", Bot.choose(State.pending_decision))
+        assert.are.equal("stay", Bot.choose(State.pending_decision))
+        local answers = Bot.decision_answers(State.pending_decision)
+        local vals = {}
+        for _, a in ipairs(answers) do
+            vals[#vals + 1] = a.value
+        end
+        assert.are.same({ "stay", "left", "right" }, { vals[1], vals[2], vals[3] })
     end)
 
     it("an empty context still has a deliverable answer (the census rule)", function()

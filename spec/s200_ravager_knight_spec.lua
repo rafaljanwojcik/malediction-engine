@@ -18,7 +18,9 @@
 --      engine's default pick. A unit that gains Stance mid-activation gets no retroactive choice.
 --   3. The buff is the `damage_and_buff` activation effect (named "Stance"), so it ends with the
 --      activation on every route (on_activation_end, a defeat / hand-off, a reload with no live activation).
---   4. A reload while the Stance prompt is open loses the choice (Flow class B, as Command Beast).
+--   4. A reload while the Stance prompt is open makes the default pick (fix round F2: the prompt is
+--      mandatory; Flow class B settles it through Templates.settle_lost_choice) and says so in plain words.
+--   5. Rend (fix round F1): the SECOND melee hit on the same enemy in an activation only -- one bonus.
 --
 -- Every unit is a REAL CARD_DB row.
 
@@ -289,19 +291,65 @@ describe("S200 R1 -- Anga Ravager: Rend 4, and the Rend bonus is Relentless", fu
         assert.are.equal(4, State.units.G.health, "16 - 4 - 4 - 4: " .. chat())
     end)
 
-    -- The engine's standing Rend reading (templates.lua `second_melee_hit`: hits >= 2) adds the
-    -- bonus on the second hit AND every later one; S200 reads the level, not the trigger.
-    it("Rend 4 on later hits too (the standing hits >= 2 reading): three hits, two bonuses", function()
+    -- S200 fix round (F1, builder's ruling, docs/decisions.md): "scores a second melee hit" is the SECOND
+    -- hit only -- one bonus per enemy per activation, never on the third or later hits.
+    it("Rend 4 on the second hit only: Onslaught's three hits on one enemy, one bonus", function()
+        card_unit("R", "player1", { 0, 1, 0 }, RAVAGER, nil, { { name = "Onslaught", level = 1 } })
+        card_unit("T", "player2", { 1.6, 1, 0 }, GUARDIAN, 40)
+        State.units.T.max_health = 40
+        activate_sync("R")
+        die(15)
+        local res
+        APSkills.use_skill("R", "Onslaught", { "T", "T", "T" }, function(r)
+            res = r
+        end)
+        assert.is_true(res == nil or res.valid ~= false, "Onslaught resolved: " .. chat())
+        assert.are.equal(3, Actions.melee_hits_by("R", "T"), "three melee hits counted")
+        assert.are.equal(40 - 4 - (4 + 4) - 4, State.units.T.health, chat())
+    end)
+
+    it("Rend gained after the second hit: the third hit pays nothing (it is not the second)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.6, 1, 0 }, GUARDIAN, 40)
+        State.units.T.max_health = 40
+        activate_sync("A")
+        die(15)
+        Actions.perform_attack("A", "T", "melee", function() end)
+        State.current_activation.ap = 2
+        Actions.perform_attack("A", "T", "melee", function() end)
+        local after_two = State.units.T.health
+        EffectRegistry.grant_skill("A", {
+            skill_name = "Rend",
+            source_id = "s200:rend_late",
+            level = 4,
+            source_type = "granted",
+            owner = "player1",
+        })
+        State.current_activation.ap = 2
+        Actions.perform_attack("A", "T", "melee", function() end)
+        assert.are.equal(3, Actions.melee_hits_by("A", "T"))
+        -- a Raider's hit on the Resistance 1 Guardian: 4 - 1 = 3, no Rend
+        assert.are.equal(after_two - 3, State.units.T.health, chat())
+    end)
+
+    it("Rend: a re-fire of on_attack_resolved for the second hit pays nothing again", function()
         card_unit("R", "player1", { 0, 1, 0 }, RAVAGER)
         card_unit("T", "player2", { 1.6, 1, 0 }, GUARDIAN, 40)
         State.units.T.max_health = 40
         activate_sync("R")
         die(15)
-        for _ = 1, 3 do
-            State.current_activation.ap = 2
-            Actions.perform_attack("R", "T", "melee", function() end)
-        end
-        assert.are.equal(40 - 4 - (4 + 4) - (4 + 4), State.units.T.health, chat())
+        Actions.perform_attack("R", "T", "melee", function() end)
+        State.current_activation.ap = 2
+        Actions.perform_attack("R", "T", "melee", function() end)
+        assert.are.equal(40 - 4 - (4 + 4), State.units.T.health, chat())
+        -- the same (second) hit's event again: the counter still reads 2, the bonus is spent
+        Events.fire("on_attack_resolved", {
+            attacker_id = "R",
+            target_id = "T",
+            attack_type = "melee",
+            result = { result_type = "hit", damage = 4 },
+        })
+        assert.are.equal(40 - 4 - (4 + 4), State.units.T.health, "no second bonus: " .. chat())
     end)
 end)
 
@@ -583,6 +631,90 @@ describe("S200 R3 -- Stance: the choice at activation start", function()
         assert.are.equal(2, acc("ra"))
     end)
 
+    -- S200 fix round (F3c): the handler reads the unit's own level -- Stance 3 on a unit printing it.
+    it("S12b. a unit printing Stance 3: the options read +3, the prompt text +3, the pick gives +3", function()
+        card_unit("ra", "player1", { 0, 1, 0 }, RAIDER, nil, { { name = "Stance", level = 3 } })
+        card_unit("en", "player2", { 12, 1, 0 }, RAIDER)
+        activate_door("ra")
+        assert.are.equal("ability_choice", pending_type())
+        local ctx = State.pending_decision.context
+        assert.are.same({ "+3 Accuracy", "+3 Speed" }, { ctx.options[1].label, ctx.options[2].label })
+        assert.is_truthy(tostring(ctx.text):find("+3 ACC", 1, true), tostring(ctx.text))
+        assert.is_nil(tostring(ctx.text):find("+2", 1, true), "no level-2 text on a level-3 prompt")
+        State.resolve_decision("acc")
+        assert.are.equal(2 + 3, acc("ra"))
+        assert.is_truthy(line_with("gets +3 Accuracy"), chat())
+    end)
+
+    -- S200 fix round (F6): same-name abilities collapse (game_rules section 13; EffectRegistry.is_primary): a
+    -- Knight printing Stance 2 and granted Stance 3 is asked ONCE, at 3.
+    it("S12c. printed Stance 2 + a granted Stance 3: one prompt, at +3", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 12, 1, 0 }, RAIDER)
+        EffectRegistry.grant_skill("kn", {
+            skill_name = "Stance",
+            source_id = "s200:granted3",
+            level = 3,
+            source_type = "granted",
+            owner = "player1",
+        })
+        local seen = 0
+        answer_incidental({
+            ability_choice = function(d)
+                seen = seen + 1
+                assert.are.equal("+3 Accuracy", d.context.options[1].label)
+                return "acc"
+            end,
+        })
+        activate_door("kn")
+        assert.are.equal(1, seen, chat())
+        assert.are.equal(2 + 3, acc("kn"))
+        assert.are.equal("action_choose_action", pending_type())
+    end)
+
+    -- S200 fix round (F3d): Stance in the section 14.4 ordering with another activation-start prompt of the
+    -- same seat (an ally's Unleash, owned priority 3 like Stance): both are asked, the menu comes once.
+    it("S12d. Stance beside an ally's Unleash offer: both asked, the action menu raised exactly once", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("ul", "player1", { 1.6, 1, 0 }, RAIDER, nil, { { name = "Unleash", level = 1 } })
+        card_unit("en", "player2", { 0, 1, 8 }, RAIDER)
+        assert.is_true(Movement.is_within("ul", "kn", 1), "fixture: the Unleash bearer is nearby")
+        local listed = nil
+        for _, h in ipairs(Events._handlers.on_activation_start or {}) do
+            if h.description == "Stance" and h.unit_id == "kn" then
+                listed = h
+            end
+        end
+        assert.is_table(listed, "Stance listens on on_activation_start")
+        assert.are.equal(3, listed.priority, "owned priority 3, as Command Beast / Unleash / Necrophage")
+        local seen, menus = {}, 0
+        State._on_pending_decision = function(d)
+            if d.type == "action_choose_action" then
+                menus = menus + 1
+                return
+            end
+            seen[#seen + 1] = d.type
+            if d.type == "concurrent_trigger_order" then
+                State.resolve_decision({})
+            elseif d.type == "ability_choice" then
+                State.resolve_decision("acc")
+            elseif d.type == "unleash" then
+                State.resolve_decision("decline")
+            end
+        end
+        activate_door("kn")
+        local got = {}
+        for _, t in ipairs(seen) do
+            got[t] = (got[t] or 0) + 1
+        end
+        assert.are.equal(1, got.ability_choice, table.concat(seen, ","))
+        assert.are.equal(1, got.unleash, table.concat(seen, ","))
+        assert.are.equal(1, menus, "one action menu: " .. table.concat(seen, ","))
+        assert.are.equal("action_choose_action", pending_type())
+        assert.are.equal(4, acc("kn"))
+        assert.is_false(State.units.ul.exhausted == true, "the Unleash was declined")
+    end)
+
     it("S13. the bare SYNC arm (no continuation, no production caller) raises nothing", function()
         board()
         activate_sync("kn")
@@ -644,6 +776,47 @@ describe("S200 R4 -- the default pick (the bot's rule, and an undriven seat's)",
         activate_sync("kn")
         assert.are.equal("acc", Templates.stance_default_pick("kn", 2))
     end)
+
+    -- S200 fix round (F3a): the charge bound includes the melee reach (2 x SPD + reach): an enemy past
+    -- 2 x SPD but inside 2 x SPD + 1 is in charge range now.
+    it("an enemy inside charge range only by the melee reach (rim between 10 and 11): +Accuracy", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 12, 1, 0 }, RAIDER)
+        activate_sync("kn")
+        assert.is_false(Movement.is_within_distance("kn", "en", 10), "fixture: past 2 x SPD")
+        assert.is_true(Movement.is_within_distance("kn", "en", 11), "fixture: inside 2 x SPD + reach")
+        assert.are.equal("acc", Templates.stance_default_pick("kn", 2))
+    end)
+
+    -- S200 fix round (F3b): the level is read, not 2: with Stance 3 an enemy +2 SPD would not bring into
+    -- charge range but +3 does reads +Speed (and the same enemy at level 2 reads +Accuracy).
+    it("the level is read: an enemy reachable with +3 SPD but not +2 -- level 3 +Speed, level 2 +Accuracy", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 17.5, 1, 0 }, RAIDER)
+        activate_sync("kn")
+        assert.is_false(Movement.is_within_distance("kn", "en", 15), "fixture: out of reach with +2 SPD")
+        assert.is_true(Movement.is_within_distance("kn", "en", 17), "fixture: in reach with +3 SPD")
+        assert.are.equal("spd", Templates.stance_default_pick("kn", 3))
+        assert.are.equal("acc", Templates.stance_default_pick("kn", 2))
+    end)
+
+    -- S200 fix round (F7): an engaged unit prefers Accuracy, whatever lies beyond.
+    it("engaged: +Accuracy even with an enemy that +2 SPD would bring into charge range", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 1.6, 1, 0 }, RAIDER)
+        card_unit("far", "player2", { 0, 1, 14.5 }, RAIDER)
+        activate_sync("kn")
+        local real_targets = Phases._get_valid_attack_targets
+        -- the engaging enemy cannot be attacked (say, a Phasing / untargetable unit): the menu lists nothing
+        Phases._get_valid_attack_targets = function()
+            return {}
+        end
+        local ok, pick = pcall(Templates.stance_default_pick, "kn", 2)
+        Phases._get_valid_attack_targets = real_targets
+        assert.is_true(ok, tostring(pick))
+        assert.is_true(Engagement.is_engaged("kn"), "fixture: engaged")
+        assert.are.equal("acc", pick)
+    end)
 end)
 
 -- ===========================================================================
@@ -702,16 +875,61 @@ describe("S200 R5 -- reload (class B) and the buff across a reload", function()
         assert.are.equal("B", Flow.CLASS.ability_choice)
     end)
 
-    it("a reload AT the Stance prompt: the choice is lost, the menu re-derived, one notice naming Stance", function()
+    -- S200 fix round (F2): Stance is mandatory, so a reload at its prompt makes the choice it would have
+    -- defaulted to (the same apply_stance path) instead of leaving the unit with no bonus.
+    it("a reload AT the Stance prompt: the default pick is applied, the menu re-derived, one plain notice", function()
         card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
-        card_unit("en", "player2", { 12, 1, 0 }, RAIDER)
+        card_unit("en", "player2", { 1.6, 1, 0 }, RAIDER)
         activate_door("kn")
         assert.are.equal("ability_choice", pending_type())
+        assert.is_true(State.pending_decision.context.mandatory, "Stance marks its prompt mandatory")
+        assert.are.equal("acc", State.pending_decision.context.default, "fixture: an enemy in reach")
         round_trip()
         assert.are.equal("action_choose_action", pending_type())
-        assert.are.equal(2, acc("kn"))
+        assert.are.equal(4, acc("kn"), "+2 Accuracy applied: " .. chat())
         assert.are.equal(5, spd("kn"))
+        assert.is_truthy(
+            line_with("Reloaded: Red's Stance choice was made automatically: +2 Accuracy."),
+            "the notice: " .. chat()
+        )
+        assert.is_nil(line_with("was abandoned"), chat())
+        Actions.end_activation()
+        assert.are.equal(2, acc("kn"), "and it ends with the activation")
+    end)
+
+    it("a reload AT the Stance prompt with the +Speed default: +2 Speed, named in the notice", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 14.5, 1, 0 }, RAIDER)
+        activate_door("kn")
+        assert.are.equal("spd", State.pending_decision.context.default, "fixture: just past charge range")
+        round_trip()
+        assert.are.equal(7, spd("kn"), chat())
+        assert.are.equal(2, acc("kn"))
+        assert.is_truthy(line_with("Reloaded: Red's Stance choice was made automatically: +2 Speed."), chat())
+    end)
+
+    -- Seeded (no player route arms a Stance record before the prompt is answered): the settle never stacks a
+    -- second Stance bonus on a unit that already has one this activation; it reads as abandoned.
+    it("a reload AT the prompt with a Stance record already armed for the unit: nothing more, abandoned", function()
+        card_unit("kn", "player1", { 0, 1, 0 }, KNIGHT)
+        card_unit("en", "player2", { 1.6, 1, 0 }, RAIDER)
+        activate_door("kn")
+        assert.are.equal("ability_choice", pending_type())
+        Templates.apply_stance("kn", "spd", 2)
+        round_trip()
+        assert.are.equal(7, spd("kn"), chat())
+        assert.are.equal(2, acc("kn"), "no second Stance bonus")
         assert.is_truthy(line_with("Reloaded: Red's Stance choice was abandoned."), chat())
+    end)
+
+    it("a reload AT the prompt of a Stance 3 unit applies +3 (the level rides on the prompt)", function()
+        card_unit("ra", "player1", { 0, 1, 0 }, RAIDER, nil, { { name = "Stance", level = 3 } })
+        card_unit("en", "player2", { 1.6, 1, 0 }, RAIDER)
+        activate_door("ra")
+        assert.are.equal("ability_choice", pending_type())
+        round_trip()
+        assert.are.equal(2 + 3, acc("ra"), chat())
+        assert.is_truthy(line_with("Reloaded: Red's Stance choice was made automatically: +3 Accuracy."), chat())
     end)
 
     it("a reload AFTER the choice: the buff is rebuilt for the live activation", function()
