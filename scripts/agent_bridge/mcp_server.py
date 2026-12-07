@@ -59,9 +59,8 @@ TOOLS = [
     {
         "name": "start_mod_game",
         "title": "Play Blue in TTS",
-        "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: write it to the "
-        "player in your chat reply and end your turn (they do not see tool results); call wait_for_turn after they "
-        "say it is typed. See the handbook's 'Live TTS games'.",
+        "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: write it in your chat "
+        "reply and end your turn (the player sees no tool results). See the handbook's 'Live TTS games'.",
         "inputSchema": {"type": "object", "additionalProperties": False},
     },
     {
