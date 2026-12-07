@@ -1,4 +1,4 @@
-# GitHub release notes (draft)
+# GitHub release notes (v0.1.0, published 2026-12-07)
 
 Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
@@ -17,7 +17,8 @@ Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 ## Play
 
-1. In Tabletop Simulator load the mod, turn **Rules engine** on and pick **Clash vs Bot**, **Hard**.
+1. In Tabletop Simulator load the mod and click **Hard** under **Clash vs Bot** (the **Rules engine** switch is on
+   when the table opens).
 2. In the Claude app ask: "Play Malediction with me in Tabletop Simulator". Claude writes a 6-digit code.
 3. Type the code into the pairing panel in the game. Claude plays Blue; you play Red.
 
