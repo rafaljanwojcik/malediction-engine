@@ -13,8 +13,14 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   official file says 2-4, but one player can play a whole game against a bot). The 2026-12-03 upload brought the
   engine on by default, the relic display fix, the move preview's yellow range and the granted-move take-back.
   After the update the item was loaded from the Workshop list and a Clash game against Normal set up.
-- The release trailer and the release overview were cut on 2026-12-04 (scripts in the trailer repo, with the
-  release thumbnails and a new channel banner); the README links both videos.
+- The Workshop item was uploaded again on 2026-12-07 (built from main `2ab8bd1`): online 1v1, the loading overlay
+  from the first frame, the mod-patch check moved to build time. Not re-checked after that upload: starting a game
+  from the Workshop list.
+- GitHub release `v0.1.0` (2026-12-07) carries the Hard opponent's installer: `malediction.mcpb` and
+  `Install-on-Windows.cmd`.
+- The release trailer, the release overview and the bots trailer were re-cut on 2026-12-07 (online 1v1, the Hard
+  install steps) and are on YouTube; the README links the new release trailer. The Steam page text is the one in
+  `docs/release/workshop_description.md`.
 - This repo and the research repo are public (2026-12-04). Development happens here, by pull request.
 - The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
 
@@ -57,7 +63,8 @@ it>"`, the command the owner installed with by hand. Checked: the file-missing m
 resolves. Owed: one real double-click of the downloaded helper by the owner (does Windows warn, does the install
 screen open). Source: 2026-12-07.
 
-**A Workshop update is needed before the connector can play the Workshop release.** The release of 2026-12-04
+**The Mac check against the 2026-12-07 Workshop release.** The upload this item waited for is done (2026-12-07); the
+Mac check below is still owed. Before it: The release of 2026-12-04
 (`3850136294`, code `312f428f4ee3445b`) was built before `MIRROR_PROTOCOL` existed, and its modules on today's
 mirror host do not reproduce its stamp, so a connector from this branch refuses it (the player is told to update
 the mod). Upload a release built from this branch, then run the Mac check: on the Mac, `git pull`,
