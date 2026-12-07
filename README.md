@@ -8,7 +8,7 @@
 
 A fanmade rules engine and AI opponents for the Malediction mod on Tabletop Simulator.
 
-[![Watch the release trailer](https://img.shields.io/badge/Release%20trailer-Watch-ff0000?logo=youtube&logoColor=white)](https://youtu.be/UTAbsgKk5og)
+[![Watch the release trailer](https://img.shields.io/badge/Release%20trailer-Watch-ff0000?logo=youtube&logoColor=white)](https://youtu.be/bQA9intcQXQ)
 [![Play it on Steam Workshop](https://img.shields.io/badge/Steam%20Workshop-Play%20it-1b2838?logo=steam&logoColor=white)](https://steamcommunity.com/sharedfiles/filedetails/?id=3850136294)
 [![Watch on YouTube](https://img.shields.io/badge/YouTube-Malediction%20Engine%20Lab-ff0000?logo=youtube&logoColor=white)](https://www.youtube.com/@male-lab)
 [![Checks](https://github.com/rafaljanwojcik/malediction-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/rafaljanwojcik/malediction-engine/actions/workflows/ci.yml)
@@ -60,9 +60,9 @@ representatives; the game, its cards, its rules and the original mod belong to t
 3. The menu opens with **Rules engine: ON**. Click **Easy**, **Normal** or **Tutorial**, or **Clash** to play another
    person.
 
-<a href="https://youtu.be/UTAbsgKk5og"><img src="docs/img/release_trailer.jpg" alt="Watch the release trailer on YouTube" width="560" /></a>
+<a href="https://youtu.be/bQA9intcQXQ"><img src="docs/img/release_trailer.jpg" alt="Watch the release trailer on YouTube" width="560" /></a>
 
-Watch the **[release trailer](https://youtu.be/UTAbsgKk5og)** first. More trailers, a walkthrough and full narrated
+Watch the **[release trailer](https://youtu.be/bQA9intcQXQ)** first. More trailers, a walkthrough and full narrated
 games are on the [Malediction Engine Lab](https://www.youtube.com/@male-lab) channel.
 
 ### The Hard opponent (experimental)
