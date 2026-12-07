@@ -1429,6 +1429,9 @@ EffectRegistry.BUILTIN_SKILLS = {
     -- Combat.apply_damage; the damage pipeline's mitigators skip on the flag
     -- (Anga-Kith Fangs, Anga Ravager).
     ["Relentless"] = true,
+    -- S199 (Nar'Tak stage 2): read by Spells.disruptor_surcharge inside
+    -- Spells.get_echo_cost (Intemerate Charm, Nar'Tak Bluebane).
+    ["Disruptor"] = true,
 }
 
 ---Does the engine have CODE behind this printed skill name? -- the code-truth

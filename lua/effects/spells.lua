@@ -3280,8 +3280,64 @@ function Spells.x_of(def, targets)
     return Spells.valid_x(targets[def.x_index or 1])
 end
 
+-- =========================================================
+-- Disruptor (S199, Nar'Tak stage 2)
+-- =========================================================
+--
+-- Intemerate Charm, Disruptor 3 (Nar'Tak Bluebane prints Disruptor 4): "During
+-- this unit's activation and the activation of enemies within 3", spells your
+-- opponents play cost 3 extra echo." Builder's rulings (docs/decisions.md,
+-- "Nar'Tak"): a seat pays it when it is not the bearer's owner and the active
+-- unit is the bearer, or an enemy of the bearer within 3" (rim to rim, with line
+-- of effect: Movement.is_within, as Catalyst reads its 6"); read when the spell
+-- is priced; on one unit only the highest Disruptor (EffectRegistry.has_skill
+-- reads the highest), two bearers add up; a bearer at 0 health, mid-defeat, off
+-- the table or with its abilities suspended (Spirit Master's swap, which
+-- has_skill honours) does not apply. Added FIRST in Spells.get_echo_cost: the
+-- reductions apply to the raised price and a free cast stays free.
+
+Spells.DISRUPTOR_RANGE_INCHES = 3
+
+---The Disruptor surcharge on a spell `player_key` plays right now, and the
+---bearers it comes from (sorted by unit id). 0 and {} with no activation.
+---@param player_key string the seat playing the spell
+---@return number total
+---@return table[] bearers { { unit_id = string, level = number } }
+function Spells.disruptor_surcharge(player_key)
+    local list = {}
+    local act = State.current_activation
+    local active_id = act and act.unit_id
+    local active = active_id and State.units[active_id]
+    if not player_key or not active or not (EffectRegistry and EffectRegistry.has_skill) then
+        return 0, list
+    end
+    for uid, u in pairs(State.units) do
+        if u.owner ~= nil and u.owner ~= player_key and not u._defeating and (tonumber(u.health) or 0) > 0 then
+            local level = EffectRegistry.has_skill(uid, "Disruptor")
+            if type(level) == "number" and level > 0 then
+                local applies = uid == active_id
+                if not applies and active.owner ~= u.owner and Movement and Movement.is_within then
+                    applies = Movement.is_within(uid, active_id, Spells.DISRUPTOR_RANGE_INCHES) == true
+                end
+                if applies then
+                    list[#list + 1] = { unit_id = uid, level = level }
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.unit_id < b.unit_id
+    end)
+    local total = 0
+    for _, e in ipairs(list) do
+        total = total + e.level
+    end
+    return total, list
+end
+
 ---Get the echo cost for a spell, applying terrain discounts (Arcane), Spell
 ---Focus (`Spells.spell_focus_applies`) and the scoped free-cast flag.
+---S199: Disruptor's surcharge (`Spells.disruptor_surcharge`) is added first.
 ---S78 (LD-a): an X-cost def (`def.x_cost`) prices at `x` -- the X the cast
 ---chose -- and every modifier below applies to that; with no legal `x` it
 ---prices at the minimum X, 1 (the pre-target gates: can_play_spell, the menu).
@@ -3300,6 +3356,10 @@ function Spells.get_echo_cost(player_key, card_name, x)
     if def.x_cost then
         cost = Spells.valid_x(x) or 1
     end
+
+    -- S199: Disruptor, added before every reduction (builder's ruling: the
+    -- reductions apply to the raised price) and before the free-cast override.
+    cost = cost + Spells.disruptor_surcharge(player_key)
 
     -- Arcane terrain discount: channels cost 1 less when caster is on Arcane terrain
     if def.spell_type == "channel" and State.current_activation then

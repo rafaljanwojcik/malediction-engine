@@ -7064,7 +7064,11 @@ function UI_Decision._show_liastrum_transmuter(d)
         local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
         local label = card_name .. " (X - " .. discount .. ", you choose X)"
         if not (def and def.x_cost) then
-            label = card_name .. " (" .. math.max(0, Config.printed_echo_cost(card_name) - discount) .. ")"
+            -- S199: the price the door charges (context.prices: Disruptor,
+            -- Arcane and Spell Focus are in it); the printed cost minus the
+            -- discount for a context without it.
+            local p = type(ctx.prices) == "table" and tonumber(ctx.prices[card_name]) or nil
+            label = card_name .. " (" .. (p or math.max(0, Config.printed_echo_cost(card_name) - discount)) .. ")"
         end
         entries[i] = { label = label, name = card_name }
     end

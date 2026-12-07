@@ -22526,6 +22526,14 @@ do
             or 0
         local parts, cost = {}, printed
         local act = State.current_activation
+        -- S199: Disruptor, added first as the engine adds it (Spells.disruptor_surcharge), each bearer named
+        if def and Spells.disruptor_surcharge then
+            local okd, _, bearers = pcall(Spells.disruptor_surcharge, pk)
+            for _, b in ipairs(okd and type(bearers) == "table" and bearers or {}) do
+                cost = cost + b.level
+                parts[#parts + 1] = "+ " .. b.level .. " Disruptor (" .. AB.code(b.unit_id) .. ")"
+            end
+        end
         if def and def.spell_type == "channel" and act and Terrain and Terrain.get_terrain_with_skill then
             local cu = State.units[act.unit_id or ""]
             if cu and cu.owner == pk and cost > 0 then

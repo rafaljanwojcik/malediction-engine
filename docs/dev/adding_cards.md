@@ -40,8 +40,9 @@ swift names one of thirteen existing timing windows; a new window needs a fire p
 `AB.WINDOW_NAMES` and the `s178_r9` list. A spell whose text deals damage must be in `Legacies._DAMAGE_EFFECTS`
 (`s117`).
 
-**An item** needs its skills as above, a row in the bot's `M6S1.ITEM_ROLES` and in the audit of
-`spec/s96_item_roles_spec.lua`.
+**An item** needs its skills as above and a row in the audit of `spec/s96_item_roles_spec.lua`. The bot's
+`M6S1.ITEM_ROLES` is keyed by SKILL and the item's first listed skill with a row decides its role, so a new row is
+needed only when none of its skills has one (Anga-Kith Fangs and Intemerate Charm needed none).
 
 **A legacy** needs its `echo_cost` (the starting echo) and, per skill, a `Legacies._handlers` entry or an arm in
 `EffectRegistry._dispatch_legacy_skill`; handlers must be safe to register twice (reload).

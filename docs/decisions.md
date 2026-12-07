@@ -154,6 +154,37 @@ pipeline.
   new one goes red and must be read by hand. It cannot see a registration split over lines or made through an
   alias of `Events.on`.
 
+Builder's rulings of 2026-12-07, Nar'Tak deck stage 2 (Disruptor; the owner may overturn). Disruptor: "During this
+unit's activation and the activation of enemies within 3", spells your opponents play cost 3 extra echo."
+(Intemerate Charm; Nar'Tak Bluebane prints Disruptor 4). Code: `Spells.disruptor_surcharge`, added at the top of
+`Spells.get_echo_cost`; guarded by `spec/s199_disruptor_spec.lua` and `spec/s199_disruptor_bot_spec.lua`.
+- **Who pays, and when**: a spell played by a seat that does not own the bearer, while the active unit is the
+  bearer ("this unit's activation") or an enemy of the bearer within 3 inches ("the activation of enemies within
+  3""). Read when the spell is priced, as Catalyst's 6 inches is. The 3 inches are measured rim to rim with line of
+  effect (`Movement.is_within`; rulebook p11, every measurement needs line of effect). No activation in progress,
+  no surcharge. An ally of the bearer being active is no enemy's activation, however close.
+- **One unit: only the highest Disruptor applies** (rulebook, the same ability twice on one unit: only the highest
+  modifier applies), so Nar'Tak wearing the Charm is 4, not 7. **Two bearers both apply and add up** (each is its
+  own unit's ability).
+- **The surcharge is added first; the reductions apply to the raised price**: Arcane terrain and Spell Focus inside
+  `get_echo_cost` (each floored at 0, so the order matters: Liastrum Decimation at X = 1 with Arcane and Spell
+  Focus costs 1 + 3 - 1 - 1 = 2, not 0 + 3), then Catalyst at payment, Liastrum Transmuter's "2 fewer" on its own
+  door. Text: "cost 3 extra echo" is a cost increase, and "reduce the cost" / "costs 1 fewer" read the cost as it
+  stands.
+- **A free cast stays free** (Echo of Sarstan, Spell Plunder, Rippling Potential, Spell Recall, the Transmuter's
+  nested cast after its own charge): "play it without spending echo" sets the price, and there is nothing to add to.
+  **An X-cost spell pays X + 3**, and its X range is what echo covers at the raised price. **Other extra costs pay
+  it too**: Runefold Acquisition charges the raised price plus its own 1; Chaotic Impulse's paid cast pays it.
+- **Costs paid in something other than echo**: the surcharge is echo added to the spell's echo cost, and whatever
+  pays that cost pays the raised one. Soul Sacrifice therefore offers health equal to the raised price (it pays
+  "the cost", and the bearer must survive it); a Catalyst is offered on the raised price.
+- **A bearer that is defeated, mid-defeat, at 0 health or off the table does not apply; nor one whose own abilities
+  are suspended** (Spirit Master's swap for one attack, read through `EffectRegistry.has_skill`, the only
+  suppression the engine has).
+- **A repeat that is not a play does not pay it**: Mystic Reverberation's replay (`Spells.replay_effect`, no echo
+  at all) and the action an Arcane Mirroring ally repeats (a granted action, not a spell). Arcane Mirroring itself
+  is a swift and pays it like any other.
+
 ## Design calls
 
 At the table:

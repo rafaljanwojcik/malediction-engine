@@ -1543,6 +1543,20 @@ function Legacies._register_liastrum_transmuter(player_key)
             return playable
         end
 
+        -- S199: the price each fixed-cost card is charged, for the prompt's
+        -- label (Disruptor, Arcane and Spell Focus are in it; an X-cost card's
+        -- price waits for its X).
+        local function prices_of(playable)
+            local out = {}
+            for _, name in ipairs(playable) do
+                local def = Spells.DEFINITIONS and Spells.DEFINITIONS[name]
+                if not (def and def.x_cost) then
+                    out[name] = discounted_cost(name)
+                end
+            end
+            return out
+        end
+
         local function run(done)
             local done_called = false
             local function done_once()
@@ -1572,7 +1586,7 @@ function Legacies._register_liastrum_transmuter(player_key)
             State.enqueue_decision({
                 type = "liastrum_transmuter",
                 player_key = player_key,
-                context = { playable = playable, discount = 2 },
+                context = { playable = playable, discount = 2, prices = prices_of(playable) },
                 -- Hand/echo can change between enqueue and promotion (an
                 -- earlier continuation on this same defeat resolves first),
                 -- and the activation this trigger is scoped to can end.
@@ -1589,6 +1603,7 @@ function Legacies._register_liastrum_transmuter(player_key)
                         return false
                     end
                     entry.context.playable = playable
+                    entry.context.prices = prices_of(playable)
                     return true
                 end,
                 on_refused = function()
