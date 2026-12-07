@@ -59,8 +59,8 @@ TOOLS = [
     {
         "name": "start_mod_game",
         "title": "Play Blue in TTS",
-        "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: give it to the "
-        "player to type in TTS. See the handbook's 'Live TTS games'.",
+        "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: write it in your chat "
+        "reply and end your turn (the player sees no tool results). See the handbook's 'Live TTS games'.",
         "inputSchema": {"type": "object", "additionalProperties": False},
     },
     {
@@ -302,6 +302,25 @@ class Server:
             s._trail("start_mod_game", args, text)
         return text
 
+    def unshown_code(self) -> str | None:
+        """Live test 2026-12-07 (Windows): the model called wait_for_turn right after start_mod_game, so the chat
+        showed no pairing code and the player could not pair. The first wait_for_turn for a code that has not paired
+        yet is answered at once with the code and the instruction to write it in the chat; the next one waits as
+        before (a model that wrote the code and then waits in the same turn loses nothing). None = wait normally."""
+        ad = getattr(self.session.core, "adapter", None)
+        pairing = getattr(ad, "pairing", None)
+        if pairing is None or ad.connected() or not pairing.live():
+            return None
+        if getattr(self, "_code_bounced", None) == pairing.code:
+            return None
+        self._code_bounced = pairing.code
+        return (
+            f"NOT PAIRED YET, and the player has not been shown the code. PAIRING CODE {pairing.code}: write it in "
+            "your chat reply now and end your turn (the player does not see tool results). They turn the Rules engine "
+            "on, pick Clash vs Bot, Hard, and type it in the TTS pairing panel. Call wait_for_turn when they say it is "
+            "typed."
+        )
+
     def capabilities(self) -> dict:
         return {"tools": {"listChanged": False}, "resources": {}, "prompts": {"listChanged": False}}
 
@@ -370,6 +389,8 @@ class Server:
                     text = self.start_mod_game(args)
                 elif name == "pair" and self.session.core is None:
                     text = "no TTS game: call start_mod_game first"
+                elif name == "wait_for_turn" and (bounce := self.unshown_code()) is not None:
+                    text = bounce
                 else:
                     text = self.session.call("concede" if name == "concede" else name, args)
                 self.result(mid, {"content": [{"type": "text", "text": text}], "isError": False})

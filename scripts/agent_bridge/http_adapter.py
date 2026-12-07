@@ -340,7 +340,8 @@ class HttpAdapter(GameAdapter):
         else:
             text = (
                 f"PAIRING CODE {code}: ask the player to type it into the TTS pairing panel (Rules engine ON, "
-                f"Clash vs Bot, Hard); it works once, for {int(self.pairing.ttl_s // 60)} minutes"
+                f"Clash vs Bot, Hard); it works once, for {int(self.pairing.ttl_s // 60)} minutes. Write the code in "
+                "your chat reply: the player does not see tool results"
             )
         self.log(f"[agent bridge] {text}")
         with self.cv:

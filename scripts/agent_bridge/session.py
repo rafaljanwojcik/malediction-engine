@@ -518,7 +518,9 @@ class Session:
         return (
             f"waiting for the TTS mod on 127.0.0.1:{ad.server.port}: you will play {seat} (Blue). "
             + " | ".join(ad.notices())
-            + ". Read handbook() once, then call wait_for_turn."
+            + ". FIRST write the pairing code to the player in your chat reply and end your turn: the player does not "
+            "see tool results, and a waiting wait_for_turn shows them nothing. Call wait_for_turn only after they say "
+            "the code is typed. Read handbook() once."
         )
 
     def _relink(self) -> None:
