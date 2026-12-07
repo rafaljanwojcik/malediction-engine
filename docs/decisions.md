@@ -279,6 +279,15 @@ The loading overlay at the opening menu (owner, 2026-12-07):
   Measured on the release save: table visible to engine menu 6.5 s before, about 2 s after.
 - With the engine off the overlay still shows for that first 1.4 s (no script can hide it sooner).
 
+**The DECK IMPORTER button opens the official mod's New Importer tiles.** Owner, 2026-12-07: "it should work the
+same as in official mod". The official deck builder moved to malediction.gg/play-network/decks; its Export Deck
+window copies a full "JSON URL" and its cards carry word card types, which is what the New Importer tiles read. The
+old tiles (bare hash, op-api.carde.io) are still summoned by `showDeckSpawner` and still import a code from the old
+builder while that site answers. A card with a face on `malediction.gg/wp-content` is an importer card
+(`Config.IMPORTER_FACE_MARKS`), like one on `cardeio-images`: it resolves by name, never by its CardID. Checked live
+on a release build: two public decks from the new site (Auric Evenhand, Thundersteps) imported, 30 cards each, every
+name known, seeker and legacy recorded, the game went on to the terrain roll.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

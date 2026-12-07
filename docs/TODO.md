@@ -277,6 +277,19 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
+**Cards of the new Seeker decks are not in the engine.** The official deck builder (malediction.gg/play-network/decks)
+offers the Mad Jonru and Nar'Tak Bluebane decks and their cards; 21 names in its public decks on 2026-12-07 have no
+row in `data/card_database.json` (Abyssal Hybrid, Anga Ravager, Anga-Kith Fangs, Break the Striga, Corpseleech,
+Epitaph Librarian, Experiment 2 Alekia, Expropriate, For Hate's Sake, Guise of the Videre, Helena Bane of the Striga,
+Jonru's Collector, Knight of the Takras, Liastrum Mindcage, Mad Jonru Starving Maw, Malwat Cauldron, Nar'Tak
+Bluebane, Ritual of the Bloodfruit, Speak no Evil, Striga Hunter, Triumph Over Weakness). A deck with them imports
+but the engine cannot play those cards. The official mod (11 November) has no objects for them either. Not measured:
+what the engine says to the player when a deck holds an unknown card. Source: the importer fix, 2026-12-07.
+
+**The importer's instructions sit under the SETUP READY prompt.** With both seats on "Skip", the Tooltip window with
+the deck builder's address is partly covered by the HUD prompt strip (seen live, 2026-12-07; older than the importer
+fix).
+
 ## Rule questions open for the owner
 
 Standing behaviour is kept on each until answered (see decisions.md for the authority order).

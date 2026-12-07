@@ -310,7 +310,7 @@ describe("Setup", function()
         assert.are.equal("true", set_attrs["deckNewSpawnerPanel"] and set_attrs["deckNewSpawnerPanel"]["active"])
         assert.is_nil(set_attrs["deckSpawnerPanel"], "deprecated panel must not be touched")
         local tip = set_attrs["tooltipText"] and set_attrs["tooltipText"]["text"] or ""
-        assert.is_truthy(tip:find("Copy TTS Code", 1, true))
+        assert.is_truthy(tip:find("JSON URL", 1, true))
         assert.is_truthy(tip:find("URL input", 1, true))
     end)
 
