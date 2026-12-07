@@ -16,6 +16,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
   2026-12-07: the DECK IMPORTER button opens the New Importer tiles, and an unnamed sideboard pile is not counted
   into the deck (decisions.md).
+- The Workshop item was uploaded twice more on 2026-12-07 with the two importer fixes; the last upload is built
+  from main `e9e97d1` (19:32). Not re-checked after it: loading the item from the Workshop list.
 - The Workshop item was uploaded again on 2026-12-07 (built from main `2ab8bd1`): online 1v1, the loading overlay
   from the first frame, the mod-patch check moved to build time. Not re-checked after that upload: starting a game
   from the Workshop list.
@@ -280,14 +282,23 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-**Cards of the new Seeker decks are not in the engine.** The official deck builder (malediction.gg/play-network/decks)
-offers the Mad Jonru and Nar'Tak Bluebane decks and their cards; 21 names in its public decks on 2026-12-07 have no
-row in `data/card_database.json` (Abyssal Hybrid, Anga Ravager, Anga-Kith Fangs, Break the Striga, Corpseleech,
-Epitaph Librarian, Experiment 2 Alekia, Expropriate, For Hate's Sake, Guise of the Videre, Helena Bane of the Striga,
-Jonru's Collector, Knight of the Takras, Liastrum Mindcage, Mad Jonru Starving Maw, Malwat Cauldron, Nar'Tak
-Bluebane, Ritual of the Bloodfruit, Speak no Evil, Striga Hunter, Triumph Over Weakness). A deck with them imports
-but the engine cannot play those cards. The official mod (11 November) has no objects for them either. Not measured:
-what the engine says to the player when a deck holds an unknown card. Source: the importer fix, 2026-12-07.
+**The card set is two official releases behind: the Reinforcement Packs and the two new Seeker decks.** To be scoped
+properly as its own batch of work (owner, 2026-12-07); nothing is built. Measured 2026-12-07 against the deck
+builder's own card data (the `MaledictionCardsDB` object in the page at malediction.gg/play-network/decks, which
+carries each card's text and stats):
+- 34 cards have no row in `data/card_database.json`: 16 units (two are Seekers, Mad Jonru Starving Maw and Nar'Tak
+  Bluebane), 12 spells (6 channels, 6 swifts), 4 items, 2 legacies.
+- 20 skills are new to the engine: Bloodboil, Demand Spell, Discharge Spell, Disruptor, Drained, Echoing, Feverish
+  Study, Graft, Heavy, Invigorated, Mind Drain, Reclaim Spell, Rushdown, Salvage the Flesh, Spellbreaker, Spotter,
+  Stance, Stone's Dominance, Syphon, Tremor. The site's data has the card text but NOT these skills' text: find it
+  (card pages, rulebook) before implementing; no rule is to be guessed.
+- One card was renamed: our "Disciple of Anush-Vah" is "Anush-Vah Disciple" on the site.
+- The official mod (11 November) already has the new units' miniatures (for example Anga Pummeler, Anga Ravager,
+  Abyssal Hybrid, Mad Jonru, Nar'Tak); the cards themselves arrive through the Deck Importer.
+- Today a deck with such cards imports and the game starts with no warning; what happens when one is drawn or
+  played is not measured. A player's deck (In'Gor; Anga Ravager, Anga Pummeler and Anga-Kith Fangs twice each,
+  Expropriate in the sideboard) was the report that found this. Offered and not yet decided: a warning at game
+  start that names the cards the engine does not know.
 
 **The importer's instructions sit under the SETUP READY prompt.** With both seats on "Skip", the Tooltip window with
 the deck builder's address is partly covered by the HUD prompt strip (seen live, 2026-12-07; older than the importer
