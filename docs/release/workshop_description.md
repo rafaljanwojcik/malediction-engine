@@ -24,9 +24,9 @@ This is the official Malediction mod with one addition: a **Rules engine** switc
 - **Hard:** an AI opponent you pair with. Claude plays Blue from the Claude desktop app; you pair it by typing the
   code it shows in the chat.
 
-**Setting up Hard** (Windows and macOS): download one file, `malediction.mcpb`, from
-https://github.com/rafaljanwojcik/malediction-engine/releases and install it in the Claude desktop app. The page
-has the steps for each system.
+**Setting up Hard** (Windows and macOS): download the installer from
+https://github.com/rafaljanwojcik/malediction-engine/releases, double-click it (on Windows, double-click the helper
+file beside it) and click Install in the Claude desktop app. The page has the steps for each system.
 
 **Tested on Windows and macOS:** hot seat, online 1v1 and all three bots.
 
