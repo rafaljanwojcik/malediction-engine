@@ -69,6 +69,10 @@ end
 ---run to the search cap. So a FULLY free cast of this spell (Spell Recall, Echo
 ---of Sarstan; since S125 NOT Chaotic Impulse, which pays echo) offers the X the caster could have paid at full
 ---price, and pays nothing -- see the S78 phase log.
+---S199 fix round (builder's ruling: a spell played for free is not affected by
+---Disruptor at all, its X range included): that full price is read WITHOUT the
+---Disruptor surcharge when the lowered flag made the cast free for `pk`; a
+---paid cast's range still pays it (X + N).
 ---
 ---S78 F1 (ruling LD-c): `discount` is a door that charges a REDUCED price for
 ---the X chosen -- Liastrum Transmuter's "costs 2 fewer echo", which charges
@@ -85,12 +89,14 @@ function PackSpellsA.ld_max_x(pk, discount)
     if act then
         act._free_next_spell = nil
     end
+    local free = saved_free == true or (saved_free ~= nil and saved_free == pk)
+    local price_opts = free and { no_disruptor = true } or nil
     local best = 0
     pcall(function()
         local p = State.players[pk]
         local echo = (p and p.echo) or 0
         for x = 1, PackSpellsA.LD_X_CAP do
-            local price = Spells.get_echo_cost(pk, PackSpellsA.LD, x)
+            local price = Spells.get_echo_cost(pk, PackSpellsA.LD, x, price_opts)
             if discount then
                 if echo < Spells.catalyst_min_cost(pk, math.max(0, price - discount)) then
                     break

@@ -47,6 +47,7 @@ require("ui")
 require("setup")
 require("flow")
 require("main")
+require("game_log")
 
 local PRISTINE_EVENTS = Events.snapshot()
 
@@ -571,5 +572,306 @@ describe("S199 Disruptor: a bearer that is gone or suppressed", function()
         end)
         assert.are.equal(2, inside)
         assert.are.equal(5, price("player1", HEAL), "restored after the view")
+    end)
+end)
+
+-- =========================================================================
+-- S199 fix round (independent review F3-F8). Builder's rulings added with it (docs/decisions.md):
+--   5. A copy of Disruptor lent by Spirit Master does not count: the ability is counted once, on the unit
+--      that really has it (its own printed skill or its own item).
+--   6. A spell played for free is not affected at all, its X range included.
+-- =========================================================================
+
+---A tall wall across the line between the origin and (4.4, 0): it blocks line of effect only.
+local function wall_between()
+    local poly = { { 2.1, -3 }, { 2.3, -3 }, { 2.3, 3 }, { 2.1, 3 } }
+    Terrain.register_terrain({
+        guid = "s199_wall",
+        card_name = "S199 Wall",
+        position = { 0, 0, 0 },
+        footprint = Geometry.make_footprint({ poly }, { 0, 0 }, 0),
+        regions = { { kind = "tall", polygon = poly } },
+        skills = {},
+    })
+end
+
+---Calls of the registry's level readers that ask for Disruptor.
+local function disruptor_reads()
+    local n = { 0 }
+    local saved = {}
+    for _, fname in ipairs({ "has_skill", "own_skill_level" }) do
+        local orig = EffectRegistry[fname]
+        if orig then
+            saved[fname] = orig
+            EffectRegistry[fname] = function(uid, skill, ...)
+                if skill == "Disruptor" then
+                    n[1] = n[1] + 1
+                end
+                return orig(uid, skill, ...)
+            end
+        end
+    end
+    return n,
+        function()
+            for fname, orig in pairs(saved) do
+                EffectRegistry[fname] = orig
+            end
+        end
+end
+
+---A save/load round trip in one VM (s69's pattern): serialize, wipe, deserialize, rehydrate.
+local function reload()
+    local saved = State.serialize()
+    State.init()
+    Events.reset()
+    EffectRegistry.reset()
+    State.deserialize(saved)
+    State.current_phase = "action"
+    EffectRegistry.rehydrate_after_load()
+end
+
+describe("S199 fix round: Spirit Master's loan (F3)", function()
+    it("FR3a. a lent copy does not count: the master's own Disruptor is counted once", function()
+        enemy_board()
+        card_unit("sp", "player2", { -4.4, 1, 0 })
+        assert.is_true(Movement.is_within("sp", "act", 3), "fixture: the Spirit is within 3 inches too")
+        assert.are.equal(5, price("player1", HEAL), "control before the loan")
+        local restore = EffectRegistry.lend_spirit_master_abilities("brg", "sp")
+        assert.are.equal(3, EffectRegistry.has_skill("sp", "Disruptor"), "fixture: the loan lends Disruptor")
+        -- catches: the lent copy counted as a second bearer (2 + 3 + 3 = 8)
+        assert.are.equal(5, price("player1", HEAL))
+        local _, list = Spells.disruptor_surcharge("player1")
+        assert.are.same({ { unit_id = "brg", level = 3 } }, list)
+        restore()
+        assert.are.equal(5, price("player1", HEAL), "after the loan")
+    end)
+
+    it(
+        "FR3b. a Spirit with its own Disruptor: counted outside the loan; inside, own suspended, loan ignored",
+        function()
+            enemy_board()
+            card_unit("sp", "player2", { -4.4, 1, 0 }, RAIDER, { extra = { { name = "Disruptor", level = 4 } } })
+            assert.are.equal(9, price("player1", HEAL), "control: 2 + 3 + 4")
+            local restore = EffectRegistry.lend_spirit_master_abilities("brg", "sp")
+            assert.are.equal(5, price("player1", HEAL))
+            restore()
+            assert.are.equal(9, price("player1", HEAL))
+        end
+    )
+end)
+
+describe("S199 fix round: the fast path (F4)", function()
+    it("FR4a. no unit lists Disruptor: no registry read at all, and no surcharge", function()
+        card_unit("act", "player1", { 0, 1, 0 })
+        card_unit("e1", "player2", { 2.5, 1, 0 })
+        card_unit("e2", "player2", { -2.5, 1, 0 })
+        activate("act")
+        local n, restore = disruptor_reads()
+        local total = Spells.disruptor_surcharge("player1")
+        restore()
+        assert.are.equal(0, total)
+        -- catches: every living enemy read through the registry on every price
+        assert.are.equal(0, n[1])
+    end)
+
+    it("FR4b. each real route is seen: printed, equipped, after a reload; taken away, back to no read", function()
+        card_unit("act", "player1", { 0, 1, 0 })
+        card_unit("e1", "player2", { 2.5, 1, 0 }, RAIDER, { extra = { { name = "Disruptor", level = 4 } } })
+        card_unit("e2", "player2", { -2.5, 1, 0 })
+        activate("act")
+        assert.are.equal(4, (Spells.disruptor_surcharge("player1")), "printed")
+        charm("e2")
+        assert.are.equal(7, (Spells.disruptor_surcharge("player1")), "equipped")
+        reload()
+        State.current_activation = State.current_activation or { unit_id = "act" }
+        assert.are.equal(7, (Spells.disruptor_surcharge("player1")), "after a reload")
+        EffectRegistry.unequip_attachment("e2", CHARM)
+        assert.are.equal(4, (Spells.disruptor_surcharge("player1")), "unequipped")
+        local n, restore = disruptor_reads()
+        Spells.disruptor_surcharge("player1")
+        restore()
+        assert.are.equal(1, n[1], "only the printed bearer is read")
+    end)
+end)
+
+describe("S199 fix round: a free cast and its X range (F6)", function()
+    it("FR6. a free Liastrum Decimation offers the same X range with and without a bearer", function()
+        enemy_board({ echo = 6 })
+        State.current_activation._free_next_spell = "player1"
+        local near = PackSpellsA.ld_max_x("player1")
+        assert.are.equal("player1", State.current_activation._free_next_spell, "the flag is put back")
+        State.units.brg.position = { 30, 1, 30 }
+        local far = PackSpellsA.ld_max_x("player1")
+        assert.are.equal(6, far, "control: no bearer in range")
+        -- catches: the free cast's range read at the price WITH the surcharge (3)
+        assert.are.equal(far, near)
+        State.units.brg.position = { 4.4, 1, 0 }
+        State.current_activation._free_next_spell = true
+        assert.are.equal(6, PackSpellsA.ld_max_x("player1"), "the blanket free flag too")
+        State.current_activation._free_next_spell = nil
+        assert.are.equal(3, PackSpellsA.ld_max_x("player1"), "control: a paid cast still pays it")
+    end)
+end)
+
+describe("S199 fix round: test gaps (F7)", function()
+    it("FR7a. the bearer list is in unit-id order (four bearers registered in reverse order)", function()
+        card_unit("act", "player1", { 0, 1, 0 })
+        local ids = { "d4", "d3", "d2", "d1" }
+        local at = { { 2.5, 1, 0 }, { -2.5, 1, 0 }, { 0, 1, 2.5 }, { 0, 1, -2.5 } }
+        for i, id in ipairs(ids) do
+            card_unit(id, "player2", at[i], RAIDER, { extra = { { name = "Disruptor", level = i } } })
+        end
+        activate("act")
+        local total, list = Spells.disruptor_surcharge("player1")
+        assert.are.equal(10, total)
+        assert.are.same({
+            { unit_id = "d1", level = 4 },
+            { unit_id = "d2", level = 3 },
+            { unit_id = "d3", level = 2 },
+            { unit_id = "d4", level = 1 },
+        }, list)
+    end)
+
+    it("FR7b. the Transmuter's prices are re-read at promotion: the bearer left while the entry was queued", function()
+        enemy_board()
+        Legacies._register_liastrum_transmuter("player1")
+        hand("player1", DROWN)
+        State.set_pending_decision({ type = "s199_hold", player_key = "player2", callback = function() end })
+        Events.fire("on_unit_defeated", { unit_id = "far", owner = "player2", killer_owner = "player1" })
+        assert.are.equal("s199_hold", pending_type(), "fixture: the Transmuter's entry is queued")
+        State.units.brg.position = { 30, 1, 30 }
+        State.resolve_decision("ok")
+        assert.are.equal("liastrum_transmuter", pending_type())
+        -- catches: the price read when the entry was queued (2 + 3 - 2 = 3) shown after the bearer left
+        assert.are.same({ [DROWN] = 0 }, State.pending_decision.context.prices)
+    end)
+
+    it("FR7c. line of effect: a tall wall between the bearer and the active enemy within 3 inches", function()
+        enemy_board()
+        assert.are.equal(5, price("player1", HEAL), "control: no wall")
+        wall_between()
+        assert.is_true(Movement.is_within_distance("brg", "act", 3), "fixture: still within 3 inches")
+        assert.is_false(Movement.is_within("brg", "act", 3), "fixture: the wall blocks line of effect")
+        -- catches: the 3 inches measured without line of effect
+        assert.are.equal(2, price("player1", HEAL))
+    end)
+end)
+
+describe("S199 fix round: a player is told why (F8)", function()
+    local told
+
+    local function spy_tell()
+        told = {}
+        local orig = Phases._tell_seat
+        Phases._tell_seat = function(pk, msg, rgb)
+            told[#told + 1] = tostring(msg)
+            return orig(pk, msg, rgb)
+        end
+        return function()
+            Phases._tell_seat = orig
+        end
+    end
+
+    it("FR8a. the price note names the printed cost, the surcharge and the bearer", function()
+        enemy_board()
+        assert.are.equal("price 5: 2 + 3 from Disruptor on " .. RAIDER, Spells.disruptor_note("player1", HEAL, 5))
+        assert.is_nil(Spells.disruptor_note("player2", HEAL, 2), "the bearer's side: nothing to say")
+        assert.are.equal(
+            "price 4, including 3 from Disruptor on " .. RAIDER,
+            Spells.disruptor_note("player1", HEAL, 4),
+            "a reduction too (Spell Focus)"
+        )
+        State.current_activation._free_next_spell = "player1"
+        assert.is_nil(Spells.disruptor_note("player1", HEAL, 0), "a free cast is untouched")
+    end)
+
+    it("FR8b. the channel refusal says the price and its reason; without a bearer it is unchanged", function()
+        enemy_board({ echo = 4 })
+        hand("player1", HEAL)
+        local restore = spy_tell()
+        Phases._action_spell("player1", HEAL, {})
+        restore()
+        assert.are.same({
+            "Cannot cast " .. HEAL .. ": insufficient echo (price 5: 2 + 3 from Disruptor on " .. RAIDER .. ")",
+        }, told)
+        State.units.brg.position = { 30, 1, 30 }
+        State.players.player1.echo = 1
+        restore = spy_tell()
+        Phases._action_spell("player1", HEAL, {})
+        restore()
+        assert.are.same({ "Cannot cast " .. HEAL .. ": insufficient echo" }, told, "control")
+    end)
+
+    it("FR8c. the cast line in chat says the price paid when Disruptor raised it", function()
+        enemy_board()
+        hand("player1", HEAL)
+        local chat = {}
+        _G.printToAll = function(msg)
+            chat[#chat + 1] = tostring(msg)
+        end
+        local got = cast("player1", HEAL, { "ally" })
+        assert.is_true(got[1] and got[1].valid, tostring(got[1] and got[1].reason))
+        local line = nil
+        for _, m in ipairs(chat) do
+            if m:find(" casts " .. HEAL, 1, true) then
+                line = m
+            end
+        end
+        assert.are.equal(
+            "Red casts " .. HEAL .. " on " .. RAIDER .. " (price 5: 2 + 3 from Disruptor on " .. RAIDER .. ").",
+            line
+        )
+        -- the game log's play line too
+        local logged = nil
+        for _, e in ipairs(GameLog.entries()) do
+            if tostring(e.text):find(" casts " .. HEAL, 1, true) then
+                logged = e.text
+            end
+        end
+        assert.are.equal(
+            "Red casts " .. HEAL .. " on " .. RAIDER .. " (price 5: 2 + 3 from Disruptor on " .. RAIDER .. ")",
+            logged
+        )
+    end)
+
+    it("FR8d. Soul Sacrifice's prompt carries the note in its context and its text", function()
+        enemy_board({ active_card = "Griza, Lingering Wound", echo = 0 })
+        hand("player1", HEAL)
+        cast("player1", HEAL, { "ally" })
+        assert.are.equal("soul_sacrifice", pending_type())
+        local d = State.pending_decision
+        assert.are.equal("price 5: 2 + 3 from Disruptor on " .. RAIDER, d.context.cost_note)
+        local texts = {}
+        local orig = _G.UI.setAttribute
+        _G.UI.setAttribute = function(id, attr, val)
+            if attr == "text" then
+                texts[id] = val
+            end
+        end
+        local ok, err = pcall(UI_Decision.show, d)
+        _G.UI.setAttribute = orig
+        assert.is_true(ok, tostring(err))
+        local t = texts.enginePromptText or ""
+        assert.truthy(t:find("(price 5: 2 + 3 from Disruptor on " .. RAIDER .. ")", 1, true), t)
+    end)
+
+    it("FR8e. the swift window's prompt says spells cost more, and why", function()
+        enemy_board()
+        local texts = {}
+        local orig = _G.UI.setAttribute
+        _G.UI.setAttribute = function(id, attr, val)
+            if attr == "text" then
+                texts[id] = val
+            end
+        end
+        local ok, err = pcall(UI_Decision._show_proactive_swift_window, {
+            type = "proactive_swift_window",
+            player_key = "player1",
+            context = { unit_id = "act", available_swifts = { DROWN } },
+        })
+        _G.UI.setAttribute = orig
+        assert.is_true(ok, tostring(err))
+        local t = texts.enginePromptText or ""
+        assert.truthy(t:find("your spells cost 3 more: Disruptor on " .. RAIDER, 1, true), t)
     end)
 end)

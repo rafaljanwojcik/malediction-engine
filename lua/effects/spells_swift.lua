@@ -2972,10 +2972,18 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
         -- countered Entrap the Mind read as "spent, did nothing". Scoped to the
         -- spell windows on purpose: the damage wards keep S85 BOT3-ctl-9's "no
         -- line names the bot's card" (their effect is visible on the damage).
+        -- S199 fix round (F8): why the price paid was raised (nil without Disruptor).
+        local cost_note = Spells.disruptor_note(responder, card_name, cost)
         if printToAll and type(trigger_context) == "table" and type(trigger_context.card_name) == "string" then
             local seat = (Bridge and Bridge.seat_word and Bridge.seat_word(responder)) or tostring(responder)
             printToAll(
-                seat .. " plays " .. tostring(card_name) .. " in response to " .. trigger_context.card_name .. ".",
+                seat
+                    .. " plays "
+                    .. tostring(card_name)
+                    .. " in response to "
+                    .. trigger_context.card_name
+                    .. (cost_note and (" (" .. cost_note .. ")") or "")
+                    .. ".",
                 { r = 0.75, g = 0.85, b = 1 }
             )
         end
@@ -2990,6 +2998,7 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
             card_type = "swift",
             targets = targets,
             reactive = true,
+            cost_note = cost_note,
         })
 
         -- Push onto resolution stack. S72 S1: the frame is the per-cast record.
@@ -4400,12 +4409,17 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     -- it was priced with, after the payment -- exactly as the channel door.
     Spells.consume_spell_focus(player_key)
 
+    -- S199 fix round (F8): why the price paid was raised (nil without Disruptor),
+    -- read at payment; the cast line says it when the swift resolves.
+    local cost_note = Spells.disruptor_note(player_key, card_name, cost)
+
     -- Fire spell played event
     Events.fire("on_spell_played", {
         player_key = player_key,
         card_name = card_name,
         card_type = card.card_type,
         targets = targets,
+        cost_note = cost_note,
     })
 
     -- Phase 2F: counter-spell window for proactive swifts.
@@ -4413,7 +4427,7 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     local frame = {
         type = "spell",
         source_id = card_name,
-        context = Spells.cast_frame_context(player_key, card_name, cost),
+        context = Spells.cast_frame_context(player_key, card_name, cost, { cost_note = cost_note }),
     }
     ResolutionStack.push(frame)
 
@@ -4504,6 +4518,7 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
                 dispatched_targets = dispatched or {},
                 trigger_context = dispatched_context,
                 affected = Spells.affected_of(frame),
+                cost_note = frame.context.cost_note,
             }, post_resolved)
         end
 
@@ -4768,10 +4783,8 @@ local function _proactive_window_cast(pk, card_name, on_done)
                         -- S193 (R-H2): never cast, the card stays hidden.
                         Spells.tell_seat(pk, tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
                     else
-                        printToAll(
-                            "Spell failed: " .. tostring(result.reason or "unknown"),
-                            { r = 1, g = 0.4, b = 0.4 }
-                        )
+                        -- S199 fix round (F8): with the Disruptor note when it raised the price
+                        printToAll("Spell failed: " .. Spells.refusal_words(result), { r = 1, g = 0.4, b = 0.4 })
                     end
                 end
                 cancel()

@@ -130,6 +130,65 @@ describe("S199 -- the bot and the agent view read Disruptor", function()
         assert.are.equal("2 + 3 Disruptor (" .. AV.code("brg") .. ") - 1 Spell Focus", why)
     end)
 
+    it("V3. the Transmuter prompt quotes the engine's price (context.prices), not printed - 2", function()
+        board(10)
+        local AV = fresh_av()
+        AV.C.me = "player1"
+        State.players.player1.legacy_card = "Liena, Who Dreams"
+        local drown = "Drown in Oblivion"
+        local s = AV.legacy_prompt_info("player1", "liastrum_transmuter", {
+            playable = { drown },
+            discount = 2,
+            prices = { [drown] = 3 },
+        })
+        -- catches: "2 -> 0" (the printed cost less 2) while the engine charges 3
+        assert.truthy(s:find(drown .. " (2 -> 3 echo: 2 + 3 Disruptor (" .. AV.code("brg") .. ") - 2)", 1, true), s)
+        -- control: no prices in the context keeps the old formula
+        s = AV.legacy_prompt_info("player1", "liastrum_transmuter", { playable = { drown }, discount = 2 })
+        assert.truthy(s:find(drown .. " (2 -> 0 echo)", 1, true), s)
+    end)
+
+    it("V4. the deck-end spell kills list only a spell the seat can pay for at the engine's price", function()
+        board(6)
+        card_unit("prey", "player2", { -10, 1, 10 }, RAIDER, 4)
+        State.players.player1.hand = { "Unmake" }
+        local AV = fresh_av()
+        AV.C.me = "player1"
+        local function listed()
+            local out = AV.deck_end_kills("player1", { "act", "ally", "brg", "prey" }, {})
+            return out.spell_kills
+        end
+        -- catches: Unmake (printed 5) listed with 6 echo while the engine charges 5 + 3 = 8
+        assert.is_nil(listed())
+        State.players.player1.echo = 8
+        local sk = listed()
+        assert.truthy(
+            sk and sk[1] and sk[1]:find("Unmake (8) kills " .. AV.code("prey"), 1, true),
+            tostring(sk and sk[1])
+        )
+        -- control: the bearer gone, the printed 5
+        EffectRegistry.unequip_attachment("brg", CHARM)
+        State.players.player1.echo = 6
+        sk = listed()
+        assert.truthy(sk and sk[1] and sk[1]:find("Unmake (5) kills ", 1, true), tostring(sk and sk[1]))
+    end)
+
+    it("V5. a swift window's row quotes the engine's price", function()
+        board(10)
+        local drown = "Drown in Oblivion"
+        State.players.player1.hand = { drown }
+        local AV = fresh_av()
+        AV.C.me = "player1"
+        local d =
+            { type = "proactive_swift_window", player_key = "player1", context = { available_swifts = { drown } } }
+        local out = AV.full_options({ pk = "player1", kind = "decision", decision = d })
+        -- catches: the printed 2 on a row the engine charges 5 for
+        assert.are.equal("cast " .. drown .. " (5)", out and out[1] and out[1].label)
+        EffectRegistry.unequip_attachment("brg", CHARM)
+        out = AV.full_options({ pk = "player1", kind = "decision", decision = d })
+        assert.are.equal("cast " .. drown .. " (2)", out and out[1] and out[1].label, "control")
+    end)
+
     it("V2. the bearer's own side: no Disruptor in its price", function()
         board(10)
         State.players.player2.hand = { HEAL }

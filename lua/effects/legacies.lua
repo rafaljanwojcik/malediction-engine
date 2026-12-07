@@ -1586,7 +1586,11 @@ function Legacies._register_liastrum_transmuter(player_key)
             State.enqueue_decision({
                 type = "liastrum_transmuter",
                 player_key = player_key,
-                context = { playable = playable, discount = 2, prices = prices_of(playable) },
+                -- S199 fix round (F7b): no `prices` here -- every route to the
+                -- screen (State._drain_decision_queue, the auto-resolver arm of
+                -- State.enqueue_decision) runs `revalidate` first, which writes
+                -- the prices read at promotion; a price read now would be stale.
+                context = { playable = playable, discount = 2 },
                 -- Hand/echo can change between enqueue and promotion (an
                 -- earlier continuation on this same defeat resolves first),
                 -- and the activation this trigger is scoped to can end.

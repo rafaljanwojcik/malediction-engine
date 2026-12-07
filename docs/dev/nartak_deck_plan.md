@@ -104,6 +104,15 @@ of effect (S121), as Catalyst's 6 do. The bot needs no change (every read passes
 live activation); the agent view's `AB.spell_price` names "+ N Disruptor (unit)". No bot table row: the Charm is
 decided by its first skill, Max Health ("guard"). Rulings in `docs/decisions.md`.
 
+*Fix round (2026-12-07, independent review):* the bearer scan skips a unit whose `unit.skills` names no Disruptor
+before any registry read (`Spells.disruptor_surcharge`; a registry counter was rejected: whole-table swaps of the
+registry bypass it, and a stale zero would switch the skill off) and reads the level with
+`EffectRegistry.own_skill_level` (no Spirit Master loan). `get_echo_cost` takes `opts.no_disruptor` for a free
+Liastrum Decimation's X range. A human is told why a price rose: `Spells.disruptor_note` ("price 5: 2 + 3 from
+Disruptor on Boneclaw Raider") in the channel refusal, "Spell failed" lines, the cast line in chat and the game log,
+the reaction line and the Soul Sacrifice prompt; `Spells.disruptor_reason` on the two swift window prompts. The
+agent view's Transmuter row, deck-end spell kills and swift offer rows read the engine's price.
+
 **Syphon and Harvest (M together)**. Syphon in `BUILTIN_SKILLS`; Harvest on Warana's spell def (`harvest = 2`).
 Generalise stage 1 of the cost seam: `Spells.offer_catalyst` becomes an ordered list of reducer offers (Catalyst
 bearers, Syphon, each Warana in hand), keeping accept-then-commit so nothing is discarded when the cast is
@@ -260,6 +269,10 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
    bearers both apply, so they add up. The 3-inch check is made when the spell is priced (as Catalyst is read). A
    free cast stays free; X-cost and other extra costs still pay the surcharge. Add the surcharge first, then
    reduce. (Copied into `docs/decisions.md` by stage 2, with the 3 inches measured with line of effect.)
+   Fix round (2026-12-07): the 3-inch check includes line of effect (as Catalyst, rulebook p11); no surcharge when
+   no unit is activating; an ally of the bearer being active never triggers it; a copy lent by Spirit Master does
+   not count (counted once, on the unit that really has it); a spell played for free is untouched, its X range
+   included.
 5. **Syphon and Harvest** cannot discard the spell being played (owner, 2026-11-16: a spell being resolved cannot
    be discarded). Each other Warana is its own offer; Syphon and Harvest combine. Harvest works on any spell its
    owner plays, on either player's activation, including a swift ("Whenever you play a spell").

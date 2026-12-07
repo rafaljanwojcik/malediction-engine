@@ -3295,8 +3295,41 @@ end
 -- the table or with its abilities suspended (Spirit Master's swap, which
 -- has_skill honours) does not apply. Added FIRST in Spells.get_echo_cost: the
 -- reductions apply to the raised price and a free cast stays free.
+--
+-- S199 fix round: a copy lent by Spirit Master does not count (the ability is
+-- counted once, on the unit that really has it: EffectRegistry.own_skill_level);
+-- a free cast is untouched, its X range included (PackSpellsA.ld_max_x).
 
 Spells.DISRUPTOR_RANGE_INCHES = 3
+
+---S199 fix round (F4): the cheap exact pre-check before any registry read.
+---Every Disruptor that counts has a record in the serialized `unit.skills`:
+---a printed skill, or one EffectRegistry.grant_skill wrote (an item's grant);
+---register_unit_skills and grant_skill are the only producers of a unit's
+---registry entries besides a Spirit Master loan, whose lent copy does not count
+---(own_skill_level skips it). A unit whose list names no Disruptor is skipped.
+---(A counter kept by the registry was not used: whole-table swaps of
+---EffectRegistry._effects by the test harness and the specs bypass any
+---counter, and a stale zero would switch the skill off.)
+---@param u table unit
+---@return boolean
+local function _lists_disruptor(u)
+    local skills = u.skills
+    if type(skills) ~= "table" then
+        return false
+    end
+    for i = 1, #skills do
+        local s = skills[i]
+        if s == "Disruptor" or (type(s) == "table" and s.name == "Disruptor") then
+            return true
+        end
+    end
+    return false
+end
+
+local function _by_unit_id(a, b)
+    return a.unit_id < b.unit_id
+end
 
 ---The Disruptor surcharge on a spell `player_key` plays right now, and the
 ---bearers it comes from (sorted by unit id). 0 and {} with no activation.
@@ -3308,12 +3341,18 @@ function Spells.disruptor_surcharge(player_key)
     local act = State.current_activation
     local active_id = act and act.unit_id
     local active = active_id and State.units[active_id]
-    if not player_key or not active or not (EffectRegistry and EffectRegistry.has_skill) then
+    if not player_key or not active or not (EffectRegistry and EffectRegistry.own_skill_level) then
         return 0, list
     end
     for uid, u in pairs(State.units) do
-        if u.owner ~= nil and u.owner ~= player_key and not u._defeating and (tonumber(u.health) or 0) > 0 then
-            local level = EffectRegistry.has_skill(uid, "Disruptor")
+        if
+            u.owner ~= nil
+            and u.owner ~= player_key
+            and not u._defeating
+            and (tonumber(u.health) or 0) > 0
+            and _lists_disruptor(u)
+        then
+            local level = EffectRegistry.own_skill_level(uid, "Disruptor")
             if type(level) == "number" and level > 0 then
                 local applies = uid == active_id
                 if not applies and active.owner ~= u.owner and Movement and Movement.is_within then
@@ -3325,14 +3364,89 @@ function Spells.disruptor_surcharge(player_key)
             end
         end
     end
-    table.sort(list, function(a, b)
-        return a.unit_id < b.unit_id
-    end)
+    if #list > 1 then
+        table.sort(list, _by_unit_id)
+    end
     local total = 0
     for _, e in ipairs(list) do
         total = total + e.level
     end
     return total, list
+end
+
+---The bearers of a surcharge, in words: "3 from Disruptor on Boneclaw Raider"
+---(several joined by " + ").
+---@param list table[] Spells.disruptor_surcharge's second return
+---@return string
+local function _disruptor_words(list)
+    local parts = {}
+    for _, e in ipairs(list) do
+        local u = State.units[e.unit_id]
+        parts[#parts + 1] = tostring(e.level) .. " from Disruptor on " .. tostring(u and u.card_name or e.unit_id)
+    end
+    return table.concat(parts, " + ")
+end
+
+---S199 fix round (F8): why a spell `player_key` plays now costs more, for a
+---human: "price 5: 2 + 3 from Disruptor on Boneclaw Raider" when the price is
+---the printed cost plus the surcharge, "price 4, including 3 from Disruptor on
+---Boneclaw Raider" when something else changed it too (a reduction, an X).
+---Nil when no Disruptor applies, the cast is free, or `price` is not above 0.
+---@param player_key string
+---@param card_name string
+---@param price number|nil the price charged or asked (get_echo_cost, after Catalyst)
+---@return string|nil
+function Spells.disruptor_note(player_key, card_name, price)
+    price = tonumber(price)
+    if not price or price <= 0 then
+        return nil
+    end
+    local act = State.current_activation
+    local free = act and act._free_next_spell
+    if free == true or (free ~= nil and free == player_key) then
+        return nil
+    end
+    local total, list = Spells.disruptor_surcharge(player_key)
+    if total <= 0 then
+        return nil
+    end
+    local def = Spells.DEFINITIONS[card_name]
+    local printed = def and not def.x_cost and tonumber(def.echo_cost) or nil
+    if printed and printed + total == price then
+        return "price " .. price .. ": " .. printed .. " + " .. _disruptor_words(list)
+    end
+    return "price " .. price .. ", including " .. _disruptor_words(list)
+end
+
+---S199 fix round (F8): for a prompt that offers spells without quoting their
+---cost (the swift windows): "your spells cost 3 more: Disruptor on Boneclaw
+---Raider", or nil when no Disruptor applies to `player_key` now.
+---@param player_key string
+---@return string|nil
+function Spells.disruptor_reason(player_key)
+    local total, list = Spells.disruptor_surcharge(player_key)
+    if total <= 0 then
+        return nil
+    end
+    local names = {}
+    for _, e in ipairs(list) do
+        local u = State.units[e.unit_id]
+        names[#names + 1] = "Disruptor on " .. tostring(u and u.card_name or e.unit_id)
+    end
+    return "your spells cost " .. total .. " more: " .. table.concat(names, ", ")
+end
+
+---S199 fix round (F8): a refusal's words for a human: the reason, and the
+---price note when the refusal carries one (`cost_note`, can_play_spell).
+---@param result table|nil { reason, cost_note }
+---@return string
+function Spells.refusal_words(result)
+    local reason = tostring(type(result) == "table" and result.reason or "unknown")
+    local note = type(result) == "table" and result.cost_note or nil
+    if type(note) == "string" and note ~= "" then
+        return reason .. " (" .. note .. ")"
+    end
+    return reason
 end
 
 ---Get the echo cost for a spell, applying terrain discounts (Arcane), Spell
@@ -3344,10 +3458,17 @@ end
 ---@param player_key string "player1"|"player2"
 ---@param card_name string
 ---@param x integer|nil the chosen X of an X-cost spell
+---@param opts table|nil { no_disruptor = true }: price without the Disruptor
+---  surcharge -- for a FREE cast's X range (PackSpellsA.ld_max_x; builder's
+---  ruling: a free cast is not affected by Disruptor at all, its X range included)
 ---@return number
-function Spells.get_echo_cost(player_key, card_name, x)
+function Spells.get_echo_cost(player_key, card_name, x, opts)
     local def = Spells.DEFINITIONS[card_name]
     if not def then
+        -- S199 fix round: no Disruptor surcharge here, on purpose. Every CARD_DB
+        -- channel and swift has a definition (87 of 87, measured), so this arm
+        -- prices only a non-spell card (a unit, an item) or an unknown name,
+        -- and Disruptor taxes spells alone.
         local card = CARD_DB and CARD_DB[card_name]
         return card and card.echo_cost or 0
     end
@@ -3359,7 +3480,9 @@ function Spells.get_echo_cost(player_key, card_name, x)
 
     -- S199: Disruptor, added before every reduction (builder's ruling: the
     -- reductions apply to the raised price) and before the free-cast override.
-    cost = cost + Spells.disruptor_surcharge(player_key)
+    if not (type(opts) == "table" and opts.no_disruptor) then
+        cost = cost + Spells.disruptor_surcharge(player_key)
+    end
 
     -- Arcane terrain discount: channels cost 1 less when caster is on Arcane terrain
     if def.spell_type == "channel" and State.current_activation then
@@ -3584,7 +3707,13 @@ function Spells.can_play_spell(player_key, card_name)
     -- Spells.catalyst_bearers; a driven one is offered them like any seat).
     local cost = Spells.get_echo_cost(player_key, card_name)
     if not Spells.cast_cost_affordable(player_key, cost) then
-        return { valid = false, reason = "insufficient echo" }
+        -- S199 fix round (F8): the reason stays the same words (callers compare
+        -- it); `cost_note` says why the price is higher, for a human.
+        return {
+            valid = false,
+            reason = "insufficient echo",
+            cost_note = Spells.disruptor_note(player_key, card_name, cost),
+        }
     end
 
     -- S126: Enforce Balance's erratum. July 2026 FAQ p5, ERRATA ENFORCE BALANCE:
@@ -11696,6 +11825,8 @@ local function _pay_cast_cost_core(player_key, card_name, cost, async_ok, on_pai
             unit_card = u.card_name,
             echo = (player and player.echo or 0) - reserve,
             echo_reserved = reserve,
+            -- S199 fix round (F8): why the cost is raised (nil without Disruptor)
+            cost_note = Spells.disruptor_note(player_key, card_name, cost),
         },
         on_refused = function()
             decline()
@@ -11734,9 +11865,13 @@ end
 --   * offered only while the cost the offer would reduce is > 0; several
 --     bearers are offered ONE AT A TIME in sorted id order, each Yes another
 --     -2, stopping when the cost reaches 0 (floored there);
---   * it sits AFTER every modifier Spells.get_echo_cost applies (Arcane -1,
---     Spell Focus -1, a free-cast flag's 0). All of them are subtractions
---     floored at 0, so the order cannot change the price: max(0, c - a - b);
+--   * it sits AFTER every modifier Spells.get_echo_cost applies (Disruptor's
+--     +N, Arcane -1, Spell Focus -1, a free-cast flag's 0). The reductions are
+--     subtractions floored at 0, and among THEM the order cannot change the
+--     price: max(0, c - a - b). S199: Disruptor is an ADDITION, so its place
+--     does matter (adding it after a floored reduction gives a higher price);
+--     get_echo_cost adds it FIRST (builder's ruling: the reductions apply to
+--     the raised price), and Catalyst then comes off that raised price;
 --   * the EXHAUST is paid when the cast actually pays (`_pay_cast_cost_core`
 --     reports ok). A cast refused or cancelled after the answer -- Soul
 --     Sacrifice's "Cancel cast", an echo shortfall -- leaves every accepted
@@ -12240,12 +12375,17 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         Spells.consume_spell_focus(player_key)
     end
 
+    -- S199 fix round (F8): why the price paid was raised (nil without Disruptor),
+    -- read now, at payment; the cast line says it when the spell resolves.
+    local cost_note = Spells.disruptor_note(player_key, card_name, cost)
+
     -- Fire spell played event
     Events.fire("on_spell_played", {
         player_key = player_key,
         card_name = card_name,
         card_type = card.card_type,
         targets = targets,
+        cost_note = cost_note,
     })
 
     -- Phase 2F: counter-spell window
@@ -12253,7 +12393,7 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     local frame = {
         type = "spell",
         source_id = card_name,
-        context = Spells.cast_frame_context(player_key, card_name, cost),
+        context = Spells.cast_frame_context(player_key, card_name, cost, { cost_note = cost_note }),
     }
     ResolutionStack.push(frame)
 
@@ -12434,6 +12574,7 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 dispatched_targets = dispatched or {},
                 trigger_context = nil,
                 affected = Spells.affected_of(frame),
+                cost_note = frame.context.cost_note,
             }, post_resolved)
         end
 
@@ -12875,20 +13016,23 @@ function Spells.cast_line(data)
     -- target ignored the spell (Spell Immunity), or there was no resolver --
     -- and the cast is said to have had no effect rather than naming units it
     -- never touched.
+    -- S199 fix round (F8): the price paid, when Disruptor raised it (the note
+    -- the cast door read at payment: Spells.disruptor_note).
+    local paid = (type(data.cost_note) == "string" and data.cost_note ~= "") and (" (" .. data.cost_note .. ")") or ""
     local dispatched = data.dispatched_targets
     local names
     if type(dispatched) == "table" then
         names = unit_names(dispatched)
         if #names == 0 and #unit_names(data.targets) > 0 then
-            return seat .. " casts " .. data.card_name .. " (no effect)."
+            return seat .. " casts " .. data.card_name .. " (no effect)" .. paid .. "."
         end
     else
         names = unit_names(data.targets)
     end
     if #names == 0 then
-        return seat .. " casts " .. data.card_name .. "."
+        return seat .. " casts " .. data.card_name .. paid .. "."
     end
-    return seat .. " casts " .. data.card_name .. " on " .. table.concat(names, ", ") .. "."
+    return seat .. " casts " .. data.card_name .. " on " .. table.concat(names, ", ") .. paid .. "."
 end
 
 ---Subscribe the cast line (module load, and again from Spells.reset).

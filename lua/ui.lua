@@ -7153,6 +7153,8 @@ function UI_Decision._show_soul_sacrifice(d)
     -- swift the window then re-offers the same card. Say so on the button.
     local echo = tonumber(ctx.echo)
     local decline = (echo ~= nil and echo < cost) and "Cancel cast" or "Pay echo"
+    -- S199 fix round (F8): why the cost is raised (Spells.disruptor_note), when it is
+    local note = (type(ctx.cost_note) == "string" and ctx.cost_note ~= "") and (" (" .. ctx.cost_note .. ")") or ""
 
     _show_hud_prompt(
         "SOUL SACRIFICE — "
@@ -7163,6 +7165,7 @@ function UI_Decision._show_soul_sacrifice(d)
             .. cost
             .. " echo for "
             .. spell
+            .. note
             .. "?",
         "Sacrifice",
         decline
@@ -8702,6 +8705,23 @@ local function _attack_window_actors(trigger)
     return attacker, target, kind
 end
 
+---S199 fix round (F8): "; your spells cost 3 more: Disruptor on <unit>" for a
+---swift window's prompt when Disruptor raises the seat's prices now
+---(Spells.disruptor_reason), else "". The cards are listed without a cost, so
+---the reason rides on the count.
+---@param d table the decision
+---@return string
+local function _disruptor_suffix(d)
+    if not (Spells and Spells.disruptor_reason and d and d.player_key) then
+        return ""
+    end
+    local ok, why = pcall(Spells.disruptor_reason, d.player_key)
+    if ok and type(why) == "string" and why ~= "" then
+        return "; " .. why
+    end
+    return ""
+end
+
 ---Name the unit whose activation a window is reacting to (S33 Stage C's three
 ---windows). `unit_id` is the only field those contexts carry.
 ---@param trigger table Decision context.trigger_context
@@ -8804,7 +8824,11 @@ function UI_Decision._show_swift_reaction(d)
         trigger_label = window_type
     end
 
-    _show_hud_prompt("SWIFT REACTION — " .. trigger_label .. " (" .. #swifts .. " available)", nil, "Pass")
+    _show_hud_prompt(
+        "SWIFT REACTION — " .. trigger_label .. " (" .. #swifts .. " available" .. _disruptor_suffix(d) .. ")",
+        nil,
+        "Pass"
+    )
     -- Reset the popup title explicitly: _show_card_pick_panel (Task B3
     -- piece 1) can leave a custom title painted on engineSwiftReactionTitle
     -- from a previous generic card-pick use of this same panel.
@@ -8843,7 +8867,13 @@ function UI_Decision._show_proactive_swift_window(d)
         when = "before " .. who .. "'s Necromancy deploys " .. tostring(ctx.card_name or "its unit")
     end
     _show_hud_prompt(
-        "SWIFT SPELL — " .. when .. ", you may cast a swift spell (" .. #swifts .. " available)",
+        "SWIFT SPELL — "
+            .. when
+            .. ", you may cast a swift spell ("
+            .. #swifts
+            .. " available"
+            .. _disruptor_suffix(d)
+            .. ")",
         nil,
         "Pass"
     )

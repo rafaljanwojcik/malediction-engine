@@ -161,7 +161,8 @@ unit's activation and the activation of enemies within 3", spells your opponents
 - **Who pays, and when**: a spell played by a seat that does not own the bearer, while the active unit is the
   bearer ("this unit's activation") or an enemy of the bearer within 3 inches ("the activation of enemies within
   3""). Read when the spell is priced, as Catalyst's 6 inches is. The 3 inches are measured rim to rim with line of
-  effect (`Movement.is_within`; rulebook p11, every measurement needs line of effect). No activation in progress,
+  effect (`Movement.is_within`, as Catalyst; rulebook p11, every measurement needs line of effect): tall terrain
+  between the bearer and the active enemy switches it off. No activation in progress,
   no surcharge. An ally of the bearer being active is no enemy's activation, however close.
 - **One unit: only the highest Disruptor applies** (rulebook, the same ability twice on one unit: only the highest
   modifier applies), so Nar'Tak wearing the Charm is 4, not 7. **Two bearers both apply and add up** (each is its
@@ -173,7 +174,10 @@ unit's activation and the activation of enemies within 3", spells your opponents
   stands.
 - **A free cast stays free** (Echo of Sarstan, Spell Plunder, Rippling Potential, Spell Recall, the Transmuter's
   nested cast after its own charge): "play it without spending echo" sets the price, and there is nothing to add to.
-  **An X-cost spell pays X + 3**, and its X range is what echo covers at the raised price. **Other extra costs pay
+  A spell played for free is not affected by Disruptor at all, **its X range included** (fix round: a free
+  Liastrum Decimation offers the X range it would offer with no bearer near; `PackSpellsA.ld_max_x` reads the full
+  price without the surcharge). **A paid X-cost spell pays X + 3**, and its X range is what echo covers at the
+  raised price. **Other extra costs pay
   it too**: Runefold Acquisition charges the raised price plus its own 1; Chaotic Impulse's paid cast pays it.
 - **Costs paid in something other than echo**: the surcharge is echo added to the spell's echo cost, and whatever
   pays that cost pays the raised one. Soul Sacrifice therefore offers health equal to the raised price (it pays
@@ -181,6 +185,10 @@ unit's activation and the activation of enemies within 3", spells your opponents
 - **A bearer that is defeated, mid-defeat, at 0 health or off the table does not apply; nor one whose own abilities
   are suspended** (Spirit Master's swap for one attack, read through `EffectRegistry.has_skill`, the only
   suppression the engine has).
+- **A copy lent by Spirit Master does not count** (fix round): the ability is counted once, on the unit that really
+  has it (its printed skill or its own item), never again on the Spirit it is lent to for one attack
+  (`EffectRegistry.own_skill_level` skips the `spirit_master_lent` source). A Spirit that has its own Disruptor
+  counts it outside the loan; during the loan its own is suspended (the line above), so it adds nothing then.
 - **A repeat that is not a play does not pay it**: Mystic Reverberation's replay (`Spells.replay_effect`, no echo
   at all) and the action an Arcane Mirroring ally repeats (a granted action, not a spell). Arcane Mirroring itself
   is a swift and pays it like any other.

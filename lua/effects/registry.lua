@@ -735,13 +735,39 @@ end
 ---@param skill_name string
 ---@return number|false level or false
 function EffectRegistry.has_skill(unit_id, skill_name)
+    return EffectRegistry._skill_level(unit_id, skill_name, false)
+end
+
+---S199 fix round (F3): `has_skill` without what a Spirit Master LOAN lends
+---(`source_type` "spirit_master_lent"): the level of the skill the unit holds
+---as its own -- printed, granted, from its items -- and not suspended. For a
+---skill counted once per real holder (Disruptor: builder's ruling, a lent copy
+---does not count).
+---@param unit_id string
+---@param skill_name string
+---@return number|false level or false
+function EffectRegistry.own_skill_level(unit_id, skill_name)
+    return EffectRegistry._skill_level(unit_id, skill_name, true)
+end
+
+---has_skill's body; `skip_lent` ignores Spirit Master's lent entries.
+---@param unit_id string
+---@param skill_name string
+---@param skip_lent boolean
+---@return number|false
+function EffectRegistry._skill_level(unit_id, skill_name, skip_lent)
     -- Check registry
     local sources = EffectRegistry._by_unit[unit_id]
     if sources then
         local best = nil -- explicit: MoonSharp bare locals (see the fallback below)
         for _, sid in ipairs(sources) do
             local eff = EffectRegistry._effects[sid]
-            if eff and eff.skill_name == skill_name and (not best or (eff.level or 1) > best) then
+            if
+                eff
+                and eff.skill_name == skill_name
+                and not (skip_lent and eff.source_type == "spirit_master_lent")
+                and (not best or (eff.level or 1) > best)
+            then
                 best = eff.level or 1
             end
         end
