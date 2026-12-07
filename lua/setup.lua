@@ -2523,17 +2523,25 @@ function Setup.populate_decks_from_table()
                 -- Deck), so it stays a loose Card with its own card name.
                 -- It is recognised by position instead: within
                 -- SIDEBOARD_RADIUS of the seat's own sideboard spot.
+                --
+                -- 2026-12-07: a sideboard Deck is recognised by that position
+                -- too. The importer names its piles by a Physics.cast a fixed
+                -- number of frames after spawning; with the new deck builder's
+                -- slower images the casts ran before the cards had merged, the
+                -- piles kept an empty name, and each seat scanned 37 cards
+                -- (measured live, two decks with a 7-card sideboard).
                 local is_side_deck = false
                 local is_side_card = false
+                local spot = SIDEBOARD_SPOT[player_key]
+                local dx, dz = pos.x - spot.x, pos.z - spot.z
+                local on_side_spot = (dx * dx + dz * dz) <= SIDEBOARD_RADIUS * SIDEBOARD_RADIUS
                 if obj.type == "Deck" then
                     local ok_name, deck_name = pcall(function()
                         return obj.getName()
                     end)
-                    is_side_deck = ok_name and deck_name == "Side Deck"
+                    is_side_deck = (ok_name and deck_name == "Side Deck") or on_side_spot
                 elseif obj.type == "Card" then
-                    local spot = SIDEBOARD_SPOT[player_key]
-                    local dx, dz = pos.x - spot.x, pos.z - spot.z
-                    is_side_card = (dx * dx + dz * dz) <= SIDEBOARD_RADIUS * SIDEBOARD_RADIUS
+                    is_side_card = on_side_spot
                 end
                 if is_side_deck then
                     local contained = (obj.getData() or {}).ContainedObjects or {}
