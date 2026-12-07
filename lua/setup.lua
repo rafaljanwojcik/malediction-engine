@@ -3267,21 +3267,20 @@ function Setup.confirm_seeker_selection()
     -- v14.2.2: deckSpawnerPanel is deprecated (the author moved it onto
     -- playAgainPanel's slot, so activating it overlaps that panel); the
     -- importer flow now runs through deckNewSpawnerPanel. Its button summons
-    -- the old, working importer tiles — see showNewDeckSpawner in
-    -- setup_compat.lua for the measured reason. The copied code is a bare
-    -- hash; the tile builds the API URL from it.
+    -- the New Importer tiles — see showNewDeckSpawner in setup_compat.lua.
+    -- The deck builder (malediction.gg/play-network/decks since 2026-12-07)
+    -- copies a full link; the tile requests it as pasted.
     local anyone_skipped = red_key == "none" or blue_key == "none"
     if anyone_skipped then
         UI.setAttribute("deckNewSpawnerPanel", "active", "true")
         UI.setAttribute("tooltipWindow", "active", "true")
         local tip = "To import a deck, visit the official "
-            .. "deckbuilder at https://malediction.play.carde.io/."
-            .. "\n\nAfter you've built your deck, click the "
-            .. "button with three white dots, "
-            .. "then click 'Copy TTS Code'."
-            .. "\n\nWith code in hand, click 'DECK IMPORTER', "
+            .. "deckbuilder at https://malediction.gg/play-network/decks."
+            .. "\n\nAfter you've built your deck, open it, click "
+            .. "'Export Deck', then click 'JSON URL' to copy its link."
+            .. "\n\nWith the link in hand, click 'DECK IMPORTER', "
             .. "left-click the URL input on the importer tile, "
-            .. "paste your code and press 'Import Deck'."
+            .. "paste your link and press 'Import Deck'."
         UI.setAttribute("tooltipText", "text", tip)
     end
     UI.setAttribute("playAgainPanel", "active", "true")

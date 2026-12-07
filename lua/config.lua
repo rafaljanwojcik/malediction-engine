@@ -47,6 +47,12 @@ function Config.printed_echo_cost(name_or_card)
     return 0
 end
 
+---What marks a Deck Importer card's face URL: the old deck builder's image
+---store (carde.io) and, since the builder moved to malediction.gg/play-network
+---(2026-12-07), the game site's own uploads. No card of the mod itself has a
+---face on either.
+Config.IMPORTER_FACE_MARKS = { "cardeio-images", "malediction.gg/wp-content" }
+
 ---Lives in Config (not card_id_map.lua) because that file is generated and
 ---this one loads first; CARD_ID_MAP is read at call time.
 ---@param card_id number|nil
@@ -56,8 +62,12 @@ function Config.map_card_id(card_id, custom_deck)
     if custom_deck then
         for _, sheet in pairs(custom_deck) do
             local face = type(sheet) == "table" and sheet.FaceURL or nil
-            if type(face) == "string" and face:find("cardeio-images", 1, true) then
-                return nil
+            if type(face) == "string" then
+                for _, mark in ipairs(Config.IMPORTER_FACE_MARKS) do
+                    if face:find(mark, 1, true) then
+                        return nil
+                    end
+                end
             end
         end
     end

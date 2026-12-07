@@ -86,19 +86,22 @@ function showDeckSpawner(player)
     end
 end
 
--- v14.2.2 (2026-09-05): the "DECK IMPORTER" button on deckNewSpawnerPanel.
--- Measured 2026-09-05: the deckbuilder's "Copy TTS Code" copies the BARE
--- HASH (site bundle: navigator.clipboard.writeText(n.hash)) and the API
--- still returns hash-form cardType ids, so the author's New Importer tiles
--- — which pass the pasted code verbatim to WebRequest.get and parse
--- string-form cardType — cannot import today's codes at all. The OLD tiles
--- build the URL from the hash, parse hash-form, and were themselves updated
--- in v14.2.2 to tag imported terrain bags Red/Blue Terrain: they are the
--- working path. Summon those. Flip the kind to "new" once carde.io starts
--- issuing full-URL codes with string cardTypes.
+-- The "DECK IMPORTER" button on deckNewSpawnerPanel opens the New Importer
+-- tiles, as the official mod's own showNewDeckSpawner does (owner, 2026-12-07:
+-- "it should work the same as in official mod").
+-- Measured 2026-12-07: the official deck builder moved to
+-- malediction.gg/play-network/decks. Its Export Deck window copies a full
+-- "JSON URL" (https://malediction.gg/wp-json/malediction/v1/deck/<id>/tts) and
+-- the reply carries word card types ("unit", "spell", "attachment", "legacy",
+-- "terrain"). The New Importer tiles pass the pasted link verbatim to
+-- WebRequest.get and read word card types, so they import it; the OLD tiles
+-- build an op-api.carde.io address from the pasted text and read hash-form
+-- types, so they cannot. From 2026-09-05 until this change the button opened
+-- the old tiles, because the old builder then still issued bare hashes. The
+-- old tiles stay reachable through showDeckSpawner.
 function showNewDeckSpawner(player)
     if player and player.color then
-        Setup.show_deck_spawner(player.color)
+        Setup.show_deck_spawner(player.color, "new")
     else
         _stub("showNewDeckSpawner (no player)")
     end
