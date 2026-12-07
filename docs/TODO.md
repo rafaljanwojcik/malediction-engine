@@ -282,23 +282,13 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-**The card set is two official releases behind: the Reinforcement Packs and the two new Seeker decks.** To be scoped
-properly as its own batch of work (owner, 2026-12-07); nothing is built. Measured 2026-12-07 against the deck
-builder's own card data (the `MaledictionCardsDB` object in the page at malediction.gg/play-network/decks, which
-carries each card's text and stats):
-- 34 cards have no row in `data/card_database.json`: 16 units (two are Seekers, Mad Jonru Starving Maw and Nar'Tak
-  Bluebane), 12 spells (6 channels, 6 swifts), 4 items, 2 legacies.
-- 20 skills are new to the engine: Bloodboil, Demand Spell, Discharge Spell, Disruptor, Drained, Echoing, Feverish
-  Study, Graft, Heavy, Invigorated, Mind Drain, Reclaim Spell, Rushdown, Salvage the Flesh, Spellbreaker, Spotter,
-  Stance, Stone's Dominance, Syphon, Tremor. The site's data has the card text but NOT these skills' text: find it
-  (card pages, rulebook) before implementing; no rule is to be guessed.
-- One card was renamed: our "Disciple of Anush-Vah" is "Anush-Vah Disciple" on the site.
-- The official mod (11 November) already has the new units' miniatures (for example Anga Pummeler, Anga Ravager,
-  Abyssal Hybrid, Mad Jonru, Nar'Tak); the cards themselves arrive through the Deck Importer.
-- Today a deck with such cards imports and the game starts with no warning; what happens when one is drawn or
-  played is not measured. A player's deck (In'Gor; Anga Ravager, Anga Pummeler and Anga-Kith Fangs twice each,
-  Expropriate in the sideboard) was the report that found this. Offered and not yet decided: a warning at game
-  start that names the cards the engine does not know.
+**The two new Seeker decks (Nar'Tak, Mad Jonru) are not in the engine: 34 cards, 25 new skills.** Scoped
+2026-12-07 in [dev/new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md); nothing is built. The Reinforcement
+Packs are NOT part of the gap (their 28 cards have been in since September). Found on the way: the Mad Jonru bag's
+CardIDs (18000-18031) collide with cards in our id map, so its cards read as other cards; an imported deck with
+unknown cards starts with no warning; three data differences on older cards to check against the card faces. A
+player's deck (In'Gor with Anga Ravager, Anga Pummeler, Anga-Kith Fangs, Expropriate) was the report that found
+this. Waiting on the owner: the staging and the order.
 
 **The importer's instructions sit under the SETUP READY prompt.** With both seats on "Skip", the Tooltip window with
 the deck builder's address is partly covered by the HUD prompt strip (seen live, 2026-12-07; older than the importer
