@@ -50,6 +50,13 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
+**The extension file does not open by double-click on Windows.** The packaged Windows Claude app (6.x) registers no
+file type (only the `claude://` protocol) and has no Extensions page, so `malediction.mcpb` is installed with Win+R,
+`claude-desktop.exe "%USERPROFILE%\Downloads\malediction.mcpb"` (owner's test, 2026-12-07). macOS opens it by
+double-click (2026-12-06). Options: a small helper file in the release that runs that command (a downloaded script
+may raise a Windows warning), or wait for the app to register the type. Whether dragging the file onto the app window
+works on Windows is not tested. Ask the owner. Source: 2026-12-07.
+
 **A Workshop update is needed before the connector can play the Workshop release.** The release of 2026-12-04
 (`3850136294`, code `312f428f4ee3445b`) was built before `MIRROR_PROTOCOL` existed, and its modules on today's
 mirror host do not reproduce its stamp, so a connector from this branch refuses it (the player is told to update
