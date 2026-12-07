@@ -1,6 +1,7 @@
 # The two new Seeker decks (Nar'Tak, Mad Jonru): scope
 
-Measured 2026-12-07. Only stage 0 is built. Order agreed with the owner: Nar'Tak before Mad Jonru. This is the scope for adding every card the engine does not support.
+Measured 2026-12-07. Stages 0 and 1 (data) are built; no card's rules are. Order agreed with the owner: Nar'Tak
+before Mad Jonru. This is the scope for adding every card the engine does not support.
 
 ## What is missing, and what is not
 
@@ -21,7 +22,7 @@ Measured 2026-12-07. Only stage 0 is built. Order agreed with the owner: Nar'Tak
    them to 92800-92831 in our builds (checked in the release save), so they are unknown, not misread. The Nar'Tak
    bag (17 sheets, CardIDs 18100-19700) collides with nothing. The same patcher also puts the relics re-issued in
    November back on their old ids.
-2. **The seeker menu offers ten Seekers.** `Setup.SEEKERS` in `lua/setup.lua` needs the two new entries.
+2. **The seeker menu offers ten decks.** The file-local `SEEKER_LIST` in `lua/setup.lua` needs the two new rows.
 3. **An imported deck with these cards started with no warning.** Since 2026-12-07 the deck scan names them per
    seat (`Setup.populate_decks_from_table`). Not measured: what the engine does when one is drawn or played.
 
@@ -63,12 +64,23 @@ entries are empty. Rule questions that the text does not settle go to the owner 
   Seekers only; the agent's card texts.
 - Specs per card, live checks per deck, docs, a Workshop release.
 
+## How a card is added
+
+See [adding_cards.md](adding_cards.md) for what must be touched per kind of card and which specs guard it.
+
+**Risks seen for these two decks**
+- Arcane Precision is +RNG in the engine and on its two older cards (checked); Experiment 2, Alekia prints
+  +Accuracy. To settle against the older cards' faces before Alekia is built.
+- Fervor's echo limit is hard-coded to 2 (checked); Knight of the Takras has Fervor 1.
+- Harvest (Warana) and Quicken (For Hate's Sake) are spell keywords the generator does not carry; they must live
+  in the spell definitions.
+
 ## Proposed stages
 
 | Stage | Content | Size |
 |---|---|---|
 | 0 | Guard: a warning at game start that names cards the engine does not know (done 2026-12-07) | small |
-| 1 | Data and plumbing: 34 rows, 25 skill definitions, id maps, the two menu entries. Cards are recognised, effects are not built yet and are named as such | medium |
+| 1 | Data: 34 rows marked `unsupported` (kept out of `CARD_DB` until built), 25 skill definitions, the id rows for both bags (done 2026-12-07). The two menu entries wait until each deck is built | medium |
 | 2 | Nar'Tak deck: 17 cards, 15 new skills | large |
 | 3 | Mad Jonru deck: 17 cards, 10 new skills, the heaviest mechanics (Graft, banish costs, Mastercraft) | large |
 | 4 | Bots and the Hard opponent on both decks | medium |
@@ -89,8 +101,9 @@ Compared field by field with the site (stats and costs all agree). To check agai
 ## The 34 cards
 
 Text as the deck builder gives it (`MaledictionCardsDB` in the page at malediction.gg/play-network/decks). The deck
-column follows the card's faction; the mod's cards carry no names, so two items are not confirmed. Each bag holds 32 cards (64 in all) of 17
-different cards.
+column follows the card's faction; the items' decks were read from the bags (faces matched to the site's images): Intemerate Charm and Anga-Kith
+Fangs are in the Nar'Tak bag, Liastrum Mindcage and Tormented Head in the Mad Jonru bag. Each bag holds 32 cards
+(64 in all) of 17 different cards. Both legacies say "Starting Echo: 20" on the card.
 
 | Card | Id | Deck | Kind | Stats and text |
 |---|---|---|---|---|
@@ -102,10 +115,10 @@ different cards.
 | Chimer Improvement | `CON-138-1-CA` | Mad Jonru | Spell Swift, Basic, 3 echo | Choose one: * During this activation, an ally gains Resistance 2. (Whenever this unit is dealt damage, it suffers 2 fewer damage.) * During this activation, an ally gains Berserk 2. (While this unit's health is lower than or equal to half its  Health, it gets +2 Power.) |
 | Lobotomy | `CON-139-1-CA` | Mad Jonru | Spell Swift, Elite, 3 echo | As a player chooses a unit to activate but before that unit is activated, choose a non-Seeker enemy. That enemy loses all abilities until the end of the activation. |
 | Jonru's Mastercraft | `CON-140-1-CA` | Mad Jonru | Spell Channel, Unique, 3 echo | Choose an ally you own and any number of other allies you own within 3" of it. Defeat those allies and search your deck for a unit that costs up to the total cost of the allies defeated this way. If you do, play it without spending echo and deploy it in the first chosen unit's place equipped with any attachments that unit had. Shuffle your deck. |
-| Intemerate Charm | `ITEM-141-1-CA` | not confirmed | Attachment Item, Unique, 3 echo | This unit gains: Max Health +5: This unit gets +5 Health. Disruptor 3: During this unit's activation and the activation of enemies within 3", spells your opponents play cost 3 extra echo. |
-| Anga-Kith Fangs | `ITEM-142-1-CA` | Nar'Tak (by name) | Attachment Item, Elite, 1 echo | This unit gains: Accuracy +1: This unit gets +1 Accuracy. Relentless: Damage dealt by this unit cannot be prevented, absorbed, or reduced. |
-| Liastrum Mindcage | `ITEM-143-1-CA` | Mad Jonru (by name) | Attachment Item, Elite, 2 echo | This unit gains: Single Minded: During this unit's activation, it can only perform either move or attack actions. It may perform a free action of that kind. |
-| Tormented Head | `ITEM-144-1-CA` | not confirmed | Attachment Item, Unique, 2 echo | This unit gains: Aura of Fear 3: While enemies are within 6", they get -3 Accuracy. Unnerve 2: Whenever a graze is scored against this unit, the attacker's owner discards the top two cards from their deck. |
+| Intemerate Charm | `ITEM-141-1-CA` | Nar'Tak | Attachment Item, Unique, 3 echo | This unit gains: Max Health +5: This unit gets +5 Health. Disruptor 3: During this unit's activation and the activation of enemies within 3", spells your opponents play cost 3 extra echo. |
+| Anga-Kith Fangs | `ITEM-142-1-CA` | Nar'Tak | Attachment Item, Elite, 1 echo | This unit gains: Accuracy +1: This unit gets +1 Accuracy. Relentless: Damage dealt by this unit cannot be prevented, absorbed, or reduced. |
+| Liastrum Mindcage | `ITEM-143-1-CA` | Mad Jonru | Attachment Item, Elite, 2 echo | This unit gains: Single Minded: During this unit's activation, it can only perform either move or attack actions. It may perform a free action of that kind. |
+| Tormented Head | `ITEM-144-1-CA` | Mad Jonru | Attachment Item, Unique, 2 echo | This unit gains: Aura of Fear 3: While enemies are within 6", they get -3 Accuracy. Unnerve 2: Whenever a graze is scored against this unit, the attacker's owner discards the top two cards from their deck. |
 | Corpseleech | `LEG-134-1-CA` | Mad Jonru | Unit, Basic, 2 echo | ACC 1, POW 3/1, RNG 0, SPD 6, DEF 10, HP 7. Mind Drain 2: Whenever an enemy engaged with this unit activates, its owner discards the top two cards of their deck. If a spell was discarded this way, they lose 2 echo. |
 | Preserved Atrocity | `LEG-135-1-CA` | Mad Jonru | Unit, Elite, 6 echo | ACC 2, POW 6/3, RNG 0, SPD 6, DEF 13, HP 18. Drained: This unit is deployed exhausted. |
 | Epitaph Librarian | `LEG-136-1-CA` | Mad Jonru | Unit, Unique, 7 echo | ACC 3, POW 4/2, RNG 8, SPD 4, DEF 12, HP 16. Reclaim Spell: Whenever an enemy is defeated during this unit's activation, you may play a basic or elite spell from its owner's discard pile. If you do, banish that spell after resolving its effects. Death's Whisper: Whenever a unit within 6" is defeated, look at the top card of your deck. You may place it on the bottom of your deck. |

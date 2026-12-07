@@ -2,7 +2,7 @@
   "version": "1.0",
   "source": "https://malediction.gg/content-library/",
   "scraped_at": "2026-03-29 21:14:49",
-  "total_cards": 212,
+  "total_cards": 246,
   "note": "Stats (accuracy, power, range, speed, defense, health) only present on unit/seeker cards. Echo costs filled for all applicable types (165/184; relics and terrain have none). Ability text filled for channels, swifts, most relics, some attachments. Skill definitions (110 skills with per-level descriptions and AP costs) in skill_taxonomy.json.",
   "cards": [
     {
@@ -8964,6 +8964,972 @@
       "echo_cost": 1,
       "ability_text": null,
       "pack": "reinforcement_2026_09"
+    },
+    {
+      "name": "Mad Jonru, Starving Maw",
+      "slug": "mad-jonru-starving-maw",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-133-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "stats": {
+        "accuracy": 3,
+        "power_hit": 5,
+        "power_graze": 3,
+        "range": 0,
+        "speed": 5,
+        "defense": 12,
+        "health": 18
+      },
+      "skills": [
+        {
+          "name": "Graft",
+          "level": 1
+        },
+        {
+          "name": "Necrophage",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Abomination",
+        "Horror",
+        "Seeker",
+        "Unit",
+        "Legendary"
+      ],
+      "card_type": "seeker",
+      "rank": "legendary",
+      "subtypes": [
+        "Abomination",
+        "Horror"
+      ],
+      "echo_cost": 10,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Malwat Cauldron",
+      "slug": "malwat-cauldron",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-134-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "skills": [
+        {
+          "name": "Feverish Study",
+          "level": 1
+        },
+        {
+          "name": "Salvage the Flesh",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Legacy",
+        "Legendary"
+      ],
+      "card_type": "legacy",
+      "rank": "legendary",
+      "echo_cost": 20,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Abyssal Hybrid",
+      "slug": "abyssal-hybrid",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-135-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "stats": {
+        "accuracy": 1,
+        "power_hit": 3,
+        "power_graze": 1,
+        "range": 0,
+        "speed": 5,
+        "defense": 8,
+        "health": 12
+      },
+      "skills": [
+        {
+          "name": "Invigorated",
+          "level": 1
+        },
+        {
+          "name": "Energy Drain",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Abomination",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Abomination"
+      ],
+      "echo_cost": 4,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Chimer Fleshgrafter",
+      "slug": "chimer-fleshgrafter",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-136-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 3,
+        "power_graze": 1,
+        "range": 3,
+        "speed": 6,
+        "defense": 12,
+        "health": 10
+      },
+      "skills": [
+        {
+          "name": "Graft",
+          "level": 1
+        },
+        {
+          "name": "Essence Binder",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Unit",
+        "Elite"
+      ],
+      "card_type": "unit",
+      "rank": "elite",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 5,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Experiment 2, Alekia",
+      "slug": "experiment-2-alekia",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-137-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 5,
+        "power_graze": 2,
+        "range": 10,
+        "speed": 7,
+        "defense": 12,
+        "health": 12
+      },
+      "skills": [
+        {
+          "name": "Transmuter",
+          "level": 1
+        },
+        {
+          "name": "Arcane Precision",
+          "level": 1
+        },
+        {
+          "name": "Flying",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Abomination",
+        "Human",
+        "Unit",
+        "Unique"
+      ],
+      "card_type": "unit",
+      "rank": "unique",
+      "subtypes": [
+        "Abomination",
+        "Human"
+      ],
+      "echo_cost": 8,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Chimer Improvement",
+      "slug": "chimer-improvement",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-138-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Basic"
+      ],
+      "card_type": "swift",
+      "rank": "basic",
+      "echo_cost": 3,
+      "ability_text": "Choose one: * During this activation, an ally gains Resistance 2. (Whenever this unit is dealt damage, it suffers 2 fewer damage.) * During this activation, an ally gains Berserk 2. (While this unit's health is lower than or equal to half its HP, it gets +2 POW.)",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Lobotomy",
+      "slug": "lobotomy",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-139-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Elite"
+      ],
+      "card_type": "swift",
+      "rank": "elite",
+      "echo_cost": 3,
+      "ability_text": "As a player chooses a unit to activate but before that unit is activated, choose a non-Seeker enemy. That enemy loses all abilities until the end of the activation.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Jonru's Mastercraft",
+      "slug": "jonrus-mastercraft",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/CON-140-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Unique"
+      ],
+      "card_type": "channel",
+      "rank": "unique",
+      "echo_cost": 3,
+      "ability_text": "Choose an ally you own and any number of other allies you own within 3 inches of it. Defeat those allies and search your deck for a unit that costs up to the total cost of the allies defeated this way. If you do, play it without spending echo and deploy it in the first chosen unit's place equipped with any attachments that unit had. Shuffle your deck.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Intemerate Charm",
+      "slug": "intemerate-charm",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ITEM-141-1-CA-1024.jpg",
+      "faction": "Order of the Shattered Throne",
+      "skills": [
+        {
+          "name": "Max Health",
+          "level": 5
+        },
+        {
+          "name": "Disruptor",
+          "level": 3
+        }
+      ],
+      "specifications": [
+        "Attachment",
+        "Item",
+        "Unique"
+      ],
+      "card_type": "attachment",
+      "rank": "unique",
+      "echo_cost": 3,
+      "ability_text": null,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Anga-Kith Fangs",
+      "slug": "anga-kith-fangs",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ITEM-142-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "skills": [
+        {
+          "name": "Accuracy",
+          "level": 1
+        },
+        {
+          "name": "Relentless",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Attachment",
+        "Item",
+        "Elite"
+      ],
+      "card_type": "attachment",
+      "rank": "elite",
+      "echo_cost": 1,
+      "ability_text": null,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Liastrum Mindcage",
+      "slug": "liastrum-mindcage",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ITEM-143-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "skills": [
+        {
+          "name": "Single Minded",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Attachment",
+        "Item",
+        "Elite"
+      ],
+      "card_type": "attachment",
+      "rank": "elite",
+      "echo_cost": 2,
+      "ability_text": null,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Tormented Head",
+      "slug": "tormented-head",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ITEM-144-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "skills": [
+        {
+          "name": "Aura of Fear",
+          "level": 3
+        },
+        {
+          "name": "Unnerve",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Attachment",
+        "Item",
+        "Unique"
+      ],
+      "card_type": "attachment",
+      "rank": "unique",
+      "echo_cost": 2,
+      "ability_text": null,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Corpseleech",
+      "slug": "corpseleech",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-134-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "stats": {
+        "accuracy": 1,
+        "power_hit": 3,
+        "power_graze": 1,
+        "range": 0,
+        "speed": 6,
+        "defense": 10,
+        "health": 7
+      },
+      "skills": [
+        {
+          "name": "Mind Drain",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Beast",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Beast"
+      ],
+      "echo_cost": 2,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Preserved Atrocity",
+      "slug": "preserved-atrocity",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-135-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 6,
+        "power_graze": 3,
+        "range": 0,
+        "speed": 6,
+        "defense": 13,
+        "health": 18
+      },
+      "skills": [
+        {
+          "name": "Drained",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Horror",
+        "Unit",
+        "Elite"
+      ],
+      "card_type": "unit",
+      "rank": "elite",
+      "subtypes": [
+        "Horror"
+      ],
+      "echo_cost": 6,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Epitaph Librarian",
+      "slug": "epitaph-librarian",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-136-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "stats": {
+        "accuracy": 3,
+        "power_hit": 4,
+        "power_graze": 2,
+        "range": 8,
+        "speed": 4,
+        "defense": 12,
+        "health": 16
+      },
+      "skills": [
+        {
+          "name": "Reclaim Spell",
+          "level": 1
+        },
+        {
+          "name": "Death's Whisper",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Horror",
+        "Unit",
+        "Unique"
+      ],
+      "card_type": "unit",
+      "rank": "unique",
+      "subtypes": [
+        "Horror"
+      ],
+      "echo_cost": 7,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Body Harvest",
+      "slug": "body-harvest",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-137-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Basic"
+      ],
+      "card_type": "swift",
+      "rank": "basic",
+      "echo_cost": 2,
+      "ability_text": "Banish a unit that has been defeated this activation from your discard pile. If you do, you may search your deck for a unit of its rank or that shares one of its abilities. If you do, you may reveal it and add it to your hand, then shuffle your deck.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Whispers from the Epitaph",
+      "slug": "whispers-from-the-epitaph",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-138-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Elite"
+      ],
+      "card_type": "channel",
+      "rank": "elite",
+      "echo_cost": 3,
+      "ability_text": "Choose one (X is the number of cards in your discard pile): * Look at the top X cards from your deck. Add one to your hand and shuffle the rest into your deck. * An opponent reveals X cards from their hand. You may choose one of the revealed cards for them to discard.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Expropriate",
+      "slug": "expropriate",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-139-1-CA-1024.jpg",
+      "faction": "Legion of the Fallen",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Unique"
+      ],
+      "card_type": "swift",
+      "rank": "unique",
+      "echo_cost": 5,
+      "ability_text": "As a spell is played, banish a card of its rank from your discard pile. If you do, cancel that spell, then you may play that spell without spending echo.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Jonru's Collector",
+      "slug": "jonrus-collector",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/LEG-140-1-CA-1024.jpg",
+      "faction": "Conclave of the Spheres",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 3,
+        "power_graze": 1,
+        "range": 0,
+        "speed": 6,
+        "defense": 11,
+        "health": 12
+      },
+      "skills": [
+        {
+          "name": "Undertaker",
+          "level": 2
+        },
+        {
+          "name": "Echoing",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Horror",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Horror"
+      ],
+      "echo_cost": 3,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Hunter's Scenthound",
+      "slug": "hunters-scenthound",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-127-1-CA-1024-new.jpg",
+      "faction": "Order of the Shattered Throne",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 3,
+        "power_graze": 2,
+        "range": 0,
+        "speed": 8,
+        "defense": 11,
+        "health": 10
+      },
+      "skills": [
+        {
+          "name": "Spotter",
+          "level": 1
+        },
+        {
+          "name": "Clumsy",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Beast",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Beast"
+      ],
+      "echo_cost": 2,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Striga Hunter",
+      "slug": "striga-hunter",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-128-1-CA-1024-new.jpg",
+      "faction": "Order of the Shattered Throne",
+      "stats": {
+        "accuracy": 4,
+        "power_hit": 4,
+        "power_graze": 2,
+        "range": 8,
+        "speed": 5,
+        "defense": 12,
+        "health": 13
+      },
+      "skills": [
+        {
+          "name": "Deadly Shot",
+          "level": 1
+        },
+        {
+          "name": "Spellbreaker",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Unit",
+        "Elite"
+      ],
+      "card_type": "unit",
+      "rank": "elite",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 6,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Helena, Bane of the Striga",
+      "slug": "helena-bane-of-the-striga",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-129-1-CA-1024.jpg",
+      "faction": "Order of the Shattered Throne",
+      "stats": {
+        "accuracy": 4,
+        "power_hit": 5,
+        "power_graze": 3,
+        "range": 0,
+        "speed": 5,
+        "defense": 14,
+        "health": 18
+      },
+      "skills": [
+        {
+          "name": "Demand Spell",
+          "level": 2
+        },
+        {
+          "name": "Heavy",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Unit",
+        "Unique"
+      ],
+      "card_type": "unit",
+      "rank": "unique",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 9,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Break the Striga",
+      "slug": "break-the-striga",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-130-1-CA-1024.jpg",
+      "faction": "Order of the Shattered Throne",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Basic"
+      ],
+      "card_type": "channel",
+      "rank": "basic",
+      "echo_cost": 2,
+      "ability_text": "During this activation, an ally's next attack deals X extra damage, where X is the number of spells in the discard pile of the defender's owner.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Speak no Evil",
+      "slug": "speak-no-evil",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-131-1-CA-1024.jpg",
+      "faction": "Order of the Shattered Throne",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Elite"
+      ],
+      "card_type": "swift",
+      "rank": "elite",
+      "echo_cost": 3,
+      "ability_text": "Choose an enemy that is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "For Hate's Sake",
+      "slug": "for-hates-sake",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/ORD-132-1-CA-1024.jpg",
+      "faction": "Order of the Shattered Throne",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Unique"
+      ],
+      "card_type": "channel",
+      "rank": "unique",
+      "echo_cost": 3,
+      "ability_text": "An ally performs an attack. If an opponent played a channel this activation, this spell gains Quicken and an ally may perform an attack or charge against the active enemy instead. (This spell may be played at any time you could play a swift.)",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Nar'Tak Bluebane",
+      "slug": "nartak-bluebane",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-136-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "stats": {
+        "accuracy": 4,
+        "power_hit": 6,
+        "power_graze": 2,
+        "speed": 8,
+        "defense": 11,
+        "health": 16
+      },
+      "skills": [
+        {
+          "name": "Rushdown",
+          "level": 1
+        },
+        {
+          "name": "Disruptor",
+          "level": 4
+        },
+        {
+          "name": "Nimble",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Seeker",
+        "Unit",
+        "Legendary"
+      ],
+      "card_type": "seeker",
+      "rank": "legendary",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 10,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Guise of the Videre",
+      "slug": "guise-of-the-videre",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-137-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "skills": [
+        {
+          "name": "Stone's Dominance",
+          "level": 1
+        },
+        {
+          "name": "Bloodboil",
+          "level": 1
+        }
+      ],
+      "specifications": [
+        "Legacy",
+        "Legendary"
+      ],
+      "card_type": "legacy",
+      "rank": "legendary",
+      "echo_cost": 20,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Anga Pummeler",
+      "slug": "anga-pummeler",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-138-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 4,
+        "power_graze": 2,
+        "range": 0,
+        "speed": 6,
+        "defense": 11,
+        "health": 12
+      },
+      "skills": [
+        {
+          "name": "Tremor",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Oerikan",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Oerikan"
+      ],
+      "echo_cost": 4,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Anga Ravager",
+      "slug": "anga-ravager",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-139-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "stats": {
+        "accuracy": 4,
+        "power_hit": 4,
+        "power_graze": 2,
+        "range": 0,
+        "speed": 8,
+        "defense": 11,
+        "health": 14
+      },
+      "skills": [
+        {
+          "name": "Relentless",
+          "level": 1
+        },
+        {
+          "name": "Rend",
+          "level": 4
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Unit",
+        "Elite"
+      ],
+      "card_type": "unit",
+      "rank": "elite",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 6,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Ka'Raa, Eyes of Avakra",
+      "slug": "karaa-eyes-of-avakra",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-140-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "stats": {
+        "accuracy": 3,
+        "power_hit": 4,
+        "power_graze": 2,
+        "range": 8,
+        "speed": 6,
+        "defense": 12,
+        "health": 14
+      },
+      "skills": [
+        {
+          "name": "Discharge Spell",
+          "level": 2
+        },
+        {
+          "name": "Syphon",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Oerikan",
+        "Unit",
+        "Unique"
+      ],
+      "card_type": "unit",
+      "rank": "unique",
+      "subtypes": [
+        "Oerikan"
+      ],
+      "echo_cost": 8,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Warana",
+      "slug": "warana",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-141-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Basic"
+      ],
+      "card_type": "channel",
+      "rank": "basic",
+      "echo_cost": 2,
+      "ability_text": "During this activation, an ally's next attack deals 2 extra damage. Harvest 2: Whenever you play a spell, you may discard this card. If you do, reduce the cost of that spell by 2.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Ritual of the Bloodfruit",
+      "slug": "ritual-of-the-bloodfruit",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-142-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "specifications": [
+        "Spell",
+        "Swift",
+        "Elite"
+      ],
+      "card_type": "swift",
+      "rank": "elite",
+      "echo_cost": 3,
+      "ability_text": "Until the end of this activation, an ally gets +1 POW, +2 SPD, and +3 ACC.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Triumph Over Weakness",
+      "slug": "triumph-over-weakness",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-143-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "specifications": [
+        "Spell",
+        "Channel",
+        "Unique"
+      ],
+      "card_type": "channel",
+      "rank": "unique",
+      "echo_cost": 3,
+      "ability_text": "Defeat an ally you own. You may deploy another unit that costs up to its cost plus 3 in its place without spending echo. The deployed unit equips any attachments the defeated unit had.",
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
+    },
+    {
+      "name": "Knight of the Takras",
+      "slug": "knight-of-the-takras",
+      "image_url": "https://malediction.gg/wp-content/uploads/2026/11/PRI-144-1-CA-1024.jpg",
+      "faction": "Primal Blood",
+      "stats": {
+        "accuracy": 2,
+        "power_hit": 4,
+        "power_graze": 2,
+        "speed": 5,
+        "defense": 12,
+        "health": 12
+      },
+      "skills": [
+        {
+          "name": "Fervor",
+          "level": 1
+        },
+        {
+          "name": "Stance",
+          "level": 2
+        }
+      ],
+      "specifications": [
+        "Human",
+        "Unit",
+        "Basic"
+      ],
+      "card_type": "unit",
+      "rank": "basic",
+      "subtypes": [
+        "Human"
+      ],
+      "echo_cost": 5,
+      "pack": "seeker_decks_2026_11",
+      "unsupported": true
     }
   ]
 }

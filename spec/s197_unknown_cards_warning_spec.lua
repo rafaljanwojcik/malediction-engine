@@ -10,6 +10,8 @@ require("lua.config")
 require("lua.state")
 require("lua.events")
 require("lua.cards")
+require("lua.card_id_map")
+require("lua.card_id_map_overrides")
 require("lua.phases")
 require("lua.ui")
 require("lua.setup")
@@ -100,7 +102,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits, "one line, for the one seat with unknown cards")
         assert.is_truthy(hits[1]:find("Red", 1, true))
         assert.is_nil(hits[1]:find("Blue", 1, true))
@@ -121,7 +123,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
         assert.is_truthy(hits[1]:find("Blue", 1, true))
         assert.is_nil(hits[1]:find("Red", 1, true))
@@ -137,7 +139,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        assert.are.equal(0, #lines_with("does not know"))
+        assert.are.equal(0, #lines_with("does not support yet"))
         assert.are.equal(0, #broadcasts)
     end)
 
@@ -150,10 +152,48 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
         assert.is_truthy(hits[1]:find("2 cards", 1, true))
         assert.is_truthy(hits[1]:find("2 with no name", 1, true))
+    end)
+
+    it("names the cards of the Nar'Tak bag, which carry ids and no nicknames", function()
+        -- Data for these cards is in data/card_database.json marked unsupported,
+        -- so gen_card_db.py keeps them out of CARD_DB; their ids are mapped.
+        assert.is_nil(CARD_DB["Anga Pummeler"])
+        assert.are.equal("Anga Pummeler", CARD_ID_MAP[19100])
+        assert.are.equal("Nar'Tak Bluebane", CARD_ID_MAP[18900])
+        local contained = {
+            { CardID = 19100, GUID = "b1", Nickname = "" },
+            { CardID = 19100, GUID = "b2", Nickname = "" },
+            { CardID = 18900, GUID = "b3", Nickname = "" },
+        }
+        local red = make({
+            type = "Deck",
+            guid = "bagD",
+            getGUID = function()
+                return "bagD"
+            end,
+            getName = function()
+                return ""
+            end,
+            getPosition = function()
+                return { x = 0, y = 1, z = -13 }
+            end,
+            _contained_objects = contained,
+        })
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        local hits = lines_with("does not support yet")
+        assert.are.equal(1, #hits)
+        assert.is_truthy(hits[1]:find("Anga Pummeler x2", 1, true))
+        assert.is_truthy(hits[1]:find("Nar'Tak Bluebane", 1, true))
+        assert.is_nil(hits[1]:find("with no name", 1, true))
     end)
 
     it("keeps the unknown cards in the logical deck", function()
@@ -194,6 +234,6 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         _G.CARD_DB = saved
 
         assert.is_true(ok)
-        assert.are.equal(0, #lines_with("does not know"))
+        assert.are.equal(0, #lines_with("does not support yet"))
     end)
 end)

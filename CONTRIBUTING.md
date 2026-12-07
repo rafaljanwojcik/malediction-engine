@@ -91,6 +91,9 @@ balances the slices; after adding slow tests, refresh it with `python scripts/bu
 Start a game the way a player does (game mode, seekers, confirm, start): the steps place objects no later step will.
 `docs/dev/driving_the_game.md` has the programmatic driver for each step and the traps.
 
+Adding a card, a skill or a Seeker deck: `docs/dev/adding_cards.md` lists what must be touched and which specs
+guard it.
+
 A few maintainer tools read the game's own files and expect this checkout to sit inside Tabletop Simulator's data
 folder (`Documents/My Games/Tabletop Simulator`): `gen_card_spawn_db.py`, `build_card_id_map.py`,
 `extract_terrain_textures.py`, `extract_card_samples.py`, `catalog_objects.py`, `sync_save_xmlui.py`. You do not
