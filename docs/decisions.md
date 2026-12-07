@@ -297,9 +297,12 @@ cached the names arrived in time. `Setup.populate_decks_from_table` now skips a 
 
 **A card can have a row before its rules are built: `unsupported = true`** (2026-12-07). The 34 cards of the two
 November 2026 Seeker decks are in `data/card_database.json` with their stats, skills and text, marked
-`"unsupported": true` (and `"pack": "seeker_decks_2026_11"`); `scripts/gen_card_db.py` carries the mark into
-`CARD_DB`. The deck scan names such cards at game start exactly as it names cards with no row. Building a card's
-rules ends with removing its mark, so the marks left are the list of what is not built. The two Seekers are not in
+`"unsupported": true` (and `"pack": "seeker_decks_2026_11"`); the 25 new skills carry the same mark in
+`data/skill_taxonomy.json`, and new levels of older skills wait under `levels_unsupported`. `scripts/gen_card_db.py`
+keeps all of it OUT of `CARD_DB` and `SKILL_DB`, so the engine treats these cards as unknown (the deck scan names
+them at game start) and every census of the tables stays true: with the rows in `CARD_DB`, three guards failed
+at once (rank vocabulary, the equip gate's implemented-or-declared list, the bot's item roles). Building a card's
+rules starts with removing its mark, and those guards then say what is owed. The two Seekers are not in
 the seeker menu until their decks are built. Their CardIDs are in `lua/card_id_map_overrides.lua` (faces matched to
 the deck builder's images, identical pictures); the Mad Jonru ids are the renumbered 92800-92831.
 

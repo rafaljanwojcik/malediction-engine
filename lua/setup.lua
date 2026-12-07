@@ -2641,8 +2641,9 @@ function Setup.populate_decks_from_table()
         string.format("[Setup] Deck scan: player1=%d cards, player2=%d cards", found.player1, found.player2),
         { 0.7, 0.9, 1 }
     )
-    -- 2026-12-07: name the cards the engine has no row for, and those whose row
-    -- is marked `unsupported` (data is in, rules are not built). The official deck
+    -- 2026-12-07: name the cards the engine has no row for. That includes the
+    -- cards marked `unsupported` in data/card_database.json: gen_card_db.py keeps
+    -- them out of CARD_DB until their rules are built. The official deck
     -- builder offers cards newer than the engine's set (the two Seeker decks of
     -- November 2026), and a deck holding them used to start with no word about
     -- it. The cards stay in the logical deck: the physical deck holds them, and
@@ -2651,8 +2652,7 @@ function Setup.populate_decks_from_table()
         for _, seat in ipairs({ { "player1", "Red" }, { "player2", "Blue" } }) do
             local counts, order, unnamed, total = {}, {}, 0, 0
             for _, name in ipairs(State.players[seat[1]].deck) do
-                local row = CARD_DB[name]
-                if not row or row.unsupported then
+                if not CARD_DB[name] then
                     total = total + 1
                     if name == "" then
                         unnamed = unnamed + 1

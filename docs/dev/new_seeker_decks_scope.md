@@ -69,7 +69,7 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 | Stage | Content | Size |
 |---|---|---|
 | 0 | Guard: a warning at game start that names cards the engine does not know (done 2026-12-07) | small |
-| 1 | Data: 34 rows marked `unsupported`, 25 skill definitions, the id rows for both bags (done 2026-12-07). The two menu entries wait until each deck is built | medium |
+| 1 | Data: 34 rows marked `unsupported` (kept out of `CARD_DB` until built), 25 skill definitions, the id rows for both bags (done 2026-12-07). The two menu entries wait until each deck is built | medium |
 | 2 | Nar'Tak deck: 17 cards, 15 new skills | large |
 | 3 | Mad Jonru deck: 17 cards, 10 new skills, the heaviest mechanics (Graft, banish costs, Mastercraft) | large |
 | 4 | Bots and the Hard opponent on both decks | medium |
