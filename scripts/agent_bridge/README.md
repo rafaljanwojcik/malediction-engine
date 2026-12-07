@@ -34,7 +34,10 @@ For the Claude desktop app on Windows or macOS, without a terminal, Python or gi
    Python when the computer has none that fits), so it needs the internet and may take a minute or two.
 4. Quit the Claude app completely and start it again, then play as below.
 
-After an update of the Workshop mod, install the newest `malediction.mcpb` the same way (it replaces the old one).
+You do not have to reinstall after every update of the Workshop mod: the connector reads the game's code from the
+mod on your computer. Reinstall when the game says the connector is out of date (the pairing is refused and Claude
+tells you), by installing the newest `malediction.mcpb` the same way; it replaces the old one. A newer file may also
+play a little better, because Claude's notes on the cards come with it.
 If Tabletop Simulator keeps its mods outside its usual folders, choose the mod's `.json` file under the extension's
 **Mod file** setting.
 
@@ -71,9 +74,8 @@ terminal:
 > Set up the Malediction connector from https://github.com/rafaljanwojcik/malediction-engine (clone it if needed,
 > run scripts/agent_bridge/install.py, fix any problem it reports), then tell me to restart the Claude app.
 
-**Do this again after every update of the Workshop mod** (`git pull`, the installer, restart the Claude app): the
-connector reads the game's code from the mod on your computer, and the mod and the connector have to speak the same
-version.
+**Do this again when the game says the connector is out of date** (`git pull`, the installer, restart the Claude
+app): the connector reads the game's code from the mod on your computer, so most mod updates need nothing from you.
 
 What the installer does:
 

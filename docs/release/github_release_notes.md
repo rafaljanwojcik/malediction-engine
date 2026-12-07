@@ -25,5 +25,9 @@ Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 - It runs on your computer and reads the game's code from the Workshop mod.
 - Claude sees only what a player in its seat could see: never your hand, the deck order or a face-down bid.
-- After an update of the Workshop mod, install the newest file from this page the same way.
+- You do not have to reinstall after every update of the Workshop mod. If the game says the connector is out of
+  date, install the newest file from this page the same way.
+- The install screen warns that the extension can access your computer and is not verified by Anthropic. Claude
+  shows that for every extension from outside its own directory. This one is open source (this repository) and
+  talks only to the game on your own computer.
 - Clash 1v1 only. The project is in development: report problems under Issues.

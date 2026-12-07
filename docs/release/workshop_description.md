@@ -2,11 +2,8 @@
 
 **Malediction: Rules Engine.** An optional automated referee for Clash, plus bots to learn against.
 
-This is the official Malediction mod with one addition: a **Rules engine** switch in the main menu.
-
-**Switch it OFF** (the default) and you are playing the official mod: every mode plays as it always has.
-
-**Switch it ON** and Clash (Standard Duel) runs on an automated rules engine:
+This is the official Malediction mod with an automated **rules engine** added. It is on when you open the table
+(the **Rules engine** switch in the main menu), and Clash (Standard Duel) runs on it:
 - **Setup, guided:** seekers, terrain and husk placement (with keep-out zones shown), mulligan, the setup bid,
   deployment.
 - **Every round, handled:** refresh, the initiative bid, activations and AP, movement ranges and paths, line of
@@ -24,9 +21,9 @@ This is the official Malediction mod with one addition: a **Rules engine** switc
 - **Hard:** an AI opponent you pair with. Claude plays Blue from the Claude desktop app; you pair it by typing the
   code it shows in the chat.
 
-**Setting up Hard** (Windows and macOS): download one file, `malediction.mcpb`, from
-https://github.com/rafaljanwojcik/malediction-engine/releases and install it in the Claude desktop app. The page
-has the steps for each system.
+**Setting up Hard** (Windows and macOS): download the installer from
+https://github.com/rafaljanwojcik/malediction-engine/releases, double-click it (on Windows, double-click the helper
+file beside it) and click Install in the Claude desktop app. The page has the steps for each system.
 
 **Tested on Windows and macOS:** hot seat, online 1v1 and all three bots.
 
