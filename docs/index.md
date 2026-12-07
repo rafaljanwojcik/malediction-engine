@@ -65,6 +65,7 @@
 | Document | Description |
 |---|---|
 | [adding_cards.md](dev/adding_cards.md) | What must be touched to add a card, a skill or a Seeker deck: the home of each kind of rule, the specs that guard it, the bots' tables, known traps |
+| [nartak_deck_plan.md](dev/nartak_deck_plan.md) | Build plan for the Nar'Tak deck: design per mechanic, the two generic prompts, the serial stages, the builder's rule rulings, risks |
 | [new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md) | Scope for the Nar'Tak and Mad Jonru decks: the 34 cards with their text, the 25 new skills, what blocks them today, proposed stages |
 | [workshop_release.md](dev/workshop_release.md) | The Workshop item, what the game's upload dialog does, and the routine for each official mod update |
 | [Mod-side patches](dev/mod_patches.md) | Out-of-band fixes to the Workshop mod JSON (must re-apply after Workshop updates) **plus the full post-update reconcile runbook**. Covers `fix_max_health_bump.py`, `disable_standee_hp_clicks.py`, `fix_pack_card_ids.py` (S34 — pack CardID renumber, all three with `ModIntegrity` on-load detection), `fix_card_name_typos.py` (cosmetic, S7), the two macOS fixes `fix_stray_zero_scale_object.py` (a NaN object that made every click miss) and `fix_table_render_artifacts.py` (table parts drawn over the mat), and `sync_save_xmlui.py`. Also records what a disk reload is/isn't needed for (measured S20). |
