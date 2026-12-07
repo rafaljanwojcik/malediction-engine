@@ -1,6 +1,6 @@
 # The two new Seeker decks (Nar'Tak, Mad Jonru): scope
 
-Measured 2026-12-07. Nothing is built. This is the scope for adding every card the engine does not support.
+Measured 2026-12-07. Only stage 0 is built. Order agreed with the owner: Nar'Tak before Mad Jonru. This is the scope for adding every card the engine does not support.
 
 ## What is missing, and what is not
 
@@ -22,8 +22,8 @@ Measured 2026-12-07. Nothing is built. This is the scope for adding every card t
    bag (17 sheets, CardIDs 18100-19700) collides with nothing. The same patcher also puts the relics re-issued in
    November back on their old ids.
 2. **The seeker menu offers ten Seekers.** `Setup.SEEKERS` in `lua/setup.lua` needs the two new entries.
-3. **An imported deck with these cards starts with no warning.** Not measured: what the engine does when one is
-   drawn or played.
+3. **An imported deck with these cards started with no warning.** Since 2026-12-07 the deck scan names them per
+   seat (`Setup.populate_decks_from_table`). Not measured: what the engine does when one is drawn or played.
 
 ## Skills
 
@@ -67,7 +67,7 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 
 | Stage | Content | Size |
 |---|---|---|
-| 0 | Guard: a warning at game start that names cards the engine does not know | small |
+| 0 | Guard: a warning at game start that names cards the engine does not know (done 2026-12-07) | small |
 | 1 | Data and plumbing: 34 rows, 25 skill definitions, id maps, the two menu entries. Cards are recognised, effects are not built yet and are named as such | medium |
 | 2 | Nar'Tak deck: 17 cards, 15 new skills | large |
 | 3 | Mad Jonru deck: 17 cards, 10 new skills, the heaviest mechanics (Graft, banish costs, Mastercraft) | large |
