@@ -597,6 +597,9 @@ local function _create_on_activate_aura_handler(effect, def)
         local src = effect.unit_id
         local amt = effect.level
         local queue = type(data.continuations) == "table" and amt ~= nil and amt > 0
+        -- S198 F3: Dire / Noxious Fumes are the aura source's own ability, so their damage is
+        -- dealt by it; `dealt_by` is read only by Relentless (Combat.apply_damage).
+        local dmg_ctx = { dealt_by = src }
         if def.effect == "recover_health" then
             if queue then
                 -- Death Throes' reading: the trigger fired when the
@@ -617,7 +620,7 @@ local function _create_on_activate_aura_handler(effect, def)
                         done()
                         return
                     end
-                    Combat.apply_damage(tid, amt, nil, function()
+                    Combat.apply_damage(tid, amt, dmg_ctx, function()
                         if State.units[tid] and Combat.check_defeat(tid) then
                             Combat.process_defeat(tid, src, done)
                         else
@@ -626,7 +629,7 @@ local function _create_on_activate_aura_handler(effect, def)
                     end)
                 end)
             else
-                Combat.apply_damage(tid, amt)
+                Combat.apply_damage(tid, amt, dmg_ctx)
                 if State.units[tid] and Combat.check_defeat(tid) then
                     Combat.process_defeat(tid, src)
                 end
@@ -853,8 +856,10 @@ local function _create_on_defeat_handler(effect, def)
                 -- Sync fallback: 2-arg process_defeat (no on_complete), or Gift
                 -- of Flesh's direct on_unit_defeated fire. Bare loop — Persist /
                 -- Protection cannot fire here, behavior unchanged from pre-async.
+                -- S198 F2: `dealt_by` (read only by Relentless) -- the dying unit deals it, as the
+                -- async arm's `source_unit_id` says; no other reader of this arm changes.
                 for _, tid in ipairs(targets) do
-                    Combat.apply_damage(tid, lvl)
+                    Combat.apply_damage(tid, lvl, { dealt_by = data.unit_id })
                     if State.units[tid] and Combat.check_defeat(tid) then
                         Combat.process_defeat(tid, killer)
                     end

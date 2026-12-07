@@ -1793,7 +1793,8 @@ _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callb
                                         Combat.apply_damage_seq(
                                             splash_targets,
                                             3,
-                                            { source = "skill_splash" },
+                                            -- S198 F2: `dealt_by`, read only by Relentless
+                                            { source = "skill_splash", dealt_by = unit_id },
                                             unit_id,
                                             done
                                         )

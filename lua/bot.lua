@@ -1627,9 +1627,15 @@ do
     end
 
     ---The static damage-time picture of `t`: { reduce, phasing, prevent,
-    ---frailty, floor } (see the section header).
-    local function _defence(t)
+    ---frailty, floor } (see the section header). S198 fix round (F1): with
+    ---`a`, the attacker, and `a` RELENTLESS ("Damage dealt by this unit
+    ---cannot be prevented, absorbed, or reduced"; Combat.is_relentless, the
+    ---engine's own read) the reduce / phasing / prevent terms are zero --
+    ---Frailty (an increase) and the floor (a health floor, builder's ruling)
+    ---stay. Without `a` (a reflected or self damage read): as before.
+    local function _defence(t, a)
         local d = { reduce = 0, phasing = false, prevent = 0, frailty = 0, floor = nil }
+        local relentless = a ~= nil and Combat and Combat.is_relentless and Combat.is_relentless(a, t) or false
         d.phasing = _live_level(t, "Phasing") > 0
         d.reduce = _live_level(t, "Resistance") + _live_level(t, "Shielded")
         local aura = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["_GuardiansAegis_ResistAura"]
@@ -1664,6 +1670,9 @@ do
                     d.floor = math.max(d.floor or 0, data.floor or 1)
                 end
             end
+        end
+        if relentless then
+            d.reduce, d.phasing, d.prevent = 0, false, 0
         end
         return d
     end
@@ -1763,7 +1772,7 @@ do
             raw[cls] = math.max(0, raw[cls] + add)
         end
 
-        local dfn = _defence(t)
+        local dfn = _defence(t, a)
         local devastate = _live_level(a, "Devastate")
         local rend = 0
         if kind == "melee" and Actions and Actions.melee_hits_by and Actions.melee_hits_by(a, t) >= 1 then
@@ -5532,7 +5541,7 @@ do
         -- targets and away from Phasing ones (PP.target_bias).
         local a = State.units[attacker]
         if t and a and Bot._PP and Bot.tuned(a.owner, "target_value") then
-            s = s + Bot._PP.target_bias(target_id)
+            s = s + Bot._PP.target_bias(target_id, attacker)
         end
         return s
     end
@@ -6780,6 +6789,8 @@ do
             if not (_own(u, pk) and src and src.owner ~= pk and amount > 0 and tctx.source == "attack") then
                 return {}
             end
+            -- S198 F1: no attacker passed -- reflected damage is never Relentless (builder's
+            -- ruling: the resolver's apply carries no source unit), so the reductions apply.
             local back = amount - (_defence(tctx.source_unit_id).reduce or 0)
             if back < (tonumber(src.health) or math.huge) then
                 return {}
@@ -14311,9 +14322,8 @@ do
             ["Clean Strike"] = "attack",
             ["Arcane Precision"] = "ranged",
             ["Penance"] = "attack",
-            -- S198: Anga-Kith Fangs is decided by its first skill, Accuracy; listed so a
-            -- Relentless-first item would read as what it is.
-            ["Relentless"] = "attack",
+            -- S198 fix round (F6): no "Relentless" row. Anga-Kith Fangs, the only item printing
+            -- it, is decided by its first skill (Accuracy: "attack"); a row nothing reads is not kept.
             ["Flying"] = "mobility",
             ["Speed"] = "mobility",
             ["Phasing"] = "mobility",
@@ -19372,7 +19382,8 @@ do
         ["Rend"] = "buff",
         ["Clean Strike"] = "buff",
         ["Brutal Charge"] = "buff",
-        ["Relentless"] = "buff", -- S198: a passive attack buff
+        -- S198 fix round (F6): no "Relentless" row -- these copy from UNIT cards (Soul Tethering,
+        -- Necrophage) and no supported unit prints it; add it with a test when Anga Ravager lands.
         ["Persist"] = "guard",
         ["Resistance"] = "guard",
         ["Phasing"] = "guard",
@@ -19451,7 +19462,7 @@ do
         if hp <= 0 then
             return 0
         end
-        local okd, def = pcall(_defence, tid)
+        local okd, def = pcall(_defence, tid, aid) -- S198 F1: a Relentless attacker
         if not okd or type(def) ~= "table" then
             def = { reduce = 0, phasing = false, prevent = 0, frailty = 0, floor = nil }
         end
@@ -21005,13 +21016,15 @@ do
     ---Frailty) and an armed health floor. `result_type` is the attack's
     ---("hit", "graze", ...) or nil for spell / legacy damage. Not modelled:
     ---what a player may still answer with (Protection, a swift).
-    function S3.landed(tid, amount, result_type)
+    ---S198 fix round (F1): `attacker_id`, the unit dealing it (nil for spell /
+    ---legacy damage): a Relentless one is not reduced or prevented (_defence).
+    function S3.landed(tid, amount, result_type, attacker_id)
         local t = State.units[tid]
         amount = tonumber(amount) or 0
         if not t or amount <= 0 then
             return 0
         end
-        local ok, def = pcall(_defence, tid)
+        local ok, def = pcall(_defence, tid, attacker_id)
         if not ok or type(def) ~= "table" then
             return amount
         end
@@ -21127,7 +21140,7 @@ do
         -- A Knockback is answered BEFORE its own hit lands (registry.lua
         -- passes the hit as context.pending_damage): a hit that defeats the
         -- target makes every push moot.
-        local pending = S3.landed(tid, ctx.pending_damage, ctx.pending_result)
+        local pending = S3.landed(tid, ctx.pending_damage, ctx.pending_result, ctx.attacker_id)
         if pending > 0 and type(t.health) == "number" and pending >= t.health then
             return 0
         end
@@ -21956,7 +21969,7 @@ do
             return out
         end
         local hp = tonumber(t.health) or 0
-        local okd, def = pcall(_defence, tid)
+        local okd, def = pcall(_defence, tid, aid) -- S198 F1: a Relentless attacker
         if not okd or type(def) ~= "table" then
             def = { reduce = 0, phasing = false, prevent = 0, frailty = 0, floor = nil }
         end
@@ -26788,10 +26801,16 @@ do
 
     ---Normal's _target_score tie-break (health inches; lower is better): a
     ---Phasing target reads TARGET_TIE worse, a squishy one TARGET_TIE better.
+    ---S198 fix round (F1): not the Phasing term for a Relentless `attacker_id`
+    ---(its graze "cannot be prevented").
     ---@return number
-    function PP.target_bias(tid)
+    function PP.target_bias(tid, attacker_id)
         local b = 0
-        if PP.has(tid, "Phasing") then
+        local relentless = attacker_id ~= nil
+            and Combat
+            and Combat.is_relentless
+            and Combat.is_relentless(attacker_id, tid)
+        if PP.has(tid, "Phasing") and not relentless then
             b = b + Bot.TUNE.TARGET_TIE
         end
         if PP.is_squishy(tid) then

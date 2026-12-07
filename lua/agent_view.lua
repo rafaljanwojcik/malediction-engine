@@ -10426,22 +10426,38 @@ do
     ---Applied (Bot.attack_profile's _defence): Resistance, Shielded (while refreshed), Guardian's Aegis (-1 from each
     ---bearer near it), Phasing (attacks: a graze does 0), an armed ward (the first damage), Frailty, an armed health
     ---floor. Not applied (a choice at the table): Persist, a nearby ally's Protection, Andravon's Protection.
-    function AB.damage_mods(t)
+    ---S198 fix round (F1): with `attacker_id`, a Relentless attacker (Combat.is_relentless: its damage "cannot be
+    ---prevented, absorbed, or reduced"), every reduction, prevention and absorb is named as not applying, with the
+    ---reason; Frailty, a health floor, Persist and Distract are unchanged. Without it: as before.
+    function AB.damage_mods(t, attacker_id)
         local out = {}
         local u = State.units[t]
         if not u then
             return out
         end
-        local function add(name, applied, note)
+        local rl = nil
+        if attacker_id ~= nil and Combat and Combat.is_relentless then
+            local okr, isr = pcall(Combat.is_relentless, attacker_id, t)
+            if okr and isr then
+                rl = "not available: "
+                    .. AB.code(attacker_id)
+                    .. " is Relentless (its damage cannot be prevented, absorbed or reduced)"
+            end
+        end
+        ---A reduction, prevention or absorb: as given, or not applying against a Relentless attacker.
+        local function add(name, applied, note, beaten)
+            if beaten and rl then
+                applied, note = false, rl
+            end
             out[#out + 1] = { name = name, applied = applied, note = note }
         end
         local res = live_level(t, "Resistance")
         if res > 0 then
-            add("Resistance " .. res, true, "-" .. res .. " per damage")
+            add("Resistance " .. res, true, "-" .. res .. " per damage", true)
         end
         local sh = live_level(t, "Shielded")
         if sh > 0 then
-            add("Shielded " .. sh, true, "-" .. sh .. " per damage while refreshed")
+            add("Shielded " .. sh, true, "-" .. sh .. " per damage while refreshed", true)
         end
         local aura = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["_GuardiansAegis_ResistAura"]
         if aura then
@@ -10453,25 +10469,32 @@ do
                         add(
                             "Guardian's Aegis from " .. AB.code(uid),
                             true,
-                            "-" .. tostring(aura.reduction or 1) .. " per damage"
+                            "-" .. tostring(aura.reduction or 1) .. " per damage",
+                            true
                         )
                     end
                 end
             end
         end
         if live_level(t, "Phasing") > 0 then
-            add("Phasing", true, "a graze of an attack does 0")
+            add("Phasing", true, "a graze of an attack does 0", true)
         end
         for _, rec in ipairs(State.activation_spell_effects or {}) do
             local data = type(rec) == "table" and rec.data
             if type(data) == "table" and data.target_id == t then
                 if rec.kind == "prevent_damage" then
-                    add("a ward (prevents " .. tostring(data.prevention or 0) .. ")", true, "the first damage only")
+                    add(
+                        "a ward (prevents " .. tostring(data.prevention or 0) .. ")",
+                        true,
+                        "the first damage only",
+                        true
+                    )
                 elseif rec.kind == "resonant_guard" then
                     add(
                         "Resonant Guard (prevents " .. tostring(data.spell_count or 0) .. ")",
                         true,
-                        "the first damage only"
+                        "the first damage only",
+                        true
                     )
                 elseif rec.kind == "apply_frailty" then
                     add(
@@ -10505,7 +10528,8 @@ do
                     add(
                         "Protection on " .. AB.code(uid),
                         false,
-                        "it may absorb the damage (" .. times .. " per activation: Protection " .. plv .. ")"
+                        "it may absorb the damage (" .. times .. " per activation: Protection " .. plv .. ")",
+                        true
                     )
                 end
             end
@@ -10518,7 +10542,8 @@ do
             add(
                 "Andravon's Protection",
                 false,
-                "its owner may discard a card (hand " .. hn .. ") to prevent up to 3 damage from that source"
+                "its owner may discard a card (hand " .. hn .. ") to prevent up to 3 damage from that source",
+                true
             )
         end
         -- round 16 (review13a E2): Distract of the target or a refreshed ally within 1" (a choice at the table)
@@ -10538,7 +10563,8 @@ do
             add(
                 "Divine Retribution",
                 false,
-                "when an attack's damage on it is fully prevented, it may attack that attacker"
+                "when an attack's damage on it is fully prevented, it may attack that attacker",
+                true
             )
         end
         return out
@@ -18040,10 +18066,13 @@ do
             end
         end
         -- the defender's damage modifiers: which the numbers above include (Bot.attack_profile) and which not
-        local mods = AB.damage_mods(t)
+        -- S198 F1: with the attacker, so a Relentless one's ignored modifiers say so
+        local mods = AB.damage_mods(t, a)
         if #mods > 0 then
             lines[#lines + 1] = "  damage modifiers on " .. AB.code(t) .. ": " .. mods_line(mods)
         end
+        local okrl, relentless = pcall(Combat.is_relentless, a, t)
+        relentless = okrl and relentless == true
         -- round 16 (review13a E2): the kill chance if a refreshed Distract holder turns a lethal hit into a critical
         -- graze (the engine's Templates.distract_damage: 1 plus the attack's named extra)
         local dh = AB.distract_holders(t)
@@ -18063,7 +18092,8 @@ do
         end
         -- review5 item 7: who may absorb (Protection), a heal on its own hits (Energy Drain), Tempest's line
         local abs = AB.protection_absorbers(t)
-        if #abs > 0 then
+        -- S198 F1: a Relentless attacker's damage "cannot be ... absorbed" (the modifiers line says why)
+        if #abs > 0 and not relentless then
             local pn = {}
             for _, x in ipairs(abs) do
                 pn[#pn + 1] = AB.code(x.uid) .. " (Protection " .. x.level .. ", hp " .. x.hp .. ")"

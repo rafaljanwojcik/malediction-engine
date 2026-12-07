@@ -66,9 +66,17 @@ the Rend / Devastate bonus in `templates.lua`). Wards and Resonant Guard return 
 they stay armed. Caldera's Fist offers only its plus 2 against Relentless. Diehard (`floor_health`) is kept, like
 Persist. Rend / Devastate now pass `{ source_unit_id = bearer }` (no `source`, so the attack-only readers are
 unchanged); Trial of Stone's two swings now carry their swinger; Rebounding Throw, Divine Retribution and Tempest
-Scepter already did. Dire and Noxious Fumes were left alone (not "dealt by this unit" in the Relentless sense; no
-Relentless unit carries them). The census in `spec/s198_relentless_spec.lua` is a source census (every
+Scepter already did. The census in `spec/s198_relentless_spec.lua` is a source census (every
 `on_damage_about_to_be_dealt` registration in the shipped modules, classified) plus the board test.
+
+*Fix round (2026-12-07):* the "dealt by this unit" ruling below (F2 + F3) replaced the reading that left Dire and
+Noxious Fumes alone: Bombardment's splash, Dire, Noxious Fumes, Death Throes' sync arm and Trapjaw Chain now pass
+`dealt_by = unit` (read only by Relentless; nothing else changes). Caldera's Fist no longer prompts the seat whose
+unit suffers a Relentless hit. The bot's damage model (`bot.lua` `_defence`, `M5.kill_p`, Fang's read, the
+Knockback pending-hit read, the Phasing tie-break) and the agent view (`AB.damage_mods(t, a)`, the odds lines)
+read a Relentless attacker; tests in `spec/s198_relentless_bot_spec.lua`. The census is a source census with a
+limit: registrations through a variable event name are pinned per file, and one split over lines or made through
+an alias of `Events.on` is not seen (`docs/decisions.md`).
 
 **Spotter (M to L)**, `BUILTIN_SKILLS`. Pinpoint is read in `lua/combat.lua` (ranged) and `lua/movement.lua`
 (charge declaration), both passing `{ ignore_units = true }` to `Movement.has_los_to_base`. Add a helper such as
@@ -222,8 +230,19 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
    fewer", Price of Devotion ("Prevent"). It does not beat effects that do not use those words: Persist ("survives
    with 1 health"), and Distract and Disembody (they change the attack's result, not the damage).
 2. A ward is not offered and not spent against Relentless damage.
-3. Rend's extra damage is damage dealt by the unit (the text says "it deals 4 extra damage"). Other triggered
-   damage counts only where its text says the unit deals it; each is read when built.
+3. Rend's extra damage is damage dealt by the unit (the text says "it deals 4 extra damage"). *Superseded by
+   3a for other triggered damage.*
+   - 3a. (fix round, 2026-12-07) **Damage caused by a unit's own attack or by one of its own abilities is dealt
+     by that unit**, whether the text says "deals" or "suffers": Rend, Devastate, Death Throes, Overrun,
+     Relocate, Soul Tithe, Bombardment's splash, Dire, Noxious Fumes, Trapjaw Chain. Damage from spells its
+     owner plays, hazards, legacies and reflected damage (Retribution) is not.
+   - 3b. **Self-damage is never Relentless** (Penance, Decaying, Recoil, Fang's cost).
+   - 3c. **Diehard** ("health cannot be reduced below 1") is not beaten: a floor on health, read like Persist.
+   - 3d. **Relentless is read when the damage starts**: if the attacker's own Caldera's Fist destroys its
+     Anga-Kith Fangs for +2 during that hit, the hit stays Relentless (FAQ p24-25, a destroyed item's bonus no
+     longer applies, is the argument for the other reading).
+   - 3e. **Caldera's Fist** does not prompt the seat whose unit suffers a Relentless hit (its only option left
+     would be +2 on its own unit).
 4. **Disruptor**: on one unit only the highest applies (rulebook, same ability twice on a unit). Two different
    bearers both apply, so they add up. The 3-inch check is made when the spell is priced (as Catalyst is read). A
    free cast stays free; X-cost and other extra costs still pay the surcharge. Add the surcharge first, then

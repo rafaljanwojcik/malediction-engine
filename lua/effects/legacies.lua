@@ -3333,8 +3333,15 @@ function Legacies._register_calderas_fist(player_key)
                         local mods
                         if payload.relentless then
                             -- S198: Relentless damage "cannot be ... reduced": the
-                            -- "2 fewer" half is not offered; "2 extra" still is.
-                            mods = { 2 }
+                            -- "2 fewer" half is not offered; "2 extra" still is on the
+                            -- attacker's own items. Fix round F4: an item on the unit
+                            -- SUFFERING the hit offers nothing -- its only option left
+                            -- would be +2 to its own damage, so no prompt for it.
+                            if is_own_attack and c.unit_id == payload.source_unit_id then
+                                mods = { 2 }
+                            else
+                                mods = {}
+                            end
                         elseif is_own_attack and c.unit_id == payload.source_unit_id then
                             mods = { 2, -2 }
                         else

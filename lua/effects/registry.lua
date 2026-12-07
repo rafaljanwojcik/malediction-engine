@@ -1621,9 +1621,12 @@ function EffectRegistry._arm_trapjaw(unit_id, occurrence)
             -- after the call). The async arm is wired now so converting
             -- force_pull later needs no change here.
             local victim_id = data.unit_id
+            -- S198 F3: the bearer's own ability ("pulled by it"), so the bearer deals it;
+            -- `dealt_by` is read only by Relentless (Combat.apply_damage).
+            local dmg_ctx = { dealt_by = unit_id }
             if data.continuations then
                 table.insert(data.continuations, function(done)
-                    Combat.apply_damage(victim_id, 3, nil, function()
+                    Combat.apply_damage(victim_id, 3, dmg_ctx, function()
                         if State.units[victim_id] and Combat.check_defeat(victim_id) then
                             Combat.process_defeat(victim_id, unit_id, done)
                         else
@@ -1632,7 +1635,7 @@ function EffectRegistry._arm_trapjaw(unit_id, occurrence)
                     end)
                 end)
             else
-                Combat.apply_damage(victim_id, 3)
+                Combat.apply_damage(victim_id, 3, dmg_ctx)
                 if State.units[victim_id] and Combat.check_defeat(victim_id) then
                     Combat.process_defeat(victim_id, unit_id)
                 end

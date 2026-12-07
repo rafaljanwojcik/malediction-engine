@@ -11,6 +11,12 @@
 --   3. Damage INCREASES still apply to Relentless damage.
 --   4. A ward is not offered and not spent against Relentless damage.
 --   5. Rend's and Devastate's extra damage is damage dealt by the attacking unit.
+--   6. (fix round F2 + F3) Damage from a unit's own attack or own ability is dealt by that unit, "deals"
+--      or "suffers" alike (Bombardment's splash, Dire, Noxious Fumes, Death Throes, Trapjaw Chain, ...);
+--      a unit's damage to itself never is; spells, hazards and reflected damage (Retribution) are not.
+--   7. (fix round F4) Caldera's Fist: no prompt for an item on the unit suffering a Relentless hit.
+--   8. (fix round F5) Relentless is read when the damage starts; destroying the Fangs for Caldera's +2
+--      during that hit leaves it Relentless.
 --
 -- The flag is computed once at the top of Combat.apply_damage (Combat.is_relentless on the
 -- context's source unit) and carried on the pipeline payload and on both window contexts that
@@ -349,7 +355,9 @@ describe("S198 R1 -- each mitigator: control reduces, Relentless lands in full",
         assert.are.equal(1, #State.players.player2.hand, "no card was discarded for nothing")
     end)
 
-    it("Caldera's Fist: the '2 fewer' half is not offered; the '+2' half still is and applies", function()
+    it("Caldera's Fist (defender's seat): offered against a plain hit, not raised against a Relentless one", function()
+        -- Fix round F4: with the "2 fewer" option gone, the defender's seat would be asked only whether
+        -- to add 2 to the damage its own unit suffers; the prompt is not raised for that.
         card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("T", "player2", { 1.5, 1, 0 }, RAIDER)
         assert.is_true(Legacies.register("player2", "Caldera's Fist"))
@@ -373,9 +381,33 @@ describe("S198 R1 -- each mitigator: control reduces, Relentless lands in full",
                 return { card_name = d.context.options[1].name }
             end,
         })
+        assert.are.equal(1, hit("T", 4, attack_ctx("A")))
+        assert.is_false(has(seen, "calderas_fist"), "not raised: its only option would be +2 on its own unit")
+        assert.is_nil(offered, "no options were put to the defender's seat")
+        assert.are.equal(8, State.units.T.health, "4, nothing reduced, nothing added")
+        assert.is_true(has(State.units.T.attachments, "Scout's Boots"), "the item was not destroyed")
+    end)
+
+    it("Caldera's Fist (attacker's seat): the '+2' half is still offered on a Relentless hit and applies", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, RAIDER)
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        fangs("A")
+        local offered
+        local seen = answer({
+            calderas_fist = function(d)
+                offered = d.context.options
+                for _, o in ipairs(d.context.options) do
+                    if o.label:find("Fangs", 1, true) then
+                        return { card_name = o.name }
+                    end
+                end
+                return nil
+            end,
+        })
         hit("T", 4, attack_ctx("A"))
-        assert.is_true(has(seen, "calderas_fist"), "the +2 half is still a choice")
-        assert.are.equal(1, #offered, "only one option: " .. tostring(offered and offered[1] and offered[1].label))
+        assert.is_true(has(seen, "calderas_fist"), "the attacker's +2 is still a choice")
+        assert.are.equal(1, #offered, "only +2: " .. tostring(offered and offered[1] and offered[1].label))
         assert.is_truthy(offered[1].label:find("+2", 1, true), offered[1].label)
         assert.are.equal(6, State.units.T.health, "4 + 2 extra, nothing reduced")
     end)
@@ -504,6 +536,84 @@ describe("S198 R1 -- each mitigator: control reduces, Relentless lands in full",
         assert.are.equal(1, n)
         assert.are.equal(8, State.units.D.health)
         assert.are.equal(3, State.units.B.health)
+    end)
+
+    ---The Rush of Salvation fixture of the test above: a Shieldmage shooting a Raider, a 3-health
+    ---Raider nearby to run in. Returns the attack's result holder.
+    local function rush_board()
+        card_unit("A", "player1", { 0, 1, 0 }, "Akhenzan Shieldmage")
+        card_unit("D", "player2", { 9.4, 1, 0 }, RAIDER)
+        card_unit("B", "player2", { 11, 1, 0 }, RAIDER, 3)
+        assert.is_true(Combat.validate_ranged_attack("A", "D").valid, "fixture: the shot is legal")
+        activate("A")
+        State.players.player2.hand = { "Rush of Salvation" }
+        State.players.player2.echo = 20
+        die(20) -- a critical hit: 3 + 2 = 5
+        local box = {}
+        Actions.perform_attack("A", "D", "ranged", function(r)
+            box.result = r
+        end)
+        return box
+    end
+
+    it("control: Rush of Salvation IS offered against the same attacker without Fangs, and absorbs", function()
+        local box = rush_board()
+        assert.is_table(State.pending_decision, "Rush offered: " .. chat())
+        State.resolve_decision({ card_name = "Rush of Salvation" })
+        State.resolve_decision({ target_id = "B" })
+        State.resolve_decision({ destination = { 11.4, 1, 0 } })
+        assert.is_table(box.result, chat())
+        assert.is_nil(State.units.B, "the absorber took the 5")
+        assert.are.equal(12, State.units.D.health)
+    end)
+
+    it("perform_attack's own gate: an absorber named before the attacker became Relentless is ignored", function()
+        -- Not reachable from a seat (the window does not offer Rush against a Relentless attacker); this
+        -- pins the damage-time gate in Actions.perform_attack on its own.
+        local box = rush_board()
+        assert.is_table(State.pending_decision, "Rush offered: " .. chat())
+        State.resolve_decision({ card_name = "Rush of Salvation" })
+        State.resolve_decision({ target_id = "B" })
+        fangs("A")
+        State.resolve_decision({ destination = { 11.4, 1, 0 } })
+        assert.is_table(box.result, chat())
+        assert.are.equal(3, State.units.B and State.units.B.health, "the absorber is ignored: " .. chat())
+        assert.are.equal(7, State.units.D.health, "the defender takes all 5")
+    end)
+
+    it("the Rend / Devastate extra damage's own gate: a Rush absorber on the event is ignored", function()
+        -- The bonus_damage handler (effects/templates.lua) reads the event's damage_absorber_id. Every
+        -- attack emitter already drops a Relentless attacker's absorber before stamping it, so the event
+        -- is fired directly to pin this gate on its own.
+        card_unit("M", "player1", { 0, 1, 0 }, "Rogarth, the Breaker", nil, { { name = "Relentless", level = 1 } })
+        card_unit("D", "player2", { 1.6, 1, 0 }, GUARDIAN)
+        card_unit("B", "player2", { 3.2, 1, 0 }, RAIDER, 3)
+        Events.fire("on_attack_resolved", {
+            attacker_id = "M",
+            target_id = "D",
+            attack_type = "melee",
+            result = { result_type = "crit_hit", is_critical = true, damage = 8 },
+            damage_absorber_id = "B",
+        })
+        assert.are.equal(3, State.units.B and State.units.B.health, "the absorber is ignored")
+        assert.are.equal(16 - 2, State.units.D.health, "Devastate 2, unreduced, on the defender")
+    end)
+
+    it("Devastate's extra damage is the Relentless unit's damage (vs Resistance)", function()
+        local function crit(relentless)
+            card_unit("M", "player1", { 0, 1, 0 }, "Rogarth, the Breaker", nil, relentless and {
+                { name = "Relentless", level = 1 },
+            } or nil)
+            card_unit("G", "player2", { 1.6, 1, 0 }, GUARDIAN)
+            assert.is_true(Combat.validate_melee_attack("M", "G").valid, "fixture: the swing is legal")
+            activate("M")
+            die(20) -- a critical hit: POW 6 + 2 = 8, then Devastate 2
+            Actions.perform_attack("M", "G", "melee", function() end)
+            return State.units.G.health
+        end
+        assert.are.equal(16 - 7 - 1, crit(false), "control: 8 - 1 and 2 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(16 - 8 - 2, crit(true), "Relentless: 8 and 2 unreduced: " .. chat())
     end)
 end)
 
@@ -711,20 +821,56 @@ describe("S198 R7 -- census of the damage pipeline's handlers", function()
         return n
     end
 
+    -- Fix round F8, the census's limit: it counts LITERAL registrations. A registration whose event name
+    -- is a variable gets past it. Those are pinned here per file with what each one is, so a NEW one
+    -- (in any shipped file) makes the count differ and goes red -- it must then be read by hand: does
+    -- it ever register on on_damage_about_to_be_dealt, and if so, what is its class? What this still
+    -- cannot see: a registration split over lines with the event name on the next line, or made
+    -- through an alias of Events.on (none exist today).
+    local VARIABLE_NAME_REGISTRATIONS = {
+        -- Events.on_recipe's own body (it forwards to Events.on); its callers are counted above.
+        ["events.lua"] = 1,
+        -- Templates.register_effect's local `on` wrapper; its callers are counted above (`on("...`).
+        ["effects/templates.lua"] = 1,
+        -- the agent journal (AV.journal_register over AV.JOURNAL_EVENTS, which lists
+        -- on_damage_about_to_be_dealt): an observer -- it records the payload, changes nothing.
+        ["agent_view.lua"] = 1,
+    }
+
+    local function count_variable_registrations(text)
+        local n = 0
+        for line in text:gmatch("[^\r\n]+") do
+            if not line:match("^%s*function") and not line:match("^%s*%-%-") then
+                for _ in line:gmatch("Events%.on%s*%(%s*[%a_]") do
+                    n = n + 1
+                end
+                for _ in line:gmatch("Events%.on_recipe%s*%(%s*[%a_]") do
+                    n = n + 1
+                end
+            end
+        end
+        return n
+    end
+
     it("every shipped module's registrations are classified", function()
         local f = assert(io.open("lua/_build_order.txt", "r"))
         local order = f:read("*a")
         f:close()
-        local found = {}
+        local found, variable = {}, {}
         for line in order:gmatch("[^\r\n]+") do
             local name = line:match("^%s*(.-)%s*$")
             if name ~= "" and name ~= "test_harness.lua" then
                 local h = io.open("lua/" .. name, "r")
                 if h then
-                    local n = count_registrations(h:read("*a"))
+                    local text = h:read("*a")
                     h:close()
+                    local n = count_registrations(text)
                     if n > 0 then
                         found[name] = n
+                    end
+                    local v = count_variable_registrations(text)
+                    if v > 0 then
+                        variable[name] = v
                     end
                 end
             end
@@ -735,6 +881,16 @@ describe("S198 R7 -- census of the damage pipeline's handlers", function()
         end
         for name in pairs(CENSUS) do
             assert.is_not_nil(found[name], name .. " no longer registers on the pipeline; update the census")
+        end
+        for name, v in pairs(variable) do
+            assert.are.equal(
+                VARIABLE_NAME_REGISTRATIONS[name],
+                v,
+                name .. ": a registration through a variable event name was added or removed; read it by hand"
+            )
+        end
+        for name in pairs(VARIABLE_NAME_REGISTRATIONS) do
+            assert.is_not_nil(variable[name], name .. ": its pinned variable-name registration is gone")
         end
     end)
 
@@ -788,4 +944,165 @@ describe("S198 R7 -- census of the damage pipeline's handlers", function()
             assert.are.equal(2, armed, "both armed preventions are still there")
         end
     )
+end)
+
+-- ===========================================================================
+describe("S198 R8 -- damage from a unit's own abilities is damage dealt by that unit", function()
+    -- Builder's ruling (fix round F2 + F3, docs/decisions.md): a unit's own attack or one of its own
+    -- abilities deals the damage it causes, whether the text says "deals" or "suffers". Each case: the
+    -- bearer without Relentless (control: Resistance takes 1 off), then with it (all of it lands).
+    local function with_relentless(on)
+        return on and { { name = "Relentless", level = 1 } } or nil
+    end
+
+    it("Bombardment's splash", function()
+        local function bombard(on)
+            card_unit("S", "player1", { 0, 1, 0 }, "Sek'Takar, Scarred Arsonist", nil, with_relentless(on))
+            card_unit("D", "player2", { 6, 1, 0 }, RAIDER)
+            card_unit("C", "player2", { 7.6, 1, 0 }, CORPSE)
+            activate("S")
+            die(18)
+            local result
+            APSkills.use_skill("S", "Bombardment", { "D" }, function(r)
+                result = r
+            end)
+            assert.is_true(result and result.valid, chat())
+            return State.units.C.health
+        end
+        assert.are.equal(8 - 2, bombard(false), "control: 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, bombard(true), "Relentless: all 3: " .. chat())
+    end)
+
+    it("Dire (an engaged enemy suffers damage as it activates)", function()
+        local function dire(on)
+            card_unit("R", "player1", { 0, 1, 0 }, "Bloodfeast Raptor", nil, with_relentless(on))
+            card_unit("C", "player2", { 1.5, 1, 0 }, CORPSE)
+            activate("C")
+            return State.units.C.health
+        end
+        assert.are.equal(8 - 2, dire(false), "control: Dire 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, dire(true), "Relentless: all 3: " .. chat())
+    end)
+
+    it("Noxious Fumes (an enemy within 6 inches is dealt damage as it activates)", function()
+        local function fumes(on)
+            card_unit("P", "player1", { 0, 1, 0 }, "Revalis Penitent", nil, with_relentless(on))
+            card_unit("C", "player2", { 4, 1, 0 }, CORPSE)
+            activate("C")
+            return State.units.C.health
+        end
+        assert.are.equal(8 - 1, fumes(false), "control: 2 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 2, fumes(true), "Relentless: all 2: " .. chat())
+    end)
+
+    it("Death Throes, on both arms of the defeat (with and without a completion)", function()
+        local function throes(on, async)
+            card_unit("B", "player1", { 0, 1, 0 }, "Cursehost Boar", 1, with_relentless(on))
+            card_unit("C", "player2", { 1.5, 1, 0 }, CORPSE)
+            State.units.B.health = 0
+            if async then
+                Combat.process_defeat("B", nil, function() end)
+            else
+                Combat.process_defeat("B", nil)
+            end
+            assert.is_nil(State.units.B, "fixture: the Boar is defeated")
+            return State.units.C.health
+        end
+        assert.are.equal(8 - 2, throes(false, true), "control (async): 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, throes(true, true), "Relentless (async): all 3: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 2, throes(false, false), "control (sync): 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, throes(true, false), "Relentless (sync): all 3: " .. chat())
+    end)
+
+    it("Trapjaw Chain (an enemy it pulls into engagement suffers 3), on both arms", function()
+        local function trapjaw(on, async)
+            card_unit("J", "player1", { 0, 1, 0 }, RAIDER, nil, with_relentless(on))
+            assert.is_true(EffectRegistry.equip_attachment("J", "Trapjaw Chain") == true)
+            card_unit("C", "player2", { 1.5, 1, 0 }, CORPSE)
+            Engagement.update()
+            assert.is_true(Engagement.is_engaged_with("C", "J"), "fixture: pulled into engagement")
+            local ev = {
+                unit_id = "C",
+                forced = true,
+                force_type = "pull",
+                puller_id = "J",
+                was_engaged_with_puller = false,
+                continuations = async and {} or nil,
+            }
+            Events.fire("on_move_resolved", ev)
+            if async then
+                local i = 0
+                local function drain()
+                    i = i + 1
+                    if ev.continuations[i] then
+                        ev.continuations[i](drain)
+                    end
+                end
+                drain()
+            end
+            return State.units.C.health
+        end
+        assert.are.equal(8 - 2, trapjaw(false, true), "control (async): 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, trapjaw(true, true), "Relentless (async): all 3: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 2, trapjaw(false, false), "control (sync): 3 - 1: " .. chat())
+        reset_all()
+        assert.are.equal(8 - 3, trapjaw(true, false), "Relentless (sync): all 3: " .. chat())
+    end)
+
+    it("a unit's damage to itself is still not Relentless (Recoil-type self damage)", function()
+        card_unit("P", "player1", { 0, 1, 0 }, "Revalis Penitent", nil, {
+            { name = "Relentless", level = 1 },
+            { name = "Resistance", level = 1 },
+        })
+        activate("P")
+        assert.are.equal(
+            CARD_DB["Revalis Penitent"] and Bridge._map_card_stats(CARD_DB["Revalis Penitent"]).hp - 1,
+            State.units.P.health,
+            "Decaying 2 less its own Resistance 1: " .. chat()
+        )
+    end)
+end)
+
+-- ===========================================================================
+describe("S198 R9 -- Trial of Stone: each swing is the swinging unit's damage", function()
+    local function trial(ally_card, defender_card, relentless_on)
+        card_unit("a", "player1", { 0, 1, 0 }, ally_card, nil, relentless_on == "a" and {
+            { name = "Relentless", level = 1 },
+        } or nil)
+        card_unit("d", "player2", { 1.6, 1, 0 }, defender_card, nil, relentless_on == "d" and {
+            { name = "Relentless", level = 1 },
+        } or nil)
+        activate("a")
+        State.players.player1.hand = { "Trial of Stone" }
+        State.players.player1.echo = 20
+        State.players.player1.deck = { RAIDER, RAIDER }
+        State.players.player2.deck = { RAIDER, RAIDER }
+        die(15)
+        local res = Spells.play_spell("player1", "Trial of Stone", { "a", "d" })
+        assert.is_true(res and res.valid ~= false, chat())
+    end
+
+    it("the ally's swing: a Relentless ally's 4 lands in full on a Resistance defender", function()
+        trial(RAIDER, CORPSE, nil)
+        assert.are.equal(8 - 3, State.units.d.health, "control: 4 - 1: " .. chat())
+        reset_all()
+        trial(RAIDER, CORPSE, "a")
+        assert.are.equal(8 - 4, State.units.d.health, "Relentless: all 4: " .. chat())
+    end)
+
+    it("the defender's swing: a Relentless defender's 4 lands in full on a Resistance ally", function()
+        trial(CORPSE, RAIDER, nil)
+        assert.are.equal(8 - 3, State.units.a.health, "control: 4 - 1: " .. chat())
+        reset_all()
+        trial(CORPSE, RAIDER, "d")
+        assert.are.equal(8 - 4, State.units.a.health, "Relentless: all 4: " .. chat())
+    end)
 end)

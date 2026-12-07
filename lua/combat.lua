@@ -1345,7 +1345,12 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     -- S198: Relentless, read ONCE here, before any window: carried on the
     -- pipeline payload and on both window contexts below, where each
     -- prevention, absorb and reduction skips on it (increases still apply).
-    local relentless = Combat.is_relentless(context.source_unit_id, target_id)
+    -- `dealt_by` (fix round F2 + F3): the unit whose own ability deals this
+    -- damage, for the sites that carry no `source_unit_id` (Bombardment's
+    -- splash, Dire, Noxious Fumes, Death Throes' sync arm, Trapjaw Chain).
+    -- Only this read uses it, so kill credit, triggers and the log stay as
+    -- they were. Builder's ruling, docs/decisions.md.
+    local relentless = Combat.is_relentless(context.source_unit_id or context.dealt_by, target_id)
 
     -- S73 fix round (owner ruling: Mystic Reverberation repeats the PRINTED
     -- effect): the amount the spell ASKED for, recorded at entry -- before any
