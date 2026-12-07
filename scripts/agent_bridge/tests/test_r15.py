@@ -390,6 +390,10 @@ class TestSmallPrompts(unittest.TestCase):
         for ty in ("molechs_augury", "runefold_pick", "pull_decision", "persist"):
             self.assertIn(ty, PROMPT_HELP)
 
+    def test_s200_ability_choice_help_line(self):
+        # engine S200: the generic labelled-button choice (Stance) has an ASKED line
+        self.assertIn("choose one option", PROMPT_HELP["ability_choice"])
+
     def test_order_notes_collapse(self):
         c = Core(Fake([menu(1)]))
         c.order_notes = ["soul_tethering: decline (standing order)"] * 2

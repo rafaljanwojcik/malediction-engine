@@ -313,6 +313,12 @@ Templates.DEFINITIONS = {
     ["Sentinel"] = { type = "sentinel" },
     ["Unleash"] = { type = "unleash" },
     ["Command Beast"] = { type = "command_beast", range = 6 },
+
+    -- ===== S200 (Nar'Tak stage 3): Stance N (Knight of the Takras) =====
+    -- "Whenever this unit activates, choose one for it to get until the end of
+    -- the activation: +N Accuracy. +N Speed." An `ability_choice` prompt on the
+    -- on_activation_start drain; the buff is the damage_and_buff record.
+    ["Stance"] = { type = "stance" },
 }
 
 -- =========================================================
@@ -2195,6 +2201,255 @@ local function _create_command_beast_handler(effect, def)
 end
 
 -- =========================================================
+-- S200: the generic `ability_choice` prompt, and Stance
+-- =========================================================
+
+---The option key an `ability_choice` answer names, or nil when it names none of
+---`options`. Accepted: the bare key (the bot, the agent, a script), a table
+---carrying it as `key`, `card_name` (a card-pick slot click) or `value`, and an
+---option's label (the bot's first-option fallback sends a label).
+---@param options table[] { key, label, tooltip? }
+---@param choice any
+---@return string|nil
+function Templates.ability_choice_key(options, choice)
+    local want = choice
+    if type(choice) == "table" then
+        want = choice.key or choice.card_name or choice.value
+    end
+    if want == nil then
+        return nil
+    end
+    for _, o in ipairs(type(options) == "table" and options or {}) do
+        if type(o) == "table" and o.key ~= nil and (o.key == want or o.label == want) then
+            return o.key
+        end
+    end
+    return nil
+end
+
+---Raise the generic `ability_choice` prompt: labelled buttons, one per option
+---(2 to 4), at `o.player_key` -- which may be the seat that is NOT active
+---(owner-routed like every owned prompt). The answer is the option's key; an
+---answer naming no option, an unrenderable prompt (on_refused) and a lost
+---prompt all resolve to `o.default` (a choice the card says may be declined
+---lists its decline as an option and names it the default; a mandatory one
+---names the pick it falls back to). `o.on_choice(key)` runs EXACTLY ONCE, with
+---nil only when `o.live` says the moment has passed (the prompt is then
+---withdrawn) -- a lost prompt across a reload never calls back (Flow class B).
+---@param o table { player_key, unit_id, source, card_name?, title?, text?,
+---  options = { {key, label, tooltip?} }, default = key, live? = fn() -> bool,
+---  on_choice = fn(key|nil) }
+function Templates.ability_choice(o)
+    local called = false
+    local function finish(key)
+        if called then
+            return
+        end
+        called = true
+        o.on_choice(key)
+    end
+    local options = {}
+    for _, opt in ipairs(o.options or {}) do
+        options[#options + 1] = { key = opt.key, label = opt.label, tooltip = opt.tooltip }
+    end
+    State.enqueue_decision({
+        type = "ability_choice",
+        player_key = o.player_key,
+        unit_id = o.unit_id,
+        context = {
+            source = o.source,
+            unit_id = o.unit_id,
+            card_name = o.card_name,
+            title = o.title,
+            text = o.text,
+            options = options,
+            default = o.default,
+        },
+        revalidate = function()
+            if o.live and not o.live() then
+                finish(nil)
+                return false
+            end
+            return true
+        end,
+        on_refused = function()
+            finish((o.live == nil or o.live()) and o.default or nil)
+        end,
+        callback = function(choice)
+            if o.live and not o.live() then
+                finish(nil)
+                return
+            end
+            finish(Templates.ability_choice_key(options, choice) or o.default)
+        end,
+    })
+end
+
+---Stance's two options at level `level` (+N Accuracy, +N Speed).
+---@param level number
+---@return table[] { key, label, tooltip }
+function Templates.stance_options(level)
+    local n = tostring(tonumber(level) or 1)
+    return {
+        {
+            key = "acc",
+            label = "+" .. n .. " Accuracy",
+            tooltip = "+" .. n .. " ACC this activation (every attack hits more often)",
+        },
+        {
+            key = "spd",
+            label = "+" .. n .. " Speed",
+            tooltip = "+" .. n .. " SPD this activation (moves and charges go further)",
+        },
+    }
+end
+
+---The default Stance pick -- the bot's rule, and the answer an undriven bot
+---seat, an unrenderable prompt or an unknown answer gets: +Speed when the unit
+---can attack no enemy from where it stands (Phases._get_valid_attack_targets,
+---the menu's own list) but some enemy lies beyond its charge range now and
+---within it with +N SPD (rim to rim, 2 x SPD + melee reach, as
+---Movement._validate_charge_raw bounds a charge); else +Accuracy.
+---@param uid string
+---@param level number
+---@return string "acc" | "spd"
+function Templates.stance_default_pick(uid, level)
+    local unit = State.units[uid]
+    if not unit then
+        return "acc"
+    end
+    local ok, targets = pcall(Phases._get_valid_attack_targets, uid)
+    if ok and type(targets) == "table" and #targets > 0 then
+        return "acc"
+    end
+    local base = unit.stats and unit.stats.spd
+    if type(base) ~= "number" then
+        return "acc"
+    end
+    local spd = Combat.effective_stat(uid, "spd")
+    if type(spd) ~= "number" then
+        return "acc"
+    end
+    local mult = Config.CHARGE_SPEED_MULTIPLIER or 2
+    local reach = (Combat.melee_reach and Combat.melee_reach(uid)) or Config.MELEE_RANGE or 1
+    local now = spd * mult + reach
+    local more = (spd + (tonumber(level) or 1)) * mult + reach
+    local ids = {}
+    for eid, e in pairs(State.units) do
+        if e.owner ~= unit.owner and e.position then
+            ids[#ids + 1] = eid
+        end
+    end
+    table.sort(ids)
+    for _, eid in ipairs(ids) do
+        if not Movement.is_within_distance(uid, eid, now) and Movement.is_within_distance(uid, eid, more) then
+            return "spd"
+        end
+    end
+    return "acc"
+end
+
+---Apply Stance's pick `key` ("acc" | "spd") at `level` to `uid` for the rest
+---of this activation: the `damage_and_buff` activation record named "Stance"
+---(Spells.arm_activation_effect), which on_activation_end, every route that
+---ends an activation without it (State.end_activation_if_active) and a reload
+---with no live activation all drop, and a reload mid-activation rebuilds.
+---@param uid string
+---@param key string
+---@param level number
+function Templates.apply_stance(uid, key, level)
+    local unit = State.units[uid]
+    if not unit or (key ~= "acc" and key ~= "spd") then
+        return
+    end
+    local n = tonumber(level) or 1
+    Spells.arm_activation_effect("damage_and_buff", {
+        target_id = uid,
+        buff_stat = key,
+        buff_value = n,
+        spell_name = "Stance",
+    })
+    if printToAll then
+        printToAll(
+            "Stance: "
+                .. tostring(unit.card_name or uid)
+                .. " gets +"
+                .. n
+                .. ((key == "acc") and " Accuracy" or " Speed")
+                .. " until the end of the activation.",
+            { r = 0.8, g = 0.8, b = 0.5 }
+        )
+    end
+end
+
+---Stance: "Whenever this unit activates, choose one for it to get until the
+---end of the activation: +N Accuracy. +N Speed." Builder's rulings (S200):
+---mandatory (no decline), once per activation, before the unit acts. Queued
+---on the on_activation_start drain (owned priority 3, as Command Beast); the
+---bare SYNC arm (no production caller) is not offered. A sub-activation
+---(Last Wail, Entrap the Mind) fires no on_activation_start: a granted action,
+---not an activation. A bot seat no loop answers gets the default pick without
+---a prompt. A unit that gains Stance after its activation started is not asked
+---(the fire is over).
+---@param effect table
+---@return function
+local function _create_stance_handler(effect)
+    return function(data)
+        if type(data) ~= "table" or type(data.continuations) ~= "table" then
+            return
+        end
+        local bid = effect.unit_id
+        if data.unit_id ~= bid then
+            return
+        end
+        local bearer = State.units[bid]
+        local act = State.current_activation
+        if not bearer or not act or act.unit_id ~= bid then
+            return
+        end
+        local level = tonumber(effect.level) or 1
+        local pk = bearer.owner
+
+        local function live()
+            return State.current_activation == act and State.units[bid] ~= nil
+        end
+
+        table.insert(data.continuations, function(done)
+            local fin = _once(done)
+            if not live() then
+                fin()
+                return
+            end
+            if State.bot_undriven and State.bot_undriven(pk) then
+                Templates.apply_stance(bid, Templates.stance_default_pick(bid, level), level)
+                fin()
+                return
+            end
+            local name = tostring(bearer.card_name or bid)
+            local text = SKILL_DB and SKILL_DB["Stance"] and SKILL_DB["Stance"].levels
+            Templates.ability_choice({
+                player_key = pk,
+                unit_id = bid,
+                source = "Stance",
+                card_name = bearer.card_name,
+                title = "Stance: choose for " .. name,
+                text = text and (text[level] or text[2]) or nil,
+                options = Templates.stance_options(level),
+                default = Templates.stance_default_pick(bid, level),
+                live = live,
+                -- nil when the moment has passed (Templates.ability_choice checks `live`)
+                on_choice = function(key)
+                    if key then
+                        Templates.apply_stance(bid, key, level)
+                    end
+                    fin()
+                end,
+            })
+        end)
+    end
+end
+
+-- =========================================================
 -- Registration
 -- =========================================================
 
@@ -3743,6 +3998,12 @@ function Templates.register_effect(effect)
         })
     elseif def.type == "command_beast" then
         on("on_activation_start", _create_command_beast_handler(effect, def), {
+            source_id = effect.source_id,
+            owner = effect.owner,
+            priority = 3,
+        })
+    elseif def.type == "stance" then
+        on("on_activation_start", _create_stance_handler(effect), {
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 3,

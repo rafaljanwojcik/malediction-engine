@@ -20,8 +20,9 @@ owner's own hot-seat game.
   `Spells.pay_cast_cost` = stage 1 `Spells.offer_catalyst` (optional reduction prompts, committed only when the
   cast pays) then stage 2 `_pay_cast_cost_core`; affordability is `Spells.cast_cost_affordable` and
   `Spells.catalyst_min_cost`. All three cast doors use it.
-- **Fervor's limit** is hard-coded in `lua/effects/skills.lua` (`echo_max = 2`, read in two more places) and in
-  `lua/bot.lua` (two places). The resolver ignores its level argument.
+- **Fervor's limit** was hard-coded in `lua/effects/skills.lua` (`echo_max = 2`, read in two more places) and in
+  `lua/bot.lua` (two places); the resolver ignored its level argument. Stage 3 made it the level
+  (`APSkills.echo_max`).
 - **Level texts held back** on the data branch under `levels_unsupported` (Fervor 1, Rend 4, Accuracy 1, Aura of
   Fear 3) must be moved into `levels` when their card is built.
 - **A new decision type** costs about 11 edits in 5 files, not six places, and no tutorial lesson
@@ -168,6 +169,55 @@ first, push survivors with `Movement.force_push`). The push is exactly 2 inches:
 Command Beast, all continuations in the ordered fire). The buff is the existing `damage_and_buff` activation
 effect (Raptor's Lift).
 
+*As built (stage 3, 2026-12-07), corrections to the paragraphs above and below:*
+- **Fervor.** The definition's `echo_max = 2` is gone. It is replaced by a marker, `echo_per_level = true`, and
+  `APSkills.echo_max(unit_id, skill_name)`, which returns the `has_skill` level. That is read in four places, not
+  five:
+  - the resolver, from its own `level` argument, so a lent Arcane Mirroring copy uses its lent level;
+  - the `skill_slots` maximum;
+  - the bot's `_fervor_extra`;
+  - the bot's `_slot_number_answers`, which now checks `echo_per_level` where it checked `echo_max`.
+
+  `can_use_skill` never read the limit.
+- **Rend 4** needed only its level text. The trigger fires on every hit after the first, not on the second hit
+  only; this was already the case and is unchanged (see `docs/decisions.md`).
+- **Stance** is `{ type = "stance" }`. It is registered on `on_activation_start` at the owned priority 3, as Command
+  Beast, and does nothing on the synchronous `begin_activation` arm, as Command Beast. The engine pieces are:
+  - `Templates.apply_stance` arms `damage_and_buff` with `spell_name = "Stance"` and `buff_value = level`.
+  - `Templates.stance_default_pick` is the rule shared by the bot and an undriven bot seat.
+  - `Templates.ability_choice` is the generic raise, and `Templates.ability_choice_key` its answer parser.
+  - Its continuation checks `live()` (the same activation, the bearer still on the table), as Command Beast.
+
+  Stance needs no `_SPIRIT_MASTER_STAYS_TYPES` row: nothing reads it during an attack.
+- **`ability_choice`** is wired in 11 places across 6 files:
+  - `Flow.CLASS` (B), plus `_lost_what`, which reads `context.source` ("Stance choice");
+  - in `ui.lua`: the show arm, `_show_ability_choice` (the card-pick panel; the tooltips go into the HUD line,
+    because the panel has none), `DECISION_BTN_CHOICES` (`{ auto = true }` on the Continue fault exit only; the
+    pick is mandatory), and an `ability_choice` branch in `waiting_text` ("<Colour> is activating <unit>" for the
+    activating seat's own choice, the generic line otherwise). It is not in `TURN_OWNER_TYPES`;
+  - the `test_harness.lua` render list;
+  - in `agent_view.lua`: `AB.CHOICE_CLASS` (public), `FULL.ability_choice` and `AB.CHOICE_INFO.ability_choice`.
+    `GIVE_UP_LAST` was not needed: there is no give-up option;
+  - in `bot.lua`: `Bot.GENERIC` (`{ auto = true }`, the default), `M5.ability_choice` (a branch on
+    `context.source`) and `Bot.SPECIFIC`;
+  - `PROMPT_HELP` in `scripts/agent_bridge/core.py`.
+
+  The routing to the owner's seat needed no list: every type except the roll prompts is routed to its owner. The
+  census pins went from 96 to 97 (`s81`, `s68`).
+- **Bot tables:**
+  - `COPY_SKILLS["Relentless"] = "buff"`;
+  - no `Stance` row, because a copy is worth nothing (it lands after the activation start);
+  - `PP.SKILL_TAGS`: `Relentless = "none"` and `Stance = "brawler"`. Stance gives the Knight its only job tag:
+    its stats make it neither front nor striker, and Fervor reads "none". `s104`'s completeness check needs a job
+    tag.
+
+  The `s104` tag counts moved:
+  - brawler 8 to 10;
+  - claimer 6 to 7;
+  - flanker 9 to 10;
+  - mobile 20 to 21;
+  - striker 20 to 21.
+
 **Heavy (M)**, `BUILTIN_SKILLS`. The forced-move functions are synchronous (`Movement.force_push`, `force_pull`,
 `teleport_unit`, `fire_swap_moves`), so a prompt cannot sit inside them. Sites: Knockback (`registry.lua`), Pull
 and Repelled (`templates.lua`), Heartstab Blast push, spell place, spell swap, Thunderous Devastation push
@@ -179,8 +229,8 @@ once-per-activation flags per seat. The engine has no "damage this attack dealt"
 (`context.tally` exists only for Trial of Stone): the stage adds one.
 
 **The rest**
-- Fervor 1: make `echo_max` per level (engine three places, bot two); move the level text. S.
-- Rend 4, Accuracy 1: read by level already; move the level texts. S.
+- Fervor 1: make `echo_max` per level (engine three places, bot two); move the level text. S. (Done in stage 3.)
+- Rend 4, Accuracy 1: read by level already; move the level texts. S. (Rend 4 done in stage 3.)
 - Max Health 5, Deadly Shot 1, Nimble, Clumsy: no change.
 - Ritual of the Bloodfruit: proactive swift, three `damage_and_buff` records (as Raptor's Lift). S.
 - Warana: Rites of Might's `bonus_damage` latch with a fixed plus 2; Harvest via the cost seam. S.
@@ -226,7 +276,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 0 | Merge the data branch | none | | |
 | 1 | Relentless (DONE 2026-12-07) | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
 | 2 | Disruptor (DONE 2026-12-07) | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
-| 3 | Level units and Stance | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
+| 3 | Level units and Stance (DONE 2026-12-07) | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
 | 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
 | 5 | Tremor | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
 | 6 | Spotter | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |

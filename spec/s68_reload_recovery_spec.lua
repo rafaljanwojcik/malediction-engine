@@ -492,7 +492,8 @@ describe("S68 G36 -- mid-game reload recovery", function()
             -- S79 F1: 93 -> 94 (enforce_balance_discard -- B).
             -- S135: 94 -> 95 (arks_vision -- B).
             -- S151: 95 -> 96 (action_granted_charge_pick -- A*, as Q9).
-            assert.are.equal(96, #sorted_keys(Flow.CLASS))
+            -- S200: 96 -> 97 (ability_choice -- B, as command_beast).
+            assert.are.equal(97, #sorted_keys(Flow.CLASS))
             for t, cls in pairs(Flow.CLASS) do
                 assert.is_true(
                     cls == "A" or cls == "A*" or cls == "B" or cls == "C",

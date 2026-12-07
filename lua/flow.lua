@@ -41,7 +41,8 @@ Flow._record = nil
 -- command_beast, catalyst, convoke_fallen + S78 salvage_pick, demand_confession_reveal,
 -- demand_confession_answer, demand_confession_discard, triumvirate_refresh,
 -- choice_of_malady + S79 proactive_swift_window, enforce_balance_discard
--- + S135 arks_vision + S151 action_granted_charge_pick: 96). C 6 / A 16 / A* 19 / B 55.
+-- + S135 arks_vision + S151 action_granted_charge_pick + S200 ability_choice: 97).
+-- C 6 / A 16 / A* 19 / B 56.
 --   A   re-raise the same step from State through its owner's entry.
 --   A*  re-raise the PARENT step, as a cancel would; nothing was spent yet.
 --   B   the prompt was mid-resolution; its continuation was a closure. Decline
@@ -200,6 +201,12 @@ Flow.CLASS = {
     sentinel = "B",
     unleash = "B",
     command_beast = "B",
+    -- S200: the generic labelled-button choice (Stance), raised from the
+    -- on_activation_start drain exactly as Command Beast; nothing is applied
+    -- before the answer, so a lost prompt loses only the choice and the
+    -- activation start is re-derived (the action menu). The notice names the
+    -- source (`context.source`, _lost_what).
+    ability_choice = "B",
     -- S77: Mashr's "when this unit is defeated, you may search your deck for a
     -- Fallen unit ...", raised from the ordered on_unit_defeated drain. Nothing
     -- is searched or moved until the pick's callback registers the successor,
@@ -946,10 +953,15 @@ local LOST_WHAT = {
 }
 
 ---@param ty string|nil
+---@param ctx table|nil the record's sanitized context
 ---@return string
-local function _lost_what(ty)
+local function _lost_what(ty, ctx)
     if not ty then
         return "prompt"
+    end
+    -- S200: the generic choice is named by its source ("Stance choice").
+    if ty == "ability_choice" and type(ctx) == "table" and type(ctx.source) == "string" then
+        return ctx.source .. " choice"
     end
     if LOST_WHAT[ty] then
         return LOST_WHAT[ty]
@@ -971,7 +983,7 @@ local function _announce_abandoned(p)
     local pdata = p.player_key and State.players and State.players[p.player_key]
     local seat = pdata and pdata.color
     local who = seat and (seat .. "'s ") or "the "
-    printToAll("Reloaded: " .. who .. _lost_what(p.type) .. " was abandoned.", SETTLE_AMBER)
+    printToAll("Reloaded: " .. who .. _lost_what(p.type, p.context) .. " was abandoned.", SETTLE_AMBER)
 end
 
 ---Q1 (REFUND), mirroring the AP and the colour of the engine's OWN refusal of

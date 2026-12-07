@@ -193,6 +193,32 @@ unit's activation and the activation of enemies within 3", spells your opponents
   at all) and the action an Arcane Mirroring ally repeats (a granted action, not a spell). Arcane Mirroring itself
   is a swift and pays it like any other.
 
+Builder's rulings of 2026-12-07, Nar'Tak deck stage 3 (Anga Ravager and Knight of the Takras; the owner may
+overturn). Code: `APSkills.echo_max` and the Fervor resolver (`lua/effects/skills.lua`), Stance and the generic
+`ability_choice` prompt (`Templates.ability_choice`, `lua/effects/templates.lua`); guarded by
+`spec/s200_ravager_knight_spec.lua`, `spec/s200_ability_choice_spec.lua` and `spec/s200_ravager_knight_bot_spec.lua`.
+- **Fervor N spends up to N echo** (Fervor 1 on the Knight: 1; Fervor 2 on Siro: 2, as before). The limit is the
+  level the use is made at (a copy lent by Arcane Mirroring at its lent level). A request over the limit is refused
+  like an over-limit Fervor 2 request always was: "invalid echo amount", the AP back, no echo spent. Ruling FV-a'
+  stands: spending 0 is not "if you do", and with 0 echo Fervor is not offered.
+- **Rend 4** is Rend at level 4. The engine's standing reading of the trigger is unchanged: the bonus is added on
+  the second melee hit on the same enemy in an activation and on every later one (`second_melee_hit`, hits >= 2).
+  On a Relentless unit the bonus is Relentless too (ruling 3a of stage 1).
+- **Stance is mandatory** ("choose one"): there is no decline. An answer that names neither option, and a prompt
+  that cannot be shown, take the default pick (below).
+- **Once per activation, before the unit acts**: the choice is made as the activation starts, on the same step as
+  Command Beast and Unleash. It is made on every activation the unit has. Last Wail's and Entrap the Mind's
+  sub-activations are granted actions, not activations, and ask nothing.
+- **The buff lasts until the activation ends on every route**: the end of the activation, a defeat or a return to
+  hand mid-activation, and a reload after the activation is gone. A reload during the activation keeps it.
+- **A unit that gains Stance after its activation started is not asked** (the moment "whenever this unit
+  activates" is over), so a copy of Stance (Soul Tethering, Necrophage) does nothing that activation.
+- **A bot seat that no bot loop answers gets the default pick without a prompt**, as Ark's Vision. The default pick
+  is +Speed when the unit can attack no enemy from where it stands but some enemy is out of its charge range now and
+  inside it with the extra Speed; otherwise +Accuracy. The bot uses the same rule.
+- **A reload while the Stance prompt is open loses the choice** (Flow class B, as Command Beast): one line names it
+  ("Reloaded: Red's Stance choice was abandoned."), no buff is applied and the action menu is raised again.
+
 ## Design calls
 
 At the table:
