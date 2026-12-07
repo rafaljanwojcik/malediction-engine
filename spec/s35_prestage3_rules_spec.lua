@@ -111,7 +111,7 @@ describe("S35 pre-Stage-3 rules repairs", function()
         assert.is_nil(seen.champion, "no card is rank 'champion'")
         assert.is_nil(seen.seeker, "no card is rank 'seeker' — Seekers are rank 'legendary'")
         assert.are.equal(58, seen.basic)
-        assert.are.equal(71, seen.elite)
+        assert.are.equal(72, seen.elite) -- S198: + Anga-Kith Fangs
         assert.are.equal(44, seen.unique)
         assert.are.equal(24, seen.legendary)
     end)

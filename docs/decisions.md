@@ -84,6 +84,34 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
 - **A unit whose first move is refused stays exhausted**: activation exhausts at its start.
 - **A move whose destination overlaps a friendly base is nudged**, not refused (text silent; standing behaviour).
 
+Builder's rulings of 2026-12-07, Nar'Tak deck stage 1 (Relentless; the owner may overturn). Relentless: "Damage
+dealt by this unit cannot be prevented, absorbed, or reduced." (Anga-Kith Fangs, Anga Ravager). Code:
+`Combat.is_relentless`, the `relentless` flag on the damage pipeline payload and the two window contexts in
+`Combat.apply_damage`; guarded by `spec/s198_relentless_spec.lua`, including a census of every handler on the
+pipeline.
+- **Relentless beats every effect whose text says prevent, absorb, reduce or "fewer"**: Phasing ("it prevents the
+  damage"), Shielded and Resistance ("suffers N fewer"), the Guardian's Aegis aura (Resistance 1), wards (Ward of
+  Valcaris, Shield of Andravos, Resonant Guard: "Prevent up to"), Protection and Martyr's Vexillum ("absorb"),
+  Rush of Salvation ("it absorbs the damage"), Andravon's Protection ("prevent up to 3"), the "2 fewer" half of
+  Caldera's Fist (the "2 extra" half is still offered), Price of Devotion ("Prevent the damage").
+- **It does not beat effects that do not use those words**: Persist ("it survives with 1 health"), Distract and
+  Disembody (they change the hit into a (critical) graze, the attack's result, not the damage), Diehard ("that
+  ally's health cannot be reduced below 1": a floor on HEALTH, read like Persist), Echo of Sarstan and Retribution
+  (neither lowers the damage). Caldera's Fist's recompute when it destroys the ATTACKER's item (FAQ p24-25: the
+  item's bonus no longer applies) is a recount of the attack, not a reduction, and stays.
+- **Increases still apply to Relentless damage** (Empower Spell, Witchcraft, Frailty, Caldera's 2 extra, Rend,
+  Devastate, bonus damage): the pipeline still runs; only the mitigating handlers skip.
+- **A ward is not offered and not spent against Relentless damage**: the window does not list a prevent/absorb
+  swift (Ward of Valcaris, Shield of Andravos, Resonant Guard, Price of Devotion), Rush of Salvation is not
+  offered when the declared attacker is Relentless, and an already armed ward stays armed for the next damage.
+  Price of Devotion's resolver also refuses a Relentless trigger before it sacrifices anyone.
+- **Rend's and Devastate's extra damage is dealt by the attacking unit** ("it deals N extra damage"), so it
+  carries the attacker as its source (it had none). Its `source` stays unset, so the attack-only readers
+  (Caldera's Fist, the damage_suffered window, Divine Retribution) see it exactly as before. Each Trial of Stone
+  swing likewise now names its swinging unit.
+- **A unit's damage to itself is not Relentless** (Penance's self-damage carries the bearer as its source): a cost
+  the unit pays is not damage it deals.
+
 ## Design calls
 
 At the table:

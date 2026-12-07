@@ -364,6 +364,10 @@ local function _create_damage_reduction_handler(effect, def)
         if payload.target_id ~= effect.unit_id then
             return
         end
+        -- S198: Relentless damage "cannot be ... reduced" (Resistance / Shielded: "suffers N fewer").
+        if payload.relentless then
+            return
+        end
         -- Check condition
         if def.condition or effect.condition then
             local cond_name = effect.condition or def.condition
@@ -398,6 +402,10 @@ local function _create_graze_immunity_handler(effect)
         if payload.target_id ~= effect.unit_id then
             return
         end
+        -- S198: Relentless damage "cannot be prevented" (Phasing: "it prevents the damage").
+        if payload.relentless then
+            return
+        end
         local sc = payload.source_context
         if sc and sc.attack_result == "graze" then
             -- S113: the attack line prints the ROLLED damage ("damage=1");
@@ -425,6 +433,10 @@ end
 ---@return function
 local function _create_damage_reduction_aura_handler(effect, def)
     return function(payload)
+        -- S198: Relentless damage "cannot be ... reduced" (the Aegis aura is Resistance 1).
+        if payload.relentless then
+            return
+        end
         -- Check if target is near the aura source and matches filter
         if not Templates._target_matches(payload.target_id, effect.unit_id, def.target) then
             return
@@ -1372,6 +1384,15 @@ local function _create_on_attack_resolved_handler(effect, def)
             -- the defender -- that is the ruling.
             local absorber_id = data.damage_absorber_id
             local absorber = absorber_id and State.units[absorber_id]
+            -- S198: a Relentless bearer's extra damage "cannot be ... absorbed": no Rush absorber.
+            if absorber and Combat.is_relentless(killer, tid) then
+                absorber = nil
+            end
+            -- S198 (builder's ruling 5): the extra damage is dealt BY the bearer ("it deals N extra
+            -- damage"), so it carries the bearer as its source (Relentless reads it). No `source`:
+            -- the attack-only readers (Caldera's Fist, the damage_suffered window, Divine
+            -- Retribution) keep seeing this apply exactly as before.
+            local bonus_ctx = { source_unit_id = killer }
             if absorber and tid and State.units[tid] then
                 -- S126: July 2026 FAQ p22, RUSH OF SALVATION: "can the unit
                 -- absorb more damage than its health? A: Yes." -- the whole extra
@@ -1418,7 +1439,7 @@ local function _create_on_attack_resolved_handler(effect, def)
             elseif tid and State.units[tid] then
                 if data.continuations then
                     table.insert(data.continuations, function(done)
-                        Combat.apply_damage(tid, lvl, nil, function()
+                        Combat.apply_damage(tid, lvl, bonus_ctx, function()
                             if State.units[tid] and Combat.check_defeat(tid) then
                                 -- Thread done through the defeat: a Death-Throes
                                 -- target opening a neighbor's Persist resolves
@@ -1430,7 +1451,7 @@ local function _create_on_attack_resolved_handler(effect, def)
                         end)
                     end)
                 else
-                    Combat.apply_damage(tid, lvl)
+                    Combat.apply_damage(tid, lvl, bonus_ctx)
                     if State.units[tid] and Combat.check_defeat(tid) then
                         Combat.process_defeat(tid, killer)
                     end
@@ -2356,6 +2377,10 @@ local function _create_protection_handler(effect, def)
         if not payload.continuations then
             -- Caller didn't opt into async damage; skip rather than queueing
             -- a continuation no one will drain.
+            return
+        end
+        -- S198: Relentless damage "cannot be ... absorbed": no offer.
+        if payload.relentless then
             return
         end
         -- S123 (owner ruling 2026-11-15): NO exhausted gate. Every level reads

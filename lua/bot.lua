@@ -14311,6 +14311,9 @@ do
             ["Clean Strike"] = "attack",
             ["Arcane Precision"] = "ranged",
             ["Penance"] = "attack",
+            -- S198: Anga-Kith Fangs is decided by its first skill, Accuracy; listed so a
+            -- Relentless-first item would read as what it is.
+            ["Relentless"] = "attack",
             ["Flying"] = "mobility",
             ["Speed"] = "mobility",
             ["Phasing"] = "mobility",
@@ -19369,6 +19372,7 @@ do
         ["Rend"] = "buff",
         ["Clean Strike"] = "buff",
         ["Brutal Charge"] = "buff",
+        ["Relentless"] = "buff", -- S198: a passive attack buff
         ["Persist"] = "guard",
         ["Resistance"] = "guard",
         ["Phasing"] = "guard",

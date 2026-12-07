@@ -248,6 +248,11 @@ Spells._effect_builders["prevent_damage"] = function(rec)
         if payload.target_id ~= target_id then
             return
         end
+        -- S198: Relentless damage "cannot be prevented" -- and the ward is NOT spent on it
+        -- (builder's ruling 4): it stays armed for the next damage.
+        if payload.relentless then
+            return
+        end
         -- Reduce damage by up to prevention amount (one-shot)
         local reduced = math.min(payload.amount, prevention)
         payload.amount = payload.amount - reduced
@@ -2280,6 +2285,10 @@ Spells._effect_builders["resonant_guard"] = function(rec)
         if payload.target_id ~= target_id then
             return
         end
+        -- S198: not spent on Relentless damage (a ward, as prevent_damage above).
+        if payload.relentless then
+            return
+        end
         local reduced = math.min(payload.amount, spell_count)
         payload.amount = payload.amount - reduced
         Spells.drop_activation_effect(rec.sid)
@@ -2350,6 +2359,13 @@ _swift_resolvers["price_of_devotion"] = function(_def, targets, player_key, trig
     local saved = State.units[saved_unit_id]
     local sacrifice = State.units[sacrifice_unit_id]
     if not saved or not sacrifice then
+        return
+    end
+
+    -- S198: Relentless damage "cannot be prevented" ("Prevent the damage..."). The window does not
+    -- offer the card (SpellsSwift.relentless_blocks); a scripted answer is refused here, before any
+    -- write, so no ally is sacrificed for nothing.
+    if type(trigger_context) == "table" and trigger_context.relentless then
         return
     end
 
@@ -3343,6 +3359,36 @@ SpellsSwift.SUPPRESSED_REACTIONS = {
     -- so an addition here must announce itself.
 }
 
+---S198 (Nar'Tak stage 1): the reactive swift effects Relentless beats -- their text prevents or
+---absorbs the damage, which "cannot be prevented, absorbed, or reduced". Builder's rulings 1 and 4
+---(docs/decisions.md): such a card is not offered against Relentless damage. Diehard
+---(`floor_health`: "health cannot be reduced below 1") is not here: it floors HEALTH, as Persist does.
+SpellsSwift.RELENTLESS_BEATEN = {
+    prevent_damage = true, -- Ward of Valcaris, Shield of Andravos: "Prevent up to N damage"
+    resonant_guard = true, -- "Prevent up to X damage"
+    price_of_devotion = true, -- "Prevent the damage that would be dealt"
+    rush_absorb = true, -- Rush of Salvation: "it absorbs the damage"
+}
+
+---S198: is `def` a card Relentless beats, answering a trigger whose damage is Relentless? The two
+---damage windows Combat.apply_damage opens carry `relentless`; Rush of Salvation's window
+---(`attack_declared`) comes before any damage, so the declared attacker is asked directly.
+---@param def table|nil a Spells.DEFINITIONS entry
+---@param context table|nil the window's trigger context
+---@return boolean
+function SpellsSwift.relentless_blocks(def, context)
+    if type(def) ~= "table" or not SpellsSwift.RELENTLESS_BEATEN[def.effect] or type(context) ~= "table" then
+        return false
+    end
+    if context.relentless == true then
+        return true
+    end
+    if def.effect == "rush_absorb" and Combat and Combat.is_relentless then
+        return Combat.is_relentless(context.attacker_id, context.target_id)
+    end
+    return false
+end
+
 ---Is this swift LIVE in this window -- could answering it actually do anything?
 ---
 ---🔴 S32 STAGE C. The availability scan tested timing and echo and nothing else,
@@ -3376,6 +3422,11 @@ function SpellsSwift.is_reaction_live(card_name, window_type, context, responder
     -- a card live whose answers the walk has no way to collect. See
     -- SpellsSwift.SUPPRESSED_REACTIONS.
     if SpellsSwift.SUPPRESSED_REACTIONS[card_name] then
+        return false
+    end
+
+    -- S198: a card whose whole point Relentless beats is not offered against it (ruling 4).
+    if SpellsSwift.relentless_blocks(def, context) then
         return false
     end
 

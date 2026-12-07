@@ -2948,6 +2948,10 @@ function Legacies._register_andravons_protection(player_key)
             -- Persist / Protection / Distract (templates.lua:822-828).
             return
         end
+        -- S198: Relentless damage "cannot be prevented": no offer, no discard.
+        if payload.relentless then
+            return
+        end
         local unit = State.units[payload.target_id]
         if not unit or unit.owner ~= player_key then
             return
@@ -3327,7 +3331,11 @@ function Legacies._register_calderas_fist(player_key)
                             prefix = ((u and u.card_name) or c.unit_id) .. ": "
                         end
                         local mods
-                        if is_own_attack and c.unit_id == payload.source_unit_id then
+                        if payload.relentless then
+                            -- S198: Relentless damage "cannot be ... reduced": the
+                            -- "2 fewer" half is not offered; "2 extra" still is.
+                            mods = { 2 }
+                        elseif is_own_attack and c.unit_id == payload.source_unit_id then
                             mods = { 2, -2 }
                         else
                             mods = { -2, 2 }
@@ -7238,6 +7246,10 @@ function Legacies._register_martyrs_vexillum(player_key)
         if not payload.continuations then
             -- Caller didn't opt into async damage; skip the prompt rather
             -- than queueing a continuation no one will drain.
+            return
+        end
+        -- S198: Relentless damage "cannot be ... absorbed": no offer.
+        if payload.relentless then
             return
         end
         -- game_rules §514/§526: absorbed damage cannot be absorbed again. A

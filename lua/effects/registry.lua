@@ -1425,6 +1425,10 @@ EffectRegistry.BUILTIN_SKILLS = {
     -- Unit passive with its own per-seat on_unit_defeated listeners (S77, D-3
     -- batch 3): effects/convoke.lua (Mashr).
     ["Convoke Fallen"] = true,
+    -- S198 (Nar'Tak stage 1): read by Combat.is_relentless at the top of
+    -- Combat.apply_damage; the damage pipeline's mitigators skip on the flag
+    -- (Anga-Kith Fangs, Anga Ravager).
+    ["Relentless"] = true,
 }
 
 ---Does the engine have CODE behind this printed skill name? -- the code-truth

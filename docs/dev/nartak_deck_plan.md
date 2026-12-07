@@ -56,6 +56,20 @@ Devastate bonus damage and Dire and Noxious Fumes are applied with a nil context
 four attack paths that fire only `on_attack_outcome` (Trial of Stone, Rebounding Throw, Divine Retribution,
 Tempest Scepter).
 
+*As built (stage 1, 2026-12-07), corrections to the paragraph above:* the flag is `Combat.is_relentless(source,
+target)` (a unit's damage to itself is excluded: Penance). `Templates.reduced_for` needs no gate: it runs only
+inside a Protection absorb, which Relentless damage never reaches. Price of Devotion is gated in two places, neither
+in `combat.lua`: the window does not offer it (`SpellsSwift.relentless_blocks`, read by `is_reaction_live`, which
+also covers the wards and Rush of Salvation) and its resolver refuses a Relentless trigger. Rush of Salvation needed
+the offer gate plus the absorber ignored at its three damage sites (`perform_attack`, `Actions.apply_attack_damage`,
+the Rend / Devastate bonus in `templates.lua`). Wards and Resonant Guard return before their one-shot teardown, so
+they stay armed. Caldera's Fist offers only its plus 2 against Relentless. Diehard (`floor_health`) is kept, like
+Persist. Rend / Devastate now pass `{ source_unit_id = bearer }` (no `source`, so the attack-only readers are
+unchanged); Trial of Stone's two swings now carry their swinger; Rebounding Throw, Divine Retribution and Tempest
+Scepter already did. Dire and Noxious Fumes were left alone (not "dealt by this unit" in the Relentless sense; no
+Relentless unit carries them). The census in `spec/s198_relentless_spec.lua` is a source census (every
+`on_damage_about_to_be_dealt` registration in the shipped modules, classified) plus the board test.
+
 **Spotter (M to L)**, `BUILTIN_SKILLS`. Pinpoint is read in `lua/combat.lua` (ranged) and `lua/movement.lua`
 (charge declaration), both passing `{ ignore_units = true }` to `Movement.has_los_to_base`. Add a helper such as
 `Movement.spotter_covers(unit_id, target_id)` (a unit of the attacker's side with Spotter within 6 inches of the
@@ -180,7 +194,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | # | Stage | Cards unmarked | Files beyond the hubs | Specs to write first |
 |---|---|---|---|---|
 | 0 | Merge the data branch | none | | |
-| 1 | Relentless | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
+| 1 | Relentless (DONE 2026-12-07) | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
 | 2 | Disruptor | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
 | 3 | Level units and Stance | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
 | 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
