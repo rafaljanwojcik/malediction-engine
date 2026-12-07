@@ -67,29 +67,24 @@ games are on the [Malediction Engine Lab](https://www.youtube.com/@male-lab) cha
 
 ### The Hard opponent (experimental)
 
-Hard is an AI model (Claude) playing one seat through its own chat window. It needs a small connector program on
-your computer, set up from a copy of this repository. You need git and a 64-bit Python 3.11 or newer
-([python.org](https://www.python.org/downloads/); on a Mac the command is `python3`, and the one macOS ships may be
-too old). The first time:
+Hard is an AI model (Claude) playing one seat through its own chat window. It needs a small connector on your
+computer, installed into the Claude desktop app (Windows or macOS) without a terminal, Python or git:
 
-```
-git clone https://github.com/rafaljanwojcik/malediction-engine.git
-cd malediction-engine
-python3 scripts/agent_bridge/install.py
-```
+1. Download `malediction.mcpb` from the
+   [latest release](https://github.com/rafaljanwojcik/malediction-engine/releases/latest); on Windows also download
+   `Install-on-Windows.cmd` into the same folder.
+2. On a Mac, double-click `malediction.mcpb`. On Windows, double-click `Install-on-Windows.cmd`.
+3. Click **Install** in the Claude app, then quit the app completely and start it again.
+4. In the game click **Hard**, ask Claude to play Malediction *with you in Tabletop Simulator*, and type the pairing
+   code it shows into the game.
 
-**Or let Claude Code set it up.** Paste this into the Code tab of the Claude desktop app, or into Claude Code in a
-terminal:
+You do not have to reinstall after every update of the Workshop mod; if the game says the connector is out of date,
+install the newest file the same way. The connector runs on your own machine, supports Claude only for now, is
+unofficial and is not an Anthropic product. The install screen warns that the extension is not verified by
+Anthropic: the app shows that for every extension from outside its own directory.
 
-> Set up the Malediction connector from https://github.com/rafaljanwojcik/malediction-engine (clone it if needed,
-> run scripts/agent_bridge/install.py, fix any problem it reports), then tell me to restart the Claude app.
-
-Then restart the Claude app, click **Hard** in the game, and ask Claude to play Malediction *with you in Tabletop
-Simulator*. After each update of the Workshop mod, run `git pull` and the installer again, and restart the Claude
-app. The installer sets up everything the connector needs (including lupa, which keeps the game from freezing while
-the AI takes its turn) in its own folder, and says plainly what to do if something is missing. Full steps:
-[scripts/agent_bridge/README.md](scripts/agent_bridge/README.md). The connector runs on your own machine, supports
-Claude only for now, is unofficial and is not an Anthropic product.
+Setting it up from a copy of this repository instead (git and Python 3.11 or newer; also for Claude Code), and
+everything else about the connector: [scripts/agent_bridge/README.md](scripts/agent_bridge/README.md).
 
 ## Where it stands
 
