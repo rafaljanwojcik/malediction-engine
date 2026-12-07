@@ -33,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging" / "mcpb"
 DIST = ROOT / "dist"
+WINDOWS_HELPER = ROOT / "packaging" / "windows" / "Install-on-Windows.cmd"
 BUNDLE_NAME = "malediction.mcpb"
 ENTRY_POINT = "scripts/agent_bridge/mcp_server.py"
 
@@ -293,6 +294,10 @@ def main(argv=None) -> int:
         check_files([(Path(), n) for n in names])
         size = out.stat().st_size
         print(f"{out}: {len(names)} files, {size / 1024:.0f} KB (version {manifest['version']})")
+        # the Windows Claude app registers no file type: the helper beside the bundle opens it in the app
+        helper = out.parent / WINDOWS_HELPER.name
+        shutil.copyfile(WINDOWS_HELPER, helper)
+        print(f"{helper}: the Windows helper (ship it beside the bundle)")
     except BuildError as e:
         print(f"build_mcpb: {e}", file=sys.stderr)
         return 2

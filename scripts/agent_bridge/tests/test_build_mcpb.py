@@ -233,5 +233,31 @@ class ExtensionTexts(unittest.TestCase):
             )
 
 
+class WindowsHelper(unittest.TestCase):
+    """packaging/windows/Install-on-Windows.cmd: the Windows Claude app registers no file type (owner's test,
+    2026-12-07), so the helper hands the bundle beside it to the app by the app's launch name."""
+
+    def test_it_opens_the_bundle_beside_it_with_the_apps_launch_name(self):
+        raw = B.WINDOWS_HELPER.read_bytes()
+        text = raw.decode("ascii")
+        self.assertIn('set "BUNDLE=%~dp0' + B.BUNDLE_NAME + '"', text)
+        self.assertIn('start "" claude-desktop.exe "%BUNDLE%"', text)
+        self.assertIn("https://github.com/rafaljanwojcik/malediction-engine/releases", text)
+
+    def test_windows_line_endings(self):
+        raw = B.WINDOWS_HELPER.read_bytes()
+        self.assertGreater(raw.count(b"\r\n"), 10)
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe is Windows only")
+    def test_without_the_bundle_it_says_so_and_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            helper = Path(d) / B.WINDOWS_HELPER.name
+            helper.write_bytes(B.WINDOWS_HELPER.read_bytes())
+            r = subprocess.run(["cmd", "/c", str(helper)], input="\n", capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("malediction.mcpb was not found next to this file", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

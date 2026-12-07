@@ -7,11 +7,11 @@ Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 ## Install
 
-1. Download `malediction.mcpb` below.
+1. Download `malediction.mcpb` below. On Windows also download `Install-on-Windows.cmd` into the same folder.
 2. Open it with the Claude desktop app:
-   - **macOS:** double-click the file.
-   - **Windows:** press Win+R, paste `claude-desktop.exe "%USERPROFILE%\Downloads\malediction.mcpb"` and press
-     Enter. (Double-click does nothing on Windows: the Claude app registers no file type.)
+   - **macOS:** double-click `malediction.mcpb`.
+   - **Windows:** double-click `Install-on-Windows.cmd` (Windows may ask whether to run it). A double-click on the
+     `.mcpb` itself does nothing on Windows.
 3. Click **Install**. The first install downloads what it needs, so stay online for a minute or two.
 4. Quit the Claude app completely and start it again.
 
