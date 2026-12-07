@@ -283,7 +283,8 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
   Reinforcement Packs are not part of the gap: all 28 of their cards are built. Since 2026-12-07 the deck scan names, per seat, the
   cards it has no row for (a player's In'Gor deck with Anga Ravager, Anga Pummeler, Anga-Kith Fangs and Expropriate
   found the gap); the cards stay in the deck and their rules are not applied. Three data differences on older cards are listed there to check against the card faces. Order (owner,
-  2026-12-07): the warning first, then Nar'Tak before Mad Jonru.
+  2026-12-07): the warning first, then Nar'Tak before Mad Jonru. Data is in since 2026-12-07 (34 rows marked
+  `unsupported`, 25 skill texts, both bags' CardIDs); next is the Nar'Tak deck's rules (17 cards, 15 new skills).
 
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).

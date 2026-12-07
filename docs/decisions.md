@@ -295,6 +295,14 @@ piles kept an empty name, and the deck scan gave each seat 37 cards (30 + the 7-
 cached the names arrived in time. `Setup.populate_decks_from_table` now skips a Deck within `SIDEBOARD_RADIUS` of
 `SIDEBOARD_SPOT`, as it already did a single loose card there. Do not make the scan depend on the pile names again.
 
+**A card can have a row before its rules are built: `unsupported = true`** (2026-12-07). The 34 cards of the two
+November 2026 Seeker decks are in `data/card_database.json` with their stats, skills and text, marked
+`"unsupported": true` (and `"pack": "seeker_decks_2026_11"`); `scripts/gen_card_db.py` carries the mark into
+`CARD_DB`. The deck scan names such cards at game start exactly as it names cards with no row. Building a card's
+rules ends with removing its mark, so the marks left are the list of what is not built. The two Seekers are not in
+the seeker menu until their decks are built. Their CardIDs are in `lua/card_id_map_overrides.lua` (faces matched to
+the deck builder's images, identical pictures); the Mad Jonru ids are the renumbered 92800-92831.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

@@ -2641,7 +2641,8 @@ function Setup.populate_decks_from_table()
         string.format("[Setup] Deck scan: player1=%d cards, player2=%d cards", found.player1, found.player2),
         { 0.7, 0.9, 1 }
     )
-    -- 2026-12-07: name the cards the engine has no row for. The official deck
+    -- 2026-12-07: name the cards the engine has no row for, and those whose row
+    -- is marked `unsupported` (data is in, rules are not built). The official deck
     -- builder offers cards newer than the engine's set (the two Seeker decks of
     -- November 2026), and a deck holding them used to start with no word about
     -- it. The cards stay in the logical deck: the physical deck holds them, and
@@ -2650,7 +2651,8 @@ function Setup.populate_decks_from_table()
         for _, seat in ipairs({ { "player1", "Red" }, { "player2", "Blue" } }) do
             local counts, order, unnamed, total = {}, {}, 0, 0
             for _, name in ipairs(State.players[seat[1]].deck) do
-                if not CARD_DB[name] then
+                local row = CARD_DB[name]
+                if not row or row.unsupported then
                     total = total + 1
                     if name == "" then
                         unnamed = unnamed + 1
@@ -2677,7 +2679,7 @@ function Setup.populate_decks_from_table()
                         .. seat[2]
                         .. "'s deck has "
                         .. noun
-                        .. "the rules engine does not know: "
+                        .. "the rules engine does not support yet: "
                         .. table.concat(parts, ", ")
                         .. ". The engine cannot apply their rules; to play with them, turn the Rules engine off.",
                     { 1, 0.6, 0.2 }

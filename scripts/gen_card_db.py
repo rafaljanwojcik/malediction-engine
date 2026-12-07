@@ -19,7 +19,9 @@ SKILL_TAX_PATH = REPO_ROOT / "data" / "skill_taxonomy.json"
 OUTPUT_PATH = REPO_ROOT / "lua" / "cards.lua"
 
 # Fields to include per card type
-CARD_FIELDS_COMMON = ["name", "card_type", "faction", "rank"]
+# "unsupported": the card has a row (name, stats, text) but its rules are not built yet;
+# the deck scan names such cards at game start (Setup.populate_decks_from_table).
+CARD_FIELDS_COMMON = ["name", "card_type", "faction", "rank", "unsupported"]
 CARD_FIELDS_BY_TYPE = {
     "unit": ["subtypes", "echo_cost", "stats", "skills"],
     "seeker": ["subtypes", "echo_cost", "stats", "skills"],

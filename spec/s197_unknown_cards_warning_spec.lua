@@ -100,7 +100,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits, "one line, for the one seat with unknown cards")
         assert.is_truthy(hits[1]:find("Red", 1, true))
         assert.is_nil(hits[1]:find("Blue", 1, true))
@@ -121,7 +121,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
         assert.is_truthy(hits[1]:find("Blue", 1, true))
         assert.is_nil(hits[1]:find("Red", 1, true))
@@ -137,7 +137,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        assert.are.equal(0, #lines_with("does not know"))
+        assert.are.equal(0, #lines_with("does not support yet"))
         assert.are.equal(0, #broadcasts)
     end)
 
@@ -150,10 +150,30 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         Setup.populate_decks_from_table()
 
-        local hits = lines_with("does not know")
+        local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
         assert.is_truthy(hits[1]:find("2 cards", 1, true))
         assert.is_truthy(hits[1]:find("2 with no name", 1, true))
+    end)
+
+    it("names a card whose row is marked unsupported, and stops when the mark is gone", function()
+        assert.is_true(CARD_DB["Anga Pummeler"].unsupported)
+        local red = deck("redD", { "Valorous Command", "Anga Pummeler", "Anga Pummeler" }, -13)
+        local blue = deck("blueD", { "Valorous Command" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+        local hits = lines_with("does not support yet")
+        assert.are.equal(1, #hits)
+        assert.is_truthy(hits[1]:find("Anga Pummeler x2", 1, true))
+
+        CARD_DB["Anga Pummeler"].unsupported = nil
+        lines = {}
+        Setup.populate_decks_from_table()
+        CARD_DB["Anga Pummeler"].unsupported = true
+        assert.are.equal(0, #lines_with("does not support yet"))
     end)
 
     it("keeps the unknown cards in the logical deck", function()
@@ -194,6 +214,6 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         _G.CARD_DB = saved
 
         assert.is_true(ok)
-        assert.are.equal(0, #lines_with("does not know"))
+        assert.are.equal(0, #lines_with("does not support yet"))
     end)
 end)
