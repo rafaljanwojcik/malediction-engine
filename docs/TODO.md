@@ -13,6 +13,9 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   official file says 2-4, but one player can play a whole game against a bot). The 2026-12-03 upload brought the
   engine on by default, the relic display fix, the move preview's yellow range and the granted-move take-back.
   After the update the item was loaded from the Workshop list and a Clash game against Normal set up.
+- The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
+  2026-12-07: the DECK IMPORTER button opens the New Importer tiles, and an unnamed sideboard pile is not counted
+  into the deck (decisions.md).
 - The Workshop item was uploaded again on 2026-12-07 (built from main `2ab8bd1`): online 1v1, the loading overlay
   from the first frame, the mod-patch check moved to build time. Not re-checked after that upload: starting a game
   from the Workshop list.

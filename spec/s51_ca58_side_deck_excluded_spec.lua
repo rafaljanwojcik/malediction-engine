@@ -284,4 +284,71 @@ describe("S51 CA-58 Setup.populate_decks_from_table skips the importer Side Deck
         assert.is_truthy(hits[1].msg:find("used as", 1, true), "the line must say the Side Deck was used")
         assert.are.same({ 1, 0.6, 0.2 }, hits[1].color)
     end)
+
+    -- 2026-12-07: the importer names its piles by a Physics.cast a fixed number
+    -- of frames after spawning. Measured live with two decks from the new deck
+    -- builder (malediction.gg/play-network): the casts ran before the cards had
+    -- merged into Decks, both piles kept an empty name, and the scan gave each
+    -- seat 37 cards (30 + a 7-card sideboard). The same rename run by hand a
+    -- minute later named both. So a Deck on the seat's sideboard spot is the
+    -- sideboard whatever its name.
+    it("skips an UNNAMED sideboard Deck on player1's sideboard spot (the importer's rename ran too early)", function()
+        local main = deck("mainD", "", MAIN_ID, 30, -13)
+        local side = deck("sideD", "", SIDE_ID, 7, -17)
+        _G.getAllObjects = function()
+            return { side, main }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(30, #State.players.player1.deck, "the unnamed sideboard merged into the main deck")
+        for _, n in ipairs(State.players.player1.deck) do
+            assert.are.equal("S51 Main Card", n)
+        end
+        assert.are.equal("mainD", primary.player1, "the unnamed sideboard became the seat's primary deck")
+        local hits = lines_with("Side Deck")
+        assert.are.equal(1, #hits, "expected exactly one Side Deck line")
+        assert.is_truthy(hits[1].msg:find("player1", 1, true))
+        assert.is_truthy(hits[1].msg:find("(7 cards)", 1, true))
+    end)
+
+    it("skips an UNNAMED sideboard Deck on player2's sideboard spot", function()
+        local main = deck("mainB", "", MAIN_ID, 30, 13, -17)
+        local side = deck("sideB", "", SIDE_ID, 7, 17, -17)
+        _G.getAllObjects = function()
+            return { side, main }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(30, #State.players.player2.deck)
+        assert.are.equal("mainB", primary.player2)
+        assert.are.equal(0, #State.players.player1.deck)
+    end)
+
+    it("an unnamed Deck away from the sideboard spot is still part of the deck", function()
+        -- 2 in from the spot: outside the 1.5 in radius
+        local main = deck("mainD", "", MAIN_ID, 30, -13)
+        local extra = deck("extraD", "", SIDE_ID, 4, -17, 19)
+        _G.getAllObjects = function()
+            return { main, extra }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(34, #State.players.player1.deck)
+        assert.are.equal(0, #lines_with("Side Deck"))
+    end)
+
+    it("the other seat's sideboard spot does not hide a Deck: (-17, -17) is not player1's sideboard", function()
+        local main = deck("mainD", "", MAIN_ID, 30, -13)
+        local other = deck("otherD", "", SIDE_ID, 4, -17, -17)
+        _G.getAllObjects = function()
+            return { main, other }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(34, #State.players.player1.deck)
+    end)
 end)

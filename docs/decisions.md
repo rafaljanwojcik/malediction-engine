@@ -288,6 +288,13 @@ builder while that site answers. A card with a face on `malediction.gg/wp-conten
 on a release build: two public decks from the new site (Auric Evenhand, Thundersteps) imported, 30 cards each, every
 name known, seeker and legacy recorded, the game went on to the terrain roll.
 
+**A Deck on a seat's sideboard spot is the sideboard, whatever its name.** The importer names its piles ("Main
+Deck", "Side Deck") by a Physics.cast a fixed number of frames after spawning. Measured live on 2026-12-07 with two
+player-built decks from the new deck builder: on a first download the casts ran before the cards had merged, both
+piles kept an empty name, and the deck scan gave each seat 37 cards (30 + the 7-card sideboard). With the images
+cached the names arrived in time. `Setup.populate_decks_from_table` now skips a Deck within `SIDEBOARD_RADIUS` of
+`SIDEBOARD_SPOT`, as it already did a single loose card there. Do not make the scan depend on the pile names again.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to
