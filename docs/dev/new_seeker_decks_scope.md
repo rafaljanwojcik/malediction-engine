@@ -8,17 +8,19 @@ Measured 2026-12-07. Nothing is built. This is the scope for adding every card t
   `data/card_database.json` has 212; the difference is exactly these 34 (all uploaded to the site in November 2026).
 - **The Reinforcement Packs are already in the engine.** The official mod ships four packs (Hands of the Church,
   Courtly Spectacle, Bestial Advantage, Liastrum Research); their 28 cards were added in September (S34) and are
-  among the 212. The site lists no other pack cards.
+  among the 212. The site lists no other pack cards. Checked 2026-12-07: each of the 28 has its spell handler or
+  its skills' handlers in `lua/effects/`, and specs that name it.
 - **The official mod already ships both decks** as bags beside the other ten: "Nar'Tak Seeker Deck" (GUID `c6c7e7`)
   and "Mad Jonru Seeker Deck" (GUID `ec27f7`), each with 32 cards, 16 miniatures and 5 terrain tokens (Astarian
   Pathways for Nar'Tak, Deathshroud Mire for Mad Jonru). The cards in the bags have empty nicknames.
 
 ## What stands in the way today
 
-1. **The Mad Jonru bag's cards read as other cards.** Its CardIDs are 18000-18031, and every one is already in
-   `lua/card_id_map.lua` for other cards (18000 = Neutralizing Ward, 18030 = Valcarist Priest). This is the same
-   collision the Reinforcement Packs had (`scripts/fix_pack_card_ids.py`). The Nar'Tak bag (17 sheets, CardIDs
-   18100-19700) collides with nothing.
+1. **The cards are not recognised.** Neither bag's CardIDs are in `lua/card_id_map.lua`. The official file puts the
+   Mad Jonru sheet on ids 18000-18031, which collide with older cards; `scripts/fix_pack_card_ids.py` already moves
+   them to 92800-92831 in our builds (checked in the release save), so they are unknown, not misread. The Nar'Tak
+   bag (17 sheets, CardIDs 18100-19700) collides with nothing. The same patcher also puts the relics re-issued in
+   November back on their old ids.
 2. **The seeker menu offers ten Seekers.** `Setup.SEEKERS` in `lua/setup.lua` needs the two new entries.
 3. **An imported deck with these cards starts with no warning.** Not measured: what the engine does when one is
    drawn or played.
@@ -55,8 +57,7 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 ## Work besides the rules
 
 - Card rows and skill definitions (`data/card_database.json`, `data/skill_taxonomy.json`, `scripts/gen_card_db.py`).
-- CardID map for both bags, and a mod patch for the Mad Jonru collision (`scripts/build_card_id_map.py`, a patcher
-  like `fix_pack_card_ids.py`, `lua/mod_integrity.lua`, `docs/dev/mod_patches.md`).
+- CardID map rows for both bags (`scripts/build_card_id_map.py`); the Mad Jonru renumbering already exists.
 - Seeker menu: two entries, their legacies (Guise of the Videre, Malwat Cauldron) and terrain.
 - Bots and the Hard opponent: the generic play must not break on the new cards; Hard has per-seeker tuning for ten
   Seekers only; the agent's card texts.
@@ -66,7 +67,7 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 
 | Stage | Content | Size |
 |---|---|---|
-| 0 | Guard: a warning at game start that names cards the engine does not know; the Mad Jonru CardID fix | small |
+| 0 | Guard: a warning at game start that names cards the engine does not know | small |
 | 1 | Data and plumbing: 34 rows, 25 skill definitions, id maps, the two menu entries. Cards are recognised, effects are not built yet and are named as such | medium |
 | 2 | Nar'Tak deck: 17 cards, 15 new skills | large |
 | 3 | Mad Jonru deck: 17 cards, 10 new skills, the heaviest mechanics (Graft, banish costs, Mastercraft) | large |
@@ -88,7 +89,8 @@ Compared field by field with the site (stats and costs all agree). To check agai
 ## The 34 cards
 
 Text as the deck builder gives it (`MaledictionCardsDB` in the page at malediction.gg/play-network/decks). The deck
-column follows the card's faction; the mod's cards carry no names, so two items are not confirmed.
+column follows the card's faction; the mod's cards carry no names, so two items are not confirmed. Each bag holds 32 cards (64 in all) of 17
+different cards.
 
 | Card | Id | Deck | Kind | Stats and text |
 |---|---|---|---|---|

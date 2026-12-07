@@ -278,17 +278,15 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
 - Work: card data for the 64 cards (names and texts are on the card images only), `CARD_ID_MAP` rows, both seekers
   in `SEEKER_LIST` and the selection panel, every new skill and spell (order: equipment, unit skills, legacies,
   spells), bot deck knowledge, and the harness's `seeker_decks.lua`.
+- Scoped 2026-12-07 in [dev/new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md): 34 different cards (the
+  texts are in the deck builder's data, copied there), 25 skills new to the engine, proposed stages. The
+  Reinforcement Packs are not part of the gap: all 28 of their cards are built. An imported deck with unknown cards
+  starts with no warning (a player's In'Gor deck with Anga Ravager, Anga Pummeler, Anga-Kith Fangs and Expropriate
+  found this). Three data differences on older cards are listed there to check against the card faces. Waiting on
+  the owner: the staging and the order.
 
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
-
-**The two new Seeker decks (Nar'Tak, Mad Jonru) are not in the engine: 34 cards, 25 new skills.** Scoped
-2026-12-07 in [dev/new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md); nothing is built. The Reinforcement
-Packs are NOT part of the gap (their 28 cards have been in since September). Found on the way: the Mad Jonru bag's
-CardIDs (18000-18031) collide with cards in our id map, so its cards read as other cards; an imported deck with
-unknown cards starts with no warning; three data differences on older cards to check against the card faces. A
-player's deck (In'Gor with Anga Ravager, Anga Pummeler, Anga-Kith Fangs, Expropriate) was the report that found
-this. Waiting on the owner: the staging and the order.
 
 **The importer's instructions sit under the SETUP READY prompt.** With both seats on "Skip", the Tooltip window with
 the deck builder's address is partly covered by the HUD prompt strip (seen live, 2026-12-07; older than the importer
