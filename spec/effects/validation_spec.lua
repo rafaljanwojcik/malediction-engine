@@ -47,13 +47,13 @@ describe("Card Coverage Validation", function()
         EffectRegistry.reset()
     end)
 
-    it("CARD_DB has 212 cards", function()
-        -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34)
+    it("CARD_DB has 213 cards", function()
+        -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(212, count)
+        assert.are.equal(213, count)
     end)
 
     it("every spell card has a Spells.DEFINITIONS entry", function()

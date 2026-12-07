@@ -4740,8 +4740,10 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             -- deals 0. Before S126 the RAW result.damage was compared.
             local ally_tally = { damage = 0 }
             local defender_tally = { damage = 0 }
-            local ally_ctx = { source = _spell_ctx.source, tally = ally_tally }
-            local defender_ctx = { source = _spell_ctx.source, tally = defender_tally }
+            -- S198: each swing is the swinging unit's damage (`source_unit_id`), so a
+            -- Relentless swinger's damage is not reduced (Combat.is_relentless).
+            local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id }
+            local defender_ctx = { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id }
             local ally_damage = result1.damage
             -- S75 F2: the swing that rolled second (nil when the defender does not
             -- swing back), for the outcome fires below.

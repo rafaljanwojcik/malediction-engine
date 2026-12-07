@@ -1619,6 +1619,10 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 end
                                 damage_applied = true
                                 local absorber = damage_absorber_id and State.units[damage_absorber_id]
+                                -- S198: a Relentless attacker's damage "cannot be ... absorbed".
+                                if absorber and Combat.is_relentless(attacker_id, target_id) then
+                                    absorber = nil
+                                end
                                 if not absorber or result.damage <= 0 then
                                     damage_absorber_id = nil
                                     Combat.apply_damage(target_id, result.damage, ATTACK_CTX, _post_damage)
@@ -2332,6 +2336,10 @@ end
 ---@param on_done fun(absorber_defeated: boolean, absorber_nearby: boolean, absorbed_by: string|nil)
 function Actions.apply_attack_damage(attacker_id, target_id, absorber_id, result, ctx, on_done)
     local absorber = absorber_id and State.units[absorber_id]
+    -- S198: a Relentless attacker's damage "cannot be ... absorbed" (Rush of Salvation).
+    if absorber and Combat.is_relentless(attacker_id, target_id) then
+        absorber = nil
+    end
     if not absorber or (result.damage or 0) <= 0 then
         Combat.apply_damage(target_id, result.damage, ctx, function()
             on_done(false, false)

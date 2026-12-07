@@ -1284,6 +1284,23 @@ end
 -- Damage application
 -- =========================================================
 
+---S198 (Nar'Tak stage 1): is damage from `source_unit_id` to `target_id` RELENTLESS ("Damage dealt by
+---this unit cannot be prevented, absorbed, or reduced")? True when the source unit holds the skill
+---(printed, or granted by Anga-Kith Fangs: EffectRegistry.has_skill sees both). A unit's damage to
+---ITSELF is not (Penance: a cost it pays is not damage it deals). Builder's ruling, docs/decisions.md.
+---@param source_unit_id string|nil
+---@param target_id string|nil
+---@return boolean
+function Combat.is_relentless(source_unit_id, target_id)
+    if type(source_unit_id) ~= "string" or source_unit_id == target_id then
+        return false
+    end
+    if not (EffectRegistry and EffectRegistry.has_skill) then
+        return false
+    end
+    return EffectRegistry.has_skill(source_unit_id, "Relentless") and true or false
+end
+
 ---Apply damage to a unit, sync with TTS model HUD.
 ---Fires on_damage_about_to_be_dealt pipeline (priority 2 prevention) before applying.
 ---
@@ -1325,6 +1342,15 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     end
     context = context or {}
     local async_ok = on_complete ~= nil
+    -- S198: Relentless, read ONCE here, before any window: carried on the
+    -- pipeline payload and on both window contexts below, where each
+    -- prevention, absorb and reduction skips on it (increases still apply).
+    -- `dealt_by` (fix round F2 + F3): the unit whose own ability deals this
+    -- damage, for the sites that carry no `source_unit_id` (Bombardment's
+    -- splash, Dire, Noxious Fumes, Death Throes' sync arm, Trapjaw Chain).
+    -- Only this read uses it, so kill credit, triggers and the log stay as
+    -- they were. Builder's ruling, docs/decisions.md.
+    local relentless = Combat.is_relentless(context.source_unit_id or context.dealt_by, target_id)
 
     -- S73 fix round (owner ruling: Mystic Reverberation repeats the PRINTED
     -- effect): the amount the spell ASKED for, recorded at entry -- before any
@@ -1373,6 +1399,7 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
             source_unit_id = context.source_unit_id,
             source_context = context.source_context,
             continuations = async_ok and {} or nil,
+            relentless = relentless or nil, -- S198
         })
 
         -- One-shot guard. _apply_after_continuations is reached from INSIDE the
@@ -1773,6 +1800,7 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                     amount = amount,
                     pre_damage_health = pre_damage_health,
                     context = context,
+                    relentless = relentless or nil, -- S198: Price of Devotion is not offered
                 }
                 if async_ok then
                     SpellsSwift.check_timing_window("ally_lethal_damage", lethal_ctx, function()
@@ -1863,6 +1891,7 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
             amount = amount,
             source = context.source,
             source_unit_id = context.source_unit_id,
+            relentless = relentless or nil, -- S198: no ward is offered
         }
         if async_ok then
             SpellsSwift.check_timing_window("damage_about_to_be_dealt", pre_window_context, function()

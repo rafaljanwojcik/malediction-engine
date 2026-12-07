@@ -56,6 +56,28 @@ Devastate bonus damage and Dire and Noxious Fumes are applied with a nil context
 four attack paths that fire only `on_attack_outcome` (Trial of Stone, Rebounding Throw, Divine Retribution,
 Tempest Scepter).
 
+*As built (stage 1, 2026-12-07), corrections to the paragraph above:* the flag is `Combat.is_relentless(source,
+target)` (a unit's damage to itself is excluded: Penance). `Templates.reduced_for` needs no gate: it runs only
+inside a Protection absorb, which Relentless damage never reaches. Price of Devotion is gated in two places, neither
+in `combat.lua`: the window does not offer it (`SpellsSwift.relentless_blocks`, read by `is_reaction_live`, which
+also covers the wards and Rush of Salvation) and its resolver refuses a Relentless trigger. Rush of Salvation needed
+the offer gate plus the absorber ignored at its three damage sites (`perform_attack`, `Actions.apply_attack_damage`,
+the Rend / Devastate bonus in `templates.lua`). Wards and Resonant Guard return before their one-shot teardown, so
+they stay armed. Caldera's Fist offers only its plus 2 against Relentless. Diehard (`floor_health`) is kept, like
+Persist. Rend / Devastate now pass `{ source_unit_id = bearer }` (no `source`, so the attack-only readers are
+unchanged); Trial of Stone's two swings now carry their swinger; Rebounding Throw, Divine Retribution and Tempest
+Scepter already did. The census in `spec/s198_relentless_spec.lua` is a source census (every
+`on_damage_about_to_be_dealt` registration in the shipped modules, classified) plus the board test.
+
+*Fix round (2026-12-07):* the "dealt by this unit" ruling below (F2 + F3) replaced the reading that left Dire and
+Noxious Fumes alone: Bombardment's splash, Dire, Noxious Fumes, Death Throes' sync arm and Trapjaw Chain now pass
+`dealt_by = unit` (read only by Relentless; nothing else changes). Caldera's Fist no longer prompts the seat whose
+unit suffers a Relentless hit. The bot's damage model (`bot.lua` `_defence`, `M5.kill_p`, Fang's read, the
+Knockback pending-hit read, the Phasing tie-break) and the agent view (`AB.damage_mods(t, a)`, the odds lines)
+read a Relentless attacker; tests in `spec/s198_relentless_bot_spec.lua`. The census is a source census with a
+limit: registrations through a variable event name are pinned per file, and one split over lines or made through
+an alias of `Events.on` is not seen (`docs/decisions.md`).
+
 **Spotter (M to L)**, `BUILTIN_SKILLS`. Pinpoint is read in `lua/combat.lua` (ranged) and `lua/movement.lua`
 (charge declaration), both passing `{ ignore_units = true }` to `Movement.has_los_to_base`. Add a helper such as
 `Movement.spotter_covers(unit_id, target_id)` (a unit of the attacker's side with Spotter within 6 inches of the
@@ -180,7 +202,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | # | Stage | Cards unmarked | Files beyond the hubs | Specs to write first |
 |---|---|---|---|---|
 | 0 | Merge the data branch | none | | |
-| 1 | Relentless | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
+| 1 | Relentless (DONE 2026-12-07) | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
 | 2 | Disruptor | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
 | 3 | Level units and Stance | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
 | 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
@@ -208,8 +230,19 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
    fewer", Price of Devotion ("Prevent"). It does not beat effects that do not use those words: Persist ("survives
    with 1 health"), and Distract and Disembody (they change the attack's result, not the damage).
 2. A ward is not offered and not spent against Relentless damage.
-3. Rend's extra damage is damage dealt by the unit (the text says "it deals 4 extra damage"). Other triggered
-   damage counts only where its text says the unit deals it; each is read when built.
+3. Rend's extra damage is damage dealt by the unit (the text says "it deals 4 extra damage"). *Superseded by
+   3a for other triggered damage.*
+   - 3a. (fix round, 2026-12-07) **Damage caused by a unit's own attack or by one of its own abilities is dealt
+     by that unit**, whether the text says "deals" or "suffers": Rend, Devastate, Death Throes, Overrun,
+     Relocate, Soul Tithe, Bombardment's splash, Dire, Noxious Fumes, Trapjaw Chain. Damage from spells its
+     owner plays, hazards, legacies and reflected damage (Retribution) is not.
+   - 3b. **Self-damage is never Relentless** (Penance, Decaying, Recoil, Fang's cost).
+   - 3c. **Diehard** ("health cannot be reduced below 1") is not beaten: a floor on health, read like Persist.
+   - 3d. **Relentless is read when the damage starts**: if the attacker's own Caldera's Fist destroys its
+     Anga-Kith Fangs for +2 during that hit, the hit stays Relentless (FAQ p24-25, a destroyed item's bonus no
+     longer applies, is the argument for the other reading).
+   - 3e. **Caldera's Fist** does not prompt the seat whose unit suffers a Relentless hit (its only option left
+     would be +2 on its own unit).
 4. **Disruptor**: on one unit only the highest applies (rulebook, same ability twice on a unit). Two different
    bearers both apply, so they add up. The 3-inch check is made when the spell is priced (as Catalyst is read). A
    free cast stays free; X-cost and other extra costs still pay the surcharge. Add the surcharge first, then

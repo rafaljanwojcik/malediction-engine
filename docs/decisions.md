@@ -84,6 +84,76 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
 - **A unit whose first move is refused stays exhausted**: activation exhausts at its start.
 - **A move whose destination overlaps a friendly base is nudged**, not refused (text silent; standing behaviour).
 
+Builder's rulings of 2026-12-07, Nar'Tak deck stage 1 (Relentless; the owner may overturn). Relentless: "Damage
+dealt by this unit cannot be prevented, absorbed, or reduced." (Anga-Kith Fangs, Anga Ravager). Code:
+`Combat.is_relentless`, the `relentless` flag on the damage pipeline payload and the two window contexts in
+`Combat.apply_damage`; guarded by `spec/s198_relentless_spec.lua`, including a census of every handler on the
+pipeline.
+- **Relentless beats every effect whose text says prevent, absorb, reduce or "fewer"**: Phasing ("it prevents the
+  damage"), Shielded and Resistance ("suffers N fewer"), the Guardian's Aegis aura (Resistance 1), wards (Ward of
+  Valcaris, Shield of Andravos, Resonant Guard: "Prevent up to"), Protection and Martyr's Vexillum ("absorb"),
+  Rush of Salvation ("it absorbs the damage"), Andravon's Protection ("prevent up to 3"), the "2 fewer" half of
+  Caldera's Fist (the "2 extra" half is still offered to the attacker's seat; see F4 below), Price of Devotion
+  ("Prevent the damage").
+- **It does not beat effects that do not use those words**: Persist ("it survives with 1 health"), Distract and
+  Disembody (they change the hit into a (critical) graze, the attack's result, not the damage), Diehard ("that
+  ally's health cannot be reduced below 1": a floor on HEALTH, read like Persist), Echo of Sarstan and Retribution
+  (neither lowers the damage). Caldera's Fist's recompute when it destroys the ATTACKER's item (FAQ p24-25: the
+  item's bonus no longer applies) is a recount of the attack, not a reduction, and stays.
+- **Increases still apply to Relentless damage** (Empower Spell, Witchcraft, Frailty, Caldera's 2 extra, Rend,
+  Devastate, bonus damage): the pipeline still runs; only the mitigating handlers skip.
+- **A ward is not offered and not spent against Relentless damage**: the window does not list a prevent/absorb
+  swift (Ward of Valcaris, Shield of Andravos, Resonant Guard, Price of Devotion), Rush of Salvation is not
+  offered when the declared attacker is Relentless, and an already armed ward stays armed for the next damage.
+  Price of Devotion's resolver also refuses a Relentless trigger before it sacrifices anyone.
+- **Rend's and Devastate's extra damage is dealt by the attacking unit** ("it deals N extra damage"), so it
+  carries the attacker as its source (`source_unit_id`; it had none). Its `source` stays unset, so the readers
+  that look only at attack damage (Caldera's Fist, the damage_suffered window, Divine Retribution, Hit and Run's
+  attack branch, Protection's "defeated nearby the attacker") are unchanged. Each Trial of Stone swing likewise
+  now names its swinging unit. What DID change for games with no Relentless unit (fix round F7): when Protection
+  or Martyr's Vexillum absorbs that extra damage or a Trial of Stone swing and the absorber is defeated by it,
+  `Combat.settle_absorber_defeat` now receives the dealing unit as the killer, so that unit's "when this unit
+  defeats an enemy" triggers fire (before, the absorber died with no killer); the game log's damage line adds
+  "from <unit>"; the damage window's prompt and the agent journal name the unit.
+- **Damage caused by a unit's own attack or by one of that unit's own abilities is damage dealt by that unit**,
+  whether the text says "deals" or "suffers" (fix round F2 + F3). A unit's damage to itself never counts (Penance,
+  Decaying, Recoil, Fang's cost: a cost the unit pays is not damage it deals). Damage from spells its owner plays,
+  from hazards, from legacies, and reflected damage (Retribution) does not count. Where the damage already
+  carried the unit as `source_unit_id` nothing changed; where it carried no source unit, a `dealt_by` field is
+  passed that ONLY the Relentless read uses (`Combat.apply_damage`), so kill credit, triggers, the log and the
+  journal stay exactly as they were. Every unit-caused damage site, with its class:
+  - counts, already `source_unit_id`: attacks of every kind (perform_attack, skill attacks such as Wild Strike,
+    Smite, Bombardment's own shot; free and granted attacks, Cleave's; retaliations; the Divine Retribution
+    ally's attack; relic attacks such as Tempest Scepter; Rebounding Throw's throw; each Trial of Stone swing);
+    Rend and Devastate extra damage; Death Throes (async arm); Overrun's pass damage; Relocate's landing damage;
+    Soul Tithe (an ally of its own, still dealt by it);
+  - counts, `dealt_by` added: Bombardment's splash (`skills.lua`), Dire and Noxious Fumes (`templates.lua`
+    on-activate aura), Death Throes' sync arm (`templates.lua`, a 2-argument defeat), Trapjaw Chain's 3 damage
+    (`registry.lua`, the item's "pulled by it");
+  - never counts (self): Penance, Decaying, Recoil, Fang's 3-damage cost;
+  - never counts (not a unit's): spell damage (including Retribution's reflected damage and the pack spells),
+    Essence Burst (a legacy), terrain hazards.
+- **A unit's damage to itself is not Relentless** (Penance's self-damage carries the bearer as its source): a cost
+  the unit pays is not damage it deals.
+- **Caldera's Fist against a Relentless hit (fix round F4)**: the attacker's seat is still offered "2 extra" on the
+  attacking unit's items. The seat whose unit SUFFERS the hit is not prompted for that unit's items at all: with
+  the "2 fewer" option gone, its only option would be adding 2 to the damage its own unit suffers. (Argument the
+  other way, for the owner: a defender might destroy its own item for an item-destroyed payoff such as
+  Hammerhaft's Heritage; that choice is no longer offered against Relentless.)
+- **Relentless is read once, when the damage starts (fix round F5)**: if the attacker's own Caldera's Fist
+  destroys its Anga-Kith Fangs for "+2" during that hit, that hit stays Relentless (and gets the +2). The argument
+  for the other reading is FAQ p24-25 (a destroyed item's bonus no longer applies to the attack). Builder's
+  ruling; the owner may overturn it.
+- **Not beaten, named here so nobody re-checks them (fix round F9)**: Shifting Winds ("redirect that attack")
+  changes the attack's target, not its damage; the redirected damage is still Relentless. Echo of Sarstan can
+  reveal or arm a ward; the ward then simply stays armed (it neither prevents Relentless damage nor is spent by
+  it) and works on the next non-Relentless damage.
+- **The census's limit (fix round F8)**: `spec/s198_relentless_spec.lua` counts literal registrations on
+  `on_damage_about_to_be_dealt` per file; registrations through a variable event name are pinned per file
+  (`Events.on_recipe`'s body, `Templates.register_effect`'s `on` wrapper, the agent journal, an observer), so a
+  new one goes red and must be read by hand. It cannot see a registration split over lines or made through an
+  alias of `Events.on`.
+
 ## Design calls
 
 At the table:

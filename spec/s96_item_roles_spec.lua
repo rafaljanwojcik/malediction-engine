@@ -48,6 +48,12 @@ require("bot")
 ---item -> { role, the skill that decides it, why (quoting the card) }
 local AUDIT = {
     ["Amulet of Vigor"] = { "guard", "Max Health", "Max Health 3: 'This unit gets +3 HP'" },
+    -- S198 (Nar'Tak stage 1): both skills serve the bearer's own attacks.
+    ["Anga-Kith Fangs"] = {
+        "attack",
+        "Accuracy",
+        "Accuracy 1 'This unit gets +1 ACC' + Relentless 'Damage dealt by this unit cannot be ... reduced'",
+    },
     ["Avakran Flute"] = {
         "aura",
         "Battle Cry",
@@ -173,7 +179,7 @@ describe("S96 bot item roles (audit of every CARD_DB attachment)", function()
     it("R1. census: every attachment in CARD_DB is audited and resolves to a known role", function()
         local all = items()
         -- catches: a card-DB update adding or dropping an item without an audit row
-        assert.are.equal(20, #all, "attachment count")
+        assert.are.equal(21, #all, "attachment count") -- S198: + Anga-Kith Fangs
         local support = 0
         for _, name in ipairs(all) do
             local role = Bot._M6S1.item_role(name)
