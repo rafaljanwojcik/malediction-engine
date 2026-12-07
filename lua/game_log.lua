@@ -691,6 +691,10 @@ function H.on_spell_played(p)
     if #names > 0 then
         text = text .. " on " .. table.concat(names, ", ")
     end
+    -- S199 fix round (F8): the price paid, when Disruptor raised it (the cast door's note)
+    if type(p.cost_note) == "string" and p.cost_note ~= "" then
+        text = text .. " (" .. p.cost_note .. ")"
+    end
     GameLog.add(text)
 end
 

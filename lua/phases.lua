@@ -4463,7 +4463,8 @@ function Phases._action_spell(pk, card_name, targets)
             -- S193 (R-H2): the refused card goes back to a hidden hand.
             Phases._tell_seat(
                 pk,
-                "Cannot cast " .. tostring(card_name) .. ": " .. (pre.reason or "unknown"),
+                -- S199 fix round (F8): with the Disruptor note when it raised the price
+                "Cannot cast " .. tostring(card_name) .. ": " .. Spells.refusal_words(pre),
                 REFUSAL_AMBER
             )
             -- Same teardown as the unknown-spell branch above, for the same
@@ -4533,7 +4534,8 @@ function Phases._action_spell(pk, card_name, targets)
                     -- S193 (R-H2): never accepted, so the card is still hidden.
                     Phases._tell_seat(pk, tostring(card_name) .. ": cast cancelled", { r = 0.8, g = 0.8, b = 0.8 })
                 else
-                    printToAll("Spell failed: " .. (result.reason or "unknown"), { r = 1, g = 0.4, b = 0.4 })
+                    -- S199 fix round (F8): with the Disruptor note when it raised the price
+                    printToAll("Spell failed: " .. Spells.refusal_words(result), { r = 1, g = 0.4, b = 0.4 })
                 end
             end
             -- S29 stranded-card fix: the refusal seam. Exactly two producers of

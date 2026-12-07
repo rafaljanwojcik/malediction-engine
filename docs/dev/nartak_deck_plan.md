@@ -91,6 +91,28 @@ free cast stays free and reducers apply to the raised price. Condition at the mo
 caster does not own, and the active unit is that bearer or an enemy of the bearer within 3 inches. Check the doors
 that price outside the seam (`legacies.lua` two sites, `pack_spells_a.lua` one).
 
+*As built (stage 2, 2026-12-07), corrections to the paragraph above:* `Spells.disruptor_surcharge(player_key)`
+returns the total and the bearers; `get_echo_cost` adds it right after the base / X price, before Arcane, Spell
+Focus and the free-cast override. `get_echo_cost(player_key, card_name, x)` already had what it needs (the caster
+is its first argument, the active unit is `State.current_activation`), so its signature and callers are unchanged.
+The three "outside" sites are not outside the price: Liastrum Transmuter's `discounted_cost` and Runefold's
+`_runefold_base_cost` (`legacies.lua`) and `PackSpellsA.ld_max_x` all price through `get_echo_cost` and so carry
+the surcharge (Runefold: raised price + 1; Transmuter: raised price - 2). What was really outside it was a label:
+the Transmuter prompt's HUD label used the printed cost minus 2 (already wrong under Arcane / Spell Focus); its
+context now carries `prices` and `ui.lua` shows them. The 3 inches use `Movement.is_within`, which includes line
+of effect (S121), as Catalyst's 6 do. The bot needs no change (every read passes the caster's seat and reads the
+live activation); the agent view's `AB.spell_price` names "+ N Disruptor (unit)". No bot table row: the Charm is
+decided by its first skill, Max Health ("guard"). Rulings in `docs/decisions.md`.
+
+*Fix round (2026-12-07, independent review):* the bearer scan skips a unit whose `unit.skills` names no Disruptor
+before any registry read (`Spells.disruptor_surcharge`; a registry counter was rejected: whole-table swaps of the
+registry bypass it, and a stale zero would switch the skill off) and reads the level with
+`EffectRegistry.own_skill_level` (no Spirit Master loan). `get_echo_cost` takes `opts.no_disruptor` for a free
+Liastrum Decimation's X range. A human is told why a price rose: `Spells.disruptor_note` ("price 5: 2 + 3 from
+Disruptor on Boneclaw Raider") in the channel refusal, "Spell failed" lines, the cast line in chat and the game log,
+the reaction line and the Soul Sacrifice prompt; `Spells.disruptor_reason` on the two swift window prompts. The
+agent view's Transmuter row, deck-end spell kills and swift offer rows read the engine's price.
+
 **Syphon and Harvest (M together)**. Syphon in `BUILTIN_SKILLS`; Harvest on Warana's spell def (`harvest = 2`).
 Generalise stage 1 of the cost seam: `Spells.offer_catalyst` becomes an ordered list of reducer offers (Catalyst
 bearers, Syphon, each Warana in hand), keeping accept-then-commit so nothing is discarded when the cast is
@@ -203,7 +225,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 |---|---|---|---|---|
 | 0 | Merge the data branch | none | | |
 | 1 | Relentless (DONE 2026-12-07) | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
-| 2 | Disruptor | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
+| 2 | Disruptor (DONE 2026-12-07) | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
 | 3 | Level units and Stance | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
 | 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
 | 5 | Tremor | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
@@ -246,7 +268,11 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
 4. **Disruptor**: on one unit only the highest applies (rulebook, same ability twice on a unit). Two different
    bearers both apply, so they add up. The 3-inch check is made when the spell is priced (as Catalyst is read). A
    free cast stays free; X-cost and other extra costs still pay the surcharge. Add the surcharge first, then
-   reduce.
+   reduce. (Copied into `docs/decisions.md` by stage 2, with the 3 inches measured with line of effect.)
+   Fix round (2026-12-07): the 3-inch check includes line of effect (as Catalyst, rulebook p11); no surcharge when
+   no unit is activating; an ally of the bearer being active never triggers it; a copy lent by Spirit Master does
+   not count (counted once, on the unit that really has it); a spell played for free is untouched, its X range
+   included.
 5. **Syphon and Harvest** cannot discard the spell being played (owner, 2026-11-16: a spell being resolved cannot
    be discarded). Each other Warana is its own offer; Syphon and Harvest combine. Harvest works on any spell its
    owner plays, on either player's activation, including a swift ("Whenever you play a spell").

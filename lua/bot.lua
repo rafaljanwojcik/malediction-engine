@@ -14324,6 +14324,8 @@ do
             ["Penance"] = "attack",
             -- S198 fix round (F6): no "Relentless" row. Anga-Kith Fangs, the only item printing
             -- it, is decided by its first skill (Accuracy: "attack"); a row nothing reads is not kept.
+            -- S199: no "Disruptor" row either, for the same reason: Intemerate Charm is decided by Max
+            -- Health ("guard"; spec/s96_item_roles_spec.lua says why).
             ["Flying"] = "mobility",
             ["Speed"] = "mobility",
             ["Phasing"] = "mobility",

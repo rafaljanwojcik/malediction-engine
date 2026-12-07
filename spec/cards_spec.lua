@@ -39,13 +39,13 @@ after_each(function()
 end)
 
 describe("CARD_DB", function()
-    it("has 213 entries", function()
-        -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198)
+    it("has 214 entries", function()
+        -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198) + Intemerate Charm (S199)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(213, count)
+        assert.are.equal(214, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -156,7 +156,7 @@ describe("CARD_DB", function()
         -- sees the 12 Unique-subtype units; the named walk below re-keys the
         -- 8 extension cards by NAME (the merge key is invisible to Lua), and
         -- the census pins all 44 (18 channel + 6 swift + 16 unit +
-        -- 4 attachment).
+        -- 4 attachment); 45 since S199 (a 5th attachment, Intemerate Charm).
         local seen = 0
         for name, card in pairs(CARD_DB) do
             if card.subtypes then
@@ -201,7 +201,8 @@ describe("CARD_DB", function()
                 unique_ranked = unique_ranked + 1
             end
         end
-        assert.are.equal(44, unique_ranked, "expected all 44 Unique cards to carry rank 'unique'")
+        -- S199: + Intemerate Charm (Attachment, Item, Unique)
+        assert.are.equal(45, unique_ranked, "expected all 45 Unique cards to carry rank 'unique'")
     end)
 
     it("covers all 8 card types", function()
@@ -217,13 +218,13 @@ describe("CARD_DB", function()
 end)
 
 describe("SKILL_DB", function()
-    it("has 131 entries", function()
-        -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34) + Relentless (S198)
+    it("has 132 entries", function()
+        -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34) + Relentless (S198) + Disruptor (S199)
         local count = 0
         for _ in pairs(SKILL_DB) do
             count = count + 1
         end
-        assert.are.equal(131, count)
+        assert.are.equal(132, count)
     end)
 
     it("Ambush has ap_cost 0 and level descriptions", function()

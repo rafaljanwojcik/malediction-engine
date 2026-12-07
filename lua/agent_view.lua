@@ -6312,7 +6312,9 @@ do
         local sk, seen = {}, {}
         for _, card in ipairs(pl.hand or {}) do
             local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card]
-            local cost = tonumber((CARD_DB[card] or {}).echo_cost) or 0
+            -- S199 fix round (F2): a cast-now read: the engine's price for the seat (AB.spell_price ->
+            -- Spells.get_echo_cost: Disruptor, Arcane, Spell Focus), the printed cost only when it cannot be read
+            local cost = (def and AB.spell_price(seat, card)) or tonumber((CARD_DB[card] or {}).echo_cost) or 0
             if def and not seen[card] and tonumber(def.damage or def.base_damage) and cost <= echo then
                 seen[card] = true
                 local okt, ts = pcall(Phases._get_valid_spell_targets, seat, def)
@@ -8794,6 +8796,13 @@ do
     end
     AB.cost_of = cost_of
 
+    ---S199 fix round (F2): the price a swift OFFERED now costs seat `pk` (the swift windows' rows): the engine's
+    ---(AB.spell_price -> Spells.get_echo_cost, Disruptor in it), the printed cost when it cannot be read.
+    function AB.offer_price(pk, card)
+        local okp, p = pcall(AB.spell_price, pk, card)
+        return (okp and type(p) == "number") and p or cost_of(card)
+    end
+
     local function unit_line(uid)
         local u = uid and State.units[uid]
         if not u then
@@ -9257,7 +9266,7 @@ do
             local fact = tk and AB.deck_take_fact(d.player_key, tk.n, tk.upto) or nil
             local imm = AB.swift_immune_note(n, ctx)
             out[#out + 1] = {
-                label = "cast " .. n .. " (" .. cost_of(n) .. ")",
+                label = "cast " .. n .. " (" .. AB.offer_price(d.player_key, n) .. ")",
                 send = { card_name = n },
                 kind = "swift",
                 card = n,
@@ -15578,10 +15587,23 @@ do
                         nots[#nots + 1] = c
                     else
                         local full = tonumber((CARD_DB[c] or {}).echo_cost)
+                        -- S199 fix round (F1): the engine's price (context.prices, legacies.lua prices_of: Disruptor,
+                        -- Arcane, Spell Focus in it) first; the printed cost less the discount without one. When the
+                        -- two differ, the price's parts (AB.spell_price) and the discount are said
+                        local formula = full and math.max(0, full - d_off) or nil
+                        local p = type(ctx.prices) == "table" and tonumber(ctx.prices[c]) or nil
+                        local why = ""
+                        if p and p ~= formula then
+                            local okp, _, sp_why = pcall(AB.spell_price, pk, c)
+                            if okp and type(sp_why) == "string" then
+                                why = ": " .. sp_why .. " - " .. d_off
+                            end
+                        end
+                        local now = p or formula
                         ls[#ls + 1] = c
                             .. " ("
-                            .. (full and (full .. " -> " .. math.max(0, full - d_off)) or cost_of(c))
-                            .. " echo)"
+                            .. ((full and now) and (full .. " -> " .. now .. " echo" .. why) or (cost_of(c) .. " echo"))
+                            .. ")"
                     end
                 end
             end
@@ -16803,7 +16825,7 @@ do
             local fact = tk and AB.deck_take_fact(d.player_key, tk.n, tk.upto) or nil
             local tr = trig[n]
             out[#out + 1] = {
-                label = "cast " .. n .. " (" .. cost_of(n) .. ")",
+                label = "cast " .. n .. " (" .. AB.offer_price(d.player_key, n) .. ")",
                 send = { card_name = n },
                 kind = "swift",
                 card = n,
@@ -18138,6 +18160,7 @@ do
             local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[name]
             if def and not seen[name] then
                 seen[name] = true
+                -- S199 fix round (F2): printed on purpose: what a side may cast in its activations to come
                 out[#out + 1] = { name = name, def = def, cost = cost_of(name), from = from }
             end
         end
@@ -18499,6 +18522,7 @@ do
                     and (cd.rank == "basic" or cd.rank == "elite")
                     and not ro
                 then
+                    -- S199 fix round (F2): printed + 1 on purpose: the other side's casts in ITS activations
                     rf[name] = cost_of(name) + 1
                 end
             end
@@ -22526,6 +22550,14 @@ do
             or 0
         local parts, cost = {}, printed
         local act = State.current_activation
+        -- S199: Disruptor, added first as the engine adds it (Spells.disruptor_surcharge), each bearer named
+        if def and Spells.disruptor_surcharge then
+            local okd, _, bearers = pcall(Spells.disruptor_surcharge, pk)
+            for _, b in ipairs(okd and type(bearers) == "table" and bearers or {}) do
+                cost = cost + b.level
+                parts[#parts + 1] = "+ " .. b.level .. " Disruptor (" .. AB.code(b.unit_id) .. ")"
+            end
+        end
         if def and def.spell_type == "channel" and act and Terrain and Terrain.get_terrain_with_skill then
             local cu = State.units[act.unit_id or ""]
             if cu and cu.owner == pk and cost > 0 then
@@ -22762,6 +22794,9 @@ do
     end
 
     ---Can side `pk` pay `card`'s printed echo now (its echo is public)?
+    ---S199 fix round (F2): PRINTED on purpose. Its one reader (AB.exposure_conds) values the other side's casts in
+    ---ITS coming activations, not a cast now; a surcharge read now (Disruptor: the active unit and who stands
+    ---within 3") need not hold then, and would hide a threat.
     function AB.can_pay(pk, card)
         local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card]
         local cost = def and tonumber(def.echo_cost) or tonumber((CARD_DB[card] or {}).echo_cost)
@@ -23584,6 +23619,9 @@ do
                 else
                     items[#items + 1] = {
                         card = card,
+                        -- S199 fix round (F2): PRINTED on purpose: a plan over the round's casts, most of them in
+                        -- activations still to come, where today's modifiers (Disruptor, Arcane, Spell Focus) may not
+                        -- hold; the row says "at printed prices"
                         cost = tonumber(def.echo_cost) or 0,
                         channel = def.spell_type == "channel",
                         dmg = dmg or area.dmg,

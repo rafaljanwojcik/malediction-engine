@@ -84,6 +84,14 @@ local AUDIT = {
         "Knockback",
         "Knockback 4 'Whenever this unit scores a hit, it may push' + Power 1 '+1 POW'",
     },
+    -- S199 (Nar'Tak stage 2): a sturdier bearer in the enemies' reach, where Disruptor works too
+    -- (the guard score prefers a bearer near enemies and husks).
+    ["Intemerate Charm"] = {
+        "guard",
+        "Max Health",
+        "Max Health 5 'This unit gets +5 HP' + Disruptor 3 'During this unit's activation and the activation of "
+            .. "enemies within 3 inches, spells your opponents play cost 3 extra echo'",
+    },
     ["Hunter's Bow"] = {
         "ranged",
         "Ranged Expert",
@@ -179,7 +187,7 @@ describe("S96 bot item roles (audit of every CARD_DB attachment)", function()
     it("R1. census: every attachment in CARD_DB is audited and resolves to a known role", function()
         local all = items()
         -- catches: a card-DB update adding or dropping an item without an audit row
-        assert.are.equal(21, #all, "attachment count") -- S198: + Anga-Kith Fangs
+        assert.are.equal(22, #all, "attachment count") -- S198: + Anga-Kith Fangs; S199: + Intemerate Charm
         local support = 0
         for _, name in ipairs(all) do
             local role = Bot._M6S1.item_role(name)
