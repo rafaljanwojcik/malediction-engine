@@ -2641,6 +2641,56 @@ function Setup.populate_decks_from_table()
         string.format("[Setup] Deck scan: player1=%d cards, player2=%d cards", found.player1, found.player2),
         { 0.7, 0.9, 1 }
     )
+    -- 2026-12-07: name the cards the engine has no row for. The official deck
+    -- builder offers cards newer than the engine's set (the two Seeker decks of
+    -- November 2026), and a deck holding them used to start with no word about
+    -- it. The cards stay in the logical deck: the physical deck holds them, and
+    -- the two counts must not diverge. Skipped when CARD_DB is not loaded.
+    if CARD_DB then
+        for _, seat in ipairs({ { "player1", "Red" }, { "player2", "Blue" } }) do
+            local counts, order, unnamed, total = {}, {}, 0, 0
+            for _, name in ipairs(State.players[seat[1]].deck) do
+                if not CARD_DB[name] then
+                    total = total + 1
+                    if name == "" then
+                        unnamed = unnamed + 1
+                    else
+                        if not counts[name] then
+                            counts[name] = 0
+                            table.insert(order, name)
+                        end
+                        counts[name] = counts[name] + 1
+                    end
+                end
+            end
+            if total > 0 then
+                local parts = {}
+                for _, name in ipairs(order) do
+                    table.insert(parts, counts[name] > 1 and (name .. " x" .. counts[name]) or name)
+                end
+                if unnamed > 0 then
+                    table.insert(parts, unnamed .. " with no name")
+                end
+                local noun = total == 1 and "1 card " or (total .. " cards ")
+                printToAll(
+                    "[Setup] "
+                        .. seat[2]
+                        .. "'s deck has "
+                        .. noun
+                        .. "the rules engine does not know: "
+                        .. table.concat(parts, ", ")
+                        .. ". The engine cannot apply their rules; to play with them, turn the Rules engine off.",
+                    { 1, 0.6, 0.2 }
+                )
+                if broadcastToAll then
+                    broadcastToAll(
+                        seat[2] .. "'s deck has " .. noun .. "the rules engine does not support yet (see chat).",
+                        { 1, 0.6, 0.2 }
+                    )
+                end
+            end
+        end
+    end
     if found.player1 == 0 or found.player2 == 0 then
         printToAll(
             "[Setup] WARNING: a player deck was not found. Make sure each player's deck is a "

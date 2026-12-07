@@ -1,0 +1,199 @@
+-- A deck with cards the engine does not know (2026-12-07).
+--
+-- The official deck builder offers cards the engine has no row for (the two
+-- Seeker decks of November 2026). Such a deck imports and the game used to
+-- start with no word about it. The deck scan now names those cards per seat.
+-- The cards stay in the deck: the physical deck holds them, and the logical
+-- and physical counts must not diverge.
+require("spec.tts_mock")
+require("lua.config")
+require("lua.state")
+require("lua.events")
+require("lua.cards")
+require("lua.phases")
+require("lua.ui")
+require("lua.setup")
+
+before_each(function()
+    _tts_mock.snapshot()
+end)
+
+after_each(function()
+    _tts_mock.restore()
+end)
+
+describe("Setup.populate_decks_from_table names cards the engine does not know", function()
+    local make = _tts_mock.make_object
+    local lines
+    local broadcasts
+
+    ---An imported Deck: cards carry their names as nicknames and ids that are
+    ---in no map.
+    ---@param guid string
+    ---@param names string[]
+    ---@param z number
+    local function deck(guid, names, z)
+        local contained = {}
+        for i, n in ipairs(names) do
+            table.insert(contained, { CardID = 7770000 + i * 100, GUID = guid .. i, Nickname = n })
+        end
+        return make({
+            type = "Deck",
+            guid = guid,
+            getGUID = function()
+                return guid
+            end,
+            getName = function()
+                return "Main Deck"
+            end,
+            getPosition = function()
+                return { x = 0, y = 1, z = z }
+            end,
+            _contained_objects = contained,
+        })
+    end
+
+    before_each(function()
+        State.init()
+        lines = {}
+        broadcasts = {}
+        _G.printToAll = function(msg)
+            table.insert(lines, tostring(msg))
+        end
+        _G.broadcastToAll = function(msg)
+            table.insert(broadcasts, tostring(msg))
+        end
+        _G.Bridge = { set_deck_object = function() end }
+    end)
+
+    ---@param needle string
+    ---@return string[]
+    local function lines_with(needle)
+        local out = {}
+        for _, l in ipairs(lines) do
+            if l:find(needle, 1, true) then
+                table.insert(out, l)
+            end
+        end
+        return out
+    end
+
+    it("the fixture's known cards are real rows and its unknown ones are not", function()
+        assert.is_truthy(CARD_DB["Valorous Command"])
+        assert.is_truthy(CARD_DB["Cabra Mauler"])
+        assert.is_nil(CARD_DB["S197 Unknown Unit"])
+        assert.is_nil(CARD_DB["S197 Unknown Item"])
+    end)
+
+    it("names each unknown card once with its count, for the seat that holds it", function()
+        local red = deck("redD", {
+            "Valorous Command",
+            "S197 Unknown Unit",
+            "Cabra Mauler",
+            "S197 Unknown Unit",
+            "S197 Unknown Item",
+        }, -13)
+        local blue = deck("blueD", { "Valorous Command", "Cabra Mauler" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        local hits = lines_with("does not know")
+        assert.are.equal(1, #hits, "one line, for the one seat with unknown cards")
+        assert.is_truthy(hits[1]:find("Red", 1, true))
+        assert.is_nil(hits[1]:find("Blue", 1, true))
+        assert.is_truthy(hits[1]:find("3 cards", 1, true))
+        assert.is_truthy(hits[1]:find("S197 Unknown Unit x2", 1, true))
+        assert.is_truthy(hits[1]:find("S197 Unknown Item", 1, true))
+        assert.is_nil(hits[1]:find("S197 Unknown Item x", 1, true), "a single copy carries no count")
+        assert.is_nil(hits[1]:find("Valorous Command", 1, true))
+        assert.is_nil(hits[1]:find("Cabra Mauler", 1, true))
+    end)
+
+    it("names Blue when the unknown cards are Blue's", function()
+        local red = deck("redD", { "Valorous Command" }, -13)
+        local blue = deck("blueD", { "S197 Unknown Unit" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        local hits = lines_with("does not know")
+        assert.are.equal(1, #hits)
+        assert.is_truthy(hits[1]:find("Blue", 1, true))
+        assert.is_nil(hits[1]:find("Red", 1, true))
+        assert.is_truthy(hits[1]:find("1 card ", 1, true))
+    end)
+
+    it("says nothing when every card is known", function()
+        local red = deck("redD", { "Valorous Command", "Cabra Mauler" }, -13)
+        local blue = deck("blueD", { "Valorous Command" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(0, #lines_with("does not know"))
+        assert.are.equal(0, #broadcasts)
+    end)
+
+    it("counts cards with no name instead of printing an empty name", function()
+        local red = deck("redD", { "Valorous Command", "", "" }, -13)
+        local blue = deck("blueD", { "Valorous Command" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        local hits = lines_with("does not know")
+        assert.are.equal(1, #hits)
+        assert.is_truthy(hits[1]:find("2 cards", 1, true))
+        assert.is_truthy(hits[1]:find("2 with no name", 1, true))
+    end)
+
+    it("keeps the unknown cards in the logical deck", function()
+        local red = deck("redD", { "Valorous Command", "S197 Unknown Unit", "S197 Unknown Unit" }, -13)
+        local blue = deck("blueD", { "Valorous Command" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.same({ "Valorous Command", "S197 Unknown Unit", "S197 Unknown Unit" }, State.players.player1.deck)
+    end)
+
+    it("also puts one short notice on screen, naming the seat", function()
+        local red = deck("redD", { "S197 Unknown Unit" }, -13)
+        local blue = deck("blueD", { "S197 Unknown Item" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(2, #broadcasts)
+        assert.is_truthy(broadcasts[1]:find("Red", 1, true))
+        assert.is_truthy(broadcasts[2]:find("Blue", 1, true))
+    end)
+
+    it("does not fail when the card database is not loaded", function()
+        local saved = CARD_DB
+        _G.CARD_DB = nil
+        local red = deck("redD", { "S197 Unknown Unit" }, -13)
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        local ok = pcall(Setup.populate_decks_from_table)
+        _G.CARD_DB = saved
+
+        assert.is_true(ok)
+        assert.are.equal(0, #lines_with("does not know"))
+    end)
+end)

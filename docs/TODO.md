@@ -280,10 +280,10 @@ decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they p
   spells), bot deck knowledge, and the harness's `seeker_decks.lua`.
 - Scoped 2026-12-07 in [dev/new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md): 34 different cards (the
   texts are in the deck builder's data, copied there), 25 skills new to the engine, proposed stages. The
-  Reinforcement Packs are not part of the gap: all 28 of their cards are built. An imported deck with unknown cards
-  starts with no warning (a player's In'Gor deck with Anga Ravager, Anga Pummeler, Anga-Kith Fangs and Expropriate
-  found this). Three data differences on older cards are listed there to check against the card faces. Waiting on
-  the owner: the staging and the order.
+  Reinforcement Packs are not part of the gap: all 28 of their cards are built. Since 2026-12-07 the deck scan names, per seat, the
+  cards it has no row for (a player's In'Gor deck with Anga Ravager, Anga Pummeler, Anga-Kith Fangs and Expropriate
+  found the gap); the cards stay in the deck and their rules are not applied. Three data differences on older cards are listed there to check against the card faces. Order (owner,
+  2026-12-07): the warning first, then Nar'Tak before Mad Jonru.
 
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
