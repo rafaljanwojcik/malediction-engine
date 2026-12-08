@@ -524,6 +524,65 @@ describe("S143 LOAN -- the swap restores exactly", function()
         EffectRegistry._suspended["P:Counterattack"] = nil
         assert.are.equal(1, EffectRegistry.has_skill("P", "Counterattack"))
     end)
+
+    -- S203 fix round (F4): the movement query memo and the view. The master M holds a Spotter (an `extra` record);
+    -- the view lends it to the Spirit P, which stands within 6" of the enemy T, so inside the view C's charge on T
+    -- sees through the screen S; outside it, nobody of C's side with Spotter is within 6" of T (M is far away).
+    local function memo_board()
+        card_unit("M", "player1", { -20, 1, 10 }, GRIZA, nil, { { name = "Spotter", level = 1 } })
+        card_unit("P", "player1", { 7, 1, 4 }, REVENANT)
+        card_unit("C", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 7, 1, 0 }, RAIDER)
+        card_unit("S", "player2", { 3.5, 1, 0 }, RAIDER)
+        Engagement.update()
+    end
+    local function charge_inside()
+        return EffectRegistry.with_spirit_master_view("M", "P", function()
+            return Movement.validate_charge("C", "T").valid
+        end)
+    end
+
+    it("LOAN7. an answer computed inside the view never survives it (control: the view does lend Spotter)", function()
+        memo_board()
+        assert.is_false(Movement.validate_charge("C", "T").valid, "control: no memo, outside: refused")
+        assert.is_true(charge_inside(), "control: no memo, inside: the lent Spotter covers T")
+        assert.is_true(Movement.query_memo_open())
+        local ok, err = pcall(function()
+            assert.is_true(charge_inside())
+            assert.is_false(Movement.validate_charge("C", "T").valid, "the inside acceptance leaked out of the view")
+        end)
+        Movement.query_memo_close()
+        assert(ok, err)
+    end)
+
+    it("LOAN8. an answer from before the view is never served inside it", function()
+        memo_board()
+        assert.is_true(Movement.query_memo_open())
+        local ok, err = pcall(function()
+            assert.is_false(Movement.validate_charge("C", "T").valid)
+            assert.is_true(charge_inside(), "the outside refusal was served inside the view")
+            assert.is_false(Movement.validate_charge("C", "T").valid)
+        end)
+        Movement.query_memo_close()
+        assert(ok, err)
+    end)
+
+    it("LOAN9. the view does not flush the open memo: an answer from before it is still served after", function()
+        memo_board()
+        assert.is_true(Movement.query_memo_open())
+        local ok, err = pcall(function()
+            assert.is_false(Movement.validate_charge("C", "T").valid)
+            local memo = Movement._query_memo
+            local hits = memo.hits
+            charge_inside()
+            assert.are.equal(memo, Movement._query_memo, "the same memo is open after the view")
+            assert.is_false(Movement.validate_charge("C", "T").valid)
+            assert.are.equal(hits + 1, Movement._query_memo.hits, "served from the memo, not recomputed")
+            assert.is_nil(Movement._query_memo.flushes, "never flushed")
+        end)
+        Movement.query_memo_close()
+        assert(ok, err)
+    end)
 end)
 
 -- ===========================================================================

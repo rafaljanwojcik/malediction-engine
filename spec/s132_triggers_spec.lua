@@ -475,6 +475,40 @@ describe("S132 CB -- CATACLYSMIC BLAST: the caster chooses the order of the dama
         assert.are.same({ "a", "b" }, order, chat())
     end)
 
+    -- S202 fix round (F3): Spells._damage_in_caster_order gained `opts` for Tremor; the spell's own call passes none,
+    -- so its prompt, its context and the defeat it causes read exactly as before (no killer unit: a spell's defeat is
+    -- credited to nobody, Combat.process_defeat(id, nil, ...)).
+    it("CB3. the spell's own call is unchanged: its prompt text, no order_pick, and no killer on a defeat", function()
+        board()
+        State.units.a.health = 5 -- the blast defeats it
+        local killers = {}
+        local real_pd = Combat.process_defeat
+        Combat.process_defeat = function(uid, killer_id, ...)
+            killers[#killers + 1] = { uid = uid, killer = killer_id == nil and "nil" or killer_id }
+            return real_pd(uid, killer_id, ...)
+        end
+        local defeated = {}
+        Events.on("on_unit_defeated", function(p)
+            defeated[#defeated + 1] = { uid = p.unit_id, killer = p.killer_id == nil and "nil" or p.killer_id }
+        end, { source_id = "s132_cb3_spy", priority = 5 })
+        local ok, err = pcall(function()
+            Spells.play_spell("player1", "Cataclysmic Blast", { { 10, 1, 0 } })
+            local d = State.pending_decision
+            assert.are.equal("action_select_spell_target", d and d.type, chat())
+            assert.are.equal("Cataclysmic Blast — choose the next unit to damage", d.context.prompt)
+            assert.are.equal("Cataclysmic Blast", d.context.card_name)
+            assert.is_nil(d.context.order_pick)
+            assert.is_true(d.context.mandatory)
+            State.resolve_decision({ target_id = "a" })
+        end)
+        Combat.process_defeat = real_pd
+        assert(ok, err)
+        assert.is_nil(State.units.a, "defeated by the blast: " .. chat())
+        assert.are.equal(12 - 5, State.units.b.health, chat())
+        assert.are.same({ { uid = "a", killer = "nil" } }, killers)
+        assert.are.same({ { uid = "a", killer = "nil" } }, defeated)
+    end)
+
     it("CB2. a single unit in the blast: no prompt", function()
         card_unit("c", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("a", "player2", { 10, 1, 0 }, RAIDER)

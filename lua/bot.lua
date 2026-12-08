@@ -7025,26 +7025,49 @@ do
         ["Tremor"] = "area",
     }
 
-    ---S202: what Tremor would do from where `uid` stands, for seat `pk`: the
-    ---health it takes off enemies and off `pk`'s own units (each victim
-    ---min(level, health), APSkills.tremor_victims: the engine's own list) and
-    ---the enemies it hits. No reductions are modelled.
-    ---@return table { enemy = number, own = number, enemies = number }
+    ---S202: what Tremor would do from where `uid` stands, for seat `pk`, over
+    ---APSkills.tremor_victims (the engine's own list). Each victim takes
+    ---`level` through the bot's static damage read (_defence / _mitigate:
+    ---Resistance, Shielded, preventions, Frailty, a health floor; Relentless on
+    ---the Pummeler, Combat.is_relentless, zeroes the reductions), capped at its
+    ---health. Fix round (F1): `value` is on H.value's scale
+    ---(Bot.hazard_value: a lethal hit costs the victim's whole kill value --
+    ---Combat.defeat_mastery and the rest of Bot.kill_value -- a survivor its
+    ---chip share), the enemies' summed for `pk`, `pk`'s own subtracted;
+    ---`own_seeker` is true when `pk`'s own Seeker would be defeated;
+    ---`defeats` counts the victims (either side) it would defeat.
+    ---@return table { enemy, own, enemies, value, own_seeker, defeats }
     function Bot.tremor_gain(uid, pk)
-        local g = { enemy = 0, own = 0, enemies = 0 }
+        local g = { enemy = 0, own = 0, enemies = 0, value = 0, own_seeker = false, defeats = 0 }
         local level = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Tremor")
         if not (level and APSkills and APSkills.tremor_victims) then
             return g
         end
+        local amount = tonumber(level) or 1
         local ok, victims = pcall(APSkills.tremor_victims, uid)
         for _, vid in ipairs((ok and victims) or {}) do
             local v = State.units[vid]
-            local take = math.min(tonumber(level) or 1, math.max(0, tonumber(v.health) or 0))
+            local hp = math.max(0, tonumber(v.health) or 0)
+            local dfn = _defence(vid, uid)
+            local take = math.min((_mitigate(amount, nil, dfn, dfn.prevent)), hp)
+            if dfn.floor then
+                take = math.min(take, math.max(0, hp - dfn.floor))
+            end
+            local worth = Bot.hazard_value(vid, take)
+            if take > 0 and take >= hp then
+                g.defeats = g.defeats + 1
+            end
             if _own(v, pk) then
                 g.own = g.own + take
+                g.value = g.value - worth
+                local cd = CARD_DB and CARD_DB[v.card_name]
+                if take > 0 and take >= hp and cd and cd.card_type == "seeker" then
+                    g.own_seeker = true
+                end
             else
                 g.enemy = g.enemy + take
                 g.enemies = g.enemies + 1
+                g.value = g.value + worth
             end
         end
         return g
@@ -7263,9 +7286,13 @@ do
                         table.insert(out, { name = name, kind = kind, points = plan.points, why = plan.why })
                     end
                 elseif kind == "area" then
-                    -- S202 (Tremor): more enemy health than own health, at least one enemy hit.
+                    -- S202 (Tremor): at least one enemy hit, never the own Seeker
+                    -- defeated, and a positive value (fix round F1: defeats in
+                    -- kill value, so an own unit lost outweighs chip on enemies).
+                    -- With nobody defeated, more enemy health than own: a tie is
+                    -- not worth the AP.
                     local g = Bot.tremor_gain(uid, pk)
-                    if g.enemies > 0 and g.enemy > g.own then
+                    if g.enemies > 0 and not g.own_seeker and g.value > 0 and (g.defeats > 0 or g.enemy > g.own) then
                         table.insert(out, { name = name, kind = kind })
                     end
                 elseif kind ~= "charge" and (targets == nil or #targets > 0) and _utility_ok(uid, pk, def) then
@@ -17376,13 +17403,15 @@ do
             _append(own, guards)
         end
         local out = {}
+        -- S202 fix round (F6): an ability's pick is labelled by its source ("Tremor E1"), the spell's "blast E1"
+        local verb = (op and type(op.source) == "string") and op.source or "blast"
         for _, id in ipairs(enemies) do
-            local a = _v({ target_id = id }, "blast " .. tostring(id))
+            local a = _v({ target_id = id }, verb .. " " .. tostring(id))
             a.repeatable = true
             table.insert(out, a)
         end
         for _, id in ipairs(own) do
-            local a = _v({ target_id = id }, "blast own " .. tostring(id))
+            local a = _v({ target_id = id }, verb .. " own " .. tostring(id))
             a.repeatable = true
             table.insert(out, a)
         end

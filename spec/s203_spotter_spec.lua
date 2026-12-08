@@ -6,9 +6,10 @@
 --
 -- Builder's rulings of 2026-12-08 (docs/decisions.md, "Nar'Tak", the owner may overturn):
 --   1. "Allies" are every unit of the Scenthound's owner, the Scenthound included (FAQ: "an ally" includes itself).
---   2. The condition is on the TARGET: an enemy within 6" (rim to rim, distance only: no line of effect, which the
---      very units being ignored would otherwise cut) of a living Spotter of the attacker's side, read when the
---      charge or the shot is validated (Movement.spotter_covers).
+--   2. The condition is on the TARGET: an enemy within 6" (rim to rim) AND in line of effect (July RB p11: a
+--      measurement also requires LoE; only tall terrain cuts it, never a unit) of a living Spotter of the attacker's
+--      side, read when the charge or the shot is validated (Movement.spotter_covers, Movement.is_within). Corrected
+--      in review: the first ruling (distance only) rested on units cutting line of effect, which they do not.
 --   3. Ignored: other UNITS, of both sides, for the line of sight of a ranged attack, the line of sight that
 --      declares a charge, and the charge's path. Not ignored: husks, terrain, the battlefield edge; the charger still
 --      ends on a free spot (no base overlap); Obscuring still applies.
@@ -237,12 +238,17 @@ describe("S203 S1 -- ranged attacks: line of sight through units for a target wi
         assert.are.equal("no line of sight", Combat.validate_ranged_attack("A", "T").reason)
     end)
 
-    it("distance only: a tall wall between the Scenthound and the target does not switch it off", function()
+    -- Fix round (F2): the 6 inches is a measurement, so it needs line of effect (July RB p11), Movement.is_within.
+    it("a tall wall between the Scenthound and the target switches it off (control: no wall)", function()
         ranged_board()
         card_unit("H", "player1", { 7, 1, 4 }, HOUND)
+        assert.is_true(Movement.spotter_covers("A", "T"), "control: no wall, the Spotter covers T")
+        assert.is_true(Combat.validate_ranged_attack("A", "T").valid, "control: no wall, the shot sees through S")
         wall("w", { { 5, 1.6 }, { 9, 1.6 }, { 9, 1.9 }, { 5, 1.9 } })
         assert.is_false(Movement.units_in_loe("H", "T"), "fixture: no line of effect from H to T")
-        assert.is_true(Combat.validate_ranged_attack("A", "T").valid)
+        assert.is_true(Movement.units_in_loe("A", "T"), "fixture: the wall is not between A and T")
+        assert.is_false(Movement.spotter_covers("A", "T"))
+        assert.are.equal("no line of sight", Combat.validate_ranged_attack("A", "T").reason)
     end)
 
     it("an enemy Scenthound near the target does not help me", function()
@@ -468,6 +474,21 @@ describe("S203 S3 -- the per-query memo never mixes answers with and without a S
         assert.is_true(Movement.validate_charge("C", "T").valid, "the grant is seen inside the memo")
         EffectRegistry.ungrant_skill("Y", "s203_grant")
         assert.is_false(Movement.validate_charge("C", "T").valid, "and so is its removal")
+        Movement.query_memo_close()
+    end)
+
+    -- Fix round (F2): the Spotter's 6 inches needs line of effect, so terrain is part of its answer; the board
+    -- snapshot holds the terrain list (Movement._board_snapshot), so a wall placed mid-memo is seen.
+    it("a tall wall placed between the Scenthound and the target inside an open memo flips the answer", function()
+        card_unit("C", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 7, 1, 0 }, RAIDER)
+        card_unit("S", "player2", { 3.5, 1, 0 }, RAIDER)
+        card_unit("H", "player1", { 7, 1, 4 }, HOUND)
+        Engagement.update()
+        Movement.query_memo_open()
+        assert.is_true(Movement.validate_charge("C", "T").valid)
+        wall("w", { { 5, 1.6 }, { 9, 1.6 }, { 9, 1.9 }, { 5, 1.9 } })
+        assert.is_false(Movement.validate_charge("C", "T").valid, "a cached acceptance was not reused")
         Movement.query_memo_close()
     end)
 end)

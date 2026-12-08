@@ -532,5 +532,108 @@ describe("S202 T4 -- the owner's order, and prompts between victims", function()
         assert.are.equal("action_choose_action", pending_type(), chat())
         assert.are.equal("P", State.current_activation.unit_id)
         assert.are.equal(1, ap(), "the AP stays spent")
+        -- fix round (F6): the reload notice names Tremor's damage order, never "spell cast"
+        local c = chat()
+        assert.truthy(c:find("Tremor damage order was abandoned", 1, true), c)
+        assert.is_nil(c:lower():find("spell", 1, true), c)
+    end)
+end)
+
+-- ===========================================================================
+describe("S202 T3b -- the Pummeler defeated during its own Tremor's damage", function()
+    it("a victim's Death Throes defeats the Pummeler: the surviving victim is still pushed", function()
+        card_unit("P", "player1", { 0, 1, 0 }, PUMMELER, { health = 2 })
+        card_unit("K", "player2", { 2.3, 1, 0 }, "Cursehost Boar", { health = 2 }) -- Death Throes 3
+        card_unit("E1", "player2", { 0, 1, -2.5 }, RAIDER)
+        activate_door("P")
+        tremor_by_seat({ "K" })
+        assert.is_nil(State.units.K, "K defeated by Tremor: " .. chat())
+        assert.is_nil(State.units.P, "P defeated by K's Death Throes: " .. chat())
+        assert.is_true(hp("E1") < 12, chat())
+        local _, z1 = xz("E1")
+        assert.is_true(near(z1, -4.5), "E1 still pushed 2 inches: " .. z1 .. "\n" .. chat())
+    end)
+end)
+
+-- ===========================================================================
+describe("S202 T6 -- Tremor through a granted AP action (a 1 AP ability with no target)", function()
+    it("offered on the granted prompt and resolved there: the damage, the order pick and the pushes", function()
+        card_unit("P", "player1", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player2", { 2.3, 1, 0 }, RAIDER)
+        card_unit("E3", "player2", { 0, 1, -2.5 }, RAIDER)
+        card_unit("G", "player1", { -12, 1, 0 }, RAIDER) -- the activation that holds the grant
+        activate_door("G")
+        local entry = { unit_id = "P", action = "ap_action", ap_budget = 1 }
+        State.current_activation.granted_actions = State.current_activation.granted_actions or {}
+        table.insert(State.current_activation.granted_actions, entry)
+        local continued = 0
+        Phases._run_granted_ap_action(entry, function()
+            continued = continued + 1
+        end)
+        local d = State.pending_decision
+        assert.are.equal("action_granted_ap_choose", d and d.type, chat())
+        local names = {}
+        for _, s in ipairs(d.context.available_skills or {}) do
+            names[#names + 1] = s.skill_name
+        end
+        assert.are.same({ "Tremor" }, names)
+        State.resolve_decision({ action = "skill", skill_name = "Tremor" })
+        assert.is_true(is_order_prompt(), tostring(pending_type()) .. "\n" .. chat())
+        State.resolve_decision({ target_id = "E1" })
+        assert.are.equal(10, hp("E1"), chat())
+        assert.are.equal(10, hp("E3"), chat())
+        local x1 = xz("E1")
+        assert.is_true(near(x1, 4.3), "E1 pushed: " .. x1)
+        assert.are.equal(1, continued, "the grant closed after its one action")
+    end)
+end)
+
+-- ===========================================================================
+describe("S202 T5 -- what the seats read at the order prompt (fix round F6)", function()
+    local function order_prompt_up()
+        card_unit("P", "player1", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player2", { 2.3, 1, 0 }, RAIDER)
+        card_unit("E3", "player2", { 0, 1, -2.5 }, RAIDER)
+        activate_door("P")
+        State.resolve_decision({ action = "skill", skill_name = "Tremor" })
+        assert.is_true(is_order_prompt(), tostring(pending_type()))
+    end
+
+    it("the HUD line names Tremor and no spell", function()
+        order_prompt_up()
+        local text
+        local real = _G.UI.setAttribute
+        _G.UI.setAttribute = function(id, attr, val)
+            if id == "enginePromptText" and attr == "text" then
+                text = val
+            end
+        end
+        local ok, err = pcall(UI_Decision._show_action_select_spell_target, State.pending_decision)
+        _G.UI.setAttribute = real
+        assert(ok, err)
+        text = tostring(text)
+        assert.truthy(text:find("Tremor — choose the next unit to damage", 1, true), text)
+        assert.is_nil(text:lower():find("spell", 1, true), text)
+        assert.is_nil(text:lower():find("cast", 1, true), text)
+        assert.is_nil(text:find(PUMMELER, 1, true), "the prompt names the ability, not the card: " .. text)
+    end)
+
+    it("the other seat's waiting line says the Pummeler is activating", function()
+        order_prompt_up()
+        local w = tostring(UI_Decision.waiting_text("player1"))
+        assert.truthy(w:find("is activating " .. PUMMELER, 1, true), w)
+        assert.is_nil(w:lower():find("spell", 1, true), w)
+    end)
+
+    it("the game log names Tremor and the Pummeler, never a spell or a cast", function()
+        GameLog.register()
+        GameLog.reset()
+        order_prompt_up()
+        State.resolve_decision({ target_id = "E3" })
+        local log = GameLog.text()
+        assert.truthy(log:find(PUMMELER .. " uses Tremor", 1, true), log)
+        assert.truthy(log:find("(Tremor) from " .. PUMMELER, 1, true), log)
+        assert.is_nil(log:lower():find("spell", 1, true), log)
+        assert.is_nil(log:lower():find("cast", 1, true), log)
     end)
 end)

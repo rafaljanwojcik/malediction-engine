@@ -351,9 +351,13 @@ Movement.SPOTTER_RANGE_INCHES = 6
 ---against enemies within 6" of this unit." True when the target is an ENEMY of
 ---the attacker and a living unit of the attacker's owner with Spotter (the
 ---attacker itself included: "an ally" includes itself) is within 6" of it, rim
----to rim, DISTANCE ONLY (builder's ruling: no line of effect, which the very
----units being ignored would cut). A unit at 0 health or mid-defeat does not
----count. Read when a charge or a shot is validated.
+---to rim, AND in line of effect (Movement.is_within: July RB p11, "Whenever a
+---spell, action, ability, or effect requires a measurement, it also requires
+---LoE", as Disruptor and Catalyst read it). Only tall terrain cuts line of
+---effect (Movement.units_in_loe), never a unit, so the units being ignored do
+---not switch it off. (S203 fix round: the first ruling was distance only, on
+---the false premise that those units would cut it.) A unit at 0 health or
+---mid-defeat does not count. Read when a charge or a shot is validated.
 ---@param attacker_id string
 ---@param target_id string
 ---@return boolean covered
@@ -374,7 +378,7 @@ function Movement.spotter_covers(attacker_id, target_id)
             and not u._defeating
             and (tonumber(u.health) or 0) > 0
             and EffectRegistry.has_skill(uid, "Spotter")
-            and Movement.is_within_distance(uid, target_id, Movement.SPOTTER_RANGE_INCHES)
+            and Movement.is_within(uid, target_id, Movement.SPOTTER_RANGE_INCHES)
         then
             if best == nil or uid < best then
                 best = uid

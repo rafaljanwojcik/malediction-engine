@@ -17,6 +17,9 @@ Game.load_engine(".")
 
 local PUMMELER = "Anga Pummeler"
 local RAIDER = "Boneclaw Raider" -- HP 12
+local RAVAGER = "Anga Ravager" -- cost 6
+local SEEKER = "Nar'Tak Bluebane"
+local RESISTANT = "Stitched Corpse" -- Resistance 1
 
 local PRISTINE_EVENTS = Events.snapshot()
 
@@ -181,6 +184,84 @@ describe("S202 B1 -- the bot's menu and Tremor", function()
         local g = Bot.tremor_gain("P", "player2")
         assert.are.same({ 1, 2, 1 }, { g.enemy, g.own, g.enemies })
     end)
+
+    -- Fix round (F1): defeats are scored in mastery terms (Bot.hazard_value: a lethal hit costs the unit's whole kill
+    -- value, Combat.defeat_mastery and the rest; a survivor its chip share), enemies for, own units against.
+    it("the reviewer's probe: an own Ravager at 1 health beside two full enemies: not offered (it dies)", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("R", "player2", { -2.3, 1, 0 }, RAVAGER, 1)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        card_unit("E3", "player1", { 0, 1, -2.4 }, RAIDER)
+        activate_door("P")
+        last_ap()
+        local g = Bot.tremor_gain("P", "player2")
+        assert.are.same({ 4, 1, 2 }, { g.enemy, g.own, g.enemies }, "fixture: more enemy health than own")
+        assert.is_true(g.value < 0, tostring(g.value))
+        assert.is_nil(index_of_tremor(State.pending_decision))
+        -- control: the same Ravager an enemy (a kill, not a loss)
+        State.units.R.owner = "player1"
+        Bot.eval_reset()
+        assert.is_true(Bot.tremor_gain("P", "player2").value > 0)
+        assert.is_number(index_of_tremor(State.pending_decision), "offered (a sure kill attack may rank above it)")
+    end)
+
+    it("never when it would defeat the bot's own Seeker, however much it does to the enemy", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("K", "player2", { -2.3, 1, 0 }, SEEKER, 1)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAVAGER, 2)
+        card_unit("E3", "player1", { 0, 1, -2.4 }, RAVAGER, 2)
+        card_unit("E4", "player1", { 0, 1, 2.4 }, RAVAGER, 2)
+        activate_door("P")
+        last_ap()
+        local victims = APSkills.tremor_victims("P")
+        assert.are.same({ "E1", "E3", "E4", "K" }, victims, "fixture: the Seeker is in the blast")
+        local g = Bot.tremor_gain("P", "player2")
+        assert.is_true(g.own_seeker, "the Seeker would be defeated")
+        assert.is_true(g.value > 0, "fixture: the value alone would take it (the veto refuses it): " .. g.value)
+        assert.is_nil(index_of_tremor(State.pending_decision))
+        -- control: the Seeker healthy enough to live: offered
+        State.units.K.health = 10
+        Bot.eval_reset()
+        assert.is_false(Bot.tremor_gain("P", "player2").own_seeker)
+        assert.is_number(index_of_tremor(State.pending_decision), "offered (a sure kill attack may rank above it)")
+    end)
+
+    it("the tie: as much enemy health as own and nobody defeated is not worth an AP", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        card_unit("A1", "player2", { -2.3, 1, 0 }, RAIDER)
+        activate_door("P")
+        last_ap()
+        local g = Bot.tremor_gain("P", "player2")
+        assert.are.same({ 2, 2, 1 }, { g.enemy, g.own, g.enemies })
+        assert.are.equal(0, g.value)
+        assert.is_nil(index_of_tremor(State.pending_decision))
+    end)
+
+    it("a health tie, nobody defeated, a positive value (a sturdier own unit): still not worth an AP", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        card_unit("A1", "player2", { -2.3, 1, 0 }, RAVAGER)
+        activate_door("P")
+        last_ap()
+        local g = Bot.tremor_gain("P", "player2")
+        assert.are.same({ 2, 2, 1, 0 }, { g.enemy, g.own, g.enemies, g.defeats })
+        assert.is_true(g.value > 0, "fixture: the value alone would take it: " .. g.value)
+        assert.is_nil(index_of_tremor(State.pending_decision))
+        -- control: the own Ravager out of the blast: offered
+        State.units.A1.position = { -6, 1, 0 }
+        Bot.eval_reset()
+        assert.is_number(index_of_tremor(State.pending_decision))
+    end)
+
+    it("Resistance reduces what a victim takes, unless the Pummeler is Relentless", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RESISTANT)
+        activate_door("P")
+        assert.are.equal(1, Bot.tremor_gain("P", "player2").enemy, "Resistance 1 takes 1 of the 2")
+        EffectRegistry.grant_skill("P", { source_id = "s202_relentless", skill_name = "Relentless" })
+        assert.are.equal(2, Bot.tremor_gain("P", "player2").enemy, "Relentless: the full 2")
+    end)
 end)
 
 -- ===========================================================================
@@ -198,11 +279,59 @@ describe("S202 B2 -- the bot's damage order", function()
             got[#got + 1] = type(v) == "table" and v.target_id or v
         end
         assert.are.same({ "E1", "A1" }, { got[1], got[2] }, table.concat(got, ","))
+        -- fix round (F6): the answers name Tremor, not Cataclysmic Blast's "blast" (the agent's option labels)
+        local labels = {}
+        for _, a in ipairs(Bot.decision_answers(d)) do
+            labels[#labels + 1] = tostring(a.label)
+        end
+        assert.are.same({ "Tremor E1", "Tremor own A1" }, { labels[1], labels[2] }, table.concat(labels, " | "))
+        local AV = fresh_av()
+        AV.C.me = "player2"
+        local opts = AV.options({ pk = "player2", kind = "decision", decision = d })
+        local seen = {}
+        for _, o in ipairs(opts or {}) do
+            seen[#seen + 1] = tostring(o.label)
+        end
+        local all = table.concat(seen, " | ")
+        assert.is_nil(all:lower():find("blast", 1, true), all)
+        assert.is_nil(all:lower():find("spell", 1, true), all)
         State.resolve_decision(Bot.choose(d))
         assert.are.equal("action_choose_action", State.pending_decision and State.pending_decision.type)
         assert.are.equal(10, State.units.E1.health)
         assert.are.equal(10, State.units.A1.health)
     end)
+end)
+
+-- ===========================================================================
+describe("S202 B2b -- the bot does not use a granted Tremor (builder's call)", function()
+    for _, level in ipairs({ "normal", "hard" }) do
+        it("the engine offers Tremor on the granted prompt; the " .. level .. " bot never answers it", function()
+            card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+            card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+            card_unit("E3", "player1", { 0, 1, -2.4 }, RAIDER)
+            card_unit("G", "player2", { -12, 1, 0 }, RAIDER)
+            activate_door("G")
+            local entry = { unit_id = "P", action = "ap_action", ap_budget = 1 }
+            State.current_activation.granted_actions = State.current_activation.granted_actions or {}
+            table.insert(State.current_activation.granted_actions, entry)
+            Phases._run_granted_ap_action(entry, function() end)
+            local d = State.pending_decision
+            assert.are.equal("action_granted_ap_choose", d and d.type)
+            local offered = false
+            for _, s in ipairs(d.context.available_skills or {}) do
+                offered = offered or s.skill_name == "Tremor"
+            end
+            assert.is_true(offered, "control: the engine offers it")
+            Bot._levels.player2 = level
+            local ok, err = pcall(function()
+                for _, v in ipairs(answers(d)) do
+                    assert.is_false(type(v) == "table" and v.action == "skill" and v.skill_name == "Tremor")
+                end
+            end)
+            Bot._levels.player2 = nil
+            assert(ok, err)
+        end)
+    end
 end)
 
 -- ===========================================================================

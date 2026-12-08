@@ -95,14 +95,21 @@ models. The memoised path predicates key on the exclude set and need care.
   `charge_door_landing`, `Phases._charge_landing`, reactive charges, `Bot.legal_actions` and Shifting Winds.
 - **`Movement.spotter_covers(attacker, target)`**: the target is an enemy of the attacker, and a unit of the
   attacker's owner with Spotter (itself included) at more than 0 health and not mid-defeat is within 6 inches of
-  the target by plain rim distance (`Movement.is_within_distance`, no line of effect). Read at validation.
+  the target by rim distance AND in line of effect with it (`Movement.is_within`, the July rulebook p11 measurement
+  rule, as Disruptor and Catalyst). Read at validation. Corrected in review: stage 6 first shipped plain distance
+  (`Movement.is_within_distance`), on the premise that the units Spotter ignores would cut line of effect; units
+  and husks never cut line of effect in this engine (only tall terrain does), so tall terrain between the
+  Scenthound and the target now switches it off. Terrain is in the memo's board snapshot, so a wall placed while a
+  memo is open is seen.
 - **The path.** `has_clear_charge_path`'s `opts.ignore_units` skips the unit sweep only. In
   `validate_charge_destination` a walker covered by a Spotter passes it, and then clause 4 (until now flyers only)
   checks the landing against models and husks, the target excluded (clause 3 already allows up to 0.5 inches into
   the target). A plain move and Pinpoint's charge path are unchanged.
 - **The memo was stale for in-place grants**, Pinpoint's included: `_board_same` compared only the identity of
-  `EffectRegistry._effects`. `EffectRegistry._gen` is now bumped on every register, deregister and Spirit Master
-  view, and the board snapshot compares it.
+  `EffectRegistry._effects`. `EffectRegistry._gen` is now bumped on every register and deregister, and the board
+  snapshot compares it. (Fix round F4: the Spirit Master view first bumped it on the way in and out, flushing the
+  whole memo twice per pair check; it now sets the memo aside while it is open and bumps nothing, since it puts the
+  registry back exactly. `spec/s143_spirit_master_spec.lua` LOAN7 to LOAN9.)
 - **Bot and agent.** No new kind: the legal list comes from the engine's doors. The fire-post planner
   (`PP.fire_post`) and the agent's `AB.los_blockers_tail` / `AB.own_line_block_stop` read `los_opts_for`.
   `PP.SKILL_TAGS.Spotter = "none"`; the Scenthound's job tags come from its stats (flanker, mobile, screen,
@@ -431,7 +438,8 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
     forced movement from an enemy source is always ignored, from its own side always accepted (a simplification of
     "may", as Andravon's Protection is simplified). Its own Teleport or a swap it starts is accepted.
 12. **Spotter**: includes the Scenthound itself (FAQ: "an ally" includes itself); units only, not husks; charges
-    and ranged attacks only; Obscuring terrain still applies.
+    and ranged attacks only; Obscuring terrain still applies; the 6 inches needs line of effect from the Scenthound
+    to the target (rulebook measurement rule; corrected in review from "distance only").
 13. **Stone's Dominance**: damage is counted after reduction (FAQ, Trial of Stone); Rend's extra damage counts;
     one attack can trigger both halves.
 14. **Demand Spell**: the defender decides after seeing the roll ("Before resolving damage").

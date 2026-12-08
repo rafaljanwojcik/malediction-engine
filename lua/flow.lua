@@ -963,6 +963,16 @@ local function _lost_what(ty, ctx)
     if ty == "ability_choice" and type(ctx) == "table" and type(ctx.source) == "string" then
         return ctx.source .. " choice"
     end
+    -- S202 fix round (F6): an ability's damage-order pick (Tremor) on the spell
+    -- picker is not a spell cast ("Tremor damage order").
+    if
+        ty == "action_select_spell_target"
+        and type(ctx) == "table"
+        and type(ctx.order_pick) == "table"
+        and type(ctx.order_pick.source) == "string"
+    then
+        return ctx.order_pick.source .. " damage order"
+    end
     if LOST_WHAT[ty] then
         return LOST_WHAT[ty]
     end

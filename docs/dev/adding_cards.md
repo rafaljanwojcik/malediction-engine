@@ -74,7 +74,19 @@ several units in the owner's order reuses `Spells._damage_in_caster_order(..., o
 **A skill that changes a line of sight or a charge path** goes through `Movement.los_opts_for` (Pinpoint and
 Spotter) rather than a new `has_skill` read at each site; the agent's blocker texts and the bot's fire post read it
 too. The query memo (`Movement._board_snapshot`) sees a skill gained or lost through `EffectRegistry._gen`, which
-every register and deregister bumps; a new write to `EffectRegistry._effects` must bump it.
+`EffectRegistry.register` and `deregister` bump. That covers everything `has_skill` answers only if every change
+goes through them: `has_skill` reads the registry first and then FALLS BACK to the unit's serialized `unit.skills`,
+so any change to what it answers (a skill gained, lost or re-levelled) must go through `register_unit_skills`,
+`register` / `deregister`, `grant_skill` / `ungrant_skill` or the attachment equip / unequip (all of which end in a
+bump). A direct write to `EffectRegistry._effects` or `_by_unit`, or a direct edit of `unit.skills` during play, is
+invisible to an open memo: it keeps serving answers computed before it. The Spirit Master view
+(`EffectRegistry.with_spirit_master_view`) is the one in-place writer, and it is safe for another reason: it puts
+the registry back exactly and sets the memo aside (`Movement._query_memo = nil`) while it is open (fix round F4).
+
+**An area skill's bot gate** (fix round F1 of stage 5): `Bot.tremor_gain` prices each victim with
+`Bot.hazard_value` (a defeat costs the victim's whole `Bot.kill_value`, a survivor its chip share), after the bot's
+static damage read (`_defence` / `_mitigate`: Resistance unless the source is Relentless), and vetoes a use that
+defeats the bot's own Seeker. Reuse it for the next area skill rather than comparing raw health.
 
 **A new prompt (decision type)** (checked, stage 3, `ability_choice`) needs about 11 edits in 6 files, and no
 tutorial lesson (`Tutorial.lesson_key` falls back to `"effect"`):
