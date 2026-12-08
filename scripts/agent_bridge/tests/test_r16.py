@@ -646,7 +646,10 @@ class TestHandbookAndDecks(unittest.TestCase):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         dk = (HERE / "DECKS.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(hb.encode("utf-8")), 36355)
-        self.assertLessEqual(len(dk.encode("utf-8")), 29382)
+        # Nar'Tak stage 15 (2026-12-08): the eleventh guide (nartak, 4204 bytes) took the file from 28813 to 33017;
+        # its fix round's corrections (Disruptor, Relentless, Triumph, Spotter, rng 0) to 33229. The cap keeps the
+        # old slack of 569 bytes.
+        self.assertLessEqual(len(dk.encode("utf-8")), 33798)
         for s in (
             "`wait_for_turn` is `wait`",
             "Entrap the",
@@ -661,6 +664,17 @@ class TestHandbookAndDecks(unittest.TestCase):
         ingor = dk.split("## ingor", 1)[1].split("\n## ", 1)[0]
         self.assertIn("Entrap the Mind (6) takes a non-Seeker enemy", ingor)
         self.assertIn("Bloodfeast Raptor (8): Dire 3", ingor)
+        # Nar'Tak stage 15 fix round: the guide says what the rulings say
+        nartak = dk.split("## nartak", 1)[1].split("\n## ", 1)[0]
+        for s in (
+            "(hp 16, spd 8, rng 0, def 11)",
+            "two different bearers add up, the Charm on Nar'Tak himself is still 4",
+            "cannot be prevented, absorbed or reduced, but Persist and Diehard still apply",
+            "it takes the attachments it had that it is able to equip",
+            "the Scenthound needs line of effect to that enemy, and husks and walls still block",
+        ):
+            self.assertIn(s, nartak, s)
+        self.assertNotIn("with every attachment it had", nartak)
 
 
 class TestLuaRound16Fields(unittest.TestCase):

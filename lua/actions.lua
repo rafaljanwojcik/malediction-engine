@@ -2848,6 +2848,9 @@ function Actions.execute_granted_attack(unit_id, target_id, attack_type, callbac
             core_opts[key] = v
         end
         core_opts.declared = { absorber_id = absorber_id, redirected = redirected }
+        -- Nar'Tak stage 15 fix round: the grant's name, read by nothing in the engine (the headless harness's use
+        -- counters label the free attack with it, scripts/bot_match/usage.lua).
+        core_opts.grant_source = core_opts.grant_source or ga.source or ga.label
         Actions.ranged_free_hits_then(unit_id, attack_type, target_id, function()
             Actions._resolve_free_attack(unit_id, target_id, attack_type, core_opts, function(result)
                 if type(result) == "table" and result.valid == false and printToAll then

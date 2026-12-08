@@ -41,7 +41,7 @@ https://www.youtube.com/@male-lab
 KNOWN LIMITS
 - Clash only. Allegiance, Nemesis, Dominion, Precon and the Intro always play by hand, exactly as in the official mod.
 - Built on the official mod's version of 11 November 2026. Newer official content arrives here after a rebuild.
-- Seekers: the ten before Fury and Dread. Nar'Tak and Mad Jonru are not in the engine yet; play them by hand (engine off).
+- Seekers: the ten before Fury and Dread, and Nar'Tak Bluebane. Mad Jonru is not in the engine yet; play him by hand (engine off).
 - In a two-player game you can hand a running game back to manual play at any time, but not during setup.
 - Work in progress: if the engine gets a rule wrong, the card text and the official rulebook are right.
 

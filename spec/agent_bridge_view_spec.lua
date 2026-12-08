@@ -3977,7 +3977,7 @@ describe("agent bridge: the seat's view", function()
         it("items 8, 9: a card's stats; a failed play's line reaches its owner only; a heal's full targets", function()
             local res = Game.Intent.json_decode(AB.call('{"op":"card","name":"Thrice Murdered"}'))
             -- amended S189 fix (review A F5b): the STATS row's one pow format, hit / graze / crit
-            assert.are.equal("spd 9 rng 0 def 12 acc 4 pow h5/g3/c8 hp 15", res.stats)
+            assert.are.equal("spd 8 rng 0 def 12 acc 4 pow h5/g3/c8 hp 15", res.stats)
             local CC = rawget(_G, "C")
             CC.log = { "Target no longer valid for Horned Helmet.", "player2 stages Knight" }
             CC.log_private = { [1] = "player2" }

@@ -746,7 +746,7 @@ end)
 -- Rend's extra counts; Trial of Stone's swing back counts" through the real
 -- attack path.
 local SHIELDMAGE = "Akhenzan Shieldmage" -- Protection 1, Resistance 1; HP 12
-local THRICE = "Thrice Murdered" -- Phasing (a graze's damage is prevented); DEF 13?, HP 15
+local THRICE = "Thrice Murdered" -- Phasing (a graze's damage is prevented); DEF 12, HP 15
 local DEFILER = "Barrow Defiler" -- POW 6/3
 local MUQ = "Muq'Tovor, Bodybreaker" -- POW 5/3, Rend 5
 

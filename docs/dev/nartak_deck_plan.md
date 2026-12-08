@@ -541,6 +541,35 @@ Spell, Triumph and For Hate's Sake; `action_granted_attack_target`, `action_gran
 - Agent: `data/card_effect_tags.json` (`decks.nartak`), `scripts/agent_bridge/decks.py` (`COMBOS`), regenerated
   `DECKS.md`.
 
+*As built (stage 15, 2026-12-08), corrections to the list above:* the row went in as planned (`spec/s210_nartak_deck_spec.lua`).
+- The panel is built at load by `Setup.init_ui()` from `SEEKER_LIST`, buttons and handlers included; no XML file or
+  `.luacheckrc` entry is touched. Its height went from 580 to 615: eleven rows in five groups need 612 (580 was
+  already 1 px short with ten).
+- The unpack needed nothing: the Seeker and Guise of the Videre come out of the deck, 20 echo, the legacy's handlers
+  registered (U1 runs the real `Setup.unpack_deck_box` on the shipped CardIDs). The 16 standees' names all match.
+- Terrain: the box's five tokens are Auric's five (same images, scales and GUIDs), so the harness borrows Auric's
+  capture through `Game.TERRAIN_STAND_INS` / `Game.terrain_of` (the connector's mirror world too) until the live
+  capture: `capture_terrain_fixture.py` gained `--seekers` / `--out` and a `("nartak", "auric")` pair;
+  `gen_terrain_fixture.py` gained `--keep-existing` (docs/TODO.md has the commands). Fix round: the live capture
+  came in (`scripts/cache/terrain_fixture_nartak.json`, 5 pieces), was merged with `--keep-existing` (the ten other
+  blocks byte-identical), and the stand-in row was removed.
+- `s87` pins 11 decks. The bot tables need nothing for the seeker itself (keyed on skills and cards; stages 1-14
+  added those). `V.SEEKERS` in `scripts/bot_match/value.lua` is left at ten (the learned model's inputs).
+- Agent: also `SEEKERS` in `scripts/agent_bridge/session.py`; `DECKS.md` printed Nar'Tak's range as "None" and now
+  prints "rng 0" like the other melee seekers (fix round; "--" before it); `test_r16`'s size cap rose to fit the
+  eleventh guide.
+- Fix round (2026-12-08): the use counters are wrapped once per process and re-installed by every game, book
+  `{ auto = true }` as "auto", a failed deploy in place apart, a granted attack by its grant
+  (`free_attack:granted:<grant>`, `Actions.execute_granted_attack` passes `grant_source`), and a seat with no counts
+  as `{}`; `s210` G1b-G6 test them, including the same seeded game with and without them. Card data checked against
+  Herald Helper (`scripts/crosscheck_cards.py`) and the printed faces: Striga Hunter DEF 13 / HP 12, Thrice Murdered
+  SPD 8, two text typos (`docs/decisions.md`).
+- The harness gained per-game use counters (`scripts/bot_match/usage.lua`, `res.usage` in `games.jsonl`).
+  Headless, 34 games, no error, stall, timeout, tick error or red line: key `hard` (the menu's Normal), Nar'Tak as
+  either seat, 6 games each against Sigrith (0-6), Thundersteps (2-4), Polinore (0-6) and Vorendal (3-3), a mirror
+  (6 games, 3-3 by seat); key `normal` against Londriel 1-3. Mean rounds 5.3 to 7.3. Every active card was used
+  (stage 15 report); the deck loses more than it wins, which is the bot stage's to tune.
+
 ## Stages
 
 Every card stage edits the same hubs (both data files, generated `lua/cards.lua`, `spec/cards_spec.lua`,
@@ -565,7 +594,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 12 | Speak no Evil (DONE 2026-12-08) | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
 | 13 | For Hate's Sake (DONE 2026-12-08) | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `skills.lua`, `phases.lua`, `actions.lua`, `ui.lua`, `bot.lua`, `agent_view.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |
 | 14 | Triumph Over Weakness (DONE 2026-12-08) | Triumph Over Weakness | `nartak_spells.lua`, `combat.lua`, `convoke.lua` (the shared `ConvokeFallen.deploy_in_place`), `bot.lua`, `agent_view.lua` | cancelled means no defeat; mastery; kit transfer including a relic; no room |
-| 15 | Deck | none | `setup.lua`, harness fixtures, agent files, docs | `s87` 11 decks; a full headless bot match on the deck |
+| 15 | Deck (DONE 2026-12-08) | none | `setup.lua`, harness fixtures, agent files, docs | `s87` 11 decks; a full headless bot match on the deck |
 
 Then: playtest every card live, Normal bots on the deck, and games against Hard.
 

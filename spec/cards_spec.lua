@@ -58,6 +58,26 @@ describe("CARD_DB", function()
         assert.are.equal(2, card.stats.accuracy)
     end)
 
+    -- Nar'Tak stage 15 fix round (2026-12-08): values checked against the printed card faces after a cross-check
+    -- with Herald Helper (scripts/crosscheck_cards.py; docs/decisions.md, "the printed card wins").
+    it("Striga Hunter prints Defense 13 and Health 12 (the deck builder swaps them)", function()
+        local s = CARD_DB["Striga Hunter"].stats
+        assert.are.equal(13, s.defense)
+        assert.are.equal(12, s.health)
+    end)
+
+    it("Thrice Murdered prints Speed 8", function()
+        assert.are.equal(8, CARD_DB["Thrice Murdered"].stats.speed)
+    end)
+
+    it("Convoke and Chaotic Bargain read as printed (no 'Revealt it', no 'Rolla die')", function()
+        assert.are.equal(
+            "Search your deck for a basic unit. Reveal it and add it to your hand. Shuffle your deck.",
+            CARD_DB["Convoke"].ability_text
+        )
+        assert.are.equal("Roll a die:", CARD_DB["Chaotic Bargain"].ability_text:match("^[^\n]*"))
+    end)
+
     it("Tarok Beast is a basic unit", function()
         local card = CARD_DB["Tarok Beast"]
         assert.are.equal("unit", card.card_type)

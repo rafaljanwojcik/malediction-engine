@@ -60,12 +60,13 @@ describe("S87 bot match harness", function()
                     end
                 end
             end
-            assert.are.equal(10, n)
+            -- Nar'Tak stage 15 (2026-12-08): the eleventh deck, nartak
+            assert.are.equal(11, n)
         end)
 
         it("every seeker has its five live-captured terrain pieces, each resolving CARD_DB", function()
             for key in pairs(Game.DECKS) do
-                local list = Game.TERRAIN[key]
+                local list = Game.terrain_of(key)
                 assert.is_table(list, key)
                 assert.are.equal(5, #list, key)
                 for i, rec in ipairs(list) do
@@ -75,6 +76,35 @@ describe("S87 bot match harness", function()
                     assert.are.equal("terrain", CARD_DB[cn].card_type, cn)
                 end
             end
+        end)
+
+        it("no seeker borrows terrain today: every deck has its own live capture", function()
+            -- Nar'Tak stage 15 fix round: nartak was captured live (2026-12-08); its stand-in row is gone and the
+            -- mechanism stays, empty, for the next deck
+            assert.are.same({}, Game.TERRAIN_STAND_INS)
+            for key in pairs(Game.DECKS) do
+                assert.is_table(Game.TERRAIN[key], key .. " has no live capture")
+                assert.are.equal(Game.TERRAIN[key], Game.terrain_of(key))
+            end
+            assert.is_nil(Game.terrain_of("no_such_seeker"))
+        end)
+
+        it("a stand-in is used only for a seeker the capture lacks; a live capture wins over a stand-in", function()
+            local saved_terrain, saved_ins = Game.TERRAIN, Game.TERRAIN_STAND_INS
+            local live, borrowed = { "live" }, { "borrowed" }
+            Game.TERRAIN = { captured = live, lender = borrowed }
+            Game.TERRAIN_STAND_INS = { captured = "lender", uncaptured = "lender", orphan = "nobody" }
+            local got = {
+                captured = Game.terrain_of("captured"),
+                uncaptured = Game.terrain_of("uncaptured"),
+                orphan = Game.terrain_of("orphan"),
+                lender = Game.terrain_of("lender"),
+            }
+            Game.TERRAIN, Game.TERRAIN_STAND_INS = saved_terrain, saved_ins
+            assert.are.equal(live, got.captured)
+            assert.are.equal(borrowed, got.uncaptured)
+            assert.is_nil(got.orphan)
+            assert.are.equal(borrowed, got.lender)
         end)
     end)
 

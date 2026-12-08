@@ -18,7 +18,19 @@ from pathlib import Path
 from adapter import ConsoleAdapter
 from core import Core
 
-SEEKERS = ("auric", "griza", "ingor", "liena", "londriel", "morrida", "polinore", "sigrith", "thundersteps", "vorendal")
+SEEKERS = (
+    "auric",
+    "griza",
+    "ingor",
+    "liena",
+    "londriel",
+    "morrida",
+    "nartak",
+    "polinore",
+    "sigrith",
+    "thundersteps",
+    "vorendal",
+)
 
 
 # the start_game arguments a transport may pass (any other is refused)

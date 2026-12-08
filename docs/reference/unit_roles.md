@@ -49,7 +49,7 @@ Bombardment + one splash victim. **Swarm is not counted** (it is conditional; se
 | ACC | -:3  1:11  2:18  3:25  4:15  5:4 | reference attacker ACC 3 |
 | POW hit | -:3  2:2  3:26  4:23  5:17  6:4  7:1 | reference attacker POW 4/2 |
 | RNG | -:5  0:47  4:3  6:7  8:6  10:4  12:4 | **three bands**: 4 (3 cards, melee-plus), 6 (7 cards, every one a 3/1 support unit or a Seeker), 8+ (14 real shooters) |
-| SPD | -:2  3:1  4:4  5:16  6:35  7:1  8:14  9:1  10:2 | 6 is the mode (35); **8+ is the top 17**; 4- is the bottom 5; null = 2 stationary |
+| SPD | -:2  3:1  4:4  5:16  6:35  7:1  8:15  10:2 | 6 is the mode (35); **8+ is the top 17**; 4- is the bottom 5; null = 2 stationary |
 
 **Durability ranking** (attacks to kill; full list: `lua roles.lua dist`): top Kar-Mamok 11.7 (Shielded 2), Gateway
 Guardian 8.4, Thrice Murdered 7.1, Muq'Tovor 6.6 ... **rank 26 = 4.5** (top third) ... **median 3.8** (DEF 12 / HP 12 =
@@ -470,7 +470,7 @@ deck cards that move units, demand a spacing, or reward one.
 - **Seeker**: king, shooter (RNG 8), hostile_aura (Curse 4), summoner (Necromancy: a basic Fallen from the discard
   deployed nearby).
 - **Units**: flanker/claimer Umberland Shade x3 (Flying, Phasing, SPD 8); Stitched Corpse x3; Deadeye Archer x3;
-  Dead-at-Arms x3; Fleshripper x2; front/flyer Thrice Murdered x1 (Flying, Phasing, Energy Drain 3, SPD 9).
+  Dead-at-Arms x3; Fleshripper x2; front/flyer Thrice Murdered x1 (Flying, Phasing, Energy Drain 3, SPD 8).
 - **Legacy**: Call the Fallen -- on each enemy defeated, tutor a basic/elite Fallen to hand; Soul Tethering -- a
   basic Fallen ally borrows one ability of a discarded basic Fallen unit for the activation.
 - **Plan**: **attrition with recursion**. Morrida 2-4" behind a cheap Fallen front: Curse catches enemies within 6"
@@ -679,7 +679,7 @@ Dur = durability (attacks of an ACC 3 / POW 4/2 attacker to kill it); Off = offe
 | Stitched Corpse | unit | 2 | basic | 2 | 8 | 8 | 2/1 | 0 | 3 | Clumsy, Resistance, Swarm 2 | 3.1 | 3.1 | vorendal x3, morrida x3 | slow, swarm, cannot_claim, screen |
 | Tarok Beast | unit | 2 | basic | 2 | 11 | 10 | 3/1 | 0 | 10 | Clumsy, Swarm | 3.0 | 4.2 | thundersteps x3 | mobile, swarm, cannot_claim, flanker, screen |
 | Thaumite Mercenary | unit | 4 | elite | 3 | 12 | 12 | 3/2 | 0 | 6 | Expertise, Arcane Precision | 3.8 | 5.2 | (not in a shipped deck) | caster |
-| Thrice Murdered | unit | 8 | unique | 4 | 12 | 15 | 5/3 | 0 | 9 | Energy Drain 3, Flying, Phasing | 7.1 | 8.6 | morrida x1 | mobile, front, striker |
+| Thrice Murdered | unit | 8 | unique | 4 | 12 | 15 | 5/3 | 0 | 8 | Energy Drain 3, Flying, Phasing | 7.1 | 8.6 | morrida x1 | mobile, front, striker |
 | Thundersteps | seeker | 10 | legendary | 5 | 12 | 20 | 7/3 | 0 | 6 | Berserk 2, Cleave, Devastate 3 | 6.2 | 11.9 | thundersteps x1 | king, front, striker, finisher |
 | Tragedy of Greed | unit | 3 | basic | 2 | 11 | 8 | 4/2 | 0 | 6 | Jinx | 2.4 | 6.2 | griza x3 | screen |
 | Tragedy of the Wronged | unit | 7 | elite | 3 | 11 | 10 | 4/2 | 0 | 6 | Draining Presence, Phasing | 3.8 | 6.4 | griza x2 | tarpit |

@@ -29,7 +29,7 @@ expecting the mulligan first, get a d20 prompt, and report the engine as broken.
 | 0 | Mod load → main menu | — | — | — |
 | 1 | **Game mode** — 6 buttons, **5 are no-op stubs** | mod XML `mod_extracts/xml_ui.xml:57-109` | `setupVeteran` → `Setup.start_standard` | click |
 | 2 | Relic deck shuffled, **4 relics dealt face-up**; 4 husks cloned aside; cameras reset | — | automatic, inside `Setup.start_standard` | — |
-| 3 | **Seeker selection** panel (10 seekers × Red/Blue, or Skip) | XML built by `Setup.init_ui` | `Setup.select_seeker` | click |
+| 3 | **Seeker selection** panel (11 seekers × Red/Blue, or Skip) | XML built by `Setup.init_ui` | `Setup.select_seeker` | click |
 | 4 | Seeker panel's green **"START GAME"** button (`id=seekerConfirm`) | `Setup.init_ui` | `onConfirmSeekers` → `Setup.confirm_seeker_selection` | click |
 | 5 | **Physical unpack** — standee grid, terrain bag → tray, deck split, Seeker extracted, **Legacy card's echo_cost becomes starting echo** (`Setup.unpack_deck_box`) | — | async; several frames | — |
 | 6 | HUD **"Start the Game"** prompt — *a different button* | `setup_ready` | `Setup.commit_start_game` | click |

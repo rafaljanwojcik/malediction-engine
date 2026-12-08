@@ -1,7 +1,7 @@
 -- S206 (Nar'Tak stage 9): Striga Hunter's Spellbreaker.
 --
---   Striga Hunter (elite, 6 echo; ACC 4, POW 4/2, RNG 8, SPD 5, DEF 12, HP 13): "Deadly Shot 1: This unit gets
---   +1 POW on ranged attacks within half RNG. Spellbreaker 1: Whenever an opponent plays a spell during the
+--   Striga Hunter (elite, 6 echo; ACC 4, POW 4/2, RNG 8, SPD 5, DEF 13, HP 12 as printed): "Deadly Shot 1: This unit
+--   gets +1 POW on ranged attacks within half RNG. Spellbreaker 1: Whenever an opponent plays a spell during the
 --   activation of an enemy nearby or within RNG, you may exhaust this unit. If you do, it performs an attack with
 --   +1 POW against that enemy. On a hit, cancel that spell."
 --
@@ -212,7 +212,7 @@ describe("S206 SB0 -- the card and the skill", function()
         end
         assert.are.equal(1, lv["Deadly Shot"])
         assert.are.equal(1, lv["Spellbreaker"])
-        assert.are.same({ 4, 4, 2, 8, 5, 12, 13 }, {
+        assert.are.same({ 4, 4, 2, 8, 5, 13, 12 }, {
             cd.stats.accuracy,
             cd.stats.power_hit,
             cd.stats.power_graze,

@@ -683,7 +683,9 @@ class ProtocolPin(unittest.TestCase):
     # mirrored by: update the hash. One that it cannot: bump build_lua.MIRROR_PROTOCOL and add its hash.
     # S192: the host also reads a terrain piece's image (f[33]) and obstacle tag (f[34]); an older mod's facts lack
     # them and read as nil / no tag, so the old mod is still mirrored: hash updated, protocol kept
-    HOST = {1: "4dfe0d598ad1d3bf"}
+    # Nar'Tak stage 15: the botmatch world (the fidelity test) reads terrain through Game.terrain_of, from the
+    # bridge's own scripts/bot_match/game.lua, never from the mod: hash updated, protocol kept
+    HOST = {1: "4012e115bb4ae6c2"}
 
     def test_the_host_is_the_protocols(self):
         with open(BRIDGE / "mirror_host.lua", "rb") as f:

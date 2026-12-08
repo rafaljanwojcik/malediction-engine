@@ -1528,7 +1528,7 @@ CARD_DB["Champion of Drav"] = {
 }
 
 CARD_DB["Chaotic Bargain"] = {
-    ability_text = "Rolla die:\n- On an odd result, discard a card and draw a card.\n- On an even result, draw two cards.",
+    ability_text = "Roll a die:\n- On an odd result, discard a card and draw a card.\n- On an even result, draw two cards.",
     card_type = "channel",
     echo_cost = 2,
     faction = "Primal Blood",
@@ -1654,7 +1654,7 @@ CARD_DB["Consume Carcass"] = {
 }
 
 CARD_DB["Convoke"] = {
-    ability_text = "Search your deck for a basic unit. Revealt it and add it to your hand. Shuffle your deck.",
+    ability_text = "Search your deck for a basic unit. Reveal it and add it to your hand. Shuffle your deck.",
     card_type = "channel",
     echo_cost = 2,
     faction = "Order of the Shattered Throne",
@@ -7138,8 +7138,8 @@ CARD_DB["Striga Hunter"] = {
     },
     stats = {
         accuracy = 4,
-        defense = 12,
-        health = 13,
+        defense = 13,
+        health = 12,
         power_graze = 2,
         power_hit = 4,
         range = 8,
@@ -7275,7 +7275,7 @@ CARD_DB["Thrice Murdered"] = {
         power_graze = 3,
         power_hit = 5,
         range = 0,
-        speed = 9,
+        speed = 8,
     },
     subtypes = {
         "Fallen",

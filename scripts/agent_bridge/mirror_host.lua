@@ -272,7 +272,7 @@ local function fresh_world()
         end
         Mirror.world = Game.World.install({
             husks = true,
-            terrain = { player1 = Game.TERRAIN[seats.player1], player2 = Game.TERRAIN[seats.player2] },
+            terrain = { player1 = Game.terrain_of(seats.player1), player2 = Game.terrain_of(seats.player2) },
             bag_positions = bag_positions,
             base_radius_of = Game.base_radius_of,
         })
