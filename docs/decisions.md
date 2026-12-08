@@ -241,6 +241,36 @@ overturn). Code: `APSkills.echo_max` and the Fervor resolver (`lua/effects/skill
   the line reads "... was abandoned." A choice that can be declined (later uses of the same prompt) is still lost
   on a reload, as every other mid-resolution prompt.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 4 (Nar'Tak Bluebane and Rushdown; the owner may overturn).
+Rushdown: "This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge
+resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills.charge_skill_hit`
+(`lua/effects/skills.lua`), `Phases._action_charge_skill`, `_action_charge_execute`'s `opts.skill_name` and
+`Phases._drain_cleave_attacks`' label (`lua/phases.lua`); guarded by `spec/s201_rushdown_spec.lua` and
+`spec/s201_rushdown_bot_spec.lua`.
+- **Rushdown is a 2 AP action that performs a normal charge**, through the Charge action's own door: the same
+  validation, landing, AP, free hits for leaving an engagement (Nimble still exempts its bearer), and bundled
+  attack with every charge bonus. A unit with Rushdown may still make the plain Charge.
+- **"Scores a hit" is a hit or a critical hit** on the charge attack. A graze, a critical graze (a hit Disembody
+  turns into a graze too), a refused or cancelled attack, a redirected charge, and a charger no longer active or no
+  longer on the table get no extra attack.
+- **The extra attack is optional and offered once, after the whole charge attack has resolved** (damage, defeats,
+  retaliation, and any Cleave the charge attack earned, which is offered first). It costs 0 AP and may target any
+  enemy the unit can legally melee then, not only the charged one. It is a **declared** attack (the attack-declared
+  event and swift window fire), as the active unit's Cleave attack is (`Actions.perform_attack` with `cleave`;
+  delegated ruling 30 leaves that one open, and Rushdown follows it). It is not a charge: no charge bonus applies.
+- **No enemy in melee reach: nothing is offered** (one line says so). Declining ends it.
+- **Usable only when a charge could be declared**: the activation's unit, 2 AP, a unit that can make a melee attack
+  (not Ranged Only), then the charge door's per-target checks. A Frenzied unit may use it, and it satisfies "must
+  charge". Single Minded forbids it as it forbids a charge. Not inside a granted action (the granted loop has its
+  own charge and no door for the extra attack).
+- **No limit per activation** beyond its AP cost.
+- **The seat's route**: the Rushdown button in the skills panel arms the next charge drag (the prompt line says
+  "[RUSHDOWN — drag onto an enemy to charge]"); clicking Charge cancels the arm and leaves the plain Charge. A
+  reload drops an armed, not yet dragged Rushdown (nothing was spent). A reload at the extra-attack prompt raises it
+  again (the grant is on the serialized activation, Flow class A as Cleave).
+- **A charge is never undoable**, so a move before Rushdown stops being undoable once the Rushdown charge is made,
+  as with a plain charge.
+
 ## Design calls
 
 At the table:

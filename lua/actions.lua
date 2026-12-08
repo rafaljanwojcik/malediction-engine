@@ -1064,6 +1064,9 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
     if free and State.current_activation then
         if opts.cleave then
             State.current_activation.free_melee_attack = false
+            -- S201: the grant's label (Rushdown) is spent with it, so a Cleave
+            -- this attack earns is offered as Cleave.
+            State.current_activation.free_melee_source = nil
         elseif State.current_activation.single_minded then
             State.current_activation.sm_free_used = true
             State.current_activation.sm_choice = "attack"
@@ -2089,6 +2092,8 @@ function Actions.use_free_melee_attack()
     if not State.current_activation then
         return false
     end
+    -- S201: the grant's label (Rushdown) goes with it.
+    State.current_activation.free_melee_source = nil
     if State.current_activation.free_melee_attack then
         State.current_activation.free_melee_attack = false
         return true

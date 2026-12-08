@@ -11611,7 +11611,9 @@ do
                 out[#out + 1] = o
                 if not skill_t then
                     -- (a targeted skill leaves the plain "skill X" in the list: its target asked at the next prompt)
-                    seen[k .. ":" .. tostring(v.card_name or v.skill_name or t or "")] = true
+                    -- S201: a charge naming its charge skill (Rushdown) is still that target's charge
+                    local named = (k ~= "charge") and (v.card_name or v.skill_name) or nil
+                    seen[k .. ":" .. tostring(named or t or "")] = true
                 end
             end
         end
@@ -11906,9 +11908,12 @@ do
                     end
                 end
             end
-            for sname in pairs(APSkills and APSkills.DEFINITIONS or {}) do
+            for sname, sdef in pairs(APSkills and APSkills.DEFINITIONS or {}) do
                 local okc, chk = pcall(APSkills.can_use_skill, uid, sname)
-                if okc and type(chk) == "table" and chk.valid and not seen["skill:" .. sname] then
+                -- S201: a charge skill (Rushdown) is offered on the charge rows below, never as a bare skill (its
+                -- button only arms the drag a seat makes by hand)
+                local as_charge = type(sdef) == "table" and sdef.charge == true
+                if okc and type(chk) == "table" and chk.valid and not seen["skill:" .. sname] and not as_charge then
                     seen["skill:" .. sname] = true
                     out[#out + 1] = {
                         kind = "skill",
@@ -12134,6 +12139,24 @@ do
                         ap = ap_cost("charge"),
                         send = { action = "charge", target_id = tid, destination = { dx, 1.1, dz } },
                     }
+                end
+            end
+            -- S201: a unit that can use a charge skill now (Rushdown, Phases.usable_charge_skill) makes every charge
+            -- with it -- the same charge, 2 AP, and a hit earns one more melee attack -- so each charge row names it
+            -- (label, the card text) and sends it (`skill_name`, read by the engine's charge door)
+            local cskill = uid and Phases and Phases.usable_charge_skill and Phases.usable_charge_skill(uid) or nil
+            if cskill then
+                for _, o in ipairs(out) do
+                    if o.kind == "charge" then
+                        o.label = tostring(o.label) .. " [" .. cskill .. "]"
+                        local st = AB.skill_text(cskill, uid)
+                        if st ~= "" then
+                            o.text = cskill .. ": " .. st .. (o.text and ("; " .. o.text) or "")
+                        end
+                        if type(o.send) == "table" then
+                            o.send.skill_name = cskill
+                        end
+                    end
                 end
             end
             -- fix round 12b (review9 S1): only what the engine's own menu door accepts now. Phases._action_execute
@@ -16277,6 +16300,19 @@ do
                 or ("moves from R" .. tostring(c.me.short_round) .. " to R" .. tostring(after)),
             tostring(c.opp.short_round)
         )
+    end
+
+    -- S201: Rushdown's extra attack rides Cleave's prompt (phases.lua _drain_cleave_attacks, context.source)
+    AB.CHOICE_INFO.cleave_attack = function(_item, _d, ctx)
+        local src = type(ctx) == "table" and ctx.source or nil
+        if src == nil then
+            return nil
+        end
+        local st = AB.skill_text(src, ctx.unit_id)
+        return string.upper(tostring(src))
+            .. ": the charge scored a hit -- one extra melee attack now (0 AP, a declared attack) on any enemy listed, "
+            .. "or decline (offered once)"
+            .. (st ~= "" and ('; "' .. st .. '"') or "")
     end
 
     AB.CHOICE_INFO.enforce_balance_discard = function(_item, d, ctx)

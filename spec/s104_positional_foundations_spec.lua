@@ -310,7 +310,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             anchor = 2,
             aura = 7,
             bodyguard = 7,
-            brawler = 10, -- S200: + Anga Ravager (Rend), + Knight of the Takras (Stance)
+            brawler = 11, -- S200: + Anga Ravager (Rend), + Knight of the Takras (Stance); S201: + Nar'Tak (Rushdown)
             cannot_claim = 8,
             caster = 10,
             claimer = 7, -- S200: + Knight of the Takras
@@ -322,13 +322,13 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             economy = 3,
             finisher = 12,
             flanker = 10, -- S200: + Anga Ravager
-            front = 23,
+            front = 24, -- S201: + Nar'Tak Bluebane (its stats)
             glass_cannon = 4,
             healer = 4,
             hold = 8,
             hostile_aura = 6,
-            king = 10,
-            mobile = 21, -- S200: + Anga Ravager (SPD 8)
+            king = 11, -- S201: + Nar'Tak Bluebane (a Seeker)
+            mobile = 22, -- S200: + Anga Ravager (SPD 8); S201: + Nar'Tak Bluebane (SPD 8, Nimble)
             non_combatant = 3,
             screen = 14,
             shooter = 6,
@@ -336,7 +336,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             shooter_short = 7,
             slow = 4,
             stationary = 2,
-            striker = 21, -- S200: + Anga Ravager
+            striker = 22, -- S200: + Anga Ravager; S201: + Nar'Tak Bluebane
             summoner = 4,
             swarm = 3,
             tarpit = 4,

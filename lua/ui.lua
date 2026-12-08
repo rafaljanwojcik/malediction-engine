@@ -6187,7 +6187,10 @@ function UI_Decision._show_action_choose_action(d)
     -- prompt panel; keep the prompt focused on action-mode hints to avoid
     -- the duplicate readout that survived the 2H-22 HUD slim-down.
     local mode_prefix = ""
-    if ctx.mode == "charge" then
+    if ctx.mode == "charge" and ctx.charge_skill then
+        -- S201: the skills panel's Rushdown button armed the next charge drag.
+        mode_prefix = "[" .. string.upper(tostring(ctx.charge_skill)) .. " — drag onto an enemy to charge] | "
+    elseif ctx.mode == "charge" then
         mode_prefix = "[CHARGE MODE] | "
     elseif ctx.mode == "shift" then
         mode_prefix = "[SHIFT MODE] | "
@@ -6435,6 +6438,15 @@ function UI_Decision._show_cleave_attack(d)
     local ctx = d.context or {}
     local card = ctx.card_name or "unit"
     local count = ctx.targets and #ctx.targets or 0
+    -- S201: Rushdown's extra attack (Phases._drain_cleave_attacks, context.source).
+    if ctx.source then
+        _show_hud_prompt(
+            tostring(ctx.source) .. ": " .. card .. " may attack again — click a target (" .. count .. ") or Decline",
+            "Decline",
+            nil
+        )
+        return
+    end
     _show_hud_prompt(
         "CLEAVE — " .. card .. " — free melee attack: click target (" .. count .. ") or Decline",
         "Decline",
