@@ -554,8 +554,15 @@ describe("S218 BH -- Body Harvest", function()
             assert.are.same({}, SpellsSwift.proactive_window_swifts("player2"))
             assert.is_nil(Bot._PP.harvest_plan("player2"))
             assert.is_truthy(AgentView.jonru_notes("player2")[HARVEST]:find("nothing to banish", 1, true))
-            -- a second cast with scripted answers does nothing
+            -- a second cast with scripted answers does nothing -- and says so (V4), the echo stays spent
+            said = {}
+            local echo = State.players.player2.echo
             cast("player2", HARVEST, { RAIDER, GARGOYLE })
+            assert.is_true(State.players.player2.echo < echo, "the echo is paid")
+            local line = "[Body Harvest] Blue finds no unit defeated this activation left to banish"
+            assert.is_truthy(chat():find(line, 1, true), chat())
+            local logged = table.concat(GameLog.lines(), " | ")
+            assert.is_truthy(logged:find(line, 1, true), logged)
             assert.are.equal(1, count(State.players.player2.banish, RAIDER), "not a second banish")
             assert.are.equal(1, count(State.players.player2.discard, RAIDER), "the earlier copy stays")
             assert.are.equal(0, count(State.players.player2.hand, GARGOYLE), "no second search")

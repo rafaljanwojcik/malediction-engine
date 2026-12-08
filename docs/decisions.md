@@ -854,7 +854,9 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
   same holds for Stance's mandatory choice).
 - **Body Harvest takes one card per defeat**: the casts of one activation can banish at most as many copies of a
   card as were defeated in it (a per-activation tally, `current_activation.harvested`); another copy in the discard
-  pile from an earlier round is not one (fix round). The bot and the agent view read the same test.
+  pile from an earlier round is not one (fix round). The bot and the agent view read the same test. A cast that
+  finds its defeat already used (a second copy cast with nothing left) resolves with nothing to act on: the echo
+  stays spent, and the chat and the game log say so (second fix pass).
 - **Chimer Improvement on an ally that already holds the ability**: the highest level applies once (the rulebook's
   "same ability twice"; Resistance 1 plus the granted 2 reduces by 2). Its grant ends with the activation it was
   cast in, the opponent's included (it is cast at that activation's quiet point).

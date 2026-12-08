@@ -116,6 +116,18 @@ describe("S219 L4 -- a second item dropped while the first one's equip is open g
         return obj, moves
     end
 
+    -- The seat's PHYSICAL hand: what Player[color].getHandObjects() lists.
+    local function hand_objects(color, list, seated)
+        rawset(Player, color, {
+            color = color,
+            seated = seated == true,
+            getHandObjects = function()
+                return list
+            end,
+        })
+    end
+
+    local a_obj
     before_each(function()
         State.current_phase = "deploy"
         State.placement = State.placement or {}
@@ -125,8 +137,18 @@ describe("S219 L4 -- a second item dropped while the first one's equip is open g
             returned[#returned + 1] = { pk = pk, guid = guid }
             return true
         end
-        Bridge._card_owners = { b_card = "player1" }
+        Bridge._card_owners = { a_card = "player1", b_card = "player1" }
         State.players.player1.hand = { "Great Shield", "Horned Helmet" }
+        -- A (Great Shield) is out on the table, its equip open; B (Horned Helmet) has just been let go too.
+        a_obj = card("a_card", "Great Shield")
+        hand_objects("Red", {})
+        hand_objects("Blue", {})
+    end)
+
+    after_each(function()
+        rawset(Player, "Red", nil)
+        rawset(Player, "Blue", nil)
+        State.hot_seat = true
     end)
 
     for _, ty in ipairs({ "deploy_equip_target", "deploy_place", "deploy_swap_source" }) do
@@ -134,7 +156,7 @@ describe("S219 L4 -- a second item dropped while the first one's equip is open g
             State.pending_decision = {
                 type = ty,
                 player_key = "player1",
-                context = { item_name = "Great Shield" },
+                context = { item_name = "Great Shield", card_obj = a_obj },
                 callback = function() end,
             }
             local obj = card("b_card", "Horned Helmet")
@@ -144,7 +166,7 @@ describe("S219 L4 -- a second item dropped while the first one's equip is open g
             assert.are.equal("b_card", returned[1].guid)
             assert.are.equal(ty, State.pending_decision.type, "the open prompt is untouched")
             assert.are.same({ "Great Shield", "Horned Helmet" }, State.players.player1.hand)
-            assert.is_truthy(chat():find("returned to your hand", 1, true), chat())
+            assert.is_truthy(chat():find("returned to Red's hand", 1, true), chat())
         end)
     end
 
@@ -162,6 +184,60 @@ describe("S219 L4 -- a second item dropped while the first one's equip is open g
         local obj = card("b_card", "Horned Helmet")
         onObjectDrop(nil, obj)
         assert.are.equal(0, #returned)
+    end)
+
+    local function equip_open()
+        State.pending_decision = {
+            type = "deploy_equip_target",
+            player_key = "player1",
+            context = { item_name = "Great Shield", card_obj = a_obj },
+            callback = function() end,
+        }
+    end
+
+    it("V1a. re-dropping the prompt's OWN card A is left alone (no move, no line)", function()
+        equip_open()
+        -- The same card by GUID through a fresh wrapper, as TTS hands it over.
+        local again = card("a_card", "Great Shield")
+        onObjectDrop("Red", again)
+        assert.are.equal(0, #returned, chat())
+        assert.are.equal("", chat())
+        assert.are.equal("deploy_equip_target", State.pending_decision.type)
+    end)
+
+    it("V1b. a table twin of a card the physical hand still holds is left alone", function()
+        equip_open()
+        State.players.player1.hand = { "Great Shield", "Horned Helmet" }
+        hand_objects("Red", { (card("h_card", "Horned Helmet")) })
+        Bridge._card_owners.twin = "player1" -- tags are never cleared
+        local twin = card("twin", "Horned Helmet")
+        onObjectDrop("Red", twin)
+        assert.are.equal(0, #returned, chat())
+        assert.are.equal("", chat())
+    end)
+
+    it("V1c. a name only in the OTHER seat's hand, untagged: nothing moves, so nothing is said", function()
+        equip_open()
+        State.players.player1.hand = { "Great Shield" }
+        State.players.player2.hand = { "Horned Helmet" }
+        local stray = card("stray", "Horned Helmet")
+        onObjectDrop("Red", stray)
+        assert.are.equal(0, #returned, chat())
+        assert.are.equal("", chat())
+    end)
+
+    it("V1c2. online: Red letting go of Blue's tagged hand card does not send it anywhere", function()
+        equip_open()
+        State.hot_seat = false
+        hand_objects("Red", {}, true)
+        hand_objects("Blue", {}, true)
+        State.players.player1.hand = { "Great Shield" }
+        State.players.player2.hand = { "Horned Helmet" }
+        Bridge._card_owners.blue_card = "player2"
+        local theirs = card("blue_card", "Horned Helmet")
+        onObjectDrop("Red", theirs)
+        assert.are.equal(0, #returned, chat())
+        assert.are.equal("", chat())
     end)
 end)
 
@@ -304,16 +380,19 @@ describe("S219 R2 -- the agent's deck clock reads Feverish Study", function()
         assert.are.equal("opp", o.first_short)
     end)
 
-    it("R2b. Feverish Study is listed as a draw effect; Body Harvest as a deck taker", function()
+    it("R2b/V2. Feverish Study counts ONCE (in need, not as an extra draw); Body Harvest as a deck taker", function()
         dofile("lua/agent_view.lua")
         local AB = AgentView
         State.players.player2.legacy_card = CAULDRON
         EffectRegistry.register_legacy("player2", CAULDRON)
-        local found = false
-        for _, s in ipairs(AB.draw_effects("player2")) do
-            found = found or (s:find("Feverish Study", 1, true) ~= nil)
+        local c = AB.clock("player1")
+        assert.are.equal(3, c.opp.need, "the extra Refresh card is in need")
+        for _, s in ipairs(c.opp.extra_draws or {}) do
+            assert.is_nil(s:find("Feverish Study", 1, true), "listed twice: " .. s)
         end
-        assert.is_true(found, table.concat(AB.draw_effects("player2"), "; "))
+        for _, s in ipairs(AB.draw_effects("player2")) do
+            assert.is_nil(s:find("Feverish Study", 1, true), "listed twice: " .. s)
+        end
         assert.is_table(AB.DECK_TAKE[HARVEST])
         assert.are.equal(1, AB.DECK_TAKE[HARVEST].n)
         assert.is_truthy(AB.DECK_TAKE[HARVEST].upto, "a may-search")
@@ -324,5 +403,56 @@ describe("S219 R2 -- the agent's deck clock reads Feverish Study", function()
             listed = listed or (s:find(HARVEST, 1, true) ~= nil)
         end
         assert.is_true(listed, table.concat(takers, "; "))
+    end)
+end)
+
+-- =========================================================================
+describe("S219 V3 -- a physical BANISH that cannot find its card names the banish pile", function()
+    local real_retry, real_by_name, real_note
+    before_each(function()
+        real_retry, real_by_name, real_note =
+            Bridge.retry_physical, Bridge.discard_hand_card_by_name, State.note_attention
+    end)
+    after_each(function()
+        Bridge.retry_physical, Bridge.discard_hand_card_by_name, State.note_attention =
+            real_retry, real_by_name, real_note
+    end)
+
+    local function run(by_name)
+        local noted = {}
+        State.note_attention = function(e)
+            noted[#noted + 1] = e
+        end
+        Bridge.discard_hand_card_by_name = by_name
+        -- every try comes up empty, then the exhausted callback
+        Bridge.retry_physical = function(attempt, on_fail)
+            if attempt() ~= true then
+                on_fail()
+            end
+        end
+        Bridge.discard_hand_card_with_retry("player1", HARVEST, "Graft", { to_banish = true })
+        return noted
+    end
+
+    it("V3. exhausted tries: the line and the attention entry say banish pile, never discard pile", function()
+        local noted = run(function()
+            return false, "not_found"
+        end)
+        local text = chat()
+        assert.is_truthy(text:find("the engine has it in the banish pile; move it to the banish pile", 1, true), text)
+        assert.is_nil(text:find("discard pile", 1, true), text)
+        assert.are.equal(1, #noted)
+        assert.are.equal("retry_failed", noted[1].class)
+        assert.is_truthy(noted[1].believed:find("banish pile", 1, true), noted[1].believed)
+    end)
+
+    it("V3b. a faulting move: the line names the banish pile", function()
+        local noted = run(function()
+            error("boom")
+        end)
+        local text = chat()
+        assert.is_truthy(text:find("hand and the banish pile", 1, true), text)
+        assert.are.equal("desync", noted[1].class)
+        assert.is_truthy(noted[1].believed:find("banish pile", 1, true), noted[1].believed)
     end)
 end)

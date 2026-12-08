@@ -6833,6 +6833,8 @@ do
                 end
                 return
             end
+            -- S219 (V2): NOT Feverish Study ("During the refresh phase, draw an extra card"): its card is in `need`
+            -- (AB.refresh_need), and an extra draw here would count it a second time
             if
                 (
                     low:find("draw a card", 1, true)
@@ -6841,8 +6843,6 @@ do
                     or low:find("draw %d")
                     or low:find("draw two", 1, true)
                     or low:find("draw cards", 1, true)
-                    -- S219 (R2): Feverish Study, "During the refresh phase, draw an extra card" (AB.refresh_need)
-                    or low:find("draw an extra card", 1, true)
                 ) and not seen[name]
             then
                 seen[name] = true

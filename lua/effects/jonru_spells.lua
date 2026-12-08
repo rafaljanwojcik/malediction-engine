@@ -320,6 +320,15 @@ end
 Spells._resolvers["body_harvest"] = function(_def, targets, player_key)
     local fallen, pick = targets and targets[1], targets and targets[2]
     if type(fallen) ~= "string" or not JonruSpells.harvest_fallen(player_key, fallen) then
+        -- S219 (V4): e.g. a second copy whose fallen card the first one already banished. Said, never silent; the echo
+        -- stays spent (the spell was cast and resolved with nothing to act on).
+        _say(
+            "[Body Harvest] "
+                .. _seat_name(player_key)
+                .. " finds no unit defeated this activation left to banish"
+                .. (type(fallen) == "string" and (" (" .. fallen .. ")") or "")
+                .. " -- nothing happens."
+        )
         return
     end
     if not State.can_banish_to(player_key) or not _take_from_discard(player_key, fallen) then
