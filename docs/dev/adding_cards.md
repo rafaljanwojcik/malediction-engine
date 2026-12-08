@@ -83,6 +83,26 @@ invisible to an open memo: it keeps serving answers computed before it. The Spir
 (`EffectRegistry.with_spirit_master_view`) is the one in-place writer, and it is safe for another reason: it puts
 the registry back exactly and sets the memo aside (`Movement._query_memo = nil`) while it is open (fix round F4).
 
+**A cost reducer** (checked, stage 7: Syphon, Harvest) joins Catalyst in the cast-cost seam's first stage,
+`Spells.offer_cost_reducers` (`Spells.offer_catalyst` is its alias), which every door that charges a cast calls before
+any payment: `Spells.pay_cast_cost` (the channel door and both swift doors) and the Liastrum Transmuter and
+Runefold Acquisition doors. Offers come in a fixed order (Catalyst bearers, Syphon, each Harvest copy), each only
+while the price is above 0; an accepted reduction is applied by the `commit()` the door calls once the cast has
+paid. Add its potential to `Spells.catalyst_min_cost` (through `Spells.discard_reduction` for a discard), so the
+affordability readers (`Spells.cast_cost_affordable`, the reactive scan, Transmuter, Runefold, Liastrum Decimation's
+X range, the bot's `_cast_route`, the agent's price line) see it; they pass the spell's name. A spell keyword such
+as Harvest is a field on the spell's definition (`harvest = N`).
+
+**`optional_discard`** (stage 7) is the generic "you may discard a card" prompt: a pick from the seat's own hand plus
+a decline, `context.source` naming the ability and `context.candidates` the cards offered; the answer is
+`{ card_name = X }` or `"decline"`. A cost offer also carries `card_name` (the spell), `cost`, `reduced_cost`,
+`reduction`, `cancel_on_no` and `cast_cost = true`. It is hand-gated in the agent view (an offer can reveal a card in
+hand), declines by default for the bot (`M5.optional_discard` decides), and is class B on reload.
+
+**An attack skill paid with a card** (Discharge Spell) is the Fervor shape with a `card_name` slot from the hand
+(`APSkills.skill_slots`); gate it in `APSkills.can_use_skill` (no such card, no target) so the menu never offers a
+walk that aborts, and check both answers in the resolver before the card moves.
+
 **An area skill's bot gate** (fix round F1 of stage 5): `Bot.tremor_gain` prices each victim with
 `Bot.hazard_value` (a defeat costs the victim's whole `Bot.kill_value`, a survivor its chip share), after the bot's
 static damage read (`_defence` / `_mitigate`: Resistance unless the source is Relentless), and vetoes a use that
@@ -138,7 +158,8 @@ the card; an action drop says "Not a spell card"; an unknown seeker or legacy si
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).
 - A spec that answers a prompt by type at activation start (`Phases._action_activate`) now meets Stance first
   when a Knight of the Takras is activated.
-- Level-blind constants remain: Overwatch +2, Catalyst -2, Aura of Fear -2 (`templates.lua`).
+- Level-blind constants remain: Overwatch +2, Catalyst -2, Aura of Fear -2 (`templates.lua`). Syphon and Harvest read
+  their level.
 - Specs that pick "some card" by iteration order may start picking a new card (`combat_spec`, `endgame_spec`,
   `s35`, `s50`, `s193`).
 - Griza and Liena are deck keys, not both Seekers: Liena, Who Dreams is a legacy (its Seeker is Kar-Mamok), and

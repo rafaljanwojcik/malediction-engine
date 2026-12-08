@@ -68,9 +68,13 @@ local CONTEXT = {
 }
 
 describe("S81 bot census -- every Flow.CLASS type has an answer path", function()
-    it("the census is the full engine list (97 types; S151 action_granted_charge_pick, S200 ability_choice)", function()
-        assert.are.equal(97, #census())
-    end)
+    it(
+        "the census is the full engine list (98 types; S151 action_granted_charge_pick, S200 ability_choice,"
+            .. " S204 optional_discard)",
+        function()
+            assert.are.equal(98, #census())
+        end
+    )
 
     it("every type has a SPECIFIC or a GENERIC entry", function()
         local missing = {}

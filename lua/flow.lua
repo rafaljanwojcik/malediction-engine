@@ -36,13 +36,14 @@ Flow = {}
 Flow._record = nil
 
 -- =========================================================================
--- The census (design section 2): 96 types (76 + S72 essence_burst, soul_sacrifice
+-- The census (design section 2): 98 types (76 + S72 essence_burst, soul_sacrifice
 -- + S73 mystic_reverberation + S74 necrophage + S76 penance + S77 sentinel, unleash,
 -- command_beast, catalyst, convoke_fallen + S78 salvage_pick, demand_confession_reveal,
 -- demand_confession_answer, demand_confession_discard, triumvirate_refresh,
 -- choice_of_malady + S79 proactive_swift_window, enforce_balance_discard
--- + S135 arks_vision + S151 action_granted_charge_pick + S200 ability_choice: 97).
--- C 6 / A 16 / A* 19 / B 56.
+-- + S135 arks_vision + S151 action_granted_charge_pick + S200 ability_choice
+-- + S204 optional_discard: 98).
+-- C 6 / A 16 / A* 19 / B 57.
 --   A   re-raise the same step from State through its owner's entry.
 --   A*  re-raise the PARENT step, as a cancel would; nothing was spent yet.
 --   B   the prompt was mid-resolution; its continuation was a closure. Decline
@@ -207,6 +208,12 @@ Flow.CLASS = {
     -- activation start is re-derived (the action menu). The notice names the
     -- source (`context.source`, _lost_what).
     ability_choice = "B",
+    -- S204: the generic "you may discard a card" (Syphon, Harvest), raised in
+    -- the cast-cost seam's first stage BEFORE any payment, as Catalyst: the
+    -- accepted discards are made only when the cast pays, so a lost prompt
+    -- loses only the cast (nothing spent, nothing discarded). The notice names
+    -- what was lost (_lost_what: "spell cast" for a cost offer).
+    optional_discard = "B",
     -- S77: Mashr's "when this unit is defeated, you may search your deck for a
     -- Fallen unit ...", raised from the ordered on_unit_defeated drain. Nothing
     -- is searched or moved until the pick's callback registers the successor,
@@ -962,6 +969,13 @@ local function _lost_what(ty, ctx)
     -- S200: the generic choice is named by its source ("Stance choice").
     if ty == "ability_choice" and type(ctx) == "table" and type(ctx.source) == "string" then
         return ctx.source .. " choice"
+    end
+    -- S204: a cost offer's discard loses the cast; any other is named by its source.
+    if ty == "optional_discard" then
+        if type(ctx) == "table" and ctx.cast_cost ~= true and type(ctx.source) == "string" then
+            return ctx.source .. " discard"
+        end
+        return "spell cast"
     end
     -- S202 fix round (F6): an ability's damage-order pick (Tremor) on the spell
     -- picker is not a spell cast ("Tremor damage order").

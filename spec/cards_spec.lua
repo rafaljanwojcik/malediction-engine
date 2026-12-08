@@ -39,15 +39,15 @@ after_each(function()
 end)
 
 describe("CARD_DB", function()
-    it("has 219 entries", function()
+    it("has 220 entries", function()
         -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198) + Intemerate Charm (S199)
         -- + Anga Ravager and Knight of the Takras (S200) + Nar'Tak Bluebane (S201) + Anga Pummeler (S202)
-        -- + Hunter's Scenthound (S203)
+        -- + Hunter's Scenthound (S203) + Ka'Raa, Eyes of Avakra (S204)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(219, count)
+        assert.are.equal(220, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -203,8 +203,8 @@ describe("CARD_DB", function()
                 unique_ranked = unique_ranked + 1
             end
         end
-        -- S199: + Intemerate Charm (Attachment, Item, Unique)
-        assert.are.equal(45, unique_ranked, "expected all 45 Unique cards to carry rank 'unique'")
+        -- S199: + Intemerate Charm (Attachment, Item, Unique); S204: + Ka'Raa, Eyes of Avakra (Unit, Unique)
+        assert.are.equal(46, unique_ranked, "expected all 46 Unique cards to carry rank 'unique'")
     end)
 
     it("covers all 8 card types", function()
@@ -220,14 +220,14 @@ describe("CARD_DB", function()
 end)
 
 describe("SKILL_DB", function()
-    it("has 136 entries", function()
+    it("has 138 entries", function()
         -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34) + Relentless (S198) + Disruptor (S199)
-        -- + Stance (S200) + Rushdown (S201) + Tremor (S202) + Spotter (S203)
+        -- + Stance (S200) + Rushdown (S201) + Tremor (S202) + Spotter (S203) + Syphon and Discharge Spell (S204)
         local count = 0
         for _ in pairs(SKILL_DB) do
             count = count + 1
         end
-        assert.are.equal(136, count)
+        assert.are.equal(138, count)
     end)
 
     it("Ambush has ap_cost 0 and level descriptions", function()

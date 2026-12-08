@@ -3701,10 +3701,11 @@ local function _check_timing_window_once(window_type, context, on_done)
                 -- S72 (E4): affordable in echo, OR payable by the active Soul
                 -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
                 -- S77: or within reach of the responder's Catalyst bearers --
-                -- the one reading, Spells.cast_cost_affordable.
+                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
+                -- and Harvest too, read for this card).
                 local affordable = State.players[responder].echo >= cost
                 if not affordable and Spells.cast_cost_affordable then
-                    affordable = Spells.cast_cost_affordable(responder, cost)
+                    affordable = Spells.cast_cost_affordable(responder, cost, c)
                 elseif not affordable and Spells.soul_sacrifice_unit then
                     affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
                 end

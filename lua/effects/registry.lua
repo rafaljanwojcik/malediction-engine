@@ -1484,6 +1484,10 @@ EffectRegistry.BUILTIN_SKILLS = {
     -- Movement.los_opts_for in the ranged geometry and the charge declaration,
     -- and in the charge landing's path clause) (Hunter's Scenthound).
     ["Spotter"] = true,
+    -- S204 (Nar'Tak stage 7): read by the cast-cost seam's first stage
+    -- (Spells.offer_cost_reducers / Spells.discard_reduction, effects/spells.lua)
+    -- (Ka'Raa, Eyes of Avakra).
+    ["Syphon"] = true,
 }
 
 ---Does the engine have CODE behind this printed skill name? -- the code-truth

@@ -1513,7 +1513,8 @@ function Legacies._register_liastrum_transmuter(player_key)
                         local d_cost = discounted_cost(card_name)
                         -- S77 F1: affordable after the seat's Catalyst bearers
                         -- too (play_it offers them on the discounted price).
-                        if real_echo >= Spells.catalyst_min_cost(player_key, d_cost) then
+                        -- S204: and Syphon / Harvest (offered by the same stage).
+                        if real_echo >= Spells.catalyst_min_cost(player_key, d_cost, card_name) then
                             -- Boost echo only enough to satisfy can_play_spell's
                             -- own (full-cost) check -- discounted_cost already
                             -- proved this card affordable at the price it will
@@ -4903,7 +4904,9 @@ end
 local function _runefold_min_cost(player_key, card_name)
     local base = _runefold_base_cost(player_key, card_name)
     if Spells and Spells.catalyst_min_cost then
-        base = Spells.catalyst_min_cost(player_key, base)
+        -- S204: Syphon / Harvest too; the card is in the discard pile, so no
+        -- hand copy is set aside for it.
+        base = Spells.catalyst_min_cost(player_key, base, card_name, { not_in_hand = true })
     end
     return base + 1
 end
@@ -5163,7 +5166,7 @@ function Legacies.play_runefold_spell(player_key, card_name, targets, on_complet
         end
         sync_result =
             Legacies._runefold_commit(player_key, card_name, targets, on_complete, (price or (cost - 1)) + 1, commit)
-    end, { no_soul_sacrifice = true })
+    end, { no_soul_sacrifice = true, not_in_hand = true })
     return sync_result
 end
 

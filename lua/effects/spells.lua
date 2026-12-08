@@ -3705,8 +3705,9 @@ function Spells.can_play_spell(player_key, card_name)
     -- while the seat's Catalyst bearers could bring it within reach
     -- (Spells.cast_cost_affordable -- an UNDRIVEN bot seat has none,
     -- Spells.catalyst_bearers; a driven one is offered them like any seat).
+    -- S204: and Syphon / Harvest, read for this card (it is not its own discard).
     local cost = Spells.get_echo_cost(player_key, card_name)
-    if not Spells.cast_cost_affordable(player_key, cost) then
+    if not Spells.cast_cost_affordable(player_key, cost, card_name) then
         -- S199 fix round (F8): the reason stays the same words (callers compare
         -- it); `cost_note` says why the price is higher, for a human.
         return {
@@ -11952,33 +11953,168 @@ function Spells.catalyst_bearers(player_key)
     return out
 end
 
----The lowest price `player_key` could bring `cost` to by taking every Catalyst
----on offer (floored at 0). Read by the affordability gates.
+-- S204 (Nar'Tak stage 7): the DISCARD reducers, offered in the same stage as
+-- Catalyst, after every bearer (docs/decisions.md, Nar'Tak stage 7):
+--
+--   * Syphon N (Ka'Raa, Eyes of Avakra): "Whenever you play a spell during this
+--     unit's activation, you may discard a card. If you do, reduce the cost of
+--     that spell by N." Offered while the Syphon unit is the ACTIVE unit, alive
+--     and not `_defeating`, for a spell its OWNER plays (any door that reaches
+--     this stage, a swift in a reaction window included); once per spell.
+--   * Harvest N (a spell keyword, `Spells.DEFINITIONS[name].harvest`; Warana):
+--     "Whenever you play a spell, you may discard this card. If you do, reduce
+--     the cost of that spell by N." Any time, any spell its owner plays; one
+--     offer per copy in hand other than the card being played.
+--   * The card being played is never a discard (owner ruling 2026-11-16): one
+--     copy of it is left out of the hand while it is paid for (the cast card
+--     stays in the logical hand until `Spells.hold_cast_card`). A door that
+--     plays a card from elsewhere (Runefold Acquisition: the discard pile)
+--     says so with `opts.not_in_hand`.
+--   * Accept-then-commit, as for Catalyst: the discards are made by `commit()`
+--     once the cast has paid, through `Phases._discard_from_hand` (so
+--     on_card_discarded fires: Cursed Resolve) and the physical mirror.
+--   * Reductions floor at 0; a price already at 0 raises no offer.
+
+---Syphon's level on the active unit when it can reduce `player_key`'s cast
+---right now (the unit is the active unit, `player_key` owns it, it is alive and
+---not `_defeating`), with the unit's id; else 0.
+---@param player_key string
+---@return number level
+---@return string|nil unit_id
+local function _syphon_unit(player_key)
+    local active_id = _catalyst_active_id()
+    if not active_id then
+        return 0, nil
+    end
+    local u = State.units[active_id]
+    if not u or u.owner ~= player_key or u._defeating or (tonumber(u.health) or 0) <= 0 then
+        return 0, nil
+    end
+    local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(active_id, "Syphon")
+    lv = tonumber(lv) or 0
+    if lv <= 0 then
+        return 0, nil
+    end
+    return lv, active_id
+end
+
+---The Harvest level a spell card prints (`Spells.DEFINITIONS[name].harvest`),
+---0 for a card without it.
+---@param card_name string
+---@return number
+function Spells.harvest_level(card_name)
+    local def = Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
+    local n = def and tonumber(def.harvest) or 0
+    if n > 0 then
+        return n
+    end
+    return 0
+end
+
+---The cards of `player_key`'s hand a reducer may discard, in hand order: the
+---hand minus one copy of the card being played (unless it is played from
+---elsewhere) minus the multiset `reserved` (the discards already accepted).
+---@param player_key string
+---@param card_name string|nil
+---@param reserved string[]|nil
+---@param not_in_hand boolean|nil
+---@return string[]
+local function _free_hand(player_key, card_name, reserved, not_in_hand)
+    local p = State.players[player_key]
+    local skip = {}
+    for _, c in ipairs(reserved or {}) do
+        skip[c] = (skip[c] or 0) + 1
+    end
+    if card_name and not not_in_hand then
+        skip[card_name] = (skip[card_name] or 0) + 1
+    end
+    local out = {}
+    for _, c in ipairs((p and p.hand) or {}) do
+        if (skip[c] or 0) > 0 then
+            skip[c] = skip[c] - 1
+        else
+            table.insert(out, c)
+        end
+    end
+    return out
+end
+
+---The most the discard reducers could take off a price, given the free hand
+---and Syphon's level: every Harvest copy, plus Syphon on another card (or on
+---the cheapest Harvest copy when nothing else is left, if that gains).
+---@param free string[]
+---@param syphon_lv number
+---@return number
+local function _discard_potential(free, syphon_lv)
+    local n_h, sum, min_h = 0, 0, nil
+    for _, c in ipairs(free) do
+        local h = Spells.harvest_level(c)
+        if h > 0 then
+            n_h = n_h + 1
+            sum = sum + h
+            if min_h == nil or h < min_h then
+                min_h = h
+            end
+        end
+    end
+    if syphon_lv > 0 and #free > 0 then
+        if #free > n_h then
+            return syphon_lv + sum
+        end
+        return math.max(sum, syphon_lv + sum - (min_h or 0))
+    end
+    return sum
+end
+
+---How much Syphon and Harvest could take off `player_key`'s cast of
+---`card_name` right now (0 without a card name, or for an undriven bot seat,
+---which is never asked -- the Catalyst reading, M5-ctl-10).
+---@param player_key string
+---@param card_name string|nil
+---@param opts table|nil { not_in_hand = boolean }
+---@return number
+function Spells.discard_reduction(player_key, card_name, opts)
+    if not player_key or not card_name or (State.bot_undriven and State.bot_undriven(player_key)) then
+        return 0
+    end
+    local lv = _syphon_unit(player_key)
+    local not_in_hand = type(opts) == "table" and opts.not_in_hand == true
+    return _discard_potential(_free_hand(player_key, card_name, nil, not_in_hand), lv)
+end
+
+---The lowest price `player_key` could bring `cost` to by taking every reducer
+---on offer: every Catalyst bearer and, given the spell's name (S204), Syphon and
+---every Harvest copy (floored at 0). Read by the affordability gates.
 ---@param player_key string
 ---@param cost number
+---@param card_name string|nil the spell being played (S204: without it only Catalyst counts)
+---@param opts table|nil { not_in_hand = boolean }
 ---@return number
-function Spells.catalyst_min_cost(player_key, cost)
+function Spells.catalyst_min_cost(player_key, cost, card_name, opts)
     if type(cost) ~= "number" or cost <= 0 then
         return cost
     end
     local n = #Spells.catalyst_bearers(player_key)
-    return math.max(0, cost - n * Spells.CATALYST_REDUCTION)
+    local off = n * Spells.CATALYST_REDUCTION + Spells.discard_reduction(player_key, card_name, opts)
+    return math.max(0, cost - off)
 end
 
 ---Can `player_key` pay a cast priced `cost` by SOME route the seam offers:
 ---echo, the active Soul Sacrifice bearer (G38 E4), or either after taking every
----Catalyst on offer (S77)? The one affordability reading `Spells.can_play_spell`
----and the reactive offer scan (effects/spells_swift.lua) share.
+---reducer on offer (S77 Catalyst; S204 Syphon and Harvest, given the card)? The
+---one affordability reading `Spells.can_play_spell` and the reactive offer scan
+---(effects/spells_swift.lua) share.
 ---@param player_key string
 ---@param cost number
+---@param card_name string|nil
 ---@return boolean
-function Spells.cast_cost_affordable(player_key, cost)
+function Spells.cast_cost_affordable(player_key, cost, card_name)
     local p = State.players[player_key]
     local echo = (p and p.echo) or 0
     if echo >= cost or Spells.soul_sacrifice_unit(player_key, cost) then
         return true
     end
-    local low = Spells.catalyst_min_cost(player_key, cost)
+    local low = Spells.catalyst_min_cost(player_key, cost, card_name)
     if low < cost then
         return echo >= low or Spells.soul_sacrifice_unit(player_key, low) ~= nil
     end
@@ -12006,25 +12142,67 @@ local function _catalyst_exhaust(uid)
     end
 end
 
----The Catalyst offer itself (stage 1 of the cast-cost seam), callable on its
----own so a door that charges OUTSIDE `Spells.pay_cast_cost` (Liastrum
----Transmuter's and Runefold Acquisition's pre-deductions, effects/legacies.lua)
----can reach it too.
+---Make an accepted Syphon / Harvest discard once its cast has paid: the logical
+---move (Phases._discard_from_hand, which fires on_card_discarded), the physical
+---mirror (guarded), a chat line and a log line. A card no longer in the hand by
+---then is skipped.
+---@param player_key string
+---@param rec table { card = string, source = string, reduction = number, spell = string }
+local function _reducer_discard(player_key, rec)
+    if not (Phases and Phases._discard_from_hand) then
+        return
+    end
+    if Phases._discard_from_hand(player_key, rec.card) == nil then
+        return
+    end
+    if Legacies and Legacies._mirror_hand_discard and Bridge then
+        local ok, err = pcall(Legacies._mirror_hand_discard, player_key, rec.card, rec.source)
+        if not ok and printToAll then
+            printToAll("[" .. rec.source .. "] physical discard failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
+        end
+    end
+    local pdata = State.players[player_key]
+    local seat = (pdata and pdata.color) or tostring(player_key)
+    local line = "["
+        .. rec.source
+        .. "] "
+        .. seat
+        .. " discards "
+        .. tostring(rec.card)
+        .. " to reduce "
+        .. tostring(rec.spell)
+        .. "'s cost by "
+        .. tostring(rec.reduction)
+        .. "."
+    if printToAll then
+        printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+    end
+    if GameLog and GameLog.note then
+        GameLog.note(line)
+    end
+end
+
+---The reducer offers (stage 1 of the cast-cost seam), callable on its own so a
+---door that charges OUTSIDE `Spells.pay_cast_cost` (Liastrum Transmuter's and
+---Runefold Acquisition's pre-deductions, effects/legacies.lua) can reach it too.
+---In order: every Catalyst bearer (sorted id order, S77), then Syphon on the
+---active unit, then each Harvest copy in hand order (S204). Each offer is made
+---only while the price it would reduce is > 0, and each Yes takes its amount off,
+---floored at 0.
 ---
 ---`on_done(ok, reason, price, commit)` runs EXACTLY ONCE. ok = true: `price` is
----the reduced cost to charge, and `commit()` exhausts every accepted bearer --
----call it only once the cast has actually paid (never on a refusal). ok = false
----only for reason "cancelled": the seat declined when no route could pay
----without the reduction (nothing accepted, nothing to commit).
+---the reduced cost to charge, and `commit()` exhausts every accepted bearer and
+---makes every accepted discard -- call it only once the cast has actually paid
+---(never on a refusal). ok = false only for reason "cancelled": the seat
+---declined when no route could pay without the reduction (nothing committed).
 ---
 ---No prompt is raised -- `on_done(true, nil, cost, <no-op>)` at once -- when
 ---the cost is <= 0, the caller cannot wait (`async_ok` false), the slot already
----holds a decision, echo cannot cover `reserve`, or `Spells.catalyst_bearers`
----is empty.
+---holds a decision, echo cannot cover `reserve`, or no reducer is on offer.
 ---
----A No (or junk, or a stale Yes whose bearer is no longer eligible -- G12)
----moves on to the next bearer -- unless no route could then pay (echo, Soul
----Sacrifice, the remaining bearers), when it is "Cancel cast" (`context.
+---A No (or junk, or a stale Yes whose bearer / card is no longer eligible --
+---G12) moves on to the next offer -- unless no route could then pay (echo, Soul
+---Sacrifice, the offers left), when it is "Cancel cast" (`context.
 ---cancel_on_no`, which the HUD labels). A displaced offer (refuse_on_clobber)
 ---stops offering and settles at the price reached so far, never re-raising
 ---over the decision that displaced it.
@@ -12032,24 +12210,30 @@ end
 ---`opts.no_soul_sacrifice` (S77 F1): the door pays in echo only (Liastrum
 ---Transmuter's and Runefold Acquisition's own deductions), so "could the cast
 ---still be paid" must not count the Soul Sacrifice route -- a No at a price
----only health could cover is "Cancel cast".
+---only health could cover is "Cancel cast". `opts.not_in_hand` (S204): the card
+---is played from elsewhere (Runefold), so no hand copy is set aside for it.
 ---@param player_key string
 ---@param card_name string
----@param cost number the price before the Catalyst (get_echo_cost, or a door's own)
+---@param cost number the price before the reducers (get_echo_cost, or a door's own)
 ---@param async_ok boolean
 ---@param reserve number|nil echo the resolution spends after payment
 ---@param on_done fun(ok: boolean, reason: string|nil, price: number|nil, commit: fun())
----@param opts table|nil { no_soul_sacrifice = boolean }
-function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, on_done, opts)
+---@param opts table|nil { no_soul_sacrifice = boolean, bot_ask = boolean, not_in_hand = boolean }
+function Spells.offer_cost_reducers(player_key, card_name, cost, async_ok, reserve, on_done, opts)
     local no_ss = type(opts) == "table" and opts.no_soul_sacrifice == true
+    local not_in_hand = type(opts) == "table" and opts.not_in_hand == true
     local res = (type(reserve) == "number" and reserve > 0) and reserve or 0
     local accepted = {}
+    local discards = {}
     local done = false
     local function commit()
-        local list = accepted
-        accepted = {}
+        local list, cards = accepted, discards
+        accepted, discards = {}, {}
         for _, uid in ipairs(list) do
             _catalyst_exhaust(uid)
+        end
+        for _, rec in ipairs(cards) do
+            _reducer_discard(player_key, rec)
         end
     end
     local function settle(ok, reason, price)
@@ -12067,6 +12251,7 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
         return
     end
     local bearers = Spells.catalyst_bearers(player_key)
+    local discards_on = not (State.bot_undriven and State.bot_undriven(player_key))
     -- S92 fix round (M-1, BOT3-ctl-8 / G47): a BOT seat is offered only for a
     -- cast its caller vouches for (`opts.bot_ask`, Spells.pay_cast_cost's
     -- Spells.bot_may_ask) -- never a swift, never inside a window, never a
@@ -12074,15 +12259,33 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
     -- S152: a REMOTE seat is offered like a human (State.bot_picks).
     if State.bot_picks and State.bot_picks(player_key) and not (type(opts) == "table" and opts.bot_ask == true) then
         bearers = {}
+        discards_on = false
     end
-    if #bearers == 0 then
+
+    local function reserved_names()
+        local out = {}
+        for _, rec in ipairs(discards) do
+            table.insert(out, rec.card)
+        end
+        return out
+    end
+    local function free_now()
+        return _free_hand(player_key, card_name, reserved_names(), not_in_hand)
+    end
+    local function syphon_now()
+        if not discards_on then
+            return 0, nil
+        end
+        return _syphon_unit(player_key)
+    end
+    if #bearers == 0 and (not discards_on or Spells.discard_reduction(player_key, card_name, opts) <= 0) then
         settle(true, nil, cost)
         return
     end
 
-    ---Could the cast still be paid at `at_cost` with `n_more` bearers left?
-    local function payable(at_cost, n_more)
-        local low = math.max(0, at_cost - n_more * Spells.CATALYST_REDUCTION)
+    ---Could the cast still be paid at `at_cost` with `pot` more reduction to come?
+    local function payable(at_cost, pot)
+        local low = math.max(0, at_cost - pot)
         local now = State.players[player_key]
         local e = (now and now.echo) or 0
         if e - low >= res then
@@ -12094,10 +12297,146 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
         return e >= res and Spells.soul_sacrifice_unit(player_key, low) ~= nil
     end
 
+    ---Raise one discard offer. `on_yes(card)` takes an accepted pick from
+    ---`candidates`; `decline()` handles a No.
+    local function ask_discard(source, unit_id, cur, reduction, candidates, cancel_on_no, on_yes, decline)
+        local u = unit_id and State.units[unit_id]
+        State.set_pending_decision({
+            type = "optional_discard",
+            player_key = player_key,
+            unit_id = unit_id,
+            refuse_on_clobber = true,
+            context = {
+                source = source,
+                card_name = card_name,
+                cost = cur,
+                reduced_cost = math.max(0, cur - reduction),
+                reduction = reduction,
+                unit_id = unit_id,
+                unit_card = u and u.card_name or nil,
+                candidates = candidates,
+                echo = echo - res,
+                cancel_on_no = cancel_on_no,
+                cast_cost = true,
+            },
+            on_refused = function()
+                settle(true, nil, cur)
+            end,
+            callback = function(choice)
+                local pick = type(choice) == "table" and choice.card_name or nil
+                if type(pick) == "string" then
+                    for _, c in ipairs(candidates) do
+                        if c == pick then
+                            for _, f in ipairs(free_now()) do
+                                if f == pick then
+                                    on_yes(pick)
+                                    return
+                                end
+                            end
+                        end
+                    end
+                end
+                decline()
+            end,
+        })
+    end
+
+    local offer_syphon, offer_harvest
+
+    ---The Harvest copies, one offer each, from the queue built when Syphon's
+    ---turn ended (hand order).
+    offer_harvest = function(queue, k, cur)
+        if cur <= 0 or k > #queue then
+            settle(true, nil, cur)
+            return
+        end
+        local name = queue[k]
+        local h = Spells.harvest_level(name)
+        local still = false
+        for _, f in ipairs(free_now()) do
+            if f == name then
+                still = true
+                break
+            end
+        end
+        if h <= 0 or not still then
+            offer_harvest(queue, k + 1, cur)
+            return
+        end
+        local rest = 0
+        for j = k + 1, #queue do
+            rest = rest + Spells.harvest_level(queue[j])
+        end
+        local cancel_on_no = not payable(cur, rest)
+        ask_discard("Harvest", nil, cur, h, { name }, cancel_on_no, function(pick)
+            table.insert(discards, { card = pick, source = "Harvest", reduction = h, spell = card_name })
+            offer_harvest(queue, k + 1, math.max(0, cur - h))
+        end, function()
+            if cancel_on_no then
+                settle(false, "cancelled", nil)
+                return
+            end
+            offer_harvest(queue, k + 1, cur)
+        end)
+    end
+
+    local function start_harvest(cur)
+        local queue = {}
+        if discards_on then
+            for _, c in ipairs(free_now()) do
+                if Spells.harvest_level(c) > 0 then
+                    table.insert(queue, c)
+                end
+            end
+        end
+        offer_harvest(queue, 1, cur)
+    end
+
+    offer_syphon = function(cur)
+        local lv, uid = syphon_now()
+        local free = free_now()
+        if cur <= 0 or lv <= 0 or #free == 0 then
+            start_harvest(cur)
+            return
+        end
+        local candidates, seen = {}, {}
+        for _, c in ipairs(free) do
+            if not seen[c] then
+                seen[c] = true
+                table.insert(candidates, c)
+            end
+        end
+        local cancel_on_no = not payable(cur, _discard_potential(free, 0))
+        ask_discard("Syphon", uid, cur, lv, candidates, cancel_on_no, function(pick)
+            local lv_now, uid_now = syphon_now()
+            if lv_now <= 0 or uid_now ~= uid then
+                -- G12: the Syphon unit is no longer the active unit (or lost the skill).
+                if cancel_on_no then
+                    settle(false, "cancelled", nil)
+                    return
+                end
+                start_harvest(cur)
+                return
+            end
+            table.insert(discards, { card = pick, source = "Syphon", reduction = lv_now, spell = card_name })
+            start_harvest(math.max(0, cur - lv_now))
+        end, function()
+            if cancel_on_no then
+                settle(false, "cancelled", nil)
+                return
+            end
+            start_harvest(cur)
+        end)
+    end
+
     local offer
     offer = function(i, cur)
-        if cur <= 0 or i > #bearers then
+        if cur <= 0 then
             settle(true, nil, cur)
+            return
+        end
+        if i > #bearers then
+            offer_syphon(cur)
             return
         end
         local uid = bearers[i]
@@ -12106,7 +12445,11 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
             offer(i + 1, cur)
             return
         end
-        local cancel_on_no = not payable(cur, #bearers - i)
+        local more = (#bearers - i) * Spells.CATALYST_REDUCTION
+        if discards_on then
+            more = more + _discard_potential(free_now(), (syphon_now()))
+        end
+        local cancel_on_no = not payable(cur, more)
         local function decline()
             if cancel_on_no then
                 settle(false, "cancelled", nil)
@@ -12153,6 +12496,10 @@ function Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, o
     end
     offer(1, cost)
 end
+
+---The S77 name, kept: every caller of the Catalyst stage reaches the S204
+---discard reducers through it too.
+Spells.offer_catalyst = Spells.offer_cost_reducers
 
 ---S193 (review R-H2b): show the physical card of an ACCEPTED cast to everyone.
 ---

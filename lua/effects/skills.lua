@@ -162,6 +162,19 @@ APSkills.DEFINITIONS = {
         rng_bonus = 6,
         extra_damage = 5,
     },
+    ["Discharge Spell"] = {
+        -- S204 (Nar'Tak stage 7, Ka'Raa, Eyes of Avakra): "You may discard a
+        -- spell. If you do, this unit performs an attack that deals N extra
+        -- damage." The Fervor shape: the walk asks the enemy, then the spell
+        -- (APSkills.skill_slots); melee when in reach, else ranged (FV-b); N is
+        -- the level, on every class (S166 E1). Not usable without a spell in
+        -- hand or an enemy to attack (APSkills.can_use_skill, `discard_spell`).
+        ap_cost = 1,
+        effect = "discharge_spell",
+        slots = "discharge_spell",
+        attack_kind = "any",
+        discard_spell = true,
+    },
     ["Fervor"] = {
         -- "You may spend up to N echo. If you do, this unit performs an attack
         -- that deals that much extra damage." Target, then amount: the
@@ -276,6 +289,27 @@ local _CARD_NAME_TARGET_FILTERS = {
 -- Validation
 -- =========================================================
 
+-- The unit-target rule of the S76 Q1 pickers (defined below, with them).
+local _q1_target_ok
+
+---S204: the spell cards (channel or swift) in `player_key`'s hand, one entry
+---per distinct name in hand order -- what Discharge Spell may discard.
+---@param player_key string|nil
+---@return string[]
+function APSkills.hand_spells(player_key)
+    local out, seen = {}, {}
+    local p = player_key and State.players[player_key]
+    for _, name in ipairs((p and p.hand) or {}) do
+        local cd = CARD_DB and CARD_DB[name]
+        local ct = cd and cd.card_type
+        if (ct == "channel" or ct == "swift") and not seen[name] then
+            seen[name] = true
+            table.insert(out, name)
+        end
+    end
+    return out
+end
+
 ---Check if a unit can use an AP-cost skill.
 ---@param unit_id string
 ---@param skill_name string
@@ -311,6 +345,26 @@ function APSkills.can_use_skill(unit_id, skill_name)
         local p = unit and State.players[unit.owner]
         if ((p and p.echo) or 0) < def.echo_min then
             return { valid = false, reason = "not enough echo" }
+        end
+    end
+
+    -- S204: a skill whose cost is discarding a spell (Discharge Spell) is not
+    -- usable without a spell card in hand, nor without an enemy it could
+    -- attack -- not offered in the menu, refused here before any AP is spent.
+    if def.discard_spell then
+        local unit = State.units[unit_id]
+        if not APSkills.hand_spells(unit and unit.owner)[1] then
+            return { valid = false, reason = "no spell in hand to discard" }
+        end
+        local any = false
+        for tid, t in pairs(State.units) do
+            if unit and t.owner ~= unit.owner and _q1_target_ok(unit_id, skill_name, def, tid) then
+                any = true
+                break
+            end
+        end
+        if not any then
+            return { valid = false, reason = "no valid target" }
         end
     end
 
@@ -500,7 +554,7 @@ end
 ---The unit-target rule of the four S76 Q1 unit pickers (Focused Blast, Feign
 ---Opening, Fervor's enemy slot, Soul Tithe's ally slot).
 ---@return boolean
-local function _q1_target_ok(unit_id, skill_name, def, target_id)
+_q1_target_ok = function(unit_id, skill_name, def, target_id)
     local unit = State.units[unit_id]
     local target = State.units[target_id]
     if not unit or not target then
@@ -570,6 +624,27 @@ function APSkills.skill_slots(unit_id, skill_name)
                     return math.min(APSkills.echo_max(unit_id, skill_name) or 0, (p and p.echo) or 0)
                 end,
                 prompt = skill_name .. " — spend how much echo (extra damage)?",
+            },
+        }
+    end
+    if def.slots == "discharge_spell" then
+        -- S204: the enemy, then the spell to discard (the seat's own hand,
+        -- spells only). The card is still in hand until the resolver.
+        return {
+            {
+                kind = "unit",
+                filter = "enemies",
+                candidate_filter = narrow,
+                prompt = skill_name .. " — attack which enemy?",
+            },
+            {
+                kind = "card_name",
+                source = "hand",
+                card_filter = function(card)
+                    local ct = card and card.card_type
+                    return ct == "channel" or ct == "swift"
+                end,
+                prompt = skill_name .. " — discard which spell?",
             },
         }
     end
@@ -3714,6 +3789,64 @@ _skill_resolvers["fervor"] = function(def, unit_id, level, targets, callback)
                 State.players[owner].echo = State.players[owner].echo + spend
             end
         end,
+    }, callback)
+end
+
+-- S204 Discharge Spell N: discard a spell from hand (a discard, not a cast:
+-- on_card_discarded fires, nothing is played, Syphon is not offered), then an
+-- attack (melee when in reach, FV-b) that deals N extra damage on every class.
+-- Both answers are checked before the card moves.
+_skill_resolvers["discharge_spell"] = function(def, unit_id, level, targets, callback)
+    local target_id, spell = targets[1], targets[2]
+    local unit = State.units[unit_id]
+    local owner = unit and unit.owner
+    local held = false
+    for _, name in ipairs(APSkills.hand_spells(owner)) do
+        if name == spell then
+            held = true
+            break
+        end
+    end
+    if not held then
+        callback({ valid = false, reason = "no such spell in hand" })
+        return
+    end
+    if not _q1_target_ok(unit_id, "Discharge Spell", def, target_id) then
+        callback({ valid = false, reason = "no valid target" })
+        return
+    end
+    local attack_type, why = APSkills.skill_attack_type(unit_id, "Discharge Spell", target_id)
+    if not attack_type then
+        callback({ valid = false, reason = why or "no valid target" })
+        return
+    end
+    if Phases._discard_from_hand(owner, spell) == nil then
+        callback({ valid = false, reason = "no such spell in hand" })
+        return
+    end
+    if Legacies and Legacies._mirror_hand_discard and Bridge then
+        local ok_m, err_m = pcall(Legacies._mirror_hand_discard, owner, spell, "Discharge Spell")
+        if not ok_m and printToAll then
+            printToAll("[Discharge Spell] physical discard failed: " .. tostring(err_m), { r = 1, g = 0.3, b = 0.3 })
+        end
+    end
+    local bonus = tonumber(level) or 0
+    local line = "[Discharge Spell] "
+        .. tostring(unit.card_name or unit_id)
+        .. " discards "
+        .. tostring(spell)
+        .. ": its attack deals "
+        .. tostring(bonus)
+        .. " extra damage."
+    if printToAll then
+        printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+    end
+    if GameLog and GameLog.note then
+        GameLog.note(line)
+    end
+    _run_skill_attack(unit_id, target_id, attack_type, {
+        reason = "discharge_spell",
+        bonus = bonus,
     }, callback)
 end
 

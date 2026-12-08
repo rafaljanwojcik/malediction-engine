@@ -394,6 +394,11 @@ class TestSmallPrompts(unittest.TestCase):
         # engine S200: the generic labelled-button choice (Stance) has an ASKED line
         self.assertIn("choose one option", PROMPT_HELP["ability_choice"])
 
+    def test_s204_optional_discard_help_line(self):
+        # engine S204: the generic optional discard (Syphon, Harvest) has an ASKED line, and it is a cast's own prompt
+        self.assertIn("discard a card", PROMPT_HELP["optional_discard"])
+        self.assertTrue(Core.CAST_OPEN.match("optional_discard"))
+
     def test_order_notes_collapse(self):
         c = Core(Fake([menu(1)]))
         c.order_notes = ["soul_tethering: decline (standing order)"] * 2

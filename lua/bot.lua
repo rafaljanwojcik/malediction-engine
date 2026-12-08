@@ -1555,6 +1555,12 @@ do
         return math.max(emin, math.min(emax, echo, echo - reserve))
     end
 
+    ---S204: Discharge Spell's extra damage -- its level on `uid` (every class).
+    local function _discharge_extra(uid)
+        local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Discharge Spell")
+        return tonumber(lv) or 0
+    end
+
     ---Per attack skill: the ACC delta its resolver registers for its own
     ---roll, the extra damage it adds per class AFTER classification (part of
     ---the same damage instance, so it is mitigated with it), and how many
@@ -1592,6 +1598,8 @@ do
             attacks = 1,
         },
         ["Fervor"] = { kind = "any", attacks = 1, extra_for = _fervor_extra },
+        -- S204: "performs an attack that deals N extra damage" -- N the level, every class (S166 E1).
+        ["Discharge Spell"] = { kind = "any", attacks = 1, extra_for = _discharge_extra },
         ["Feign Opening"] = { kind = "any", attacks = 1, feign = true },
         ["Overwhelm"] = { kind = "ranged", attacks = 1, plain = true },
         ["Bombardment"] = { kind = "ranged", attacks = 1, plain = true },
@@ -6353,12 +6361,12 @@ do
                     end
                     -- S92 (M5 B): echo, or for Normal / Hard a Catalyst or a
                     -- safe Soul Sacrifice (Bot._cast_route).
-                    if type(cost) == "number" and Bot._cast_route(pk, uid, cost, echo, reserve) ~= nil then
+                    if type(cost) == "number" and Bot._cast_route(pk, uid, cost, echo, reserve, name) ~= nil then
                         local okc, check = pcall(Spells.can_play_spell, pk, name)
                         local valid = okc and type(check) == "table" and check.valid
                         if not valid and discount > 0 and okc and type(check) == "table" then
                             if check.reason == "insufficient echo" and Spells.cast_cost_affordable then
-                                local oka, aff = pcall(Spells.cast_cost_affordable, pk, cost)
+                                local oka, aff = pcall(Spells.cast_cost_affordable, pk, cost, name)
                                 valid = oka and aff == true
                             end
                         end
@@ -7002,6 +7010,9 @@ do
         ["Focused Blast"] = "attack",
         ["Feign Opening"] = "attack",
         ["Fervor"] = "attack",
+        -- S204 (Ka'Raa): discard a spell for an attack with +N; gated on a spell the bot
+        -- cannot use now (Bot.discharge_fodder).
+        ["Discharge Spell"] = "attack",
         ["Spirit Master"] = "attack",
         ["Heal"] = "heal",
         ["Curse"] = "utility",
@@ -7102,6 +7113,30 @@ do
         end
         table.sort(out)
         return out
+    end
+
+    ---S204: the spell Discharge Spell would discard for `pk` -- the least
+    ---valuable spell in hand by the M6 discard order (Bot._M6S3) -- when it is
+    ---one the bot cannot use now: dead to it (tier 0) or not affordable from
+    ---its echo (tier 1). nil otherwise: a live, affordable spell is worth more
+    ---than 2 extra damage, so the bot attacks plainly instead.
+    ---@param pk string
+    ---@return string|nil
+    function Bot.discharge_fodder(pk)
+        local S3 = Bot._M6S3
+        if not (S3 and S3.discard_order and S3.card_rank and APSkills and APSkills.hand_spells) then
+            return nil
+        end
+        local names = APSkills.hand_spells(pk)
+        if #names == 0 then
+            return nil
+        end
+        local first = S3.discard_order(pk, names)[1]
+        local echo = tonumber(State.players[pk] and State.players[pk].echo) or 0
+        if S3.card_rank(first, echo, true, pk) <= 1 then
+            return first
+        end
+        return nil
     end
 
     ---Splash effects: every unit within `radius` inches (rim to rim) of the
@@ -7229,7 +7264,9 @@ do
                     local pair = def.target_filter == "spirit_ally_and_enemy"
                     local need = (not pair and mt and mt.distinct and mt.min) or 1
                     local fervor_ok = not def.echo_min or echo - def.echo_min >= Bot.echo_reserve(pk)
-                    if #enemies >= need and not act.cannot_attack and fervor_ok then
+                    -- S204: Discharge Spell only for a spell the bot cannot use now.
+                    local discharge_ok = not def.discard_spell or Bot.discharge_fodder(pk) ~= nil
+                    if #enemies >= need and not act.cannot_attack and fervor_ok and discharge_ok then
                         local best = enemies[1].target_id
                         table.insert(out, { name = name, kind = kind, target_id = best })
                     end
@@ -13015,6 +13052,8 @@ do
         essence_burst = { { auto = true } },
         soul_sacrifice = { { sacrifice = false }, { sacrifice = true } },
         catalyst = { { exhaust = false } },
+        -- S204: the generic optional discard (Syphon, Harvest): decline.
+        optional_discard = { "decline" },
         mystic_reverberation = { "decline" },
         necrophage = { "decline" },
         penance = { "decline" },
@@ -17452,8 +17491,16 @@ do
     ---therefore answered with a legal option, never a decline.
     local function _slot_choice_answers(d)
         local out = {}
-        local owned, plan = _slot_owned(d, d.context and d.context.card_name)
+        local owned, plan, splan = _slot_owned(d, d.context and d.context.card_name)
         if not owned then
+            return out
+        end
+        -- S204: Discharge Spell's spell pick -- the least valuable first (Bot.discharge_fodder's order).
+        local skdef = splan and APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[splan.skill_name]
+        if skdef and skdef.discard_spell and Bot._M6S3 then
+            for _, v in ipairs(Bot._M6S3.discard_order(d.player_key, _option_values(d.context))) do
+                table.insert(out, _v({ card_name = v }, "discard " .. tostring(v)))
+            end
             return out
         end
         -- S92 (Stage 3a): a deploy cast's planned hand unit, or nothing.
@@ -19653,9 +19700,10 @@ do
 
     ---B (payments): how the bot would pay `cost` on `uid`'s activation while
     ---keeping `reserve` echo, or nil: "echo"; Normal / Hard also "catalyst"
-    ---(every bearer on offer, Spells.catalyst_min_cost) and "sacrifice" (the
-    ---active Soul Sacrifice bearer, M5.sacrifice_safe). Easy pays echo only.
-    function Bot._cast_route(pk, uid, cost, echo, reserve)
+    ---(every bearer on offer, Spells.catalyst_min_cost; S204: with `name`, Syphon
+    ---and Harvest too) and "sacrifice" (the active Soul Sacrifice bearer,
+    ---M5.sacrifice_safe). Easy pays echo only.
+    function Bot._cast_route(pk, uid, cost, echo, reserve, name)
         if type(cost) ~= "number" or type(echo) ~= "number" then
             return nil
         end
@@ -19667,7 +19715,7 @@ do
             Bot._hit(pk, "pay_route")
             return nil
         end
-        local low = (Spells and Spells.catalyst_min_cost) and Spells.catalyst_min_cost(pk, cost) or cost
+        local low = (Spells and Spells.catalyst_min_cost) and Spells.catalyst_min_cost(pk, cost, name) or cost
         if type(low) == "number" and low < cost and echo >= low and echo - low >= reserve then
             return "catalyst"
         end
@@ -19728,6 +19776,49 @@ do
         local echo = (State.players[pk] or {}).echo or 0
         if spendable < cost or echo - cost < Bot.echo_reserve(pk) or M5.idle(bid) then
             return M5.easy(d, "catalyst", { yes })
+        end
+        return {}
+    end
+
+    ---optional_discard (S204: Syphon, Harvest in the cast-cost seam): discard
+    ---the offered card the bot values least (M6 S3.discard_order: a dead card,
+    ---then an unaffordable one, then the cheapest non-unit, then a unit) when
+    ---the discount is needed (a No would cancel the cast, echo cannot cover the
+    ---price, or paying it breaks the deploy reserve), or when that card is dead
+    ---to the bot anyway (tier 0). A swift only on "cancel on No" (BOT3-ctl-7).
+    ---A source with no cost (`context.cost` absent) is answered only when the
+    ---least card is dead.
+    function M5.optional_discard(d)
+        local ctx = d.context or {}
+        local pk = d.player_key
+        local names = {}
+        for _, c in ipairs(type(ctx.candidates) == "table" and ctx.candidates or {}) do
+            if type(c) == "string" then
+                names[#names + 1] = c
+            end
+        end
+        local S3 = Bot._M6S3
+        if #names == 0 or not (S3 and S3.discard_order and S3.card_rank) then
+            return {}
+        end
+        local first = S3.discard_order(pk, names)[1]
+        local yes = M5.a({ card_name = first }, "discard " .. tostring(first), "optional_discard")
+        if ctx.cancel_on_no then
+            return { yes }
+        end
+        if M5.is_swift(ctx.card_name) then
+            return {}
+        end
+        local echo = (State.players[pk] or {}).echo or 0
+        local cost = tonumber(ctx.cost)
+        if cost and ctx.cast_cost then
+            local spendable = tonumber(ctx.echo) or 0
+            if spendable < cost or echo - cost < Bot.echo_reserve(pk) then
+                return M5.easy(d, "optional_discard", { yes })
+            end
+        end
+        if S3.card_rank(first, echo, true, pk) == 0 then
+            return M5.easy(d, "optional_discard", { yes })
         end
         return {}
     end
@@ -20915,6 +21006,7 @@ do
     -- table above (each falls back to its Bot.GENERIC decline).
     Bot.SPECIFIC.soul_sacrifice = M5.soul_sacrifice
     Bot.SPECIFIC.catalyst = M5.catalyst
+    Bot.SPECIFIC.optional_discard = M5.optional_discard
     Bot.SPECIFIC.soul_tethering = M5.soul_tethering
     Bot.SPECIFIC.soul_tethering_ally = M5.soul_tethering_ally
     Bot.SPECIFIC.soul_tethering_skill = M5.soul_tethering_skill
@@ -23250,6 +23342,8 @@ do
         ["Dire"] = "tarpit",
         -- S201 (Nar'Tak Bluebane): a spell tax around the bearer, no place it must stand.
         ["Disruptor"] = "none",
+        -- S204 (Ka'Raa, Eyes of Avakra): an attack skill paid with a spell (Fervor's reading).
+        ["Discharge Spell"] = "none",
         ["Distract"] = "bodyguard,hold",
         ["Draining Presence"] = "tarpit",
         ["Dual Spell"] = "caster",
@@ -23323,6 +23417,8 @@ do
         ["Swap Spellbound"] = "summoner",
         ["Swarm"] = "swarm",
         ["Sweep"] = "brawler",
+        -- S204 (Ka'Raa): spells its owner plays during its activation cost less (a discard).
+        ["Syphon"] = "caster",
         -- S202 (Anga Pummeler): damage and a push to every unit around it -- it wants to stand among enemies.
         ["Tremor"] = "brawler",
         ["Triumphant"] = "finisher",
