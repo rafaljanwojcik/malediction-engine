@@ -59,11 +59,12 @@ describe("Card Coverage Validation", function()
         -- + Jonru's Collector (S213) + Experiment 2, Alekia (S214) + Epitaph Librarian (S215)
         -- + Mad Jonru, Starving Maw and Chimer Fleshgrafter (S216) + Malwat Cauldron (S217)
         -- + Chimer Improvement and Body Harvest (S218) + Whispers from the Epitaph (S221) + Lobotomy (S222)
+        -- + Expropriate (S223) + Jonru's Mastercraft (S224)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(244, count)
+        assert.are.equal(246, count)
     end)
 
     it("every spell card has a Spells.DEFINITIONS entry", function()

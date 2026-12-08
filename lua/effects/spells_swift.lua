@@ -3064,7 +3064,26 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     source = "reactive_swift",
                 })
 
-                deliver({ cancelled = triggering_cancelled })
+                -- S223: Expropriate cancels the triggering spell only "if you do" (the banish happened): its resolver
+                -- marks the window's context (JonruSpells), read here after it ran.
+                local cancels = triggering_cancelled
+                if
+                    not cancels
+                    and type(trigger_context) == "table"
+                    and type(trigger_context._expropriated) == "table"
+                    and trigger_context._expropriated.by == responder
+                then
+                    cancels = true
+                end
+                -- S223: this swift itself cancelled (by Expropriate): its after-cancel step (which refuses a
+                -- reaction's replay, and says so) runs before the window hears the result.
+                if spell_cancelled and Spells.after_cancel_here(responder, card_name) then
+                    Spells.run_after_cancel(responder, card_name, responder, function()
+                        deliver({ cancelled = cancels })
+                    end)
+                    return
+                end
+                deliver({ cancelled = cancels })
             end
 
             -- S73: what the resolver was actually handed; nil until dispatch.
@@ -4597,6 +4616,17 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
                 -- `swift_counter_cancelled` is already in scope here; it was
                 -- simply not being passed on.
                 sync_result = { valid = true, cancelled = swift_counter_cancelled and true or false }
+                -- S223: the cancelled card is in its caster's discard -- Expropriate's replay
+                -- (Spells.run_after_cancel).
+                if swift_counter_cancelled and Spells.after_cancel_here(player_key, card_name) then
+                    local res = sync_result
+                    Spells.run_after_cancel(player_key, card_name, player_key, function()
+                        if callback then
+                            callback(res)
+                        end
+                    end)
+                    return
+                end
                 if callback then
                     callback(sync_result)
                 end

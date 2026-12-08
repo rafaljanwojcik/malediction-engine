@@ -1,0 +1,636 @@
+-- S224 (Mad Jonru stage 12): Jonru's Mastercraft in lua/effects/jonru_spells.lua -- docs/dev/jonru_deck_plan.md row 12;
+-- docs/decisions.md, "Mad Jonru deck stages 11-12".
+--
+--   Jonru's Mastercraft (channel, unique, 3): "Choose an ally you own and any number of other allies you own within 3
+--   inches of it. Defeat those allies and search your deck for a unit that costs up to the total cost of the allies
+--   defeated this way. If you do, play it without spending echo and deploy it in the first chosen unit's place
+--   equipped with any attachments that unit had. Shuffle your deck."
+--
+-- Every unit is a REAL CARD_DB row.
+
+local Game = dofile("scripts/bot_match/game.lua")
+Game.load_engine(".")
+
+local PRISTINE_EVENTS = Events.snapshot()
+
+local MC = "Jonru's Mastercraft"
+local COLLECTOR = "Jonru's Collector" -- basic, 3, Undertaker, Echoing
+local LEECH = "Corpseleech" -- basic, 2
+local ATROCITY = "Preserved Atrocity" -- elite, 6, Drained
+local GRAFTER = "Chimer Fleshgrafter" -- elite, 5
+local RAIDER = "Boneclaw Raider" -- elite, 6
+local JONRU = "Mad Jonru, Starving Maw" -- the Seeker
+local AMULET = "Amulet of Vigor" -- item, Max Health 3
+local NEUTRAL = "Neutralizing Ward"
+
+local said, takes, docks, real, shuffles
+
+local function reset_all()
+    State.init()
+    Events.restore(PRISTINE_EVENTS)
+    EffectRegistry.reset()
+    Engagement.reset()
+    Combat.reset()
+    Actions.reset()
+    Templates.reset()
+    Terrain.reset()
+    Spells.reset()
+    SpellsSwift.reset()
+    Legacies.reset()
+    APSkills.reset()
+    ResolutionStack.reset()
+    Flow._record = nil
+    Phases._move_continuation = nil
+    Phases._action_mode = nil
+    State.round = 2
+    State.current_phase = "action"
+    State.initiative = "player1"
+    State.active_player = "player1"
+    State._legacy_effects = {}
+    State.terrain_pieces = {}
+    State._decision_auto_resolver = nil
+    State._on_pending_decision = nil
+    State.bot_players = {}
+    for _, pk in ipairs({ "player1", "player2" }) do
+        State.players[pk].hand = {}
+        State.players[pk].deck = {}
+        State.players[pk].discard = {}
+        State.players[pk].banish = {}
+        State.players[pk].echo = 10
+        State.players[pk].mastery = 0
+    end
+    Bot._levels = {}
+    Bot._cast_plan = nil
+    State.set_bot_driving(false)
+end
+
+before_each(function()
+    _tts_mock.snapshot()
+    reset_all()
+    Phases._prompt_action = function() end
+    said, takes, docks, shuffles = {}, {}, {}, 0
+    real = {
+        print = _G.printToAll,
+        take = Bridge.take_card_to_deployed_area,
+        slot = Bridge.move_card_to_attachment_slot,
+        relic = Bridge.attach_relic_to_unit,
+        shuffle = Phases._shuffle_deck,
+        prompt = Phases._prompt_action,
+    }
+    _G.printToAll = function(m)
+        said[#said + 1] = tostring(m)
+    end
+    Bridge.take_card_to_deployed_area = function(pk, name, source, cb)
+        takes[#takes + 1] = { pk = pk, name = name, source = source }
+        cb(true, "g_card_" .. #takes)
+    end
+    Bridge.move_card_to_attachment_slot = function(uid, guid, slot)
+        docks[#docks + 1] = { kind = "item", uid = uid, guid = guid, slot = slot }
+    end
+    Bridge.attach_relic_to_unit = function(guid, uid)
+        docks[#docks + 1] = { kind = "relic", uid = uid, guid = guid }
+    end
+    Phases._shuffle_deck = function(pk)
+        shuffles = shuffles + 1
+        return real.shuffle(pk)
+    end
+end)
+
+after_each(function()
+    _G.printToAll = real.print
+    Bridge.take_card_to_deployed_area = real.take
+    Bridge.move_card_to_attachment_slot = real.slot
+    Bridge.attach_relic_to_unit = real.relic
+    Phases._shuffle_deck = real.shuffle
+    Phases._prompt_action = real.prompt
+    State.pending_decision = nil
+    State._decision_queue = {}
+    State._decision_auto_resolver = nil
+    State._on_pending_decision = nil
+    State.current_activation = nil
+    State.bot_players = {}
+    State.set_bot_driving(false)
+    Actions._saved_activation = nil
+    Flow._record = nil
+    Bot._levels = {}
+    Bot._cast_plan = nil
+    Events.restore(PRISTINE_EVENTS)
+    _tts_mock.restore()
+end)
+
+local function chat()
+    return table.concat(said, "\n")
+end
+
+local function count(list, name)
+    local n = 0
+    for _, c in ipairs(list or {}) do
+        if c == name then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+local function card_unit(id, owner, pos, card_name, health)
+    local card = CARD_DB[card_name]
+    assert(card, "fixture drift: no CARD_DB row for " .. card_name)
+    local stats = Bridge._map_card_stats(card)
+    local skills = {}
+    for _, s in ipairs(card.skills or {}) do
+        table.insert(skills, { name = s.name, level = s.level })
+    end
+    State.add_test_unit({
+        unit_id = id,
+        owner = owner,
+        card_name = card_name,
+        position = pos,
+        stats = stats,
+        skills = skills,
+        max_health = stats.hp,
+        health = health or stats.hp,
+        base_radius = 0.75,
+    })
+    EffectRegistry.register_unit_skills(id)
+    return id
+end
+
+local function activate(uid)
+    State.activation_order = {
+        last_player = (State.units[uid].owner == "player1") and "player2" or "player1",
+        player1_done = false,
+        player2_done = false,
+    }
+    State.active_player = State.units[uid].owner
+    Engagement.update()
+    local r = Actions.begin_activation(uid)
+    assert(r and r.valid ~= false, "activation refused: " .. tostring(r and r.reason))
+end
+
+local function ptype()
+    local d = State.pending_decision
+    return d and d.type, d and d.player_key
+end
+
+local function offered()
+    local ctx = (State.pending_decision or {}).context or {}
+    local out = {}
+    for _, t in ipairs(ctx.valid_targets or {}) do
+        out[#out + 1] = type(t) == "table" and (t.unit_id or t.target_id) or t
+    end
+    for _, o in ipairs(ctx.options or {}) do
+        out[#out + 1] = type(o) == "table" and (o.value or o.key) or o
+    end
+    table.sort(out)
+    return out
+end
+
+local function units_named(pk, name)
+    local out = {}
+    for uid, u in pairs(State.units) do
+        if u.owner == pk and u.card_name == name then
+            out[#out + 1] = uid
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+---Red's active Raider "a" far off; Red's Collectors "c1" and "c2" 2" apart; Red's Corpseleech "far" 15" away; Red's
+---Seeker "j" beside c1 (opts.seeker); Blue's Raider "e" far off. Red's deck: Atrocity (6), Grafter (5), Leech (2).
+local function board(opts)
+    opts = opts or {}
+    card_unit("a", "player1", { -12, 1, -12 }, RAIDER)
+    card_unit("c1", "player1", { 0, 1, 0 }, COLLECTOR)
+    card_unit("c2", "player1", { 2.5, 1, 0 }, COLLECTOR)
+    card_unit("far", "player1", { 15, 1, 0 }, LEECH)
+    if opts.seeker then
+        card_unit("j", "player1", { 0, 1, 2.5 }, JONRU)
+    end
+    card_unit("e", "player2", { 25, 1, 25 }, RAIDER)
+    State.players.player1.hand = { MC }
+    State.players.player1.deck = opts.deck or { ATROCITY, GRAFTER, LEECH }
+    for _, a in ipairs(opts.kit or {}) do
+        assert(EffectRegistry.equip_attachment("c1", a.name, a.guid, { reason = "play" }), "fixture: equip " .. a.name)
+    end
+    activate(opts.active or "a")
+end
+
+---Cast through the seat's door: first ally, "more"/"alone", the others, the deck pick.
+local function cast(first, others, pick)
+    Phases._action_spell("player1", MC, nil)
+    assert.are.equal("action_select_spell_target", ptype(), chat())
+    State.resolve_decision({ target_id = first })
+    if ptype() == "action_select_spell_slot_mode" then
+        State.resolve_decision({ card_name = (others and #others > 0) and "more" or "alone" })
+    end
+    if others and #others > 0 then
+        assert.are.equal("action_select_spell_target", ptype(), chat())
+        State.resolve_decision({ targets = others })
+    end
+    if ptype() == "action_select_spell_slot_card_name" then
+        if pick then
+            State.resolve_decision({ card_name = pick })
+        else
+            State.resolve_decision("decline")
+        end
+    end
+    if ptype() == "swift_reaction" then
+        State.resolve_decision("decline")
+    end
+end
+
+-- =========================================================================
+describe("S224 M0 -- the card", function()
+    it("M0a. a supported unique channel of 3; four slots; an anchor", function()
+        local c = CARD_DB[MC]
+        assert.is_table(c)
+        assert.are.equal("channel", c.card_type)
+        assert.are.equal("unique", c.rank)
+        assert.are.equal(3, c.echo_cost)
+        local d = Spells.DEFINITIONS[MC]
+        assert.are.equal("channel", d.spell_type)
+        assert.are.equal(3, d.echo_cost)
+        assert.are.equal(4, #d.target_slots)
+        assert.are.equal("seeker", d.target_slots[1].card_type_exclude)
+        assert.are.equal("deck", d.target_slots[4].source)
+        assert.is_true(Spells.ANCHOR_TARGET_EFFECTS.jonru_mastercraft)
+        assert.is_table(CARD_SPAWN_DB[MC])
+    end)
+end)
+
+-- =========================================================================
+describe("S224 M1 -- choose, defeat, search, deploy", function()
+    it(
+        "M1a. two Collectors (3 + 3) for an Atrocity: real defeats, mastery, Echoing, the deploy, the shuffle",
+        function()
+            board()
+            Phases._action_spell("player1", MC, nil)
+            assert.are.same({ "a", "c1", "c2", "far" }, offered(), "owned allies, not the Seeker, not the enemy")
+            State.resolve_decision({ target_id = "c1" })
+            assert.are.equal("action_select_spell_slot_mode", ptype(), chat())
+            State.resolve_decision({ card_name = "more" })
+            assert.are.equal("action_select_spell_target", ptype(), chat())
+            assert.are.same({ "c2" }, offered(), 'only allies within 3" of the first')
+            State.resolve_decision({ targets = { "c2" } })
+            assert.are.equal("action_select_spell_slot_card_name", ptype(), chat())
+            assert.are.same({ GRAFTER, LEECH, ATROCITY }, offered(), "units costing up to 6")
+            State.resolve_decision({ card_name = ATROCITY })
+            if ptype() == "swift_reaction" then
+                State.resolve_decision("decline")
+            end
+            assert.is_nil(State.units.c1, "defeated")
+            assert.is_nil(State.units.c2, "defeated")
+            assert.are.equal(6, State.players.player2.mastery, "the opponent gains 3 + 3")
+            local atro = units_named("player1", ATROCITY)
+            assert.are.equal(1, #atro, chat())
+            local u = State.units[atro[1]]
+            assert.are.equal(0, u.position[1])
+            assert.is_true(u.exhausted == true, "Drained: the Atrocity arrives exhausted")
+            assert.are.equal(0, count(State.players.player1.deck, ATROCITY))
+            assert.are.equal(2, #State.players.player1.deck)
+            assert.is_true(shuffles >= 1, "the deck is shuffled")
+            assert.are.equal(7 + 2 + 2, State.players.player1.echo, "3 paid; Echoing +2 per Collector defeated")
+            assert.are.equal(1, count(State.players.player1.discard, MC))
+            assert.is_truthy(chat():find("is replaced by " .. ATROCITY, 1, true), chat())
+            local log = table.concat(GameLog.lines(), " | ")
+            assert.is_truthy(log:find("defeats " .. COLLECTOR, 1, true), log)
+        end
+    )
+
+    it("M1b. one ally alone: the cap is its cost (3); a costlier unit is not offered", function()
+        board()
+        cast("c1", nil, LEECH)
+        assert.is_nil(State.units.c1)
+        assert.is_table(State.units.c2, "only the first ally")
+        assert.are.equal(3, State.players.player2.mastery)
+        assert.are.equal(1, #units_named("player1", LEECH) - 1, "a new Corpseleech beside 'far'")
+    end)
+
+    it("M1c. no other ally within 3 inches: the 'more' question is skipped", function()
+        board()
+        Phases._action_spell("player1", MC, nil)
+        State.resolve_decision({ target_id = "far" })
+        assert.are.equal("action_select_spell_slot_card_name", ptype(), chat())
+        assert.are.same({ LEECH }, offered(), "cost 2: Corpseleech only")
+    end)
+
+    it("M1d. the search finds nothing (declined): the allies are still defeated and the deck is shuffled", function()
+        board()
+        cast("c1", { "c2" }, nil)
+        assert.is_nil(State.units.c1)
+        assert.is_nil(State.units.c2)
+        assert.are.equal(6, State.players.player2.mastery)
+        assert.are.equal(0, #units_named("player1", ATROCITY))
+        assert.are.equal(3, #State.players.player1.deck)
+        assert.is_true(shuffles >= 1, "always shuffled")
+    end)
+
+    it("M1e. the Seeker cannot be the first ally, but may be one of the others (the printed text)", function()
+        board({ seeker = true })
+        Phases._action_spell("player1", MC, nil)
+        local first = offered()
+        assert.are.equal(0, count(first, "j"), "not the first")
+        State.resolve_decision({ target_id = "c1" })
+        State.resolve_decision({ card_name = "more" })
+        assert.are.same({ "c2", "j" }, offered())
+    end)
+
+    it("M1f. the first ally's item moves to the new unit", function()
+        board({ kit = { { name = AMULET, guid = "g_amulet" } } })
+        cast("c1", { "c2" }, GRAFTER)
+        local g = units_named("player1", GRAFTER)
+        assert.are.equal(1, #g, chat())
+        local atts = State.units[g[1]].attachments or {}
+        assert.are.equal(1, count(atts, AMULET), "equipped with the first ally's attachment")
+        assert.is_falsy(State.units[g[1]].exhausted, "not Drained: refreshed")
+    end)
+
+    it("M1g. no room in the first ally's place: nothing deployed, the card stays in the deck, shuffled", function()
+        board()
+        -- Blue's Raider squats on c1's centre neighbourhood so no point within 1" is free.
+        local real_pp = ConvokeFallen.place_point
+        ConvokeFallen.place_point = function()
+            return nil
+        end
+        cast("c1", { "c2" }, ATROCITY)
+        ConvokeFallen.place_point = real_pp
+        assert.is_nil(State.units.c1)
+        assert.are.equal(0, #units_named("player1", ATROCITY))
+        assert.are.equal(1, count(State.players.player1.deck, ATROCITY))
+        assert.is_true(shuffles >= 1)
+    end)
+end)
+
+-- =========================================================================
+describe("S224 M1r -- the 3 inches", function()
+    it("M1h. rim to rim: an ally 2.5 inches from c1's rim is in, one 4 inches away is not", function()
+        board()
+        card_unit("mid", "player1", { -5.5, 1, 0 }, LEECH) -- rim to rim 4.0 from c1
+        card_unit("near", "player1", { -4, 1, 0 }, LEECH) -- rim to rim 2.5
+        assert.are.same({ "c2", "near" }, JonruSpells.mastercraft_others("c1", "player1"))
+    end)
+end)
+
+-- =========================================================================
+describe("S224 M2 -- resolution re-checks", function()
+    it("M2a. a cancelled Mastercraft defeats nothing", function()
+        board()
+        State.players.player2.hand = { NEUTRAL }
+        Phases._action_spell("player1", MC, nil)
+        State.resolve_decision({ target_id = "c1" })
+        State.resolve_decision({ card_name = "more" })
+        State.resolve_decision({ targets = { "c2" } })
+        State.resolve_decision({ card_name = ATROCITY })
+        assert.are.equal("swift_reaction", ptype(), chat())
+        State.resolve_decision({ card_name = NEUTRAL })
+        assert.is_table(State.units.c1)
+        assert.is_table(State.units.c2)
+        assert.are.equal(0, State.players.player2.mastery)
+        assert.are.equal(1, count(State.players.player1.deck, ATROCITY))
+    end)
+
+    it(
+        "M2b. the resolver re-reads range and cap: c2 moved away -> only c1 defeated, Atrocity (6) not deployed",
+        function()
+            board()
+            State.units.c2.position = { 12, 1, 0 }
+            local done = 0
+            Spells._resolvers["jonru_mastercraft"](
+                Spells.DEFINITIONS[MC],
+                { "c1", "more", "c2", ATROCITY },
+                "player1",
+                function()
+                    done = done + 1
+                end
+            )
+            assert.are.equal(1, done)
+            assert.is_nil(State.units.c1)
+            assert.is_table(State.units.c2, "out of range at resolution")
+            assert.are.equal(0, #units_named("player1", ATROCITY))
+            assert.are.equal(1, count(State.players.player1.deck, ATROCITY))
+            assert.is_truthy(chat():find("cost 3 in total", 1, true), chat())
+        end
+    )
+end)
+
+-- =========================================================================
+describe("S224 M3 -- the active unit, and reload", function()
+    it("M3a. the active unit as the first ally: its activation ends; the new unit does not inherit it", function()
+        board({ active = "c1" })
+        cast("c1", { "c2" }, ATROCITY)
+        local atro = units_named("player1", ATROCITY)
+        assert.are.equal(1, #atro)
+        assert.is_true(State.current_activation == nil or State.current_activation.unit_id ~= atro[1])
+    end)
+
+    it("M3d. a reload at a defeat trigger's prompt mid-defeat: defeated, nothing deployed, and it says so", function()
+        local store, n = {}, 0
+        _G.JSON = _G.JSON or {}
+        local real_enc, real_dec = _G.JSON.encode, _G.JSON.decode
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local o = {}
+            for k, x in pairs(v) do
+                o[k] = deep(x)
+            end
+            return o
+        end
+        _G.JSON.encode = function(v)
+            n = n + 1
+            store["k" .. n] = deep(v)
+            return "k" .. n
+        end
+        _G.JSON.decode = function(x)
+            return deep(store[x])
+        end
+        board()
+        State.players.player1.color = "Red"
+        card_unit("ig", "player1", { -3, 1, 3 }, "In'Gor, the Spiritbound")
+        Legacies.register("player1", "Death's Whisper")
+        cast("c1", nil, LEECH)
+        -- a defeat trigger's prompt (Death's Whisper, ordered with the Collector's own defeat abilities)
+        assert.is_truthy(ptype(), chat())
+        assert.is_truthy(State.units.c1 and State.units.c1._defeating, "mid-defeat")
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        said = {}
+        onLoad(saved)
+        _G.JSON.encode, _G.JSON.decode = real_enc, real_dec
+        assert.is_nil(State.units.c1, "the defeat was finished by the reload")
+        assert.are.equal(1, #units_named("player1", LEECH), "nothing deployed (only 'far')")
+        assert.are.equal(1, count(State.players.player1.deck, LEECH))
+        assert.is_truthy(chat():find("Mastercraft was caught mid-defeat", 1, true), chat())
+        assert.is_truthy(chat():find(LEECH .. " is not deployed and stays in the deck", 1, true), chat())
+    end)
+
+    it("M3b. the reload notice for a defeat caught mid-way names the unit left in the deck", function()
+        local u = { card_name = COLLECTOR, _mastercraft_in_flight = { by = "player1", replacement = ATROCITY } }
+        JonruSpells.reload_settle_notice(u)
+        assert.is_truthy(chat():find(ATROCITY .. " is not deployed and stays in the deck", 1, true), chat())
+    end)
+    it("M3c. a reload at the deck pick: nothing defeated, nothing paid, the card back in the hand", function()
+        local store, n = {}, 0
+        _G.JSON = _G.JSON or {}
+        local real_enc, real_dec = _G.JSON.encode, _G.JSON.decode
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local o = {}
+            for k, x in pairs(v) do
+                o[k] = deep(x)
+            end
+            return o
+        end
+        _G.JSON.encode = function(t)
+            n = n + 1
+            store["k" .. n] = deep(t)
+            return "k" .. n
+        end
+        _G.JSON.decode = function(x)
+            return deep(store[x])
+        end
+        board()
+        Phases._action_spell("player1", MC, nil)
+        State.resolve_decision({ target_id = "c1" })
+        State.resolve_decision({ card_name = "more" })
+        State.resolve_decision({ targets = { "c2" } })
+        assert.are.equal("action_select_spell_slot_card_name", ptype(), chat())
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        onLoad(saved)
+        _G.JSON.encode, _G.JSON.decode = real_enc, real_dec
+        assert.is_table(State.units.c1)
+        assert.is_table(State.units.c2)
+        assert.are.equal(10, State.players.player1.echo)
+        assert.are.equal(1, count(State.players.player1.hand, MC))
+        assert.are.equal(0, State.players.player2.mastery)
+    end)
+end)
+
+-- =========================================================================
+describe("S224 M4 -- the bot", function()
+    local function seat(pk, level)
+        State.bot_players = { [pk] = true }
+        State.set_bot_driving(true)
+        Bot.set_level(pk, level)
+    end
+
+    local function castable(pk, uid, name)
+        for _, s in ipairs(Bot.castable_spells(pk, uid)) do
+            if s.card_name == name then
+                return s
+            end
+        end
+        return nil
+    end
+
+    it("M4a. excluded but planned: plan_gaps, Normal and Hard", function()
+        local M7 = Bot._M7
+        assert.is_string(Bot.SPELL_EXCLUDED[MC])
+        assert.are.equal("plan_gaps", M7.KEYED_CASTS[MC])
+        assert.is_true(M7.NORMAL_CASTS[MC])
+        assert.is_function(M7.CAST_PLANS[MC])
+    end)
+
+    it("M4b. two damaged Collectors -> the Atrocity (6); Easy never; healthy allies never", function()
+        board()
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        local s = castable("player1", "a", MC)
+        assert.is_table(s)
+        assert.are.equal("c1", s.seeker_plan.picks[1])
+        assert.are.equal("c2", s.seeker_plan.picks[3])
+        assert.are.equal("more", s.seeker_plan.cards[2])
+        assert.are.equal(ATROCITY, s.seeker_plan.cards[4])
+        seat("player1", "hard")
+        assert.is_table(castable("player1", "a", MC))
+        seat("player1", "easy")
+        assert.is_nil(castable("player1", "a", MC))
+        seat("player1", "normal")
+        State.units.c1.health = State.units.c1.max_health
+        State.units.c2.health = State.units.c2.max_health
+        assert.is_nil(castable("player1", "a", MC), "healthy Collectors (3) are not traded")
+    end)
+
+    it("M4c. never the Seeker as another ally; never a replacement cheaper than the total minus 1", function()
+        board({ seeker = true, deck = { LEECH } })
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        State.units.j.health = 1
+        seat("player1", "normal")
+        assert.is_nil(castable("player1", "a", MC), "a Corpseleech (2) for a Collector (3): wasted")
+        State.players.player1.deck = { GRAFTER }
+        local p = Bot.mastercraft_plan("player1")
+        assert.is_table(p)
+        assert.are_not.equal("j", p.picks[3], "never the Seeker")
+        assert.are.equal(GRAFTER, p.cards[4])
+    end)
+
+    it("M4e. little waste: a replacement costing less than the total minus 1 is not worth the trade", function()
+        board({ deck = { "Abyssal Hybrid" } }) -- 4 for two Collectors (6)
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        local p = Bot.mastercraft_plan("player1")
+        assert.is_true(p == nil or p.picks[3] == nil, "never 6 for a 4")
+        State.players.player1.deck = { GRAFTER } -- 5 for 6: kept
+        p = Bot.mastercraft_plan("player1")
+        assert.are.equal("c2", p and p.picks[3])
+    end)
+
+    it("M4d. end to end: a Normal Red casts it through its own policy", function()
+        board()
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        local s = castable("player1", "a", MC)
+        assert.is_table(s)
+        Bot.recipe("spell_before", "player1", {
+            card_name = MC,
+            seeker_plan = s.seeker_plan,
+        })()
+        State._decision_auto_resolver = function(dd)
+            if dd.player_key ~= "player1" then
+                return "decline"
+            end
+            local a = Bot.decision_answers(dd)[1]
+            if not a then
+                return nil
+            end
+            if a.before then
+                a.before()
+            end
+            return a.value
+        end
+        Phases._action_spell("player1", MC, nil)
+        assert.is_nil(State.units.c1, chat())
+        assert.is_nil(State.units.c2, chat())
+        assert.are.equal(1, #units_named("player1", ATROCITY), chat())
+    end)
+end)
+
+-- =========================================================================
+describe("S224 M5 -- the agent view", function()
+    it("M5a. the hand note: per first ally, the allies within 3 inches and the cap; the mastery warning", function()
+        dofile("lua/agent_view.lua")
+        local AB = AgentView
+        board({ seeker = true })
+        local n = AB.jonru_notes("player1")[MC]
+        assert.is_truthy(n:find("mastery", 1, true), n)
+        assert.is_truthy(n:find(AB.code("c1") .. " (" .. COLLECTOR .. ", cost 3) with allies", 1, true), n)
+        assert.is_truthy(n:find("(all: up to " .. (3 + 3 + 10) .. ")", 1, true), n)
+        assert.is_nil(n:find(AB.code("j") .. " (" .. JONRU, 1, true), "the Seeker is never the first ally")
+        assert.are.equal("public", AB.choice_class("action_select_spell_slot_card_name", { card_name = MC }))
+    end)
+end)

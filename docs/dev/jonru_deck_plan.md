@@ -32,7 +32,8 @@ rulebook (through `docs/reference/game_rules.md`), the owner's past rulings, jud
 
 Counts are from the box's Deck in the mod save (32 DeckIDs 92800-92831, named in
 `lua/card_id_map_overrides.lua`); 16 standees named after their cards; terrain 5 x Deathshroud Mire (the same five
-tokens as Vorendal's). All 17 rows are in `data/card_database.json` marked `"unsupported": true`. **Before
+tokens as Vorendal's). All 17 rows were in `data/card_database.json` marked `"unsupported": true`; since S224 none
+is (CARD_DB 246, SKILL_DB 153). **Before
 building, cross-check every row with `scripts/crosscheck_cards.py` and the card faces.**
 
 | Card | Type, rank | Cost | ACC POW RNG SPD DEF HP | # | Skills / text |
@@ -130,9 +131,20 @@ then its owner (the any-seat pass); both seats use the ordinary swift prompt and
 the generic `ability_choice` (one prompt per card at the opponent, then the caster's optional discard prompt), not a
 new decision type.
 
-**Expropriate (stage 11).** Cancel is the counter's `{ cancelled = true }`. A `Spells.AFTER_CANCEL` list is walked
-in each cast door once the cancelled card has reached its pile. The replay uses stage 5's door:
-`Spells.cast_from_discard(pk, owner_pk, name, { free = true, banish_after = false, extra_channel = true })`.
+**Expropriate (stage 11, built in S223).** The resolver banishes the card and marks the window's context
+(`_expropriated`); the reactive door reports the cancel off that mark. The resolver queues an after-cancel step
+(`Spells.queue_after_cancel`); each cast door runs it (`Spells.run_after_cancel`) once the cancelled card is in its
+pile: the channel and proactive swift doors when the caster owns the card, the reactive door for a cancelled
+reaction, else `Spells.cast_from_discard` and Spell Plunder after sending the card home. The step
+(`Spells.AFTER_CANCEL.expropriate`) raises an `ability_choice` and replays through stage 5's door with
+`JonruSpells.REPLAY_OPTS`: `{ free = true, extra_channel = true, grant_extra = true, any_rank = true, banish_after =
+false }` (`grant_extra` raises RB p14's extra channel; `banish_after = false` opens a nested record with
+`discard_home`, so a reload sends the card home).
+
+**Jonru's Mastercraft (stage 12, built in S224).** Four slots: the first ally (Triumph's refusal), "alone" / "more"
+(skipped with no ally in range), the other allies (a multi pick within 3" with line of effect), the deck pick (cap =
+the chosen allies' printed costs). The resolver defeats the others one at a time, then the first ally with Triumph's
+successor (`ConvokeFallen.deploy_in_place`, `source = "deck"`), re-reading range and cap; the deck is always shuffled.
 
 **Feverish Study (stage 7).** Per-seat draw count `CARDS_DRAWN_PER_REFRESH + Legacies.extra_refresh_draws(pk)`;
 the both-short precheck uses each seat's own count; after the draws each seat that owes the discard is marked
@@ -148,7 +160,7 @@ Reused: `ability_choice`, `jinx_discard`, the slot walk, `proactive_swift_window
 Every card stage edits the same hubs (both data files, `lua/cards.lua`, `cards_spec`, `validation_spec`, `s35`,
 `test_harness.lua`, `registry.lua`, `bot.lua`), so the chain is serial. A card is unmarked in the stage that
 finishes its last skill. Each stage also moves `s197` off any card it unmarks (it names Lobotomy, Malwat Cauldron,
-Corpseleech; after the last it needs a synthetic id), and updates `PP.SKILL_TAGS`, `s104` counts and
+Corpseleech; after the last it needs a synthetic id -- done in S224: ids 99224 / 99225, mapped in the spec), and updates `PP.SKILL_TAGS`, `s104` counts and
 `card_effect_tags.json` cards. Spec numbers start at s211.
 
 | # | Stage | Cards unmarked | Tests first | Live probe |
@@ -164,8 +176,8 @@ Corpseleech; after the last it needs a synthetic id), and updates `PP.SKILL_TAGS
 | 8 | Two swifts | Chimer Improvement, Body Harvest | new `lua/effects/jonru_spells.lua`; each mode; Body Harvest only this activation's own defeats, rank or shared ability, reveal public | Body Harvest pulls a same-rank unit |
 | 9 | Whispers (built, S221) | Whispers from the Epitaph | X at resolution without itself; X = 0; mode 2 opponent picks, caster may decline; hidden information | both modes against a bot hand |
 | 10 | Lobotomy (built, S222) | Lobotomy | every `has_skill` reader agrees (census); item skills off and back; Max Health loss can defeat; Spell Immunity; reload rebuilds | cast on Vorendal as it activates: no aura |
-| 11 | Expropriate | Expropriate | needs a same-rank card; banish then cancel; free replay with new targets; a channel replay in the enemy's activation; reaction-only swift not replayable | expropriate a bot's channel and replay it |
-| 12 | Mastercraft | Jonru's Mastercraft | real defeats (mastery per ally); cancelled defeats nothing; cap = sum of printed costs; first ally's kit moves; Drained successor exhausted; always shuffle | trade two Collectors for an Atrocity |
+| 11 | Expropriate (built, S223) | Expropriate | needs a same-rank card; banish then cancel; free replay with new targets; a channel replay in the enemy's activation; reaction-only swift not replayable | expropriate a bot's channel and replay it |
+| 12 | Mastercraft (built, S224) | Jonru's Mastercraft | real defeats (mastery per ally); cancelled defeats nothing; cap = sum of printed costs; first ally's kit moves; Drained successor exhausted; always shuffle | trade two Collectors for an Atrocity |
 | 13 | Deck wiring | none | the checklist: `SEEKER_LIST` row `{ key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" }` after `londriel`; panel height; `gen_seeker_decks.py`; terrain stand-in `vorendal` then live capture; `session.py`, `decks.jonru`, `COMBOS`, DECKS.md; s87 at 12 decks; headless matches | a game started with Mad Jonru from the menu |
 
 Pairs that may share a build agent: 1 + 2, and 8 + 9. Stage 3 must come before 5, 6, 7, 8, 11, 12. Stage 5's
@@ -197,10 +209,10 @@ door before 11.
 | 19 | Lobotomy | Any player's activation; any non-Seeker enemy, not only the active unit | text "a player" | **least sure** |
 | 20 | Lobotomy | Loses every named ability (printed, item, relic-named, granted); unnamed relic effects stay; Max Health loss may defeat; abilities gained later are kept (overruled by the stage 9-10 brief: they are lost too) | FAQ (relic effects, stat keywords, Caldera's Fist) | **least sure** |
 | 21 | Lobotomy | Spell Immunity may ignore it | glossary | yes |
-| 22 | Expropriate | Only an opponent's spell; replay optional, free, by the Expropriate seat with its own targets; card returns to its owner's discard; a reaction-only swift is cancelled but not replayed | stage 9 cancel ruling; Spell Plunder | **least sure** |
+| 22 | Expropriate | Only an opponent's spell; replay optional, free, by the Expropriate seat with its own targets; card returns to its owner's discard; a reaction-only swift is cancelled but not replayed; any rank replayed (built S223; the rest in docs/decisions.md "Mad Jonru deck stages 11-12") | stage 9 cancel ruling; Spell Plunder | **least sure** |
 | 23 | Whispers | X at resolution, itself not counted; the opponent chooses what to reveal; revealed cards are public | FAQ Enforce Balance | fairly |
 | 24 | Body Harvest | Your own unit cards defeated this activation; same rank or a shared printed ability name; a search always shuffles | Death Undone | fairly |
-| 25 | Mastercraft | First ally not the Seeker; others within 3" with line of effect; real defeats; cap = sum of printed costs; first ally's kit moves | Triumph ruling; FAQ Corpse Explosion | fairly |
+| 25 | Mastercraft | First ally not the Seeker (the others may include it: the text excludes nobody); others within 3" with line of effect; real defeats; cap = sum of printed costs; first ally's kit moves (built S224) | Triumph ruling; FAQ Corpse Explosion | fairly |
 
 ## Risks
 
@@ -215,5 +227,5 @@ door before 11.
 - Deck search and mills against the physical mirror (`Phases.shuffle_deck_if_synced` refuses a desynced deck).
 - Hidden information: Whispers' reveal; Graft's hand banish; Mastercraft's deck pick named at cast.
 - Several defeats in one resolver (Mastercraft): the successor rides only the first ally's defeat.
-- The bot: one-spell-per-activation habit, ignores Undertaker, no policy yet for Graft, Lobotomy, Expropriate,
-  Mastercraft, Reclaim. Each stage adds the minimum.
+- The bot: one-spell-per-activation habit, ignores Undertaker. Each stage added the minimum (S223: Expropriate on a
+  spell of cost 4 or more and its replay; S224: Mastercraft on damaged or cheap allies).

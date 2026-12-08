@@ -5952,6 +5952,8 @@ do
         ["Whispers from the Epitaph"] = "its value is X (the discard pile) and the mode",
         -- S209 (Nar'Tak stage 14): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
         ["Triumph Over Weakness"] = "defeats an ally you own (the opponent gains its cost in mastery)",
+        -- S224 (Mad Jonru stage 12): cast on a plan (PP.mastercraft_plan; key "plan_gaps", Normal and Hard).
+        ["Jonru's Mastercraft"] = "defeats allies you own (the opponent gains their cost in mastery)",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
         -- S82 F-4: the mandatory arrangement's first option is the deck as it is.
         ["Rewrite Destiny"] = "value the bot cannot judge (its first option changes nothing)",
@@ -6901,6 +6903,15 @@ do
                     local cost = _swift_affordable(pk, name, true)
                     if cost then
                         consider(name, rank, cost)
+                    end
+                elseif def and def.effect == "expropriate" and Bot.tuned(pk, "plan_gaps") then
+                    -- S223 (key "plan_gaps"): Expropriate after the plain counters, banishing the card it misses
+                    -- least (Bot.expropriate_fodder); the replay is decided at its own offer (M5.ability_choice).
+                    local fodder = Bot.expropriate_fodder(pk, tctx.card_name)
+                    local cost = fodder and _swift_affordable(pk, name, true)
+                    if cost then
+                        extras[name] = { seeker_plan = { cards = { [1] = fodder } } }
+                        consider(name, 2, cost)
                     end
                 end
             end
@@ -20816,6 +20827,17 @@ do
             end
             first = best or "decline"
             plan = best and Bot.recipe("arm_plan", pk, best) or nil
+        elseif ctx.source == "Expropriate" then
+            -- S223: the free replay of the cancelled spell, when the bot would cast it anyway (M5.free_cast_ok: a
+            -- castable shape, a live first slot); its target plan rides the answer (Reclaim Spell's arm_plan).
+            local pk = d.player_key
+            local n = type(ctx.data) == "table" and ctx.data.spell or nil
+            if type(n) == "string" and M5.free_cast_ok(pk, n) then
+                first = "replay"
+                plan = Bot.recipe("arm_plan", pk, n)
+            else
+                first = "decline"
+            end
         elseif ctx.source == "Bloodboil" then
             -- S207: the ally with the best attack on the active enemy
             local data = type(ctx.data) == "table" and ctx.data or {}
@@ -32795,6 +32817,148 @@ do
     M7.NORMAL_CASTS["Triumph Over Weakness"] = true
     M7.CAST_PLANS["Triumph Over Weakness"] = function(pk)
         return PP.triumph_plan(pk)
+    end
+
+    -- ---- S223 / S224 (Mad Jonru stages 11-12): Expropriate and Jonru's Mastercraft ----
+
+    ---S223: the card of `spell`'s rank the bot banishes from its own discard pile for Expropriate, or nil (none): a
+    ---card with Echoing first (banished from a pile it pays its owner 2 echo), then the cheapest printed cost, then by
+    ---name.
+    ---@param pk string
+    ---@param spell string|nil
+    ---@return string|nil
+    function Bot.expropriate_fodder(pk, spell)
+        if not (JonruSpells and JonruSpells.expropriate_fodder) then
+            return nil
+        end
+        local best, best_key = nil, nil
+        for _, name in ipairs(JonruSpells.expropriate_fodder(pk, spell)) do
+            local echoing = 1
+            for _, sk in ipairs((CARD_DB[name] or {}).skills or {}) do
+                if sk.name == "Echoing" then
+                    echoing = 0
+                end
+            end
+            local key = { echoing, Config.printed_echo_cost(name) }
+            if
+                best == nil
+                or key[1] < best_key[1]
+                or (key[1] == best_key[1] and (key[2] < best_key[2] or (key[2] == best_key[2] and name < best)))
+            then
+                best, best_key = name, key
+            end
+        end
+        return best
+    end
+
+    ---S224: a replacement of at least this printed cost is worth Mastercraft's trade.
+    Bot.MASTERCRAFT_MIN_REPLACEMENT = 4
+
+    ---S224 Jonru's Mastercraft (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): "Choose an ally you own and any
+    ---number of other allies you own within 3 inches of it. Defeat those allies and search your deck for a unit that
+    ---costs up to the total cost of the allies defeated this way ..." The trade pays the opponent the allies' costs in
+    ---mastery and never gains cost, so it consolidates allies the bot loses little by (Triumph's test: DAMAGED or
+    ---CHEAP, never one the engine refuses, never the active unit with AP left, never the Seeker as another ally) into
+    ---one fresh unit: the first ally and at most ONE other within 3" (JonruSpells.mastercraft_other_ok), the costliest
+    ---unit card in the bot's own deck that fits the total and costs at least Bot.MASTERCRAFT_MIN_REPLACEMENT and at
+    ---least the total minus 1 (little cost wasted); never a relic carrier first unless the unit can equip the relic;
+    ---never when that mastery reaches Config.MASTERY_TO_WIN. The pick: the whole kit carried, then the larger
+    ---replacement, then ids in order. One pair per ally, so the search is small.
+    ---@return table|nil { picks = { [1] = first, [3] = other }, cards = { [2] = mode, [4] = unit }, value, why }
+    function PP.mastercraft_plan(pk)
+        if not (JonruSpells and JonruSpells.mastercraft_other_ok and NartakSpells) then
+            return nil
+        end
+        local theirs = (State.players[_other(pk)] or {}).mastery or 0
+        local deck = (State.players[pk] or {}).deck or {}
+        local act = State.current_activation
+        local active_id = act and act.unit_id
+        local function tradeable(uid)
+            local a = State.units[uid]
+            local card = a and CARD_DB[a.card_name]
+            if not a or (card and card.card_type == "seeker") then
+                return false
+            end
+            if uid == active_id and (tonumber(act.ap) or 0) > 0 then
+                return false
+            end
+            local maxhp = tonumber(a.max_health) or 0
+            local damaged = maxhp > 0 and (tonumber(a.health) or 0) <= maxhp * Bot.TRIUMPH_DAMAGED
+            return damaged or Config.printed_echo_cost(a.card_name) <= Bot.TRIUMPH_CHEAP
+        end
+        local best, best_key = nil, nil
+        for _, first in ipairs(_m7_own_units(pk)) do
+            if JonruSpells.mastercraft_first_refusal(first, pk) == nil and tradeable(first) then
+                local fa = State.units[first]
+                local options = { { nil } }
+                for _, o in ipairs(JonruSpells.mastercraft_others(first, pk)) do
+                    if tradeable(o) then
+                        options[#options + 1] = { o }
+                    end
+                end
+                for _, opt in ipairs(options) do
+                    local other = opt[1]
+                    local total = Config.printed_echo_cost(fa.card_name)
+                        + (other and Config.printed_echo_cost(State.units[other].card_name) or 0)
+                    if theirs + total < (Config.MASTERY_TO_WIN or math.huge) then
+                        local repl, rc, rkit = nil, -1, -1
+                        local seen = {}
+                        for _, name in ipairs(deck) do
+                            if not seen[name] then
+                                seen[name] = true
+                                local c = Config.printed_echo_cost(name)
+                                local relic_ok, kit_ok = PP.triumph_kit_fit(name, fa)
+                                if
+                                    JonruSpells.mastercraft_fits(name, total)
+                                    and relic_ok
+                                    and c >= Bot.MASTERCRAFT_MIN_REPLACEMENT
+                                    and c >= total - 1
+                                then
+                                    local k = kit_ok and 1 or 0
+                                    if k > rkit or (k == rkit and (c > rc or (c == rc and name < repl))) then
+                                        repl, rc, rkit = name, c, k
+                                    end
+                                end
+                            end
+                        end
+                        if repl then
+                            local key = { rkit, rc }
+                            if
+                                best_key == nil
+                                or key[1] > best_key[1]
+                                or (key[1] == best_key[1] and key[2] > best_key[2])
+                            then
+                                best_key = key
+                                best = { first = first, other = other, repl = repl }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        local picks = { [1] = best.first }
+        if best.other then
+            picks[3] = best.other
+        end
+        return {
+            picks = picks,
+            cards = { [2] = best.other and "more" or "alone", [4] = best.repl },
+            value = best_key[2],
+            why = "mastercraft: "
+                .. tostring(best.first)
+                .. (best.other and (" + " .. tostring(best.other)) or "")
+                .. " -> "
+                .. tostring(best.repl),
+        }
+    end
+    Bot.mastercraft_plan = PP.mastercraft_plan
+    M7.KEYED_CASTS["Jonru's Mastercraft"] = "plan_gaps"
+    M7.NORMAL_CASTS["Jonru's Mastercraft"] = true
+    M7.CAST_PLANS["Jonru's Mastercraft"] = function(pk)
+        return PP.mastercraft_plan(pk)
     end
 
     ---S208 Speak no Evil (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction): worth it when the

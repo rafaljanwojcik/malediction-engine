@@ -16,11 +16,20 @@ require("lua.phases")
 require("lua.ui")
 require("lua.setup")
 
+-- S224: after Jonru's Mastercraft (stage 12) no card of the two Seeker decks is unsupported, so the tests name two
+-- SYNTHETIC ids, mapped here to names CARD_DB does not carry (the plan's checklist, docs/dev/jonru_deck_plan.md).
+local SYN_A, SYN_B = 99224, 99225
+local SYN_A_NAME, SYN_B_NAME = "S224 Synthetic Spell", "S224 Synthetic Unit"
+
 before_each(function()
     _tts_mock.snapshot()
+    CARD_ID_MAP[SYN_A] = SYN_A_NAME
+    CARD_ID_MAP[SYN_B] = SYN_B_NAME
 end)
 
 after_each(function()
+    CARD_ID_MAP[SYN_A] = nil
+    CARD_ID_MAP[SYN_B] = nil
     _tts_mock.restore()
 end)
 
@@ -169,11 +178,15 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- (92800 / 92801), still unsupported. S217: Malwat Cauldron is supported now; the test names
         -- Expropriate (92821). S222: Lobotomy (92800 / 92801) is supported now; the "x2" card is Expropriate
         -- (two copies of 92821) and the single one Jonru's Mastercraft (92802), both still unsupported.
+        -- S224: both are supported now (every card of the two decks is); the "x2" card and the single one are the
+        -- synthetic ids (SYN_A, SYN_B above), beside the real ids of the bag, now all supported.
         assert.is_table(CARD_DB["Warana"])
         assert.is_table(CARD_DB["For Hate's Sake"])
         assert.is_table(CARD_DB["Lobotomy"])
-        assert.is_nil(CARD_DB["Expropriate"])
-        assert.is_nil(CARD_DB["Jonru's Mastercraft"])
+        assert.is_table(CARD_DB["Expropriate"])
+        assert.is_table(CARD_DB["Jonru's Mastercraft"])
+        assert.is_nil(CARD_DB[SYN_A_NAME])
+        assert.is_nil(CARD_DB[SYN_B_NAME])
         assert.is_table(CARD_DB["Malwat Cauldron"])
         assert.are.equal("For Hate's Sake", CARD_ID_MAP[18800])
         assert.are.equal("Lobotomy", CARD_ID_MAP[92800])
@@ -182,12 +195,14 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.is_table(CARD_DB["Nar'Tak Bluebane"])
         assert.is_table(CARD_DB["Guise of the Videre"])
         local contained = {
-            { CardID = 92821, GUID = "b1", Nickname = "" },
-            { CardID = 92821, GUID = "b2", Nickname = "" },
+            { CardID = SYN_A, GUID = "b1", Nickname = "" },
+            { CardID = SYN_A, GUID = "b2", Nickname = "" },
             { CardID = 18800, GUID = "b5", Nickname = "" },
             { CardID = 19400, GUID = "b4", Nickname = "" },
-            { CardID = 92802, GUID = "b3", Nickname = "" },
+            { CardID = SYN_B, GUID = "b3", Nickname = "" },
             { CardID = 92800, GUID = "b6", Nickname = "" },
+            { CardID = 92821, GUID = "b7", Nickname = "" },
+            { CardID = 92802, GUID = "b8", Nickname = "" },
         }
         local red = make({
             type = "Deck",
@@ -211,11 +226,13 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
-        assert.is_truthy(hits[1]:find("Expropriate x2", 1, true))
+        assert.is_truthy(hits[1]:find(SYN_A_NAME .. " x2", 1, true))
         assert.is_nil(hits[1]:find("Warana", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("For Hate's Sake", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("Lobotomy", 1, true), "a supported card is not named")
-        assert.is_truthy(hits[1]:find("Jonru's Mastercraft", 1, true))
+        assert.is_truthy(hits[1]:find(SYN_B_NAME, 1, true))
+        assert.is_nil(hits[1]:find("Expropriate", 1, true), "a supported card is not named")
+        assert.is_nil(hits[1]:find("Jonru's Mastercraft", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("Malwat Cauldron", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("with no name", 1, true))
     end)
@@ -346,7 +363,8 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- S217: Malwat Cauldron (92825) is supported now, so the bag holds no legacy at all (the warning cannot tell
         -- an unknown legacy from any other unknown card: it speaks when the seat has none).
         -- S222: Lobotomy is supported now; the unknown card is Expropriate (92821).
-        local red = bag({ 92821 })
+        -- S224: Expropriate is supported now; the unknown card is the synthetic SYN_A.
+        local red = bag({ SYN_A })
         _G.getAllObjects = function()
             return { red }
         end
@@ -359,7 +377,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
     end)
 
     it("Mad Jonru's bag's legacy is supported now (S217): no 'no supported legacy' line", function()
-        local red = bag({ 92825, 92821 })
+        local red = bag({ 92825, SYN_A })
         _G.getAllObjects = function()
             return { red }
         end
@@ -368,7 +386,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         assert.are.equal(20, CARD_DB["Malwat Cauldron"].echo_cost)
         assert.are.equal(0, #lines_with("no supported legacy"))
-        assert.are.equal(1, #lines_with("does not support yet"), "Expropriate still is (S222: Lobotomy is not)")
+        assert.are.equal(1, #lines_with("does not support yet"), "the synthetic card is (S224: Expropriate is not)")
     end)
 
     it("does not fail when the card database is not loaded", function()

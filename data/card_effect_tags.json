@@ -741,6 +741,18 @@
     "mobility_trait": "Flying"
    }
   },
+  "Expropriate": {
+   "type": "swift",
+   "cost": 5,
+   "tags": [
+    "counter",
+    "echo_advantage"
+   ],
+   "why": {
+    "counter": "As a spell is played, banish a card of its rank from your discard pile. If you do, cancel that spell",
+    "echo_advantage": "then you may play that spell without spending echo"
+   }
+  },
   "Farsight Ambusher": {
    "type": "unit",
    "cost": 6,
@@ -1021,6 +1033,18 @@
    ],
    "why": {
     "echo_advantage": "Echoing 2: during the action phase, whenever this unit is defeated or banished, you gain 2 echo"
+   }
+  },
+  "Jonru's Mastercraft": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "summon",
+    "echo_advantage"
+   ],
+   "why": {
+    "summon": "search your deck for a unit that costs up to the total cost of the allies defeated this way",
+    "echo_advantage": "play it without spending echo"
    }
   },
   "Ka'Raa, Eyes of Avakra": {

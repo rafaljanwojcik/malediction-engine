@@ -1380,6 +1380,20 @@ local function _settle_record(rec)
                     .. ".",
                 SETTLE_AMBER
             )
+        elseif p.type == "ability_choice" and ctx.source == "Expropriate" and printToAll then
+            -- S223: the replay offer comes after the cancel: the spell stays cancelled (its card in its owner's
+            -- discard pile) and is not played again.
+            local pdata = p.player_key and State.players and State.players[p.player_key]
+            local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+            local data = type(ctx.data) == "table" and ctx.data or {}
+            printToAll(
+                "Reloaded: "
+                    .. who
+                    .. "Expropriate offer was abandoned: "
+                    .. tostring(data.spell or "the spell")
+                    .. " stays cancelled in its owner's discard pile and is not played again.",
+                SETTLE_AMBER
+            )
         else
             _announce_abandoned(p)
         end
@@ -1445,6 +1459,10 @@ local function _sweep(after)
             -- loses its replacement (no successor is seeded here): say so.
             if NartakSpells and NartakSpells.reload_settle_notice then
                 pcall(NartakSpells.reload_settle_notice, u)
+            end
+            -- S224: and a Jonru's Mastercraft defeat (its unit stays in the deck).
+            if JonruSpells and JonruSpells.reload_settle_notice then
+                pcall(JonruSpells.reload_settle_notice, u)
             end
             ok, err = pcall(Combat.process_defeat, uid, nil, next_once, { reload_settle = true })
         else

@@ -9123,9 +9123,15 @@ _resolvers["spell_plunder"] = function(_def, targets, player_key, on_complete)
         -- caster's hand, which is worse theft. See `_return_plundered_uncast`.
         if countered then
             _return_plundered_uncast(player_key, opponent, spell_name, resting_pile)
-        else
-            _banish_plundered(player_key, opponent, spell_name, resting_pile)
+            -- S223: home in its owner's discard -- Expropriate's replay may take it from there.
+            Spells.run_after_cancel(player_key, spell_name, opponent, function()
+                if on_complete then
+                    on_complete()
+                end
+            end)
+            return
         end
+        _banish_plundered(player_key, opponent, spell_name, resting_pile)
         if on_complete then
             on_complete()
         end
@@ -9273,7 +9279,8 @@ function Spells.cast_from_discard_refusal(pk, owner_pk, name, opts)
     if not card or (card.card_type ~= "channel" and card.card_type ~= "swift") then
         return "not a spell"
     end
-    if card.rank ~= "basic" and card.rank ~= "elite" then
+    -- S223: Expropriate's replay ("play that spell") is any rank (`any_rank`).
+    if not opts.any_rank and card.rank ~= "basic" and card.rank ~= "elite" then
         return "only a basic or elite spell"
     end
     if SpellsSwift and SpellsSwift.is_reaction_only and SpellsSwift.is_reaction_only(name) then
@@ -9284,14 +9291,19 @@ function Spells.cast_from_discard_refusal(pk, owner_pk, name, opts)
         return "not implemented in the engine yet"
     end
     -- The real cast gate, against a staged copy in the caster's hand (Runefold's _can_free_cast).
-    local saved_free, saved_channel, saved_count =
-        act._free_next_spell, act.channel_played, act.channels_played_from_hand
+    local saved_free, saved_channel, saved_count, saved_grant =
+        act._free_next_spell, act.channel_played, act.channels_played_from_hand, act._extra_channel_for
     if opts.free then
         act._free_next_spell = pk
     end
     if opts.extra_channel then
         act.channel_played = false
         act.channels_played_from_hand = 0
+    end
+    -- S223: `grant_extra` -- RB p14's extra channel (Spells.extra_channel_holds): a channel in any activation, not
+    -- counted toward the limit (Expropriate's replay in the enemy's activation).
+    if opts.grant_extra and card.card_type == "channel" then
+        act._extra_channel_for = pk
     end
     table.insert(pdata.hand, name)
     local ok, res = pcall(Spells.can_play_spell, pk, name)
@@ -9302,6 +9314,7 @@ function Spells.cast_from_discard_refusal(pk, owner_pk, name, opts)
         end
     end
     act._free_next_spell, act.channel_played, act.channels_played_from_hand = saved_free, saved_channel, saved_count
+    act._extra_channel_for = saved_grant
     if not ok then
         return "validation failed"
     end
@@ -9361,6 +9374,7 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         channel_played = act.channel_played,
         channels_played_from_hand = act.channels_played_from_hand,
         spell_played = act.spell_played,
+        _extra_channel_for = act._extra_channel_for,
     }
     if opts.free then
         act._free_next_spell = pk
@@ -9369,18 +9383,28 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         act.channel_played = false
         act.channels_played_from_hand = 0
     end
+    -- S223: the extra-channel grant (see the refusal); spent by the cast's payment, restored by `finish`.
+    local granted = opts.grant_extra and CARD_DB[name] and CARD_DB[name].card_type == "channel" or false
+    if granted then
+        act._extra_channel_for = pk
+    end
+    local keys = opts.extra_channel
+            and {
+                "_free_next_spell",
+                "channel_played",
+                "channels_played_from_hand",
+                "spell_played",
+            }
+        or { "_free_next_spell" }
+    if granted then
+        keys[#keys + 1] = "_extra_channel_for"
+    end
     local nested_rec = Spells.open_nested_cast(act, pk, saved, {
         opponent = owner_pk,
         card_name = name,
         uncast_home = true,
-    }, opts.extra_channel and {
-        "_free_next_spell",
-        "channel_played",
-        "channels_played_from_hand",
-        "spell_played",
-    } or {
-        "_free_next_spell",
-    })
+        discard_home = opts.banish_after == false or nil,
+    }, keys)
     -- S194: a card in a discard pile is public.
     -- S219 (L2): the seat's name (GameLog.seat), never its key, and whose pile.
     if GameLog and GameLog.note then
@@ -9406,6 +9430,9 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
                 act.channels_played_from_hand = saved.channels_played_from_hand
                 act.spell_played = saved.spell_played
             end
+            if granted then
+                act._extra_channel_for = saved._extra_channel_for
+            end
         end
         if outcome == "refused" then
             _return_plundered_uncast(pk, owner_pk, name, resting)
@@ -9414,7 +9441,16 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         end
         if outcome == "cancelled" or opts.banish_after == false then
             _return_plundered_uncast(pk, owner_pk, name, resting)
-            report({ valid = true, cancelled = outcome == "cancelled", banished = false })
+            local r = { valid = true, cancelled = outcome == "cancelled", banished = false }
+            if outcome == "cancelled" then
+                -- S223: the cancelled card is home in its owner's pile now -- Expropriate's replay may take it
+                -- from there.
+                Spells.run_after_cancel(pk, name, owner_pk, function()
+                    report(r)
+                end)
+                return
+            end
+            report(r)
             return
         end
         local banished = _banish_plundered(pk, owner_pk, name, resting, source)
@@ -12189,6 +12225,9 @@ function Spells.open_nested_cast(activation, player_key, saved, card, keys)
         banish_own = type(card) == "table" and card.banish == true or nil, -- banish-census: not a pile
         -- S215 (Spells.cast_from_discard): a card still in the caster's hand goes back to its owner's DISCARD
         uncast_home = type(card) == "table" and card.uncast_home == true or nil,
+        -- S223 (Expropriate's replay, `banish_after = false`): the card goes back to its owner's discard however the
+        -- cast ends, a reload included -- never banished.
+        discard_home = type(card) == "table" and card.discard_home == true or nil,
     })
 end
 
@@ -12213,6 +12252,84 @@ function Spells.cast_card_owner(player_key, card_name)
         end
     end
     return player_key
+end
+
+-- =========================================================
+-- S223 (Mad Jonru stage 11): the after-cancel step
+-- =========================================================
+--
+-- Expropriate: "... cancel that spell, then you may play that spell without spending echo." The replay needs the
+-- cancelled card where its cast left it -- in a pile -- so the reaction cannot play it from inside the counter window.
+-- The reaction's resolver queues an entry (Spells.queue_after_cancel); each cast door, once the cancelled card has
+-- reached its pile and before the door hands its result on, runs the step (Spells.run_after_cancel): the channel door
+-- and the proactive swift door when the caster owns the card (Spells.after_cancel_here), else the nested door that
+-- played another seat's card (Spells.cast_from_discard, Spell Plunder) after sending the card home. The queue is
+-- transient: a reload between the cancel and the step loses the step (the card stays in its pile).
+
+Spells._after_cancel = Spells._after_cancel or {}
+
+---Handlers by entry kind: fun(entry, cont). `entry` = { kind, caster, card, by, ... } plus `owner` (the pile the card
+---is in, filled by run_after_cancel). Each must call `cont` exactly once.
+Spells.AFTER_CANCEL = Spells.AFTER_CANCEL or {}
+
+---Queue an after-cancel step for `entry.caster`'s cast of `entry.card`.
+---@param entry table
+function Spells.queue_after_cancel(entry)
+    if type(entry) == "table" and type(entry.card) == "string" and type(entry.caster) == "string" then
+        table.insert(Spells._after_cancel, entry)
+    end
+end
+
+---Does the door casting `card_name` for `caster` run the step itself? Not when the cast is the nested cast of a door
+---that plays another seat's card (Spells.cast_card_owner names that seat): that door runs it once the card is home.
+---@param caster string
+---@param card_name string
+---@return boolean
+function Spells.after_cancel_here(caster, card_name)
+    return Spells.cast_card_owner(caster, card_name) == caster
+end
+
+---Run the queued step for `caster`'s cancelled `card_name` (now in `owner`'s discard pile), then `cont` -- once. With
+---no step queued (every cancel but Expropriate's), `cont` at once.
+---@param caster string
+---@param card_name string
+---@param owner string
+---@param cont function
+function Spells.run_after_cancel(caster, card_name, owner, cont)
+    local done = false
+    local function go()
+        if done then
+            return
+        end
+        done = true
+        if cont then
+            cont()
+        end
+    end
+    local list = Spells._after_cancel or {}
+    for i, e in ipairs(list) do
+        if e.caster == caster and e.card == card_name then
+            table.remove(list, i)
+            e.owner = owner
+            local h = Spells.AFTER_CANCEL[e.kind]
+            if type(h) ~= "function" then
+                break
+            end
+            local ok, err = pcall(h, e, go)
+            if not ok then
+                if printToAll then
+                    printToAll("[Engine] the step after " .. tostring(card_name) .. " failed: " .. tostring(err), {
+                        r = 1,
+                        g = 0.4,
+                        b = 0.4,
+                    })
+                end
+                go()
+            end
+            return
+        end
+    end
+    go()
 end
 
 ---Plain copies of the open tails, for Flow's record; nil when none is open.
@@ -12240,6 +12357,7 @@ function Spells.open_cast_tails_record()
                 plunder_card = e.plunder_card,
                 banish_own = e.banish_own == true or nil,
                 uncast_home = e.uncast_home == true or nil,
+                discard_home = e.discard_home == true or nil,
             })
         else
             table.insert(out, {
@@ -12274,7 +12392,10 @@ local function _settle_nested(e, resting)
     if type(name) ~= "string" or not pdata then
         return
     end
-    if opp and State.players[opp] and e.uncast_home and resting ~= "discard" then
+    if opp and State.players[opp] and e.discard_home then
+        -- S223 (Expropriate's replay): back to its owner's discard pile, paid or not -- the replay never banishes.
+        _take_plundered_back(pk, name, resting, State.players[opp].discard)
+    elseif opp and State.players[opp] and e.uncast_home and resting ~= "discard" then
         -- S215 (Spells.cast_from_discard): a reload before the cast was paid -- the live cancel's reading, the card
         -- back in its owner's discard pile (it never physically left it).
         _take_plundered_back(pk, name, resting, State.players[opp].discard)
@@ -13983,6 +14104,17 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 -- "after resolving its effects, banish that spell": a countered
                 -- spell resolves none of them, so it must not be banished.
                 sync_result = { valid = true, cancelled = spell_cancelled and true or false }
+                -- S223: a cancelled card is in its caster's discard now -- Expropriate's replay may take it from there
+                -- (Spells.after_cancel_here: a nested cast's door runs the step once the card is home instead).
+                if spell_cancelled and Spells.after_cancel_here(player_key, card_name) then
+                    local res = sync_result
+                    Spells.run_after_cancel(player_key, card_name, player_key, function()
+                        if callback then
+                            callback(res)
+                        end
+                    end)
+                    return
+                end
                 if callback then
                     callback(sync_result)
                 end
@@ -15426,6 +15558,8 @@ function Spells.reset()
     Spells._door_commits = {}
     -- S117: no Gift of Flesh drain is open after a reset.
     Spells._leaving = {}
+    -- S223: no after-cancel step (Expropriate's replay) is waiting after a reset.
+    Spells._after_cancel = {}
     -- S179 / S180: no unit drag or hand-off is open after a reset.
     Spells._unit_drag = nil
     Spells._unit_handoff = nil

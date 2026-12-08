@@ -671,6 +671,15 @@ CARD_SPAWN_DB["Expiatrine Scourge"] = {
     num_width = 1,
     num_height = 1,
 }
+CARD_SPAWN_DB["Expropriate"] = {
+    card_id = 92821,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Farsight Ambusher"] = {
     card_id = 17522,
     sheet_id = 175,
@@ -871,6 +880,15 @@ CARD_SPAWN_DB["Irynia and Aratan"] = {
 }
 CARD_SPAWN_DB["Jonru's Collector"] = {
     card_id = 92807,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Jonru's Mastercraft"] = {
+    card_id = 92802,
     sheet_id = 928,
     sheet_key = "928",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",

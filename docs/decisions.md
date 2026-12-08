@@ -981,6 +981,76 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
   ignore the spell (Spell Immunity, a Spelleater Mask: `PP.spell_proof`), in either pass, and Spell Immunity adds
   no defensive worth (second fix pass). Easy keeps its generic answers. Judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 11-12 (Expropriate; Jonru's Mastercraft; the owner may
+overturn). The brief's rulings are built as given: only an opponent's spell is answered; a card of the same rank is
+banished, then the spell is cancelled and its caster's echo stays spent; the replay is optional, free, made by the
+Expropriate seat with its own choices; a channel replay is allowed in the enemy's activation and does not use the
+channel limit; a reaction-only spell is cancelled but not replayed; the replay can be answered like any played spell.
+Mastercraft: the first ally is never the Seeker; the others are within 3" with line of effect; the defeats are real
+(mastery for each, defeat abilities fire); a cancelled Mastercraft defeats nothing; the cap is the sum of the defeated
+allies' printed costs; the unit comes from the deck and the deck is always shuffled; the first ally's attachments move
+to it where it can carry them; a Drained unit arrives exhausted. Code: `lua/effects/jonru_spells.lua`, the
+after-cancel step (`Spells.queue_after_cancel` / `Spells.run_after_cancel` in `lua/effects/spells.lua`, run by the
+channel, proactive swift and reactive swift doors, `Spells.cast_from_discard` and Spell Plunder), the new options of
+`Spells.cast_from_discard` (`any_rank`, `grant_extra`, `banish_after = false` with a nested record that sends the card
+home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s224_jonru_mastercraft_spec.lua`.
+- **Expropriate answers an opponent's spell only**, although the card says "a spell". The brief's ruling: it is
+  played in the counters' window, whose responder is the caster's opponent.
+- **The banished card may be any card of the spell's printed rank** (a unit, an item or a spell). Card text ("a card
+  of its rank").
+- **No banish, no cancel**: the resolver re-checks the card; if it is gone, the spell is not cancelled and Expropriate
+  is spent. Card text ("If you do").
+- **The replayed card goes back to its owner's discard pile**, never banished. The card text says nothing; the brief's
+  ruling, and the same "not yours to keep" rule as Spell Plunder.
+- **Any rank can be replayed**, a unique or legendary spell too ("play that spell"). Card text. The stage 5 door
+  (`Spells.cast_from_discard`) is limited to basic and elite for Reclaim Spell; Expropriate passes `any_rank`.
+- **A channel replay is RB p14's extra channel** (`_extra_channel_for`): playable in the enemy's activation and not
+  counted toward the limit. Rulebook p14, as Chaotic Impulse. A swift replay needs nothing extra.
+- **An X spell replayed free**: the Expropriate seat chooses X over the free range (Liastrum Decimation's free X, the
+  S199 / S204 precedent). Judgment.
+- **Spells with choices at cast** (modes, targets, X, card picks) are chosen afresh by the replaying seat. The brief.
+- **A cast played out of another seat's pile** (Spell Plunder, Reclaim Spell) and cancelled by Expropriate: the card
+  goes home to its owner first, then the offer plays it from there. A Runefold Acquisition cast leaves its card in its
+  caster's own discard pile (Runefold's countered rule), and the replay plays it from there. Judgment.
+- **Spell Recall casts and Mystic Reverberation copies cannot be expropriated**: neither opens the counters' window
+  (Spell Recall never has; a copy is not played). Engine precedent and card text.
+- **Speak no Evil's ban**: no spell can be played, so the counters' window does not open and there is no replay. Card
+  text.
+- **Disruptor**: a free replay stays free (Disruptor is added before the free price, S199). Engine precedent.
+- **Salvage the Flesh and Echoing fire on the banished card** (it goes through the banish seam). Card text.
+- **Whispers from the Epitaph replayed**: X is the replaying seat's discard pile when it resolves; the replayed card
+  is out of every pile then, so it never counts itself (stage 9 ruling 9a).
+- **The offer defaults to "decline"**; an undriven bot seat declines with no prompt. A reload at the offer abandons it
+  with a notice (the spell stays cancelled in its owner's discard pile). A reload between the cancel and the offer
+  loses the offer the same way (the step is not saved). A reload inside the replay sends the card home. Judgment.
+- **Mastercraft's other allies may include the Seeker**: the card excludes nobody; the brief excludes only the first
+  ally. Card text. (The bot never picks it.)
+- **The 3" is rim to rim with line of effect** (`Movement.is_within`). Rulebook p11 ("Every measurement also requires
+  LoE"); the card says only "within 3 inches".
+- **"Any number" of other allies is asked in two steps**: "only that ally" or "also other allies", then the multi
+  pick (the seat's multi pick needs one click). With no other ally within 3" the question is skipped. Engine shape.
+- **Resolution re-checks**: an ally no longer within 3" (or gone) is not defeated; the cap is the printed costs of the
+  allies actually defeated, the first included; a pick that no longer fits or left the deck is not deployed. Card
+  text ("defeated this way").
+- **Order**: the other allies are defeated first (one at a time, in id order), then the first ally, whose defeat
+  deploys the new unit in its place (Triumph Over Weakness's successor). Judgment: the new unit needs the total.
+- **The unit is a unit card** (not a Seeker card) of printed cost up to the cap, played free and refreshed unless
+  Drained. Card text.
+- **The search is optional** (no pick = nothing deployed), and the deck is shuffled whatever happens. Card text ("If
+  you do"; "Shuffle your deck" stands alone).
+- **No room in the first ally's place** (its centre or a point within 1", Convoke Fallen's rule): nothing is deployed
+  and the card stays in the deck, which is shuffled. The brief and the Triumph precedent.
+- **Spell Immunity is all or nothing** (Triumph's filing): an immune ally that ignores it voids the whole spell.
+  Judgment.
+- **A reload mid-defeat** (a defeat trigger's prompt open) finishes the defeats with no new unit and says so; the card
+  stays in the deck. Judgment, the Triumph precedent.
+- **The bot**: Normal and Hard answer an enemy spell of printed cost 4 or more (the counters' threshold) with
+  Expropriate after any plain counter, banishing a card with Echoing first, then the cheapest; they replay the spell
+  when they would cast it themselves. Mastercraft trades a damaged or cheap first ally and at most one such ally
+  within 3" (never the Seeker, never the active unit with AP left) for the costliest unit in the deck that fits, costs
+  at least 4 and at least the total minus 1, never past the opponent's winning mastery. Easy casts neither. Judgment
+  calls, not rules.
+
 ## Design calls
 
 At the table:
