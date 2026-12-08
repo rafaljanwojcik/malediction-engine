@@ -132,6 +132,13 @@ local function make_world(names)
         end
         w.flying = {}
     end
+    ---A card the deal did not bring (left behind by an earlier round, or
+    ---moved there by hand) lies in the hand zone. `name` "" = unreadable.
+    function w.add_stray(name, guid)
+        local c = card_obj(name, guid or ("stray" .. #w.zone))
+        table.insert(w.zone, c)
+        return c
+    end
     ---Land only the first `n` cards in the air.
     function w.land_some(n)
         for _ = 1, n do
@@ -268,16 +275,37 @@ describe("mulligan with the dealt cards still in flight", function()
         assert.are.equal(1, done)
     end)
 
-    it("is not answered twice while it waits", function()
+    it("still waits with six of the seven down (the boundary)", function()
         State.resolve_decision("mulligan")
-        assert.is_nil(State.pending_decision)
-        State.resolve_decision("mulligan")
+        w.land_some(6)
+        _tts_mock.wait_settle()
         assert.are.equal(1, _tts_mock.wait_pending())
+        assert.are.equal(7, #State.players.player1.hand)
+        assert.are.equal(23, #State.players.player1.deck)
+        assert.are.equal(23, #w.rows)
+    end)
+
+    it("is not fooled by a stray card in the zone while a hand card still flies", function()
+        State.resolve_decision("mulligan")
+        w.land_some(6)
+        -- Seven Card objects in the zone, but one is not of this hand.
+        w.add_stray("Stray")
+        _tts_mock.wait_settle()
+        assert.are.equal(1, _tts_mock.wait_pending())
+        assert.are.equal(7, #State.players.player1.hand)
+        assert.are.equal(23, #State.players.player1.deck)
+
         w.land()
         _tts_mock.wait_settle()
         assert.are.equal(6, #State.players.player1.hand)
         assert.are.equal(24, #State.players.player1.deck)
-        assert.are.equal(0, done)
+        assert.are.same(sorted(names30()), logical_cards("player1"))
+        -- The stray stayed where it was; it never went into the box.
+        assert.are.equal(1, #w.zone)
+        assert.are.equal("Stray", w.zone[1]._name)
+        for _, r in ipairs(w.rows) do
+            assert.are_not.equal("Stray", r.Nickname)
+        end
     end)
 
     it("on a timeout keeps the hand it has, every card still in the game", function()
@@ -294,8 +322,19 @@ describe("mulligan with the dealt cards still in flight", function()
         assert.is_true(said(w, "Mulligan unavailable"))
         -- The timeout's own line, not the refusal behind it in
         -- Bridge.return_hand_to_deck (which would keep the hand too).
-        assert.is_true(said(w, "had not reached the hand"))
+        assert.is_true(said(w, "not all of the hand's cards are in the hand zone"))
         assert.is_nil(State.pending_decision)
+    end)
+
+    it("a new game before the timeout fires drops the timeout too", function()
+        local before_hand = sorted(State.players.player1.hand)
+        State.resolve_decision("mulligan")
+        State._game_epoch = (State._game_epoch or 0) + 1
+        _tts_mock.wait_timeout()
+        assert.are.equal(0, done)
+        assert.is_false(said(w, "Mulligan unavailable"))
+        assert.are.same(before_hand, sorted(State.players.player1.hand))
+        assert.are.equal(23, #State.players.player1.deck)
     end)
 
     it("a keep also waits for the hand to land before the game moves on", function()
@@ -364,6 +403,113 @@ describe("Bridge.return_hand_to_deck with cards missing from the hand zone", fun
         assert.are.equal(0, #State.players.player1.deck)
         assert.are.equal(0, #w.rows)
         assert.are.equal(1, #w.zone)
+    end)
+
+    it("refuses with six of a seven-card hand in the zone (the boundary)", function()
+        local w = make_world(names30())
+        State.players.player1.deck = names30()
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 7)
+        w.land_some(6)
+        local ok, _, put_back = Bridge.return_hand_to_deck("player1")
+        assert.is_false(ok)
+        assert.is_nil(put_back)
+        assert.are.equal(7, #State.players.player1.hand)
+        assert.are.equal(23, #w.rows)
+        assert.are.equal(6, #w.zone)
+    end)
+
+    it("refuses when a stray card makes up the count for a card still flying", function()
+        local w = make_world({ "D1", "D2", "D3" })
+        State.players.player1.deck = { "D1", "D2", "D3" }
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 3)
+        w.land_some(2)
+        w.add_stray("Stray")
+        assert.is_false(Bridge.hand_has_landed("player1"))
+        local ok, _, put_back = Bridge.return_hand_to_deck("player1")
+        assert.is_false(ok)
+        assert.is_nil(put_back)
+        assert.are.equal(3, #State.players.player1.hand)
+        assert.are.equal(0, #w.rows)
+        assert.are.equal(3, #w.zone)
+    end)
+
+    it("puts back only the hand's cards, never a stray beside them", function()
+        local w = make_world({ "D1", "D2", "D3" })
+        State.players.player1.deck = { "D1", "D2", "D3" }
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 3)
+        w.land()
+        local stray = w.add_stray("Stray")
+        assert.is_true(Bridge.hand_has_landed("player1"))
+        local ok, _, put_back = Bridge.return_hand_to_deck("player1")
+        assert.is_true(ok)
+        assert.are.equal(3, put_back)
+        assert.are.equal(3, #w.rows)
+        assert.are.same({ stray }, w.zone)
+    end)
+
+    it("counts copies: two of one card in the hand need two in the zone", function()
+        local w = make_world({ "Dup", "Dup", "X" })
+        State.players.player1.deck = { "Dup", "Dup", "X" }
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 3)
+        -- Land X and one Dup; the other Dup still flies. A stray Other makes
+        -- the count three.
+        local dup_in_air = nil
+        for i, c in ipairs(w.flying) do
+            if c._name == "Dup" then
+                dup_in_air = table.remove(w.flying, i)
+                break
+            end
+        end
+        w.land()
+        w.flying = { dup_in_air }
+        w.add_stray("Other")
+        assert.is_false(Bridge.hand_has_landed("player1"))
+        assert.is_false((Bridge.return_hand_to_deck("player1")))
+
+        w.land()
+        assert.is_true(Bridge.hand_has_landed("player1"))
+        local ok, _, put_back = Bridge.return_hand_to_deck("player1")
+        assert.is_true(ok)
+        assert.are.equal(3, put_back)
+        assert.are.equal(1, #w.zone)
+        assert.are.equal("Other", w.zone[1]._name)
+    end)
+
+    it("a stray copy of a hand card does not stand in for a different card still flying", function()
+        local w = make_world({ "Dup", "X", "Y" })
+        State.players.player1.deck = { "Dup", "X", "Y" }
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 3)
+        -- Dup and X land; Y still flies. A second Dup lies in the zone.
+        local y_in_air = nil
+        for i, c in ipairs(w.flying) do
+            if c._name == "Y" then
+                y_in_air = table.remove(w.flying, i)
+                break
+            end
+        end
+        w.land()
+        w.flying = { y_in_air }
+        w.add_stray("Dup")
+        assert.is_false(Bridge.hand_has_landed("player1"))
+        assert.is_false((Bridge.return_hand_to_deck("player1")))
+        assert.are.equal(3, #State.players.player1.hand)
+    end)
+
+    it("does not count a card whose name cannot be read", function()
+        local w = make_world({ "D1", "D2", "D3" })
+        State.players.player1.deck = { "D1", "D2", "D3" }
+        State.players.player1.hand = {}
+        Bridge.draw_cards("player1", 3)
+        w.land_some(2)
+        w.add_stray("")
+        assert.is_false(Bridge.hand_has_landed("player1"))
+        assert.is_false((Bridge.return_hand_to_deck("player1")))
+        assert.are.equal(3, #State.players.player1.hand)
     end)
 
     it("reports how many cards it put back", function()

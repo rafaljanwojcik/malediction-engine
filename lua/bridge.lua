@@ -1021,6 +1021,44 @@ local function _hand_zone_card_objects(player_key)
     return cards
 end
 
+---The Card objects in `player_key`'s hand zone that ARE cards of the engine's
+---hand, matched by name as a multiset (two copies in the hand need two in the
+---zone), or nil when there is no zone to read. Never throws.
+---
+---Counting Card objects was not enough: a stray card in the zone (one a short
+---put-back left behind in an earlier mulligan round, or one moved there by
+---hand) made up the count for a hand card still in flight, and the put-back
+---then returned the stray and resynced the flying card out of the game. Names
+---resolve as everywhere else a card object is read (`_resolve_card_obj_name`:
+---CardID via CARD_ID_MAP, then getName / getNickname). A card whose name
+---cannot be resolved is NOT matched: it can neither make a hand look landed
+---nor be put into the deck box -- at worst the mulligan is refused and the
+---hand kept, which loses nothing.
+---@param player_key string
+---@return table|nil matched
+local function _hand_zone_hand_cards(player_key)
+    local cards = _hand_zone_card_objects(player_key)
+    if not cards then
+        return nil
+    end
+    local player = State.players[player_key]
+    local wanted = {}
+    if player and type(player.hand) == "table" then
+        for _, name in ipairs(player.hand) do
+            wanted[name] = (wanted[name] or 0) + 1
+        end
+    end
+    local matched = {}
+    for _, obj in ipairs(cards) do
+        local name = _resolve_card_obj_name(obj)
+        if name and (wanted[name] or 0) > 0 then
+            wanted[name] = wanted[name] - 1
+            table.insert(matched, obj)
+        end
+    end
+    return matched
+end
+
 ---Has `player_key`'s dealt hand physically arrived in the hand zone?
 ---
 ---2026-12-08 (live, Clash vs Bot): `Bridge.draw_card` deals with `takeObject`
@@ -1033,8 +1071,9 @@ end
 ---
 ---True when there is nothing physical to wait for -- an empty engine hand, no
 ---deck box (headless, or the specs' bare worlds: `return_hand_to_deck` puts
----nothing back then either), or no readable hand zone -- or when the zone holds
----at least as many Card objects as the engine's hand. Never throws.
+---nothing back then either), or no readable hand zone -- or when every card
+---of the engine's hand is in the zone, matched by name
+---(`_hand_zone_hand_cards`; a stray card does not count). Never throws.
 ---@param player_key string
 ---@return boolean landed
 function Bridge.hand_has_landed(player_key)
@@ -1047,7 +1086,7 @@ function Bridge.hand_has_landed(player_key)
     if not ok_deck or not deck_obj then
         return true
     end
-    local cards = _hand_zone_card_objects(player_key)
+    local cards = _hand_zone_hand_cards(player_key)
     if not cards then
         return true
     end
@@ -1056,9 +1095,10 @@ end
 
 ---Return all hand cards to the deck (logical + physical).
 ---
----🔴 2026-12-08: REFUSES, mutating nothing, when the hand zone holds FEWER
----Card objects than the engine's hand (cards still in flight from the deal --
----see `Bridge.hand_has_landed`). Moving the logical hand into the logical deck
+---🔴 2026-12-08: REFUSES, mutating nothing, when the hand zone does not hold
+---every card of the engine's hand, matched by name (cards still in flight from
+---the deal -- see `Bridge.hand_has_landed`; a stray card in the zone does not
+---stand in for one, and is never put back). Moving the logical hand into the logical deck
 ---while some of its cards cannot be put back physically is the same silent
 ---divergence as the locked deck below, and it ends the same way: the caller's
 ---`Bridge.shuffle_deck` rebuilds the engine's deck from the box and the
@@ -1102,7 +1142,7 @@ end
 ---did before this guard existed.
 ---@param player_key string
 ---@return boolean ok False when a locked physical deck could not be unlocked,
----  or when the hand zone holds fewer cards than the hand. Nothing was mutated
+---  or when the hand zone lacks some of the hand's cards. Nothing was mutated
 ---  in either case -- logical or physical.
 ---@return string|nil reason Human-readable cause of a `false` result; nil on success.
 ---@return integer|nil put_back How many cards went back into the deck box; nil
@@ -1118,16 +1158,17 @@ function Bridge.return_hand_to_deck(player_key)
     local zone_cards = nil
     if deck_obj then
         -- 1a. Every card of the hand must be in the zone to go back (cards
-        -- still in flight from the deal are not). Checked before the lock
-        -- dance, so a refusal leaves the lock alone too.
-        zone_cards = _hand_zone_card_objects(player_key)
+        -- still in flight from the deal are not), matched by name so a stray
+        -- cannot stand in for one. Checked before the lock dance, so a
+        -- refusal leaves the lock alone too.
+        zone_cards = _hand_zone_hand_cards(player_key)
         if zone_cards and #zone_cards < #player.hand then
             return false,
                 "only "
                     .. #zone_cards
                     .. " of the "
                     .. #player.hand
-                    .. " cards are in the hand zone (the rest have not landed)"
+                    .. " cards of the hand are in the hand zone (the rest have not landed)"
         end
     end
     local was_locked = false
@@ -1170,7 +1211,7 @@ function Bridge.return_hand_to_deck(player_key)
         return true
     end
 
-    -- 3. Physical: put the hand zone's cards (read in 1a) back into the deck.
+    -- 3. Physical: put the hand's cards (matched in 1a) back into the deck.
     -- All TTS API access is pcall-guarded to tolerate stale refs and CLR faults.
     if not zone_cards then
         restore_lock()

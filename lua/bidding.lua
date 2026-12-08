@@ -1090,7 +1090,12 @@ function Bidding._mulligan_round(player_key, mulligan_count, callback)
                 -- Some cards did not go back into the box (a putObject
                 -- faulted). Bridge.shuffle_deck would rebuild the engine's
                 -- deck from the box and delete them from the game; shuffle
-                -- the engine's list alone instead -- draws take by name.
+                -- the engine's list alone instead. The two decks now
+                -- DISAGREE: the box lacks the cards left in the hand zone
+                -- and is not shuffled. Draws take by name, so most still
+                -- deal the right card; a later draw of a missing name finds
+                -- no such row and deals the box's top card instead (with a
+                -- chat line -- see Bridge.draw_card).
                 printToAll(
                     "[Setup] only "
                         .. put_back
@@ -1155,7 +1160,7 @@ function Bidding._mulligan_round(player_key, mulligan_count, callback)
                     printToAll(
                         "Mulligan unavailable for "
                             .. player_key
-                            .. " (the dealt cards had not reached the hand) -- keeping this hand.",
+                            .. ": not all of the hand's cards are in the hand zone -- keeping this hand.",
                         { r = 1, g = 0.6, b = 0.3 }
                     )
                     callback()
