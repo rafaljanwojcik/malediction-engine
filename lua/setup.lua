@@ -107,6 +107,7 @@ local SEEKER_LIST = {
     { key = "auric", name = "Auric Evenhand", faction = "throne", guid = "5d3247" },
     { key = "thundersteps", name = "Thundersteps", faction = "primal", guid = "16741c" },
     { key = "ingor", name = "In'Gor, the Spiritbound", faction = "primal", guid = "7fc030" },
+    { key = "nartak", name = "Nar'Tak Bluebane", faction = "primal", guid = "c6c7e7" },
     { key = "vorendal", name = "Vorendal, the Dreadheart", faction = "fallen", guid = "fe4475" },
     { key = "morrida", name = "Countess Morrida", faction = "fallen", guid = "46ea36" },
     { key = "polinore", name = "Polinore, Prime Archivist", faction = "spheres", guid = "57ae15" },
@@ -1975,7 +1976,8 @@ end
 function Setup.init_ui()
     local xml = {
         '<Panel id="seekerPanel"',
-        '    height="580" width="560"',
+        -- 11 seekers in five faction groups need 612 (spec/s210_nartak_deck_spec.lua D2).
+        '    height="615" width="560"',
         '    rectAlignment="MiddleCenter" offsetXY="0 30"',
         '    color="#1a1a2eEE" outline="#4a4a6a"',
         '    padding="10" active="false"',

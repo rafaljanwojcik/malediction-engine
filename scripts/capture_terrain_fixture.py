@@ -5,8 +5,17 @@ then for every tray piece record name, texture url, scale, rotation, normalized 
 probe footprint (Geometry.probe_footprint) un-rotated about its origin. Output: scripts/cache/terrain_fixture.json.
 Then: python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture.json  (writes scripts/bot_match/terrain_fixture.lua).
 Drives the live game (push resets TTS between pairs); TTS must be running with the bridge.
+
+One new seeker only (Nar'Tak stage 15): capture just the pairs that hold it and keep just its seat, then merge it
+into the committed fixture without touching the other seekers:
+
+    python scripts/capture_terrain_fixture.py --seekers nartak --out scripts/cache/terrain_fixture_nartak.json
+    python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture_nartak.json --keep-existing
+
+A seeker that two pairs hold (the odd one out pairs with a seeker already captured) is kept from its first pair only.
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -87,6 +96,8 @@ PAIRS = [
     ("vorendal", "morrida"),
     ("polinore", "londriel"),
     ("griza", "liena"),
+    # Nar'Tak stage 15: eleven seekers, so the new one pairs with one already captured (kept once, from its first pair)
+    ("nartak", "auric"),
 ]
 
 DUMP = r"""
@@ -126,9 +137,35 @@ return JSON.encode(out)
 """
 
 
-def main():
+def plan(pairs, only=None):
+    """The pairs to drive, and per pair the seats to keep: each wanted seeker once, from the first pair that holds it.
+
+    `only` (a set of seeker keys, or None for every seeker) narrows both."""
+    out, seen = [], set()
+    for red, blue in pairs:
+        keep = []
+        for seat, key in (("player1", red), ("player2", blue)):
+            if key not in seen and (only is None or key in only):
+                seen.add(key)
+                keep.append(seat)
+        if keep:
+            out.append((red, blue, tuple(keep)))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--seekers", default="", help="comma-separated seeker keys to capture (default: every seeker)")
+    ap.add_argument("--out", default=os.path.join(HERE, "cache", "terrain_fixture.json"))
+    args = ap.parse_args(argv)
+    only = {k.strip() for k in args.seekers.split(",") if k.strip()} or None
+    jobs = plan(PAIRS, only)
+    known = {k for pair in PAIRS for k in pair}
+    missing = sorted((only or set()) - known)
+    if missing:
+        raise SystemExit(f"no pair holds {', '.join(missing)}: add it to PAIRS")
     allrec = []
-    for red, blue in PAIRS:
+    for red, blue, keep in jobs:
         print(
             ex('EngineMode.set_enabled(true); setupVeteran(Player.getPlayers()[1], "", "startPrecon"); return "mode"')
         )
@@ -145,10 +182,10 @@ def main():
                 break
         time.sleep(4)  # let the smooth moves settle so probes hit the resting pieces
         raw = ex(DUMP)
-        recs = json.loads(raw)
+        recs = [r for r in json.loads(raw) if r["seat"] in keep]
         for r in recs:
             r["seeker"] = red if r["seat"] == "player1" else blue
-        print(red, blue, len(recs), "pieces")
+        print(red, blue, len(recs), "pieces kept")
         allrec.extend(recs)
         # reload the pristine save for the next pair (push = Save & Play)
         raise_tts()
@@ -164,7 +201,7 @@ def main():
             check=False,
         )
         time.sleep(8)
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "terrain_fixture.json")
+    out = args.out
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(allrec, f, indent=1)

@@ -172,6 +172,30 @@ COMBOS = {
         "enemy that has not activated this round then acts from where you put it.",
         'Curse 4 (1 AP, provokes retaliation): the enemy loses 1 echo per enemy within 6" of Morrida, up to 4.',
     ],
+    "nartak": [
+        "Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two bearers add up) raises every spell an opponent plays in "
+        "the bearer's activation or in the activation of an enemy within 3 inches of it. Then punish the spell still "
+        "played: "
+        "Striga Hunter's Spellbreaker (exhaust it: an attack with +1 POW on that enemy, nearby or within RNG 8; a hit "
+        "cancels the spell, its echo stays spent) and Bloodboil (legacy, once per enemy activation: discard a card, an "
+        "ally attacks the active enemy in melee).",
+        "Cheaper spells: each Warana in hand is a Harvest 2 offer when you play another spell (discard it: 2 less echo); "
+        "in Ka'Raa's activation Syphon 2 discards any card for 2 less again. A spare Warana is the first discard.",
+        "Stone's Dominance (legacy): once per activation an attack of yours that deals 5+ damage gains 1 echo, one that "
+        "deals 8+ may draw a card. Single big hits reach it: Nar'Tak's Rushdown (2 AP: a charge, and on a hit a second "
+        "melee attack; POW 6), Anga Ravager's Rend 4 on its second melee hit on one enemy (Relentless: nothing "
+        "prevents it), Warana (+2) or Break the Striga (+X, X = spells in the defender's owner's discard pile) on the "
+        "next attack, Ritual of the Bloodfruit (swift: +1 POW, +2 SPD, +3 ACC).",
+        "Speak no Evil (3, swift): as an enemy activates, it cannot use action abilities and no spell can be played in "
+        "that activation, yours included: on the enemy Seeker or a unit whose AP skill is its threat.",
+        "Triumph Over Weakness (3): defeat an ally you own (not your Seeker; the opponent gains its cost as mastery) and "
+        "deploy a unit from your hand costing up to its cost + 3 in its place, free and refreshed, with every "
+        "attachment it had (Anga-Kith Fangs, Intemerate Charm, a relic).",
+        "For Hate's Sake (3): an ally attacks; after an opponent played a channel this activation it is Quicken "
+        "(played when a swift could be) and the ally may instead attack or charge the active enemy. Helena's Demand "
+        "Spell 2 (1 AP): the defender discards a spell or takes 2 extra damage. Hunter's Scenthound (Spotter): allies "
+        'charge and shoot through other units at enemies within 6" of it.',
+    ],
     "polinore": [
         "Polinore's turn: a ranged attack (1 AP, RNG 12, Pinpoint through units); on a hit Liastrum Discharge (3) "
         "deals 4, +1 Empower Spell = 5; Dual Spell then plays a second channel from hand, Twin Flames (2) for 3 + 3. "
@@ -257,8 +281,10 @@ def guide(seeker: str, deck: dict) -> str:
     lines = [f"## {seeker}", ""]
     if seeker_card:
         st = (DB.get(seeker_card) or {}).get("stats") or {}
+        # a card printing RNG "--" (Nar'Tak Bluebane) has no range in the data: it makes no ranged attack
+        rng = st.get("range") if st.get("range") is not None else "-- (no ranged attack)"
         lines.append(
-            f"Seeker: **{seeker_card}** (hp {st.get('health')}, spd {st.get('speed')}, rng {st.get('range')}, def "
+            f"Seeker: **{seeker_card}** (hp {st.get('health')}, spd {st.get('speed')}, rng {rng}, def "
             f"{st.get('defense')}): {text_of(seeker_card)}"
         )
     lines.append(

@@ -267,11 +267,18 @@ any harness measurement that involves husk claims.
 
 ## Content
 
-**Fury and Dread: two seekers the engine does not have.** The official update of 11 November 2026 added two seeker
-decks; the engine's seeker list (`lua/setup.lua`) does not offer them, so they play by hand only.
+**Fury and Dread: the two new seekers.** The official update of 11 November 2026 added two seeker decks. Nar'Tak is
+on the engine's seeker list since 2026-12-08; Mad Jonru is not yet (plays by hand only).
 - Nar'Tak Bluebane: deck box `c6c7e7`, CardIDs 18100 to 19700, terrain Astarian Pathways. Units: Knight of the
   Takras, Hunter's Scenthound, Striga Hunter, Helena Bane of the Striga, Anga Pummeler, Anga Ravager, Ka'Raa Eyes
-  of Avakra.
+  of Avakra. All 17 cards built and the seeker selectable (stage 15, [dev/nartak_deck_plan.md](dev/nartak_deck_plan.md)).
+  Owed, live, by the session owner: start a Clash with Nar'Tak on a seat (the panel row, the unpack: 30 cards in the
+  deck, Guise of the Videre and 20 echo, the 16 standees, the five Astarian Pathways tokens); then the terrain
+  capture, `python scripts/capture_terrain_fixture.py --seekers nartak --out scripts/cache/terrain_fixture_nartak.json`
+  and `python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture_nartak.json --keep-existing`, and remove
+  `nartak` from `Game.TERRAIN_STAND_INS` (`scripts/bot_match/game.lua`; the harness borrows Auric's capture, the
+  same five tokens, until then) and from the stand-in test in `spec/s87_bot_match_smoke_spec.lua`. Then the card
+  playtest, Normal bots on the deck, and games against Hard.
 - Mad Jonru, Starving Maw: deck box `ec27f7`, CardIDs 18000 to 18031 in the official file, 92800 to 92831 after
   `fix_pack_card_ids.py`; terrain Deathshroud Mire. Units: Jonru's Collector, Abyssal Hybrid, Chimer
   Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian.

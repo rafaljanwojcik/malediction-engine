@@ -60,12 +60,13 @@ describe("S87 bot match harness", function()
                     end
                 end
             end
-            assert.are.equal(10, n)
+            -- Nar'Tak stage 15 (2026-12-08): the eleventh deck, nartak
+            assert.are.equal(11, n)
         end)
 
         it("every seeker has its five live-captured terrain pieces, each resolving CARD_DB", function()
             for key in pairs(Game.DECKS) do
-                local list = Game.TERRAIN[key]
+                local list = Game.terrain_of(key)
                 assert.is_table(list, key)
                 assert.are.equal(5, #list, key)
                 for i, rec in ipairs(list) do
@@ -75,6 +76,24 @@ describe("S87 bot match harness", function()
                     assert.are.equal("terrain", CARD_DB[cn].card_type, cn)
                 end
             end
+        end)
+
+        it("a stand-in is used only for a seeker the capture lacks, and only nartak has one", function()
+            local stand_ins = {}
+            for key, other in pairs(Game.TERRAIN_STAND_INS) do
+                stand_ins[#stand_ins + 1] = key
+                assert.is_table(Game.TERRAIN[other], key .. " -> " .. other)
+                if Game.TERRAIN[key] then
+                    -- captured since: the capture wins
+                    assert.are.equal(Game.TERRAIN[key], Game.terrain_of(key))
+                else
+                    assert.are.equal(Game.TERRAIN[other], Game.terrain_of(key))
+                end
+            end
+            table.sort(stand_ins)
+            assert.are.same({ "nartak" }, stand_ins)
+            assert.are.equal(Game.TERRAIN.auric, Game.terrain_of("auric"))
+            assert.is_nil(Game.terrain_of("no_such_seeker"))
         end)
     end)
 

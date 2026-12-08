@@ -110,7 +110,7 @@ EngineMode.set_enabled(true)
 setupVeteran(Player.getPlayers()[1], "", "startPrecon")
 
 -- exec 2 — one seeker per seat, then confirm. Keys: sigrith auric thundersteps
--- ingor vorendal morrida polinore londriel griza liena none
+-- ingor nartak vorendal morrida polinore londriel griza liena none
 -- ("none" = that seat uses the Deck Importer instead).
 -- onSeekerRed_<key>() / onSeekerBlue_<key>() -> Setup.select_seeker(side, key)
 onSeekerRed_sigrith()
@@ -152,6 +152,7 @@ out of habit can make a feature untestable.
 | thundersteps | Storm's Eye | Noxious Fleshgarden |
 | ingor | Effigy of Chaos | Noxious Fleshgarden |
 | liena | Liena, Who Dreams | Noxious Fleshgarden |
+| nartak | Guise of the Videre | Astarian Pathways (the same five tokens as auric's; added 2026-12-08, Nar'Tak stage 15) |
 | londriel | Ark of Lamentation | Starcast Halls |
 | morrida | Soul-Stitcher | Starcast Halls |
 | **polinore** | **Runefold Gauntlet** | Starcast Halls |
@@ -3723,7 +3724,7 @@ is what dismisses `mainMenu` and puts the player in the state the selection belo
 
 | Global | Line | Notes |
 |---|---|---|
-| `onSeekerRed_<key>()` / `onSeekerBlue_<key>()` | generated at `setup.lua:1498` / `:1501` | → `Setup.select_seeker("red"\|"blue", key)`. **Keys** (`SEEKER_LIST`, `setup.lua:94-103`): `sigrith auric thundersteps ingor vorendal morrida polinore londriel griza liena` ✅ |
+| `onSeekerRed_<key>()` / `onSeekerBlue_<key>()` | generated at `setup.lua:1498` / `:1501` | → `Setup.select_seeker("red"\|"blue", key)`. **Keys** (`SEEKER_LIST`): `sigrith auric thundersteps ingor nartak vorendal morrida polinore londriel griza liena` ✅ |
 | `onSeekerRed_none()` / `onSeekerBlue_none()` | `setup.lua:1506` / `:1510` | "Skip" — that seat uses the Deck Importer instead, and therefore **never calls `unpack_deck_box`**, so it gets no standees (§2, "Getting a model onto the table") 📖 |
 | `onConfirmSeekers()` | `setup.lua:1514` | the green **START GAME** button on the seeker panel (id `seekerConfirm`, XML at `setup.lua:676`). → `Setup.confirm_seeker_selection()`. **ASYNC** ✅ |
 | `onChooseDeploymentZone_1..4(_, player_colour)` | `setup.lua:1563` `:1567` `:1571` `:1575` | 3D corner buttons on the battlefield (`click_function` set at `setup.lua:341`). `createButton` signature, so the **colour is the second argument** — `onChooseDeploymentZone_1(nil, "Blue")` ✅ |

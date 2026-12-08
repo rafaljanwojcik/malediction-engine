@@ -134,6 +134,9 @@ function Game.load_engine(root)
     Game.Value = dofile(root .. "/scripts/bot_match/value.lua")
     -- The intent seat: the model's inputs and the executor (intent.lua), the effect tags it reads.
     Game.Intent = dofile(root .. "/scripts/bot_match/intent.lua")
+    -- Nar'Tak stage 15: per-game use counters (res.usage: spells played, skills used, prompts answered ...).
+    Game.Usage = dofile(root .. "/scripts/bot_match/usage.lua")
+    Game.Usage.install()
     Game._root = root
     -- S185: count Hazardous damage per seat into the running game's result (Combat.apply_damage with
     -- source "terrain" is the Hazardous tick's call, terrain.lua). Outside a game nothing is counted.
@@ -218,6 +221,25 @@ function Game.set_deterministic(on)
             Game._bot_clock = nil
         end
     end
+end
+
+---TEMPORARY (Nar'Tak stage 15, 2026-12-08): a seeker whose terrain has not been captured live yet plays with
+---another box's captured pieces. The Nar'Tak box's Terrain bag holds the same five Astarian Pathways tokens as
+---Auric's (same texture URL and scale per token, measured in Mods/Workshop/3408533548.json), so Auric's capture is
+---their footprint. Remove a row once `scripts/capture_terrain_fixture.py --seekers <key>` and
+---`scripts/gen_terrain_fixture.py ... --keep-existing` have written that seeker into terrain_fixture.lua.
+Game.TERRAIN_STAND_INS = { nartak = "auric" }
+
+---A seeker box's five terrain pieces: its live capture, else its stand-in's.
+---@param key string a SEEKER_LIST key
+---@return table|nil
+function Game.terrain_of(key)
+    local terrain = Game.TERRAIN or {}
+    if terrain[key] then
+        return terrain[key]
+    end
+    local stand_in = Game.TERRAIN_STAND_INS[key]
+    return stand_in and terrain[stand_in] or nil
 end
 
 ---The 30-card deck, seeker and legacy of a seeker box, resolved the way
@@ -1764,8 +1786,8 @@ function Game.play_one(o)
         local trays = nil
         if with_terrain then
             trays = {
-                player1 = Game.TERRAIN[p1.seeker],
-                player2 = Game.TERRAIN[p2.seeker],
+                player1 = Game.terrain_of(p1.seeker),
+                player2 = Game.terrain_of(p2.seeker),
             }
         end
         local bag_positions = nil
@@ -1864,6 +1886,11 @@ function Game.play_one(o)
             _G.printToAll = Game._s185_print -- luacheck: ignore 122 (the harness owns this process)
         end
         Game._s185_res = res
+        -- Nar'Tak stage 15: what each seat played and used this game (scripts/bot_match/usage.lua)
+        res.usage = { player1 = {}, player2 = {} }
+        if Game.Usage then
+            Game.Usage.res = res.usage
+        end
         -- The level-effect canary (agreed with the policy stage): Bot._level_hits
         -- = { [pk] = { [tag] = count } }, bumped whenever the policy branches on
         -- a non-normal level. Cleared IN PLACE per game (the policy may hold it).
@@ -2343,6 +2370,9 @@ function Game.play_one(o)
         res._rec_fh = nil
     end
     pcall(Bot.stop)
+    if Game.Usage then
+        Game.Usage.res = nil
+    end
     -- S192: the seat flags end with the game (a spec's later cases run on the bot's defaults).
     Bot.seat_flags = nil
     State.on_attention = nil

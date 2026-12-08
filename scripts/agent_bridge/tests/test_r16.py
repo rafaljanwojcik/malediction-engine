@@ -646,7 +646,8 @@ class TestHandbookAndDecks(unittest.TestCase):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         dk = (HERE / "DECKS.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(hb.encode("utf-8")), 36355)
-        self.assertLessEqual(len(dk.encode("utf-8")), 29382)
+        # Nar'Tak stage 15 (2026-12-08): the eleventh guide (nartak, 4204 bytes) took the file from 28813 to 33017
+        self.assertLessEqual(len(dk.encode("utf-8")), 33586)
         for s in (
             "`wait_for_turn` is `wait`",
             "Entrap the",

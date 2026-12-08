@@ -156,6 +156,34 @@ Combos (from the card text; AP / echo costs in brackets):
 - Telekinesis (3): place a unit within 5" ignoring obstacles: an enemy off a husk or yours beside it; an enemy that has not activated this round then acts from where you put it.
 - Curse 4 (1 AP, provokes retaliation): the enemy loses 1 echo per enemy within 6" of Morrida, up to 4.
 
+## nartak
+
+Seeker: **Nar'Tak Bluebane** (hp 16, spd 8, rng -- (no ranged attack), def 11): skills: Rushdown, Disruptor 4, Nimble
+Deck: 15 unit, 8 channel, 4 swift, 3 attachment, 1 legacy, 1 seeker. By its tags it is good at boosting attacks, punishing enemy plays, gaining echo, extra actions for allies.
+
+Key cards (card text quoted from the data; the card itself is the authority):
+- Break the Striga (x3, channel, cost 2): During this activation, an ally's next attack deals X extra damage, where X is the number of spells in the discard pile of the defender's owner.
+- Warana (x3, channel, cost 2): During this activation, an ally's next attack deals 2 extra damage. Harvest 2: Whenever you play a spell, you may discard this card. If you do, reduce the cost of that spell by 2.
+- Speak no Evil (x2, swift, cost 3): Choose an enemy that is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played.
+- Knight of the Takras (x3, unit, cost 5): skills: Fervor, Stance 2
+- Hunter's Scenthound (x3, unit, cost 2): skills: Spotter, Clumsy
+- Intemerate Charm (x1, attachment, cost 3): skills: Max Health 5, Disruptor 3
+
+AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
+- Demand Spell 2 (1 AP; Helena, Bane of the Striga): This unit performs a melee attack. Before resolving damage, the defender's owner may discard a spell. If they don't, this attack deals 2 extra damage.
+- Discharge Spell 2 (1 AP; Ka'Raa, Eyes of Avakra): You may discard a spell. If you do, this unit performs an attack that deals 2 extra damage.
+- Fervor (1 AP; Knight of the Takras): You may spend up to 1 echo. If you do, this unit performs an attack that deals that much extra damage. When: when spare echo turns the hit into a kill.
+- Rushdown (2 AP; Nar'Tak Bluebane): This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge resolves.
+- Tremor 2 (1 AP; Anga Pummeler): Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches.
+
+Combos (from the card text; AP / echo costs in brackets):
+- Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two bearers add up) raises every spell an opponent plays in the bearer's activation or in the activation of an enemy within 3 inches of it. Then punish the spell still played: Striga Hunter's Spellbreaker (exhaust it: an attack with +1 POW on that enemy, nearby or within RNG 8; a hit cancels the spell, its echo stays spent) and Bloodboil (legacy, once per enemy activation: discard a card, an ally attacks the active enemy in melee).
+- Cheaper spells: each Warana in hand is a Harvest 2 offer when you play another spell (discard it: 2 less echo); in Ka'Raa's activation Syphon 2 discards any card for 2 less again. A spare Warana is the first discard.
+- Stone's Dominance (legacy): once per activation an attack of yours that deals 5+ damage gains 1 echo, one that deals 8+ may draw a card. Single big hits reach it: Nar'Tak's Rushdown (2 AP: a charge, and on a hit a second melee attack; POW 6), Anga Ravager's Rend 4 on its second melee hit on one enemy (Relentless: nothing prevents it), Warana (+2) or Break the Striga (+X, X = spells in the defender's owner's discard pile) on the next attack, Ritual of the Bloodfruit (swift: +1 POW, +2 SPD, +3 ACC).
+- Speak no Evil (3, swift): as an enemy activates, it cannot use action abilities and no spell can be played in that activation, yours included: on the enemy Seeker or a unit whose AP skill is its threat.
+- Triumph Over Weakness (3): defeat an ally you own (not your Seeker; the opponent gains its cost as mastery) and deploy a unit from your hand costing up to its cost + 3 in its place, free and refreshed, with every attachment it had (Anga-Kith Fangs, Intemerate Charm, a relic).
+- For Hate's Sake (3): an ally attacks; after an opponent played a channel this activation it is Quicken (played when a swift could be) and the ally may instead attack or charge the active enemy. Helena's Demand Spell 2 (1 AP): the defender discards a spell or takes 2 extra damage. Hunter's Scenthound (Spotter): allies charge and shoot through other units at enemies within 6" of it.
+
 ## polinore
 
 Seeker: **Polinore, Prime Archivist** (hp 14, spd 6, rng 12, def 13): skills: Dual Spell, Empower Spell, Pinpoint

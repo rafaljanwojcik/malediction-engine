@@ -69,6 +69,38 @@
     "retaliation_trait": "that ally may perform an attack against that enemy"
    }
   },
+  "Anga Pummeler": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "damage_area",
+    "reposition_enemy"
+   ],
+   "why": {
+    "damage_area": "Deal 2 damage to each other unit nearby this unit",
+    "reposition_enemy": "It pushes those units 2 inches"
+   }
+  },
+  "Anga Ravager": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "it deals 4 extra damage"
+   }
+  },
+  "Anga-Kith Fangs": {
+   "type": "attachment",
+   "cost": 1,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "Damage dealt by this unit cannot be prevented, absorbed, or reduced"
+   }
+  },
   "Answer the Call": {
    "type": "channel",
    "cost": 2,
@@ -205,6 +237,16 @@
    "why": {
     "free_move": "it may perform a free move",
     "mobility_trait": "This unit can move without provoking retaliation"
+   }
+  },
+  "Break the Striga": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "an ally's next attack deals X extra damage"
    }
   },
   "Brighthold Custodian": {
@@ -651,6 +693,16 @@
     "heal": "it recovers 2 health"
    }
   },
+  "For Hate's Sake": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "An ally performs an attack"
+   }
+  },
   "Forced March": {
    "type": "channel",
    "cost": 2,
@@ -717,6 +769,22 @@
     "echo_advantage": "deal damage to this unit equal to the spell's cost instead of spending echo"
    }
   },
+  "Guise of the Videre": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "echo_advantage",
+    "card_advantage",
+    "free_action",
+    "counter"
+   ],
+   "why": {
+    "echo_advantage": "deals 5+ damage, gain 1 echo",
+    "card_advantage": "deals 8+ damage, you may draw a card",
+    "free_action": "an ally you own performs a melee attack against the active enemy",
+    "counter": "whenever an opponent plays a spell"
+   }
+  },
   "Healing Light": {
    "type": "channel",
    "cost": 2,
@@ -753,6 +821,16 @@
     "damage_direct": "Deal 3 damage",
     "damage_area": "all units nearby that ally",
     "reposition_enemy": "Push damaged units 2 inches away from it"
+   }
+  },
+  "Helena, Bane of the Striga": {
+   "type": "unit",
+   "cost": 9,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "If they don't, this attack deals 2 extra damage"
    }
   },
   "Herald of Salvation": {
@@ -793,6 +871,16 @@
     "ranged_trait": "This unit gets +3 RNG"
    }
   },
+  "Hunter's Scenthound": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks"
+   }
+  },
   "Hunter's Sense": {
    "type": "channel",
    "cost": 2,
@@ -829,6 +917,32 @@
     "ranged_trait": "stats: range 6"
    }
   },
+  "Intemerate Charm": {
+   "type": "attachment",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "counter"
+   ],
+   "why": {
+    "defence_buff": "This unit gets +5 HP",
+    "counter": "spells your opponents play cost 3 extra echo"
+   }
+  },
+  "Ka'Raa, Eyes of Avakra": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "attack_buff",
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "attack_buff": "this unit performs an attack that deals 2 extra damage",
+    "echo_advantage": "reduce the cost of that spell by 2",
+    "ranged_trait": "stats: range 8"
+   }
+  },
   "Kar-Mamok": {
    "type": "seeker",
    "cost": 10,
@@ -847,6 +961,16 @@
    ],
    "why": {
     "defence_buff": "they get +1 DEF"
+   }
+  },
+  "Knight of the Takras": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "this unit performs an attack that deals that much extra damage"
    }
   },
   "Liastrum Discharge": {
@@ -927,6 +1051,20 @@
    "why": {
     "attack_buff": "it deals 5 extra damage",
     "heal": "it recovers 3 health"
+   }
+  },
+  "Nar'Tak Bluebane": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "free_action",
+    "counter",
+    "mobility_trait"
+   ],
+   "why": {
+    "free_action": "it may perform a melee attack after the charge resolves",
+    "counter": "spells your opponents play cost 4 extra echo",
+    "mobility_trait": "This unit can move without provoking retaliation"
    }
   },
   "Nariev, Master of the Grotesque": {
@@ -1133,6 +1271,16 @@
     "attack_buff": "an ally's next attack deals X extra damage"
    }
   },
+  "Ritual of the Bloodfruit": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "attack_buff"
+   ],
+   "why": {
+    "attack_buff": "an ally gets +1 POW, +2 SPD, and +3 ACC"
+   }
+  },
   "Rogarth, the Breaker": {
    "type": "unit",
    "cost": 9,
@@ -1295,6 +1443,18 @@
     "ranged_trait": "stats: range 12"
    }
   },
+  "Speak no Evil": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "control_enemy",
+    "counter"
+   ],
+   "why": {
+    "control_enemy": "that enemy cannot use action abilities",
+    "counter": "spells cannot be played"
+   }
+  },
   "Spell Plunder": {
    "type": "channel",
    "cost": 3,
@@ -1383,6 +1543,20 @@
     "attack_buff": "allies you own get +2 POW",
     "reposition_enemy": "gain Knockback Level 5 skill",
     "free_move": "that ally moves up to 3 inches"
+   }
+  },
+  "Striga Hunter": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [
+    "counter",
+    "free_action",
+    "ranged_trait"
+   ],
+   "why": {
+    "counter": "On a hit, cancel that spell",
+    "free_action": "it performs an attack with +1 POW against that enemy",
+    "ranged_trait": "stats: range 8"
    }
   },
   "Tarok Beast": {
@@ -1501,6 +1675,18 @@
    "why": {
     "free_action": "An ally performs a melee attack",
     "card_advantage": "draws a card"
+   }
+  },
+  "Triumph Over Weakness": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "summon",
+    "echo_advantage"
+   ],
+   "why": {
+    "summon": "You may deploy another unit that costs up to its cost plus 3 in its place",
+    "echo_advantage": "without spending echo"
    }
   },
   "Truestone Exemplar": {
@@ -1639,6 +1825,18 @@
     "heal": "it recovers 2 health",
     "free_action": "This unit performs up to three separate melee attacks",
     "hex_debuff": "they get -2 ACC"
+   }
+  },
+  "Warana": {
+   "type": "channel",
+   "cost": 2,
+   "tags": [
+    "attack_buff",
+    "echo_advantage"
+   ],
+   "why": {
+    "attack_buff": "an ally's next attack deals 2 extra damage",
+    "echo_advantage": "reduce the cost of that spell by 2"
    }
   },
   "Ward of Valcaris": {
@@ -1906,6 +2104,25 @@
    "Sek'Takar, Scarred Arsonist": 1,
    "Liena, Who Dreams": 1,
    "Kar-Mamok": 1
+  },
+  "nartak": {
+   "Intemerate Charm": 1,
+   "Anga-Kith Fangs": 2,
+   "Break the Striga": 3,
+   "Speak no Evil": 2,
+   "For Hate's Sake": 1,
+   "Warana": 3,
+   "Ritual of the Bloodfruit": 2,
+   "Triumph Over Weakness": 1,
+   "Knight of the Takras": 3,
+   "Hunter's Scenthound": 3,
+   "Striga Hunter": 2,
+   "Helena, Bane of the Striga": 1,
+   "Anga Pummeler": 3,
+   "Anga Ravager": 2,
+   "Ka'Raa, Eyes of Avakra": 1,
+   "Guise of the Videre": 1,
+   "Nar'Tak Bluebane": 1
   }
  },
  "doubts": [
@@ -2018,6 +2235,26 @@
    "card": "Frenzied (Paxos Gorehorn), Clumsy, Reload, Ranged Only, Recoil, Decaying, Man-at-Arms, Pinpoint, Rally",
    "text": "This unit must be activated before allies you own without Frenzied.",
    "decision": "drawbacks and utility keywords carry no tag; Paxos Gorehorn has no tag at all"
+  },
+  {
+   "card": "Disruptor (Intemerate Charm, Nar'Tak Bluebane)",
+   "text": "spells your opponents play cost N extra echo.",
+   "decision": "tagged counter (a tax on the opponent's spells), not echo_advantage"
+  },
+  {
+   "card": "Bloodboil (Guise of the Videre)",
+   "text": "whenever an opponent plays a spell, you may discard a card. If you do, an ally you own performs a melee attack against the active enemy.",
+   "decision": "tagged counter (it answers an enemy spell) and free_action"
+  },
+  {
+   "card": "Demand Spell (Helena, Bane of the Striga)",
+   "text": "the defender's owner may discard a spell. If they don't, this attack deals 2 extra damage.",
+   "decision": "tagged attack_buff only; the discard is the defender's choice, so not card_advantage"
+  },
+  {
+   "card": "Spotter (Hunter's Scenthound)",
+   "text": "Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks",
+   "decision": "tagged attack_buff (it opens attacks for allies); not mobility_trait, which is the unit's own movement"
   }
  ]
 }
