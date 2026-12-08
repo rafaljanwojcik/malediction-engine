@@ -478,6 +478,16 @@ arming three `damage_and_buff` records named after the spell. Bot: the three are
 plans (`PP.warana_plan`, `PP.striga_plan`, `PP.ritual_plan`, key "plan_gaps", Normal and Hard); Warana is Harvest
 fodder in `M5.optional_discard` unless its own plan is live. Agent: Break's X per attackable enemy is the cast step's
 note (`AB.striga_note`).
+
+*Review fixes (stages 11-12, 2026-12-08):* F1 the agent bridge prints the view's `speak_no_evil` as one `BANNED:` line
+at the menu (`core.py` `_decision_text`); F2 `APSkills.can_use_skill` refuses a skill that plays a spell (`plays_spell`:
+Spell Recall only; Discharge Spell plays none) for every unit under the ban; F3 `PP.hyp_profile` passes
+`defender_owner` (the attacker's other seat), so a hypothetical defender's Break X is no longer 0; F4 a second Warana /
+Break / Ritual on a unit already holding that bonus adds nothing: chat says so, the agent's cast step notes it
+(`AB.held_notes`) and the three bot plans skip it (`NartakSpells.bonus_held`; before, only the bot's
+one-spell-an-activation rule stopped it, and not for a Dual Spell caster's second channel); F5 the action menu's hint
+drops "Drop spell=Cast" under the ban; F6 the `allies` / `owned_allies` split for "an ally" is recorded in
+`docs/decisions.md` as an open question.
 - Intemerate Charm (after Disruptor), Anga-Kith Fangs (after Relentless): data plus `ITEM_ROLES`. S.
 
 ## Decision types

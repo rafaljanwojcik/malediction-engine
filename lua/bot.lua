@@ -24258,10 +24258,14 @@ do
     ---health, no unit): the attacker-side reads of _compute_profile
     ---(resolve_attack's order, preview context, Brutal Charge, the skill
     ---delta, Clean Strike, Devastate on a crit) with NO defender-side
-    ---mitigation (no unit to read it from).
+    ---mitigation (no unit to read it from). S208 fix round (F3): the
+    ---defender stands for a unit of the attacker's other seat, so the read
+    ---carries `defender_owner` (Break the Striga's X reads that seat's discard).
     ---@return table
     function PP.hyp_profile(a, kind, skill, charging, def, hp)
-        local ctx = { attack_type = kind, attacker_id = a, preview = true }
+        local au = State.units[a]
+        local dseat = au and au.owner and ((au.owner == "player1") and "player2" or "player1") or nil
+        local ctx = { attack_type = kind, attacker_id = a, preview = true, defender_owner = dseat }
         local function stat(name)
             local ok, v = pcall(Combat.effective_stat, a, name, ctx)
             return (ok and type(v) == "number") and v or 0
@@ -32127,12 +32131,20 @@ do
         return out
     end
 
+    ---S208 fix round (F4): `uid` already holds `card`'s bonus (NartakSpells.bonus_held): same-name bonuses apply
+    ---once, so a second cast on it adds nothing. The bot's one-spell-an-activation rule (_castable) already stops
+    ---most second casts; a Dual Spell caster's second channel from the hand is the one it lets through.
+    ---@return boolean
+    function PP.bonus_held(card, uid)
+        return NartakSpells ~= nil and NartakSpells.bonus_held ~= nil and NartakSpells.bonus_held(card, uid)
+    end
+
     ---S208 Warana (key "plan_gaps"; M7.CAST_PLANS): "an ally's next attack deals 2 extra damage" -- cast on the
     ---ACTIVE unit when it can attack an enemy now (else the bonus expires unused: Rites of Might's exclusion).
     ---@return table|nil { picks = { [0] = uid }, why }
     function PP.warana_plan(pk, uid)
         local ts = PP.attack_now(pk, uid)
-        if #ts == 0 then
+        if #ts == 0 or PP.bonus_held("Warana", uid) then
             return nil
         end
         return { picks = { [0] = uid }, why = "warana before attacking " .. tostring(ts[1]) }
@@ -32144,7 +32156,7 @@ do
     ---@return table|nil { picks = { [0] = uid }, value, why }
     function PP.striga_plan(pk, uid)
         local best, bx = nil, 0
-        if not NartakSpells then
+        if not NartakSpells or PP.bonus_held("Break the Striga", uid) then
             return nil
         end
         for _, tid in ipairs(PP.attack_now(pk, uid)) do
@@ -32169,6 +32181,9 @@ do
     ---(centre-to-centre inches, less the two bases: a reach estimate, not the engine's move check).
     ---@return table|nil { picks = { [0] = uid }, why }
     function PP.ritual_plan(pk, uid)
+        if PP.bonus_held("Ritual of the Bloodfruit", uid) then
+            return nil
+        end
         local ts = PP.attack_now(pk, uid)
         if #ts > 0 then
             return { picks = { [0] = uid }, why = "ritual before attacking " .. tostring(ts[1]) }

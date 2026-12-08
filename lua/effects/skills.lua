@@ -136,6 +136,8 @@ APSkills.DEFINITIONS = {
         ap_cost = 2,
         effect = "spell_recall",
         target_filter = "discard_spell",
+        -- S208 fix round (F2): the skill PLAYS a spell (APSkills.can_use_skill's Speak no Evil gate)
+        plays_spell = true,
     },
     ["Call Spellbound"] = {
         ap_cost = 2,
@@ -350,6 +352,12 @@ function APSkills.can_use_skill(unit_id, skill_name)
     -- shifting are not abilities and stay legal.
     if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
         return { valid = false, reason = Spells.SPEAK_NO_EVIL_ABILITY_REASON }
+    end
+    -- S208 fix round (F2): a skill that PLAYS a spell (Spell Recall) is refused for every unit while the ban holds
+    -- ("spells cannot be played" binds both players), so no menu, bot or agent lists it. Discharge Spell discards a
+    -- spell and plays none: it stays usable for a unit that is not the chosen enemy.
+    if def.plays_spell and Spells and Spells.spell_ban and Spells.spell_ban() then
+        return { valid = false, reason = Spells.SPEAK_NO_EVIL_REASON }
     end
 
     -- Must have enough AP

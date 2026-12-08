@@ -18,6 +18,7 @@ local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
 
 local PRISTINE_EVENTS = Events.snapshot()
+local REAL_PROMPT = Phases._prompt_action
 
 local WARANA = "Warana"
 local STRIGA = "Break the Striga"
@@ -206,6 +207,29 @@ describe("S208 NB2 -- the cast plans", function()
         State.units.e.position = { 0, 1, (gap + 1.5) / per }
         assert.is_nil(castable("player1", "a", RITUAL), "beyond even 8 inches")
     end)
+
+    for _, name in ipairs({ WARANA, STRIGA, RITUAL }) do
+        it("fix round F4: " .. name .. " is never planned on a unit that already holds its bonus", function()
+            board({ hand = { name }, blue_discard = { HEAL } })
+            seat("player1", "normal")
+            assert.is_table(Bot._M7.cast_plan("player1", "a", name), "control: the first cast is planned")
+            assert.is_false(NartakSpells.bonus_held(name, "a"), "control: nothing held yet")
+            -- the first cast's record (armed directly: a second channel needs Dual Spell or a copy; Ritual is a swift)
+            local def = Spells.DEFINITIONS[name]
+            Spells._resolvers[def.effect](def, { "a" }, "player1")
+            assert.is_true(NartakSpells.bonus_held(name, "a"))
+            assert.is_nil(Bot._M7.cast_plan("player1", "a", name), "a second cast adds nothing: no plan")
+            assert.is_nil(castable("player1", "a", name), "and no cast")
+            if name ~= RITUAL then
+                -- a spent latch is no longer held: a second cast then arms the next attack
+                for _, r in ipairs(State.activation_spell_effects) do
+                    r.data.used = true
+                end
+                assert.is_false(NartakSpells.bonus_held(name, "a"), "spent: not held")
+                assert.is_table(Bot._M7.cast_plan("player1", "a", name), "spent: a second cast is planned again")
+            end
+        end)
+    end
 end)
 
 -- =========================================================================
@@ -321,6 +345,23 @@ describe("S208 NB4 -- under the ban, and Warana as Harvest fodder", function()
         local out2 = Bot._M5.optional_discard(d2)
         assert.is_nil(out2[1] and out2[1].value.card_name == WARANA or nil, "kept for its own cast")
     end)
+
+    it("fix round F3: a hypothetical defender's profile reads Break's X from the other seat's discard", function()
+        board({ blue_discard = { HEAL, DROWN, RAIDER } })
+        local PP = Bot._PP
+        local base = PP.hyp_profile("a", "melee", nil, false, 12, 12)
+        Spells._resolvers["break_the_striga"](Spells.DEFINITIONS[STRIGA], { "a" })
+        local armed = PP.hyp_profile("a", "melee", nil, false, 12, 12)
+        assert.are.equal(base.dmg.hit + 2, armed.dmg.hit, "X = 2 (Blue's two spells; the unit card is no spell)")
+        assert.are.equal(base.dmg.graze + 2, armed.dmg.graze)
+        local a2 = PP.hyp_profile("a", "melee", nil, false, 12, 12)
+        assert.are.equal(armed.dmg.hit, a2.dmg.hit, "a preview: the latch is not spent")
+        State.players.player2.discard = {}
+        local none = PP.hyp_profile("a", "melee", nil, false, 12, 12)
+        assert.are.equal(base.dmg.hit, none.dmg.hit, "control: an empty pile, X = 0")
+        State.players.player1.discard = { HEAL, HEAL }
+        assert.are.equal(base.dmg.hit, PP.hyp_profile("a", "melee", nil, false, 12, 12).dmg.hit, "own pile is not X")
+    end)
 end)
 
 -- =========================================================================
@@ -337,6 +378,50 @@ describe("S208 NB5 -- the agent view", function()
         assert.is_truthy(note and note:find(AgentView.code("e") .. " X=2", 1, true), tostring(note))
         State.players.player1.hand = {}
         assert.is_nil(AgentView.striga_note("player1", "a"), "no Striga in hand: no note")
+    end)
+
+    it("fix round F4: the cast step's note names a unit already holding the bonus; control before", function()
+        board({ hand = { WARANA, RITUAL } })
+        view("player1")
+        assert.is_nil(AgentView.held_notes("player1"), "control: nothing held")
+        Spells._resolvers["warana"](Spells.DEFINITIONS[WARANA], { "a" }, "player1")
+        local notes = AgentView.held_notes("player1")
+        assert.are.equal(
+            AgentView.code("a") .. " already has Warana's bonus: a second cast adds nothing",
+            notes[WARANA]
+        )
+        assert.is_nil(notes[RITUAL], "another spell's bonus is not held")
+        State.players.player1.hand = {}
+        assert.is_nil(AgentView.held_notes("player1"), "no such card in hand: no note")
+    end)
+
+    it("fix round F1/F4: the action menu's description carries the held note and the ban", function()
+        board({ hand = { WARANA } })
+        view("player1")
+        local function menu()
+            State.pending_decision = nil
+            State._decision_queue = {}
+            local d
+            State._on_pending_decision = function(x)
+                d = d or x
+            end
+            REAL_PROMPT({ quiet_point_done = true })
+            State._on_pending_decision = nil
+            assert.are.equal("action_choose_action", d and d.type)
+            return AgentView._l.describe({ pk = "player1", kind = "decision", decision = d })
+        end
+        local r0 = menu()
+        assert.is_nil((r0.grant_notes or {})[WARANA], "control: nothing held")
+        assert.is_nil(r0.speak_no_evil, "control: no ban")
+        Spells._resolvers["warana"](Spells.DEFINITIONS[WARANA], { "a" }, "player1")
+        local r1 = menu()
+        assert.is_truthy(
+            ((r1.grant_notes or {})[WARANA] or ""):find("already has Warana's bonus", 1, true),
+            tostring((r1.grant_notes or {})[WARANA])
+        )
+        State.current_activation.speak_no_evil = { unit_id = "a", by = "player2" }
+        local r2 = menu()
+        assert.is_truthy((r2.speak_no_evil or ""):find("Speak no Evil", 1, true), tostring(r2.speak_no_evil))
     end)
 
     it("the ban: a note at the menu, and every spell row of either seat says why", function()

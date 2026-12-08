@@ -45,15 +45,18 @@ NartakSpells.RITUAL_BUFFS = {
 ---Break the Striga's X against `defender_id`: the spell cards (channel or
 ---swift, CARD_DB) in the discard pile of the defender's owner -- the true owner
 ---of an enemy controlled through Entrap the Mind. Banished cards are not in the
----discard pile. 0 for an unknown defender.
+---discard pile. `seat` (fix round F3): the defender's owner when there is no
+---unit to read it from (the bot's hypothetical defender, PP.hyp_profile's
+---`defender_owner`). 0 for an unknown defender with no seat.
 ---@param defender_id string|nil
+---@param seat string|nil
 ---@return integer
-function NartakSpells.striga_x(defender_id)
+function NartakSpells.striga_x(defender_id, seat)
     local unit = defender_id and State.units[defender_id]
-    if not unit then
+    local owner = unit and (unit._entrapped_true_owner or unit.owner) or seat
+    if not owner then
         return 0
     end
-    local owner = unit._entrapped_true_owner or unit.owner
     local p = State.players and State.players[owner]
     local n = 0
     for _, c in ipairs((p and p.discard) or {}) do
@@ -63,6 +66,57 @@ function NartakSpells.striga_x(defender_id)
         end
     end
     return n
+end
+
+-- S208 fix round (F4): the activation-effect kind each buff spell arms.
+NartakSpells.BONUS_KIND = {
+    [NartakSpells.WARANA] = "warana",
+    [NartakSpells.STRIGA] = "break_the_striga",
+    [NartakSpells.RITUAL] = "damage_and_buff",
+}
+
+---S208 fix round (F4): does `uid` hold `card`'s bonus now -- Warana's or Break
+---the Striga's latch unspent, Ritual's buffs this activation? Same-name bonuses
+---apply once, so a second cast on that unit adds nothing (it stays legal).
+---@param card string
+---@param uid string|nil
+---@return boolean
+function NartakSpells.bonus_held(card, uid)
+    local kind = NartakSpells.BONUS_KIND[card]
+    if not (kind and uid) then
+        return false
+    end
+    for _, r in ipairs(State.activation_spell_effects or {}) do
+        local d = type(r) == "table" and r.data
+        if r.kind == kind and type(d) == "table" and d.target_id == uid then
+            if kind == "damage_and_buff" then
+                if d.spell_name == card then
+                    return true
+                end
+            elseif not d.used then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---S208 fix round (F4): the words for a second cast on a unit holding the bonus.
+---@param card string
+---@return string
+function NartakSpells.held_words(card)
+    return "already has " .. card .. "'s bonus: a second cast adds nothing"
+end
+
+---S208 fix round (F4): say in chat that `uid` already holds `card`'s bonus (a
+---second cast adds nothing; it still resolves). Called before the new record.
+---@param card string
+---@param uid string
+local function _say_if_held(card, uid)
+    if printToAll and NartakSpells.bonus_held(card, uid) then
+        local u = State.units[uid]
+        printToAll("[" .. card .. "] " .. tostring(u and u.card_name or uid) .. " " .. NartakSpells.held_words(card))
+    end
 end
 
 -- =========================================================
@@ -88,7 +142,7 @@ Spells.DEFINITIONS[NartakSpells.RITUAL] = {
     spell_type = "swift",
     echo_cost = 3,
     effect = "ritual_of_the_bloodfruit",
-    target_filter = "owned_allies",
+    target_filter = "allies",
 }
 
 Spells.DEFINITIONS[NartakSpells.SPEAK] = {
@@ -142,7 +196,10 @@ Spells._effect_base_sid["break_the_striga"] = function(d)
 end
 Spells._effect_builders["break_the_striga"] = _latch_builder(NartakSpells.STRIGA, function(payload)
     local ctx = payload.context
-    return NartakSpells.striga_x(type(ctx) == "table" and ctx.defender_id or nil)
+    if type(ctx) ~= "table" then
+        return 0
+    end
+    return NartakSpells.striga_x(ctx.defender_id, ctx.defender_owner)
 end)
 
 Spells._resolvers["warana"] = function(_def, targets)
@@ -150,6 +207,7 @@ Spells._resolvers["warana"] = function(_def, targets)
     if type(uid) ~= "string" or not State.units[uid] then
         return
     end
+    _say_if_held(NartakSpells.WARANA, uid)
     Spells.arm_activation_effect("warana", { target_id = uid, used = false })
 end
 
@@ -158,6 +216,7 @@ Spells._resolvers["break_the_striga"] = function(_def, targets)
     if type(uid) ~= "string" or not State.units[uid] then
         return
     end
+    _say_if_held(NartakSpells.STRIGA, uid)
     Spells.arm_activation_effect("break_the_striga", { target_id = uid, used = false })
 end
 
@@ -173,6 +232,7 @@ Spells._resolvers["ritual_of_the_bloodfruit"] = function(_def, targets, player_k
     if not unit or unit.owner ~= player_key then
         return
     end
+    _say_if_held(NartakSpells.RITUAL, uid)
     for _, b in ipairs(NartakSpells.RITUAL_BUFFS) do
         Spells.arm_activation_effect("damage_and_buff", {
             target_id = uid,

@@ -259,7 +259,10 @@ abilities `APSkills.can_use_skill`, `get_grantable_skills` and `use_skill_from_g
 and its refusal line, the quiet-point and step lists, Echo of Sarstan, Liastrum Transmuter, the bot's castable list and
 skill menu, the agent's hand rows) inherits through `can_play_spell` / `can_use_skill`. A sub-activation is a fresh
 record: decide whether the parent's ban holds in it (`Actions._saved_activation`). Show it at the HUD
-(`action_context` in `Phases._prompt_action`, the banner in `UI_Decision._show_action_choose_action`).
+(`action_context` in `Phases._prompt_action`, the banner in `UI_Decision._show_action_choose_action`, and drop the
+hint for what is banned). A spell ban also binds skills that PLAY a spell for every unit, not only the banned one: mark
+the definition (`plays_spell`, Spell Recall) so `can_use_skill` never lists it. The agent's note must reach the agent:
+a field the view sets is not shown until `scripts/agent_bridge/core.py` prints it.
 
 ## Known traps
 

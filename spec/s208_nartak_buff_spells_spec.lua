@@ -225,11 +225,11 @@ describe("S208 the definitions", function()
             assert.are.equal(CARD_DB[name].echo_cost, def.echo_cost, name)
             assert.is_nil(def.timing, name .. " has no reaction window")
         end
-        -- the chosen ally: Rites of Might's filter for the two "an ally's next attack" cards; an ally the caster owns
-        -- for Ritual (Raptor's Lift's)
+        -- the chosen ally: Rites of Might's filter for all three. The cards print "an ally", and the July 2026 FAQ
+        -- (Entrap the Mind) calls a controlled enemy "just an ally", so a controlled unit is a legal target.
         assert.are.equal(Spells.DEFINITIONS[RITES].target_filter, Spells.DEFINITIONS[WARANA].target_filter)
         assert.are.equal("allies", Spells.DEFINITIONS[STRIGA].target_filter)
-        assert.are.equal("owned_allies", Spells.DEFINITIONS[RITUAL].target_filter)
+        assert.are.equal("allies", Spells.DEFINITIONS[RITUAL].target_filter)
         assert.are.equal(2, Spells.DEFINITIONS[WARANA].harvest)
         assert.is_nil(Spells.DEFINITIONS[STRIGA].harvest)
         -- not a damage spell (Legacies' damage list: Rites of Might is not either)
@@ -474,6 +474,29 @@ describe("S208 Ritual of the Bloodfruit", function()
         Spells._resolvers["ritual_of_the_bloodfruit"](Spells.DEFINITIONS[RITUAL], { "e" }, "player1")
         assert.are.equal(n, #records())
         assert.are.same({ 0, 6, 2 }, stats("e"))
+    end)
+
+    it("fix round F4: a second cast on an ally holding a bonus is said in chat (and still resolves)", function()
+        local function said_held(name)
+            for _, m in ipairs(said) do
+                if m:find("already has " .. name .. "'s bonus: a second cast adds nothing", 1, true) then
+                    return true
+                end
+            end
+            return false
+        end
+        board()
+        cast("player1", RITUAL, { "a" })
+        assert.is_false(said_held(RITUAL), "control: the first cast says nothing of it")
+        cast("player1", RITUAL, { "a" })
+        assert.is_true(said_held(RITUAL), table.concat(said, " | "))
+        for _, name in ipairs({ WARANA, STRIGA }) do
+            local def = Spells.DEFINITIONS[name]
+            Spells._resolvers[def.effect](def, { "b" }, "player1")
+            assert.is_false(said_held(name), name .. ": control")
+            Spells._resolvers[def.effect](def, { "b" }, "player1")
+            assert.is_true(said_held(name), name)
+        end
     end)
 
     it("R5. a reload keeps the three bonuses; the activation's end then removes them", function()

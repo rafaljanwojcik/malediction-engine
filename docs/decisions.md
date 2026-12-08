@@ -611,6 +611,17 @@ ACC." Code: `lua/effects/nartak_spells.lua`. Guarded by `spec/s208_nartak_buff_s
   activation" is the current activation. Three named stat records (`damage_and_buff`, POW is `pow_mod`), cleaned at
   the activation's end, dropped by a reload if the ally is gone, and rebuilt by a reload otherwise. +2 SPD in the middle
   of a move follows Forced March and Raptor's Lift: the move check reads the buffed SPD.
+- **Ritual's "an ally" uses the `allies` filter**, the same as Warana, Break the Striga and Rites of Might (fix
+  round, F6; the builder first used `owned_allies`). The difference (`Phases._get_valid_spell_targets`): `allies` is
+  every unit the caster's seat controls, `owned_allies` drops a unit the seat controls but does not own (an enemy
+  taken through Entrap the Mind, `_entrapped_true_owner`). The card prints "an ally", not "an ally you own", and the
+  July 2026 FAQ (Entrap the Mind) calls a controlled enemy "just an ally", so a controlled unit is a legal target.
+  Raptor's Lift prints "an ally" too and still uses `owned_allies`; that older card is left as it is and noted for
+  the owner.
+- **Same-name bonuses apply once** (fix round, F4): a second Warana / Break the Striga on a unit whose latch is
+  unspent, or a second Ritual on a unit holding its buffs, adds nothing. The cast stays legal; the resolver says so in
+  chat ("... already has Warana's bonus: a second cast adds nothing"), the agent view's cast step carries it as a
+  note (`AB.held_notes`), and the bot never plans it (`NartakSpells.bonus_held`, read by the three cast plans).
 
 Builder's rulings of 2026-12-08, Nar'Tak deck stage 12 (Speak no Evil; the owner may overturn). "Choose an enemy that
 is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played." Code:
@@ -632,6 +643,8 @@ the resolver in `lua/effects/nartak_spells.lua`; the ban's readers `Spells.spell
 - **Spell Immunity**: if the chosen enemy ignores the spell, the whole spell is ignored (no ban at all).
 - **A sub-activation** (Last Wail, Entrap the Mind) happens during the banned activation: no spell may be played in
   it. The ability ban stays with the chosen unit, so another unit's sub-activation may use its abilities.
+  A skill that PLAYS a spell (Spell Recall, `plays_spell`) is not offered to any unit under the ban
+  (`APSkills.can_use_skill`, fix round F2); Discharge Spell discards a spell and plays none, so another unit keeps it.
 - **The bot** casts it (Normal and Hard) when the activating enemy has an AP skill to deny, or its owner holds at least
   `Bot.SPEAK_MIN_HAND` (2) cards and `Bot.SPEAK_MIN_ECHO` (2) echo. The hand's count is public; its cards are never
   read.

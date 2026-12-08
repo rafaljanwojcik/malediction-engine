@@ -381,6 +381,40 @@ describe("S208 SN3 -- (b) no spell is played, by either player, through any door
         Actions.end_sub_activation()
     end)
 
+    it("fix round F2: Spell Recall is never offered under the ban; the same unit's Spell Focus is (control)", function()
+        local function names(list)
+            local out = {}
+            for _, s in ipairs(list) do
+                out[s.skill_name] = true
+            end
+            return out
+        end
+        local function sub_skills()
+            card_unit("rc", "player1", { 6, 1, 6 }, RAIDER, { "Spell Recall", "Spell Focus" })
+            State.players.player1.discard = { HEAL }
+            Actions.begin_sub_activation("rc", 2, {})
+            local avail = names(APSkills.get_available_skills("rc"))
+            local recall = APSkills.can_use_skill("rc", "Spell Recall")
+            local focus = APSkills.can_use_skill("rc", "Spell Focus")
+            Actions.end_sub_activation()
+            return avail, recall, focus
+        end
+        board({ no_speak = true })
+        answers({})
+        activate("act")
+        local avail0, recall0 = sub_skills()
+        assert.is_true(recall0.valid, "control: no ban, Spell Recall is usable: " .. tostring(recall0.reason))
+        assert.is_truthy(avail0["Spell Recall"], "control: listed")
+        reset_all()
+        banned()
+        local avail1, recall1, focus1 = sub_skills()
+        assert.is_false(recall1.valid)
+        assert.are.equal(REASON, recall1.reason)
+        assert.is_nil(avail1["Spell Recall"], "not listed under the ban")
+        assert.is_true(focus1.valid, "a skill that plays no spell stays usable: " .. tostring(focus1.reason))
+        assert.is_truthy(avail1["Spell Focus"])
+    end)
+
     it("Runefold: the replay list is empty under the ban; control: it lists the spell", function()
         board({ no_speak = true })
         answers({})
@@ -517,11 +551,14 @@ describe("S208 SN6 -- the HUD and the undriven bot seat", function()
         local ctx0, text0 = menu_text()
         assert.is_nil(ctx0)
         assert.is_falsy(text0:find("SPEAK NO EVIL", 1, true), text0)
+        assert.is_truthy(text0:find("Drop spell=Cast", 1, true), "control: the cast hint without a ban")
         reset_all()
         banned()
         local ctx1, text1 = menu_text()
         assert.are.equal("unit", ctx1, "the active unit is the chosen enemy")
         assert.is_truthy(text1:find("SPEAK NO EVIL — no spells, no action abilities", 1, true), text1)
+        assert.is_falsy(text1:find("Drop spell=Cast", 1, true), "fix round F5: no cast hint under the ban")
+        assert.is_truthy(text1:find("Drop unit=Move, Click target=Attack", 1, true), text1)
         -- a sub-activation of another unit: spells only
         card_unit("s2", "player1", { 5, 1, 5 }, SHAMAN)
         Actions.begin_sub_activation("s2", 2, {})
@@ -529,6 +566,7 @@ describe("S208 SN6 -- the HUD and the undriven bot seat", function()
         Actions.end_sub_activation()
         assert.are.equal("spells", ctx2)
         assert.is_truthy(text2:find("[SPEAK NO EVIL — no spells this activation]", 1, true), text2)
+        assert.is_falsy(text2:find("Drop spell=Cast", 1, true), "fix round F5: the spells-only banner too")
     end)
 
     it("an undriven bot seat is never asked: the window declines, the card stays in hand", function()

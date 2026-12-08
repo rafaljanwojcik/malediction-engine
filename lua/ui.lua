@@ -6238,7 +6238,10 @@ function UI_Decision._show_action_choose_action(d)
     elseif ctx.speak_no_evil then
         sm_prefix = "[SPEAK NO EVIL — no spells this activation] | " .. sm_prefix
     end
-    local text = sm_prefix .. mode_prefix .. "Drop unit=Move, Click target=Attack, Drop spell=Cast"
+    -- S208 fix round (F5): under the ban no spell can be played, so the hint does not offer the cast
+    local hint = ctx.speak_no_evil and "Drop unit=Move, Click target=Attack"
+        or "Drop unit=Move, Click target=Attack, Drop spell=Cast"
+    local text = sm_prefix .. mode_prefix .. hint
     -- Show "Undo Last" only when an undo snapshot is available — saves the
     -- player a click in the common case where there's nothing to revert.
     local undo_label = State.undo_available and "Undo Last" or nil

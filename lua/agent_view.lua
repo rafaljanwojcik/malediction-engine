@@ -11021,6 +11021,35 @@ do
         return "X (spells in the defender's owner's discard, read at the attack): " .. table.concat(parts, ", ")
     end
 
+    ---S208 fix round (F4): for each Nar'Tak buff spell in `seat`'s hand (Warana, Break the Striga, Ritual of the
+    ---Bloodfruit), the units that already hold its bonus (NartakSpells.bonus_held): a second cast on one adds
+    ---nothing (same-name bonuses apply once). { [card] = note } for the cast step, or nil. The cast stays legal.
+    ---@return table|nil
+    function AB.held_notes(seat)
+        local pl = State.players[seat]
+        if not (pl and NartakSpells and NartakSpells.bonus_held) then
+            return nil
+        end
+        local out = nil
+        local done = {}
+        for _, card in ipairs(pl.hand or {}) do
+            if NartakSpells.BONUS_KIND[card] and not done[card] then
+                done[card] = true
+                local codes = {}
+                for _, tid in ipairs(all_ids_sorted()) do
+                    if NartakSpells.bonus_held(card, tid) then
+                        codes[#codes + 1] = AB.code(tid)
+                    end
+                end
+                if #codes > 0 then
+                    out = out or {}
+                    out[card] = table.concat(codes, ", ") .. " " .. NartakSpells.held_words(card)
+                end
+            end
+        end
+        return out
+    end
+
     ---S208: the Speak no Evil ban in force at this activation, as words, or nil.
     ---@return string|nil
     function AB.speak_no_evil_note()
@@ -17782,6 +17811,13 @@ do
             if okx and xs then
                 res.grant_notes = res.grant_notes or {}
                 res.grant_notes[NartakSpells.STRIGA] = xs
+            end
+            -- S208 fix round (F4): a unit that already holds a buff spell's bonus (a second cast adds nothing)
+            local okh, hn = pcall(AB.held_notes, item.pk)
+            for card, note in pairs(okh and hn or {}) do
+                res.grant_notes = res.grant_notes or {}
+                local cur = res.grant_notes[card]
+                res.grant_notes[card] = cur and (cur .. "; " .. note) or note
             end
             -- S208: the Speak no Evil ban in force (no cast row; the hand rows say why)
             local okb, bw = pcall(AB.speak_no_evil_note)
