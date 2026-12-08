@@ -1133,7 +1133,11 @@ describe("S30 drop paths", function()
                     #resolved,
                     "a standee dropped during a swift window must not commit a move; got " .. #resolved
                 )
-                assert.are.equal(0, #said, "and must stay silent; saw: " .. table.concat(said, " | "))
+                -- Owner fix 2026-12-08: the standee is put back where the
+                -- engine has it (hot seat too) and the dropper is told why,
+                -- once -- it used to stay silent and leave it where it fell.
+                assert.are.equal(1, #said, "one line; saw: " .. table.concat(said, " | "))
+                assert.is_truthy(said[1]:find("Finish the current prompt first", 1, true), said[1])
                 assert.are.equal(0, #returned)
             end)
         end)

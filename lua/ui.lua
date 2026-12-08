@@ -8063,6 +8063,14 @@ local function _slot_entries(options)
     return entries
 end
 
+---Owner fix 2026-12-08: " (1 option)" / " (N options)" for a slot prompt
+---(it read "(1 options)" on Fervor's amount).
+---@param n integer
+---@return string
+function UI_Decision._option_count_text(n)
+    return " (" .. tostring(n) .. ((n == 1) and " option)" or " options)")
+end
+
 ---HUD prompt + card-pick panel for a MODE slot of the S29 answer protocol.
 ---A mode slot is a fixed option list authored on the def -- Rites of Healing's
 ---"single" / "multi", which its resolver reads out of targets[1]. Two-option
@@ -8074,7 +8082,7 @@ function UI_Decision._show_spell_slot_mode(d)
     local ctx = d.context or {}
     local entries = _slot_entries(ctx.options)
     _show_pick_prompt(
-        _compelled_text(ctx, (ctx.prompt or ctx.card_name or "CHOOSE") .. " (" .. #entries .. " options)"),
+        _compelled_text(ctx, (ctx.prompt or ctx.card_name or "CHOOSE") .. UI_Decision._option_count_text(#entries)),
         (ctx.prompt or ctx.card_name or "CHOOSE") .. " — no option is available.",
         "Cancel",
         "CHOOSE ONE",
@@ -8258,7 +8266,10 @@ function UI_Decision._show_spell_slot_number(d)
     local ctx = d.context or {}
     local entries = _slot_entries(ctx.options)
     _show_pick_prompt(
-        _compelled_text(ctx, (ctx.prompt or ctx.card_name or "CHOOSE AN AMOUNT") .. " (" .. #entries .. " options)"),
+        _compelled_text(
+            ctx,
+            (ctx.prompt or ctx.card_name or "CHOOSE AN AMOUNT") .. UI_Decision._option_count_text(#entries)
+        ),
         (ctx.prompt or ctx.card_name or "CHOOSE AN AMOUNT") .. " — no amount is available.",
         "Cancel",
         "CHOOSE AMOUNT",

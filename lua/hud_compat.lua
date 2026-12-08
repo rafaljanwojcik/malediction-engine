@@ -435,11 +435,28 @@ local ACTIVATING_LABEL = {
 ---resync_activated_labels forgets everything first and sweeps every standee.
 HudCompat._labelled = {}
 
+---Owner fix 2026-12-08: the standees whose marker is held off because an
+---engine click button (Activate / Target / Melee / Ranged / Claim, painted by
+---Bridge's unit-button painters) sits on them, by the same key as
+---HudCompat._labelled. The marker floats at y = 2.9 straight above those
+---buttons (y = 2) at the same x and z, so from a top-down camera it covered
+---them: a click on the middle of a Target landed on the do-nothing marker.
+---While a key is here every paint is recorded in HudCompat._label_wanted
+---instead of drawn; HudCompat.show_label paints the last one recorded.
+HudCompat._label_hidden = {}
+
+---The paint each held-off standee would carry now: { activated, activating }
+---(set_activated's own arguments, so `activating` nil still decides from
+---State.current_activation at the time it is finally painted).
+HudCompat._label_wanted = {}
+
 ---S193 review R-RG2: forget every tracked marker (a new game, the manual
 ---hand-over: Setup.reset_logical_state). Every standee then reads unknown, so
 ---its next paint sweeps it first.
 function HudCompat.reset_labels()
     HudCompat._labelled = {}
+    HudCompat._label_hidden = {}
+    HudCompat._label_wanted = {}
 end
 
 ---The tracker key for a standee: its GUID, or the object itself when it has
@@ -520,6 +537,12 @@ function HudCompat._paint_activated_label(obj, activated, activating)
     end
     local ok = pcall(function()
         local key = _label_key(obj)
+        -- Owner fix 2026-12-08: held off under an engine click button --
+        -- remember the paint, draw nothing (HudCompat.show_label draws it).
+        if HudCompat._label_hidden[key] then
+            HudCompat._label_wanted[key] = { activated = activated and true or false, activating = activating }
+            return
+        end
         local want = false
         if activated then
             if activating == nil then
@@ -559,6 +582,83 @@ function HudCompat._paint_activated_label(obj, activated, activating)
         HudCompat._labelled[key] = want
     end)
     return ok
+end
+
+---The paint a standee carries now, as set_activated arguments: what this
+---module last drew on it, or -- unknown (never painted since a load) -- the
+---unit's State (`exhausted`, the plate decided from State.current_activation),
+---which is what resync_activated_labels would paint.
+---@param key any _label_key(obj)
+---@return table { activated, activating }
+local function _label_now(key)
+    local had = HudCompat._labelled[key]
+    if had == "activating" then
+        return { activated = true, activating = true }
+    elseif had == "activated" then
+        return { activated = true, activating = false }
+    elseif had == false then
+        return { activated = false }
+    end
+    for _, unit in pairs((State and State.units) or {}) do
+        if unit and unit.guid ~= nil and unit.guid == key then
+            return { activated = unit.exhausted and true or false, activating = nil }
+        end
+    end
+    return { activated = false }
+end
+
+---Owner fix 2026-12-08: hold the marker off `obj` while an engine click
+---button is on it (Bridge's unit-button painters call this after painting
+---one). The marker is taken off now; every later paint is recorded instead of
+---drawn until HudCompat.show_label. A standee already held off is left alone
+---(no button read: a repaint of the same prompt touches nothing). Never raises.
+---@param obj userdata|table
+---@return boolean ok
+function HudCompat.hide_label(obj)
+    if not obj then
+        return false
+    end
+    return pcall(function()
+        local key = _label_key(obj)
+        if HudCompat._label_hidden[key] then
+            return
+        end
+        local now = _label_now(key)
+        HudCompat._paint_activated_label(obj, false, false)
+        HudCompat._label_hidden[key] = true
+        HudCompat._label_wanted[key] = now
+    end)
+end
+
+---Owner fix 2026-12-08: the click buttons are off `obj` again -- paint the
+---marker it would carry now (the last paint recorded while it was held off).
+---A standee that was not held off is left alone. Never raises.
+---@param obj userdata|table
+---@return boolean ok
+function HudCompat.show_label(obj)
+    if not obj then
+        return false
+    end
+    return pcall(function()
+        local key = _label_key(obj)
+        if not HudCompat._label_hidden[key] then
+            return
+        end
+        local w = HudCompat._label_wanted[key] or { activated = false }
+        HudCompat._label_hidden[key] = nil
+        HudCompat._label_wanted[key] = nil
+        HudCompat._paint_activated_label(obj, w.activated, w.activating)
+    end)
+end
+
+---Owner fix 2026-12-08: forget a held-off standee whose object is gone (no
+---paint: there is nothing to draw on).
+---@param key any a standee GUID
+function HudCompat.forget_label(key)
+    if key ~= nil then
+        HudCompat._label_hidden[key] = nil
+        HudCompat._label_wanted[key] = nil
+    end
 end
 
 -- Set the model's Activated flag to an ABSOLUTE value, idempotently, and

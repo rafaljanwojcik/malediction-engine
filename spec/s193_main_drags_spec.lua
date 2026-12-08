@@ -297,10 +297,59 @@ describe("S193 S2B 3.1 / 3.2: standee drags", function()
             assert.are.same({}, smooth)
         end)
 
-        it("hot seat: unchanged (left where it fell)", function()
+        -- Owner fix (2026-12-08): seen twice in a vs-bot game (State.hot_seat
+        -- is true there) -- the active unit dragged while Stance's
+        -- ability_choice was up stayed where it fell, lying on another unit.
+        -- A coloured release of a registered standee now goes back in hot
+        -- seat too; a nil-colour (scripted) drop is still left alone.
+        it("hot seat: a coloured drop during a decision that takes no standee goes back", function()
             State.set_hot_seat(true)
             State.pending_decision = { type = "die_roll", player_key = "player1" }
             local o, smooth = generic("act")
+            onObjectDrop("Red", o)
+            assert.are.same({ { 3, 1, 3 } }, smooth)
+            assert.are.equal(0, #resolved)
+        end)
+
+        it("hot seat (vs bot): the active unit dragged during Stance's ability_choice goes back, told once", function()
+            State.set_hot_seat(true)
+            local told = {}
+            Bridge.tell = function(color, msg)
+                table.insert(told, { color = color, msg = msg })
+            end
+            State.pending_decision =
+                { type = "ability_choice", player_key = "player1", context = { source = "Stance", options = {} } }
+            local o, smooth = generic("act")
+            onObjectDrop("Red", o)
+            assert.are.same({ { 3, 1, 3 } }, smooth)
+            assert.are.same({ 3, 1, 3 }, State.units[uid].position, "the engine position is unchanged")
+            assert.are.equal(0, #resolved)
+            assert.are.equal(1, #told, "one line")
+            assert.are.equal("Red", told[1].color)
+            assert.is_truthy(told[1].msg:find("Finish the current prompt first", 1, true), told[1].msg)
+        end)
+
+        it("hot seat: a coloured drop with no decision pending goes back", function()
+            State.set_hot_seat(true)
+            State.pending_decision = nil
+            local o, smooth = generic("act")
+            onObjectDrop("Red", o)
+            assert.are.same({ { 3, 1, 3 } }, smooth)
+        end)
+
+        it("hot seat: the active unit's own move still resolves", function()
+            State.set_hot_seat(true)
+            State.pending_decision = { type = "action_choose_action", player_key = "player1" }
+            local o, smooth = generic("act")
+            onObjectDrop("Red", o)
+            assert.are.equal(1, #resolved)
+            assert.are.same({}, smooth)
+        end)
+
+        it("hot seat: an unregistered object is still left alone", function()
+            State.set_hot_seat(true)
+            State.pending_decision = { type = "die_roll", player_key = "player1" }
+            local o, smooth = generic("prop")
             onObjectDrop("Red", o)
             assert.are.same({}, smooth)
         end)
@@ -310,6 +359,30 @@ describe("S193 S2B 3.1 / 3.2: standee drags", function()
             local o, smooth = generic("act")
             onObjectDrop(nil, o)
             assert.are.same({}, smooth)
+        end)
+
+        it("hot seat, a nil colour (a scripted drop): unchanged", function()
+            State.set_hot_seat(true)
+            State.pending_decision = { type = "ability_choice", player_key = "player1", context = {} }
+            local o, smooth = generic("act")
+            onObjectDrop(nil, o)
+            assert.are.same({}, smooth)
+            State.pending_decision = nil
+            onObjectDrop(nil, o)
+            assert.are.same({}, smooth)
+        end)
+
+        it("online: the decision branch says the same line", function()
+            local told = {}
+            Bridge.tell = function(color, msg)
+                table.insert(told, { color = color, msg = msg })
+            end
+            State.pending_decision = { type = "die_roll", player_key = "player1" }
+            local o, smooth = generic("act")
+            onObjectDrop("Red", o)
+            assert.are.same({ { 3, 1, 3 } }, smooth)
+            assert.are.equal(1, #told)
+            assert.is_truthy(told[1].msg:find("Finish the current prompt first", 1, true), told[1].msg)
         end)
 
         it("an ENGINE move (push / pull / dislocate) is not a drag and moves the snap-back target", function()
