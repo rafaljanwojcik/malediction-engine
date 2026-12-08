@@ -747,6 +747,17 @@ Invigorated), `lua/effects/templates.lua` (Aura of Fear, Unnerve, Mind Drain, `T
   retaliation, and the card attacks that fire `on_attack_outcome` (Trial of Stone, Rebounding Throw, Divine
   Retribution, Tempest Scepter). "Whenever a graze is scored against this unit" names no kind of attack. A graze
   Clean Strike made of a critical graze is a graze; a hit Distract turned into a critical graze is not.
+- **Unnerve fires when the graze defeats the bearer** (session owner's ruling, 2026-12-08). The card says "Whenever a
+  graze is scored against this unit" with no "after the damage resolves" clause; Riposte has that clause, and its FAQ
+  "No" rests on it. Every attack path fires `on_attack_outcome` after the damage and the defeat, and the defeat's
+  removal deregisters the bearer's handlers, so Unnerve also listens on `on_unit_defeated` (fired while the bearer is
+  still in play) and reads the attack from the lethal damage context (`source_context.attack`, or `dealt_for` on
+  Trial of Stone's swings). The attacker's controller discards once per graze (a mark on the attack's result); a
+  lethal hit discards nothing; nothing lingers once the bearer has left play.
+- **A card with no `CARD_DB` row** (an unsupported card in an imported deck, which the deck scan names at the start,
+  S197) is not a spell for Mind Drain or Arcane Precision: it is discarded like any card but costs no echo and adds
+  no Accuracy. This is the engine's convention for an unknown card in a type test (`CARD_DB[name]` nil fails it, as
+  in `Legacies.arks_vision_is_spell`); no behaviour changed.
 - **"The attacker's owner"** (Unnerve) and **"its owner"** (Mind Drain) are the unit's controller when the effect
   happens (`unit.owner`), as Arcane Precision's "your" (S75 F2).
 - **A deck shorter than N discards what it has** (Unnerve and Mind Drain, through `Templates.mill`); an empty deck

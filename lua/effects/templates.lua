@@ -1914,6 +1914,47 @@ end
 ---the attacker's owner (read when the attack resolves) discard the top N cards
 ---of their deck. Queued on the ordered fire's continuations when there is one
 ---(a section 14.4 trigger of the bearer's seat), inline otherwise.
+---
+---A LETHAL graze (owner's ruling 2026-12-08: the card has no "after the damage
+---resolves" clause, unlike Riposte) still discards. Every attack path fires
+---on_attack_outcome only after the damage AND the defeat, and the defeat's
+---removal deregisters the bearer's handlers (Combat.process_defeat ->
+---EffectRegistry.deregister_unit), so the outcome half never sees a bearer the
+---graze killed. The defeat half (`_create_unnerve_defeat_handler`) answers that
+---case on on_unit_defeated, which fires while the bearer and its handlers are
+---still in play. Each half marks the attack's result table
+---(`_unnerve_done[bearer]`), so one graze discards once whichever half sees it.
+---@param effect table
+---@param data table the payload whose continuations (if any) take the discard
+---@param attack table|nil the resolve_attack result (marked once per bearer)
+---@param attacker_id string|nil
+local function _unnerve_fire(effect, data, attack, attacker_id)
+    if type(attack) == "table" then
+        attack._unnerve_done = attack._unnerve_done or {}
+        if attack._unnerve_done[effect.unit_id] then
+            return
+        end
+    end
+    local attacker = attacker_id and State.units[attacker_id]
+    local pk = attacker and attacker.owner
+    if not pk or not State.units[effect.unit_id] then
+        return
+    end
+    if type(attack) == "table" then
+        attack._unnerve_done[effect.unit_id] = true
+    end
+    local n = effect.level or 2
+    if type(data.continuations) == "table" then
+        table.insert(data.continuations, function(done)
+            Templates.mill(pk, n, "Unnerve", function()
+                done()
+            end)
+        end)
+    else
+        Templates.mill(pk, n, "Unnerve")
+    end
+end
+
 ---@param effect table
 ---@return function
 local function _create_unnerve_handler(effect)
@@ -1928,21 +1969,31 @@ local function _create_unnerve_handler(effect)
         if rt ~= "graze" then
             return
         end
-        local attacker = data.attacker_id and State.units[data.attacker_id]
-        local pk = attacker and attacker.owner
-        if not pk or not State.units[effect.unit_id] then
+        _unnerve_fire(effect, data, data.result, data.attacker_id)
+    end
+end
+
+---The defeat half of Unnerve: the bearer defeated by the damage of an attack
+---that scored a graze against it. The lethal damage context names the attack
+---(`source_context.attack` on every attack path, the retaliation's included;
+---`dealt_for` on Trial of Stone's swings) and its attacker (`source_unit_id`).
+---@param effect table
+---@return function
+local function _create_unnerve_defeat_handler(effect)
+    return function(data)
+        if type(data) ~= "table" or data.unit_id ~= effect.unit_id then
             return
         end
-        local n = effect.level or 2
-        if type(data.continuations) == "table" then
-            table.insert(data.continuations, function(done)
-                Templates.mill(pk, n, "Unnerve", function()
-                    done()
-                end)
-            end)
-        else
-            Templates.mill(pk, n, "Unnerve")
+        local lc = data.lethal_context
+        if type(lc) ~= "table" then
+            return
         end
+        local sc = type(lc.source_context) == "table" and lc.source_context or nil
+        local attack = (sc and type(sc.attack) == "table" and sc.attack) or lc.dealt_for
+        if type(attack) ~= "table" or attack.result_type ~= "graze" then
+            return
+        end
+        _unnerve_fire(effect, data, attack, lc.source_unit_id)
     end
 end
 
@@ -4770,6 +4821,13 @@ function Templates.register_effect(effect)
         -- S211: the outcome event (every attack resolution), merged into the
         -- attack emitters' ordered fire (Combat.OUTCOME_ALSO).
         on("on_attack_outcome", _create_unnerve_handler(effect), {
+            source_id = effect.source_id,
+            owner = effect.owner,
+            priority = 3,
+        })
+        -- 2026-12-08 (owner's ruling): a graze that defeats the bearer, seen
+        -- before the removal deregisters both halves.
+        on("on_unit_defeated", _create_unnerve_defeat_handler(effect), {
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 3,

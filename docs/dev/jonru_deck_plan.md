@@ -173,6 +173,7 @@ door before 11.
 | 10 | Drained | Every deploy, spell deploys included | text | yes |
 | 11 | Mind Drain | Each Corpseleech triggers; a short deck discards what it has; one or more spells lose 2 echo once | FAQ Dire, Noxious Fumes | fairly |
 | 12 | Unnerve | Graze only, not a critical graze; a prevented graze counts | owner's Riposte ruling 2026-11-17 | fairly |
+| 12b | Unnerve | A graze that defeats the bearer still discards (once) | **owner's ruling 2026-12-08**: no "after the damage resolves" clause (Riposte has one) | yes |
 | 13 | Aura of Fear 3 | With Vorendal's 2 the highest applies once (-3) | same ability twice | yes |
 | 14 | Echoing | A banish from any zone in the action phase counts, for the card's owner; defeat plus banish gives 2 once | the deck calls a card in a pile "a unit" | **least sure** |
 | 15 | Salvage the Flesh | The seat whose effect banishes; one heal per event; any owned ally; bids never count | text | fairly |

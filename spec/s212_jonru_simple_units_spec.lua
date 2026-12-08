@@ -253,6 +253,57 @@ describe("S212 MD -- Mind Drain", function()
         assert.are.equal(1, State.players.player1.echo)
     end)
 
+    it("MD2b. a milled swift alone is a spell: 2 echo lost", function()
+        State.players.player1.deck = { SWIFT, FILLER, FILLER }
+        card_unit("cl", "player2", { 1.6, 1, 0 }, LEECH)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        activate("x")
+        assert.are.same({ SWIFT, FILLER }, State.players.player1.discard)
+        assert.are.equal(3, State.players.player1.echo)
+    end)
+
+    it("MD2c. a card with no CARD_DB row (unsupported, imported) is not a spell: no echo lost", function()
+        local UNKNOWN = "S212 Unknown Spell"
+        assert.is_nil(CARD_DB[UNKNOWN], "fixture: no row")
+        State.players.player1.deck = { UNKNOWN, FILLER, FILLER }
+        card_unit("cl", "player2", { 1.6, 1, 0 }, LEECH)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        activate("x")
+        assert.are.same({ UNKNOWN, FILLER }, State.players.player1.discard, "it is still discarded")
+        assert.are.equal(5, State.players.player1.echo)
+    end)
+
+    it("MD5b. two Corpseleeches: each queues its own trigger, ordered before any card moves", function()
+        local orders, deck_at_order = 0, nil
+        State._decision_auto_resolver = function(d)
+            if d.type == "concurrent_trigger_order" then
+                orders = orders + 1
+                deck_at_order = #State.players.player1.deck
+                return d.context.options[1].value
+            end
+            if d.type == "concurrent_trigger_side" then
+                return d.context.initiative_player
+            end
+            return nil
+        end
+        State.players.player1.deck = { CHANNEL, FILLER, FILLER, FILLER, FILLER }
+        card_unit("cl1", "player2", { 1.6, 1, 0 }, LEECH)
+        card_unit("cl2", "player2", { -1.6, 1, 0 }, LEECH)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        -- the async arm (a completion callback): the activation-start fire seeds continuations
+        State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+        Engagement.update()
+        local done = 0
+        Actions.begin_activation("x", function()
+            done = done + 1
+        end)
+        assert.are.equal(1, done, "the activation start finished")
+        assert.are.equal(1, orders, "one 14.4 order prompt for the two Mind Drains")
+        assert.are.equal(5, deck_at_order, "no card had moved when the order was asked")
+        assert.are.equal(4, #State.players.player1.discard)
+        assert.are.equal(3, State.players.player1.echo, "only the first trigger milled a spell")
+    end)
+
     it("MD6. not engaged, or an ally of the Corpseleech activating: nothing", function()
         card_unit("cl", "player2", { 6, 1, 0 }, LEECH)
         card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
@@ -292,6 +343,33 @@ describe("S212 IV -- Invigorated", function()
         local r = Combat.resolve_attack("h", "e", "melee", 19)
         assert.are.equal("hit", r.result_type)
         assert.are.equal(3 + 1, r.damage)
+    end)
+
+    -- decisions.md (builder's rulings 2026-12-08): under Spirit Master, Invigorated reads the Spirit that attacks, as
+    -- Berserk does (July 2026 FAQ p32, SPIRIT MASTER + BERSERK).
+    local GRIZA = "Griza, Lingering Wound" -- Spirit Master 1, POW 5/3, HP 14 (a Spirit)
+    local REVENANT = "Armored Revenant" -- a Spirit, HP 12
+    local function spirit_board(master_hp, spirit_hp)
+        card_unit("M", "player1", { 0, 1, 0 }, GRIZA, master_hp)
+        table.insert(State.units.M.skills, { name = "Invigorated", level = 1 })
+        EffectRegistry.register_unit_skills("M")
+        card_unit("P", "player1", { 3, 1, 0 }, REVENANT, spirit_hp)
+        card_unit("A", "player2", { 4.6, 1, 0 }, RAIDER)
+        activate("M")
+        Combat._die_override = 15 -- 15 + 4 vs DEF 12: a hit, POW 5
+        Combat._die_override_persist = true
+    end
+
+    it("IV3. Spirit Master: master below half, Spirit above half -- +1 (6 damage)", function()
+        spirit_board(5, 12)
+        APSkills.use_skill("M", "Spirit Master", { "P", "A" }, function() end)
+        assert.are.equal(12 - 6, State.units.A.health, chat())
+    end)
+
+    it("IV4. Spirit Master: master above half, Spirit below half -- no +1 (5 damage)", function()
+        spirit_board(14, 5)
+        APSkills.use_skill("M", "Spirit Master", { "P", "A" }, function() end)
+        assert.are.equal(12 - 5, State.units.A.health, chat())
     end)
 end)
 
@@ -442,6 +520,29 @@ describe("S212 USE -- the harness counts mills", function()
         assert.are.equal(2, res.player1["milled:Mind Drain"])
         assert.is_nil(res.player2["milled:Mind Drain"])
     end)
+
+    it("U2. it counts the cards that reached the discard: a short deck its one card, a failed take none", function()
+        local U = dofile("scripts/bot_match/usage.lua")
+        U.res = { player1 = {}, player2 = {} }
+        U.install()
+        local real = Phases.mirror_deck_takes_no_shuffle
+        local ok, err = pcall(function()
+            State.players.player1.deck = { FILLER }
+            Templates.mill("player1", 2, "Short", nil)
+            State.players.player2.deck = { FILLER, FILLER }
+            Phases.mirror_deck_takes_no_shuffle = function(_, _, on_done)
+                on_done({ { ok = true }, { ok = false } })
+            end
+            Templates.mill("player2", 2, "Failed", function() end)
+        end)
+        Phases.mirror_deck_takes_no_shuffle = real
+        U.uninstall()
+        local res = U.res
+        U.res = nil
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(1, res.player1["milled:Short"])
+        assert.are.equal(1, res.player2["milled:Failed"], "the failed take did not reach the discard")
+    end)
 end)
 
 -- =========================================================================
@@ -450,5 +551,11 @@ describe("S212 BOT -- the bot's tables", function()
         for _, n in ipairs({ "Mind Drain", "Invigorated", "Drained" }) do
             assert.is_not_nil(Bot._PP.SKILL_TAGS[n], n)
         end
+    end)
+
+    it("B2. the tags are the ones decisions.md names (judgment calls, pinned)", function()
+        assert.are.equal("tarpit", Bot._PP.SKILL_TAGS["Mind Drain"])
+        assert.are.equal("brawler", Bot._PP.SKILL_TAGS["Invigorated"])
+        assert.are.equal("none", Bot._PP.SKILL_TAGS["Drained"])
     end)
 end)
