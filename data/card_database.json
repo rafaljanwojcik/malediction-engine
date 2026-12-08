@@ -9534,8 +9534,7 @@
         "Beast"
       ],
       "echo_cost": 2,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Striga Hunter",
@@ -9761,8 +9760,7 @@
         "Oerikan"
       ],
       "echo_cost": 4,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Anga Ravager",

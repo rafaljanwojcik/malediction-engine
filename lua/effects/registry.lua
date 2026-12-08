@@ -7,6 +7,11 @@ EffectRegistry._effects = {} -- source_id -> effect_entry
 EffectRegistry._by_unit = {} -- unit_id -> {source_id, ...}
 EffectRegistry._suspended = {} -- S130: source_id -> true while a Spirit Master loan suspends it
 EffectRegistry._open_loans = {} -- S143: restore fn -> true while a Spirit Master loan is open
+-- S203: bumped by every lasting write of the effect store (register, deregister; grant / ungrant and the loans go
+-- through them), so a memo keyed on the board (Movement._board_snapshot) sees a skill gained or lost in place (a
+-- granted Spotter). The Spirit Master view (with_spirit_master_view) writes in place and puts everything back, so it
+-- does not bump: it sets the movement query memo aside for its duration instead (fix round F4).
+EffectRegistry._gen = 0
 
 -- =========================================================
 -- S43 / CA-50: WHY an item moved
@@ -107,6 +112,7 @@ function EffectRegistry.register(opts)
     }
 
     EffectRegistry._effects[opts.source_id] = entry
+    EffectRegistry._gen = (EffectRegistry._gen or 0) + 1
 
     -- Track by unit
     if not EffectRegistry._by_unit[opts.unit_id] then
@@ -149,6 +155,7 @@ function EffectRegistry.deregister(source_id)
 
     -- Remove from _effects
     EffectRegistry._effects[source_id] = nil
+    EffectRegistry._gen = (EffectRegistry._gen or 0) + 1
 
     -- Remove from _by_unit
     local unit_sources = EffectRegistry._by_unit[unit_id]
@@ -485,12 +492,27 @@ function EffectRegistry.with_spirit_master_view(master_id, proxy_id, fn)
         list[#list + 1] = sid
     end
     EffectRegistry._by_unit[proxy_id] = list
+    -- S203 fix round (F4): the movement query memo is SET ASIDE for the view
+    -- (as AB.setup_hypo does), not flushed: inside it no memo is open, so
+    -- nothing is served from before and nothing computed under the swapped
+    -- registry is kept; after it the registry is put back exactly (the same
+    -- entry tables, list object and marks; `_effects` and `_gen` untouched),
+    -- so the memo's answers from before are still exact and it is put back.
+    -- A real write inside `fn` (register / deregister) bumps `_gen` as ever,
+    -- and the memo's next read then flushes.
+    local memo = Movement and Movement._query_memo
+    if Movement then
+        Movement._query_memo = nil
+    end
     local ok, result = pcall(fn)
     EffectRegistry._by_unit[proxy_id] = saved_list
     for i = #saved, 1, -1 do
         local s = saved[i]
         EffectRegistry._effects[s.sid] = s.eff
         EffectRegistry._suspended[s.sid] = s.susp
+    end
+    if Movement then
+        Movement._query_memo = memo
     end
     if not ok then
         error(result, 0)
@@ -1458,6 +1480,10 @@ EffectRegistry.BUILTIN_SKILLS = {
     -- S199 (Nar'Tak stage 2): read by Spells.disruptor_surcharge inside
     -- Spells.get_echo_cost (Intemerate Charm, Nar'Tak Bluebane).
     ["Disruptor"] = true,
+    -- S203 (Nar'Tak stage 6): read by Movement.spotter_covers (through
+    -- Movement.los_opts_for in the ranged geometry and the charge declaration,
+    -- and in the charge landing's path clause) (Hunter's Scenthound).
+    ["Spotter"] = true,
 }
 
 ---Does the engine have CODE behind this printed skill name? -- the code-truth
@@ -3166,6 +3192,7 @@ end
 
 function EffectRegistry.reset()
     EffectRegistry._effects = {}
+    EffectRegistry._gen = 0
     EffectRegistry._by_unit = {}
     EffectRegistry._suspended = {}
     EffectRegistry._open_loans = {}

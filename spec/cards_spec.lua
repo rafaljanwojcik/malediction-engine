@@ -39,14 +39,15 @@ after_each(function()
 end)
 
 describe("CARD_DB", function()
-    it("has 217 entries", function()
+    it("has 219 entries", function()
         -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198) + Intemerate Charm (S199)
-        -- + Anga Ravager and Knight of the Takras (S200) + Nar'Tak Bluebane (S201)
+        -- + Anga Ravager and Knight of the Takras (S200) + Nar'Tak Bluebane (S201) + Anga Pummeler (S202)
+        -- + Hunter's Scenthound (S203)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(217, count)
+        assert.are.equal(219, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -219,14 +220,14 @@ describe("CARD_DB", function()
 end)
 
 describe("SKILL_DB", function()
-    it("has 134 entries", function()
+    it("has 136 entries", function()
         -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34) + Relentless (S198) + Disruptor (S199)
-        -- + Stance (S200) + Rushdown (S201)
+        -- + Stance (S200) + Rushdown (S201) + Tremor (S202) + Spotter (S203)
         local count = 0
         for _ in pairs(SKILL_DB) do
             count = count + 1
         end
-        assert.are.equal(134, count)
+        assert.are.equal(136, count)
     end)
 
     it("Ambush has ap_cost 0 and level descriptions", function()

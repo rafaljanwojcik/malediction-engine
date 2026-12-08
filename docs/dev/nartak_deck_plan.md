@@ -87,6 +87,34 @@ target) and OR it into both reads. For the charge path add an `ignore_units` opt
 terrain, so it cannot be reused; Overrun's path is the closest precedent). The landing must still be free of
 models. The memoised path predicates key on the exclude set and need care.
 
+*As built (stage 6, 2026-12-08), corrections to the paragraph above:*
+- **One read for both line-of-sight sites.** `Movement.los_opts_for(attacker, target)` returns
+  `{ ignore_units = true }` for Pinpoint or a covering Spotter. `Combat.validate_attack_geometry` (ranged) and
+  `Movement._validate_charge_raw` (the declaration) call it, so every composed reader inherits it: the attack
+  buttons (`Phases._get_valid_attack_targets`), `Movement.validate_charge`, `charge_landing_point`,
+  `charge_door_landing`, `Phases._charge_landing`, reactive charges, `Bot.legal_actions` and Shifting Winds.
+- **`Movement.spotter_covers(attacker, target)`**: the target is an enemy of the attacker, and a unit of the
+  attacker's owner with Spotter (itself included) at more than 0 health and not mid-defeat is within 6 inches of
+  the target by rim distance AND in line of effect with it (`Movement.is_within`, the July rulebook p11 measurement
+  rule, as Disruptor and Catalyst). Read at validation. Corrected in review: stage 6 first shipped plain distance
+  (`Movement.is_within_distance`), on the premise that the units Spotter ignores would cut line of effect; units
+  and husks never cut line of effect in this engine (only tall terrain does), so tall terrain between the
+  Scenthound and the target now switches it off. Terrain is in the memo's board snapshot, so a wall placed while a
+  memo is open is seen.
+- **The path.** `has_clear_charge_path`'s `opts.ignore_units` skips the unit sweep only. In
+  `validate_charge_destination` a walker covered by a Spotter passes it, and then clause 4 (until now flyers only)
+  checks the landing against models and husks, the target excluded (clause 3 already allows up to 0.5 inches into
+  the target). A plain move and Pinpoint's charge path are unchanged.
+- **The memo was stale for in-place grants**, Pinpoint's included: `_board_same` compared only the identity of
+  `EffectRegistry._effects`. `EffectRegistry._gen` is now bumped on every register and deregister, and the board
+  snapshot compares it. (Fix round F4: the Spirit Master view first bumped it on the way in and out, flushing the
+  whole memo twice per pair check; it now sets the memo aside while it is open and bumps nothing, since it puts the
+  registry back exactly. `spec/s143_spirit_master_spec.lua` LOAN7 to LOAN9.)
+- **Bot and agent.** No new kind: the legal list comes from the engine's doors. The fire-post planner
+  (`PP.fire_post`) and the agent's `AB.los_blockers_tail` / `AB.own_line_block_stop` read `los_opts_for`.
+  `PP.SKILL_TAGS.Spotter = "none"`; the Scenthound's job tags come from its stats (flanker, mobile, screen,
+  cannot_claim from Clumsy). `PP.s177_charge_lines` still ignores Pinpoint and Spotter (a heuristic, left as is).
+
 **Disruptor (M)**, `BUILTIN_SKILLS`, read in `Spells.get_echo_cost`, added before the free-cast override so a
 free cast stays free and reducers apply to the raised price. Condition at the moment of pricing: a bearer the
 caster does not own, and the active unit is that bearer or an enemy of the bearer within 3 inches. Check the doors
@@ -204,6 +232,24 @@ even when the defender holds no spell: skipping the prompt would reveal the hand
 
 **Tremor (S to M)**, `APSkills.DEFINITIONS`. Victim list as Relocate; damage then push as Heartstab Blast (farthest
 first, push survivors with `Movement.force_push`). The push is exactly 2 inches: no Knockback prompt.
+
+*As built (stage 5, 2026-12-08), corrections to the paragraph above:*
+- **Heartstab Blast is not the precedent for the order.** It interleaves damage and push and asks no order. Tremor
+  deals all its damage first, in its owner's order through `Spells._damage_in_caster_order` (Cataclysmic Blast's
+  pick, a compelled `action_select_spell_target`), then pushes the survivors, farthest first.
+  `_damage_in_caster_order` gained an `opts` argument: `killer_id` (the Pummeler is credited), `label` (the prompt
+  names Tremor) and `order_pick` (put on the prompt's context by `Phases._prompt_spell_target`, so the bot and the
+  agent know a non-spell pick).
+- **Definition** `Tremor = { ap_cost = 1, effect = "tremor", push = 2 }`; `APSkills.tremor_victims(uid)` is every
+  other unit with `Movement.is_nearby`. Damage is the level (`source_unit_id` set, so Relentless applies). Pushes go
+  away from where the Pummeler stood when it used Tremor. Usable with no victims. A reload at the order prompt is
+  class B: the rest of the effect is lost and the menu comes back.
+- **Bot.** A new kind `SKILL_KINDS.Tremor = "area"`: `Bot.tremor_gain` counts min(level, health) per victim; it is
+  offered when it hits an enemy and takes more enemy than own health. The menu puts it before the attacks only
+  with the activation's last AP or when there is no attack (the push carries the target out of reach).
+  `_damage_order_answers` reads `order_pick`. `PP.SKILL_TAGS.Tremor = "brawler"`.
+- **Agent.** The Tremor row names who it hits now; `AB.skill_useless` says "no other unit nearby"; the order prompt
+  says it is Tremor's.
 
 **Stance (M)**, `Templates.DEFINITIONS`, a new type on `on_activation_start` (precedents: Necrophage, Unleash,
 Command Beast, all continuations in the ordered fire). The buff is the existing `damage_and_buff` activation
@@ -332,8 +378,8 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 2 | Disruptor (DONE 2026-12-07) | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
 | 3 | Level units and Stance (DONE 2026-12-07) | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
 | 4 | Rushdown (DONE 2026-12-08) | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
-| 5 | Tremor | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
-| 6 | Spotter | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
+| 5 | Tremor (DONE 2026-12-08) | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
+| 6 | Spotter (DONE 2026-12-08) | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
 | 7 | Cost reducers and Discharge | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
 | 8 | Demand Spell and Heavy | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
 | 9 | Spell-played reactions | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua` | the seam at the three doors; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
@@ -392,7 +438,8 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
     forced movement from an enemy source is always ignored, from its own side always accepted (a simplification of
     "may", as Andravon's Protection is simplified). Its own Teleport or a swap it starts is accepted.
 12. **Spotter**: includes the Scenthound itself (FAQ: "an ally" includes itself); units only, not husks; charges
-    and ranged attacks only; Obscuring terrain still applies.
+    and ranged attacks only; Obscuring terrain still applies; the 6 inches needs line of effect from the Scenthound
+    to the target (rulebook measurement rule; corrected in review from "distance only").
 13. **Stone's Dominance**: damage is counted after reduction (FAQ, Trial of Stone); Rend's extra damage counts;
     one attack can trigger both halves.
 14. **Demand Spell**: the defender decides after seeing the roll ("Before resolving damage").

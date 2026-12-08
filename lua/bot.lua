@@ -7020,7 +7020,58 @@ do
         -- bot always prefers it over the plain charge. The extra attack is the
         -- cleave_attack prompt (Bot.SPECIFIC.cleave_attack: the best target).
         ["Rushdown"] = "charge",
+        -- S202 (Nar'Tak stage 5): no target, every other unit nearby
+        -- (Bot.tremor_gain gates it); the menu places it (Bot.decision_answers).
+        ["Tremor"] = "area",
     }
+
+    ---S202: what Tremor would do from where `uid` stands, for seat `pk`, over
+    ---APSkills.tremor_victims (the engine's own list). Each victim takes
+    ---`level` through the bot's static damage read (_defence / _mitigate:
+    ---Resistance, Shielded, preventions, Frailty, a health floor; Relentless on
+    ---the Pummeler, Combat.is_relentless, zeroes the reductions), capped at its
+    ---health. Fix round (F1): `value` is on H.value's scale
+    ---(Bot.hazard_value: a lethal hit costs the victim's whole kill value --
+    ---Combat.defeat_mastery and the rest of Bot.kill_value -- a survivor its
+    ---chip share), the enemies' summed for `pk`, `pk`'s own subtracted;
+    ---`own_seeker` is true when `pk`'s own Seeker would be defeated;
+    ---`defeats` counts the victims (either side) it would defeat.
+    ---@return table { enemy, own, enemies, value, own_seeker, defeats }
+    function Bot.tremor_gain(uid, pk)
+        local g = { enemy = 0, own = 0, enemies = 0, value = 0, own_seeker = false, defeats = 0 }
+        local level = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Tremor")
+        if not (level and APSkills and APSkills.tremor_victims) then
+            return g
+        end
+        local amount = tonumber(level) or 1
+        local ok, victims = pcall(APSkills.tremor_victims, uid)
+        for _, vid in ipairs((ok and victims) or {}) do
+            local v = State.units[vid]
+            local hp = math.max(0, tonumber(v.health) or 0)
+            local dfn = _defence(vid, uid)
+            local take = math.min((_mitigate(amount, nil, dfn, dfn.prevent)), hp)
+            if dfn.floor then
+                take = math.min(take, math.max(0, hp - dfn.floor))
+            end
+            local worth = Bot.hazard_value(vid, take)
+            if take > 0 and take >= hp then
+                g.defeats = g.defeats + 1
+            end
+            if _own(v, pk) then
+                g.own = g.own + take
+                g.value = g.value - worth
+                local cd = CARD_DB and CARD_DB[v.card_name]
+                if take > 0 and take >= hp and cd and cd.card_type == "seeker" then
+                    g.own_seeker = true
+                end
+            else
+                g.enemy = g.enemy + take
+                g.enemies = g.enemies + 1
+                g.value = g.value + worth
+            end
+        end
+        return g
+    end
 
     ---Skills whose unit slot is the PRICE: the healthiest own unit is picked,
     ---and the amount after it leaves that unit alive.
@@ -7233,6 +7284,16 @@ do
                     local plan = Bot.point_skill_plan(uid, pk, name)
                     if plan then
                         table.insert(out, { name = name, kind = kind, points = plan.points, why = plan.why })
+                    end
+                elseif kind == "area" then
+                    -- S202 (Tremor): at least one enemy hit, never the own Seeker
+                    -- defeated, and a positive value (fix round F1: defeats in
+                    -- kill value, so an own unit lost outweighs chip on enemies).
+                    -- With nobody defeated, more enemy health than own: a tie is
+                    -- not worth the AP.
+                    local g = Bot.tremor_gain(uid, pk)
+                    if g.enemies > 0 and not g.own_seeker and g.value > 0 and (g.defeats > 0 or g.enemy > g.own) then
+                        table.insert(out, { name = name, kind = kind })
                     end
                 elseif kind ~= "charge" and (targets == nil or #targets > 0) and _utility_ok(uid, pk, def) then
                     -- (S201: kind "charge", Rushdown, is offered on the menu's charges -- add_charges -- never here)
@@ -9366,9 +9427,13 @@ do
         -- S92 (Stage 3a): the planned point skills, after the heals and BEFORE
         -- the moves (each costs the whole 2-AP activation, as two moves do).
         local points = {}
+        -- S202: an area skill (Tremor) that passed its gate.
+        local areas = {}
         for _, e in ipairs(skills) do
             if e.kind == "attack" then
                 table.insert(offence, { target_id = e.target_id, skill = e, rank = 0 })
+            elseif e.kind == "area" then
+                table.insert(areas, e)
             elseif e.kind == "point" then
                 table.insert(points, e)
             elseif e.kind == "grant" and e.attack then
@@ -9381,6 +9446,16 @@ do
         end
         for _, a in ipairs(attacks) do
             table.insert(offence, { target_id = a.target_id, attack = a, rank = 1 })
+        end
+        -- S202: Tremor comes first with the activation's last AP (it pushes its
+        -- victims out of reach, so an attack it could still make goes before
+        -- it) or when there is no attack to make at all; otherwise it waits.
+        local ap_left = (d.context and d.context.ap) or (State.current_activation and State.current_activation.ap) or 0
+        for _, e in ipairs(areas) do
+            local def = APSkills.DEFINITIONS[e.name]
+            if #offence == 0 or ap_left <= ((def and def.ap_cost) or 1) then
+                table.insert(out, _skill_answer(uid, e, tried[_tried_key("skill", e.name)]))
+            end
         end
         -- S106 (key "support_first"): a support unit's Heal, Pray and attack
         -- order come before its own attack (never while engaged: they provoke);
@@ -17290,11 +17365,13 @@ do
         local ctx = d.context or {}
         local name = ctx.card_name
         local def = name and Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[name]
-        if not (ctx.mandatory and def and def.effect == "cataclysmic_blast") then
+        -- S202: an ability's order pick (Tremor) names itself on the prompt (`order_pick`).
+        local op = type(ctx.order_pick) == "table" and ctx.order_pick or nil
+        if not (ctx.mandatory and (op or (def and def.effect == "cataclysmic_blast"))) then
             return false, {}
         end
         local pk = d.player_key
-        local dmg = tonumber(def.damage) or 5
+        local dmg = (op and tonumber(op.damage)) or tonumber(def and def.damage) or 5
         local enemies, own = {}, {}
         for _, id in ipairs(_offered_ids(ctx)) do
             local u = State.units[id]
@@ -17326,13 +17403,15 @@ do
             _append(own, guards)
         end
         local out = {}
+        -- S202 fix round (F6): an ability's pick is labelled by its source ("Tremor E1"), the spell's "blast E1"
+        local verb = (op and type(op.source) == "string") and op.source or "blast"
         for _, id in ipairs(enemies) do
-            local a = _v({ target_id = id }, "blast " .. tostring(id))
+            local a = _v({ target_id = id }, verb .. " " .. tostring(id))
             a.repeatable = true
             table.insert(out, a)
         end
         for _, id in ipairs(own) do
-            local a = _v({ target_id = id }, "blast own " .. tostring(id))
+            local a = _v({ target_id = id }, verb .. " own " .. tostring(id))
             a.repeatable = true
             table.insert(out, a)
         end
@@ -23239,9 +23318,13 @@ do
         -- S200 (Knight of the Takras): a per-activation +ACC / +SPD pick for a melee unit -- the
         -- Knight's only job tag (its stats make it neither front nor striker; Fervor reads "none").
         ["Stance"] = "brawler",
+        -- S203 (Hunter's Scenthound): allies' charges and shots see past units near an enemy; no post wanted yet.
+        ["Spotter"] = "none",
         ["Swap Spellbound"] = "summoner",
         ["Swarm"] = "swarm",
         ["Sweep"] = "brawler",
+        -- S202 (Anga Pummeler): damage and a push to every unit around it -- it wants to stand among enemies.
+        ["Tremor"] = "brawler",
         ["Triumphant"] = "finisher",
         ["Undertaker"] = "none",
         ["Unleash"] = "hold",
@@ -27071,6 +27154,15 @@ do
             end)
             tries = math.min(#cands, 12)
         end
+        -- S203: the engine's line-of-sight opts for this shooter and target (Pinpoint, or a Spotter of its side
+        -- within 6" of the target: Movement.los_opts_for, read where the units stand now)
+        local function sight_opts(tid)
+            if me.pinpoint then
+                return { ignore_units = true }
+            end
+            local okc, o = pcall(Movement.los_opts_for, uid, tid)
+            return okc and o or nil
+        end
         for i = 1, math.min(tries, #cands) do
             local c = cands[i]
             local ok, los
@@ -27082,7 +27174,7 @@ do
                     c.rec.pos,
                     c.rec.r,
                     { u.guid, tu and tu.guid },
-                    me.pinpoint and { ignore_units = true } or nil
+                    sight_opts(c.rec.uid)
                 )
             else
                 ok, los = pcall(Movement.has_loe_to_base, { c.x, oy, c.z }, c.rec.pos, c.rec.r)
@@ -27105,7 +27197,7 @@ do
                     local los_ctx = sight
                             and {
                                 exclude = { u.guid, tu and tu.guid },
-                                opts = me.pinpoint and { ignore_units = true } or nil,
+                                opts = sight_opts(c.rec.uid),
                             }
                         or nil
                     local ok2, hidden =

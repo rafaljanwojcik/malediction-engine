@@ -2891,10 +2891,8 @@ do
             return ""
         end
         from = from or u.position
-        local los_opts = nil
-        if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Pinpoint") then
-            los_opts = { ignore_units = true }
-        end
+        -- (S203: Pinpoint or a covering Spotter, the engine's own read)
+        local los_opts = Movement.los_opts_for and Movement.los_opts_for(uid, tid) or nil
         local ok, los =
             pcall(Movement.has_los_to_base, from, t.position, Movement.base_radius_of(t), { u.guid, t.guid }, los_opts)
         if not (ok and type(los) == "table" and type(los.blockers) == "table" and #los.blockers > 0) then
@@ -2993,8 +2991,8 @@ do
         if okr or why ~= "no line of sight" then
             return nil
         end
-        -- (Pinpoint traces past units: no unit is the reason then)
-        if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Pinpoint") then
+        -- (Pinpoint, or S203 a covering Spotter, traces past units: no unit is the reason then)
+        if Movement.los_opts_for and Movement.los_opts_for(uid, tid) then
             return nil
         end
         local ok, los =
@@ -11084,6 +11082,13 @@ do
                 end
             end
             return "no other ally of yours within " .. tostring(def.range or 6) .. '"'
+        elseif def.effect == "tremor" then
+            -- S202: the engine's own victim list (APSkills.tremor_victims)
+            local okv, v = pcall(APSkills.tremor_victims, uid)
+            if okv and type(v) == "table" and #v == 0 then
+                return "no other unit nearby"
+            end
+            return nil
         end
         if def.effect == "call_spellbound" then
             -- round 9 (review6 c14): the search finds nothing (the engine's own search,
@@ -12008,6 +12013,31 @@ do
                             end
                         end
                         o.full_hp = (#at_full > 0) and at_full or nil
+                    end
+                    -- S202: Tremor names the units it would hit from here (the engine's list), own ones marked
+                    if def and def.effect == "tremor" and (o.text == nil or o.text == "") then
+                        o.text = AB.skill_text(o.skill, uid)
+                    end
+                    if def and def.effect == "tremor" and not o.why_not then
+                        local okv, v = pcall(APSkills.tremor_victims, uid)
+                        local user = State.units[uid]
+                        local names = {}
+                        for _, vid in ipairs((okv and type(v) == "table") and v or {}) do
+                            local vu = State.units[vid]
+                            names[#names + 1] = AB.code(vid)
+                                .. ((user and vu and vu.owner == user.owner) and " (yours)" or "")
+                        end
+                        if #names > 0 then
+                            local lv = EffectRegistry
+                                and EffectRegistry.has_skill
+                                and EffectRegistry.has_skill(uid, o.skill)
+                            o.text = (o.text and (o.text .. " ") or "")
+                                .. "hits now: "
+                                .. table.concat(names, ", ")
+                                .. " ("
+                                .. tostring(tonumber(lv) or 1)
+                                .. ' damage each, then each survivor is pushed 2" away)'
+                        end
                     end
                 end
             end
@@ -15971,7 +16001,17 @@ do
             -- round 13 (review10c W3): the caster's damage-ORDER pick (Spells._damage_in_caster_order; FAQ July 2026
             -- p17: "The player who played the spell" decides the order): every listed unit is hit
             local ptxt = tostring(d.prompt or ctx.prompt or "")
-            if ptxt:find("choose the next unit to damage", 1, true) then
+            local op = type(ctx.order_pick) == "table" and ctx.order_pick or nil
+            if op and ptxt:find("choose the next unit to damage", 1, true) then
+                -- S202: an ability's order pick (Tremor): its owner decides the order (builder's ruling)
+                out[#out + 1] = "DAMAGE ORDER (you choose it for your unit's "
+                    .. tostring(op.source or "ability")
+                    .. "): every listed unit takes "
+                    .. tostring(op.damage or "its damage")
+                    .. " from "
+                    .. tostring(op.source or "it")
+                    .. "; you choose only which is damaged next (the last one needs no pick)"
+            elseif ptxt:find("choose the next unit to damage", 1, true) then
                 local n = tostring((CARD_DB[ctx.card_name or ""] or {}).ability_text or ""):match("Deal (%d+) damage")
                 out[#out + 1] = "DAMAGE ORDER (FAQ p17: the player who played the spell decides it): every listed unit "
                     .. "takes "

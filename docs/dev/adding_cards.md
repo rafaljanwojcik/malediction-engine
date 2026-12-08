@@ -56,7 +56,7 @@ another level's text.
   (`Setup.populate_decks_from_table` -> `Setup._record_asset_card` records it as the seat's `seeker_card`), the
   defeat (`Combat.process_defeat` sends it to `seeker_zone` and scores Seeker mastery), and the bot's and the
   agent's reads.
-- `spec/s197_unknown_cards_warning_spec.lua` names unsupported Nar'Tak cards by id; when one becomes supported,
+- `spec/s197_unknown_cards_warning_spec.lua` names unsupported Nar'Tak cards by id (Warana, 19400, since stage 5); when one becomes supported,
   move that test to a card still unsupported.
 - Until its legacy is supported, an imported deck starts with no echo (the starting echo is the legacy's), and the
   legacy card is shuffled into the deck and named by the "does not support yet" line.
@@ -64,6 +64,29 @@ another level's text.
 **A skill that performs a charge** (Rushdown) is an `APSkills.DEFINITIONS` row with `charge = true` and no resolver.
 `Phases._action_charge_skill` arms the seat's next charge drag, and the bot and the agent put `skill_name` on a
 charge answer. A hit is offered through Cleave's prompt, labelled by `current_activation.free_melee_source`.
+
+**An area skill with no target** (Tremor, stage 5) is an `APSkills.DEFINITIONS` row with a resolver that finds
+its own victims. `_skill_entries` offers a utility skill only when there is no attack, so the bot needs its own kind:
+`Bot.SKILL_KINDS` value `"area"`, gated by a gain function (`Bot.tremor_gain`) and placed by the menu. Damage to
+several units in the owner's order reuses `Spells._damage_in_caster_order(..., opts)` with `killer_id`, `label` and
+`order_pick` (so the bot's `_damage_order_answers` and the agent's prompt line recognise a non-spell pick).
+
+**A skill that changes a line of sight or a charge path** goes through `Movement.los_opts_for` (Pinpoint and
+Spotter) rather than a new `has_skill` read at each site; the agent's blocker texts and the bot's fire post read it
+too. The query memo (`Movement._board_snapshot`) sees a skill gained or lost through `EffectRegistry._gen`, which
+`EffectRegistry.register` and `deregister` bump. That covers everything `has_skill` answers only if every change
+goes through them: `has_skill` reads the registry first and then FALLS BACK to the unit's serialized `unit.skills`,
+so any change to what it answers (a skill gained, lost or re-levelled) must go through `register_unit_skills`,
+`register` / `deregister`, `grant_skill` / `ungrant_skill` or the attachment equip / unequip (all of which end in a
+bump). A direct write to `EffectRegistry._effects` or `_by_unit`, or a direct edit of `unit.skills` during play, is
+invisible to an open memo: it keeps serving answers computed before it. The Spirit Master view
+(`EffectRegistry.with_spirit_master_view`) is the one in-place writer, and it is safe for another reason: it puts
+the registry back exactly and sets the memo aside (`Movement._query_memo = nil`) while it is open (fix round F4).
+
+**An area skill's bot gate** (fix round F1 of stage 5): `Bot.tremor_gain` prices each victim with
+`Bot.hazard_value` (a defeat costs the victim's whole `Bot.kill_value`, a survivor its chip share), after the bot's
+static damage read (`_defence` / `_mitigate`: Resistance unless the source is Relentless), and vetoes a use that
+defeats the bot's own Seeker. Reuse it for the next area skill rather than comparing raw health.
 
 **A new prompt (decision type)** (checked, stage 3, `ability_choice`) needs about 11 edits in 6 files, and no
 tutorial lesson (`Tutorial.lesson_key` falls back to `"effect"`):
@@ -102,7 +125,8 @@ resolve is shuffled into the deck), the harness deck list and terrain capture (`
 `gen_terrain_fixture.py`; `s87` pins ten decks), and for the agent a `decks.<key>` entry in
 `data/card_effect_tags.json`, a `COMBOS` entry in `scripts/agent_bridge/decks.py` and a regenerated `DECKS.md`.
 
-**The bots** need explicit entries: an AP skill missing from `Bot.SKILL_KINDS` is never used; every unit skill
+**The bots** need explicit entries: an AP skill missing from `Bot.SKILL_KINDS` is never used (kinds: attack,
+heal, utility, grant, point, charge, area); every unit skill
 needs a `PP.SKILL_TAGS` row (`s104`); attack skills need `SKILL_MODEL` (`s88`); a spell with no definition is
 excluded.
 

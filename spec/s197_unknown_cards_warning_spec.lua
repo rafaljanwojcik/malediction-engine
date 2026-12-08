@@ -162,14 +162,15 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- Data for these cards is in data/card_database.json marked unsupported,
         -- so gen_card_db.py keeps them out of CARD_DB; their ids are mapped.
         -- S201: Nar'Tak Bluebane (18900) is supported now; Guise of the Videre (19000), its legacy, is not.
-        assert.is_nil(CARD_DB["Anga Pummeler"])
+        -- S202: Anga Pummeler (19100) is supported now; the test names Warana (19400), still unsupported.
+        assert.is_nil(CARD_DB["Warana"])
         assert.is_nil(CARD_DB["Guise of the Videre"])
-        assert.are.equal("Anga Pummeler", CARD_ID_MAP[19100])
+        assert.are.equal("Warana", CARD_ID_MAP[19400])
         assert.are.equal("Guise of the Videre", CARD_ID_MAP[19000])
         assert.is_table(CARD_DB["Nar'Tak Bluebane"])
         local contained = {
-            { CardID = 19100, GUID = "b1", Nickname = "" },
-            { CardID = 19100, GUID = "b2", Nickname = "" },
+            { CardID = 19400, GUID = "b1", Nickname = "" },
+            { CardID = 19400, GUID = "b2", Nickname = "" },
             { CardID = 19000, GUID = "b3", Nickname = "" },
         }
         local red = make({
@@ -194,7 +195,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
-        assert.is_truthy(hits[1]:find("Anga Pummeler x2", 1, true))
+        assert.is_truthy(hits[1]:find("Warana x2", 1, true))
         assert.is_truthy(hits[1]:find("Guise of the Videre", 1, true))
         assert.is_nil(hits[1]:find("with no name", 1, true))
     end)

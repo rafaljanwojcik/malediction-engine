@@ -4651,7 +4651,14 @@ end
 ---@param amount number
 ---@param ctx table damage context
 ---@param done fun()
-function Spells._damage_in_caster_order(pk, card_name, ids, amount, ctx, done)
+---@param opts table|nil S202 (Tremor, a unit's ability): `killer_id` credited
+--- with a defeat (nil for a spell), `label` for the prompt (default the card
+--- name: "<label> — choose the next unit to damage"), `order_pick` copied onto
+--- the prompt's context ({ source, damage }: what the bot and the agent read
+--- for an order pick that is not Cataclysmic Blast's).
+function Spells._damage_in_caster_order(pk, card_name, ids, amount, ctx, done, opts)
+    opts = opts or {}
+    local killer_id = opts.killer_id
     local remaining = {}
     for _, id in ipairs(ids) do
         if State.units[id] then
@@ -4669,8 +4676,8 @@ function Spells._damage_in_caster_order(pk, card_name, ids, amount, ctx, done)
                 break
             end
         end
-        Combat.apply_damage_seq({ id }, amount, ctx, nil, function()
-            Spells._damage_in_caster_order(pk, card_name, remaining, amount, ctx, done)
+        Combat.apply_damage_seq({ id }, amount, ctx, killer_id, function()
+            Spells._damage_in_caster_order(pk, card_name, remaining, amount, ctx, done, opts)
         end)
     end
     if #remaining == 1 or not (Phases and Phases._prompt_spell_target) then
@@ -4687,7 +4694,7 @@ function Spells._damage_in_caster_order(pk, card_name, ids, amount, ctx, done)
             return
         end
         answered = true
-        Combat.apply_damage_seq(remaining, amount, ctx, nil, done)
+        Combat.apply_damage_seq(remaining, amount, ctx, killer_id, done)
     end
     Phases._prompt_spell_target(pk, card_name, {
         target_filter = "any_unit",
@@ -4696,7 +4703,8 @@ function Spells._damage_in_caster_order(pk, card_name, ids, amount, ctx, done)
             return set[uid] == true
         end,
     }, {
-        prompt = card_name .. " — choose the next unit to damage",
+        prompt = tostring(opts.label or card_name) .. " — choose the next unit to damage",
+        order_pick = opts.order_pick,
         mandatory = true,
         on_targets = function(picked)
             if answered then

@@ -233,6 +233,17 @@ APSkills.DEFINITIONS = {
         effect = "rushdown",
         charge = true,
     },
+    ["Tremor"] = {
+        -- S202 (Nar'Tak stage 5): "Deal 2 damage to each other unit nearby this
+        -- unit. It pushes those units 2"." (Anga Pummeler, Tremor 2). No target:
+        -- the victims are every other unit nearby (Movement.is_nearby), allies
+        -- too. The damage is the LEVEL, dealt by the unit, in its owner's order
+        -- (Spells._damage_in_caster_order); then each survivor is pushed `push`
+        -- inches straight away from it, the farthest first.
+        ap_cost = 1,
+        effect = "tremor",
+        push = 2,
+    },
 }
 
 ---S201: did a charge's attack `result` earn a charge skill's extra attack?
@@ -3912,6 +3923,76 @@ _skill_resolvers["relocate"] = function(def, unit_id, _level, targets, callback)
             callback({ valid = true, damaged = victims })
         end
     )
+end
+
+---S202: Tremor's victims -- every other unit nearby `unit_id` (rulebook:
+---within 1" and in line of effect, Movement.is_nearby), allies included,
+---sorted by id. Read by the resolver, the bot and the agent view.
+---@param unit_id string
+---@return string[]
+function APSkills.tremor_victims(unit_id)
+    local out = {}
+    if not State.units[unit_id] then
+        return out
+    end
+    for uid in pairs(State.units) do
+        if uid ~= unit_id and Movement.is_nearby(unit_id, uid) then
+            out[#out + 1] = uid
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+-- Tremor (S202): `level` damage to each other unit nearby, dealt by the unit
+-- (`source_unit_id`, the Relocate shape: Relentless reads it, the unit is the
+-- killer), one victim at a time in its owner's order (the Cataclysmic Blast
+-- pick, Spells._damage_in_caster_order: asked while two or more remain); THEN
+-- each victim still on the table is pushed `def.push` inches straight away
+-- from where the unit stood, the farthest first (Heartstab Blast's order, so
+-- an outer victim clears the way for an inner one). A victim defeated by the
+-- damage is gone and is not pushed.
+_skill_resolvers["tremor"] = function(def, unit_id, level, _targets, callback)
+    local unit = State.units[unit_id]
+    if not unit then
+        callback({ valid = false, reason = "unit not found" })
+        return
+    end
+    local ox, oy, oz = Movement.finite_xyz(unit.position)
+    local origin = { ox, oy, oz }
+    local victims = APSkills.tremor_victims(unit_id)
+    local amount = tonumber(level) or 1
+    local ctx = { source = "skill", skill_name = "Tremor", source_unit_id = unit_id }
+    local function pushes()
+        local left = {}
+        for _, uid in ipairs(victims) do
+            if State.units[uid] then
+                left[#left + 1] = uid
+            end
+        end
+        local function dist(uid)
+            local p = State.units[uid].position
+            return Movement.distance(origin, p)
+        end
+        table.sort(left, function(a, b)
+            local da, db = dist(a), dist(b)
+            if da ~= db then
+                return da > db
+            end
+            return a < b
+        end)
+        for _, uid in ipairs(left) do
+            if State.units[uid] then
+                Movement.force_push(uid, origin, def.push or 2)
+            end
+        end
+        callback({ valid = true, damaged = victims, pushed = left })
+    end
+    Spells._damage_in_caster_order(unit.owner, unit.card_name, victims, amount, ctx, pushes, {
+        killer_id = unit_id,
+        label = "Tremor",
+        order_pick = { source = "Tremor", damage = amount },
+    })
 end
 
 -- Soul Tithe: 1..3 damage to another owned ally within 6in; echo = the health

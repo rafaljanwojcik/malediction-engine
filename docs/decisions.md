@@ -273,6 +273,52 @@ resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills
 - **A charge is never undoable**, so a move before Rushdown stops being undoable once the Rushdown charge is made,
   as with a plain charge.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 5 (Anga Pummeler and Tremor; the owner may overturn).
+Tremor: "Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches." Code:
+`APSkills.DEFINITIONS.Tremor`, `APSkills.tremor_victims` and `_skill_resolvers.tremor` (`lua/effects/skills.lua`),
+`Spells._damage_in_caster_order`'s `opts` (`lua/effects/spells.lua`); guarded by `spec/s202_tremor_spec.lua` and
+`spec/s202_tremor_bot_spec.lua`.
+- **The victims are every other unit nearby** (within 1 inch with line of effect), allies included, read when the
+  skill is used. Usable with no victims (the AP is spent).
+- **Tremor N deals N damage.** The damage is dealt by the Pummeler: Relentless applies, and it is credited with a
+  kill.
+- **All the damage first, in the owner's order** (the Cataclysmic Blast pick, asked while two or more remain),
+  **then the pushes, the farthest victim first**, each exactly 2 inches straight away from where the Pummeler stood,
+  stopping on contact (`Movement.force_push`). A victim defeated by the damage is not pushed. The pushes happen
+  even if the Pummeler itself was defeated during the damage.
+- **A reload at the order prompt** loses the rest of the effect (class B), as for Cataclysmic Blast: the damage
+  not yet dealt and every push are abandoned, the 1 AP stays spent, and the activation's menu is raised again. The
+  reload line reads "Reloaded: <seat>'s Tremor damage order was abandoned." (fix round F6: it said "spell cast").
+- **The pushes still happen if the Pummeler is defeated during its own Tremor's damage** (a victim's Death Throes,
+  say): they are measured from where it stood (guarded by T3b).
+- **Through a granted AP action**: Tremor is a 1 AP ability with no target, so a granted action with 1 AP or more
+  offers it and it resolves there exactly as in an activation (T6). **The bot does not use a granted Tremor**: its
+  granted-action answers take attack skills only (B2b, Normal and Hard).
+- **The bot's gate** (fix round F1): Tremor is used only when it hits an enemy, would not defeat the bot's own Seeker,
+  and its value is positive, each victim priced in mastery terms (`Bot.hazard_value`: a defeat costs the victim's
+  whole kill value, a survivor its chip share) after Resistance (none when the Pummeler is Relentless). With nobody
+  defeated it also needs more enemy health than own: a tie is not worth the AP.
+
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 6 (Hunter's Scenthound and Spotter; the owner may overturn).
+Spotter: "Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks against enemies
+within 6" of this unit." Code: `Movement.spotter_covers`, `Movement.los_opts_for`, `has_clear_charge_path`'s
+`ignore_units` and `validate_charge_destination` (`lua/movement.lua`), `Combat.validate_attack_geometry`; guarded
+by `spec/s203_spotter_spec.lua` and `spec/s203_spotter_bot_spec.lua`.
+- **Allies include the Scenthound itself.** The target must be an enemy of the attacker.
+- **"Within 6 inches" is a measurement, so it needs line of effect**: rim distance from a living Spotter of the
+  attacker's side to the target, and line of effect between them (July rulebook p11: "Whenever a spell, action,
+  ability, or effect requires a measurement, it also requires LoE"; `Movement.is_within`, as Disruptor and Catalyst
+  read it). Tall terrain between the Scenthound and the target switches it off. A Spotter at 0 health or being
+  defeated does not help. Read when the charge or the shot is validated. Corrected in review (2026-12-08): the first
+  wording was "plain rim distance, no line of effect", on the premise that the units Spotter ignores would cut line
+  of effect; in this engine units and husks never cut line of effect (only tall terrain does), so the premise was
+  false and the ability follows the rulebook's measurement rule like every other.
+- **Units only.** Ranged line of sight, the charge declaration's line of sight and the charge path ignore units;
+  husks, terrain (tall and short) and the table edge still block, and Obscuring still applies.
+- **The landing must be free**: a charge ending on another model or a husk is refused (the target is judged by
+  the charge's own contact rules).
+- **Charges and ranged attacks only**: a plain move, a melee attack and any other line-of-sight read are unchanged.
+
 ## Design calls
 
 At the table:

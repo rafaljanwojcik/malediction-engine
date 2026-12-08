@@ -422,6 +422,9 @@ describe("S50 CA-11: APSkills.grant_refusal owns the grant exclusion, one term p
             "Spirit Master",
             "Swap Spellbound",
             "Sweep",
+            -- S202: Tremor (1 AP, no target) is an AP skill no term refuses, so a
+            -- granted AP action may use it.
+            "Tremor",
             "Wild Strike",
         }, names)
         local at_one = {}
@@ -431,7 +434,17 @@ describe("S50 CA-11: APSkills.grant_refusal owns the grant exclusion, one term p
         -- S76: Feign Opening costs 1 AP, so it fits a budget of 1; Focused
         -- Blast (2 AP) does not.
         assert.are.same(
-            { "Bombardment", "Feign Opening", "Heal", "Spirit Master", "Swap Spellbound", "Sweep", "Wild Strike" },
+            -- S202: + Tremor (1 AP)
+            {
+                "Bombardment",
+                "Feign Opening",
+                "Heal",
+                "Spirit Master",
+                "Swap Spellbound",
+                "Sweep",
+                "Tremor",
+                "Wild Strike",
+            },
             at_one
         )
     end)

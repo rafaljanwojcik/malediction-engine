@@ -342,6 +342,70 @@ function Movement.is_nearby(unit_id1, unit_id2)
     return Movement.units_in_loe(unit_id1, unit_id2)
 end
 
+---S203 (Nar'Tak stage 6): Spotter's printed 6 inches.
+Movement.SPOTTER_RANGE_INCHES = 6
+
+---S203: does a Spotter of `attacker_id`'s side let it ignore other units for a
+---charge or a ranged attack on `target_id`? Hunter's Scenthound: "Allies ignore
+---other units when moving or tracing LoS to perform charges and ranged attacks
+---against enemies within 6" of this unit." True when the target is an ENEMY of
+---the attacker and a living unit of the attacker's owner with Spotter (the
+---attacker itself included: "an ally" includes itself) is within 6" of it, rim
+---to rim, AND in line of effect (Movement.is_within: July RB p11, "Whenever a
+---spell, action, ability, or effect requires a measurement, it also requires
+---LoE", as Disruptor and Catalyst read it). Only tall terrain cuts line of
+---effect (Movement.units_in_loe), never a unit, so the units being ignored do
+---not switch it off. (S203 fix round: the first ruling was distance only, on
+---the false premise that those units would cut it.) A unit at 0 health or
+---mid-defeat does not count. Read when a charge or a shot is validated.
+---@param attacker_id string
+---@param target_id string
+---@return boolean covered
+---@return string|nil spotter_id
+function Movement.spotter_covers(attacker_id, target_id)
+    local a = attacker_id and State.units[attacker_id]
+    local t = target_id and State.units[target_id]
+    if not (a and t) or a.owner == nil or t.owner == nil or t.owner == a.owner then
+        return false, nil
+    end
+    if not (EffectRegistry and EffectRegistry.has_skill) then
+        return false, nil
+    end
+    local best = nil
+    for uid, u in pairs(State.units) do
+        if
+            u.owner == a.owner
+            and not u._defeating
+            and (tonumber(u.health) or 0) > 0
+            and EffectRegistry.has_skill(uid, "Spotter")
+            and Movement.is_within(uid, target_id, Movement.SPOTTER_RANGE_INCHES)
+        then
+            if best == nil or uid < best then
+                best = uid
+            end
+        end
+    end
+    return best ~= nil, best
+end
+
+---S203: the line-of-sight opts of a charge's declaration or a ranged attack by
+---`attacker_id` on `target_id`: `{ ignore_units = true }` with Pinpoint ("trace
+---line of sight through other units") or a covering Spotter
+---(Movement.spotter_covers), else nil. The ONE read for combat.lua's ranged
+---geometry, the charge declaration and the agent view's blocker texts.
+---@param attacker_id string
+---@param target_id string
+---@return table|nil
+function Movement.los_opts_for(attacker_id, target_id)
+    if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(attacker_id, "Pinpoint") then
+        return { ignore_units = true }
+    end
+    if Movement.spotter_covers(attacker_id, target_id) then
+        return { ignore_units = true }
+    end
+    return nil
+end
+
 ---Check if a unit is within a given range (in game inches) of a target.
 ---Uses rim-to-rim distance when Bridge is loaded (production and Bridge-
 ---aware specs); falls back to center-to-center for legacy specs that
@@ -2196,13 +2260,16 @@ end
 ---@param origin table {x,y,z}
 ---@param dest table {x,y,z}
 ---@param charger_radius number inches
+---S203: `opts.ignore_units = true` (Spotter) skips the UNIT sweep only; husks
+---and regions are swept as before, and the caller judges the landing's room.
 ---@param exclude_uids table<string,boolean>|nil Unit IDs to skip (charger, target)
----@param opts table|nil { fly = bool }
+---@param opts table|nil { fly = bool, ignore_units = bool }
 ---@return boolean clear
 ---@return string|nil blocker Unit / husk id, or the terrain card name
 function Movement.has_clear_charge_path(origin, dest, charger_radius, exclude_uids, opts)
     exclude_uids = exclude_uids or {}
     local fly = opts and opts.fly or false
+    local ignore_units = opts and opts.ignore_units or false
     local ox = origin[1] or origin.x or 0
     local oz = origin[3] or origin.z or 0
     local tx = dest[1] or dest.x or 0
@@ -2244,7 +2311,7 @@ function Movement.has_clear_charge_path(origin, dest, charger_radius, exclude_ui
     end
 
     for uid, unit in pairs(State.units) do
-        if not exclude_uids[uid] and unit.position and not fly then
+        if not exclude_uids[uid] and unit.position and not fly and not ignore_units then
             local ux = unit.position[1] or unit.position.x or 0
             local uz = unit.position[3] or unit.position.z or 0
             local unit_radius = Movement.base_radius_of(unit)
@@ -3033,6 +3100,8 @@ function Movement._board_snapshot()
         phase = State.current_phase,
         active = State.active_player,
         effects = EffectRegistry and EffectRegistry._effects,
+        -- S203: an in-place write of the effect store (a granted Spotter or Pinpoint)
+        effects_gen = EffectRegistry and EffectRegistry._gen,
         u = {},
         h = {},
         t = {},
@@ -3096,6 +3165,9 @@ function Movement._board_same(snap)
         return false
     end
     if (EffectRegistry and EffectRegistry._effects) ~= snap.effects then
+        return false
+    end
+    if (EffectRegistry and EffectRegistry._gen) ~= snap.effects_gen then
         return false
     end
     local n = 0
@@ -3337,11 +3409,10 @@ function Movement._validate_charge_raw(unit_id, target_id)
     -- ("trace line of sight through other units" -- every LoS trace, not the
     -- shot alone) carries the same opts the ranged validator passes; whether
     -- it can WALK past the screen is the path's question (has_clear_charge_path).
+    -- S203: a covering Spotter ("ignore other units when ... tracing LoS to
+    -- perform charges") gives the same opts (Movement.los_opts_for).
     local exclude = { unit.guid, target.guid }
-    local los_opts = nil
-    if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Pinpoint") then
-        los_opts = { ignore_units = true }
-    end
+    local los_opts = Movement.los_opts_for(unit_id, target_id)
     local los =
         Movement.has_los_to_base(unit.position, target.position, Movement.base_radius_of(target), exclude, los_opts)
     if not los.clear then
@@ -3457,12 +3528,21 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
             }
         end
     end
-    -- Clause 2: the swept path (walkers only; a flyer passes over).
+    -- Clause 2: the swept path (walkers only; a flyer passes over). S203: a
+    -- covering Spotter ("ignore other units when moving ... to perform
+    -- charges") skips the UNITS only -- husks and regions still block.
     local exclude = { [unit_id] = true }
     if target_id then
         exclude[target_id] = true
     end
-    local clear, blocker = Movement.has_clear_charge_path(unit.position, dest, charger_radius, exclude, { fly = fly })
+    local spotted = (not fly) and target_id ~= nil and Movement.spotter_covers(unit_id, target_id) or false
+    local clear, blocker = Movement.has_clear_charge_path(
+        unit.position,
+        dest,
+        charger_radius,
+        exclude,
+        { fly = fly, ignore_units = spotted }
+    )
     if not clear then
         -- The executor's historical wording, kept so the printed line is
         -- byte-identical to what players have read since 2H.
@@ -3500,9 +3580,15 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
             }
         end
     end
-    -- Clause 4: a flyer does not END on a model or husk.
-    if fly then
-        local blocked, id = Movement.position_blocked_by_model(dest, charger_radius, { [unit_id] = true })
+    -- Clause 4: a flyer does not END on a model or husk. S203: nor does a
+    -- Spotter charger, whose clause 2 no longer sweeps the units (the target is
+    -- left to clause 3's tolerance, as for any walker).
+    if fly or spotted then
+        local skip = { [unit_id] = true }
+        if spotted and target_id then
+            skip[target_id] = true
+        end
+        local blocked, id = Movement.position_blocked_by_model(dest, charger_radius, skip)
         if blocked then
             return { valid = false, reason = "destination overlaps " .. tostring(id), blocker = id }
         end
