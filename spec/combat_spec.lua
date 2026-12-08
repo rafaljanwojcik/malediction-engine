@@ -659,8 +659,8 @@ describe("Combat", function()
         -- _after_lethal (combat.lua) pushes -amount to the model AFTER
         -- on_lethal_damage has fired. A handler on that event may take the unit
         -- out of State.units entirely and take ownership of its model --
-        -- Everlasting Heart resets the HP bar to full and parks the standee back
-        -- in its tray (effects/legacies.lua). The Heart is synchronous, so the
+        -- the Everlasting Heart's handler did (until S220: it reset the HP bar
+        -- and parked the standee). Such a handler is synchronous, so the
         -- drain falls straight through to this tail and re-damaged the bar it
         -- had just restored. Both directions are pinned here because the
         -- ORDINARY lethal path is the dominant one and must keep syncing.
@@ -700,8 +700,8 @@ describe("Combat", function()
             it("skips the sync when an on_lethal_damage handler removed the unit from State", function()
                 State.add_test_unit({ unit_id = "u1", health = 4, max_health = 10, guid = "guid_taken_over" })
                 local calls = watch_model("guid_taken_over")
-                -- Everlasting Heart's shape, reduced to the one fact that
-                -- matters here: the handler drops the unit and owns the model.
+                -- A takeover handler's shape (the Everlasting Heart's until
+                -- S220): the handler drops the unit and owns the model.
                 Events.on("on_lethal_damage", function(data)
                     State.units[data.target_id] = nil
                 end, { source_id = "spec:takeover", priority = 1 })
@@ -2431,7 +2431,7 @@ describe("Combat damage reaches the physical bar", function()
     end)
 
     it("says nothing when an on_lethal_damage handler legitimately took the unit over", function()
-        -- Everlasting Heart's shape: the handler removes the unit from State
+        -- A takeover handler's shape (the Everlasting Heart's until S220): it removes the unit from State
         -- and owns the model from then on. The tail skips the sync ON PURPOSE
         -- there, so a warning would be a false alarm on the one path that is
         -- working as designed.

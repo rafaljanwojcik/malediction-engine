@@ -316,10 +316,11 @@ describe("S45: the source-scan fence on the activation teardown", function()
             -- Named individually because each one would create a phantom site in
             -- a different file, and a reader who does not know they exist cannot
             -- reconcile the census.
+            -- S220: legacies.lua's REMOVAL prose went with the Everlasting Heart
+            -- handler it described (the file now removes no unit at all).
             local prose = {
                 { "lua/combat.lua", REMOVAL },
                 { "lua/effects/spells.lua", REMOVAL },
-                { "lua/effects/legacies.lua", REMOVAL },
                 { "lua/effects/legacies.lua", INLINE_HEAD },
             }
             for _, entry in ipairs(prose) do
@@ -432,33 +433,35 @@ describe("S45: the source-scan fence on the activation teardown", function()
             )
         end)
 
-        it("counts exactly the 8 removal sites (S45's 7 plus round 16b's probe), per file", function()
-            -- A DELETED site is as interesting as an added one: it means a
-            -- removal moved somewhere this fence is not looking, or that a whole
-            -- effect stopped removing its unit. A later session that legitimately
-            -- changes the count edits these numbers and says why.
-            local census = {}
-            for _, site in ipairs(removal_sites()) do
-                census[site.file] = (census[site.file] or 0) + 1
+        it(
+            "counts exactly the 7 removal sites (S45's 7 plus round 16b's probe, less S220's Heart), per file",
+            function()
+                -- A DELETED site is as interesting as an added one: it means a
+                -- removal moved somewhere this fence is not looking, or that a whole
+                -- effect stopped removing its unit. A later session that legitimately
+                -- changes the count edits these numbers and says why.
+                local census = {}
+                for _, site in ipairs(removal_sites()) do
+                    census[site.file] = (census[site.file] or 0) + 1
+                end
+                assert.are.same({
+                    -- `Combat.process_defeat`'s own `_after_defeat_window` (the site
+                    -- that defines the shape -- NOT `_finalize_defeat`, which is a
+                    -- different closure and contains neither half) and the Cleave
+                    -- pcall fallback's force-clean.
+                    ["lua/combat.lua"] = 2,
+                    -- (S220: the Everlasting Heart's own removal in legacies.lua is
+                    -- gone -- its carrier is defeated by the sweep above.)
+                    -- Gift of Flesh, Decree of Valcaris, Deadly Bargain,
+                    -- _return_unit_to_hand.
+                    ["lua/effects/spells.lua"] = 4,
+                    -- Round 16b (S167): AB.deploy_closes_in takes out the temporary
+                    -- deploy-probe base it placed for an AB.can_leave check. The probe
+                    -- is never the active unit; the teardown call keeps the shape.
+                    ["lua/agent_view.lua"] = 1,
+                }, census, "the removal census moved -- find WHICH site changed before re-baselining this")
             end
-            assert.are.same({
-                -- `Combat.process_defeat`'s own `_after_defeat_window` (the site
-                -- that defines the shape -- NOT `_finalize_defeat`, which is a
-                -- different closure and contains neither half) and the Cleave
-                -- pcall fallback's force-clean.
-                ["lua/combat.lua"] = 2,
-                -- Everlasting Heart -- the carrier LIVES, via a return to hand,
-                -- so the defeat sweep never runs on this path.
-                ["lua/effects/legacies.lua"] = 1,
-                -- Gift of Flesh, Decree of Valcaris, Deadly Bargain,
-                -- _return_unit_to_hand.
-                ["lua/effects/spells.lua"] = 4,
-                -- Round 16b (S167): AB.deploy_closes_in takes out the temporary
-                -- deploy-probe base it placed for an AB.can_leave check. The probe
-                -- is never the active unit; the teardown call keeps the shape.
-                ["lua/agent_view.lua"] = 1,
-            }, census, "the removal census moved -- find WHICH site changed before re-baselining this")
-        end)
+        )
 
         it("keeps " .. STATE .. " itself free of the pattern", function()
             -- The one file the fence would have to exempt, exempted to ZERO

@@ -687,10 +687,12 @@ describe("S97 MAJOR-1: a death position read while a walk animates is the engine
             position = { 0, 1, 0 },
         })
         State.units.u.attachments = { "Everlasting Heart" }
-        Legacies._register_everlasting_heart("player1")
         Bridge.move_unit("u", { 4, 1, 0 }, CURVE)
         assert.are.equal(0, here.x, "PRECONDITION: the glide put the standee back on the origin")
-        pcall(Events.fire, "on_lethal_damage", { target_id = "u", amount = 5, context = {} })
+        -- S220: the carrier's defeat is Combat.process_defeat (its husk is the
+        -- sweep's lose_relic_on_defeat); before S220 the Heart's own handler.
+        State.units.u.health = 0
+        pcall(Combat.process_defeat, "u", nil, function() end)
         CARD_DB = saved_db
         assert.is_truthy(husk_at, "a husk was spawned")
         assert.is_near(4, husk_at[1], 1e-6)

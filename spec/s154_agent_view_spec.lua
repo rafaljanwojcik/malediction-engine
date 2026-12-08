@@ -1004,8 +1004,23 @@ describe("S154 agent view", function()
             local line = ev[#ev]
             assert.truthy(line:find("^M1 %(" .. RAIDER:gsub("%-", "%%-") .. "%) is defeated by E1"), line)
             assert.truthy(line:find("player1 %+%d+ mastery"), line)
+            assert.is_nil(line:find("Everlasting Heart", 1, true), "no hand note on an ordinary defeat: " .. line)
         end
     )
+
+    it("J4b. S220: an Everlasting Heart carrier's defeat says its card returns to its owner's hand", function()
+        local AV = journal_fixture()
+        AV.code("T")
+        assert.is_true(EffectRegistry.equip_attachment("T", "Everlasting Heart", "heart_card", { reason = "play" }))
+        Combat.apply_damage("T", 50, { source = "attack", source_unit_id = "R" })
+        Combat.process_defeat("T", "R")
+        local ev = AV.journal_events("player2")
+        local line = ev[#ev]
+        -- the note sits right after "is defeated": a journal line is cut at 120 characters
+        local head = "M1 (" .. RAIDER .. ") is defeated (Everlasting Heart: card to hand) by E1 (" .. RAIDER .. ")"
+        assert.are.equal(head, line:sub(1, #head), line)
+        assert.truthy(line:find("player1 %+%d+ mastery"), line)
+    end)
 
     it("J5. an activation's lines indent under its header; a swift cast is named; 120 characters at most", function()
         local AV = journal_fixture()

@@ -403,7 +403,7 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
             }, defs, "the reason travels in the 4th parameter, and it is called opts in all three")
         end)
 
-        it("counts exactly the 30 production sites S43 landed, per file", function()
+        it("counts exactly the production sites S43 landed (S220: one fewer in legacies), per file", function()
             local census = {}
             for _, site in ipairs(scan_build()) do
                 if site.file ~= REGISTRY and site.file ~= HARNESS and not site.is_definition then
@@ -415,7 +415,9 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
                 ["lua/endgame.lua"] = 1,
                 ["lua/effects/spells.lua"] = 14,
                 ["lua/effects/spells_swift.lua"] = 2,
-                ["lua/effects/legacies.lua"] = 2,
+                -- S220: 1 (Caldera's Fist). The Everlasting Heart's unequip loop
+                -- is gone: its carrier is defeated by combat.lua's sweep.
+                ["lua/effects/legacies.lua"] = 1,
                 ["lua/effects/skills.lua"] = 1,
                 -- S77: Convoke Fallen's kit move (equip first, unequip on
                 -- success -- Back for More's pair), both `transfer`.
@@ -504,11 +506,10 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
                 -- `defeat` below -- it is down from 4 because the Heart is now
                 -- a defeat, not because a destroy site was lost.
                 destroy = 3,
-                -- S53 / R-S53-4: Everlasting Heart (legacies) -- the ONE
-                -- mutator site that may carry `defeat`. The Heart awards the
-                -- unit + kit defeat mastery itself before stripping the kit, so
-                -- its unequips must not pay the item-destroyed award again.
-                defeat = 1,
+                -- S220: no mutator carries `defeat` any more. Until S220 the
+                -- Everlasting Heart's unequip loop (legacies) was the one; its
+                -- carrier is now defeated by combat.lua's sweep, an emitter-direct
+                -- `defeat` this census cannot see.
                 -- Rebounding Throw, Barter's worn item, Demanifest's non-relic
                 -- arm -- back to a deck or a hand, not destroyed. S78 F3 (SM-e):
                 -- + 1, Soul Mimicry's over-slot item to the discard -- it lost
@@ -531,27 +532,21 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
         it("leaves no vocabulary word unused", function()
             local by = production_by_word()
             for word in pairs(EffectRegistry.ITEM_EVENT_REASONS) do
-                -- S53 / CA-30 + R-S53-4: `defeat` is spent by the two
-                -- emitter-direct defeat paths (combat.lua's sweep, Gift of
-                -- Flesh -- invisible to this mutator census, pinned under "the
-                -- emitters" below) and by exactly one mutator, Everlasting
-                -- Heart's unequip (the Heart IS a defeat and pays unit + kit
-                -- itself), pinned just below. R-S53-3: `banish` likewise -- spent only by Deadly Bargain's
-                -- direct emitter call, pinned under "the emitters" below.
+                -- S53 / CA-30: `defeat` is spent by the two emitter-direct
+                -- defeat paths (combat.lua's sweep, Gift of Flesh -- invisible to
+                -- this mutator census, pinned under "the emitters" below). Until
+                -- S220 one mutator carried it too, the Everlasting Heart's unequip
+                -- loop; since S220 the Heart's carrier goes through the sweep and
+                -- NO mutator may carry it. R-S53-3: `banish` likewise -- spent
+                -- only by Deadly Bargain's direct emitter call.
                 if word == "defeat" then
                     local sites = {}
                     for _, site in ipairs(scan_build()) do
                         if site.reason == "defeat" and not site.is_definition then
-                            -- The Heart's loop names its item `doomed.name`;
-                            -- Caldera's Fist (the file's other site) `pick.item`.
                             sites[#sites + 1] = site.file .. " " .. tostring(site.args and site.args[2])
                         end
                     end
-                    assert.are.same(
-                        { "lua/effects/legacies.lua doomed.name" },
-                        sites,
-                        "`defeat` on a mutator is Everlasting Heart's alone (R-S53-4)"
-                    )
+                    assert.are.same({}, sites, "`defeat` on a mutator: none since S220 (the Heart's loop is gone)")
                 elseif word == "banish" then
                     assert.is_nil(by[word], "a mutator site claims `" .. word .. "` -- emitter-direct words only")
                 else

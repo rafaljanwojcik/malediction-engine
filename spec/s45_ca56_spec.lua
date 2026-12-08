@@ -499,18 +499,21 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
     end)
 
     -- =========================================================
-    -- THE SECOND SITE. `Combat.lose_relic_on_defeat` is not the only place that
-    -- spawns a husk for a relic and then mirrors the card physically.
+    -- THE SECOND SITE. `Combat.lose_relic_on_defeat` was not the only place that
+    -- spawned a husk for a relic and then mirrored the card physically: the
+    -- Everlasting Heart's handler did too, until S220. Since S220 the Heart's
+    -- carrier is defeated by Combat.process_defeat, so its husk and relic
+    -- return ARE `lose_relic_on_defeat`'s; these examples pin that the gate
+    -- still holds on that route (one site now, not two).
     -- =========================================================
     describe("Everlasting Heart (the same ordering, the same abort)", function()
         ---The Heart's carrier, at 0 HP with the Heart bound to a card.
         ---
         ---`CARD_DB["Everlasting Heart"]` is the REAL relic row (lua/cards.lua) --
-        ---not injected -- so the handler's own `card_type` reads see what live play
+        ---not injected -- so the defeat's own `card_type` reads see what live play
         ---sees; the bearer is the same real unit row the rest of this file uses.
         ---@return string unit_id
         local function heart_carrier()
-            Legacies.register("player1", "Everlasting Heart")
             State.add_test_unit({
                 unit_id = "u3",
                 owner = "player1",
@@ -540,9 +543,9 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
             assert_spawn_husk_refuses()
             local uid = heart_carrier()
 
-            Events.fire("on_lethal_damage", { target_id = uid, amount = 5, context = {} })
+            Combat.process_defeat(uid, nil, function() end)
 
-            assert.is_nil(State.units[uid], "PRECONDITION: the Heart still saved the carrier off the table")
+            assert.is_nil(State.units[uid], "PRECONDITION: the carrier was defeated off the table")
             assert.are.same(
                 { BEARER_CARD },
                 State.players.player1.hand,
@@ -556,7 +559,8 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
                     .. ")"
             )
             assert.are.equal(0, #State.relic_deck, "and the logical deck is unchanged, as combat.lua's arm leaves it")
-            local line = said_matching("[Everlasting Heart] Husk spawn aborted")
+            -- S220: the abort is reported by the one site that spawns husks.
+            local line = said_matching("[Combat] Husk spawn aborted")
             assert.is_not_nil(line, "the abort is reported by the site that made it: " .. table.concat(said, " | "))
             assert.is_not_nil(line:find("Everlasting Heart", 1, true), tostring(line))
             assert.is_not_nil(line:find("s45_heart_card", 1, true), "the line names the card GUID: " .. tostring(line))
@@ -569,7 +573,7 @@ describe("S45 CA-56: the husk spawns before the relic card is physically returne
             State.husk_tray = { s45_free_husk = { position = { x = 20, y = 1, z = 0 }, rotation_y = 0 } }
             local uid = heart_carrier()
 
-            Events.fire("on_lethal_damage", { target_id = uid, amount = 5, context = {} })
+            Combat.process_defeat(uid, nil, function() end)
 
             assert.are.equal(1, #returns, "the ordinary arm is untouched")
             assert.are.equal("s45_heart_card", returns[1].guid)

@@ -327,7 +327,9 @@ describe("S66 G3 -- concurrent triggers", function()
                     end
                 end
             end
-            assert.is_true(legacy >= 28, "the scan found " .. legacy .. " legacy registrations")
+            -- S220: 27 -- the Everlasting Heart's on_lethal_damage registration is gone (its carrier is defeated by
+            -- Combat.process_defeat).
+            assert.is_true(legacy >= 27, "the scan found " .. legacy .. " legacy registrations")
             assert.are.equal("", table.concat(missing, ","), "legacy registrations without an owner at lines")
         end)
 

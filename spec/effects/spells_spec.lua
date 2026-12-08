@@ -6827,8 +6827,8 @@ describe("Spells model release on non-defeat exits", function()
 
     it("resets the HP bar and clears the ACTIVATED plate BEFORE parking a live model", function()
         -- Combat._finalize_defeat makes both calls on the way home
-        -- (combat.lua), and legacies.lua's Everlasting Heart park spells out
-        -- why they are mandatory: the caller drops the unit from State.units,
+        -- (combat.lua), and the Everlasting Heart's old park (legacies.lua, until
+        -- S220) spelled out why they are mandatory: the caller drops the unit from State.units,
         -- and HudCompat.resync_health / resync_activated_labels both walk
         -- pairs(State.units) — so they are structurally blind to this model
         -- and a plate left on now is PERMANENT.

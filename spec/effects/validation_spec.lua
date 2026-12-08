@@ -207,7 +207,7 @@ describe("Card Coverage Validation", function()
         ["Martyr's Vexillum"] = "effects/legacies.lua:4312-4528",
         ["Everkeep Reliquary"] = "effects/active_relics.lua:143-155 + phases.lua:3372-3453",
         ["Tempest Scepter"] = "effects/legacies.lua:4534-4767",
-        ["Everlasting Heart"] = "effects/legacies.lua:1210-1451",
+        ["Everlasting Heart"] = "combat.lua Combat.heart_returns_to_hand + process_defeat (S220)",
         -- equip_attachment special cases / has_skill checks
         ["Trapjaw Chain"] = "effects/registry.lua EffectRegistry._arm_trapjaw (S69)",
         ["Guardian's Aegis"] = "effects/templates.lua:224/300/366",

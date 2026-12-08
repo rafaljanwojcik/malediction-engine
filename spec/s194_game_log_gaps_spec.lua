@@ -290,12 +290,12 @@ describe("S194 1 -- health written outside Combat.apply_damage", function()
     end)
 
     it("Everlasting Heart: the carrier is defeated and its card returns to hand", function()
-        Legacies.register("player1", "Everlasting Heart")
         make_unit("u1", "player1", "Boneclaw Raider", { health = 0, attachments = { "Everlasting Heart" } })
         State.players.player1.hand = {}
         State.relic_deck = {}
-        Events.fire("on_lethal_damage", { target_id = "u1", amount = 5, context = {} })
-        assert.is_nil(State.units.u1, "fixture: the Heart took the unit")
+        -- S220: the ordinary defeat; its on_unit_defeated line carries the Heart.
+        Combat.process_defeat("u1", nil, function() end)
+        assert.is_nil(State.units.u1, "fixture: the carrier was defeated")
         at("Everlasting Heart: Boneclaw Raider (Red) is defeated and returns to Red's hand")
     end)
 

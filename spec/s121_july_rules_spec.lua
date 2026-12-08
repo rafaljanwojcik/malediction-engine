@@ -312,13 +312,19 @@ describe("S121 row 4 (RB p17, FAQ p20): an Everlasting Heart carrier IS defeated
         local uid = make_unit("s121_heart", "player1", { card_name = "Knight of Astaris", health = 3 })
         assert.is_true(EffectRegistry.equip_attachment(uid, HEART, "s121_heart_guid", { reason = "play" }))
         State.units[uid].relic_card_guid = "s121_heart_guid"
-        Legacies.register("player1", HEART)
         State.players.player1.mastery = 15
         State.relic_deck = {}
-        Combat.apply_damage(uid, 50, { source = "attack" }, function() end)
+        -- S220: the damage, then the defeat (as every production caller runs it);
+        -- the carrier is defeated by Combat.process_defeat, its card to hand.
+        Combat.apply_damage(uid, 50, { source = "attack" }, function()
+            if Combat.check_defeat(uid) then
+                Combat.process_defeat(uid, nil, function() end)
+            end
+        end)
         assert.is_nil(State.units[uid], "PRECONDITION: the carrier left the table")
         assert.are.equal(5, State.players.player1.mastery, "15 - 10")
         assert.are.equal(5, State.players.player2.mastery, "the unit's 5, RB p16")
+        assert.are.same({ "Knight of Astaris" }, State.players.player1.hand, "the card returns to hand")
     end)
 end)
 

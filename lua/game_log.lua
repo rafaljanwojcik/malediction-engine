@@ -21,7 +21,8 @@
 --       (legacies.lua) -> GameLog.absorb; Soul Sacrifice (spells.lua) and Somber
 --       Surrender's sacrifice (spells_swift.lua) -> GameLog.health_lost; a Max
 --       Health change (EffectRegistry._sync_max_health) -> GameLog.max_health;
---       Everlasting Heart and Last Wail -> their legacy lines. Not logged: a
+--       Last Wail -> its legacy line (Everlasting Heart since S220: the defeat
+--       line, "Everlasting Heart: <unit> ... and returns to <seat>'s hand"). Not logged: a
 --       unit leaving play (_hp_silent: its health is moot) and Flow's reload
 --       settle of a Last Wail spirit (a restore, not an event). Heals have one
 --       writer, Combat.recover_health, whose on_health_recovered line says
@@ -29,7 +30,7 @@
 --   * S194, the legacies that resolve on the table (legacies.lua, `glog`):
 --       Andravon's Protection, Cursed Resolve, Relentless Surge, Call the
 --       Fallen, Hammerhaft's Heritage, Liastrum Transmuter, Death's Whisper,
---       Everlasting Heart, Caldera's Fist, Dreadful Command, Warding Insight,
+--       Caldera's Fist, Dreadful Command, Warding Insight,
 --       Ark's Vision, Runefold Acquisition, Molech's Augury, Chaotic Impulse,
 --       Soul Tethering, Last Wail. Essence Burst is named by its damage line,
 --       Divine Retribution and Tempest Scepter by their roll lines' tags, and
@@ -675,6 +676,9 @@ function H.on_unit_defeated(p)
     end
     if p.banished then
         text = text .. " and banished"
+    elseif p.returns_to_hand then
+        -- S220: an Everlasting Heart carrier, defeated; its card returns to hand.
+        text = "Everlasting Heart: " .. text .. " and returns to " .. seat(p.hand_owner or p.owner) .. "'s hand"
     end
     GameLog.add(text)
 end

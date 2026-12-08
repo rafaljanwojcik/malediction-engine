@@ -187,8 +187,8 @@ silently lost" into "game frozen on a prompt nobody can see".
   findings L-1 / L-3). Without it `Phases._prompt_action` returns silently on a dead unit and
   neither seat can act. The teardown is **`State.end_activation_if_active(unit_id, unit)`** — S45
   promoted it out of `spells.lua` — and it is called **before `State.units[x] = nil`** at every one
-  of the **seven** registry-bypassing removals: `combat.lua`'s defeat-path teardown and its Cleave
-  throw fallback, Everlasting Heart, and `spells.lua`'s Gift of Flesh, Deadly Bargain,
+  of the registry-bypassing removals: `combat.lua`'s defeat-path teardown and its Cleave
+  throw fallback (the Everlasting Heart's own removal is gone since 2026-12-08), and `spells.lua`'s Gift of Flesh, Deadly Bargain,
   `_return_unit_to_hand` and Decree of Valcaris. `spec/s45_teardown_fence_spec.lua` scans every
   `State.units[x] = nil` under `lua/` and demands the call within **12 lines above it, with no
   exemption list** — so a new removal site inherits the obligation instead of being remembered.
@@ -719,9 +719,9 @@ un-received kit — R-S53-3: banish collateral; FAQ "banishing without defeating
 mastery"; it is still gone to the discard). Hammerhaft's Heritage pays echo on `destroy | defeat |
 banish`. R-S53-2: every `destroy` pays — Shatter, Caldera's Fist, the transfer overflow — one rule,
 one listener, no special cases. Everlasting Heart: R-S53-4 (S53 Stage 4) — a defeat for §11; its
-kit is `defeat`-reasoned and counted in the unit's defeat total. The fence spec
-(`s43_ca50_fence_spec`) pins the eight words, that `banish` has NO mutator site and `defeat` exactly
-ONE (Everlasting Heart's loop, G21), and the literal reason on each `pcall` dispatch. Mastery win is still checked only at end phase, so an award
+kit is `defeat`-reasoned (since 2026-12-08 through the defeat sweep, G21). The fence spec
+(`s43_ca50_fence_spec`) pins the eight words, that neither `banish` nor `defeat` has a mutator site (the Heart's
+own loop, the one `defeat` mutator until 2026-12-08, is gone), and the literal reason on each `pcall` dispatch. Mastery win is still checked only at end phase, so an award
 needs no immediate win check.
 
 ## G20 — Bonus damage is read once, after classification, and lands on every result (S53)
@@ -748,23 +748,24 @@ overrides are torn down at both teardown sites. Known pre-existing: the master's
 pow_graze are still read eagerly at registration and the proxy's own Accuracy/auras can stack
 on them at priority 1.
 
-## G21 — Everlasting Heart is a defeat for §11 (S53, user ruling R-S53-4)
+## G21 — Everlasting Heart is a defeat (S53, user ruling R-S53-4; widened 2026-12-08)
 
-The printed card: "When this unit is defeated, if it's not a Seeker, return it to its owner's
-hand." The return is a redirect AFTER a defeat, not a bounce instead of one (the FAQ's "returning
-a unit to hand does NOT give mastery" covers the latter), so the opponent is paid the unit's cost
-plus its kit — once, inside the Heart handler, BEFORE the kit is stripped — and the kit is
-unequipped with reason **`defeat`** (Hammerhaft paid, no per-item award). One chat line:
-*"[Everlasting Heart] <Color> <unit> was defeated — <Opp> gains N mastery; the card returns to
-hand."* **R-S53-6:** Entrap the Mind's lethal-damage owner restore runs at priority **0**, strictly
-before any Heart handler (they tied at 1 under an unstable sort), so an Entrapped carrier's award
-lands on the TRUE owner's opponent. A unit already inside `process_defeat` (`unit._defeating`) is
-skipped — the sweep owns that award. **Scope fence (open, recorded, not decided):** the Heart does
-NOT fire `on_unit_defeated`, does NOT apply §11's relic-loss penalty, and does NOT route through
-`Combat.process_defeat` (so a direct `process_defeat` on a carrier bypasses it — and so does Gift of
-Flesh's "It is defeated", which never fires `on_lethal_damage`: a Heart carrier killed by Gift goes
-to the discard). The Heart is therefore a defeat for mastery but not yet for triggers or penalties. The S43 fence
-spec's "no unequip ever uses `defeat`" rule carries exactly one ruled exception: the Heart's loop.
+The printed card: "When this unit is defeated, if it's not a Seeker, return it to its owner's hand." The return is
+a redirect AFTER a defeat, not a bounce instead of one (FAQ p20 EVERLASTING HEART: the opponent gains mastery).
+
+**Since 2026-12-08 the carrier is defeated by the ordinary `Combat.process_defeat`** (and by Gift of Flesh's own
+defeat): `on_unit_defeated` fires once with `returns_to_hand = true`, every defeat ability answers it, the opponent
+gains the unit's cost once, the owner loses 10 for the relic and one husk is placed (`lose_relic_on_defeat`), the kit
+goes to the discard with reason `defeat`, the activation is torn down, and only the card's destination changes: its
+owner's hand, with one chat line *"[Everlasting Heart] <Color> <unit> was defeated — <Opp> gains N mastery; the card
+returns to hand."* `Combat.heart_returns_to_hand(unit)` decides it when the defeat starts and marks the unit
+(`_heart_return`, serialized, so a reload mid-defeat keeps the answer). The `defeated_allies` entry carries
+`to_hand = true`, which Body Harvest and Death Undone skip. A Reaper's Edge kill of a carrier keeps the card going to
+hand (standing behaviour, open for the owner). **R-S53-6** (Entrap the Mind's lethal-damage owner restore at
+priority 0) stays: process_defeat reads the restored, true owner. Spec: `spec/s220_everlasting_heart_defeat_spec.lua`.
+
+Until 2026-12-08 the Heart had its own `on_lethal_damage` handler (legacies.lua) that paid the mastery, removed the
+unit itself and fired no `on_unit_defeated`, so every defeat listener missed the defeat (the old "scope fence").
 
 ## G22 — A redirect is a legal target by GEOMETRY for the attacker; nothing is re-validated after a free hit (S54, rulings R-S54-1/2/3)
 
