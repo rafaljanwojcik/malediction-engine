@@ -3374,15 +3374,18 @@ end
 ---@param player_key string
 ---@param card_name string
 ---@param source string chat prefix / attention source, e.g. "Spelleater"
----@param opts table|nil `{ believed = string, line = fun(seat): string }` --
+---@param opts table|nil `{ believed = string, line = fun(seat): string, to_banish = boolean }` --
 ---  what State believes and the exhausted chat line, for a caller whose card is
----  not simply "in the discard pile" (the summon residue)
+---  not simply "in the discard pile" (the summon residue); S219 (R5): `to_banish`
+---  sends the card to the seat's BANISH pile (a hand banish, Graft), and the
+---  lines name that pile
 function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts)
     source = tostring(source or "Engine")
     opts = type(opts) == "table" and opts or {}
     local seat = Bridge.seat_word(player_key)
-    local believed = opts.believed or ("in " .. seat .. "'s discard pile, not in the hand")
-    local stamp = { arrived_before = Bridge._hand_arrival_counter or 0 }
+    local pile = (opts.to_banish == true) and "banish pile" or "discard pile"
+    local believed = opts.believed or ("in " .. seat .. "'s " .. pile .. ", not in the hand")
+    local stamp = { arrived_before = Bridge._hand_arrival_counter or 0, to_banish = (opts.to_banish == true) or nil }
     local function raise_attention(class)
         if State and State.note_attention then
             State.note_attention({
@@ -3407,7 +3410,9 @@ function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts
                         .. tostring(moved)
                         .. ") -- it may be between "
                         .. seat
-                        .. "'s hand and the discard pile. Check the pile and move it there by hand if it is not.",
+                        .. "'s hand and the "
+                        .. pile
+                        .. ". Check the pile and move it there by hand if it is not.",
                     { 1, 0.5, 0.5 }
                 )
             end
@@ -3434,7 +3439,11 @@ function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts
                     .. seat
                     .. "'s hand bar after "
                     .. tostring(#(Bridge.RETRY_DELAYS or {}) + 1)
-                    .. " tries -- the engine has it in the discard pile; move it to the discard pile by hand."
+                    .. " tries -- the engine has it in the "
+                    .. pile
+                    .. "; move it to the "
+                    .. pile
+                    .. " by hand."
                 )
             printToAll(line, { 1, 0.5, 0.5 })
         end

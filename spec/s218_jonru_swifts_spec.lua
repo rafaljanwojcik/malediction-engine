@@ -194,6 +194,7 @@ end
 ---Red's `a` attacks Blue's `v` (1 health) with a forced crit: a REAL defeat in Red's activation, Blue's card to Blue's
 ---discard pile.
 local function kill_blue_unit(card_name)
+    local before = count(State.players.player2.discard, card_name or RAIDER)
     card_unit("v", "player2", { -1.5, 1, 0 }, card_name or RAIDER, 1)
     Engagement.update()
     Combat._die_override = 20
@@ -203,7 +204,7 @@ local function kill_blue_unit(card_name)
     end)
     Combat._die_override = nil
     assert.is_nil(State.units.v, "the fixture's defeat landed: " .. chat())
-    assert.are.equal(1, count(State.players.player2.discard, card_name or RAIDER), "to Blue's discard")
+    assert.are.equal(before + 1, count(State.players.player2.discard, card_name or RAIDER), "to Blue's discard")
     return res
 end
 
@@ -366,6 +367,54 @@ describe("S218 CI -- Chimer Improvement", function()
         Actions.end_activation()
         assert.are.equal(0, level("b", "Resistance"))
     end)
+
+    -- S219 (R6): the abandon hook (_effect_abandon) had no test.
+    it("CI9. a save taken between activations with the record still listed: the load takes the grant back", function()
+        local store, n = {}, 0
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local out = {}
+            for k, x in pairs(v) do
+                out[k] = deep(x)
+            end
+            return out
+        end
+        _G.JSON.encode = function(v)
+            n = n + 1
+            store["S219JSON#" .. n] = deep(v)
+            return "S219JSON#" .. n
+        end
+        _G.JSON.decode = function(s)
+            return deep(store[s])
+        end
+        board()
+        activate("a")
+        cast("player1", CHIMER, { "b", "Resistance" })
+        assert.are.equal(1, #State.activation_spell_effects, "fixture: the record is listed")
+        State.pending_decision = nil
+        State.current_activation = nil -- the gap between activations, the record not torn down
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        onLoad(saved)
+        assert.are.equal(0, level("b", "Resistance"), "no activation: nothing is 'during this activation'")
+        assert.are.equal(5, Templates.reduced_for("b", 5))
+    end)
+
+    it("CI10. the activation ends without its end event (the active unit is defeated): the grant goes", function()
+        board()
+        activate("a")
+        cast("player1", CHIMER, { "b", "Resistance" })
+        assert.are.equal(2, level("b", "Resistance"))
+        State.pending_decision = nil
+        State.end_activation_if_active("a")
+        assert.is_nil(State.current_activation)
+        assert.are.equal(0, level("b", "Resistance"))
+    end)
 end)
 
 -- =========================================================================
@@ -483,6 +532,49 @@ describe("S218 BH -- Body Harvest", function()
         assert.are.equal("player2", seen[1].by)
         assert.are.equal("discard", seen[1].from)
         assert.are.equal(7, State.units.e.health, "Salvage the Flesh: +2")
+    end)
+
+    it(
+        "BH7. one defeat, one harvest: a second copy in the discard from an earlier round is not a second fallen",
+        function()
+            dofile("lua/agent_view.lua")
+            board()
+            activate("a")
+            State.players.player2.discard = { RAIDER } -- defeated in an earlier round
+            State.players.player2.deck = { PROWLER, GARGOYLE }
+            kill_blue_unit(RAIDER)
+            assert.are.equal(2, count(State.players.player2.discard, RAIDER), "fixture: two copies in the discard")
+            State.pending_decision = nil
+            assert.is_true(JonruSpells.harvest_fallen("player2", RAIDER))
+            cast("player2", HARVEST, { RAIDER, PROWLER })
+            assert.are.equal(1, count(State.players.player2.banish, RAIDER))
+            assert.is_false(JonruSpells.harvest_fallen("player2", RAIDER), "the one defeat is used up")
+            -- the walk, the bot plan and the agent notes all read the tally
+            State.players.player2.hand = { HARVEST }
+            assert.are.same({}, SpellsSwift.proactive_window_swifts("player2"))
+            assert.is_nil(Bot._PP.harvest_plan("player2"))
+            assert.is_truthy(AgentView.jonru_notes("player2")[HARVEST]:find("nothing to banish", 1, true))
+            -- a second cast with scripted answers does nothing
+            cast("player2", HARVEST, { RAIDER, GARGOYLE })
+            assert.are.equal(1, count(State.players.player2.banish, RAIDER), "not a second banish")
+            assert.are.equal(1, count(State.players.player2.discard, RAIDER), "the earlier copy stays")
+            assert.are.equal(0, count(State.players.player2.hand, GARGOYLE), "no second search")
+        end
+    )
+
+    it("BH8. two copies defeated this activation: two harvests; the tally lives on the activation", function()
+        board()
+        activate("a")
+        State.players.player2.deck = { PROWLER, GARGOYLE }
+        kill_blue_unit(RAIDER)
+        kill_blue_unit(RAIDER)
+        State.pending_decision = nil
+        cast("player2", HARVEST, { RAIDER, PROWLER })
+        assert.is_true(JonruSpells.harvest_fallen("player2", RAIDER), "a second defeat: a second harvest")
+        assert.is_table(State.current_activation.harvested, "the tally lives on the activation (saved with it)")
+        cast("player2", HARVEST, { RAIDER, GARGOYLE })
+        assert.are.equal(2, count(State.players.player2.banish, RAIDER))
+        assert.is_false(JonruSpells.harvest_fallen("player2", RAIDER))
     end)
 end)
 

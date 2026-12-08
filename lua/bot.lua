@@ -7193,6 +7193,10 @@ do
     ---with its own stat: POW 2 a point of the hit number + 1 of the graze, ACC
     ---2 a point, RNG 4 when the ally has nothing to attack without it. 0 for
     ---anything else (SPD and the abilities: the bot does not plan them).
+    ---S219 (R4): the lease REPLACES the printed value and the ally's modifiers still apply to it
+    ---(Combat.effective_stat), so the gain is the effective stat with the lease (Combat._lease_probe, the engine's
+    ---own probe) minus the effective stat without it: the leased value minus the printed one, a printed-null stat
+    ---gaining nothing.
     ---@param ally_id string
     ---@param use table
     ---@return number
@@ -7203,10 +7207,20 @@ do
         local function eff(stat)
             return tonumber(Combat.effective_stat(ally_id, stat)) or 0
         end
+        local function leased(stat)
+            local saved = Combat._lease_probe
+            Combat._lease_probe = {
+                unit_id = ally_id,
+                lease = { stat = use.stat, value = use.value, hit = use.hit, graze = use.graze },
+            }
+            local ok, v = pcall(Combat.effective_stat, ally_id, stat)
+            Combat._lease_probe = saved
+            return (ok and tonumber(v)) or 0
+        end
         if use.stat == "pow" then
-            return 2 * ((tonumber(use.hit) or 0) - eff("pow_hit")) + ((tonumber(use.graze) or 0) - eff("pow_graze"))
+            return 2 * (leased("pow_hit") - eff("pow_hit")) + (leased("pow_graze") - eff("pow_graze"))
         elseif use.stat == "acc" then
-            return 2 * ((tonumber(use.value) or 0) - eff("acc"))
+            return 2 * (leased("acc") - eff("acc"))
         elseif use.stat == "rng" then
             local ok, own = pcall(Phases._get_granted_attack_targets, ally_id)
             return (ok and type(own) == "table" and #own == 0) and 4 or 0

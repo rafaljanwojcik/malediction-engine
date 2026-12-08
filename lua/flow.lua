@@ -501,8 +501,9 @@ local function _build_record()
             rec.pending.resume = Flow.sanitize(d.resume)
         end
     end
-    -- Informational only: never re-raised (the queue's revalidates and
-    -- callbacks are closures; re-entry re-derives the step).
+    -- Never re-raised (the queue's revalidates and callbacks are closures;
+    -- re-entry re-derives the step). S219 (R7): a mandatory ability_choice
+    -- here is made by _settle_record, as a pending one is.
     for _, e in ipairs(State._decision_queue or {}) do
         if type(e) == "table" then
             table.insert(rec.queue, _record_decision(e))
@@ -1249,6 +1250,16 @@ local function _settle_record(rec)
     end
     if Bridge then
         _release_spell_drop(m)
+    end
+    -- S219 (R7): a MANDATORY ability_choice still waiting in the queue at the save (Salvage the Flesh behind another
+    -- prompt) is made the same way as a pending one (the queue is never re-raised, so it used to be dropped). Each
+    -- entry once, in queue order, through the source's own settle (Templates.ABILITY_CHOICE_SETTLE: Stance, Salvage).
+    for _, q in ipairs(type(rec.queue) == "table" and rec.queue or {}) do
+        if type(q) == "table" and q.type == "ability_choice" and type(q.context) == "table" then
+            if q.context.mandatory == true then
+                pcall(_settle_mandatory_choice, q, q.context)
+            end
+        end
     end
     local p = type(rec.pending) == "table" and rec.pending or nil
     if not p then

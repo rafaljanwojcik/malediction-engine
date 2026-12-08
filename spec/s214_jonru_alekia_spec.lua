@@ -206,6 +206,25 @@ describe("S214 TM -- Transmuter", function()
         assert.is_false(Spells.transmuter_extra_holds("player2"))
     end)
 
+    -- S219 (L2): the draw had no game-log line; the drawn card's name is hidden information.
+    it("TM1b. the game log says the seat drew a card, and never names it", function()
+        answer_transmuter("draw")
+        board()
+        assert.is_true(kill_by_attack("al", "t"), chat())
+        local drawn = State.players.player1.hand[1]
+        assert.is_string(drawn)
+        local log = table.concat(GameLog.lines(40), "\n")
+        assert.truthy(log:find("Transmuter: Red draws a card", 1, true), log)
+        local line = nil
+        for _, l in ipairs(GameLog.lines(40)) do
+            if l:find("Transmuter:", 1, true) then
+                line = l
+            end
+        end
+        assert.falsy(line:find(drawn, 1, true), "the drawn card is not public: " .. line)
+        assert.falsy(chat():find("player1", 1, true), "the chat names the seat: " .. chat())
+    end)
+
     it("TM2. a spell kill offers nothing (ruling 7)", function()
         local offers = answer_transmuter("draw")
         board()

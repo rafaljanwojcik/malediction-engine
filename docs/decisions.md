@@ -844,10 +844,17 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
 - **Graft never offers DEF or HP, nor an RNG or SPD of 0** (ruling 2: there is no action "using" them).
 - **A Graft "ability"** is a skill with an engine definition costing at most 1 AP that the granted-action loop can
   run; any other named skill is a passive, held for one action of up to 1 AP (ruling 3).
-- **Feverish Study counts the units after the draws**; the discard is mandatory, and a junk answer or a reload that
-  lost the prompt discards the last card in the hand. The initiative seat discards first.
-- **Salvage the Flesh offers up to 4 allies** (Bloodfire's precedent), the most wounded first, then the Seeker; with
-  one candidate it heals without a prompt, and a reload that lost the choice heals the first offered ally.
+- **Feverish Study counts the units after the draws**; the discard is mandatory, and a junk answer discards the last
+  card in the hand. A reload that lost the prompt raises it again (the debt is saved with the seat,
+  `players[pk].feverish_discard_owed`; corrected in the fix round: it said the reload discards the last card). The
+  initiative seat discards first.
+- **Salvage the Flesh offers up to 4 allies** (Bloodboil's precedent), the most wounded first, then the Seeker; with
+  one candidate it heals without a prompt, and a reload that lost the choice heals the first offered ally, whether
+  the choice was on screen or still queued behind another prompt (fix round: a queued one used to be dropped; the
+  same holds for Stance's mandatory choice).
+- **Body Harvest takes one card per defeat**: the casts of one activation can banish at most as many copies of a
+  card as were defeated in it (a per-activation tally, `current_activation.harvested`); another copy in the discard
+  pile from an earlier round is not one (fix round). The bot and the agent view read the same test.
 - **Chimer Improvement on an ally that already holds the ability**: the highest level applies once (the rulebook's
   "same ability twice"; Resistance 1 plus the granted 2 reduces by 2). Its grant ends with the activation it was
   cast in, the opponent's included (it is cast at that activation's quiet point).

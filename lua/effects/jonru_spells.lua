@@ -173,9 +173,23 @@ end
 -- Body Harvest
 -- =========================================================
 
----Was a unit card `name` of `pk`'s defeated during the current activation?
+---How many copies of `name` this activation's list `key` holds for `pk` (`defeated_allies` or `harvested`).
+local function _tally(act, key, pk, name)
+    local n = 0
+    for _, da in ipairs((act and type(act[key]) == "table" and act[key]) or {}) do
+        if type(da) == "table" and da.card_name == name and da.owner == pk then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+---Can `pk` still harvest a unit card `name` defeated during the current activation?
 ---Death Undone's test (the activation's defeat log, `owner == pk`), plus the
----card is a unit card (a Seeker card is not one -- the stage 6 Graft ruling).
+---card is a unit card (a Seeker card is not one -- the stage 6 Graft ruling),
+---and fewer copies were harvested this activation than were defeated in it
+---(`current_activation.harvested`, one entry per resolved banish): one defeat
+---allows one harvest, whatever other copies the discard pile holds.
 ---@param pk string
 ---@param name string
 ---@return boolean
@@ -185,12 +199,19 @@ function JonruSpells.harvest_fallen(pk, name)
         return false
     end
     local act = State.current_activation
-    for _, da in ipairs((act and act.defeated_allies) or {}) do
-        if type(da) == "table" and da.card_name == name and da.owner == pk then
-            return true
-        end
+    return _tally(act, "defeated_allies", pk, name) > _tally(act, "harvested", pk, name)
+end
+
+---Book one harvest of `name` by `pk` on the current activation (saved with it).
+local function _note_harvest(pk, name)
+    local act = State.current_activation
+    if not act then
+        return
     end
-    return false
+    if type(act.harvested) ~= "table" then
+        act.harvested = {}
+    end
+    table.insert(act.harvested, { owner = pk, card_name = name })
 end
 
 ---The printed ability names of card `name`, as a set.
@@ -305,6 +326,7 @@ Spells._resolvers["body_harvest"] = function(_def, targets, player_key)
         Spells.tell_seat(player_key, "[Body Harvest] " .. fallen .. " is not in your discard pile -- nothing happens.")
         return
     end
+    _note_harvest(player_key, fallen)
     State.banish_cards(player_key, player_key, fallen, { from = "discard", source = JonruSpells.HARVEST })
     if Bridge and Bridge.move_card_from_discard_to_banish then
         pcall(Bridge.move_card_from_discard_to_banish, player_key, fallen)

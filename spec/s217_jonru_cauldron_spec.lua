@@ -426,6 +426,31 @@ describe("S217 SF -- Salvage the Flesh", function()
         assert.are.equal(12, State.units.jr.health)
     end)
 
+    -- S219 (R6): the 4-option cap and the Seeker tie-break had no test.
+    it("SF10. five damaged allies: four are offered (the most wounded), the fifth is not", function()
+        board()
+        card_unit("u1", "player1", { 3, 1, 0 }, LEECH, 5)
+        card_unit("u2", "player1", { 4, 1, 0 }, LEECH, 4)
+        card_unit("u3", "player1", { 5, 1, 0 }, LEECH, 6)
+        assert.are.equal(5, #Legacies.salvage_allies("player1"), "fixture: five candidates")
+        banish("player1", "player1", HEAL)
+        local keys = {}
+        for _, o in ipairs(State.pending_decision.context.options) do
+            keys[#keys + 1] = o.key
+        end
+        -- gain 2 for jr (8), u2 (3), u1 (2); then gain 1 for cl / u3 (1 missing each): cl by id
+        assert.are.same({ "jr", "u2", "u1", "cl" }, keys)
+    end)
+
+    it("SF11. a tie (the same heal, the same missing health): the Seeker comes first, before the id order", function()
+        board()
+        State.units.jr.health = 16 -- 2 of 18 missing
+        State.units.cl.health = 5 -- 2 of 7 missing
+        assert.are.same({ "jr", "cl" }, Legacies.salvage_allies("player1"), "'cl' < 'jr' by id: the Seeker wins")
+        banish("player1", "player1", HEAL)
+        assert.are.equal("jr", State.pending_decision.context.options[1].key)
+    end)
+
     it("SF9. a pick lost to a reload is made (mandatory): the default ally recovers, one plain notice", function()
         local store, n = {}, 0
         local function deep(v)
@@ -459,6 +484,49 @@ describe("S217 SF -- Salvage the Flesh", function()
         assert.are.equal(12, State.units.jr.health, "the default (Jonru, 8 missing) recovered 2: " .. chat())
         assert.are.equal(6, State.units.cl.health)
         assert.truthy(chat():find("Salvage the Flesh", 1, true), chat())
+    end)
+
+    -- S219 (R7): a mandatory pick still QUEUED behind another prompt at the save was dropped by the reload.
+    it("SF12. two picks, the second queued behind the first: a reload makes both (the default each time)", function()
+        local store, n = {}, 0
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local out = {}
+            for k, x in pairs(v) do
+                out[k] = deep(x)
+            end
+            return out
+        end
+        stub(_G.JSON, "encode", function(v)
+            n = n + 1
+            store["S219#" .. n] = deep(v)
+            return "S219#" .. n
+        end)
+        stub(_G.JSON, "decode", function(key)
+            return store[key] and deep(store[key]) or nil
+        end)
+        board()
+        banish("player1", "player1", HEAL)
+        banish("player1", "player1", HEAL)
+        assert.are.equal("ability_choice", pending_type())
+        assert.are.equal(1, #State._decision_queue, "fixture: the second pick waits in the queue")
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        onLoad(saved)
+        assert.are.equal(14, State.units.jr.health, "both picks made (Jonru, the default of each): " .. chat())
+        assert.are.equal(6, State.units.cl.health)
+        local lines = 0
+        for _, s in ipairs(said) do
+            if s:find("Reloaded:", 1, true) and s:find("Salvage the Flesh", 1, true) then
+                lines = lines + 1
+            end
+        end
+        assert.are.equal(2, lines, chat())
     end)
 end)
 

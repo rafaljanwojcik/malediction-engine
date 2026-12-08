@@ -703,16 +703,27 @@ local function _create_on_activate_aura_handler(effect, def)
                     if spell and p then
                         local before = p.echo or 0
                         p.echo = math.max(0, before - amt)
+                        local seat = (GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk)
                         if printToAll then
                             printToAll(
                                 string.format(
                                     "[Mind Drain] a spell was discarded: %s loses %d echo (%d -> %d).",
-                                    tostring(pk),
+                                    seat,
                                     before - p.echo,
                                     before,
                                     p.echo
                                 ),
                                 { r = 0.85, g = 0.6, b = 1 }
+                            )
+                        end
+                        -- S219 (L2): the echo loss's game-log line
+                        if GameLog and GameLog.note then
+                            GameLog.note(
+                                string.format(
+                                    "Mind Drain: %s loses %d echo (a spell was discarded)",
+                                    seat,
+                                    before - p.echo
+                                )
                             )
                         end
                         if UI_Engine and UI_Engine.update then
@@ -1893,7 +1904,9 @@ function Templates.transmuter_offer(bid, pk, act)
     if #(p.deck or {}) == 0 then
         if printToAll then
             printToAll(
-                "[Transmuter] " .. tostring(pk) .. "'s deck is empty -- no card to draw.",
+                "[Transmuter] "
+                    .. ((GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk))
+                    .. "'s deck is empty -- no card to draw.",
                 { r = 1, g = 0.8, b = 0.4 }
             )
         end
@@ -1948,14 +1961,14 @@ function Templates.transmuter_offer(bid, pk, act)
             if granted then
                 act.transmuter_channel_for = pk
             end
+            -- S219 (L2): the seat's name, and a game-log line; never the drawn card's name (a hand is hidden).
+            local seat = (GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+            local tail = granted and " and may play an extra channel this activation" or ""
             if printToAll then
-                printToAll(
-                    "Transmuter: "
-                        .. tostring(pk)
-                        .. " draws a card"
-                        .. (granted and " and may play an extra channel this activation." or "."),
-                    { r = 0.6, g = 0.8, b = 1 }
-                )
+                printToAll("Transmuter: " .. seat .. " draws a card" .. tail .. ".", { r = 0.6, g = 0.8, b = 1 })
+            end
+            if GameLog and GameLog.note then
+                GameLog.note("Transmuter: " .. seat .. " draws a card" .. tail)
             end
             if UI_Engine and UI_Engine.update then
                 UI_Engine.update()
@@ -2082,16 +2095,31 @@ function Templates.mill(pk, n, source, on_done)
                 pcall(Events.fire, "on_card_discarded", { player_key = pk, card_name = c, source = source })
             end
         end
+        -- S219 (L2): the seat's name (GameLog.seat), never its key; and a game-log line (the cards are public: they go
+        -- to the discard face up).
+        local seat = (GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+        local what = (#names == 1) and "card" or (#names .. " cards")
         if #names > 0 and printToAll then
             printToAll(
                 string.format(
                     "[%s] %s discards the top %s of their deck: %s.",
                     tostring(source),
-                    tostring(pk),
-                    (#names == 1) and "card" or (#names .. " cards"),
+                    seat,
+                    what,
                     table.concat(names, ", ")
                 ),
                 { r = 0.85, g = 0.6, b = 1 }
+            )
+        end
+        if #names > 0 and GameLog and GameLog.note then
+            GameLog.note(
+                string.format(
+                    "%s: %s discards the top %s of their deck (%s)",
+                    tostring(source),
+                    seat,
+                    what,
+                    table.concat(names, ", ")
+                )
             )
         end
         finish(names)

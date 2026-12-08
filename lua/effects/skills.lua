@@ -4006,10 +4006,6 @@ _skill_resolvers["fervor"] = function(def, unit_id, level, targets, callback)
     }, callback)
 end
 
--- S204 Discharge Spell N: discard a spell from hand (a discard, not a cast:
--- on_card_discarded fires, nothing is played, Syphon is not offered), then an
--- attack (melee when in reach, FV-b) that deals N extra damage on every class.
--- Both answers are checked before the card moves.
 -- =========================================================
 -- S216: Graft (Mad Jonru stage 6; docs/dev/jonru_deck_plan.md rulings 2-6)
 -- =========================================================
@@ -4401,6 +4397,10 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
     if Bridge then
         if pile == "discard" and Bridge.move_card_from_discard_to_banish then
             pcall(Bridge.move_card_from_discard_to_banish, pk, card)
+        elseif pile == "hand" and Bridge.discard_hand_card_with_retry then
+            -- S219 (R5): with the retry (a hand zone that has not re-read yet) and its honest line + attention, as
+            -- Legacies._mirror_hand_discard; never throws.
+            pcall(Bridge.discard_hand_card_with_retry, pk, card, APSkills.GRAFT, { to_banish = true })
         elseif pile == "hand" and Bridge.discard_hand_card_by_name then
             pcall(Bridge.discard_hand_card_by_name, pk, card, { to_banish = true })
         end
@@ -4497,6 +4497,10 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
     end
 end
 
+-- S204 Discharge Spell N: discard a spell from hand (a discard, not a cast:
+-- on_card_discarded fires, nothing is played, Syphon is not offered), then an
+-- attack (melee when in reach, FV-b) that deals N extra damage on every class.
+-- Both answers are checked before the card moves.
 _skill_resolvers["discharge_spell"] = function(def, unit_id, level, targets, callback)
     local target_id, spell = targets[1], targets[2]
     local unit = State.units[unit_id]

@@ -9274,8 +9274,10 @@ function Legacies.feverish_discard(pk, card)
 end
 
 ---Feverish Study's discards, the initiative seat first, one prompt at a time (the existing `jinx_discard`, marked
----`feverish`: mandatory, its owner chooses, a junk or lost answer costs the last card), then `done()`. Called by the
----refresh after the draws and by Flow's re-entry after a reload (the debt is saved; the prompt is Flow class A).
+---`feverish`: mandatory, its owner chooses, a junk answer costs the last card), then `done()`. Called by the
+---refresh after the draws and by Flow's re-entry after a reload: the debt is saved
+---(`players[pk].feverish_discard_owed`) and the prompt is Flow class A, so a reload that lost the prompt raises it
+---again (spec/s217 FS8).
 ---@param done function
 function Legacies.drain_feverish_discards(done)
     local first = State.initiative == "player2" and "player2" or "player1"

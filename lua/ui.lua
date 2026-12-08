@@ -8345,9 +8345,16 @@ end
 function UI_Decision._show_concurrent_trigger_order(d)
     local ctx = d.context or {}
     local entries = _slot_entries(ctx.options)
-    local step = tostring(ctx.step or 1) .. " of " .. tostring(ctx.steps or 1)
+    -- S219 (L3): `step` / `steps` count the PICKS (n - 1 for n triggers: the last one needs no pick), so two
+    -- entries read "(1 of 1)", which looked like one entry. Name the entries; the pick count only when it is > 1.
+    local n = #(type(ctx.options) == "table" and ctx.options or {})
+    local steps = tonumber(ctx.steps) or 1
+    local which = "choose which of these " .. tostring(n) .. " resolves next"
+    if steps > 1 then
+        which = which .. " (choice " .. tostring(ctx.step or 1) .. " of " .. tostring(steps) .. ")"
+    end
     _show_pick_prompt(
-        "CONCURRENT TRIGGERS — choose the next to resolve (" .. step .. ").",
+        "CONCURRENT TRIGGERS — " .. which .. "; the rest follow.",
         "CONCURRENT TRIGGERS — nothing left to order.",
         "Default order",
         "RESOLVE NEXT",

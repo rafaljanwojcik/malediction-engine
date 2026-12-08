@@ -306,6 +306,10 @@ describe("S215 RS -- Reclaim Spell", function()
         assert.are.equal("player1", seen[1].by)
         assert.are.equal("player2", seen[1].owner)
         assert.are.equal("Reclaim Spell", seen[1].source)
+        -- S219 (L2): the game log names the seat (never its key) and whose discard pile
+        local log = table.concat(GameLog.lines(40), "\n")
+        assert.truthy(log:find("Reclaim Spell: Red plays " .. HEAL .. " from Blue's discard pile", 1, true), log)
+        assert.falsy(log:find("player1", 1, true), log)
     end)
 
     it("RS2. only during the Librarian's own activation: another ally's kill offers nothing", function()

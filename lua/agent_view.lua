@@ -6841,6 +6841,8 @@ do
                     or low:find("draw %d")
                     or low:find("draw two", 1, true)
                     or low:find("draw cards", 1, true)
+                    -- S219 (R2): Feverish Study, "During the refresh phase, draw an extra card" (AB.refresh_need)
+                    or low:find("draw an extra card", 1, true)
                 ) and not seen[name]
             then
                 seen[name] = true
@@ -6921,11 +6923,25 @@ do
         return first + math.floor(left / need), (left % need) + 1, nil
     end
 
-    function AB.clock(seat)
+    ---The cards seat `pk` draws at each Refresh: Config.CARDS_DRAWN_PER_REFRESH plus its known extra refresh draws
+    ---(Legacies.extra_refresh_draws: Feverish Study, a public Legacy), as Phases._do_refresh draws them.
+    ---@return integer
+    function AB.refresh_need(pk)
         local need = tonumber(Config and Config.CARDS_DRAWN_PER_REFRESH) or 2
+        if Legacies and Legacies.extra_refresh_draws then
+            local ok, extra = pcall(Legacies.extra_refresh_draws, pk)
+            if ok and tonumber(extra) then
+                need = need + tonumber(extra)
+            end
+        end
+        return need
+    end
+
+    function AB.clock(seat)
         local round = tonumber(State.round) or 1
         local phase = State.current_phase
         local function side(pk, deck)
+            local need = AB.refresh_need(pk)
             local pl = State.players[pk] or {}
             deck = deck or #(pl.deck or {})
             -- round 13 (review10a B16 (10)): in setup a seat whose opening hand is not drawn yet (hand 0) still draws
@@ -6985,6 +7001,9 @@ do
         -- round 13 (review10a T6): "Reveal one card at a time from the top of your deck until you reveal an item. You
         -- may play it ... or add it to your hand. Shuffle the rest ... into your deck": the item leaves
         ["Call to Arms"] = { n = 1 },
+        -- S219 (R2): "you may search your deck for a unit of its rank or that shares one of its abilities ... add it
+        -- to your hand": one card leaves the deck, no draw
+        ["Body Harvest"] = { n = 1, upto = true },
     }
 
     ---Round 13 (review10a T6, review10b U15 (5)): the net cards a card takes off its own deck where its text reads

@@ -319,6 +319,65 @@ describe("S216 GR -- the walk, the banish and the gate", function()
         assert.are.equal("hand", seen[1].from)
     end)
 
+    it(
+        "GR2b. the physical card: a hand zone not re-read yet is retried, and the card goes to the BANISH pile",
+        function()
+            board({}, { HEAL, ATROCITY })
+            die(19)
+            State._on_pending_decision = function(d)
+                if d.type == "action_granted_attack_target" then
+                    State.resolve_decision({ target_id = "en", attack_type = "melee" })
+                end
+            end
+            -- Red's hand zone: empty at the first read (not re-read yet), the card there at the retry
+            local hand = {}
+            local physical = {
+                tag = "Card",
+                getGUID = function()
+                    return "s216_atrocity"
+                end,
+                getName = function()
+                    return ATROCITY
+                end,
+                getData = function()
+                    return {}
+                end,
+                getPosition = function()
+                    return { x = 0, y = 1, z = -30 }
+                end,
+                setLock = function() end,
+                setPosition = function() end,
+                setRotation = function() end,
+                setPositionSmooth = function() end,
+            }
+            _G.Player = setmetatable({}, {
+                __index = function()
+                    return {
+                        getHandObjects = function()
+                            return hand
+                        end,
+                    }
+                end,
+            })
+            local to_banish, to_discard = {}, {}
+            Bridge.move_card_to_banish = function(pk, guid)
+                to_banish[#to_banish + 1] = pk .. ":" .. tostring(guid)
+            end
+            Bridge.move_card_to_discard = function(pk, guid)
+                to_discard[#to_discard + 1] = pk .. ":" .. tostring(guid)
+            end
+            _tts_mock.wait_time_defer(true)
+            door()
+            walk("hand", ATROCITY, "stat:pow", "cl")
+            assert.are.same({ ATROCITY }, State.players.player1.banish)
+            assert.are.same({}, to_banish, "the first read found nothing")
+            hand[1] = physical
+            _tts_mock.wait_time_step()
+            assert.are.same({ "player1:s216_atrocity" }, to_banish, "the retry banished the physical card")
+            assert.are.same({}, to_discard, "never to the discard pile")
+        end
+    )
+
     it("GR3. both piles hold a unit: both are offered", function()
         board({ ATROCITY }, { LIB })
         door()
@@ -531,6 +590,22 @@ describe("S216 AB -- an ability as the action, a passive on an action, refused k
         assert.is_false(EffectRegistry.has_skill("cl", "Heal") and true or false, "the skill was lent, not granted")
     end)
 
+    -- S219 (R6): the Speak no Evil guard in APSkills.graft_ally_ok had no test.
+    it("AB1b. Speak no Evil on the ally: it cannot take a lent ability as its action; a stat use still can", function()
+        board({ SHAMAN })
+        State.units.en.position = { 0, 1, 9 }
+        State.units.far.position = { 1.5, 1, 1 }
+        State.units.far.health = 3
+        door()
+        local heal = APSkills.graft_use(SHAMAN, "skill:Heal")
+        local spd = APSkills.graft_use(SHAMAN, "stat:spd")
+        assert.is_true(APSkills.graft_ally_ok("jr", "cl", heal), "fixture: Heal is open without the ban")
+        State.current_activation.speak_no_evil = { unit_id = "cl" }
+        assert.is_false(APSkills.graft_ally_ok("jr", "cl", heal), "no action abilities under the ban")
+        assert.is_true(APSkills.graft_ally_ok("jr", "far", heal), "another ally is not banned")
+        assert.is_true(APSkills.graft_ally_ok("jr", "cl", spd), "a stat use is no ability")
+    end)
+
     it("AB2. a passive rides the action: Invigorated 1 gives the Corpseleech +1 POW on its attack", function()
         board({ HYBRID })
         die(19)
@@ -595,25 +670,30 @@ describe("S216 LS -- the lease ends: on close, on a defeat, on a reload", functi
         assert.are.equal("action_choose_action", pending_type(), "back to Jonru's menu")
     end)
 
-    it("LS2. the ally defeated during its action: the grant ends and Jonru's activation goes on", function()
-        board({ ATROCITY })
+    -- S219 (R6): LS2 used to set the ally's health to 0 by hand (no defeat ran); now a real one.
+    it("LS2. the ally defeated during its action (a ranged shot while engaged: the retaliation kills it)", function()
+        board({ LIB })
         State.units.cl.health = 1
-        die(1) -- a miss; the Raider's Counterattack (if any) or nothing
+        die(19)
+        local seen = {}
         State._on_pending_decision = function(d)
+            seen[#seen + 1] = d.type
             if d.type == "action_granted_attack_target" then
-                State.units.cl.health = 0
-                State.resolve_decision({ target_id = "en", attack_type = "melee" })
+                State.resolve_decision({ target_id = "en", attack_type = "ranged" })
             end
         end
         door()
-        walk("discard", ATROCITY, "stat:pow", "cl")
-        local open = 0
+        walk("discard", LIB, "stat:rng", "cl")
+        State._on_pending_decision = nil
+        decline_necrophage()
+        assert.is_nil(State.units.cl, "the Corpseleech fell to the retaliation: " .. chat())
+        assert.are.equal(1, count(State.players.player1.discard, LEECH), "a real defeat: its card to the discard")
+        assert.are.equal("action_choose_action", pending_type(), "Jonru's menu returns: " .. table.concat(seen, ","))
+        assert.are.equal("jr", State.current_activation.unit_id)
+        assert.are.equal(1, State.current_activation.ap, "Graft cost 1 AP; the granted action none of Jonru's")
         for _, e in ipairs(State.current_activation.granted_actions) do
-            if e.stat_lease and not e.lease_done then
-                open = open + 1
-            end
+            assert.is_true(e.stat_lease == nil or e.lease_done == true, "no lease left open")
         end
-        assert.are.equal(0, open)
     end)
 
     it("LS3. a reload with the grant open ends the lease and the lent passive, and says the action was lost", function()
@@ -649,13 +729,26 @@ describe("S216 LS -- the lease ends: on close, on a defeat, on a reload", functi
         assert.are.equal("Graft action", (Flow._door_skipped or {})[1] and Flow._door_skipped[1].door)
     end)
 
-    it("LS5. the activation ends: the lease goes with it (on the activation record)", function()
-        board({ ATROCITY })
+    -- S219 (R6): LS5 used to nil State.current_activation by hand; now the real end of the activation, with the
+    -- action still open, for a lent passive (a grant in the saved unit.skills) and a stat lease.
+    it("LS5. the activation ends with the action open: the lent passive and the lease go with it", function()
+        board({ HYBRID })
+        State._on_pending_decision = nil
         door()
-        walk("discard", ATROCITY, "stat:pow", "cl")
-        assert.are.equal(6, Combat.effective_stat("cl", "pow_hit"))
-        State.current_activation = nil
+        walk("discard", HYBRID, "skill:Invigorated", "cl")
+        assert.are.equal("action_granted_ap_choose", pending_type())
+        assert.truthy(EffectRegistry.has_skill("cl", "Invigorated"), "lent while the action is open")
+        State.pending_decision = nil
+        Actions.end_activation()
+        assert.is_nil(State.current_activation)
+        assert.is_falsy(EffectRegistry.has_skill("cl", "Invigorated"), "the activation's end takes the passive back")
+        -- the ally's own next activation: the printed POW, no passive
+        State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+        State.active_player = "player1"
+        State.units.cl.exhausted = false
+        Actions.begin_activation("cl")
         assert.are.equal(3, Combat.effective_stat("cl", "pow_hit"))
+        assert.is_falsy(EffectRegistry.has_skill("cl", "Invigorated"))
     end)
 end)
 

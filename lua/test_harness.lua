@@ -645,11 +645,11 @@ if CARD_DB then
         end
         ctx.assert_eq(
             count,
-            150,
-            "SKILL_DB has 150 skills (110 base + 20 pack + Relentless + Disruptor + Stance + Rushdown"
+            153,
+            "SKILL_DB has 153 skills (110 base + 20 pack + Relentless + Disruptor + Stance + Rushdown"
                 .. " + Tremor + Spotter + Syphon + Discharge Spell + Demand Spell + Heavy + Spellbreaker"
                 .. " + Stone's Dominance + Bloodboil + Unnerve + Mind Drain + Invigorated + Drained + Echoing"
-                .. " + Transmuter + Reclaim Spell)"
+                .. " + Transmuter + Reclaim Spell + Graft + Feverish Study + Salvage the Flesh)"
         )
         local ambush = SKILL_DB["Ambush"]
         ctx.assert_true(ambush ~= nil, "Ambush exists")
