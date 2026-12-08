@@ -3177,7 +3177,7 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
         -- builds the frame from this upvalue.
         cost = charged or cost
         proceed()
-    end)
+    end, nil, Spells.hand_reserved(responder, card_name, targets))
 
     return sync_result
 end
@@ -3701,10 +3701,11 @@ local function _check_timing_window_once(window_type, context, on_done)
                 -- S72 (E4): affordable in echo, OR payable by the active Soul
                 -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
                 -- S77: or within reach of the responder's Catalyst bearers --
-                -- the one reading, Spells.cast_cost_affordable.
+                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
+                -- and Harvest too, read for this card).
                 local affordable = State.players[responder].echo >= cost
                 if not affordable and Spells.cast_cost_affordable then
-                    affordable = Spells.cast_cost_affordable(responder, cost)
+                    affordable = Spells.cast_cost_affordable(responder, cost, c)
                 elseif not affordable and Spells.soul_sacrifice_unit then
                     affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
                 end
@@ -5322,7 +5323,7 @@ function SpellsSwift._register_resolvers()
                 -- S77: `charged` is the price after any accepted Catalyst.
                 result =
                     _proactive_swift_after_payment(player_key, card_name, targets, callback, card, def, charged or cost)
-            end)
+            end, nil, Spells.hand_reserved(player_key, card_name, targets))
             return result
         end
 

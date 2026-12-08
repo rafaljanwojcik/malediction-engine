@@ -319,6 +319,72 @@ by `spec/s203_spotter_spec.lua` and `spec/s203_spotter_bot_spec.lua`.
   the charge's own contact rules).
 - **Charges and ranged attacks only**: a plain move, a melee attack and any other line-of-sight read are unchanged.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 7 (Ka'Raa, Eyes of Avakra: Syphon and Discharge Spell; Harvest
+in the engine; the owner may overturn). Syphon 2: "Whenever you play a spell during this unit's activation, you may
+discard a card. If you do, reduce the cost of that spell by 2." Discharge Spell 2 (1 AP): "You may discard a spell.
+If you do, this unit performs an attack that deals 2 extra damage." Harvest N (a keyword on a spell card; Warana
+prints Harvest 2): "Whenever you play a spell, you may discard this card. If you do, reduce the cost of that spell
+by N." Code: `Spells.offer_cost_reducers` (the old `Spells.offer_catalyst`, kept as its alias),
+`Spells.discard_reduction`, `Spells.catalyst_min_cost` / `Spells.cast_cost_affordable` (the card's name added),
+`Spells.harvest_level`, and since the fix round `Spells.hand_reserved`, `Spells.hand_slot_need`,
+`Spells.discards_offered_to` and `Spells.commit_at_payment` (`lua/effects/spells.lua`);
+`APSkills.DEFINITIONS["Discharge Spell"]`, `APSkills.hand_spells` and `_skill_resolvers.discharge_spell`
+(`lua/effects/skills.lua`); the prompt `optional_discard`. Guarded by `spec/s204_syphon_spec.lua`,
+`spec/s204_optional_discard_spec.lua`, `spec/s204_discharge_spec.lua`, `spec/s204_karaa_bot_spec.lua` and
+`spec/s204_reducer_fix_spec.lua`.
+- **Syphon covers every spell its owner plays while Ka'Raa is the active unit** (alive, not being defeated): a
+  channel or a swift, through any door that charges through the cast-cost seam, a swift cast in a reaction window
+  during Ka'Raa's activation included (the offer is raised inside the window). The opponent's spells never get it.
+  Legacy plays get it exactly where Catalyst is offered: Liastrum Transmuter's cast and Runefold Acquisition's cast
+  (both doors call the same offer). Once per spell; no limit per activation. The reduction is the level, floored
+  at 0.
+- **Any card in hand may be discarded except the spell being played** (owner ruling 2026-11-16). One copy of the
+  cast card is set aside while it is paid for; another copy of the same card may be discarded. A Runefold cast
+  comes from the discard pile, so nothing is set aside. The discard is a discard: `on_card_discarded` fires
+  (Cursed Resolve gains its echo), and the chat and the log name the card.
+- **A card the spell itself needs from the hand cannot also be the Syphon or Harvest discard** (builder's ruling,
+  fix round): Chaotic Bargain's odd-roll discard, the unit Dimension Breach and Answer the Call play, Decree of
+  Valcaris's replacement unit, Deadly Bargain's Spirit. Every door passes the cast's own hand answers as a reserved
+  multiset (`Spells.hand_reserved`), so only the other cards are offered; with two copies of a card and one
+  reserved, the other copy may be discarded. Before the answers are known (an affordability reading), each hand slot
+  the seat cannot skip keeps one more card out, the least useful first (a card without Harvest before a Harvest card);
+  Deadly Bargain's Spirit slot may be skipped and reserves nothing until answered. The unit pickers of Dimension
+  Breach and Answer the Call count Syphon and Harvest with that unit reserved.
+- **Harvest**: each copy of a Harvest card in hand other than the one being played is its own offer; Harvest works
+  on any spell its owner plays, at any time; it combines with Syphon. A Harvest card Syphon took is no longer
+  offered for Harvest.
+- **Price order**: base (or X), then Disruptor, then Arcane, Spell Focus and the other reductions, then the
+  optional reducers in the order Catalyst (each bearer), Syphon, Harvest (each copy), each floored at 0. A price
+  already 0 raises no offer, and a free cast raises none.
+- **Accept, then commit**: an accepted Catalyst is exhausted and an accepted discard is made only when the cast
+  pays, before it resolves. At the channel and swift doors that is when `Spells.pay_cast_cost` reports the payment;
+  Liastrum Transmuter and Runefold Acquisition charge their own price and then play the spell as a free nested cast,
+  so they arm their commit (`Spells.commit_at_payment`) and it runs when that nested cast is paid (fix round). A
+  refused or cancelled cast commits nothing; a promised card that is gone by the commit is said in chat and the log.
+  Affordability counts every reducer the seat would be offered; its readers are `Spells.can_play_spell` (through
+  `Spells.cast_cost_affordable`: the menu, a card drop, the bot's and the agent's legal casts), the reactive offer
+  scan, Liastrum Transmuter's list, Runefold's list and gate, Liastrum Decimation's X range, the unit pickers of
+  Dimension Breach, Answer the Call and Back for More, the bot's pay route (`Bot._cast_route`) and
+  `Bot.discharge_fodder`, and the agent view's price line. Declining when no other route could pay is "Cancel cast":
+  the cast is refused and nothing is spent or discarded. A reload at the offer loses the cast (class B).
+- **Discharge Spell is not usable without a spell (channel or swift) in hand, nor without an enemy it could
+  attack** (plan ruling 15). The walk asks the enemy, then the spell; backing out spends nothing. The attack is
+  melee when the target is in melee reach, else ranged (as Fervor); the 2 extra damage is the level, on every
+  result (hit, graze, critical hit, critical graze; S166 E1). Like Fervor's, the skill attack does not use up the
+  unit's attack action. Discharge Spell discards; it does not play the spell, so Syphon is not offered and no
+  spell-played effect fires. It cannot be used inside a granted action (a multi-step picker, as Fervor). If the
+  attack cannot be made after the discard (the die prompt cannot be shown), the AP is refunded and the spell returns
+  from the discard pile to the hand (fix round), as Fervor refunds its echo.
+- **A bot seat** is offered Syphon and Harvest as it is offered Catalyst: a driven bot seat for its own channel cast
+  outside a reaction window; an undriven bot seat never. Its price counts a discard only where it would be asked
+  (fix round): `Spells.discards_offered_to` is the one predicate for the offer and the affordability readers
+  (`Spells.bot_may_ask` for an ordinary cast; Liastrum Transmuter and Runefold pass `bot_ask = false`, as they never
+  ask a bot), so a swift is never listed on a discard the bot will not be offered. Human and remote-agent seats are
+  unchanged. The bot discards when the discount is needed (a No would cancel, the echo cannot cover the price, or
+  paying would break its deploy reserve), or when the offered card is worth nothing to it; it picks the card it
+  values least. It uses Discharge Spell only to discard a spell it cannot use now: dead to it, or more than its echo
+  even at the lowest price the seam would offer it (Ka'Raa's own Syphon counts, fix round).
+
 ## Design calls
 
 At the table:

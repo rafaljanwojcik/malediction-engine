@@ -314,7 +314,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             -- S202: + Anga Pummeler (Tremor)
             brawler = 12,
             cannot_claim = 9, -- S203: + Hunter's Scenthound (Clumsy)
-            caster = 10,
+            caster = 11, -- S204: + Ka'Raa, Eyes of Avakra (Syphon)
             claimer = 7, -- S200: + Knight of the Takras
             commander = 4,
             compelled = 4,
@@ -335,7 +335,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             mobile = 23,
             non_combatant = 3,
             screen = 15, -- S203: + Hunter's Scenthound
-            shooter = 6,
+            shooter = 7, -- S204: + Ka'Raa, Eyes of Avakra (its stats)
             shooter_long = 8,
             shooter_short = 7,
             slow = 4,

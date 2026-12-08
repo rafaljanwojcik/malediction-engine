@@ -149,6 +149,30 @@ refused. Widen `Spells.catalyst_min_cost` and `cast_cost_affordable`. The cast c
 offer: exclude one copy of it (`SpellsSwift.free_copies`). Discard through `Phases._discard_from_hand`. Bots are
 offered only when `opts.bot_ask` is true.
 
+*As built (stage 7, 2026-12-08), corrections to the paragraph above:* the offer is `Spells.offer_cost_reducers`
+(`Spells.offer_catalyst` stays as its alias, so Liastrum Transmuter and Runefold Acquisition reach the new offers
+with no change of call). The cast card is set aside by a plain multiset over the hand, not through
+`SpellsSwift.free_copies` (that counts castable copies: it adds the held cards back and subtracts the frames on the
+stack, neither of which is the question here). Runefold casts from the discard pile, so its door passes
+`not_in_hand` and nothing is set aside. The prompt is the generic `optional_discard`, one per offer (Syphon's lists
+the distinct cards; each Harvest offer lists the one copy). `catalyst_min_cost` and `cast_cost_affordable` take the
+spell's name as a third argument; without it they count Catalyst only. `phases.lua` needed no change; `bot.lua`,
+`test_harness.lua`, `registry.lua` and the connector's `core.py` did. A driven bot seat is offered only for its own
+channel cast outside a window (the Catalyst gate).
+
+*Stage 7 fix round (2026-12-08), after review:* (1) a card the spell itself takes from the hand (Chaotic Bargain's
+discard, the unit of Dimension Breach and Answer the Call, Decree of Valcaris's replacement, Deadly Bargain's
+Spirit) is never the reducer's discard: every door passes the cast's hand answers (`Spells.hand_reserved`) and the
+offer leaves them out; before the answers are known, the affordability readers keep one more card out per hand slot
+the seat cannot skip (`Spells.hand_slot_need`). `_hand_unit_affordable` now counts Syphon and Harvest with the
+unit itself reserved. (2) Liastrum Transmuter and Runefold Acquisition no longer commit after the spell resolves:
+they arm `Spells.commit_at_payment`, which runs when their free nested cast is paid (before it resolves), and is
+disarmed on a refusal; a promised card missing at commit is said. (3) A bot seat's price counts a discard only where
+the offer would ask it (`Spells.discards_offered_to`, shared by the offer and the readers; the Transmuter and
+Runefold readers pass `bot_ask = false`), so a swift is no longer listed for it on a discard. (4) Discharge Spell
+returns the discarded spell to the hand when the die prompt is refused. (5) `Bot.discharge_fodder` judges
+"unaffordable" at the reducer-aware price. Guarded by `spec/s204_reducer_fix_spec.lua` and `spec/s204_karaa_bot_spec.lua` KB2.
+
 **Spellbreaker (L), then Bloodboil (M)**. Spellbreaker in `Templates.DEFINITIONS` beside `interactive_overwatch`;
 Bloodboil in `Legacies._handlers`. Today a play fires `on_spell_played` with a bare `Events.fire` (cannot suspend)
 and then opens the `spell_play` swift window; a cancelled spell is spent with its echo. New seam: one async
@@ -229,6 +253,11 @@ even when the defender holds no spell: skipping the prompt would reveal the hand
 
 **Discharge Spell (S to M)**, `APSkills.DEFINITIONS`, Fervor's shape: `slots` walked by
 `Phases._prompt_skill_slots` (already supports `card_name` from the hand); `APSkills.skill_slots` gets a third arm.
+
+*As built (stage 7, 2026-12-08):* as planned, enemy slot first, then the spell (`card_name`, the hand, channel or
+swift only). `APSkills.can_use_skill` also refuses it with no enemy to attack, so the menu never offers a walk that
+would abort. The +2 is the level on every result, through `_run_skill_attack`'s bonus. The bot uses it only to
+discard a spell it cannot use now (`Bot.discharge_fodder`).
 
 **Tremor (S to M)**, `APSkills.DEFINITIONS`. Victim list as Relocate; damage then push as Heartstab Blast (farthest
 first, push survivors with `Movement.force_push`). The push is exactly 2 inches: no Knockback prompt.
@@ -380,7 +409,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 4 | Rushdown (DONE 2026-12-08) | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
 | 5 | Tremor (DONE 2026-12-08) | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
 | 6 | Spotter (DONE 2026-12-08) | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
-| 7 | Cost reducers and Discharge | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
+| 7 | Cost reducers and Discharge (DONE 2026-12-08) | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
 | 8 | Demand Spell and Heavy | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
 | 9 | Spell-played reactions | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua` | the seam at the three doors; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
 | 10 | Legacy | Guise of the Videre | `legacies.lua` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
@@ -467,7 +496,8 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
   matters for Tormented Head (Aura of Fear 3) in Mad Jonru's deck.
 - Cards land over many stages: a card unmarked before the menu row can still arrive through the Deck Importer,
   fully built, while its deck-mates are still refused.
-- Not verified: whether `spec/s68_harness_scenarios_spec.lua` pins a count; whether Ka'Raa and Helena carry a
-  subtype the specs pin; whether the Harvest and Quicken taxonomy entries (named by no card's skill list) trip a
-  guard when unmarked; whether `lua/mod_integrity.lua` or `scripts/gen_card_spawn_db.py` need rows; how
+- Not verified: whether `spec/s68_harness_scenarios_spec.lua` pins a count; whether Helena carries a subtype the
+  specs pin (Ka'Raa is Unique: `cards_spec`'s Unique count moved, stage 7); whether the Harvest and Quicken taxonomy
+  entries (named by no card's skill list) trip a guard when unmarked (stage 7 left both unsupported: Harvest lives
+  in the spell definition); whether `lua/mod_integrity.lua` or `scripts/gen_card_spawn_db.py` need rows; how
   `_deploy_unit` sets the exhausted state; whether the stat context carries the defender for Break the Striga.

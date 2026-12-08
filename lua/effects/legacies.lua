@@ -1513,7 +1513,13 @@ function Legacies._register_liastrum_transmuter(player_key)
                         local d_cost = discounted_cost(card_name)
                         -- S77 F1: affordable after the seat's Catalyst bearers
                         -- too (play_it offers them on the discounted price).
-                        if real_echo >= Spells.catalyst_min_cost(player_key, d_cost) then
+                        -- S204: and Syphon / Harvest (offered by the same stage).
+                        -- S204 fix round (F3): this door never asks a bot seat
+                        -- (`bot_ask` false), so a bot's price counts no discard.
+                        if
+                            real_echo
+                            >= Spells.catalyst_min_cost(player_key, d_cost, card_name, { bot_ask = false })
+                        then
                             -- Boost echo only enough to satisfy can_play_spell's
                             -- own (full-cost) check -- discounted_cost already
                             -- proved this card affordable at the price it will
@@ -1705,7 +1711,13 @@ function Legacies._register_liastrum_transmuter(player_key)
                             nil,
                             { "_free_next_spell", "channel_played" }
                         )
+                        -- S204 fix round (F2): the accepted reducers (Catalyst's
+                        -- exhaust, Syphon / Harvest's discards) are made when
+                        -- the nested cast is PAID -- before it resolves, never
+                        -- on its refusal (disarmed below).
+                        local disarm = Spells.commit_at_payment(player_key, card_name, commit)
                         Spells.play_spell(player_key, card_name, targets or {}, function(result)
+                            local unspent = disarm()
                             Spells.close_cast_tail(nested_rec)
                             if State.current_activation == activation_ref then
                                 activation_ref._free_next_spell = false
@@ -1720,9 +1732,18 @@ function Legacies._register_liastrum_transmuter(player_key)
                                 State.players[player_key].echo = State.players[player_key].echo + charged
                             else
                                 -- S77 F1: the cast paid -- the accepted
-                                -- Catalyst bearers are exhausted now, never on
-                                -- the refusal above.
-                                commit()
+                                -- Catalyst bearers were exhausted (and S204's
+                                -- discards made) at its payment, never on the
+                                -- refusal above (Spells.commit_at_payment). A
+                                -- commit the payment did not run is said.
+                                if unspent and printToAll then
+                                    printToAll(
+                                        "[Liastrum Transmuter] "
+                                            .. tostring(card_name)
+                                            .. ": the accepted cost reducers were not applied at payment",
+                                        { r = 1, g = 0.3, b = 0.3 }
+                                    )
+                                end
                                 -- Fix round 1, finding 3: play_spell already
                                 -- moved the card hand->discard LOGICALLY.
                                 -- Neither Bridge on_spell_resolved listener
@@ -1803,7 +1824,12 @@ function Legacies._register_liastrum_transmuter(player_key)
                                 end
                                 cast_at(targets, charged, commit)
                             end,
-                            { no_soul_sacrifice = true }
+                            -- S204 fix round (F1): the hand cards the spell's own
+                            -- answers take are never its discount's discard.
+                            {
+                                no_soul_sacrifice = true,
+                                reserved = Spells.hand_reserved(player_key, card_name, targets),
+                            }
                         )
                     end
 
@@ -4903,7 +4929,10 @@ end
 local function _runefold_min_cost(player_key, card_name)
     local base = _runefold_base_cost(player_key, card_name)
     if Spells and Spells.catalyst_min_cost then
-        base = Spells.catalyst_min_cost(player_key, base)
+        -- S204: Syphon / Harvest too; the card is in the discard pile, so no
+        -- hand copy is set aside for it.
+        -- S204 fix round (F3): this door never asks a bot seat (`bot_ask` false).
+        base = Spells.catalyst_min_cost(player_key, base, card_name, { not_in_hand = true, bot_ask = false })
     end
     return base + 1
 end
@@ -5163,13 +5192,19 @@ function Legacies.play_runefold_spell(player_key, card_name, targets, on_complet
         end
         sync_result =
             Legacies._runefold_commit(player_key, card_name, targets, on_complete, (price or (cost - 1)) + 1, commit)
-    end, { no_soul_sacrifice = true })
+    end, {
+        no_soul_sacrifice = true,
+        not_in_hand = true,
+        -- S204 fix round (F1): the hand cards the spell's own answers take.
+        reserved = Spells.hand_reserved(player_key, card_name, targets),
+    })
     return sync_result
 end
 
 ---The committed Runefold cast at its final price `cost` (the surcharge
 ---included); `catalyst_commit` exhausts the Catalyst bearers the seat accepted
----once the cast has committed (never on a refusal). Split out of
+---and makes the accepted discards when the nested cast is paid (S204 fix round:
+---Spells.commit_at_payment; never on a refusal). Split out of
 ---Legacies.play_runefold_spell by S77 F1 so the Catalyst offer can suspend
 ---before it; the body is unchanged.
 ---@param player_key string
@@ -5367,11 +5402,16 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
     end
     -- S194: a card in the discard pile is public
     glog("Runefold Acquisition: " .. gseat(player_key) .. " plays " .. tostring(card_name) .. " from the discard pile")
+    -- S204 fix round (F2): the accepted reducers (Catalyst's exhaust, Syphon /
+    -- Harvest's discards) are made when the nested cast is PAID -- before it
+    -- resolves, never on a refusal (every path below disarms).
+    local disarm = Spells.commit_at_payment(player_key, card_name, catalyst_commit)
     local ok_cast, cast_err = pcall(Spells.play_spell, player_key, card_name, targets or {}, function(result)
         if tail_ran then
             return
         end
         tail_ran = true
+        local unspent = disarm()
         _hand_back_free_flag()
 
         if result and result.valid == false then
@@ -5392,9 +5432,16 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
         -- distinguished anyway", which stopped being true the moment
         -- Spells.play_spell started reporting `cancelled` on its result.
         -- S77 F1: the surcharge is paid and the cast committed (countered or
-        -- not) -- the accepted Catalyst bearers are exhausted now.
-        if catalyst_commit then
-            catalyst_commit()
+        -- not) -- the accepted Catalyst bearers were exhausted (and S204's
+        -- discards made) at its payment (Spells.commit_at_payment). A commit
+        -- the payment did not run is said.
+        if unspent and catalyst_commit and printToAll then
+            printToAll(
+                "[Runefold Acquisition] "
+                    .. tostring(card_name)
+                    .. ": the accepted cost reducers were not applied at payment",
+                { r = 1, g = 0.3, b = 0.3 }
+            )
         end
         local cancelled = (result and result.cancelled) and true or false
         if not cancelled then
@@ -5424,6 +5471,7 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
         printToAll("[Engine] Runefold cast failed: " .. tostring(cast_err), "Orange")
         if not tail_ran then
             tail_ran = true
+            disarm()
             -- The stranded cast's terminal will never run: its tail record
             -- must not settle a card on a later reload (S73 F3).
             Spells.drop_cast_tails_after(tails_before)

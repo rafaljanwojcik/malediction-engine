@@ -3238,6 +3238,8 @@ UI_Decision.WAITING_GENERIC = {
     sentinel = true,
     warding_insight = true,
     catalyst = true,
+    -- S204: Syphon / Harvest (a Harvest offer would name a card in the hand)
+    optional_discard = true,
     soul_sacrifice = true,
     convoke_fallen = true,
     relentless_surge = true,
@@ -3689,6 +3691,10 @@ function UI_Decision.show(d)
     -- cast's cost by 2 (Spells.pay_cast_cost stage 1).
     elseif d.type == "catalyst" then
         handler = UI_Decision._show_catalyst
+    -- S204: the generic "you may discard a card" (Syphon, Harvest), raised in
+    -- the same stage after the Catalyst offers.
+    elseif d.type == "optional_discard" then
+        handler = UI_Decision._show_optional_discard
     -- S73 (RP-11): Mystic Reverberation's unit pick -- repeat a resolved
     -- spell's effect on another unit within 6" of the exhausted Kar-Mamok.
     elseif d.type == "mystic_reverberation" then
@@ -5176,6 +5182,10 @@ local DECISION_BTN_CHOICES = {
     -- "Cancel cast" -> {exhaust=false}. Table envelopes for the soul_sacrifice
     -- reason; the engine tests the FIELD (`choice.exhaust == true`).
     catalyst = { { exhaust = true }, { exhaust = false } },
+    -- optional_discard (S204): btn1 = "Decline" / "Cancel cast" -> "decline";
+    -- the discard itself is a card-pick slot click resolving { card_name = ... }
+    -- via CARD_PICK_TYPES (the andravons_protection shape).
+    optional_discard = { "decline" },
     -- mystic_reverberation (S73): OPTIONAL ("you may repeat"), so btn1 is a
     -- real Decline -> "decline" (the dreadful_command shape). The unit pick is
     -- a card-pick slot click ({ card_name = <unit id> }); the engine treats
@@ -7353,6 +7363,45 @@ local function _show_pick_prompt(text, empty_text, btn1_label, title, entries, d
         _show_hud_prompt(empty_text, btn1_label, nil)
     end
     return rendered
+end
+
+---HUD prompt + card-pick panel for the generic optional discard (S204, Nar'Tak
+---stage 7): "you may discard a card. If you do, ..." -- Syphon and Harvest in
+---the cast-cost seam (Spells.offer_cost_reducers). The candidates are the
+---seat's own hand cards the engine offers (never the spell being played); a
+---slot click resolves { card_name = ... } through the shared card-pick panel +
+---CARD_PICK_TYPES; the HUD button declines ("Cancel cast" when declining would
+---leave no way to pay, `cancel_on_no`). The seat is named once, by the badge.
+---@param d table Decision data: context = {source, card_name, cost, reduced_cost, reduction, candidates, cancel_on_no}
+function UI_Decision._show_optional_discard(d)
+    local ctx = d.context or {}
+    local source = string.upper(tostring(ctx.source or "Discard"))
+    local spell = ctx.card_name or "this spell"
+    local decline = (ctx.cancel_on_no == true) and "Cancel cast" or "Decline"
+    local text
+    if ctx.cast_cost == true or ctx.cost ~= nil then
+        text = source
+            .. " — discard a card to reduce "
+            .. spell
+            .. "'s cost by "
+            .. tostring(ctx.reduction or "?")
+            .. " ("
+            .. tostring(ctx.cost or "?")
+            .. " -> "
+            .. tostring(ctx.reduced_cost or "?")
+            .. ")?"
+    else
+        text = source .. " — you may discard a card."
+    end
+    local entries = type(ctx.candidates) == "table" and ctx.candidates or {}
+    _show_pick_prompt(
+        text,
+        source .. " — no card left to discard.",
+        decline,
+        "DISCARD A CARD",
+        entries,
+        "optional_discard"
+    )
 end
 
 ---HUD prompt + card-pick panel for Andravon's Protection (S24 Stage 8).

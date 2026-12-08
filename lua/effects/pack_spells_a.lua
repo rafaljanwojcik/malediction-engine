@@ -98,10 +98,14 @@ function PackSpellsA.ld_max_x(pk, discount)
         for x = 1, PackSpellsA.LD_X_CAP do
             local price = Spells.get_echo_cost(pk, PackSpellsA.LD, x, price_opts)
             if discount then
-                if echo < Spells.catalyst_min_cost(pk, math.max(0, price - discount)) then
+                -- S204 fix round (F3): the discount is Liastrum Transmuter's,
+                -- a door that never asks a bot seat (`bot_ask` false).
+                local low =
+                    Spells.catalyst_min_cost(pk, math.max(0, price - discount), PackSpellsA.LD, { bot_ask = false })
+                if echo < low then
                     break
                 end
-            elseif not Spells.cast_cost_affordable(pk, price) then
+            elseif not Spells.cast_cost_affordable(pk, price, PackSpellsA.LD) then
                 break
             end
             best = x

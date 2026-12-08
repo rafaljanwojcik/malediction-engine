@@ -676,6 +676,10 @@ PROMPT_HELP = {
     # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
     "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "
     "effect are below); send one listed option (an answer naming none is refused and asked again)",
+    # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid
+    "optional_discard": "you may discard a card from your hand to make this cast cheaper (the source, the spell and "
+    "the price are below; never the spell itself): send a listed card, or decline (the card goes only once the cast "
+    "has paid)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }
@@ -6766,7 +6770,9 @@ class Core:
 
     # round 13 (review10a T10, review10b U10, review10c W14): a cast's or a skill's own prompts still open (its
     # echo is paid when it resolves)
-    CAST_OPEN = re.compile(r"^action_select_(?:spell|skill)_|^(?:soul_sacrifice|catalyst|liastrum_transmuter)$")
+    CAST_OPEN = re.compile(
+        r"^action_select_(?:spell|skill)_|^(?:soul_sacrifice|catalyst|optional_discard|liastrum_transmuter)$"
+    )
 
     def _plan_outcome(self, plan: list, echo0, units0: dict, start_unit, d: dict | None = None) -> str:
         """Round 12b (review9 B14, pilot complaints): after a plan with a cast or a cancel, the seat's echo before and
@@ -7321,6 +7327,7 @@ class Core:
         "liastrum_transmuter",
         "call_the_fallen",
         "catalyst",
+        "optional_discard",
     )
 
     @staticmethod

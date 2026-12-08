@@ -629,6 +629,9 @@ describe("S82 verifier gaps -- BOT2-e skills", function()
             -- S202 (Nar'Tak stage 5): an area skill with no target, gated by
             -- Bot.tremor_gain (spec/s202_tremor_bot_spec.lua).
             ["Tremor"] = "area",
+            -- S204 (Nar'Tak stage 7): an attack paid with a spell, gated by
+            -- Bot.discharge_fodder (spec/s204_karaa_bot_spec.lua).
+            ["Discharge Spell"] = "attack",
         }, Bot.SKILL_KINDS)
     end)
 

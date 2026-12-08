@@ -12576,6 +12576,10 @@ do
         -- round 13 (engine S160, review10d X6): the swap's two pickers open from the deploy-equip step
         deploy_swap_source = true,
         deploy_swap_target = true,
+        -- S204 (Nar'Tak stage 7): a Harvest offer is raised only while the hand holds a Harvest card, and a Syphon
+        -- offer's pick is a hand card; an accepted discard is told by the engine's own "[Syphon] / [Harvest] ...
+        -- discards" line once the cast has paid (a cast cancelled later discards nothing).
+        optional_discard = true,
     }
     local NOISE = {
         "thresh=",
@@ -12890,6 +12894,7 @@ do
         action_use_spelleater = "gated",
         soul_tethering = "gated",
         liastrum_transmuter = "gated",
+        optional_discard = "gated", -- S204: Syphon / Harvest (AB.HAND_GATED)
         deploy_equip_select = "gated",
         deploy_equip_target = "gated",
         deploy_swap_source = "gated",
@@ -16620,6 +16625,62 @@ do
             .. ". You have "
             .. tostring(ctx.echo)
             .. " echo to spend; a Yes exhausts the bearer once the cast has paid"
+    end
+
+    ---S204 (Nar'Tak stage 7): the generic "you may discard a card" (effects/spells.lua Spells.offer_cost_reducers:
+    ---Syphon, Harvest): { card_name } of context.candidates discards it once the cast has paid, for
+    ---context.reduction off the spell; "decline" moves on, or cancels the cast when nothing else could pay it
+    ---(context.cancel_on_no).
+    FULL.optional_discard = function(d)
+        local ctx = d.context or {}
+        local out = {}
+        local seen = {}
+        for _, c in ipairs(type(ctx.candidates) == "table" and ctx.candidates or {}) do
+            if type(c) == "string" and not seen[c] then
+                seen[c] = true
+                local tail = ctx.cast_cost
+                        and (": " .. tostring(ctx.card_name) .. " costs " .. tostring(ctx.cost) .. " -> " .. tostring(
+                            ctx.reduced_cost
+                        ))
+                    or ""
+                out[#out + 1] = {
+                    kind = "discard",
+                    card = c,
+                    label = "discard " .. c .. " (" .. cost_of(c) .. ")" .. tail,
+                    send = { card_name = c },
+                }
+            end
+        end
+        out[#out + 1] = {
+            kind = ctx.cancel_on_no and "cancel" or "decline",
+            label = ctx.cancel_on_no and "do not discard: the cast is cancelled (nothing else can pay it)"
+                or "do not discard",
+            send = "decline",
+        }
+        return out
+    end
+    AB.CHOICE_INFO.optional_discard = function(_item, d, ctx)
+        local src = tostring(ctx.source or "discard")
+        local what
+        if ctx.source == "Syphon" then
+            local uid = ctx.unit_id or d.unit_id
+            what = "SYPHON (" .. unit_tag(uid) .. "): " .. AB.skill_text("Syphon", uid)
+        elseif ctx.source == "Harvest" then
+            local c = type(ctx.candidates) == "table" and ctx.candidates[1] or nil
+            what = "HARVEST (" .. tostring(c) .. "): " .. (c and AB.card_text(c, 160) or "")
+        else
+            what = string.upper(src)
+        end
+        return what
+            .. ". "
+            .. tostring(ctx.card_name)
+            .. " costs "
+            .. tostring(ctx.cost)
+            .. "; a discard makes it "
+            .. tostring(ctx.reduced_cost)
+            .. ". You have "
+            .. tostring(ctx.echo)
+            .. " echo to spend; the card is discarded only once the cast has paid"
     end
 
     ---Convoke Fallen (effects/convoke.lua): { card_name } of context.entries, or decline ("decline", anything else).
@@ -21966,6 +22027,7 @@ do
         sentinel = true,
         unleash = true,
         catalyst = true,
+        optional_discard = true,
         cleave_attack = true,
         command_beast = true,
         soul_sacrifice = true,
@@ -22730,6 +22792,13 @@ do
         local okl, low = pcall(Spells.catalyst_min_cost, pk, price)
         if okl and tonumber(low) and low < price then
             why = (why and (why .. "; ") or "") .. "Catalyst offered at payment: down to " .. low
+        else
+            low = price
+        end
+        -- S204: Syphon / Harvest discards, offered after Catalyst in the same stage
+        local okd, low2 = pcall(Spells.catalyst_min_cost, pk, price, card)
+        if okd and tonumber(low2) and low2 < low then
+            why = (why and (why .. "; ") or "") .. "a discard (Syphon / Harvest) offered at payment: down to " .. low2
         end
         return price, why
     end
