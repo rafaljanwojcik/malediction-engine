@@ -3806,6 +3806,11 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
             -- activation (serialized), so a reload at the offer raises it again
             -- (Flow.reenter_from_state, class A). The drain offers any enemy in
             -- melee reach, or says none is and drops it.
+            -- The flag is the one boolean Cleave uses too: were an unlabelled
+            -- Cleave flag still set here (the Cleave template's plain-fire
+            -- branch, templates.lua, unreachable for a charge attack), this
+            -- bank would relabel it and one attack would be offered, not two.
+            -- Every reachable Cleave is drained inside the attack above.
             local live = State.current_activation
             if
                 charge_skill
@@ -10937,12 +10942,23 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
                     -- Give-up: the Decline branch below -- the grant is
                     -- dropped and control hands back exactly once.
                     if printToAll then
-                        printToAll(
-                            "[decision] cleave_attack: still not a valid target after "
-                                .. tostring(MAX_UNRECOGNISED_REPROMPTS)
-                                .. " re-prompts — the free attack is lost.",
-                            { r = 1, g = 0.3, b = 0.3 }
-                        )
+                        if source then
+                            printToAll(
+                                "[decision] "
+                                    .. label
+                                    .. ": still not a valid target after "
+                                    .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                                    .. " re-prompts — no extra attack.",
+                                { r = 1, g = 0.3, b = 0.3 }
+                            )
+                        else
+                            printToAll(
+                                "[decision] cleave_attack: still not a valid target after "
+                                    .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                                    .. " re-prompts — the free attack is lost.",
+                                { r = 1, g = 0.3, b = 0.3 }
+                            )
+                        end
                     end
                     Actions.use_free_melee_attack()
                     after_fn()

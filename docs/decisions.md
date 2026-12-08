@@ -251,8 +251,9 @@ resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills
   validation, landing, AP, free hits for leaving an engagement (Nimble still exempts its bearer), and bundled
   attack with every charge bonus. A unit with Rushdown may still make the plain Charge.
 - **"Scores a hit" is a hit or a critical hit** on the charge attack. A graze, a critical graze (a hit Disembody
-  turns into a graze too), a refused or cancelled attack, a redirected charge, and a charger no longer active or no
-  longer on the table get no extra attack.
+  turns into a graze too), a refused or cancelled attack, and a charger no longer active or no longer on the table
+  (a charger defeated by the target's Counterattack, say) get no extra attack. A charge attack cannot be redirected:
+  the one redirect in the engine, Shifting Winds, is for ranged attacks only.
 - **The extra attack is optional and offered once, after the whole charge attack has resolved** (damage, defeats,
   retaliation, and any Cleave the charge attack earned, which is offered first). It costs 0 AP and may target any
   enemy the unit can legally melee then, not only the charged one. It is a **declared** attack (the attack-declared
@@ -265,7 +266,8 @@ resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills
   own charge and no door for the extra attack).
 - **No limit per activation** beyond its AP cost.
 - **The seat's route**: the Rushdown button in the skills panel arms the next charge drag (the prompt line says
-  "[RUSHDOWN — drag onto an enemy to charge]"); clicking Charge cancels the arm and leaves the plain Charge. A
+  "[RUSHDOWN — drag onto an enemy to charge]"); clicking Charge then cancels the arm and leaves charge mode
+  altogether (`onToggleChargeMode`, `lua/main.lua`); a second click enters the plain Charge. A
   reload drops an armed, not yet dragged Rushdown (nothing was spent). A reload at the extra-attack prompt raises it
   again (the grant is on the serialized activation, Flow class A as Cleave).
 - **A charge is never undoable**, so a move before Rushdown stops being undoable once the Rushdown charge is made,

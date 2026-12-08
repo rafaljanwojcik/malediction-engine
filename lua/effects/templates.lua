@@ -1321,6 +1321,12 @@ local function _create_on_attack_resolved_handler(effect, def)
                     end, { in_drain = true })
                 end)
             elseif act and act.unit_id == bid then
+                -- S201: one boolean, shared with Rushdown's extra attack (banked
+                -- with `free_melee_source` in Phases._action_charge_execute's
+                -- after_attack). A Rushdown bank after this unlabelled flag
+                -- would relabel it and the unit would get one attack, not two.
+                -- Unreachable today: the charge attack goes through
+                -- Actions.perform_attack, whose fire carries continuations.
                 act.free_melee_attack = true
             end
             Events.fire("on_free_action_granted", {

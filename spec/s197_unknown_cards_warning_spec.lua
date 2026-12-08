@@ -225,6 +225,94 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.is_truthy(broadcasts[2]:find("Blue", 1, true))
     end)
 
+    -- S201 fix round (F3): a seat whose legacy the engine does not know starts with 0 echo (starting echo is the
+    -- legacy's echo_cost, Setup's _record_asset_card). An unknown card carries no card type, so the engine cannot
+    -- tell which unknown card was the legacy; it says so when the seat ends the scan with no legacy and unknown cards.
+    it("a seat with unknown cards and no legacy is told it starts with 0 echo", function()
+        local red = deck("redD", { "Valorous Command", "S197 Unknown Unit" }, -13)
+        local blue = deck("blueD", { "Valorous Command" }, 13)
+        _G.getAllObjects = function()
+            return { red, blue }
+        end
+
+        Setup.populate_decks_from_table()
+
+        local hits = lines_with("does not support yet")
+        assert.are.equal(1, #hits)
+        assert.is_truthy(hits[1]:find("Red has no supported legacy, so Red starts with 0 echo.", 1, true), hits[1])
+        assert.are.equal(1, #lines_with("starts with 0 echo"), "said once, on Red's line")
+    end)
+
+    it("a seat with unknown cards and a recorded legacy is not told about echo", function()
+        local red = deck("redD", { "Valorous Command", "S197 Unknown Unit" }, -13)
+        _G.getAllObjects = function()
+            return { red }
+        end
+        State.players.player1.legacy_card = "Ihreniv"
+        State.players.player1.echo = CARD_DB["Ihreniv"].echo_cost
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(1, #lines_with("does not support yet"))
+        assert.are.equal(0, #lines_with("0 echo"))
+    end)
+
+    it("a seat with no legacy but no unknown card either gets no echo line", function()
+        local red = deck("redD", { "Valorous Command" }, -13)
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(0, #lines_with("0 echo"))
+    end)
+
+    it("a known legacy left inside the deck is not called unsupported", function()
+        -- The deck-contained warning (_warn_deck_contained_asset_card) covers it; "no supported legacy" would be false.
+        local red = deck("redD", { "Ihreniv", "S197 Unknown Unit" }, -13)
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(1, #lines_with("does not support yet"))
+        assert.are.equal(0, #lines_with("no supported legacy"))
+        assert.are.equal(1, #lines_with("instead of on its legacy asset slot"))
+    end)
+
+    it("the Nar'Tak bag's unknown legacy: Red is told it starts with 0 echo", function()
+        local contained = {
+            { CardID = 18900, GUID = "n1", Nickname = "" },
+            { CardID = 19000, GUID = "g1", Nickname = "" },
+            { CardID = 19100, GUID = "p1", Nickname = "" },
+        }
+        local red = make({
+            type = "Deck",
+            guid = "bagD",
+            getGUID = function()
+                return "bagD"
+            end,
+            getName = function()
+                return ""
+            end,
+            getPosition = function()
+                return { x = 0, y = 1, z = -13 }
+            end,
+            _contained_objects = contained,
+        })
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.is_nil(State.players.player1.legacy_card)
+        assert.are.equal(0, State.players.player1.echo)
+        assert.are.equal(1, #lines_with("Red has no supported legacy, so Red starts with 0 echo."))
+    end)
+
     it("does not fail when the card database is not loaded", function()
         local saved = CARD_DB
         _G.CARD_DB = nil

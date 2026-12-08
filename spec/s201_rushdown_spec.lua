@@ -390,6 +390,25 @@ describe("S201 R1 -- a Rushdown charge that hits offers one extra melee attack",
         assert.are.equal("action_choose_action", pending_type(), chat())
     end)
 
+    it("answers that are never a valid target: the give-up line names Rushdown, not Cleave", function()
+        local dest = board()
+        activate_door("N")
+        die(10)
+        rushdown_by_seat(dest)
+        assert.are.equal("cleave_attack", pending_type(), chat())
+        for _ = 1, 10 do
+            if pending_type() ~= "cleave_attack" then
+                break
+            end
+            State.resolve_decision({ target_id = "NOPE", attack_type = "melee" })
+        end
+        assert.are.equal("action_choose_action", pending_type(), chat())
+        assert.is_truthy(chat():find("[decision] Rushdown: still not a valid target", 1, true), chat())
+        assert.is_nil(chat():find("cleave_attack: still not", 1, true), chat())
+        assert.is_nil(chat():find("free attack is lost", 1, true), chat())
+        assert.is_falsy(State.current_activation.free_melee_attack)
+    end)
+
     it("the extra attack is a declared attack (the attack_declared event fires for it)", function()
         local dest = board()
         activate_door("N")
@@ -467,6 +486,75 @@ describe("S201 R7 -- the doors around the charge door", function()
         onToggleShiftMode({ color = "Red" })
         assert.are.equal("shift", Phases._action_mode)
         assert.is_nil(Phases.armed_charge_skill("N"))
+    end)
+
+    it("the arm is Nar'Tak's alone: another active unit's plain charge is neither refused nor a Rushdown", function()
+        board()
+        -- a second friendly unit M with its own enemy G, far from N and E
+        card_unit("M", "player1", { 0, 1, -6 }, RAIDER)
+        card_unit("G", "player2", { 9, 1, -6 }, RAIDER)
+        activate_door("N")
+        State.resolve_decision({ action = "skill", skill_name = "Rushdown" })
+        assert.are.equal("Rushdown", Phases.armed_charge_skill("N"), "fixture: armed on N")
+        -- M becomes the active unit while the module's charge mode (and the stale arm) stay
+        State.pending_decision = nil
+        State._decision_queue = {}
+        State.current_activation = nil
+        Phases._action_activate("player1", "M")
+        assert.are.equal("action_choose_action", pending_type(), chat())
+        assert.are.equal("M", State.current_activation.unit_id)
+        Phases._action_mode = "charge"
+        Phases._charge_skill_armed = { unit_id = "N", skill_name = "Rushdown" }
+        assert.is_nil(Phases.armed_charge_skill("M"), "the arm names N, not M")
+        die(10) -- 10 + 2 = 12 >= 12: a hit
+        local m_dest = { 9 - R("M") - R("G") - 0.3, 1, -6 }
+        local before = #said
+        State.resolve_decision({ action = "charge", destination = m_dest })
+        if pending_type() == "action_charge_pick_target" then
+            State.resolve_decision({ target_id = "G" })
+        end
+        for i = before + 1, #said do
+            assert.is_nil(said[i]:find("Rushdown", 1, true), chat())
+        end
+        assert.are.equal(12 - 4, State.units.G.health, "M's plain charge hit G for POW 4")
+        assert.are_not.equal("cleave_attack", pending_type(), chat())
+        assert.is_nil(State.current_activation and State.current_activation.free_melee_source)
+    end)
+
+    it("a charger defeated by Counterattack after its hit banks nothing and the turn passes on", function()
+        local dest = board({ e_card = "Armored Revenant" })
+        State.units.N.health = 1
+        activate_door("N")
+        die(10) -- N: 10 + 4 = 14 >= 12 a hit; the Revenant's Counterattack: 10 + 2 = 12 >= 11 a hit for 4
+        local records = {}
+        local real_end = Actions.end_activation
+        Actions.end_activation = function(...)
+            records[#records + 1] = State.current_activation
+            return real_end(...)
+        end
+        State.resolve_decision({ action = "charge", destination = dest, skill_name = "Rushdown" })
+        for _ = 1, 5 do
+            local d = State.pending_decision
+            if not (d and d.type ~= "action_choose_action" and d.type ~= "action_select_unit") then
+                break
+            end
+            -- accept the Counterattack (and any other optional reaction) when offered
+            assert.are_not.equal("cleave_attack", d.type, chat())
+            State.resolve_decision("accept")
+        end
+        Actions.end_activation = real_end
+        assert.is_nil(State.units.N, "the Counterattack defeated Nar'Tak: " .. chat())
+        assert.are_not.equal("cleave_attack", pending_type(), chat())
+        for _, rec in ipairs(records) do
+            if type(rec) == "table" then
+                assert.is_falsy(rec.free_melee_attack)
+                assert.is_nil(rec.free_melee_source)
+            end
+        end
+        local act = State.current_activation
+        assert.is_falsy(act and act.free_melee_attack)
+        assert.is_nil(act and act.free_melee_source)
+        assert.are.equal("player2", State.active_player, "the turn passed to the opponent: " .. chat())
     end)
 end)
 

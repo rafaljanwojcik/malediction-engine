@@ -6832,7 +6832,9 @@ function UI_Decision._show_action_charge_pick_target(d)
     if Bridge and Bridge.show_attack_target_buttons and #list > 0 then
         Bridge.show_attack_target_buttons(list, "charge_pick")
     end
-    _show_hud_prompt("CHARGE — pick target (" .. #candidates .. " in reach)", "Cancel", nil)
+    -- S201: a charge skill's pick (Rushdown) names the skill.
+    local verb = type(ctx.skill_name) == "string" and string.upper(ctx.skill_name) or "CHARGE"
+    _show_hud_prompt(verb .. " — pick target (" .. #candidates .. " in reach)", "Cancel", nil)
 end
 
 -- ============================================================
