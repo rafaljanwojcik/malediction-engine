@@ -7118,7 +7118,8 @@ do
     ---S204: the spell Discharge Spell would discard for `pk` -- the least
     ---valuable spell in hand by the M6 discard order (Bot._M6S3) -- when it is
     ---one the bot cannot use now: dead to it (tier 0) or not affordable from
-    ---its echo (tier 1). nil otherwise: a live, affordable spell is worth more
+    ---its echo (tier 1) even at the lowest price the seam would offer it
+    ---(S204 fix round F5: Syphon counts). nil otherwise: a live, affordable spell is worth more
     ---than 2 extra damage, so the bot attacks plainly instead.
     ---@param pk string
     ---@return string|nil
@@ -7131,10 +7132,27 @@ do
         if #names == 0 then
             return nil
         end
-        local first = S3.discard_order(pk, names)[1]
         local echo = tonumber(State.players[pk] and State.players[pk].echo) or 0
-        if S3.card_rank(first, echo, true, pk) <= 1 then
-            return first
+        -- S204 fix round (F5): "not affordable" is judged at the LOWEST price
+        -- the seam would offer this seat (Spells.catalyst_min_cost: Catalyst,
+        -- and Syphon / Harvest when the bot would be asked) -- Ka'Raa's own
+        -- Syphon can bring a spell within reach this activation. The first spell
+        -- in the discard order that is dead, or unaffordable even so.
+        for _, name in ipairs(S3.discard_order(pk, names)) do
+            local tier = S3.card_rank(name, echo, true, pk)
+            if tier == 0 then
+                return name
+            end
+            if tier ~= 1 then
+                return nil
+            end
+            local cost = (Spells and Spells.get_echo_cost) and Spells.get_echo_cost(pk, name) or nil
+            local low = (type(cost) == "number" and Spells.catalyst_min_cost)
+                    and Spells.catalyst_min_cost(pk, cost, name)
+                or cost
+            if type(low) ~= "number" or low > echo then
+                return name
+            end
         end
         return nil
     end

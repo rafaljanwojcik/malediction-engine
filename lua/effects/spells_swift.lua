@@ -3177,7 +3177,7 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
         -- builds the frame from this upvalue.
         cost = charged or cost
         proceed()
-    end)
+    end, nil, Spells.hand_reserved(responder, card_name, targets))
 
     return sync_result
 end
@@ -5323,7 +5323,7 @@ function SpellsSwift._register_resolvers()
                 -- S77: `charged` is the price after any accepted Catalyst.
                 result =
                     _proactive_swift_after_payment(player_key, card_name, targets, callback, card, def, charged or cost)
-            end)
+            end, nil, Spells.hand_reserved(player_key, card_name, targets))
             return result
         end
 

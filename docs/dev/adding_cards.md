@@ -87,11 +87,19 @@ the registry back exactly and sets the memo aside (`Movement._query_memo = nil`)
 `Spells.offer_cost_reducers` (`Spells.offer_catalyst` is its alias), which every door that charges a cast calls before
 any payment: `Spells.pay_cast_cost` (the channel door and both swift doors) and the Liastrum Transmuter and
 Runefold Acquisition doors. Offers come in a fixed order (Catalyst bearers, Syphon, each Harvest copy), each only
-while the price is above 0; an accepted reduction is applied by the `commit()` the door calls once the cast has
-paid. Add its potential to `Spells.catalyst_min_cost` (through `Spells.discard_reduction` for a discard), so the
-affordability readers (`Spells.cast_cost_affordable`, the reactive scan, Transmuter, Runefold, Liastrum Decimation's
-X range, the bot's `_cast_route`, the agent's price line) see it; they pass the spell's name. A spell keyword such
-as Harvest is a field on the spell's definition (`harvest = N`).
+while the price is above 0; an accepted reduction is applied by the `commit()` the door runs once the cast has
+paid and before it resolves (`Spells.pay_cast_cost` runs it at the payment; Liastrum Transmuter and Runefold, which
+charge their own price and then make a free nested cast, arm it with `Spells.commit_at_payment` so it runs at that
+nested cast's payment, and disarm it on a refusal). Add its potential to `Spells.catalyst_min_cost` (through
+`Spells.discard_reduction` for a discard), so the affordability readers see it: `Spells.cast_cost_affordable`
+(`Spells.can_play_spell`), the reactive scan, Transmuter's list, Runefold's list and gate, Liastrum Decimation's X
+range, the unit pickers of Dimension Breach, Answer the Call and Back for More, the bot's `_cast_route` and
+`Bot.discharge_fodder`, and the agent's price line; they pass the spell's name. A discard reducer never takes a card
+the spell itself needs from the hand (a `card_name` slot with `source = "hand"`): the doors pass those answers as
+`reserved` (`Spells.hand_reserved`), and a reading before the answers keeps `Spells.hand_slot_need` cards out. A
+bot seat counts a discard only where it would be asked (`Spells.discards_offered_to`, the offer's own gate; a door
+that never asks a bot passes `bot_ask = false`). A spell keyword such as Harvest is a field on the spell's
+definition (`harvest = N`).
 
 **`optional_discard`** (stage 7) is the generic "you may discard a card" prompt: a pick from the seat's own hand plus
 a decline, `context.source` naming the ability and `context.candidates` the cards offered; the answer is

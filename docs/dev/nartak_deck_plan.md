@@ -156,11 +156,22 @@ with no change of call). The cast card is set aside by a plain multiset over the
 stack, neither of which is the question here). Runefold casts from the discard pile, so its door passes
 `not_in_hand` and nothing is set aside. The prompt is the generic `optional_discard`, one per offer (Syphon's lists
 the distinct cards; each Harvest offer lists the one copy). `catalyst_min_cost` and `cast_cost_affordable` take the
-spell's name as a third argument; without it they count Catalyst only, which is what
-`_hand_unit_affordable` (Dimension Breach, Answer the Call) still does: a Syphon discard there could take the very
-unit card the spell would play. `phases.lua` needed no change; `bot.lua`, `test_harness.lua`, `registry.lua` and the
-connector's `core.py` did. A driven bot seat is offered only for its own channel cast outside a window (the Catalyst
-gate), and its affordability, like Catalyst's, counts the reducers even for a swift it will not be asked about.
+spell's name as a third argument; without it they count Catalyst only. `phases.lua` needed no change; `bot.lua`,
+`test_harness.lua`, `registry.lua` and the connector's `core.py` did. A driven bot seat is offered only for its own
+channel cast outside a window (the Catalyst gate).
+
+*Stage 7 fix round (2026-12-08), after review:* (1) a card the spell itself takes from the hand (Chaotic Bargain's
+discard, the unit of Dimension Breach and Answer the Call, Decree of Valcaris's replacement, Deadly Bargain's
+Spirit) is never the reducer's discard: every door passes the cast's hand answers (`Spells.hand_reserved`) and the
+offer leaves them out; before the answers are known, the affordability readers keep one more card out per hand slot
+the seat cannot skip (`Spells.hand_slot_need`). `_hand_unit_affordable` now counts Syphon and Harvest with the
+unit itself reserved. (2) Liastrum Transmuter and Runefold Acquisition no longer commit after the spell resolves:
+they arm `Spells.commit_at_payment`, which runs when their free nested cast is paid (before it resolves), and is
+disarmed on a refusal; a promised card missing at commit is said. (3) A bot seat's price counts a discard only where
+the offer would ask it (`Spells.discards_offered_to`, shared by the offer and the readers; the Transmuter and
+Runefold readers pass `bot_ask = false`), so a swift is no longer listed for it on a discard. (4) Discharge Spell
+returns the discarded spell to the hand when the die prompt is refused. (5) `Bot.discharge_fodder` judges
+"unaffordable" at the reducer-aware price. Guarded by `spec/s204_reducer_fix_spec.lua` and `spec/s204_karaa_bot_spec.lua` KB2.
 
 **Spellbreaker (L), then Bloodboil (M)**. Spellbreaker in `Templates.DEFINITIONS` beside `interactive_overwatch`;
 Bloodboil in `Legacies._handlers`. Today a play fires `on_spell_played` with a bare `Events.fire` (cannot suspend)

@@ -3847,6 +3847,40 @@ _skill_resolvers["discharge_spell"] = function(def, unit_id, level, targets, cal
     _run_skill_attack(unit_id, target_id, attack_type, {
         reason = "discharge_spell",
         bonus = bonus,
+        -- S204 fix round (F4): the die prompt could not be rendered -- the
+        -- attack never happens and use_skill refunds the AP, so the spell goes
+        -- back from the discard pile to the hand (Fervor refunds its echo on the
+        -- same path), logically and on the table.
+        on_refused = function()
+            local p = State.players[owner]
+            if not p then
+                return
+            end
+            for i = #p.discard, 1, -1 do
+                if p.discard[i] == spell then
+                    table.remove(p.discard, i)
+                    table.insert(p.hand, spell)
+                    if Bridge and Bridge.move_card_from_discard_to_hand then
+                        local ok_b, err_b = pcall(Bridge.move_card_from_discard_to_hand, owner, spell)
+                        if not ok_b and printToAll then
+                            printToAll(
+                                "[Discharge Spell] physical return failed: " .. tostring(err_b),
+                                { r = 1, g = 0.3, b = 0.3 }
+                            )
+                        end
+                    end
+                    if printToAll then
+                        printToAll(
+                            "[Discharge Spell] the attack could not be made: "
+                                .. tostring(spell)
+                                .. " returns to the hand.",
+                            { r = 0.6, g = 0.8, b = 1 }
+                        )
+                    end
+                    return
+                end
+            end
+        end,
     }, callback)
 end
 

@@ -395,15 +395,23 @@ Spells.is_basic_or_elite = _is_basic_or_elite
 ---@param pk string
 ---@param spell_name string
 ---@param card table the hand card's CARD_DB row (unit / seeker already checked)
+---@param unit_name string|nil the unit's name (S204 fix round: it is never the Syphon / Harvest discard)
 ---@return boolean
-local function _hand_unit_affordable(pk, spell_name, card)
+local function _hand_unit_affordable(pk, spell_name, card, unit_name)
     local echo = (State.players[pk] and State.players[pk].echo) or 0
     -- S77: the lowest price the seat's Catalyst bearers could bring the spell
     -- to (a decline that then cannot cover the unit is "Cancel cast" at the seam).
     -- S78 F1 (LD-c): no X is passed, deliberately -- `spell_name` is only ever
     -- Dimension Breach or Answer the Call (fixed-cost channels), for which
     -- get_echo_cost ignores X. An X-cost spell priced here would read X = 1.
-    local spell_cost = Spells.catalyst_min_cost(pk, Spells.get_echo_cost(pk, spell_name))
+    -- S204 fix round (F1): Syphon / Harvest too, with THIS unit reserved -- the
+    -- card the spell plays cannot also be the discard (Spells.hand_reserved).
+    local spell_cost = Spells.catalyst_min_cost(
+        pk,
+        Spells.get_echo_cost(pk, spell_name),
+        spell_name,
+        { reserved = { unit_name or card.name or "" } }
+    )
     local unit_cost = card.echo_cost or 0
     if (echo - spell_cost) >= unit_cost then
         return true
@@ -2353,11 +2361,11 @@ Spells.DEFINITIONS = {
                 -- (Phases._card_name_pile); the resolver reads the same rule.
                 include_seeker = true,
                 prompt = "Dimension Breach -- deploy which unit? (its echo cost is paid)",
-                card_filter = function(card, _name, _answers, _per_slot, pk)
+                card_filter = function(card, name, _answers, _per_slot, pk)
                     if not card or (card.card_type ~= "unit" and card.card_type ~= "seeker") then
                         return false
                     end
-                    return _hand_unit_affordable(pk, "Dimension Breach", card)
+                    return _hand_unit_affordable(pk, "Dimension Breach", card, name)
                 end,
             },
             {
@@ -2429,12 +2437,12 @@ Spells.DEFINITIONS = {
                 -- own cost, so the picker must not offer a unit the resolver
                 -- then refuses ("picker must not offer what the resolver
                 -- refuses", S31 doctrine).
-                card_filter = function(card, _name, _answers, _per_slot, pk)
+                card_filter = function(card, name, _answers, _per_slot, pk)
                     if not card or (card.card_type ~= "unit" and card.card_type ~= "seeker") then
                         return false
                     end
                     -- S74: Soul Sacrifice-aware, as Dimension Breach.
-                    return _hand_unit_affordable(pk, "Answer the Call", card)
+                    return _hand_unit_affordable(pk, "Answer the Call", card, name)
                 end,
             },
             {
@@ -2679,7 +2687,7 @@ Spells.DEFINITIONS = {
                 source = "discard",
                 source_owner = "caster",
                 prompt = "Back for More: return a Fallen unit",
-                card_filter = function(card, _name, _answers, _per_slot, pk)
+                card_filter = function(card, name, _answers, _per_slot, pk)
                     if type(card) ~= "table" then
                         return false
                     end
@@ -2695,7 +2703,7 @@ Spells.DEFINITIONS = {
                     -- spell's own price is offered (S31 doctrine: the picker
                     -- does not offer what the resolver refuses).
                     if type(pk) == "string" then
-                        return _hand_unit_affordable(pk, "Back for More", card)
+                        return _hand_unit_affordable(pk, "Back for More", card, name)
                     end
                     return true
                 end,
@@ -11970,9 +11978,16 @@ end
 --     stays in the logical hand until `Spells.hold_cast_card`). A door that
 --     plays a card from elsewhere (Runefold Acquisition: the discard pile)
 --     says so with `opts.not_in_hand`.
+--   * S204 fix round (F1, builder's ruling): a card the spell itself needs from
+--     the hand (a `card_name` slot with `source = "hand"`) cannot also be the
+--     discard: the doors pass the cast's answers as `opts.reserved`
+--     (Spells.hand_reserved); an affordability reading before the answers keeps
+--     Spells.hand_slot_need cards out instead.
 --   * Accept-then-commit, as for Catalyst: the discards are made by `commit()`
---     once the cast has paid, through `Phases._discard_from_hand` (so
---     on_card_discarded fires: Cursed Resolve) and the physical mirror.
+--     once the cast has paid and before it resolves (Liastrum Transmuter and
+--     Runefold: at their nested cast's payment, Spells.commit_at_payment),
+--     through `Phases._discard_from_hand` (so on_card_discarded fires: Cursed
+--     Resolve) and the physical mirror.
 --   * Reductions floor at 0; a price already at 0 raises no offer.
 
 ---Syphon's level on the active unit when it can reduce `player_key`'s cast
@@ -12011,9 +12026,68 @@ function Spells.harvest_level(card_name)
     return 0
 end
 
+---S204 fix round (F1, builder's ruling): a card the spell itself needs from
+---the hand cannot also be the Syphon / Harvest discard. Is `slot` one whose
+---answer names a card of the CASTER's own hand (a `card_name` slot with
+---`source = "hand"`, not the opponent's -- Mind Harvest)?
+---@param slot table
+---@return boolean
+local function _slot_takes_own_hand(slot)
+    return type(slot) == "table"
+        and slot.kind == "card_name"
+        and slot.source == "hand"
+        and (slot.source_owner == nil or slot.source_owner == "caster")
+end
+
+---S204 fix round (F1): the hand cards `targets` (the cast's answers, slot i at
+---targets[i]) take for the spell itself -- Chaotic Bargain's forced discard,
+---the unit Dimension Breach / Answer the Call play, Decree of Valcaris's
+---replacement, Deadly Bargain's Spirit. A multiset (a name twice when two
+---slots name it); a skipped slot's "" placeholder is not a card. The reducer
+---offers leave these out (`opts.reserved`), so ONE card never pays for the
+---discount and the spell's own need at once. Never throws.
+---@param player_key string
+---@param card_name string
+---@param targets table|nil
+---@return string[]
+function Spells.hand_reserved(player_key, card_name, targets)
+    local out = {}
+    local def = Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
+    local slots = def and def.target_slots
+    if type(slots) ~= "table" or type(targets) ~= "table" or not player_key then
+        return out
+    end
+    for i, slot in ipairs(slots) do
+        local v = targets[i]
+        if _slot_takes_own_hand(slot) and type(v) == "string" and v ~= "" then
+            table.insert(out, v)
+        end
+    end
+    return out
+end
+
+---S204 fix round (F1): how many of the caster's hand cards `card_name` will
+---take for itself before its answers are known (an affordability reading):
+---one per own-hand slot the seat cannot skip (a `decline_skips` slot -- Deadly
+---Bargain's Spirit -- may be left empty, so it reserves nothing). Chaotic
+---Bargain's odd-roll discard counts: the roll is not known yet.
+---@param card_name string|nil
+---@return integer
+function Spells.hand_slot_need(card_name)
+    local def = card_name and Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
+    local n = 0
+    for _, slot in ipairs((def and type(def.target_slots) == "table" and def.target_slots) or {}) do
+        if _slot_takes_own_hand(slot) and not slot.decline_skips then
+            n = n + 1
+        end
+    end
+    return n
+end
+
 ---The cards of `player_key`'s hand a reducer may discard, in hand order: the
 ---hand minus one copy of the card being played (unless it is played from
----elsewhere) minus the multiset `reserved` (the discards already accepted).
+---elsewhere) minus the multiset `reserved` (the discards already accepted, and
+----- S204 fix round, F1 -- the cards the cast's own answers take).
 ---@param player_key string
 ---@param card_name string|nil
 ---@param reserved string[]|nil
@@ -12066,20 +12140,87 @@ local function _discard_potential(free, syphon_lv)
     return sum
 end
 
----How much Syphon and Harvest could take off `player_key`'s cast of
----`card_name` right now (0 without a card name, or for an undriven bot seat,
----which is never asked -- the Catalyst reading, M5-ctl-10).
+---S204 fix round (F1): `free` without `n` cards the spell's own slots will
+---take, answers unknown: the seat would answer them with its least useful
+---cards, so the cards without Harvest go first, then the lowest Harvest.
+---@param free string[]
+---@param n integer
+---@return string[]
+local function _drop_anonymous(free, n)
+    local out = {}
+    for _, c in ipairs(free) do
+        table.insert(out, c)
+    end
+    for _ = 1, n do
+        local idx, low = nil, nil
+        for i, c in ipairs(out) do
+            local h = Spells.harvest_level(c)
+            if low == nil or h < low then
+                idx, low = i, h
+            end
+        end
+        if not idx then
+            break
+        end
+        table.remove(out, idx)
+    end
+    return out
+end
+
+---S204 fix round (F3): would the discard reducers be OFFERED to `player_key`
+---for a cast of `card_name`? The ONE predicate the offer's gate
+---(Spells.offer_cost_reducers) and the affordability readers
+---(Spells.discard_reduction) share. Never for an undriven bot seat (nothing
+---answers it, M5-ctl-10). A bot seat that picks its own answers (driven, not
+---remote) is asked only for a cast its door vouches for: `opts.bot_ask` when
+---the caller says (the channel door passes Spells.bot_may_ask; Liastrum
+---Transmuter and Runefold pass false -- they never ask a bot), else
+---Spells.bot_may_ask itself -- so a swift, or any cast inside an open window,
+---is never priced with a discard the bot will not be asked for. A human or a
+---remote-agent seat: always.
 ---@param player_key string
 ---@param card_name string|nil
----@param opts table|nil { not_in_hand = boolean }
+---@param opts table|nil { bot_ask = boolean }
+---@return boolean
+function Spells.discards_offered_to(player_key, card_name, opts)
+    if not player_key then
+        return false
+    end
+    if State.bot_undriven and State.bot_undriven(player_key) then
+        return false
+    end
+    if State.bot_picks and State.bot_picks(player_key) then
+        if type(opts) == "table" and opts.bot_ask ~= nil then
+            return opts.bot_ask == true
+        end
+        return Spells.bot_may_ask(player_key, card_name) == true
+    end
+    return true
+end
+
+---How much Syphon and Harvest could take off `player_key`'s cast of
+---`card_name` right now (0 without a card name, or for a seat the offer would
+---not ask -- Spells.discards_offered_to: an undriven bot, M5-ctl-10; a driven
+---bot's swift, S204 fix round F3). `opts.reserved` (the cast's own hand
+---answers, Spells.hand_reserved) leaves those cards out; WITHOUT it (an
+---affordability reading before the answers) Spells.hand_slot_need cards are
+---left out instead, the least useful first (F1).
+---@param player_key string
+---@param card_name string|nil
+---@param opts table|nil { not_in_hand = boolean, reserved = string[], bot_ask = boolean }
 ---@return number
 function Spells.discard_reduction(player_key, card_name, opts)
-    if not player_key or not card_name or (State.bot_undriven and State.bot_undriven(player_key)) then
+    if not player_key or not card_name or not Spells.discards_offered_to(player_key, card_name, opts) then
         return 0
     end
     local lv = _syphon_unit(player_key)
     local not_in_hand = type(opts) == "table" and opts.not_in_hand == true
-    return _discard_potential(_free_hand(player_key, card_name, nil, not_in_hand), lv)
+    local reserved = type(opts) == "table" and type(opts.reserved) == "table" and opts.reserved or nil
+    local free = _free_hand(player_key, card_name, reserved, not_in_hand)
+    if reserved == nil then
+        free = _drop_anonymous(free, Spells.hand_slot_need(card_name))
+    end
+    return _discard_potential(free, lv)
 end
 
 ---The lowest price `player_key` could bring `cost` to by taking every reducer
@@ -12088,7 +12229,7 @@ end
 ---@param player_key string
 ---@param cost number
 ---@param card_name string|nil the spell being played (S204: without it only Catalyst counts)
----@param opts table|nil { not_in_hand = boolean }
+---@param opts table|nil { not_in_hand = boolean, reserved = string[], bot_ask = boolean } (Spells.discard_reduction)
 ---@return number
 function Spells.catalyst_min_cost(player_key, cost, card_name, opts)
     if type(cost) ~= "number" or cost <= 0 then
@@ -12153,6 +12294,22 @@ local function _reducer_discard(player_key, rec)
         return
     end
     if Phases._discard_from_hand(player_key, rec.card) == nil then
+        -- S204 fix round (F2): never silent -- the discount was given for it.
+        local miss = "["
+            .. tostring(rec.source)
+            .. "] "
+            .. tostring(rec.card)
+            .. " is no longer in the hand: it was not discarded, though "
+            .. tostring(rec.spell)
+            .. " was reduced by "
+            .. tostring(rec.reduction)
+            .. "."
+        if printToAll then
+            printToAll(miss, { r = 1, g = 0.3, b = 0.3 })
+        end
+        if GameLog and GameLog.note then
+            GameLog.note(miss)
+        end
         return
     end
     if Legacies and Legacies._mirror_hand_discard and Bridge then
@@ -12212,13 +12369,15 @@ end
 ---still be paid" must not count the Soul Sacrifice route -- a No at a price
 ---only health could cover is "Cancel cast". `opts.not_in_hand` (S204): the card
 ---is played from elsewhere (Runefold), so no hand copy is set aside for it.
+---`opts.reserved` (S204 fix round, F1): the hand cards the cast's own answers
+---take (Spells.hand_reserved) -- never offered as a discard.
 ---@param player_key string
 ---@param card_name string
 ---@param cost number the price before the reducers (get_echo_cost, or a door's own)
 ---@param async_ok boolean
 ---@param reserve number|nil echo the resolution spends after payment
 ---@param on_done fun(ok: boolean, reason: string|nil, price: number|nil, commit: fun())
----@param opts table|nil { no_soul_sacrifice = boolean, bot_ask = boolean, not_in_hand = boolean }
+---@param opts table|nil { no_soul_sacrifice = boolean, bot_ask = boolean, not_in_hand = boolean, reserved = string[] }
 function Spells.offer_cost_reducers(player_key, card_name, cost, async_ok, reserve, on_done, opts)
     local no_ss = type(opts) == "table" and opts.no_soul_sacrifice == true
     local not_in_hand = type(opts) == "table" and opts.not_in_hand == true
@@ -12251,19 +12410,28 @@ function Spells.offer_cost_reducers(player_key, card_name, cost, async_ok, reser
         return
     end
     local bearers = Spells.catalyst_bearers(player_key)
-    local discards_on = not (State.bot_undriven and State.bot_undriven(player_key))
+    local bot_ask = type(opts) == "table" and opts.bot_ask == true
+    -- S204 fix round (F3): the same predicate the affordability readers use
+    -- (Spells.discard_reduction), with this door's own `bot_ask`.
+    local discards_on = Spells.discards_offered_to(player_key, card_name, { bot_ask = bot_ask })
     -- S92 fix round (M-1, BOT3-ctl-8 / G47): a BOT seat is offered only for a
     -- cast its caller vouches for (`opts.bot_ask`, Spells.pay_cast_cost's
     -- Spells.bot_may_ask) -- never a swift, never inside a window, never a
     -- door that charges outside the seam (Liastrum Transmuter, Runefold).
-    -- S152: a REMOTE seat is offered like a human (State.bot_picks).
-    if State.bot_picks and State.bot_picks(player_key) and not (type(opts) == "table" and opts.bot_ask == true) then
+    -- S152: a REMOTE seat is offered like a human (State.bot_picks). (The
+    -- discards' half of this gate is Spells.discards_offered_to's, above.)
+    if State.bot_picks and State.bot_picks(player_key) and not bot_ask then
         bearers = {}
-        discards_on = false
     end
+    -- S204 fix round (F1): the hand cards the cast's own answers take
+    -- (Spells.hand_reserved) are never a discard.
+    local cast_reserved = (type(opts) == "table" and type(opts.reserved) == "table") and opts.reserved or {}
 
     local function reserved_names()
         local out = {}
+        for _, c in ipairs(cast_reserved) do
+            table.insert(out, c)
+        end
         for _, rec in ipairs(discards) do
             table.insert(out, rec.card)
         end
@@ -12278,7 +12446,7 @@ function Spells.offer_cost_reducers(player_key, card_name, cost, async_ok, reser
         end
         return _syphon_unit(player_key)
     end
-    if #bearers == 0 and (not discards_on or Spells.discard_reduction(player_key, card_name, opts) <= 0) then
+    if #bearers == 0 and (not discards_on or _discard_potential(free_now(), (syphon_now())) <= 0) then
         settle(true, nil, cost)
         return
     end
@@ -12552,7 +12720,8 @@ end
 ---@param async_ok boolean whether the caller can take its result later
 ---@param on_paid fun(ok: boolean, reason: string|nil, charged: number|nil)
 ---@param reserve? number echo the cast's resolution itself spends after payment (default 0)
-function Spells.pay_cast_cost(player_key, card_name, cost, async_ok, on_paid, reserve)
+---@param reserved? string[] S204 fix round (F1): the hand cards the cast's own answers take (Spells.hand_reserved)
+function Spells.pay_cast_cost(player_key, card_name, cost, async_ok, on_paid, reserve, reserved)
     local bot_ask = Spells.bot_may_ask(player_key, card_name)
     Spells.offer_catalyst(player_key, card_name, cost, async_ok, reserve, function(ok, reason, price, commit)
         if not ok then
@@ -12562,6 +12731,10 @@ function Spells.pay_cast_cost(player_key, card_name, cost, async_ok, on_paid, re
         _pay_cast_cost_core(player_key, card_name, price, async_ok, function(paid, why)
             if paid then
                 commit()
+                -- S204 fix round (F2): a door that charged this cast itself
+                -- (Liastrum Transmuter, Runefold) makes its accepted reducers
+                -- here too -- when the cast it fronts is paid, before it resolves.
+                Spells._run_door_commit(player_key, card_name)
                 -- S193 (review R-H2b): the cast is ACCEPTED here -- legal,
                 -- targeted and paid -- so its dragged card is public from now
                 -- on (before the counter window, which must see it).
@@ -12569,7 +12742,57 @@ function Spells.pay_cast_cost(player_key, card_name, cost, async_ok, on_paid, re
             end
             on_paid(paid, why, price)
         end, reserve, bot_ask)
-    end, { bot_ask = bot_ask })
+    end, { bot_ask = bot_ask, reserved = reserved })
+end
+
+---S204 fix round (F2): the reducer commits armed by the doors that charge a
+---cast OUTSIDE Spells.pay_cast_cost (Liastrum Transmuter, Runefold
+---Acquisition: each deducts its own price, then plays the spell as a free
+---nested cast). In arm order; plain closures, session-only (a reload rebuilds
+---no door, and none can be armed across one: the arm and the nested cast's
+---payment are one synchronous step).
+Spells._door_commits = {}
+
+---Arm `commit` (an Spells.offer_cost_reducers commit) to run when
+---`player_key`'s cast of `card_name` is PAID -- the nested free cast the door
+---is about to make, in Spells.pay_cast_cost -- so the accepted Catalyst
+---bearers are exhausted and the accepted discards made before the spell
+---resolves (nothing in its resolution can take or be offered a promised card;
+---a reload mid-resolution keeps the discard with the discount). Returns
+---`disarm()`: the door calls it once its cast settles, on EVERY path; it
+---answers true when the commit never ran (a refused cast: nothing is made).
+---@param player_key string
+---@param card_name string
+---@param commit fun()|nil
+---@return fun(): boolean disarm
+function Spells.commit_at_payment(player_key, card_name, commit)
+    local rec = { player_key = player_key, card_name = card_name, commit = commit }
+    table.insert(Spells._door_commits, rec)
+    return function()
+        for i, r in ipairs(Spells._door_commits) do
+            if r == rec then
+                table.remove(Spells._door_commits, i)
+                return true
+            end
+        end
+        return false
+    end
+end
+
+---Run (once) the newest armed door commit for `player_key`'s `card_name`.
+---@param player_key string
+---@param card_name string
+function Spells._run_door_commit(player_key, card_name)
+    for i = #Spells._door_commits, 1, -1 do
+        local r = Spells._door_commits[i]
+        if r.player_key == player_key and r.card_name == card_name then
+            table.remove(Spells._door_commits, i)
+            if type(r.commit) == "function" then
+                r.commit()
+            end
+            return
+        end
+    end
 end
 
 ---S92 fix round (M-1; BOT3-ctl-8 / G47 "a bot is never prompted in a reaction
@@ -12682,7 +12905,7 @@ function Spells.play_spell(player_key, card_name, targets, callback)
         end
         -- S77: `charged` is the price after any Catalyst the seat accepted.
         result = _cast_after_payment(player_key, card_name, targets, callback, card, def, charged or cost)
-    end, reserve)
+    end, reserve, Spells.hand_reserved(player_key, card_name, targets))
     return result
 end
 
@@ -14257,6 +14480,8 @@ function Spells.reset()
     Spells._activation_effects = {}
     -- S73 fix round: no cast is mid-tail after a reset.
     Spells._open_tails = {}
+    -- S204 fix round (F2): no door commit is armed after a reset.
+    Spells._door_commits = {}
     -- S117: no Gift of Flesh drain is open after a reset.
     Spells._leaving = {}
     -- S179 / S180: no unit drag or hand-off is open after a reset.

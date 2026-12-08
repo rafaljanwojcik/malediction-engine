@@ -2,7 +2,8 @@
 --
 --   KB1  the tables: Bot.SKILL_KINDS (Discharge Spell is an attack), Bot.SKILL_MODEL (+level on every class),
 --        PP.SKILL_TAGS (Syphon, Discharge Spell); Ka'Raa is classified with a job tag.
---   KB2  Bot.discharge_fodder: the spell it would give up -- only one it cannot use now (dead, or unaffordable).
+--   KB2  Bot.discharge_fodder: the spell it would give up -- only one it cannot use now (dead, or unaffordable even
+--        at the lowest price the seam would offer: Ka'Raa's own Syphon counts -- S204 fix round F5).
 --   KB3  the menu: Discharge Spell is among the bot's answers only with such a spell; its spell pick is that card.
 --   KB4  Syphon at a DRIVEN bot seat: its own channel cast is offered, and the bot discards when the discount is
 --        needed (a No would cancel); an undriven seat is never offered.
@@ -149,14 +150,34 @@ end)
 
 -- ===========================================================================
 describe("S204 KB2 -- Bot.discharge_fodder", function()
-    it("an unaffordable spell is fodder; a live affordable one is not; no spell, none", function()
+    it(
+        "(no Syphon unit active) an unaffordable spell is fodder; a live affordable one is not; no spell, none",
+        function()
+            State.players.player2.echo = 3
+            State.players.player2.hand = { UNMAKE, FILLER }
+            assert.are.equal(UNMAKE, Bot.discharge_fodder("player2"), "5 > 3 echo, nothing reduces it")
+            State.players.player2.hand = { HEAL, FILLER }
+            assert.is_nil(Bot.discharge_fodder("player2"), "Healing Light is affordable")
+            State.players.player2.hand = { FILLER }
+            assert.is_nil(Bot.discharge_fodder("player2"))
+        end
+    )
+
+    it("S204 fix F5: during Ka'Raa's activation a spell her own Syphon brings within reach is NOT fodder", function()
+        card_unit("kr", "player2", { 0, 1, 0 }, KARAA)
+        activate("kr")
+        State.bot_players = { player2 = true }
+        State.set_bot_driving(true)
         State.players.player2.echo = 3
         State.players.player2.hand = { UNMAKE, FILLER }
-        assert.are.equal(UNMAKE, Bot.discharge_fodder("player2"), "5 > 3 echo")
-        State.players.player2.hand = { HEAL, FILLER }
-        assert.is_nil(Bot.discharge_fodder("player2"), "Healing Light is affordable")
-        State.players.player2.hand = { FILLER }
-        assert.is_nil(Bot.discharge_fodder("player2"))
+        assert.is_nil(Bot.discharge_fodder("player2"), "Unmake 5 - 2 (Syphon on the filler) = 3 <= 3")
+        -- control: no other card to discard, so Syphon cannot help -- fodder
+        State.players.player2.hand = { UNMAKE }
+        assert.are.equal(UNMAKE, Bot.discharge_fodder("player2"))
+        -- control: 2 echo, 5 - 2 = 3 > 2 -- fodder even with the filler
+        State.players.player2.echo = 2
+        State.players.player2.hand = { UNMAKE, FILLER }
+        assert.are.equal(UNMAKE, Bot.discharge_fodder("player2"))
     end)
 
     it("a spell dead to the bot is fodder even when affordable", function()
