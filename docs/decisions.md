@@ -907,8 +907,13 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
 (`lua/effects/spells_swift.lua`). Guarded by `spec/s221_jonru_whispers_spec.lua` and
 `spec/s222_jonru_lobotomy_spec.lua`.
 - **Whispers reveals one card at a time**: the opponent answers one prompt per card (X prompts), each listing what
-  is left in their hand. With X at least their hand size the whole hand is revealed with no prompt. Judgment: the
+  is left in their hand. With X at least their hand size the whole hand is revealed with no prompt, and when only one
+  card name is left to reveal (copies count once) it is revealed with no prompt too (fix round). Judgment: the
   existing prompts pick one item, and this keeps the opponent's hand off the caster's screen.
+- **Whispers' kept card is named only where the other seat cannot read it** (fix round): online, to a human caster
+  (a line to that seat's colour). At a hot-seat table, which every game against a bot is, a private line falls back
+  to the public chat, so there it names nothing; nor for a bot caster. The caster sees the card arrive in the hand;
+  the public line says only "adds one of the N cards looked at". Hidden information.
 - **Whispers' discard prompt defaults to "none"**: a timeout or a fault exit discards nothing (the card says "may").
   Card text.
 - **Whispers with X = 0, an empty deck or an empty hand does nothing** and says so; the echo stays spent. Card text
@@ -933,11 +938,35 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
 - **Frenzied lost**: when the target is the activating unit, its compulsion to charge is lifted for that activation.
   Card text.
 - **A lobotomized Clumsy unit can be equipped** while the loss lasts (Clumsy is an ability). Card text.
+- **A lent or granted ability is an ability the unit gains during the loss, so it is lost too** (fix round,
+  coordinator's ruling): Arcane Mirroring's lent skill and a Graft ability or passive are refused to a lobotomized
+  unit (`EffectRegistry.LOBOTOMY_REASON`, on both granted-skill doors, as Speak no Evil's ban is), and neither card
+  offers it as the ally. A stat is no ability: a Graft of ACC, POW, RNG or SPD (a move or an attack) stays usable,
+  and the unit's printed stats stay. The FAQ's "stat increases are keywords" covers stat BONUSES (an item's
+  "Defense +1"), which are lost; the printed values are not abilities.
+- **The loss ends first** (fix round): Lobotomy's restore is an `on_activation_end` handler at priority 1, before
+  every other handler of that event. At priority 3 it ran after the owned priority-3 ones (the initiative seat's,
+  then the other seat's, then unowned), so Soul Mimicry's restore read the unit still marked, missed its
+  Man-at-Arms and discarded an item for good. The other handlers that read abilities (Soul Mimicry's restore; the
+  ungrants of Necrophage, Soul Tethering, Chimer Improvement, Raptor's Lift and Graft's passive, which re-sync Max
+  Health from the registry) are at priority 3 or 4. Engine rule, not a card ruling.
+- **Soul Mimicry on a lobotomized unit**: the copies go on the unit's record but do not apply (the unit has no
+  abilities); both effects end with the activation, the loss first, so the copies never apply. The chat line says
+  so. Judgment, following the order above.
+- **A unit defeated during the loss gets nothing back** (fix round): the mark is cleared, nothing is re-registered
+  and no "regains its abilities" line follows its defeat.
+- **Catch-up grants that do not stack** (Undying Will's Persist, Umberland Lantern's Flying and Phasing) read the
+  unit's own record while it is lobotomized (`EffectRegistry.holds_skill`), so a unit that prints the ability gets
+  no second copy; a unit without it gets the grant on its record, which applies after the restore. Judgment.
 - **The bot**: Normal and Hard cast Whispers in reveal mode while the opponent holds a card, else look mode with 2 or
-  more deck cards; they keep their best card, reveal their least valuable, discard the opponent's costliest. Lobotomy
-  on an activating enemy whose abilities are worth at least 4 (AP skills 2, defensive ones more, drawbacks minus),
-  or, on its own activation, on the enemy its unit can attack with the most defensive worth (at least 2). Easy keeps
-  its generic answers. Judgment calls, not rules.
+  more deck cards; they keep their best card, reveal their least valuable, discard the opponent's costliest.
+  Lobotomy (rewritten in the fix round): the loss ends with the activation it is cast in, so on an ENEMY's
+  activation the bot values what that unit would do in it (`Bot.lobotomy_threat`: AP skills 2, offensive passives
+  and attack auras by `Bot.LOBOTOMY_OFFENSE`, Regeneration by the HP it would recover, drawbacks -2; its defences
+  count nothing) and casts at 4 or more; on its OWN activation it values the defences (`Bot.LOBOTOMY_GUARD`) of the
+  enemies its unit can attack now and takes the highest, at 3 or more. A Truestone Exemplar merely activating is not
+  worth the card. Holding Speak no Evil too, Speak no Evil comes first when it applies. Easy keeps its generic
+  answers. Judgment calls, not rules.
 
 ## Design calls
 

@@ -32895,10 +32895,52 @@ do
         return nil
     end
 
-    ---S222 Lobotomy: what losing every ability is worth for unit `uid` -- each named ability it holds
-    ---(PP.skill_levels): an AP-cost one 2, a defensive one Bot.LOBOTOMY_GUARD's weight, any other 1, a drawback
-    ---(Bot.LOBOTOMY_DRAWBACK) -2 (losing it helps the unit). With `guard_only`, only the defensive ones count (the
-    ---bot's own attack is the point).
+    ---S222 Lobotomy (fix round R10): the loss ends with the activation it is cast in, so what it is worth depends on
+    ---whose activation that is.
+    ---  * An ENEMY activating (the opponent's pass): what that unit would DO this activation -- its AP skills (2 each,
+    ---    Bot.LOBOTOMY_AP), its offensive passives and the auras that help its side's attacks (Bot.LOBOTOMY_OFFENSE),
+    ---    Regeneration when it is wounded (the heal it gets as it activates: its level, at most the HP it lacks), a
+    ---    drawback it would shed (Bot.LOBOTOMY_DRAWBACK, -2). Its defences count nothing: the bot is not attacking it.
+    ---  * The bot's OWN unit activating (its own pass): the DEFENSIVE abilities (Bot.LOBOTOMY_GUARD) of the enemy that
+    ---    unit is about to attack.
+    Bot.LOBOTOMY_AP = 2
+    Bot.LOBOTOMY_OFFENSE = {
+        ["Rend"] = 3,
+        ["Devastate"] = 2,
+        ["Deadly Shot"] = 2,
+        ["Overwhelm"] = 2,
+        ["Onslaught"] = 2,
+        ["Relentless"] = 2,
+        ["Cleave"] = 1,
+        ["Clean Strike"] = 1,
+        ["Pinpoint"] = 1,
+        ["Accuracy"] = 1,
+        ["Power"] = 1,
+        ["Range"] = 1,
+        ["Reach"] = 1,
+        ["Berserk"] = 1,
+        ["Invigorated"] = 1,
+        ["Swarm"] = 1,
+        ["Spell Strike"] = 1,
+        ["Arcane Precision"] = 1,
+        ["Melee Expert"] = 1,
+        ["Ranged Expert"] = 1,
+        ["Expertise"] = 1,
+        ["Fervor"] = 1,
+        ["Energy Drain"] = 1,
+        ["Unnerve"] = 1,
+        ["Knockback"] = 1,
+        ["Overrun"] = 1,
+        ["Flying"] = 1,
+        ["Dash"] = 1,
+        ["Hit and Run"] = 1,
+        ["Ambush"] = 1,
+        ["Phasing"] = 1,
+        ["Aura of Swarm"] = 1,
+        ["Inspire"] = 1,
+        ["Rally"] = 1,
+        ["Necrophage"] = 1,
+    }
     Bot.LOBOTOMY_GUARD = {
         ["Resistance"] = 2,
         ["Defense"] = 2,
@@ -32910,6 +32952,7 @@ do
         ["Ironclad"] = 2,
         ["Persist"] = 2,
         ["Max Health"] = 2,
+        ["Nimble"] = 1,
         ["Spell Immunity"] = 1,
         ["Regeneration"] = 1,
     }
@@ -32921,42 +32964,71 @@ do
         ["Decaying"] = true,
         ["Ranged Only"] = true,
         ["Repelled"] = true,
+        ["Frenzied"] = true,
     }
-    ---S222: the least worth (Bot.lobotomy_worth) of the activating enemy, and of an enemy the bot's own active unit can
-    ---attack now (defensive abilities only), for which the bot casts Lobotomy.
+    ---S222: the least worth for which the bot casts Lobotomy: on the activating enemy (Bot.lobotomy_threat), and on
+    ---the enemy its own active unit can attack now (Bot.lobotomy_worth).
     Bot.LOBOTOMY_MIN = 4
-    Bot.LOBOTOMY_MIN_GUARD = 2
+    Bot.LOBOTOMY_MIN_GUARD = 3
 
-    ---@return number worth
-    function Bot.lobotomy_worth(uid, guard_only)
-        if EffectRegistry.abilities_lost(uid) then
-            return 0
-        end
+    ---The named abilities of `uid` (PP.skill_levels; none while it has lost them), sorted.
+    local function _lobotomy_names(uid)
         local names = {}
+        if EffectRegistry.abilities_lost(uid) then
+            return names
+        end
         for name in pairs(PP.skill_levels(uid)) do
             if name:sub(1, 1) ~= "_" then
                 names[#names + 1] = name
             end
         end
         table.sort(names)
+        return names
+    end
+
+    ---What the activating enemy `uid` loses for THIS activation (see above). 0 for a unit that has lost them.
+    ---@return number
+    function Bot.lobotomy_threat(uid)
+        local u = State.units[uid]
+        if not u then
+            return 0
+        end
+        local lv = PP.skill_levels(uid)
         local worth = 0
-        for _, name in ipairs(names) do
+        for _, name in ipairs(_lobotomy_names(uid)) do
+            if Bot.LOBOTOMY_DRAWBACK[name] then
+                worth = worth - 2
+            elseif APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[name] then
+                worth = worth + Bot.LOBOTOMY_AP
+            elseif Bot.LOBOTOMY_OFFENSE[name] then
+                worth = worth + Bot.LOBOTOMY_OFFENSE[name]
+            elseif name == "Regeneration" then
+                local lacks = math.max(0, (tonumber(u.max_health) or 0) - (tonumber(u.health) or 0))
+                worth = worth + math.min(tonumber(lv[name]) or 1, lacks)
+            end
+        end
+        return worth
+    end
+
+    ---The DEFENSIVE worth of enemy `uid` (Bot.LOBOTOMY_GUARD; a drawback -2) -- what the bot's attack gains.
+    ---@return number worth
+    function Bot.lobotomy_worth(uid)
+        local worth = 0
+        for _, name in ipairs(_lobotomy_names(uid)) do
             if Bot.LOBOTOMY_DRAWBACK[name] then
                 worth = worth - 2
             elseif Bot.LOBOTOMY_GUARD[name] then
                 worth = worth + Bot.LOBOTOMY_GUARD[name]
-            elseif not guard_only then
-                worth = worth + ((APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[name]) and 2 or 1)
             end
         end
         return worth
     end
 
     ---S222 Lobotomy (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction, either pass): `active` is
-    ---the unit being activated. An ENEMY activating (the printed pass): that unit, when it is not a Seeker and its
-    ---worth is at least Bot.LOBOTOMY_MIN. The bot's OWN unit activating (the any-seat pass): of the non-Seeker enemies
-    ---that unit can attack now, the one with the most defensive worth (at least Bot.LOBOTOMY_MIN_GUARD; ties: the
-    ---lower id). nil: no cast.
+    ---the unit being activated. An ENEMY activating (the opponent's pass): that unit, when it is not a Seeker and what
+    ---it would do this activation is worth at least Bot.LOBOTOMY_MIN (Bot.lobotomy_threat). The bot's OWN unit
+    ---activating (its own pass): of the non-Seeker enemies that unit can attack now, the one with the most defensive
+    ---worth (at least Bot.LOBOTOMY_MIN_GUARD; ties: the lower id). nil: no cast.
     ---@return table|nil { target, why }
     function Bot.lobotomy_plan(pk, active)
         local a = active and State.units[active]
@@ -32969,19 +33041,28 @@ do
             return c ~= nil and c.card_type == "seeker"
         end
         if not _own(a, pk) then
-            local w = Bot.lobotomy_worth(active, false)
+            local w = Bot.lobotomy_threat(active)
             if seeker(active) or w < Bot.LOBOTOMY_MIN then
                 return nil
             end
             return {
                 target = active,
-                why = "lobotomy: the activating " .. tostring(a.card_name) .. " (worth " .. w .. ")",
+                why = "lobotomy: the activating "
+                    .. tostring(a.card_name)
+                    .. " loses what it would use (worth "
+                    .. w
+                    .. ")",
             }
         end
         local best, best_w = nil, nil
-        for _, tid in ipairs(PP.attack_now(pk, active)) do
+        local ids = {}
+        for _, tid in ipairs(PP.attack_now(pk, active) or {}) do
+            ids[#ids + 1] = tid
+        end
+        table.sort(ids)
+        for _, tid in ipairs(ids) do
             if not seeker(tid) then
-                local w = Bot.lobotomy_worth(tid, true)
+                local w = Bot.lobotomy_worth(tid)
                 if w >= Bot.LOBOTOMY_MIN_GUARD and (best == nil or w > best_w) then
                     best, best_w = tid, w
                 end
@@ -34505,7 +34586,10 @@ do
         end
         local total = 0
         for eid, e in pairs(State.units) do
-            if e.owner ~= u.owner and e.position and (tonumber(e.health) or 0) > 0 then
+            -- S222 fix round (R9): an enemy under Lobotomy has no aura (the one predicate; _live_level below reads 0
+            -- for it too, from the empty registry).
+            local lost = EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(eid)
+            if e.owner ~= u.owner and e.position and (tonumber(e.health) or 0) > 0 and not lost then
                 for _, sk in ipairs(e.skills or {}) do
                     local def = Templates.DEFINITIONS[sk.name]
                     if

@@ -443,6 +443,20 @@ local function _undriven(pk)
     return State.bot_undriven and State.bot_undriven(pk) or false
 end
 
+---S222 fix round (R2): may a line naming `pk`'s hidden card be sent to `pk`? Only online (State.hot_seat == false,
+---where Bridge.tell prints to that seat's colour alone) and only to a human seat.
+---@param pk string
+---@return boolean
+function JonruSpells.may_name_privately(pk)
+    if State.hot_seat ~= false then
+        return false
+    end
+    if State.is_bot and State.is_bot(pk) then
+        return false
+    end
+    return true
+end
+
 JonruSpells.WHISPERS_LABELS = {
     look = "Look at the top X cards of your deck: add one to your hand, shuffle the rest into your deck",
     reveal = "An opponent reveals X cards from their hand: you may choose one of them for them to discard",
@@ -477,7 +491,8 @@ Spells.DEFINITIONS[JonruSpells.WHISPERS] = {
 
 ---The look's apply: `keep` from `window` (the looked-at cards still on top of the deck) into the hand, the rest
 ---shuffled into the deck (Hunter's Sense's body: Spells._hunters_sense_apply -- the take's mirror shuffles). The kept
----card is named to the caster only; the public line names nothing.
+---card is named to the caster only when that cannot reach the other seat (JonruSpells.may_name_privately); the public
+---line names nothing.
 ---@param pk string
 ---@param window string[]
 ---@param keep string
@@ -492,7 +507,13 @@ function JonruSpells.whispers_keep(pk, window, keep)
         keep = window[1]
     end
     Spells._hunters_sense_apply(pk, window, keep)
-    Spells.tell_seat(pk, "[Whispers from the Epitaph] you add " .. tostring(keep) .. " to your hand.")
+    -- S222 fix round (R2): the kept card is named only where the line cannot reach the other seat (online, to a human
+    -- caster: Bridge.tell prints to that colour alone). At a hot-seat table -- every game against a bot, and two
+    -- humans at one screen -- Bridge.tell falls back to the public chat: no name there; the caster sees the card
+    -- arrive in the hand.
+    if JonruSpells.may_name_privately(pk) then
+        Spells.tell_seat(pk, "[Whispers from the Epitaph] you add " .. tostring(keep) .. " to your hand.")
+    end
     _say(
         "[Whispers from the Epitaph] "
             .. _seat_name(pk)
@@ -529,7 +550,10 @@ local function _whispers_keep_prompt(pk, window, finish)
         player_key = pk,
         source = JonruSpells.WHISPERS,
         card_name = JonruSpells.WHISPERS,
-        title = "Whispers from the Epitaph: add which card to your hand?",
+        -- S222 fix round (R7): the HUD paints the title only (UI_Decision._show_ability_choice)
+        title = "Whispers from the Epitaph: add one of the top "
+            .. #window
+            .. " cards of your deck to your hand (the rest are shuffled in)",
         text = "You look at the top "
             .. #window
             .. " cards of your deck. Add one to your hand; the rest are shuffled in",
@@ -641,7 +665,11 @@ local function _whispers_discard_prompt(pk, opp, revealed, finish)
         player_key = pk,
         source = JonruSpells.WHISPERS,
         card_name = JonruSpells.WHISPERS,
-        title = "Whispers from the Epitaph: which revealed card does " .. _seat_name(opp) .. " discard?",
+        title = "Whispers from the Epitaph: "
+            .. _seat_name(opp)
+            .. " revealed "
+            .. table.concat(revealed, ", ")
+            .. " -- you may choose one for them to discard",
         text = _seat_name(opp)
             .. " revealed "
             .. table.concat(revealed, ", ")
@@ -706,7 +734,8 @@ function JonruSpells.whispers_reveal(pk, x, finish)
             done_revealing()
             return
         end
-        if _undriven(opp) then
+        -- S222 fix round (R6): one card name left (copies of it count once) is no question -- as the keep prompt.
+        if _undriven(opp) or #_distinct(left) == 1 then
             revealed[#revealed + 1] = left[1]
             ask()
             return
@@ -715,7 +744,15 @@ function JonruSpells.whispers_reveal(pk, x, finish)
             player_key = opp,
             source = JonruSpells.WHISPERS,
             card_name = JonruSpells.WHISPERS,
-            title = "Whispers from the Epitaph: reveal a card (" .. (#revealed + 1) .. " of " .. need .. ")",
+            title = "Whispers from the Epitaph ("
+                .. seat
+                .. "'s spell): reveal a card from your hand ("
+                .. (#revealed + 1)
+                .. " of "
+                .. need
+                .. "); "
+                .. seat
+                .. " may then make you discard one revealed card",
             text = seat
                 .. " cast Whispers from the Epitaph: reveal "
                 .. need
@@ -823,10 +860,20 @@ Spells.DEFINITIONS[JonruSpells.LOBOTOMY] = {
 }
 
 ---The end of the loss (the activation's end, an abandoned record): the abilities come back. Said once.
+---S222 fix round (R5): a unit being defeated (`_defeating`, Combat.process_defeat's guard -- the abandon runs from
+---State.end_activation_if_active while the dying unit is still in State.units) gets nothing back: the mark is cleared
+---and nothing is registered or said.
 ---@param uid any
 function JonruSpells.lobotomy_end(uid)
-    if type(uid) == "string" and EffectRegistry.restore_abilities(uid) then
-        local u = State.units[uid]
+    if type(uid) ~= "string" then
+        return
+    end
+    local u = State.units[uid]
+    if u and u._defeating then
+        u.abilities_lost = nil
+        return
+    end
+    if EffectRegistry.restore_abilities(uid) then
         _say("[Lobotomy] " .. tostring(u and u.card_name or uid) .. " regains its abilities.")
     end
 end
@@ -845,11 +892,18 @@ Spells._effect_builders["lobotomy"] = function(rec)
     if u then
         u.abilities_lost = true
     end
+    -- S222 fix round (R1): priority 1, before EVERY other on_activation_end handler. At priority 3 this unowned
+    -- handler ran after every OWNED priority-3 one (Events' section 14.4 buckets: the initiative seat, the other seat,
+    -- then unowned), so Soul Mimicry's restore read the unit while it was still marked: Man-at-Arms absent, an item
+    -- shed for good. The handlers of this event that read a unit's abilities -- Soul Mimicry's restore (its
+    -- shed_excess_items reads Man-at-Arms) and, through ungrant_skill's Max Health sync, the ungrants of Necrophage,
+    -- Soul Tethering, Chimer Improvement, Raptor's Lift and Graft's passive -- all sit at priority 3 or 4, and the only
+    -- priority-2 one (Runefold Acquisition's flag) reads none.
     Events.on("on_activation_end", function()
         JonruSpells.lobotomy_end(tid)
     end, {
         source_id = rec.sid,
-        priority = 3,
+        priority = 1,
     })
 end
 Spells._effect_abandon["lobotomy"] = function(rec)

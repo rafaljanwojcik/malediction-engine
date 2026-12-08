@@ -114,6 +114,29 @@ end
 ---Has `unit_id` lost all its abilities (Lobotomy)?
 ---@param unit_id any
 ---@return boolean
+EffectRegistry.LOBOTOMY_REASON = "Lobotomy: this unit has lost all its abilities until the end of the activation"
+
+---S222 fix round (R8): the guard of a "does not stack" grant (Undying Will's Persist, Umberland Lantern's Flying and
+---Phasing): would `unit_id` hold `skill_name` without Lobotomy's loss? While the unit is marked, has_skill reads false
+---for everything, so the guard reads the unit's own record (unit.skills: printed, item and granted entries, the list
+---the restore rebuilds from) instead -- a grant then is no duplicate of an ability that comes back with the restore.
+---@param unit_id string
+---@param skill_name string
+---@return boolean
+function EffectRegistry.holds_skill(unit_id, skill_name)
+    if not EffectRegistry.abilities_lost(unit_id) then
+        return EffectRegistry.has_skill(unit_id, skill_name) and true or false
+    end
+    local u = State.units[unit_id]
+    for _, s in ipairs((u and u.skills) or {}) do
+        local n = type(s) == "table" and s.name or s
+        if n == skill_name then
+            return true
+        end
+    end
+    return false
+end
+
 function EffectRegistry.abilities_lost(unit_id)
     local u = type(unit_id) == "string" and State and State.units and State.units[unit_id] or nil
     return (type(u) == "table" and u.abilities_lost == true) and true or false
@@ -2063,7 +2086,7 @@ function EffectRegistry.equip_attachment(unit_id, attachment_name, card_guid, op
         local rank = card_data and card_data.rank
         -- Elite or lower gets Flying
         if rank == "basic" or rank == "elite" then
-            if not EffectRegistry.has_skill(unit_id, "Flying") then
+            if not EffectRegistry.holds_skill(unit_id, "Flying") then
                 EffectRegistry.grant_skill(unit_id, {
                     source_id = id_prefix .. "Flying",
                     skill_name = "Flying",
@@ -2075,7 +2098,7 @@ function EffectRegistry.equip_attachment(unit_id, attachment_name, card_guid, op
         end
         -- Basic also gets Phasing
         if rank == "basic" then
-            if not EffectRegistry.has_skill(unit_id, "Phasing") then
+            if not EffectRegistry.holds_skill(unit_id, "Phasing") then
                 EffectRegistry.grant_skill(unit_id, {
                     source_id = id_prefix .. "Phasing",
                     skill_name = "Phasing",
@@ -3030,7 +3053,7 @@ function EffectRegistry._register_undying_will(player_key)
         -- nothing. grant_skill stamps `granted_by` on the entry it writes so
         -- the grant survives the save/load round-trip AS a grant and stays
         -- removable via EffectRegistry.ungrant_skill.
-        if not EffectRegistry.has_skill(unit_id, "Persist") then
+        if not EffectRegistry.holds_skill(unit_id, "Persist") then
             EffectRegistry.grant_skill(unit_id, {
                 source_id = unit_id .. ":legacy:Undying Will:Persist",
                 skill_name = "Persist",

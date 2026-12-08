@@ -4210,6 +4210,11 @@ function APSkills.graft_ally_ok(user_id, ally_id, use)
         end)
         return type(list) == "table" and #list > 0
     end
+    -- S222 fix round (R3): an ability or a passive is an ability the ally would gain during Lobotomy's loss, so lost
+    -- too: such an ally is no Graft ally for it. A stat (ACC, POW, RNG, SPD) is no ability: a move or an attack stays.
+    if (use.kind == "ability" or use.kind == "passive") and EffectRegistry.abilities_lost(ally_id) then
+        return false
+    end
     if use.kind == "ability" then
         local def = APSkills.DEFINITIONS[use.skill]
         if not def or APSkills.grant_refusal(def, 1, { graft = true }) ~= nil then
@@ -5289,6 +5294,12 @@ function APSkills.use_skill_from_grant(unit_id, skill_name, targets, entry, call
     -- S208: Speak no Evil's chosen enemy (the granted list already drops it).
     if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
         callback({ valid = false, reason = Spells.SPEAK_NO_EVIL_ABILITY_REASON })
+        return
+    end
+    -- S222 fix round (R3): a unit under Lobotomy uses no ability, a LENT one included (Arcane Mirroring, Graft: an
+    -- ability it would gain during the loss is lost too).
+    if EffectRegistry.abilities_lost(unit_id) then
+        callback({ valid = false, reason = EffectRegistry.LOBOTOMY_REASON })
         return
     end
     -- S57 / CA-39: a LENT skill (Arcane Mirroring, R-S57-1 §3) -- the grant

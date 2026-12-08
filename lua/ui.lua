@@ -3351,11 +3351,26 @@ function UI_Decision.waiting_text(owner_pk)
             doing = "deciding whether to draw a card (Stone's Dominance)"
         elseif actx.source == "Salvage the Flesh" then
             doing = "choosing which ally recovers 2 health (Salvage the Flesh)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "keep" then
+            -- S222 fix round (R7): the cards looked at are the caster's secret; the step is not
+            doing = "choosing a card to keep (Whispers from the Epitaph)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "reveal" then
+            doing = "choosing a card to reveal (Whispers from the Epitaph)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "discard" then
+            doing = "choosing which revealed card you discard, if any (Whispers from the Epitaph)"
         elseif not name then
             return UI_Decision.WAITING_GENERIC_TEXT
         else
             doing = "activating " .. name
         end
+    elseif
+        d.type == "action_select_spell_target"
+        and type(d.context) == "table"
+        and d.context.card_name == "Lobotomy"
+    then
+        -- S222 fix round (R7): Lobotomy is cast (public) in either seat's pass, the activating unit's opponent's
+        -- included -- a pass where "activating X" would be false. The offer before it stays generic (swift_reaction).
+        doing = "choosing which non-Seeker enemy loses all its abilities (Lobotomy)"
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then
@@ -7997,9 +8012,11 @@ function UI_Decision._show_unleash(d)
 end
 
 ---HUD prompt + card-pick panel for the generic `ability_choice` (S200; Stance
----on Knight of the Takras). ctx.options is { key, label, tooltip? } (2 to 4); a
----slot click resolves { card_name = <key> }. The panel carries no tooltips, so
----each option's tooltip is written into the HUD text. Mandatory: btn1 paints
+---on Knight of the Takras). ctx.options is { key, label, tooltip? } (any number:
+---past SWIFT_REACTION_MAX_SLOTS the panel pages, with a More slot); a slot click
+---resolves { card_name = <key> }. The panel carries no tooltips, so each
+---option's tooltip is written into the HUD text. `ctx.text` is NOT painted (the
+---HUD is one line): a prompt puts its essential sentence in `title`. Mandatory: btn1 paints
 ---only on the empty-panel fault exit ({ auto = true } -> the default). The seat
 ---is named once, by the badge.
 ---@param d table Decision data: context = {source, unit_id, card_name, title, text, options, default}

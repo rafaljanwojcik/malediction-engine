@@ -26,7 +26,7 @@ local HARVEST = "Body Harvest" -- swift 2
 local ATROCITY = "Preserved Atrocity" -- elite 6
 local GARGOYLE = "Spellbound Gargoyle" -- basic 3
 
-local said, told, real_print, real_tell
+local said, told, real_print, real_to_color, real_seated
 
 local function reset_all()
     State.init()
@@ -71,15 +71,23 @@ before_each(function()
     _G.printToAll = function(m)
         said[#said + 1] = tostring(m)
     end
-    real_tell = Bridge.tell
-    Bridge.tell = function(pk, msg)
-        told[#told + 1] = tostring(pk) .. ": " .. tostring(msg)
+    -- the REAL Bridge.tell: online it prints to the seat's colour (captured here); at a hot-seat table it falls back
+    -- to printToAll (captured in `said`). Both seats count as seated humans unless a spec says otherwise.
+    real_to_color = _G.printToColor
+    _G.printToColor = function(m, color)
+        told[#told + 1] = tostring(color) .. ": " .. tostring(m)
+    end
+    real_seated = Bridge._color_seated
+    Bridge._color_seated = function(color)
+        return color == "Red" or color == "Blue"
     end
 end)
 
 after_each(function()
     _G.printToAll = real_print
-    Bridge.tell = real_tell
+    _G.printToColor = real_to_color
+    Bridge._color_seated = real_seated
+    State.hot_seat = nil
     State.set_bot_driving(false)
     State._decision_auto_resolver = nil
     State._on_pending_decision = nil
@@ -226,10 +234,10 @@ describe("S221 W1 -- mode look", function()
         assert.are.equal(1, #got, "the tail ran once")
         assert.are.equal(1, count(State.players.player1.discard, WHISPERS), "the card is discarded after")
         assert.are.equal(3, #State.players.player1.discard)
-        -- the kept card is named to the caster only
+        -- the kept card is never named where the other seat reads it (a hot-seat table: the public chat)
         assert.is_nil(chat():find(ATROCITY, 1, true), chat())
         assert.is_nil(logged():find(ATROCITY, 1, true), logged())
-        assert.is_truthy(table.concat(told, "\n"):find(ATROCITY, 1, true))
+        assert.are.same({}, told)
         assert.is_truthy(logged():find("adds one of the 2 cards looked at", 1, true), logged())
     end)
 
@@ -476,5 +484,201 @@ describe("S221 W4 -- the bot and the agent", function()
         State.players.player2.hand = { CHIMER }
         local notes = AB.jonru_notes("player1")
         assert.is_truthy(notes[WHISPERS]:find("X = 2", 1, true), notes[WHISPERS])
+    end)
+end)
+
+-- =========================================================================
+describe("S221 W5 -- fix round (hidden information, the mirror, Ark's Vision, the reveal)", function()
+    it("W5a. online, a human caster: the kept card is named to that seat's colour only", function()
+        board()
+        State.hot_seat = false
+        State.players.player1.discard = { HEAL, LEECH }
+        State.players.player1.deck = { GARGOYLE, ATROCITY, CHIMER }
+        cast("look")
+        State.resolve_decision(ATROCITY)
+        assert.are.same({ "Red: [Whispers from the Epitaph] you add " .. ATROCITY .. " to your hand." }, told)
+        assert.is_nil(chat():find(ATROCITY, 1, true), chat())
+    end)
+
+    it("W5b. a bot caster (hot seat vs the bot, and online): the kept card is named nowhere", function()
+        for _, online in ipairs({ false, true }) do
+            reset_all()
+            said, told = {}, {}
+            board()
+            State.hot_seat = not online
+            State.bot_players = { player1 = true } -- undriven: keeps with no prompt
+            State.players.player1.discard = { HEAL, LEECH }
+            State.players.player1.deck = { GARGOYLE, ATROCITY, CHIMER }
+            cast("look")
+            assert.is_nil(State.pending_decision, "an undriven caster is not asked")
+            assert.are.same({ GARGOYLE }, State.players.player1.hand, "the first card looked at")
+            assert.is_nil(chat():find(GARGOYLE, 1, true), chat())
+            assert.are.same({}, told)
+            assert.is_truthy(chat():find("adds one of the 2 cards looked at", 1, true), chat())
+        end
+    end)
+
+    it("W5c. the physical mirror: the kept card is taken from the caster's deck; the rest go back", function()
+        board()
+        State.players.player1.discard = { HEAL, LEECH }
+        State.players.player1.deck = { GARGOYLE, ATROCITY, CHIMER }
+        local took, bottom = {}, {}
+        local real_take, real_bottom = Phases.mirror_deck_take_to_hand, Phases._put_on_bottom
+        Phases.mirror_deck_take_to_hand = function(pk, name)
+            took[#took + 1] = pk .. ":" .. tostring(name)
+        end
+        Phases._put_on_bottom = function(pk, rest)
+            bottom[#bottom + 1] = pk .. ":" .. table.concat(rest, ",")
+            return real_bottom(pk, rest)
+        end
+        local ok, err = pcall(function()
+            cast("look")
+            State.resolve_decision(ATROCITY)
+        end)
+        Phases.mirror_deck_take_to_hand, Phases._put_on_bottom = real_take, real_bottom
+        assert(ok, tostring(err))
+        assert.are.same({ "player1:" .. ATROCITY }, took)
+        assert.are.same({ "player1:" .. GARGOYLE }, bottom)
+    end)
+
+    it("W5d. the physical mirror: the discarded card leaves the OPPONENT's hand", function()
+        board()
+        State.players.player1.discard = { HEAL }
+        State.players.player2.hand = { CHIMER, ATROCITY }
+        local moved = {}
+        local real = Bridge.discard_hand_card_with_retry
+        Bridge.discard_hand_card_with_retry = function(pk, name, src)
+            moved[#moved + 1] = pk .. ":" .. tostring(name) .. ":" .. tostring(src)
+        end
+        local ok, err = pcall(function()
+            cast("reveal")
+            State.resolve_decision(ATROCITY)
+            State.resolve_decision(ATROCITY)
+        end)
+        Bridge.discard_hand_card_with_retry = real
+        assert(ok, tostring(err))
+        assert.are.same({ "player2:" .. ATROCITY .. ":" .. WHISPERS }, moved)
+        assert.are.same({ CHIMER }, State.players.player2.hand)
+    end)
+
+    it("W5e. the look fires Ark's Vision first; a card it draws leaves the keep", function()
+        board()
+        State.players.player1.discard = { HEAL, LEECH }
+        State.players.player1.deck = { GARGOYLE, ATROCITY, CHIMER }
+        local seen = nil
+        local real = Legacies.fire_cards_peeked
+        Legacies.fire_cards_peeked = function(pk, top, source, cb, opts)
+            seen = { pk = pk, top = top, source = source, replaces = opts and opts.replaces_window }
+            -- Ark's Vision draws the first card looked at
+            table.remove(State.players.player1.deck, 1)
+            table.insert(State.players.player1.hand, GARGOYLE)
+            cb({ arks_vision = { drawn = true, index = 1 } })
+        end
+        local ok, err = pcall(cast, "look")
+        Legacies.fire_cards_peeked = real
+        assert(ok, tostring(err))
+        assert.are.same(
+            { pk = "player1", top = { GARGOYLE, ATROCITY }, source = "whispers_epitaph", replaces = true },
+            seen
+        )
+        assert.is_nil(State.pending_decision, "one card left: kept with no question")
+        assert.are.same({ GARGOYLE, ATROCITY }, State.players.player1.hand)
+    end)
+
+    it("W5f. the reveal line counts what was revealed against X (need = min(X, hand))", function()
+        board()
+        State.players.player1.discard = { HEAL, LEECH, HEAL }
+        State.players.player2.hand = { HEAL, ATROCITY, CHIMER, HARVEST, LEECH }
+        cast("reveal")
+        local d = ask("reveal", "player2")
+        assert.are.equal(3, d.context.data.need)
+        assert.are.same({}, d.context.data.revealed)
+        State.resolve_decision(CHIMER)
+        d = ask("reveal", "player2")
+        assert.are.same({ CHIMER }, d.context.data.revealed, "the agent's text reads this")
+        State.resolve_decision(HEAL)
+        State.resolve_decision(LEECH)
+        ask("discard", "player1")
+        assert.is_truthy(chat():find("reveals 3 cards (X = 3): " .. CHIMER .. ", " .. HEAL .. ", " .. LEECH, 1, true))
+        reset_all()
+        said = {}
+        board()
+        State.players.player1.discard = { HEAL, LEECH, HEAL, LEECH, HEAL }
+        State.players.player2.hand = { CHIMER, ATROCITY }
+        cast("reveal")
+        assert.is_truthy(chat():find("reveals 2 cards (X = 5): " .. CHIMER .. ", " .. ATROCITY, 1, true), chat())
+    end)
+
+    it("W5g. one card name left to reveal is revealed with no question (hand {A, A, B}, X = 2, B first)", function()
+        board()
+        State.players.player1.discard = { HEAL, HEAL }
+        State.players.player2.hand = { LEECH, LEECH, CHIMER }
+        cast("reveal")
+        ask("reveal", "player2")
+        State.resolve_decision(CHIMER)
+        ask("discard", "player1")
+        assert.are.same({ CHIMER, LEECH, "none" }, keys())
+    end)
+
+    it("W5h. a reload in the middle of the reveal: no card moves and nothing is discarded", function()
+        board()
+        State.players.player1.discard = { HEAL, LEECH }
+        State.players.player2.hand = { CHIMER, ATROCITY, HARVEST }
+        cast("reveal")
+        State.resolve_decision(CHIMER)
+        local ctx = ask("reveal", "player2").context
+        assert.is_nil(Templates.settle_lost_choice(ctx))
+        assert.are.same({ CHIMER, ATROCITY, HARVEST }, State.players.player2.hand)
+        assert.are.same({}, State.players.player2.discard)
+    end)
+
+    it(
+        "W5i. the bot: Normal keeps Preserved Atrocity and reveals Corpseleech; Easy takes the prompt's default",
+        function()
+            Bot._levels = { player1 = "normal", player2 = "normal" }
+            local keep = { options = { { key = LEECH }, { key = ATROCITY } }, data = { step = "keep" } }
+            local reveal = { options = { { key = LEECH }, { key = ATROCITY } }, data = { step = "reveal" } }
+            assert.are.equal(ATROCITY, Bot.whispers_pick("player1", keep))
+            assert.are.equal(LEECH, Bot.whispers_pick("player2", reveal))
+            Bot._levels = { player1 = "easy" }
+            assert.is_nil(Bot.whispers_pick("player1", keep))
+            local ans = Bot.decision_answers({
+                type = "ability_choice",
+                player_key = "player1",
+                context = { source = WHISPERS, options = keep.options, default = LEECH, data = keep.data },
+            })
+            assert.are.equal(LEECH, ans[1].value, "Easy: the default")
+        end
+    )
+
+    it("W5j. the agent's note counts the reveal against the enemy's hand", function()
+        dofile("lua/agent_view.lua")
+        State.players.player1.hand = { WHISPERS }
+        State.players.player1.discard = { HEAL, LEECH }
+        State.players.player2.hand = { CHIMER, ATROCITY, HARVEST }
+        State.players.player1.deck = { GARGOYLE }
+        local note = AgentView.jonru_notes("player1")[WHISPERS]
+        assert.is_truthy(note:find("reveal 2 of the 3 cards in hand", 1, true), note)
+        State.players.player2.hand = { CHIMER }
+        note = AgentView.jonru_notes("player1")[WHISPERS]
+        assert.is_truthy(note:find("reveal 1 of the 1 cards in hand", 1, true), "X = 2, one card: " .. note)
+        assert.is_truthy(note:find("sees 1 of your deck's 1 cards", 1, true), note)
+    end)
+
+    it("W5k. the HUD title says what each step asks; the waiting seat reads the step", function()
+        board()
+        State.players.player1.discard = { HEAL }
+        State.players.player2.hand = { CHIMER, ATROCITY }
+        cast("reveal")
+        local d = ask("reveal", "player2")
+        assert.is_truthy(d.context.title:find("may then make you discard", 1, true), d.context.title)
+        assert.are.equal(
+            "Blue is choosing a card to reveal (Whispers from the Epitaph)",
+            UI_Decision.waiting_text("player2")
+        )
+        State.resolve_decision(CHIMER)
+        d = ask("discard", "player1")
+        assert.is_truthy(d.context.title:find("revealed " .. CHIMER, 1, true), d.context.title)
+        assert.is_truthy(UI_Decision.waiting_text("player1"):find("which revealed card you discard", 1, true))
     end)
 end)

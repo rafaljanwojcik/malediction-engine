@@ -204,8 +204,10 @@ door before 11.
 
 ## Risks
 
-- Lobotomy is the deepest change (granted and item skills removed in place; equip / unequip, Max Health sync,
-  Soul Mimicry, Necrophage copies, Spirit Master view, reload; a new bot hook).
+- Lobotomy is the deepest change. As built (S222) it uses no stash: a saved mark on the unit is the one predicate,
+  the registry entries are dropped and rebuilt from the unit's own list, and the restore runs first at the
+  activation's end (before Soul Mimicry's restore and the other handlers that read abilities). Lent and granted
+  abilities (Arcane Mirroring, Graft) are refused during the loss.
 - Expropriate adds a hook after the cancel in every cast door; nested counter windows deepen the stack.
 - Graft is a new shape (a leased ability or stat for one granted action driven at once); the bot has no planner.
 - The banish seam is a census: a future site that forgets the call silently drops Salvage and Echoing.

@@ -548,6 +548,13 @@ def prompt_key(d: dict) -> str:
     # standing 'decline optional_discard' (meant for cast costs) never answers it. Declining is free: not NEVER_AUTO
     if ty == "optional_discard" and d.get("bloodboil"):
         return "bloodboil"
+    # S222 fix round (R4): Whispers from the Epitaph's three steps ride the generic `ability_choice` (the view marks the
+    # step); each has its own ASKED line. Lobotomy's any-seat pass opens a swift window on the seat's OWN activating
+    # unit (the view's `activating.own`): keyed apart from a window an enemy opened
+    if ty == "ability_choice" and d.get("whispers") in ("keep", "reveal", "discard"):
+        return "whispers_" + str(d.get("whispers"))
+    if ty == "swift_reaction" and isinstance(d.get("activating"), dict) and d["activating"].get("own"):
+        return "own_activation_swift"
     return ty
 
 
@@ -696,6 +703,16 @@ PROMPT_HELP = {
     "the card from your hand you discard (it goes face up)",
     "triumvirate_refresh": "Triumvirate Liturgy: choose the exhausted ally it refreshes",
     # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
+    # S222 fix round (R4): Whispers from the Epitaph's steps (prompt_key) and Lobotomy's pass on your own activation
+    "whispers_keep": "WHISPERS FROM THE EPITAPH (your spell): you look at the top X cards of your deck (X = your "
+    "discard pile): add ONE to your hand (hidden from the enemy); the rest are shuffled into your deck",
+    "whispers_reveal": "WHISPERS FROM THE EPITAPH (the enemy's spell): reveal cards from your hand, one per answer, "
+    "until X are revealed (they become public); the enemy may then make you discard one of them",
+    "whispers_discard": "WHISPERS FROM THE EPITAPH (your spell): the enemy revealed the listed cards; you may choose "
+    "one for them to discard, or none",
+    "own_activation_swift": "YOUR OWN unit is being activated: a swift castable as any player's unit activates "
+    "(Lobotomy: a non-Seeker ENEMY of your choice loses all its abilities until this activation ends) -- cast it or "
+    "decline; your standing 'when ... activates' orders are about enemy activations and do not answer it",
     "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "
     "effect are below); send one listed option (an answer naming none is refused and asked again)",
     # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid (Demand Spell's
@@ -1300,6 +1317,8 @@ class Orders:
         activating enemy's reach check on the seat's carrier / Seeker."""
         if at_start:
             uid, fl = self._activating(d)
+            if fl.get("own"):
+                return None  # S222 fix round (R4): the seat's own unit activating threatens nothing of the seat's
             bits = [
                 w
                 for k, w in (("can_attack_carrier", "a relic carrier"), ("can_attack_seeker", "the Seeker"))
@@ -1505,10 +1524,14 @@ class Orders:
                 mc = re.search(r"\((\d+)\)", str(o.get("label")))
                 return echo - (int(mc.group(1)) if mc else 0) >= self.reserve
 
+            own_start = False
             if at_start:
                 uid, flags = self._activating(d)
+                # S222 fix round (R4): Lobotomy's any-seat pass on the seat's OWN activating unit: the 'when ...
+                # activates' orders (and their seeker / carrier marks) are about ENEMY activations, so none fires here
+                own_start = bool(flags.get("own")) or bool(sw.get("own"))
                 blind = set()  # cards whose 'can attack' condition the decision gives no reach data for
-                for card, who, mark in self.swift_when:
+                for card, who, mark in [] if own_start else self.swift_when:
                     if card in self.swift_never:
                         continue
                     if who == "seeker" and not flags.get("seeker") or who == "carrier" and not flags.get("carrier"):
@@ -1539,7 +1562,11 @@ class Orders:
             cards = {str(o.get("card") or "").lower() for o in d.get("options") or [] if o.get("kind") == "swift"}
             if at_start:
                 named = (
-                    {c for c, _, _ in self.swift_when} | self.swift_never | {c for c in cards if c in self.swift_only}
+                    set(self.swift_never)
+                    if own_start
+                    else {c for c, _, _ in self.swift_when}
+                    | self.swift_never
+                    | {c for c in cards if c in self.swift_only}
                 )
                 named -= blind - self.swift_never  # no reach data for its condition: it wakes the agent
                 if self.decline_swifts or (cards and cards <= named):
@@ -1676,6 +1703,9 @@ WINDOW_NAMES = {
     "spell_play": "spell played",
 }
 WINDOW_IDS = {v: k for k, v in WINDOW_NAMES.items()}
+# S222 fix round (R4): agent_view.lua's AB.OWN_ACTIVATION_WINDOW, the same window opened on the seat's own unit
+OWN_ACTIVATION_WINDOW = "your unit's activation start"
+WINDOW_IDS[OWN_ACTIVATION_WINDOW] = "enemy_activation_start"
 
 # S181 fix round T-D: the tails a 'move toward' option's label carries, as the agent reads it (built where the labels
 # are made: agent_view.lua's move menu and granted_options add " [crosses Hazardous N]" after the goal's name and
@@ -7394,6 +7424,8 @@ class Core:
         "optional_discard",
         # S207: declining Bloodboil is free
         "bloodboil",
+        # S222 fix round (R4): Lobotomy's pass on the seat's own activating unit (an 'end all' acts with none of them)
+        "own_activation_swift",
     )
 
     @staticmethod

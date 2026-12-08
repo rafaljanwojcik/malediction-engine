@@ -3639,6 +3639,11 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
         -- the same field. Every other grant keeps the has_skill rule.
         local lent = ga.lent_skill
         local is_lent = type(lent) == "table" and lent.name == sn
+        -- S222 fix round (R3): Lobotomy -- no ability, a lent one included.
+        if EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(unit_id) then
+            callback({ valid = false, reason = skill_label .. ": " .. EffectRegistry.LOBOTOMY_REASON })
+            return
+        end
         if not is_lent and not EffectRegistry.has_skill(unit_id, sn) then
             callback({ valid = false, reason = "unit lacks skill: " .. skill_label })
             return

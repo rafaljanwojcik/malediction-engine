@@ -14264,6 +14264,10 @@ do
         st.mine = false
         st.window = ctx.window_type
         st.echo = (State.players[d.player_key or me()] or {}).echo
+        -- S222 fix round (R4): Lobotomy's any-seat pass asks the activating unit's OWN seat
+        -- (SpellsSwift._activation_start_window). Its reach check is then the seat's own opportunity, not a threat:
+        -- can_attack_carrier / can_attack_seeker (core.py's "can attack a relic carrier of yours" hold) stay unset.
+        local own = a.owner == (d.player_key or me())
         local can, parts = {}, {}
         local act = { unit = AB.code(aid), card = a.card_name, seeker = st.seeker, carrier = st.carrier }
         local ids = {}
@@ -14282,11 +14286,11 @@ do
                 local tags = { "hp " .. tostring(u.health) }
                 if carrier(u) then
                     tags[#tags + 1] = "RELIC carrier"
-                    act.can_attack_carrier = true
+                    act.can_attack_carrier = (not own) or nil
                 end
                 if (CARD_DB[u.card_name] or {}).card_type == "seeker" then
                     tags[#tags + 1] = "Seeker"
-                    act.can_attack_seeker = true
+                    act.can_attack_seeker = (not own) or nil
                 end
                 parts[#parts + 1] = cs
                     .. " ("
@@ -14299,8 +14303,6 @@ do
             end
         end
         act.can_attack = can
-        -- S222: Lobotomy's any-seat pass asks the activating unit's OWN seat (SpellsSwift._activation_start_window)
-        local own = a.owner == (d.player_key or me())
         act.own = own or nil
         act.text = (own and "YOUR OWN unit " or "")
             .. AB.code(aid)
@@ -16195,6 +16197,9 @@ do
         hit_scored = "hit scored",
         spell_play = "spell played",
     }
+    ---S222 fix round (R4): the enemy_activation_start window's name when Lobotomy's any-seat pass opens it on the seat's
+    ---OWN activating unit (core.py's WINDOW_IDS maps it back to the id).
+    AB.OWN_ACTIVATION_WINDOW = "your unit's activation start"
     ---A text with every window id in it said in plain words ("its hit_scored window" -> "its window (hit scored)").
     function AB.window_words(text)
         local t = tostring(text):gsub("its ([%w_]+) window", function(w)
@@ -16297,11 +16302,22 @@ do
         elseif win == "spell_play" then
             res.kind = "spell"
         elseif win == "enemy_activation_start" then
-            -- round 12c (review9b N11): the activating enemy, distinct from a window on the seat's own unit
+            -- round 12c (review9b N11): the activating unit, distinct from a window on the seat's own unit (an attack
+            -- or damage on it): `mine` stays false. S222 fix round (R4): Lobotomy's any-seat pass opens it on the
+            -- seat's OWN activating unit: `own` says so (core.py's activation orders are about enemy activations).
             res.kind = "activation"
             res.mine = false
             local aid = tc.unit_id or ctx.unit_id
-            res.activating = (type(aid) == "string" and State.units[aid]) and AB.code(aid) or nil
+            local au = type(aid) == "string" and State.units[aid] or nil
+            res.activating = au and AB.code(aid) or nil
+            res.own = (au and au.owner == item.pk) or nil
+            if res.own then
+                what = "YOUR OWN unit "
+                    .. AB.code(aid)
+                    .. " ("
+                    .. tostring(au.card_name)
+                    .. ") is being activated: a swift cast now acts on an ENEMY of your choice"
+            end
         end
         local per = {}
         for _, n in ipairs(swift_names(ctx)) do
@@ -16582,7 +16598,14 @@ do
                     .. '"'
             end
             if ctx.window_type then
-                out[#out + 1] = "window: " .. (AB.WINDOW_NAMES[ctx.window_type] or tostring(ctx.window_type))
+                local wname = AB.WINDOW_NAMES[ctx.window_type] or tostring(ctx.window_type)
+                -- S222 fix round (R4): the any-seat pass on the seat's own activating unit is not an ENEMY activation
+                local wtc = type(ctx.trigger_context) == "table" and ctx.trigger_context or {}
+                local wu = State.units[wtc.unit_id or ctx.unit_id or ""]
+                if ctx.window_type == "enemy_activation_start" and wu and wu.owner == item.pk then
+                    wname = AB.OWN_ACTIVATION_WINDOW
+                end
+                out[#out + 1] = "window: " .. wname
             end
             -- round 16b (review13c G11): Arcane Mirroring in the seat's own hand: the allies the engine's own check
             -- lets repeat the action now (Spells.mirror_candidate_ok), an exhausted one too (a grant still acts)
@@ -18003,6 +18026,16 @@ do
             -- S206 (core.py reads it): the Spellbreaker offer rides the generic `ability_choice`; keyed apart
             spellbreaker = (d and d.type == "ability_choice" and type(ctx) == "table" and ctx.source == "Spellbreaker")
                 or nil,
+            -- S222 fix round (R4, core.py reads it): Whispers from the Epitaph's three steps ride the generic
+            -- `ability_choice`; the step ("keep" / "reveal" / "discard") keys each apart, with its own ASKED line
+            whispers = (
+                d
+                and d.type == "ability_choice"
+                and type(ctx) == "table"
+                and ctx.source == "Whispers from the Epitaph"
+                and type(ctx.data) == "table"
+                and ctx.data.step
+            ) or nil,
             -- S207 (core.py reads it): the Bloodboil offer rides the generic `optional_discard`; keyed apart, so a
             -- standing "decline optional_discard" for cast costs never answers it
             bloodboil = (d and d.type == "optional_discard" and type(ctx) == "table" and ctx.bloodboil == true) or nil,
@@ -18099,7 +18132,7 @@ do
             -- round 9 (review6 c21): what opened the window, for the orders 'swift <card> only after attacks' and
             -- 'swift <card> only when a unit of mine is targeted' (core.py Orders)
             local w = AB.swift_window(item, ctx)
-            res.swift_window = { kind = w.kind, mine = w.mine or nil, unit = w.activating }
+            res.swift_window = { kind = w.kind, mine = w.mine or nil, unit = w.activating, own = w.own }
             -- round 12c (review9b N11): an activation-start window's activating enemy, for core.py's 'when' orders
             local sa = type(res.stakes) == "table" and res.stakes.activation or nil
             if sa then
@@ -18111,6 +18144,8 @@ do
                     can_attack = sa.can_attack,
                     can_attack_carrier = sa.can_attack_carrier,
                     can_attack_seeker = sa.can_attack_seeker,
+                    -- S222 fix round (R4): the seat's OWN unit is activating (Lobotomy's any-seat pass)
+                    own = sa.own,
                     text = sa.text,
                 }
             end
