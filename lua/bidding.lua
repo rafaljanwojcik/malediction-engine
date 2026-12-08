@@ -240,7 +240,9 @@ function Bidding._banish_card(player_key, card_name)
     for i, c in ipairs(hand) do
         if c == card_name then
             table.remove(hand, i)
-            table.insert(State.players[player_key].banish, card_name)
+            -- S215 fix round: the one banish writer, unreported -- a bid is a cost, never in the action phase
+            -- (the banish seam's exemption); it fires its own per-card `on_card_banished` below.
+            State.banish_cards(player_key, player_key, card_name, { report = false })
             -- S27-D4: stamp the reload record, so the recovery knows THIS bid
             -- resolved rather than having to infer it from the hand. See
             -- Bidding._recover_bid_card.

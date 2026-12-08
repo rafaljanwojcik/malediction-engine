@@ -40,7 +40,9 @@
 -- HIDDEN INFORMATION. Every line is public -- both seats may read all of it. A
 -- spell is named once it is PLAYED (face up); its targets only when they are
 -- units on the board (a card-name target came out of a hand or a deck). A bid
--- card is named only at the reveal (on_card_banished, source "bid"). Draws,
+-- card is named only at the reveal (on_card_banished, source "bid"); every
+-- other banished card is named as it is banished (on_cards_banished: the banish
+-- pile is face up), as is Echoing's echo (Templates.echoing_gain). Draws,
 -- peeks, staged cards and the relic inside a husk are never named; nor is a
 -- card discarded from the hand to pay an effect (Andravon's Protection,
 -- Relentless Surge, Soul Tethering). A card an effect REVEALS is named (Call
@@ -765,6 +767,33 @@ function H.on_card_banished(p)
     end
 end
 
+local BANISH_FROM = { discard = "discard pile", deck = "deck", hand = "hand" }
+
+---S215 fix round: the banish seam's event (Spells.note_banished, through State.banish_cards): "<source>: <seat>
+---banishes <cards> from <owner>'s discard pile" (or "from the table"). Not for a reload's settle (the load restores a
+---state, it is no event at the table) nor for a defeat that banishes (on_unit_defeated already says "... and
+---banished"). Bids never come here (their own on_card_banished line).
+function H.on_cards_banished(p)
+    if type(p) ~= "table" or p.settle or p.defeated or type(p.cards) ~= "table" or #p.cards == 0 then
+        return
+    end
+    local names = {}
+    for _, c in ipairs(p.cards) do
+        names[#names + 1] = tostring(c)
+    end
+    local where
+    if p.from == "table" then
+        where = "the table"
+    else
+        where = seat(p.owner) .. "'s " .. (BANISH_FROM[p.from] or tostring(p.from or "pile"))
+    end
+    local text = seat(p.by) .. " banishes " .. table.concat(names, ", ") .. " from " .. where
+    if type(p.source) == "string" and p.source ~= "" then
+        text = p.source .. ": " .. text
+    end
+    GameLog.add(text)
+end
+
 function H.on_initiative_changed(p)
     if type(p) == "table" and p.new_holder then
         local text = seat(p.new_holder) .. " takes the initiative"
@@ -804,6 +833,7 @@ GameLog.EVENTS = {
     "on_husk_spawned",
     "on_husk_removed",
     "on_card_banished",
+    "on_cards_banished",
     "on_initiative_changed",
     "on_undo",
     "on_game_over",

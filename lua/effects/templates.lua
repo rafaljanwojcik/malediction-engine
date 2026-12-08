@@ -175,6 +175,12 @@ Templates.DEFINITIONS = {
         type = "on_defeat",
         effect = "opponent_discard",
     },
+    -- S213 (Jonru's Collector): "During the action phase, whenever this unit is defeated or banished, you gain N
+    -- echo." The defeat half here; the banish half is the banish seam's (Templates.echoing_on_banished).
+    ["Echoing"] = {
+        type = "on_defeat",
+        effect = "gain_echo",
+    },
     ["Martyr's Blessing"] = {
         type = "on_defeat",
         effect = "aoe_heal",
@@ -312,6 +318,8 @@ Templates.DEFINITIONS = {
     ["Essence Binder"] = {
         type = "essence_binder",
     },
+    -- S215 (Epitaph Librarian): Essence Binder's gate; the offer is Spells.reclaim_spell_offer
+    ["Reclaim Spell"] = { type = "reclaim_spell" },
 
     -- ===== Phase 2H-44: ranged-hit triggered pull =====
     ["Pull"] = { type = "interactive_pull" },
@@ -324,6 +332,8 @@ Templates.DEFINITIONS = {
     -- perspective -- the `on_defeat` type above is the DYING unit's).
     ["Reap"] = { type = "on_kill", effect = "score_mastery" },
     ["Triumphant"] = { type = "on_kill", effect = "recover_per_nearby", range = 6 },
+    -- S214 (Experiment 2, Alekia): Templates.transmuter_offer
+    ["Transmuter"] = { type = "on_kill", effect = "transmuter" },
     ["Mockery"] = { type = "mockery", range = 6 },
     ["Repelled"] = { type = "repelled" },
 
@@ -1057,6 +1067,91 @@ local function _create_on_defeat_handler(effect, def)
                 -- costs ordering and nothing else.
                 _prompt_jinx_discard(opponent, source_label, function() end, true)
             end
+        elseif def.effect == "gain_echo" then
+            -- S213 Echoing: the defeat half, action phase only, to the defeated unit's owner (its controller).
+            if State.current_phase ~= "action" then
+                return
+            end
+            local pk = defeated_unit.owner
+            local lvl = effect.level or 1
+            local name = defeated_unit.card_name or data.unit_id
+            if type(data.continuations) == "table" then
+                -- queued like Essence Binder's echo (section 14.4: ordered against the owner's other triggers)
+                table.insert(data.continuations, function(done)
+                    Templates.echoing_gain(pk, lvl, name, "defeated")
+                    done()
+                end)
+            else
+                Templates.echoing_gain(pk, lvl, name, "defeated")
+            end
+        end
+    end
+end
+
+---S213 Echoing: seat `pk` gains `n` echo because `card` was `how` ("defeated" or "banished").
+---@param pk string
+---@param n integer
+---@param card string
+---@param how string
+function Templates.echoing_gain(pk, n, card, how)
+    local p = State.players and State.players[pk]
+    if not p or type(n) ~= "number" or n <= 0 then
+        return
+    end
+    p.echo = (p.echo or 0) + n
+    local line = "Echoing: "
+        .. tostring(card)
+        .. " was "
+        .. tostring(how)
+        .. " -- "
+        .. tostring(pk)
+        .. " gains "
+        .. n
+        .. " echo."
+    if printToAll then
+        printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+    end
+    -- S215 fix round: the game log's line (the Echo change itself is the log's own next line)
+    if GameLog and GameLog.note then
+        local seat = (GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+        GameLog.note(
+            "Echoing: " .. tostring(card) .. " was " .. tostring(how) .. " -- " .. seat .. " gains " .. n .. " Echo"
+        )
+    end
+    if UI_Engine and UI_Engine.update then
+        UI_Engine.update()
+    end
+end
+
+---The printed level of `skill` on `card_name`'s CARD_DB row, or nil.
+---@param card_name string
+---@param skill string
+---@return integer|nil
+function Templates.card_skill_level(card_name, skill)
+    local card = CARD_DB and CARD_DB[card_name]
+    for _, s in ipairs((card and card.skills) or {}) do
+        local sn = type(s) == "table" and s.name or s
+        if sn == skill then
+            return type(s) == "table" and (s.level or 1) or 1
+        end
+    end
+    return nil
+end
+
+---S213 Echoing: the banish half, called by the banish seam (Spells.note_banished) for every banish event. A card
+---whose printed skills include Echoing N, banished in the action phase from any zone, gives its owner (the pile's
+---seat) N echo. Not for a defeat that banishes (Reaper's Edge: the defeat half paid; ruling 14, 2 once). A reload's
+---settle pays like a live banish (S215 fix round): a settle runs only for a terminal the save caught before it ran,
+---so the banish it completes was never reported and nothing was paid (today only spell cards are ever settled).
+---@param ev table the seam's event
+function Templates.echoing_on_banished(ev)
+    if type(ev) ~= "table" or ev.phase ~= "action" or ev.defeated then
+        return
+    end
+    for _, card in ipairs(ev.cards or {}) do
+        local lvl = Templates.card_skill_level(card, "Echoing")
+        if lvl then
+            Templates.echoing_gain(ev.owner, lvl, card, "banished")
         end
     end
 end
@@ -1749,8 +1844,124 @@ local function _create_on_kill_handler(effect, def)
             else
                 heal()
             end
+        elseif def.effect == "transmuter" then
+            -- S214 (Alekia): the offer is raised from the defeat's drain (queued, so the defeat finishes first);
+            -- killer_owner is the seat that controls the bearer.
+            local bid = effect.unit_id
+            local act = State.current_activation
+            if Templates.transmuter_used(act, bid) then
+                return
+            end
+            if type(data.continuations) == "table" then
+                table.insert(data.continuations, function(done)
+                    Templates.transmuter_offer(bid, killer_owner, act)
+                    done()
+                end)
+            else
+                Templates.transmuter_offer(bid, killer_owner, act)
+            end
         end
     end
+end
+
+---S214 Transmuter: has `bid`'s Transmuter drawn in activation record `act` already (once per activation)? A
+---declined draw does not use it up (builder's ruling, Stone's Dominance's reading). Outside any activation (`act`
+---nil) there is no latch.
+---@param act table|nil
+---@param bid string
+---@return boolean
+function Templates.transmuter_used(act, bid)
+    return type(act) == "table" and type(act.transmuter) == "table" and act.transmuter[bid] == true
+end
+
+---S214 Transmuter: "you may draw a card. If you do, you may play an extra channel this activation." Raised for the
+---seat `pk` that controls the bearer `bid`, once its kill's defeat has drained. No offer on an empty deck, nor for an
+---undriven bot seat. Accepted: one card drawn (Phases.draw_card), the latch set on `act`, and -- when `act` is an
+---activation of a unit `pk` controls -- the extra channel granted (`act.transmuter_channel_for = pk`, read by
+---Spells.transmuter_extra_holds; it lifts the one-channel limit only, ruling 8). Both ride the activation record. A
+---reload at the offer loses it (ability_choice is Flow class B).
+---@param bid string
+---@param pk string|nil
+---@param act table|nil the activation the kill happened in
+function Templates.transmuter_offer(bid, pk, act)
+    local p = pk and State.players and State.players[pk]
+    if not p or Templates.transmuter_used(act, bid) then
+        return
+    end
+    local u = State.units[bid]
+    local card = (u and u.card_name) or "Transmuter"
+    if #(p.deck or {}) == 0 then
+        if printToAll then
+            printToAll(
+                "[Transmuter] " .. tostring(pk) .. "'s deck is empty -- no card to draw.",
+                { r = 1, g = 0.8, b = 0.4 }
+            )
+        end
+        return
+    end
+    if State.bot_undriven and State.bot_undriven(pk) then
+        return
+    end
+    local own = false
+    if type(act) == "table" then
+        local au = State.units[act.unit_id]
+        own = (au and au.owner == pk) or (act.owner == pk) or false
+    end
+    local text = card .. " defeated an enemy: you may draw a card."
+    if own then
+        text = text .. " If you do, you may play an extra channel this activation."
+    else
+        text = text .. " (Not your activation: no extra channel.)"
+    end
+    Templates.ability_choice({
+        player_key = pk,
+        unit_id = bid,
+        source = "Transmuter",
+        card_name = card,
+        title = "Transmuter: draw a card?",
+        text = text,
+        options = {
+            { key = "draw", label = "Draw a card" },
+            { key = "decline", label = "Decline", decline = true },
+        },
+        default = "decline",
+        data = { extra_channel = own },
+        rescue_on_clobber = true,
+        live = function()
+            local pl = State.players[pk]
+            return not Templates.transmuter_used(act, bid) and pl ~= nil and #(pl.deck or {}) > 0
+        end,
+        on_choice = function(key)
+            if key ~= "draw" or Templates.transmuter_used(act, bid) then
+                return
+            end
+            local pl = State.players[pk]
+            if not pl or #(pl.deck or {}) == 0 then
+                return
+            end
+            if type(act) == "table" then
+                act.transmuter = act.transmuter or {}
+                act.transmuter[bid] = true
+            end
+            Phases.draw_card(pk)
+            local granted = own and State.current_activation == act
+            if granted then
+                act.transmuter_channel_for = pk
+            end
+            if printToAll then
+                printToAll(
+                    "Transmuter: "
+                        .. tostring(pk)
+                        .. " draws a card"
+                        .. (granted and " and may play an extra channel this activation." or "."),
+                    { r = 0.6, g = 0.8, b = 1 }
+                )
+            end
+            if UI_Engine and UI_Engine.update then
+                UI_Engine.update()
+            end
+        end,
+    })
 end
 
 ---Mockery: "Whenever an enemy within 6 inches resolves a graze, its owner
@@ -4628,6 +4839,34 @@ local function _create_essence_binder_handler(effect)
     end
 end
 
+---S215 Reclaim Spell: "Whenever an enemy is defeated during this unit's activation, you may play a basic or elite
+---spell from its owner's discard pile." Essence Binder's gate (the bearer is the active unit, the defeated unit is
+---an enemy) at fire time; the offer queues as a defeat continuation (section 14.4), so it is ordered against the
+---seat's other triggers and the defeat's drain waits for the whole cast.
+---@param effect table Effect entry
+---@return function
+local function _create_reclaim_spell_handler(effect)
+    return function(data)
+        local act = State.current_activation
+        if not act or act.unit_id ~= effect.unit_id or not data or data.owner == effect.owner then
+            return
+        end
+        local bid, pk, owner_pk = effect.unit_id, effect.owner, data.owner
+        local function offer(done)
+            if Spells and Spells.reclaim_spell_offer then
+                Spells.reclaim_spell_offer(bid, pk, owner_pk, done)
+            else
+                done()
+            end
+        end
+        if type(data.continuations) == "table" then
+            table.insert(data.continuations, offer)
+        else
+            offer(function() end)
+        end
+    end
+end
+
 function Templates.register_effect(effect)
     local def = Templates.DEFINITIONS[effect.skill_name]
     if not def then
@@ -4710,6 +4949,12 @@ function Templates.register_effect(effect)
     elseif def.type == "essence_binder" then
         local handler = _create_essence_binder_handler(effect)
         on("on_unit_defeated", handler, {
+            source_id = effect.source_id,
+            owner = effect.owner,
+            priority = 3,
+        })
+    elseif def.type == "reclaim_spell" then
+        on("on_unit_defeated", _create_reclaim_spell_handler(effect), {
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 3,

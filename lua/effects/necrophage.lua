@@ -160,10 +160,13 @@ end
 ---the logical lists first, then the physical card (the Bridge mirror stacks by
 ---the banish list's post-insert length). Consume Carcass's resolver does the
 ---same move (S74 gave it the same physical mirror); the mirror is Runefold's.
+---S213: reported through the banish seam (Spells.note_banished), `by` the
+---Defiler's controller.
 ---@param owner string
 ---@param card_name string
+---@param by string|nil the seat whose Necrophage banishes
 ---@return boolean moved
-local function _banish_from_discard(owner, card_name)
+local function _banish_from_discard(owner, card_name, by)
     local p = State.players[owner]
     if not p or type(p.discard) ~= "table" then
         return false
@@ -179,8 +182,7 @@ local function _banish_from_discard(owner, card_name)
     if not removed then
         return false
     end
-    p.banish = p.banish or {}
-    table.insert(p.banish, card_name)
+    State.banish_cards(by, owner, card_name, { from = "discard", source = Necrophage.SKILL })
     -- S92 (RP-10, fix round): the same handling as Consume Carcass's mirror,
     -- which does the same move. A miss OR a throw is retried (retrying
     -- `move_card_from_discard_to_banish` is safe: it re-scans the pile and
@@ -296,7 +298,7 @@ function Necrophage.commit(unit_id, pk, owner, card_name)
     -- Defensive only: the candidates() match above read the same discard list
     -- _banish_from_discard reads, so this cannot fail today. If it ever does,
     -- leave nothing armed: the record AND the copy sources its builder listed.
-    if not _banish_from_discard(owner, card_name) then
+    if not _banish_from_discard(owner, card_name, pk) then
         Spells.drop_activation_effect(rec.sid)
         _forget_sources(rec.data)
         return false

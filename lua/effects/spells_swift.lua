@@ -3307,7 +3307,13 @@ local function _default_reaction_targets(window_type, context, def)
     -- `responded = false`, because that shape is decided further down and is
     -- the same for every unrecognised envelope.
     if window_type == "spell_play" and def and (def.effect == "counter_spell" or def.effect == "reversion") then
-        return { context.card_name, context.player_key }, "counter"
+        -- S215 fix round: the card's OWNER, not its caster (Reversion: "return it to its owner's hand"). A spell
+        -- played out of another seat's pile (Spell Plunder, Reclaim Spell) is that seat's card.
+        local owner = context.player_key
+        if Spells and Spells.cast_card_owner then
+            owner = Spells.cast_card_owner(context.player_key, context.card_name) or owner
+        end
+        return { context.card_name, owner }, "counter"
     end
 
     return {}, nil

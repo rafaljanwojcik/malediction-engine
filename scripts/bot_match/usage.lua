@@ -23,6 +23,12 @@
 --   deploy_in_place:<source>     a unit deployed in a defeated unit's place (Triumph: "hand"; Convoke Fallen: "deck");
 --                                a try that deployed nothing is deploy_in_place_failed:<source>
 --   stones_dominance:echo        Stone's Dominance's echo half paid (its draw half is an ability_choice answer)
+--   banished:<source>            a card banished through the banish seam (Spells.note_banished: Necrophage, Reaper's
+--                                Edge, Consume Carcass, ...), one per card, by the seat whose effect banished (S213);
+--                                a reload settle is not counted
+--   echoing:<how>                Echoing paid ("defeated" or "banished"), by the seat that gained the echo (S213)
+--   (S214 / S215: Transmuter's draw is answer:ability_choice:Transmuter:draw; Reclaim Spell's pick is
+--   answer:ability_choice:Reclaim Spell:<card>, its cast spell:<card>, its banish banished:Reclaim Spell)
 --   milled:<source>              a card discarded off the top of the seat's own deck by an effect (Templates.mill:
 --                                Unnerve, Mind Drain), one per card that reached the discard (Templates.mill's
 --                                report: a short deck counts what it had, a failed physical take repaired to the
@@ -139,6 +145,10 @@ local TARGETS = {
                             end
                         elseif name == "on_skill_used" then
                             bump(owner_of(data.unit_id), "skill:" .. tostring(data.skill_name))
+                        elseif name == "on_cards_banished" and not data.settle then
+                            for _ = 1, #(type(data.cards) == "table" and data.cards or {}) do
+                                bump(data.by, "banished:" .. tostring(data.source or "?"))
+                            end
                         elseif name == "on_free_action_granted" then
                             bump(
                                 owner_of(data.unit_id),
@@ -239,6 +249,21 @@ local TARGETS = {
                     end
                 end
                 return mill(pk, n, source, counted, ...)
+            end
+        end,
+    },
+    {
+        "Templates",
+        "echoing_gain",
+        function(gain)
+            return function(pk, n, card, how, ...)
+                local p = State.players and State.players[pk]
+                local before = p and p.echo
+                local out = table.pack(gain(pk, n, card, how, ...))
+                if U.res and p and type(before) == "number" and type(p.echo) == "number" and p.echo > before then
+                    bump(pk, "echoing:" .. tostring(how))
+                end
+                return table.unpack(out, 1, out.n)
             end
         end,
     },

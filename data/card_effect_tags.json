@@ -681,6 +681,30 @@
     "free_action": "This unit performs two separate melee attacks"
    }
   },
+  "Epitaph Librarian": {
+   "type": "unit",
+   "cost": 7,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "Reclaim Spell: whenever an enemy is defeated during this unit's activation, you may play a basic or elite spell from its owner's discard pile"
+   }
+  },
+  "Experiment 2, Alekia": {
+   "type": "unit",
+   "cost": 8,
+   "tags": [
+    "card_advantage",
+    "attack_buff",
+    "mobility_trait"
+   ],
+   "why": {
+    "card_advantage": "Transmuter: once per activation, whenever this unit defeats an enemy, you may draw a card",
+    "attack_buff": "Arcane Precision: +X ACC, where X is the number of spells in your discard pile",
+    "mobility_trait": "Flying"
+   }
+  },
   "Farsight Ambusher": {
    "type": "unit",
    "cost": 6,
@@ -951,6 +975,16 @@
    "why": {
     "defence_buff": "This unit gets +5 HP",
     "counter": "spells your opponents play cost 3 extra echo"
+   }
+  },
+  "Jonru's Collector": {
+   "type": "unit",
+   "cost": 3,
+   "tags": [
+    "echo_advantage"
+   ],
+   "why": {
+    "echo_advantage": "Echoing 2: during the action phase, whenever this unit is defeated or banished, you gain 2 echo"
    }
   },
   "Ka'Raa, Eyes of Avakra": {
@@ -2320,6 +2354,16 @@
    "card": "Preserved Atrocity",
    "text": "Drained: This unit is deployed exhausted.",
    "decision": "no tags: Drained is a drawback; the card is a stat body"
+  },
+  {
+   "card": "Echoing (Jonru's Collector)",
+   "text": "Whenever this card is defeated or banished during the action phase, its owner gains 2 echo.",
+   "decision": "tagged echo_advantage for its owner's echo; Undertaker is not tagged (no vocabulary for a banish)"
+  },
+  {
+   "card": "Reclaim Spell (Epitaph Librarian)",
+   "text": "you may play a basic or elite spell from its owner's discard pile. If you do, banish that spell after resolving its effects.",
+   "decision": "tagged card_advantage (a spell played that is not from your hand); Death's Whisper (deck order) is not tagged"
   }
  ]
 }

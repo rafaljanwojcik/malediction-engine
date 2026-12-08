@@ -2867,7 +2867,15 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         if is_seeker then
             table.insert(player.seeker_zone, card_name)
         elseif banish_unit then
-            table.insert(player.banish, card_name)
+            -- S213: the banish seam (State.banish_cards: the one banish writer, which reports). A defeat that
+            -- banishes: Echoing's defeat half has paid already, so its banish half skips a `defeated` event
+            -- (ruling 14: 2 once).
+            State.banish_cards(killer_owner, owner, card_name, {
+                from = "table",
+                source = "Reaper's Edge",
+                defeated = true,
+                unit_id = unit_id,
+            })
         else
             table.insert(player.discard, card_name)
         end

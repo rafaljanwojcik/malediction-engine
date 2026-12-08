@@ -773,6 +773,61 @@ Invigorated), `lua/effects/templates.lua` (Aura of Fear, Unnerve, Mind Drain, `T
   bearer in the enemies' reach), Invigorated tags its unit "brawler" (the Hybrid's stats give it no job), Mind
   Drain "tarpit" (as Dire), Drained "none". These are judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 3-5 (the banish seam and Echoing, Jonru's Collector;
+Transmuter, Experiment 2, Alekia; Reclaim Spell and Death's Whisper, Epitaph Librarian; the owner may overturn). The
+plan's rulings 7, 8, 14 and 17 are built as written. Code: `Spells.note_banished`, `Spells.channel_limit_reached`,
+`Spells.transmuter_extra_holds`, `Spells.cast_from_discard`, `Spells.reclaim_spell_offer` (`lua/effects/spells.lua`),
+`Templates.echoing_*`, `Templates.transmuter_offer` and the `reclaim_spell` handler (`lua/effects/templates.lua`),
+`Legacies.register_deaths_whisper_net` (`lua/effects/legacies.lua`). Guarded by `spec/s213_jonru_banish_seam_spec.lua`,
+`spec/s214_jonru_alekia_spec.lua` and `spec/s215_jonru_librarian_spec.lua`.
+- **Echoing pays the card's owner** (the seat that owns the banished or defeated card), not the seat that banished
+  it. A reload's settle of a lost banish pays too (corrected in the fix round: it was "never pays, the live terminal
+  may already have paid", which is wrong: a terminal that ran closed its record, so a settle only completes a banish
+  nothing reported and nothing paid). Today only spell cards are ever settled, so it pays nothing in practice.
+- **Echoing's banish half reads the printed skills** (`CARD_DB`), so a Collector banished from a pile (where it is no
+  unit) pays as one on the table does. Defeat plus banish in one event pays once (ruling 14).
+- **A declined Transmuter draw does not use up "once per activation"**: a later kill in the same activation offers
+  it again. Only a draw spends it.
+- **Transmuter's extra channel is for an activation of a unit the seat controls** (ruling 8). A kill in an enemy's
+  activation (a retaliation) still offers the draw, without the extra channel, and the prompt says so.
+- **The extra channel is spent only by a channel that needs it**: the first channel of the activation does not spend
+  it, nor Dual Spell's second channel from the hand; the next channel over the limit does.
+- **Reclaim Spell lists each spell its seat could play right now** (paid at the current price, the one-channel limit
+  ignored, a spell ban respected). A spell its seat cannot pay for, a unique or legendary spell, a reaction-only
+  swift and a spell the engine has not implemented are not listed; with nothing to list there is no prompt.
+- **A Reclaim Spell cast that is refused or whose target pick is cancelled** spends nothing and leaves the card in its
+  owner's discard. A countered one stays in the discard with its echo spent (ruling 17). A resolved one is banished
+  into its owner's banish pile and reported to the banish seam (Echoing, Salvage read it).
+- **Reclaim Spell does not count toward the one-channel limit, and the activation's channel count is unchanged after
+  it.** A reload inside its cast before payment sends the card home to its owner's discard; after payment the card
+  is banished, as a live resolve would.
+- **Death's Whisper is live for every unit that prints it** (plan finding 2). It was registered only through a
+  legacy's skills, and no legacy prints it, so In'Gor's and the Librarian's did nothing in a real game. It is now
+  registered for both seats by the engine (as Necrophage), at module load as well as at setup (the module-load call
+  is what a game loaded from a save has; `spec/s215_jonru_librarian_spec.lua` FX8 needs it).
+- **Death's Whisper fires once per bearer** (fix round; card text: "whenever an enemy unit within 6" of this unit is
+  defeated, look at the top card of your deck..."). Two of a seat's units with the defeated enemy in range each look,
+  in unit-id order, as one trigger with several items. It used to fire once per seat.
+- **Reversion returns the countered card to its OWNER's hand.** A spell played from another seat's discard pile
+  (Spell Plunder, Reclaim Spell / `Spells.cast_from_discard`) is the owner's card: Reversion takes it from the owner's
+  discard into the owner's hand. The caster's own copy of the same name does not move, nothing is banished and the
+  banish seam reports nothing (`Spells.cast_card_owner`). The doors that play another seat's card are those two; Spell
+  Recall, Runefold Acquisition, Echo of Sarstan, Rippling Potential and Chaotic Impulse play the caster's own card.
+- **After a Reclaim Spell cast the seat may still cast its own spell this activation.** The cast left the "a spell was
+  played" mark set, which only the bot reads (its one-spell budget, Spell Focus, the Runefold pick), so the bot
+  stopped casting. The door now puts the mark back as it was (`Spells.cast_from_discard`, and the reload settle).
+- **Reclaim Spell lists only spells with a legal target now** (`Spells.spell_target_live`: the first target slot has
+  a candidate); with nothing left there is no prompt.
+- **Molech's Augury does not fire on a Reclaim Spell from the enemy's discard** (review finding A7, declined). Its
+  text is "a spell played from your discard pile"; the enemy's pile is not yours. `on_spell_played_from_discard` fires
+  only when the pile is the caster's own (`spec/s215_jonru_librarian_spec.lua` FX7 pins it).
+- **Banish piles have one writer**, `State.banish_cards` (`lua/state.lua`): it adds the cards and reports them. The
+  game log and the agent view name each banish (the pile is face up), not a reload's settle and not a defeat that
+  banishes (its defeat line says so); Echoing's echo has its own game-log line.
+- **The bot**: Echoing tags its unit "screen", Transmuter and Reclaim Spell "finisher". The bot always takes the
+  Transmuter draw and then offers its extra channel; it takes a Reclaim Spell only for a spell it would cast anyway
+  within its echo reserve, the best value tier first, then the costliest. These are judgment calls, not rules.
+
 ## Design calls
 
 At the table:

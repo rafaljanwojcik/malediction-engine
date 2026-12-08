@@ -3324,7 +3324,8 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         -- Banish the spell instead of discarding. The card stays in the
         -- discard owner's banish pile (you can't move a card to a different
         -- player's pile), matching Spell Plunder's discard→banish convention.
-        table.insert(State.players[from_player].banish, spell_name)
+        -- S213: through the one banish writer, which reports to the banish seam.
+        State.banish_cards(caster_pk, from_player, spell_name, { from = "discard", source = "Spell Recall" })
 
         -- Physically move the recalled card from the TTS discard pile to the
         -- banish pile. Bridge.move_card_from_discard_to_banish scans the

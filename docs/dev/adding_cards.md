@@ -445,6 +445,31 @@ Real-mouse notes (top-down camera `lookAt({position={0,0,0}, pitch=89, yaw=0, di
 - `screenshot_tts.ps1` without `-NoActivate` can hang the game window when the game already has focus. Prefer
   `-NoActivate` and put a `timeout` on the call.
 
+## Banishing a card
+
+(checked, Mad Jonru stages 3-5) A banish pile has ONE writer: `State.banish_cards(by, owner, cards, opts)`
+(`lua/state.lua`). It adds the cards to `owner`'s banish pile, then reports them through the seam,
+`Spells.note_banished` (`lua/effects/spells.lua`), which fires `on_cards_banished` with
+`{ by, owner, cards, from, source, phase, defeated, settle, unit_id }`: `by` is the seat whose effect banished,
+`owner` the seat whose banish pile took the card, `from` the zone (`"discard"`, `"deck"`, `"table"`, `"hand"`),
+`source` the effect's name, `defeated` for a unit banished as it is defeated (Reaper's Edge), and `settle` for a
+reload's settle of a terminal the save caught before it ran. A settle completes a banish nothing reported yet, so
+Echoing pays it; the game log, the agent view and the harness counter skip it (a load is no event at the table).
+Echoing (`Templates.echoing_on_banished`), Salvage the Flesh, the game log, the agent view and the harness counter
+(`banished:<source>`) read it. Move the physical card after the call (the Bridge stacks it by `#banish`).
+`spec/s213_jonru_banish_seam_spec.lua` BS11 reads every engine file and fails on any other write to a banish pile,
+however it is spelled (`table.insert`, `b[#b + 1] =`, an alias of the pile, a player record indexed by a computed
+key such as `odata[e.pile]`); reads (`#...banish`, `ipairs(...banish)`) pass, and a line that names a `banish` field
+that is no pile carries `-- banish-census: not a pile`. `opts.report = false` adds without a report; BS11 allows it at
+two sites only: the bid (`lua/bidding.lua`, a cost, reported per card on the older `on_card_banished`) and Choice of
+Brutality (reported after its physical take confirms the banish).
+
+To play a spell out of a discard pile (Reclaim Spell; Expropriate later), use `Spells.cast_from_discard(pk, owner,
+name, opts, on_done)`: it stages the card in the caster's hand, raises its own target picker, plays it through
+`Spells.play_spell` (paid unless `opts.free`), ignores the one-channel limit with `opts.extra_channel`, and banishes the
+card to its owner's banish pile after it resolves (unless `opts.banish_after == false`). Its nested record settles a
+reload.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

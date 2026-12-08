@@ -4675,6 +4675,44 @@ do
             .. ")"
     end
 
+    ---S215 fix round: a banish the engine reported (on_cards_banished, Spells.note_banished through State.banish_cards),
+    ---public for BOTH seats (the banish pile is face up): "[banished] Necrophage: Red banishes Jonru's Collector from
+    ---Blue's discard pile". nil for a reload's settle (no event at the table) and for a defeat that banishes (its
+    ---defeat line says so). A bid never comes here (its own on_card_banished).
+    function AB.banish_line(data)
+        if type(data) ~= "table" or data.settle or data.defeated or type(data.cards) ~= "table" then
+            return nil
+        end
+        local names = {}
+        for _, c in ipairs(data.cards) do
+            names[#names + 1] = tostring(c)
+        end
+        if #names == 0 then
+            return nil
+        end
+        local function word(pk)
+            if Bridge and Bridge.seat_word then
+                local ok, w = pcall(Bridge.seat_word, pk)
+                if ok and type(w) == "string" then
+                    return w
+                end
+            end
+            return tostring(pk)
+        end
+        local where = "the table"
+        if data.from ~= "table" then
+            local pile = ({ discard = "discard pile", deck = "deck", hand = "hand" })[tostring(data.from)]
+            where = word(data.owner) .. "'s " .. (pile or tostring(data.from or "pile"))
+        end
+        return "[banished] "
+            .. ((type(data.source) == "string" and data.source ~= "") and (data.source .. ": ") or "")
+            .. word(data.by)
+            .. " banishes "
+            .. table.concat(names, ", ")
+            .. " from "
+            .. where
+    end
+
     ---Round 14 (review11b Z5): a forced move (a push, a pull, a swap, a Place such as Telekinesis: the engine's
     ---on_move_resolved with `forced`) as one public line for BOTH seats, from and to: "[moved] \1uid\1 (Griza) was
     ---pushed 2" (0,-2.9) -> (-1.9,-3.5)". nil for any other move (a unit's own move is told by its action).
@@ -4747,6 +4785,14 @@ do
                 if name == "on_card_discarded" and type(data) == "table" then
                     pcall(function()
                         local t = AB.deck_discard_line(data)
+                        if t then
+                            AB.log_line(t)
+                        end
+                    end)
+                end
+                if name == "on_cards_banished" and type(data) == "table" then
+                    pcall(function()
+                        local t = AB.banish_line(data)
                         if t then
                             AB.log_line(t)
                         end
@@ -10921,7 +10967,16 @@ do
                 unnerve = tonumber(lv) or 2
             end
         end
-        if #fh == 0 and #sk == 0 and not unnerve then
+        -- S213 (Jonru's Collector): Echoing N on the target -- its defeat in the action phase gives its owner N echo
+        -- (templates.lua `effect = "gain_echo"`); a fact for the attacker, like Unnerve
+        local echoing = nil
+        if tu.owner ~= u.owner and State.current_phase == "action" and EffectRegistry and EffectRegistry.has_skill then
+            local oke, lv = pcall(EffectRegistry.has_skill, t, "Echoing")
+            if oke and lv then
+                echoing = tonumber(lv) or 2
+            end
+        end
+        if #fh == 0 and #sk == 0 and not unnerve and not echoing then
             return nil
         end
         local total = 0
@@ -10957,12 +11012,21 @@ do
                 unnerve
             )
         end
+        if echoing then
+            parts[#parts + 1] = string.format(
+                "%s has Echoing %d (if it is defeated, its owner gains %d echo)",
+                AB.code(t),
+                echoing,
+                echoing
+            )
+        end
         local hp = tonumber(u.health) or 0
         local lethal = total >= hp and hp > 0
         return {
             free_hits = (#codes > 0) and codes or nil,
             skills = (#sk > 0) and sk or nil,
             unnerve = unnerve,
+            echoing = echoing,
             lethal = lethal or nil,
             text = table.concat(parts, "; ")
                 .. (lethal and string.format(" (%s hp %d: LETHAL if all land as hits)", AB.code(a), hp) or ""),
@@ -24278,6 +24342,10 @@ do
                         local hand_n = tonumber(act.channels_played_from_hand) or 0
                         per = (per == 2 and hand_n == 1 and act._cast_from_discard ~= seat) and 1 or 0
                     end
+                    -- S215 fix round: Transmuter's extra channel (Spells.transmuter_extra_holds) is one more
+                    if Spells.transmuter_extra_holds and Spells.transmuter_extra_holds(seat) then
+                        per = per + 1
+                    end
                     chan = chan + per
                 elseif not u.exhausted then
                     chan = chan + per
@@ -24518,6 +24586,7 @@ do
             tostring(act and act.unit_id),
             tostring(act and act.channel_played),
             tostring(act and act.channels_played_from_hand),
+            tostring(act and act.transmuter_channel_for),
             tostring((State.players.player1 or {}).mastery),
             tostring((State.players.player2 or {}).mastery),
         }, "#")
@@ -26150,6 +26219,13 @@ do
         end
     end
 
+    function H.on_cards_banished(p)
+        local t = AV.banish_line(p)
+        if t then
+            AV.journal_note(p.by, "result", t)
+        end
+    end
+
     function H.on_card_discarded(p)
         local t = type(p) == "table" and AV.deck_discard_line(p) or nil
         if t then
@@ -26189,6 +26265,7 @@ do
         "on_relic_claimed",
         "on_husk_removed",
         "on_card_banished",
+        "on_cards_banished",
         "on_card_discarded",
         "on_game_over",
     }

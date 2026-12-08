@@ -2960,7 +2960,8 @@ describe("Legacies", function()
             assert.is_false(peek_fired)
         end)
 
-        it("fires once per defeat even when two bearers are in range (breaks on the first)", function()
+        -- S215 fix round (review A4): once per BEARER now ("this unit": each bearer with the enemy in range looks)
+        it("fires once per bearer when two bearers are in range", function()
             make_unit("bearer1", "player1", "TestUnit", {
                 position = { x = 0, y = 0, z = 0 },
                 skills = { { name = "Death's Whisper", level = 1 } },
@@ -2991,7 +2992,7 @@ describe("Legacies", function()
                 position = { x = 3, y = 0, z = 0 },
             })
 
-            assert.are.equal(1, fire_count)
+            assert.are.equal(2, fire_count)
         end)
 
         it("falls back to data.position when the defeated unit is already gone from State.units", function()

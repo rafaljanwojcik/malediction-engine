@@ -46,11 +46,12 @@ describe("CARD_DB", function()
         -- + Striga Hunter (S206) + Guise of the Videre (S207) + Warana, Ritual of the Bloodfruit, Break the Striga and
         -- Speak no Evil (S208) + For Hate's Sake and Triumph Over Weakness (S209)
         -- + Liastrum Mindcage and Tormented Head (S211) + Corpseleech, Abyssal Hybrid and Preserved Atrocity (S212)
+        -- + Jonru's Collector (S213) + Experiment 2, Alekia (S214) + Epitaph Librarian (S215)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(234, count)
+        assert.are.equal(237, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -228,8 +229,8 @@ describe("CARD_DB", function()
         end
         -- S199: + Intemerate Charm (Attachment, Item, Unique); S204: + Ka'Raa, Eyes of Avakra (Unit, Unique)
         -- S205: + Helena, Bane of the Striga (Unit, Unique); S209: + For Hate's Sake, Triumph Over Weakness (Spells)
-        -- S211: + Tormented Head (Attachment, Item, Unique)
-        assert.are.equal(50, unique_ranked, "expected all 50 Unique cards to carry rank 'unique'")
+        -- S211: + Tormented Head (Attachment, Item, Unique); S214: + Experiment 2, Alekia; S215: + Epitaph Librarian
+        assert.are.equal(52, unique_ranked, "expected all 52 Unique cards to carry rank 'unique'")
     end)
 
     it("covers all 8 card types", function()
@@ -249,12 +250,13 @@ describe("SKILL_DB", function()
         -- 110 base + 20 v14.2.2 Reinforcement Pack skills (S34) + Relentless (S198) + Disruptor (S199)
         -- + Stance (S200) + Rushdown (S201) + Tremor (S202) + Spotter (S203) + Syphon and Discharge Spell (S204)
         -- + Demand Spell and Heavy (S205) + Spellbreaker (S206) + Stone's Dominance and Bloodboil (S207)
-        -- + Unnerve (S211) + Mind Drain, Invigorated and Drained (S212)
+        -- + Unnerve (S211) + Mind Drain, Invigorated and Drained (S212) + Echoing (S213) + Transmuter (S214)
+        -- + Reclaim Spell (S215)
         local count = 0
         for _ in pairs(SKILL_DB) do
             count = count + 1
         end
-        assert.are.equal(147, count)
+        assert.are.equal(150, count)
     end)
 
     it("Ambush has ap_cost 0 and level descriptions", function()
