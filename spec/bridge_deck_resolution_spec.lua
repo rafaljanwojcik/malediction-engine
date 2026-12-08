@@ -219,9 +219,27 @@ describe("Bridge deck resolution", function()
             })
             Bridge.set_deck_object("player1", deck)
 
-            local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-            local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
-            local card3 = _tts_mock.make_object({ type = "Card", guid = "c3" })
+            local card1 = _tts_mock.make_object({
+                type = "Card",
+                guid = "c1",
+                getName = function()
+                    return "A"
+                end,
+            })
+            local card2 = _tts_mock.make_object({
+                type = "Card",
+                guid = "c2",
+                getName = function()
+                    return "B"
+                end,
+            })
+            local card3 = _tts_mock.make_object({
+                type = "Card",
+                guid = "c3",
+                getName = function()
+                    return "C"
+                end,
+            })
             local hz = _tts_mock.make_object({
                 guid = Config.GUIDS.red_hand_zone,
                 getObjects = function()

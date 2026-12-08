@@ -1071,7 +1071,8 @@ function Bidding._mulligan_round(player_key, mulligan_count, callback)
 
     if mulligan_count > 0 and not resumed then
         if Bridge then
-            local returned, reason = Bridge.return_hand_to_deck(player_key)
+            local hand_n = #player.hand
+            local returned, reason, put_back = Bridge.return_hand_to_deck(player_key)
             if not returned then
                 -- The hand could not be put back physically (locked deck), so
                 -- it is still intact on BOTH sides. Shuffling now would bake in
@@ -1085,7 +1086,30 @@ function Bidding._mulligan_round(player_key, mulligan_count, callback)
                 callback()
                 return
             end
-            Bridge.shuffle_deck(player_key)
+            if type(put_back) == "number" and put_back < hand_n then
+                -- Some cards did not go back into the box (a putObject
+                -- faulted). Bridge.shuffle_deck would rebuild the engine's
+                -- deck from the box and delete them from the game; shuffle
+                -- the engine's list alone instead. The two decks now
+                -- DISAGREE: the box lacks the cards left in the hand zone
+                -- and is not shuffled. Draws take by name, so most still
+                -- deal the right card; a later draw of a missing name finds
+                -- no such row and deals the box's top card instead (with a
+                -- chat line -- see Bridge.draw_card).
+                printToAll(
+                    "[Setup] only "
+                        .. put_back
+                        .. " of "
+                        .. hand_n
+                        .. " cards were put back into "
+                        .. player_key
+                        .. "'s deck box -- the engine's deck keeps all of them.",
+                    { r = 1, g = 0.6, b = 0.3 }
+                )
+                Phases._shuffle_deck(player_key)
+            else
+                Bridge.shuffle_deck(player_key)
+            end
         else
             -- Fallback for tests without Bridge loaded
             for i = #player.hand, 1, -1 do
@@ -1123,13 +1147,79 @@ function Bidding._mulligan_round(player_key, mulligan_count, callback)
         player_key = player_key,
         context = { mulligan_count = mulligan_count, hand = player.hand },
         callback = function(choice)
+            -- Either answer is acted on only once the hand it is about has
+            -- physically landed (Bidding._after_hand_lands).
             if choice == "keep" then
-                callback()
+                Bidding._after_hand_lands(player_key, callback, callback)
             else
-                Bidding._mulligan_round(player_key, mulligan_count + 1, callback)
+                Bidding._after_hand_lands(player_key, function()
+                    Bidding._mulligan_round(player_key, mulligan_count + 1, callback)
+                end, function()
+                    -- The hand is intact on both sides (nothing was returned),
+                    -- so keeping it loses nothing.
+                    printToAll(
+                        "Mulligan unavailable for "
+                            .. player_key
+                            .. ": not all of the hand's cards are in the hand zone -- keeping this hand.",
+                        { r = 1, g = 0.6, b = 0.3 }
+                    )
+                    callback()
+                end)
             end
         end,
     })
+end
+
+---Seconds the mulligan waits for a dealt hand to land before giving up.
+Bidding.HAND_LAND_TIMEOUT_S = 10
+
+---Run `go` once `player_key`'s dealt hand is physically in the hand zone
+---(`Bridge.hand_has_landed`); `on_timeout` instead if it has not landed within
+---`Bidding.HAND_LAND_TIMEOUT_S`.
+---
+---2026-12-08, measured live (Clash vs Bot, Normal, the bot on Blue): the bot
+---answered "mulligan" on its next tick while the seven dealt cards were still
+---flying to the hand zone, so `Bridge.return_hand_to_deck` found none to put
+---back and the resync in `Bridge.shuffle_deck` deleted all seven from the
+---engine's deck (deck 17 + hand 5 after the bid; 12 cards in the hand zone).
+---A keep waits too, so the setup bid that follows never looks for a card that
+---has not arrived. Runs `go` at once when there is nothing to wait for: no
+---Bridge (headless, scripts/bot_match, most specs), a Bridge without the
+---predicate (spec stubs), no `Wait.condition`, or the hand already down.
+---Neither runs after a new game (epoch). A reload during the wait loses the
+---registration with the VM; the hand is then intact (nothing was returned) and
+---the resume at the top of `_mulligan_round` asks again at the same rung.
+---@param player_key string
+---@param go function
+---@param on_timeout function
+function Bidding._after_hand_lands(player_key, go, on_timeout)
+    local landed = Bridge and Bridge.hand_has_landed
+    if type(landed) ~= "function" or not (Wait and Wait.condition) then
+        go()
+        return
+    end
+    local function is_landed()
+        local ok, res = pcall(landed, player_key)
+        -- A predicate that faults cannot be waited on; the refusal in
+        -- Bridge.return_hand_to_deck is the backstop.
+        return not ok or res == true
+    end
+    if is_landed() then
+        go()
+        return
+    end
+    -- TTS runs exactly one of the two; a new game meanwhile runs neither.
+    if
+        not pcall(
+            Wait.condition,
+            State.epoch_guard(go),
+            is_landed,
+            Bidding.HAND_LAND_TIMEOUT_S,
+            State.epoch_guard(on_timeout)
+        )
+    then
+        go()
+    end
 end
 
 ---Start the mulligan sequence for a player.

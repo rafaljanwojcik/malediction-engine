@@ -932,8 +932,20 @@ describe("Bridge", function()
             local mock_deck = make_mock_deck()
             Bridge.set_deck_object("player1", mock_deck)
 
-            local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-            local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
+            local card1 = _tts_mock.make_object({
+                type = "Card",
+                guid = "c1",
+                getName = function()
+                    return "A"
+                end,
+            })
+            local card2 = _tts_mock.make_object({
+                type = "Card",
+                guid = "c2",
+                getName = function()
+                    return "B"
+                end,
+            })
             local mock_hz = make_mock_hand_zone({ card1, card2 })
 
             local put_spy = spy.on(mock_deck, "putObject")
@@ -959,7 +971,13 @@ describe("Bridge", function()
             local mock_deck = make_mock_deck()
             Bridge.set_deck_object("player1", mock_deck)
 
-            local card = _tts_mock.make_object({ type = "Card", guid = "c1" })
+            local card = _tts_mock.make_object({
+                type = "Card",
+                guid = "c1",
+                getName = function()
+                    return "A"
+                end,
+            })
             local token = _tts_mock.make_object({ type = "Generic", guid = "t1" })
             local mock_hz = make_mock_hand_zone({ card, token })
 
@@ -1018,8 +1036,20 @@ describe("Bridge", function()
 
                 local deck, contained, lock_calls =
                     make_lockable_mock_deck({ guid = "stickydeck01", locked = true, sticky = true })
-                local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-                local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
+                local card1 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c1",
+                    getName = function()
+                        return "A"
+                    end,
+                })
+                local card2 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c2",
+                    getName = function()
+                        return "B"
+                    end,
+                })
                 wire(deck, make_mock_hand_zone({ card1, card2 }))
 
                 local ok, reason = Bridge.return_hand_to_deck("player1")
@@ -1042,8 +1072,20 @@ describe("Bridge", function()
                 State.players.player1.deck = { "D" }
 
                 local deck, contained, lock_calls = make_lockable_mock_deck({ guid = "lockeddeck01", locked = true })
-                local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-                local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
+                local card1 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c1",
+                    getName = function()
+                        return "A"
+                    end,
+                })
+                local card2 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c2",
+                    getName = function()
+                        return "B"
+                    end,
+                })
                 wire(deck, make_mock_hand_zone({ card1, card2 }))
 
                 local ok = Bridge.return_hand_to_deck("player1")
@@ -1064,8 +1106,20 @@ describe("Bridge", function()
                 State.players.player1.deck = {}
 
                 local deck, contained, lock_calls = make_lockable_mock_deck({ guid = "opendeck01", locked = false })
-                local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-                local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
+                local card1 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c1",
+                    getName = function()
+                        return "A"
+                    end,
+                })
+                local card2 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c2",
+                    getName = function()
+                        return "B"
+                    end,
+                })
                 wire(deck, make_mock_hand_zone({ card1, card2 }))
 
                 local ok = Bridge.return_hand_to_deck("player1")
@@ -1082,8 +1136,20 @@ describe("Bridge", function()
 
                 local deck = make_mock_deck()
                 local put_spy = spy.on(deck, "putObject")
-                local card1 = _tts_mock.make_object({ type = "Card", guid = "c1" })
-                local card2 = _tts_mock.make_object({ type = "Card", guid = "c2" })
+                local card1 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c1",
+                    getName = function()
+                        return "A"
+                    end,
+                })
+                local card2 = _tts_mock.make_object({
+                    type = "Card",
+                    guid = "c2",
+                    getName = function()
+                        return "B"
+                    end,
+                })
                 wire(deck, make_mock_hand_zone({ card1, card2 }))
 
                 local ok = Bridge.return_hand_to_deck("player1")
