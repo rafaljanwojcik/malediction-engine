@@ -36,6 +36,9 @@ local U = {}
 ---The running game's counters (nil between games).
 U.res = nil
 
+---The wrappers this load of the module made (weak keys).
+U._mine = setmetatable({}, { __mode = "k" })
+
 local REG_KEY = "malediction.bot_match.usage.wrappers"
 
 ---wrapper -> the function it wraps (process-wide, weak keys).
@@ -237,10 +240,13 @@ function U.install()
     for _, t in ipairs(TARGETS) do
         local mod = rawget(_G, t[1])
         local f = type(mod) == "table" and mod[t[2]] or nil
-        if type(f) == "function" then
+        -- A wrapper this U made is left in place: a game start must not swap the engine's functions
+        -- (policy_stage0 "leaves no wrapper behind" compares them before and after a game).
+        if type(f) == "function" and not U._mine[f] then
             local inner = W[f] or f
             local w = t[3](inner)
             W[w] = inner
+            U._mine[w] = true
             mod[t[2]] = w
         end
     end
