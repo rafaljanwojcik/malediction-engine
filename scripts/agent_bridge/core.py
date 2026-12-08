@@ -6770,7 +6770,9 @@ class Core:
 
     # round 13 (review10a T10, review10b U10, review10c W14): a cast's or a skill's own prompts still open (its
     # echo is paid when it resolves)
-    CAST_OPEN = re.compile(r"^action_select_(?:spell|skill)_|^(?:soul_sacrifice|catalyst|optional_discard|liastrum_transmuter)$")
+    CAST_OPEN = re.compile(
+        r"^action_select_(?:spell|skill)_|^(?:soul_sacrifice|catalyst|optional_discard|liastrum_transmuter)$"
+    )
 
     def _plan_outcome(self, plan: list, echo0, units0: dict, start_unit, d: dict | None = None) -> str:
         """Round 12b (review9 B14, pilot complaints): after a plan with a cast or a cancel, the seat's echo before and
