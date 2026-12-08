@@ -32294,6 +32294,38 @@ do
     ---S209: an ally whose printed cost is at most this is CHEAP (worth trading).
     Bot.TRIUMPH_CHEAP = 2
 
+    ---S209 review fix (F5): can a unit of card `name` carry ally `a`'s kit? EffectRegistry.equip_attachment's own
+    ---gates (the `transfer` the deploy uses), read off the card: a Clumsy unit carries nothing; one relic; one item,
+    ---two with Man-at-Arms. Returns relic_ok (every relic it holds can move), all_ok (the whole kit can).
+    ---@param name string
+    ---@param a table the ally
+    ---@return boolean relic_ok
+    ---@return boolean all_ok
+    function PP.triumph_kit_fit(name, a)
+        local card = CARD_DB and CARD_DB[name]
+        local clumsy, max_items = false, 1
+        for _, sk in ipairs(type(card) == "table" and card.skills or {}) do
+            if sk.name == "Clumsy" then
+                clumsy = true
+            elseif sk.name == "Man-at-Arms" then
+                max_items = 2
+            end
+        end
+        local relics, items = 0, 0
+        for _, att in ipairs(a.attachments or {}) do
+            local ad = CARD_DB and CARD_DB[att]
+            if ad and ad.card_type == "relic" then
+                relics = relics + 1
+            else
+                items = items + 1
+            end
+        end
+        if clumsy then
+            return relics == 0, relics + items == 0
+        end
+        return relics <= 1, relics <= 1 and items <= max_items
+    end
+
     ---S209 Triumph Over Weakness (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): "Defeat an ally you own. You may
     ---deploy another unit that costs up to its cost plus 3 in its place ..." The defeat is certain and pays the
     ---opponent the ally's cost in mastery, so the ally is one the bot loses little by: DAMAGED (health <=
@@ -32301,7 +32333,12 @@ do
     ---(NartakSpells.triumph_ally_refusal: the Seeker, a borrowed unit, one being defeated); never when that mastery
     ---would reach Config.MASTERY_TO_WIN. The replacement is the costliest unit card in hand that fits
     ---(NartakSpells.triumph_fits) and costs STRICTLY more than the ally; none -> no plan.
-    ---The pick: the largest cost gain, ties to the first ally in id order.
+    ---S209 review fix (F5): never a relic carrier unless the replacement can equip the relic (PP.triumph_kit_fit: a
+    ---Clumsy unit cannot); a replacement that carries the WHOLE kit is preferred to a costlier one that drops an item,
+    ---and so is an ally whose whole kit its replacement carries. Never the bot's own ACTIVE unit while it has AP left
+    ---(the defeat ends the activation); a non-active ally is preferred to a spent active one.
+    ---The pick: the whole kit carried, then a non-active ally, then the largest cost gain; ties to the first ally in
+    ---id order.
     ---@return table|nil { picks = { ally }, cards = { [2] = replacement }, value, why }
     function PP.triumph_plan(pk)
         if not NartakSpells then
@@ -32309,29 +32346,50 @@ do
         end
         local hand = (State.players[pk] or {}).hand or {}
         local theirs = (State.players[_other(pk)] or {}).mastery or 0
-        local best, best_gain, best_repl = nil, nil, nil
+        local act = State.current_activation
+        local active_id = act and act.unit_id
+        local best, best_key, best_repl = nil, nil, nil
+        ---Is key `k` better than `b` ({ kit, idle, gain }, each larger = better)?
+        local function better(k, b)
+            if b == nil then
+                return true
+            end
+            for i = 1, 3 do
+                if k[i] ~= b[i] then
+                    return k[i] > b[i]
+                end
+            end
+            return false
+        end
         for _, aid in ipairs(_m7_own_units(pk)) do
             local a = State.units[aid]
             local cost = Config.printed_echo_cost(a.card_name)
             local maxhp = tonumber(a.max_health) or 0
             local damaged = maxhp > 0 and (tonumber(a.health) or 0) <= maxhp * Bot.TRIUMPH_DAMAGED
+            local active = aid == active_id
             if
                 (damaged or cost <= Bot.TRIUMPH_CHEAP)
                 and NartakSpells.triumph_ally_refusal(aid, pk) == nil
                 and theirs + cost < (Config.MASTERY_TO_WIN or math.huge)
+                and not (active and (tonumber(act.ap) or 0) > 0)
             then
-                local repl, rc = nil, cost
+                local repl, rc, rkit = nil, cost, nil
                 for _, name in ipairs(hand) do
                     local c = Config.printed_echo_cost(name)
-                    if
-                        NartakSpells.triumph_fits(name, aid) and (c > rc or (c == rc and repl ~= nil and name < repl))
-                    then
-                        repl, rc = name, c
+                    local relic_ok, kit_ok = PP.triumph_kit_fit(name, a)
+                    if NartakSpells.triumph_fits(name, aid) and c > cost and relic_ok then
+                        local k = kit_ok and 1 or 0
+                        local take = repl == nil or k > rkit or (k == rkit and (c > rc or (c == rc and name < repl)))
+                        if take then
+                            repl, rc, rkit = name, c, k
+                        end
                     end
                 end
-                local gain = repl and (rc - cost) or nil
-                if gain and (best_gain == nil or gain > best_gain) then
-                    best, best_gain, best_repl = aid, gain, repl
+                if repl then
+                    local key = { rkit, active and 0 or 1, rc - cost }
+                    if better(key, best_key) then
+                        best, best_key, best_repl = aid, key, repl
+                    end
                 end
             end
         end
@@ -32341,7 +32399,7 @@ do
         return {
             picks = { best },
             cards = { [2] = best_repl },
-            value = best_gain,
+            value = best_key[3],
             why = "triumph: " .. tostring(best) .. " -> " .. tostring(best_repl),
         }
     end

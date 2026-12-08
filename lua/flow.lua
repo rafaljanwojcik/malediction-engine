@@ -1405,6 +1405,11 @@ local function _sweep(after)
         end
         local ok, err
         if mid then
+            -- S209 review fix (F6): a Triumph Over Weakness defeat caught mid-way
+            -- loses its replacement (no successor is seeded here): say so.
+            if NartakSpells and NartakSpells.reload_settle_notice then
+                pcall(NartakSpells.reload_settle_notice, u)
+            end
             ok, err = pcall(Combat.process_defeat, uid, nil, next_once, { reload_settle = true })
         else
             ok, err = pcall(Combat.process_defeat, uid, nil, next_once)

@@ -488,6 +488,16 @@ Spells.DEFINITIONS[NartakSpells.TRIUMPH] = {
     },
 }
 
+---Is `name` in `pk`'s hand?
+local function _in_hand(pk, name)
+    for _, c in ipairs((State.players[pk] or {}).hand or {}) do
+        if c == name then
+            return true
+        end
+    end
+    return false
+end
+
 Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key, resolver_done)
     local ally_id = targets and targets[1]
     local why = NartakSpells.triumph_ally_refusal(ally_id, player_key)
@@ -501,14 +511,7 @@ Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key,
     local repl = targets[2]
     local successor = nil
     if type(repl) == "string" and repl ~= "" then
-        local in_hand = false
-        for _, c in ipairs((State.players[player_key] or {}).hand or {}) do
-            if c == repl then
-                in_hand = true
-                break
-            end
-        end
-        if not in_hand then
+        if not _in_hand(player_key, repl) then
             _say(repl .. " is not deployed: it is not in your hand.", AMBER)
         elseif not NartakSpells.triumph_fits(repl, ally_id) then
             _say(
@@ -522,6 +525,11 @@ Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key,
             )
         else
             successor = { owner = player_key, card_name = repl, source = NartakSpells.TRIUMPH }
+            -- Review fix F4: will the replacement take the place? Its card still in hand and room at the centre
+            -- (ConvokeFallen.deploy_in_place's own checks). Convoke Fallen reads it: offered only when it will not.
+            function successor.can_take_place(dead_id, dead_unit)
+                return _in_hand(player_key, repl) and ConvokeFallen.place_point(dead_id, dead_unit) ~= nil
+            end
             function successor.run(dead_id, dead_unit)
                 local new_id, fail, moved, refused = ConvokeFallen.deploy_in_place({
                     pk = player_key,
@@ -557,6 +565,10 @@ Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key,
             end
         end
     end
+    -- Review fix F6: a reload landing on a defeat trigger's prompt finishes this defeat through Flow's sweep, which
+    -- seeds no successor. This mark rides the save (the unit is serialized State) so the reload can say so
+    -- (NartakSpells.reload_settle_notice); the unit and the mark leave together when the defeat finishes.
+    ally._triumph_in_flight = { by = player_key, replacement = successor and repl or nil }
     -- A real defeat: the async arm (on_unit_defeated, the opponent's mastery, the kit sweep, the activation's
     -- teardown when the ally is the active unit). The successor runs inside it, before the sweep.
     Combat.process_defeat(ally_id, nil, function()
@@ -565,4 +577,35 @@ Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key,
         end
     end, { successor = successor })
     return resolver_done ~= nil or nil
+end
+
+---Review fix F6: the reload notice for a Triumph defeat caught mid-way (a defeat trigger's prompt was pending): Flow's
+---defeat sweep finishes the defeat (no successor), so the replacement is not deployed and stays in the hand, and the
+---spell does not finish -- the open cast tail puts the card in the discard, the echo stays spent (the stage 10 notice
+---for a cast caught mid-flight). Called by Flow's sweep with the unit before its settle; prints nothing for a unit
+---without the mark.
+---@param unit table the unit being settled
+function NartakSpells.reload_settle_notice(unit)
+    local mark = type(unit) == "table" and unit._triumph_in_flight or nil
+    if type(mark) ~= "table" or not printToAll then
+        return
+    end
+    local pdata = mark.by and State.players and State.players[mark.by]
+    local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+    local dead = tostring(unit.card_name or "the ally")
+    local what
+    if type(mark.replacement) == "string" then
+        what = dead .. " is defeated, but " .. mark.replacement .. " is not deployed and stays in the hand"
+    else
+        what = dead .. " is defeated"
+    end
+    printToAll(
+        "Reloaded: "
+            .. who
+            .. NartakSpells.TRIUMPH
+            .. " was caught mid-defeat by the reload: "
+            .. what
+            .. "; the spell does not finish (the card is in the discard, its echo stays spent).",
+        AMBER
+    )
 end

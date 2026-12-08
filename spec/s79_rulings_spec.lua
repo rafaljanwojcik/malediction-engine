@@ -21,11 +21,16 @@ require("actions")
 require("endgame")
 require("effects.spells")
 require("effects.spells_swift")
+-- S209 review fix (F1): every spell file the build loads, so the QK4' fence below sees every definition.
+require("effects.pack_spells_a")
+require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.legacies")
 require("effects.skills")
 require("effects.mystic_reverberation")
 require("effects.necrophage")
 require("effects.soul_mimicry")
+require("effects.convoke")
 require("terrain")
 require("placement")
 require("hud_compat")
@@ -234,9 +239,11 @@ describe("S79 rulings -- QK-a: a quickened channel is neither blocked by nor cou
 
     -- QK4 (the proactive-swift door) is NOT writable: `_proactive_swift_after_payment`
     -- is reached only when `_swift_resolvers[def.effect]` exists, and no channel --
-    -- quickened or not -- has a swift resolver (both quickened channels resolve in
-    -- effects/spells.lua). Its channel branch is dead code; this fence makes the
-    -- day a channel gains a swift resolver go red, so that door gets its own cover.
+    -- quickened or not -- has a swift resolver (the quickened channels resolve in
+    -- effects/spells.lua and effects/nartak_spells.lua). Its channel branch is dead
+    -- code; this fence makes the day a channel gains a swift resolver go red, so
+    -- that door gets its own cover. (S209 review fix F1: the branch marks the
+    -- channel played all the same, s209_for_hates_sake_spec FH2.)
     it("QK4'. fence: no channel reaches the proactive-swift door (no channel has a swift resolver)", function()
         local quickened = 0
         for name, def in pairs(Spells.DEFINITIONS) do
@@ -249,7 +256,8 @@ describe("S79 rulings -- QK-a: a quickened channel is neither blocked by nor cou
                 assert.are.equal("channel", card and card.card_type, name)
             end
         end
-        assert.are.equal(2, quickened)
+        -- Consume Carcass, Ravenous Swarm, For Hate's Sake (S209)
+        assert.are.equal(3, quickened)
     end)
 end)
 

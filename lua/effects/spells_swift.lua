@@ -4438,6 +4438,10 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     end
     -- SS-a (S79 F1): the per-seat record, unconditionally.
     Spells.mark_spell_played(player_key)
+    -- S209 review fix (F1): a channel played here counts for For Hate's Sake's
+    -- Quicken, as at the channel door. No channel reaches this door today (s79
+    -- QK4'); a swift is never marked (mark_channel_played reads the card type).
+    Spells.mark_channel_played(player_key, card.card_type)
     -- S74 (register S-21): the proactive swift spends the Spell Focus discount
     -- it was priced with, after the payment -- exactly as the channel door.
     Spells.consume_spell_focus(player_key)

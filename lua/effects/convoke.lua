@@ -249,6 +249,22 @@ local function _dock(new_id, att)
     end
 end
 
+---S209 review fix (F4): the point a unit taking `dead_id`'s place deploys at --
+---ConvokeFallen.find_point at the defeated unit's centre, the defeated unit
+---excluded, the unclaimed base radius -- or nil (no room). Read by
+---ConvokeFallen.deploy_in_place and by Triumph Over Weakness's probe
+---(`can_take_place`).
+---@param dead_id string
+---@param dead_unit table|nil
+---@return table|nil point
+function ConvokeFallen.place_point(dead_id, dead_unit)
+    local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
+    if type(cx) ~= "number" or type(cz) ~= "number" then
+        return nil
+    end
+    return ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
+end
+
 ---S209: deploy `spec.card_name` for `spec.pk` in the defeated unit's place --
 ---Convoke Fallen's rules (CF-c / CF-d), shared with Triumph Over Weakness
 ---(effects/nartak_spells.lua): the point (ConvokeFallen.find_point, the
@@ -267,11 +283,7 @@ end
 ---@return string[] refused
 function ConvokeFallen.deploy_in_place(spec)
     local pk, card_name, dead_id, dead_unit = spec.pk, spec.card_name, spec.dead_id, spec.dead_unit
-    local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
-    local point = nil
-    if type(cx) == "number" and type(cz) == "number" then
-        point = ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
-    end
+    local point = ConvokeFallen.place_point(dead_id, dead_unit)
     if not point then
         return nil, "no_room", {}, {}
     end
@@ -428,6 +440,45 @@ function ConvokeFallen.successor(pk, card_name, rank)
     return s
 end
 
+---S209 review fix (F4): the successor the defeat's caller seeded into
+---`data.in_place` (Triumph Over Weakness) that will take `uid`'s place: one
+---whose `can_take_place(uid, unit)` probe says yes (a seeded successor without
+---a probe is read as taking it). Convoke Fallen's own entries are skipped. Nil
+---when none will.
+---@param data table the on_unit_defeated payload
+---@param uid string
+---@param unit table
+---@return table|nil successor
+function ConvokeFallen._seeded_taker(data, uid, unit)
+    for _, s in ipairs(type(data.in_place) == "table" and data.in_place or {}) do
+        if type(s) == "table" and s.source ~= ConvokeFallen.SKILL then
+            if type(s.can_take_place) ~= "function" then
+                return s
+            end
+            local ok, yes = pcall(s.can_take_place, uid, unit)
+            if ok and yes then
+                return s
+            end
+        end
+    end
+    return nil
+end
+
+---"Mashr's place is already taken by Triumph Over Weakness -- Convoke Fallen is not offered."
+---@param s table|nil the seeded successor (ConvokeFallen._seeded_taker)
+---@param uid string
+---@param unit table
+function ConvokeFallen._say_place_taken(s, uid, unit)
+    _say(
+        "[Convoke Fallen] "
+            .. tostring(unit.card_name or uid)
+            .. "'s place is already taken by "
+            .. tostring(s and s.source or "another unit")
+            .. " -- Convoke Fallen is not offered.",
+        AMBER
+    )
+end
+
 ---The listener body for the seat `pk`.
 ---@param pk string
 ---@param data table the on_unit_defeated payload
@@ -474,17 +525,17 @@ function ConvokeFallen._on_unit_defeated(pk, data)
         return
     end
     -- S209: a successor the defeat's own caller seeded (Triumph Over Weakness,
-    -- Combat.process_defeat's opts.successor) already takes this unit's place:
-    -- there is no place left to deploy into, so nothing is searched.
-    if #data.in_place > 0 then
-        _say(
-            "[Convoke Fallen] "
-                .. tostring(unit.card_name or uid)
-                .. "'s place is already taken by "
-                .. tostring(data.in_place[1].source or "another unit")
-                .. " -- Convoke Fallen is not offered.",
-            AMBER
-        )
+    -- Combat.process_defeat's opts.successor) that WILL take this unit's place:
+    -- there is no place left to deploy into, so nothing is searched. Review
+    -- fix F4 (builder's ruling): only when it will -- the seeded successor's
+    -- `can_take_place` probe (its card still in hand, room at the centre). When
+    -- it will not, Convoke Fallen is offered as on any defeat and its successor
+    -- goes after the seeded one (process_defeat runs a later successor only when
+    -- the earlier ones deployed nothing). Read here and again when the offer is
+    -- raised (a trigger drained before it may have changed the hand or the board).
+    local taker = ConvokeFallen._seeded_taker(data, uid, unit)
+    if taker then
+        ConvokeFallen._say_place_taken(taker, uid, unit)
         return
     end
     local card_name = unit.card_name
@@ -503,6 +554,13 @@ function ConvokeFallen._on_unit_defeated(pk, data)
         end
         local names = ConvokeFallen.eligible(pk, rank)
         if not live() or #names == 0 then
+            finish()
+            return
+        end
+        -- Review fix F4: the seeded successor's probe again, now.
+        local now_taker = ConvokeFallen._seeded_taker(data, uid, unit)
+        if now_taker then
+            ConvokeFallen._say_place_taken(now_taker, uid, unit)
             finish()
             return
         end

@@ -269,8 +269,8 @@ a field the view sets is not shown until `scripts/agent_bridge/core.py` prints i
 (checked, stage 13, For Hate's Sake) A condition is a branch of `Spells.quicken_holds(pk, def)` named by
 `def.quicken.condition`, reading a record on the activation (it ends with the activation and rides a save). Record it
 at the door where the event happens, per seat when the text says whose (`channels_played_by`,
-`Spells.mark_channel_played`: the channel door `_cast_after_payment` and Spell Recall; no channel reaches the
-proactive swift door, `spec/s79_rulings_spec.lua` QK4'). Everything else inherits: the channel-limit skip and the
+`Spells.mark_channel_played`: the channel door `_cast_after_payment`, Spell Recall, and the proactive swift door's
+channel branch, which no channel reaches today, `spec/s79_rulings_spec.lua` QK4'). Everything else inherits: the channel-limit skip and the
 owner's-activation skip in `can_play_spell`, the quiet-point list (`SpellsSwift.proactive_window_swifts`) and the
 agent's `AB.window_triggers` (add the field to its `castable_without` list so the window says why the card is
 castable). The bot's quiet-point policy (`Bot.proactive_swift_choice`) casts a quickened card only on a plan.

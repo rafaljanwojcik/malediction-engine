@@ -3235,8 +3235,11 @@ end
 ---activation (`channels_played_by`), so it ends with the activation and rides
 ---a reload. Called once the channel is PLAYED (paid): the channel door
 ---(`_cast_after_payment`, which every channel takes -- a quickened one cast at
----the quiet point too: no channel reaches the proactive swift door, s79 QK4')
----and Spell Recall (effects/skills.lua). A cancelled
+---the quiet point too: no channel reaches the proactive swift door, s79 QK4'),
+---the proactive swift door's channel branch all the same (review fix F1, so a
+---channel that one day reaches it still counts) and Spell Recall
+---(effects/skills.lua). Any seat: a channel the NON-active seat plays counts for
+---it too (review fix F3). A cancelled
 ---channel was still played; a swift never counts; a Mystic Reverberation copy is
 ---never played (it is a copy), so no door reaches here for it.
 ---@param player_key string|nil

@@ -663,6 +663,11 @@ grant's gates in `Phases._run_granted_ap_action` / `Phases._granted_charge_shift
   seat on the activation (`channels_played_by`), so it ends with the activation and survives a reload. A channel counts
   once played: a cancelled one counts, and so does one played through Spell Recall or a free cast (every channel takes
   the channel door). A swift does not count; a Mystic Reverberation copy is not played, so it does not count either.
+  A channel played by EITHER seat counts for that seat, the non-active one too (review fix F3): when Blue plays a
+  quickened channel (Consume Carcass, Ravenous Swarm, For Hate's Sake) in Red's activation, Red's own For Hate's Sake
+  is then quickened, so Red may play it in that activation as an extra channel (not blocked by, and not counting
+  toward, the one-channel limit). Red's own unit is the active one, so only the base mode exists: an ally attacks.
+  The proactive swift door marks a channel too, although no channel reaches it today (review fix F1).
 - **Quickened**, the card is offered where Consume Carcass and Ravenous Swarm are (the non-active seat's quiet point)
   and does not count against the channel limit. With an active ENEMY, the grant is ONE action out of both modes: an
   attack on any enemy (the base mode), or an attack or a charge against the active enemy. No move, no skill, no shift;
@@ -700,11 +705,32 @@ Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`
 - **The kit**: every attachment moves to the new unit, a relic included (a relic that moved was never dropped, so no
   husk and no relic-loss penalty). One the new unit cannot carry goes where a defeat sends it.
 - **A Mashr defeated by Triumph with a replacement**: its own Convoke Fallen is not offered (the place is taken). With
-  no replacement chosen, Convoke Fallen is offered as for any defeat.
+  no replacement chosen, Convoke Fallen is offered as for any defeat. Review fix F4 (builder's ruling): the
+  replacement takes the place only when it can. If Triumph's deploy will fail (its card is no longer in the hand, or
+  there is no room within 1"), the defeated unit's own Convoke Fallen is offered as on any defeat, and its unit
+  deploys only if Triumph's did not. This is judged when the defeat's triggers are offered and again when Convoke's
+  offer is raised (`can_take_place` on Triumph's successor, read by `ConvokeFallen._seeded_taker`). With no room,
+  neither deploys and both say so. As built, a deploy that fails after that (a trigger resolved later changed the
+  hand or the board, or the deploy itself failed) is not followed by a Convoke offer: the offer cannot be raised
+  inside the defeat's mastery-to-removal steps without breaking the reload settle.
 - **The active unit**: its activation ends and is handed off; the new unit does not inherit it.
+- **A reload during the defeat** (a defeat trigger's prompt was up, such as Death's Whisper's): the reload finishes
+  the defeat without the replacement (review fix F6). The unit is defeated, the replacement is not deployed and stays
+  in the hand, and the spell does not finish (the card is in the discard, its echo stays spent). The reload says so:
+  "Reloaded: Red's Triumph Over Weakness was caught mid-defeat by the reload: ...".
+- **Hidden information** (review fix F8, as built; flagged for the owner): the replacement is named when the spell is
+  cast, as Decree of Valcaris names its card, so a Triumph that is then cancelled (Spellbreaker) has shown that hand
+  card to the opponent. This follows Decree; the owner may prefer the replacement chosen at resolution instead.
+- **Discards** (review fix F0, seen live): Triumph's own steps discard nothing. The played spell reaching the pile is
+  not a discard (S160), and neither is the defeated unit's card or the deployed hand card. A seat with Effigy of Chaos
+  (In'Gor's deck) gains 2 echo through Cursed Resolve when the defeat triggers Chaotic Impulse and the revealed card
+  is not a spell ("Otherwise, discard it" is an effect's discard): 10 echo, Triumph paid, ends at 9. Correct play.
 - **The bot** (Normal and Hard, key `plan_gaps`; never Easy) casts it only for a DAMAGED (health at most a third of its
   max) or CHEAP (cost at most 2) ally, never the Seeker or a borrowed unit, never when the mastery paid would reach the
   winning total, and only with a hand unit that fits and costs strictly more (the costliest such; `PP.triumph_plan`).
+  Review fix F5: never a relic carrier unless the replacement can equip the relic (a Clumsy unit cannot); a
+  replacement that keeps the whole kit is preferred to a costlier one that drops an item, and so is an ally whose kit
+  its replacement keeps; never the bot's own active unit while it has AP left, and a non-active ally is preferred.
 - **The agent view** notes, for the seat's own cast step only: per ally, the cost cap and the legal replacements in
   hand, and that the defeat is certain and pays the opponent mastery (`AB.last_spells_notes`). The opponent never sees
   the candidates.

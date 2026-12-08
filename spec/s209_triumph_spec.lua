@@ -489,6 +489,178 @@ describe("S209 TW2 -- the resolution", function()
 end)
 
 -- =========================================================================
+describe("S209 TW-F4 -- Convoke Fallen when Triumph's replacement cannot take the place (review fix F4)", function()
+    local DEAD = "Dead-at-Arms" -- a Fallen basic: Mashr's Convoke Fallen may fetch it
+
+    it("the replacement's card is gone by the defeat: Convoke Fallen is offered and deploys", function()
+        board()
+        State.players.player1.deck = { DEAD }
+        -- an earlier defeat trigger takes the Shaman out of the hand (the resolver had seeded it)
+        Events.on("on_unit_defeated", function(p)
+            if p.unit_id == "m" then
+                local hand = State.players.player1.hand
+                for i = #hand, 1, -1 do
+                    if hand[i] == SHAMAN then
+                        table.remove(hand, i)
+                    end
+                end
+            end
+        end, { source_id = "spec:s209:take_shaman", priority = 1 })
+        cast("player1", { "m", SHAMAN })
+        local d = State.pending_decision
+        assert.are.equal("convoke_fallen", d and d.type, chat())
+        State.resolve_decision({ card_name = DEAD })
+        assert.is_nil(State.units.m)
+        assert.are.equal(0, #units_named("player1", SHAMAN))
+        assert.are.equal(1, #units_named("player1", DEAD), chat())
+        assert.is_truthy(chat():find("Spirit Shaman is not deployed (gone)", 1, true), chat())
+        assert.is_truthy(chat():find("[Convoke Fallen] Mashr is replaced by Dead-at-Arms", 1, true), chat())
+        assert.is_falsy(chat():find("Convoke Fallen is not offered", 1, true), chat())
+    end)
+
+    it("no room: Convoke Fallen is offered; nothing deploys and both say so", function()
+        board({ m_pos = { 14.4, 1, 14.4 }, m_radius = 0.5 })
+        card_unit("b", "player2", { 13.2, 1, 13.2 }, RAIDER)
+        State.players.player1.deck = { DEAD, HEAL }
+        cast("player1", { "m", SHAMAN })
+        local d = State.pending_decision
+        assert.are.equal("convoke_fallen", d and d.type, chat())
+        State.resolve_decision({ card_name = DEAD })
+        assert.is_nil(State.units.m)
+        assert.are.equal(0, #units_named("player1", SHAMAN))
+        assert.are.equal(0, #units_named("player1", DEAD))
+        assert.are.equal(1, count(State.players.player1.hand, SHAMAN), "the Shaman stays in hand")
+        assert.are.equal(1, count(State.players.player1.deck, DEAD), "Dead-at-Arms stays in the deck")
+        assert.is_truthy(chat():find("there is no room for Spirit Shaman", 1, true), chat())
+        assert.is_truthy(chat():find("[Convoke Fallen] there is no room for Dead-at-Arms", 1, true), chat())
+    end)
+
+    -- Review fix F7: the shared helper's "deploy_failed" (moved by the S209 refactor): the card goes back to the
+    -- deck's bottom and the searched deck is shuffled (CF-e), nothing deploys.
+    it("Convoke's deploy fails: the card goes back to the deck and the deck is shuffled", function()
+        board()
+        State.players.player1.deck = { DEAD, HEAL }
+        cast("player1", { "m", "" })
+        assert.are.equal("convoke_fallen", State.pending_decision and State.pending_decision.type, chat())
+        local shuffled = {}
+        local real_shuffle, real_deploy = Phases.shuffle_deck_if_synced, Spells._deploy_unit
+        Phases.shuffle_deck_if_synced = function(pk, why)
+            shuffled[#shuffled + 1] = pk .. ": " .. tostring(why)
+        end
+        Spells._deploy_unit = function()
+            return nil
+        end
+        local ok, err = pcall(State.resolve_decision, { card_name = DEAD })
+        Phases.shuffle_deck_if_synced, Spells._deploy_unit = real_shuffle, real_deploy
+        assert(ok, err)
+        assert.is_nil(State.units.m)
+        assert.are.equal(0, #units_named("player1", DEAD))
+        assert.are.equal(1, count(State.players.player1.deck, DEAD), "back in the deck")
+        assert.are.equal(DEAD, State.players.player1.deck[#State.players.player1.deck], "on the bottom")
+        assert.are.same({ "player1: [Convoke Fallen] the deck was searched" }, shuffled)
+    end)
+
+    it(
+        "read again when the offer is raised: an earlier trigger made room -- Triumph takes the place, no offer",
+        function()
+            board({ m_pos = { 14.4, 1, 14.4 }, m_radius = 0.5 })
+            card_unit("b", "player2", { 13.2, 1, 13.2 }, RAIDER)
+            State.players.player1.deck = { DEAD, HEAL }
+            -- a trigger drained before Convoke's offer moves the blocker away (as a push would)
+            Events.on("on_unit_defeated", function(p)
+                if p.unit_id == "m" and type(p.continuations) == "table" then
+                    table.insert(p.continuations, 1, function(done)
+                        State.units.b.position = { 0, 1, 20 }
+                        done()
+                    end)
+                end
+            end, { source_id = "spec:s209:make_room", priority = 1 })
+            cast("player1", { "m", SHAMAN })
+            assert.is_nil(State.pending_decision, "no convoke_fallen offer: " .. chat())
+            assert.are.equal(1, #units_named("player1", SHAMAN), chat())
+            assert.are.equal(1, count(State.players.player1.deck, DEAD), "the deck was not searched")
+            assert.is_truthy(chat():find("Convoke Fallen is not offered", 1, true), chat())
+        end
+    )
+end)
+
+-- =========================================================================
+describe("S209 TW-F0 -- what Triumph discards (review fix F0: In'Gor's 10 -> 9 echo seen live)", function()
+    local SCENTHOUND = "Hunter's Scenthound" -- basic, 2 echo, Clumsy
+    local PUMMELER = "Anga Pummeler" -- basic, 4 echo
+    local BOAR = "Cursehost Boar" -- a unit card: Chaotic Impulse discards it from the deck top
+
+    local function spy()
+        local seen = {}
+        Events.on("on_card_discarded", function(d)
+            seen[#seen + 1] = tostring(d.card_name) .. "/" .. tostring(d.source)
+        end, { source_id = "spec:s209:discards", priority = 1 })
+        return seen
+    end
+
+    it("Triumph's own steps discard nothing: Cursed Resolve alone, 10 -> 7 (only the spell's pile entry)", function()
+        board({ m_card = SCENTHOUND, hand = { TRIUMPH, PUMMELER } })
+        State.players.player1.deck = { BOAR, HEAL }
+        Legacies.register("player1", "Cursed Resolve")
+        local seen = spy()
+        cast("player1", { "m", PUMMELER })
+        assert.are.equal(1, #units_named("player1", PUMMELER), chat())
+        -- the played spell reaches the pile (source spell_played: not a discard); the defeated unit's card and the
+        -- deployed hand card fire no discard at all
+        assert.are.same({ TRIUMPH .. "/spell_played" }, seen)
+        assert.are.equal(7, State.players.player1.echo)
+    end)
+
+    it(
+        "the live 9: Effigy of Chaos -- Chaotic Impulse discards the revealed unit card, Cursed Resolve pays 2",
+        function()
+            board({ m_card = SCENTHOUND, hand = { TRIUMPH, PUMMELER } })
+            State.players.player1.deck = { BOAR, HEAL }
+            Legacies.register("player1", "Cursed Resolve")
+            Legacies.register("player1", "Chaotic Impulse")
+            local seen = spy()
+            cast("player1", { "m", PUMMELER })
+            assert.are.same({ BOAR .. "/chaotic_impulse", TRIUMPH .. "/spell_played" }, seen)
+            assert.are.equal(9, State.players.player1.echo, "10 - 3 + 2: an effect-ordered discard (S160 W1)")
+            assert.are.same({ HEAL }, State.players.player1.deck, "the Boar left the deck top")
+        end
+    )
+end)
+
+-- =========================================================================
+describe("S209 TW-F2 -- the asynchronous resolver: a defeat trigger's prompt holds the cast", function()
+    local INGOR = "In'Gor, the Spiritbound" -- Death's Whisper: a unit defeated within 6"
+
+    it(
+        "Death's Whisper pauses the defeat: the spell stays in flight until the defeat and the replacement finish",
+        function()
+            board()
+            card_unit("ig", "player1", { 13, 1, 10 }, INGOR)
+            Legacies.register("player1", "Death's Whisper")
+            local order = {}
+            Events.on("on_spell_resolved", function(p)
+                if p.card_name == TRIUMPH then
+                    order[#order + 1] = "resolved:" .. tostring(#units_named("player1", SHAMAN))
+                end
+            end, { source_id = "spec:s209:resolved" })
+            local got = cast("player1", { "m", SHAMAN })
+            local d = State.pending_decision
+            assert.are.equal("deaths_whisper", d and d.type, chat())
+            assert.are.equal(0, #got, "the cast has not finished")
+            assert.are.same({}, order, "on_spell_resolved waits")
+            assert.is_table(State.units.m, "the defeat is paused")
+            assert.are.equal(0, #units_named("player1", SHAMAN), "the replacement waits for the defeat")
+            assert.are.equal(0, count(State.players.player1.discard, TRIUMPH), "the card is still resolving")
+            State.resolve_decision({ place = "top" })
+            assert.are.equal(1, #got, chat())
+            assert.is_nil(State.units.m)
+            assert.are.same({ "resolved:1" }, order, "resolved once, after the replacement was deployed")
+            assert.are.equal(1, count(State.players.player1.discard, TRIUMPH))
+        end
+    )
+end)
+
+-- =========================================================================
 describe("S209 TW3 -- reactions, the ban, reload", function()
     it("Spellbreaker cancels it: nothing defeated, the card stays in hand (control: declined, the defeat)", function()
         local function run(answer)
@@ -526,6 +698,58 @@ describe("S209 TW3 -- reactions, the ban, reload", function()
         State.current_activation.speak_no_evil = { unit_id = "a", by = "player2" }
         assert.are.equal(Spells.SPEAK_NO_EVIL_REASON, Spells.can_play_spell("player1", TRIUMPH).reason)
     end)
+
+    it(
+        "a reload at a defeat trigger's prompt mid-defeat: defeated, the replacement stays in hand, and it says so",
+        function()
+            local store, n = {}, 0
+            local function deep(v)
+                if type(v) ~= "table" then
+                    return v
+                end
+                local out = {}
+                for k, x in pairs(v) do
+                    out[k] = deep(x)
+                end
+                return out
+            end
+            _G.JSON.encode = function(v)
+                n = n + 1
+                store["S209TMJSON#" .. n] = deep(v)
+                return "S209TMJSON#" .. n
+            end
+            _G.JSON.decode = function(s)
+                return deep(store[s])
+            end
+            board()
+            State.players.player1.color = "Red"
+            card_unit("ig", "player1", { 13, 1, 10 }, "In'Gor, the Spiritbound")
+            Legacies.register("player1", "Death's Whisper")
+            cast("player1", { "m", SHAMAN })
+            assert.are.equal("deaths_whisper", State.pending_decision and State.pending_decision.type, chat())
+            local saved = onSave()
+            Flow._record = nil
+            Events.restore(PRISTINE_EVENTS)
+            EffectRegistry.reset()
+            State.init()
+            said = {}
+            onLoad(saved)
+            assert.is_nil(State.units.m, "the defeat was finished by the reload")
+            assert.are.equal(0, #units_named("player1", SHAMAN), "nothing deployed")
+            assert.are.equal(1, count(State.players.player1.hand, SHAMAN), "the replacement stays in hand")
+            assert.are.equal(1, count(State.players.player1.discard, TRIUMPH))
+            assert.are.equal(7, State.players.player1.echo)
+            assert.is_truthy(
+                chat():find(
+                    "Reloaded: Red's Triumph Over Weakness was caught mid-defeat by the reload: Mashr is defeated, but "
+                        .. "Spirit Shaman is not deployed and stays in the hand; the spell does not finish",
+                    1,
+                    true
+                ),
+                chat()
+            )
+        end
+    )
 
     it("a reload at the replacement prompt (the walk): nothing paid, nothing defeated, the hand intact", function()
         local store, n = {}, 0

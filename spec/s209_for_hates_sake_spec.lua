@@ -335,6 +335,43 @@ describe("S209 FH2 -- the Quicken condition: an opponent played a channel this a
         assert.is_false(Spells.quicken_holds("player2", def()))
     end)
 
+    -- Review fix F1: no channel reaches the proactive swift door today (s79 QK4'), so the door's channel branch is
+    -- reached here by giving Healing Light a swift resolver for the test only. A channel played there counts.
+    it("a channel through the proactive swift door counts (the door's channel branch marks it)", function()
+        board()
+        local eff = Spells.DEFINITIONS[HEAL].effect
+        assert.is_nil(SpellsSwift._swift_resolvers[eff], "fixture: no channel has a swift resolver")
+        local reached = 0
+        SpellsSwift._swift_resolvers[eff] = function()
+            reached = reached + 1
+        end
+        local ok, err = pcall(cast, "player1", HEAL, { "r2" })
+        SpellsSwift._swift_resolvers[eff] = nil
+        assert(ok, err)
+        assert.are.equal(1, reached, "the proactive swift door resolved it: " .. chat())
+        assert.is_true((State.current_activation.channels_played_by or {}).player1 == true)
+        assert.is_true(Spells.quicken_holds("player2", def()))
+    end)
+
+    -- Review fix F3: a channel the NON-active seat plays counts for that seat too.
+    it("Blue's quickened channel in Red's activation counts: Red holds Quicken for its own For Hate's Sake", function()
+        board({ red_hand = { HEAL, FHS } })
+        cast("player1", HEAL, { "r2" })
+        assert.is_false(Spells.quicken_holds("player1", def()), "control: before Blue's channel")
+        assert.are.equal(
+            "already played a channel this activation",
+            Spells.can_play_spell("player1", FHS).reason,
+            "control: Red's limit is spent"
+        )
+        quick_cast("x")
+        State.resolve_decision("end_granted")
+        assert.is_true(State.current_activation.channels_played_by.player2)
+        assert.is_true(Spells.quicken_holds("player1", def()))
+        -- Red may now play its own For Hate's Sake as an extra channel (quickened), in the base mode
+        assert.is_true(Spells.can_play_spell("player1", FHS).valid)
+        assert.is_nil(NartakSpells.hates_sake_enemy("player1"), "Red's own unit is active: no active enemy")
+    end)
+
     it("the record is the activation's: the next activation starts without it", function()
         board()
         cast("player1", HEAL, { "r2" })
@@ -411,6 +448,16 @@ describe("S209 FH3 -- the base mode: an ally performs an attack (Valorous Comman
         assert.is_true(g.consumed)
     end)
 
+    -- Review fix F7: the resolver re-checks that the ally is the caster's (the slot was answered earlier).
+    it("the resolver grants nothing to a unit the caster does not own (control: its own ally)", function()
+        blue_turn()
+        local resolve = Spells._resolvers["for_hates_sake"]
+        resolve(def(), { "r2" }, "player2", nil)
+        assert.is_nil(grant_of("r2"), "Red's Mashr: no grant for Blue's cast")
+        resolve(def(), { "y" }, "player2", nil)
+        assert.is_table(grant_of("y"), "control")
+    end)
+
     it("an unquickened cast counts against the channel limit (a second channel is refused)", function()
         blue_turn()
         State.players.player2.hand = { FHS, HEAL }
@@ -452,6 +499,30 @@ describe("S209 FH4 -- quickened in Red's activation: attack, or charge the activ
             assert.are.same({ "x", "y" }, target_ids("player2"))
         end
     )
+
+    -- Review fix F7: NartakSpells.can_charge's gates (Actions.granted_move_action_refusal's).
+    it("a Single Minded ally, an ally with no SPD, an SPD 0 ally: not a charge candidate (control: x is)", function()
+        for _, case in ipairs({ "control", "single_minded", "no_spd", "spd_0" }) do
+            reset_all()
+            board()
+            cast("player1", HEAL, { "r2" })
+            if case == "single_minded" then
+                table.insert(State.units.x.skills, { name = "Single Minded", level = 1 })
+                EffectRegistry.register_unit_skills("x")
+            elseif case == "no_spd" then
+                State.units.x.stats.spd = nil
+            elseif case == "spd_0" then
+                State.units.x.stats.spd = 0
+            end
+            if case == "control" then
+                assert.is_true(NartakSpells.can_charge("x", "a"), case)
+                assert.are.same({ "x", "y" }, target_ids("player2"), case)
+            else
+                assert.is_false(NartakSpells.can_charge("x", "a"), case)
+                assert.are.same({ "y" }, target_ids("player2"), case)
+            end
+        end
+    end)
 
     it("cast from the quiet point: one action, the charge on the active enemy, no move, no skill", function()
         board({ r3 = true })

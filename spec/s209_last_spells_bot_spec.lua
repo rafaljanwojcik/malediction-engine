@@ -322,6 +322,81 @@ describe("S209 LB2 -- Triumph Over Weakness", function()
 end)
 
 -- =========================================================================
+describe("S209 LB2-F5 -- Triumph's pick: the kit and the active unit (review fix F5)", function()
+    local SENTINEL = "Arcane Sentinel" -- basic, 4 echo, Clumsy
+    local AEGIS = "Guardian's Aegis" -- relic
+    local AMULET = "Amulet of Vigor" -- item
+
+    local function equip(uid, name, guid)
+        assert(EffectRegistry.equip_attachment(uid, name, guid, { reason = "play" }), "fixture: equip " .. name)
+    end
+
+    local function board(opts)
+        opts = opts or {}
+        card_unit("a", "player1", { 0, 1, 0 }, opts.a_card or RAIDER)
+        card_unit("m", "player1", { 10, 1, 10 }, MASHR)
+        if opts.m2 then
+            card_unit("m2", "player1", { -10, 1, 10 }, MASHR)
+        end
+        card_unit("e", "player2", { 25, 1, 25 })
+        State.players.player1.echo = 10
+        State.players.player1.hand = opts.hand or { TRIUMPH, SHAMAN }
+        activate("a")
+        seat("player1", "normal")
+    end
+
+    local function plan()
+        return Bot._PP.triumph_plan("player1")
+    end
+
+    it("a relic carrier: never replaced by a unit that cannot equip the relic (control: no relic)", function()
+        board({ hand = { TRIUMPH, SENTINEL } })
+        local p = plan()
+        assert.is_table(p, "control: Mashr -> Arcane Sentinel with no kit")
+        assert.are.same({ "m" }, p.picks)
+        assert.are.equal(SENTINEL, p.cards[2])
+        equip("m", AEGIS, "g_aegis")
+        assert.is_nil(plan(), "the Clumsy Sentinel cannot equip the Aegis")
+        -- a replacement that can carry it is picked instead (the Sentinel wins the 4-cost tie by name otherwise)
+        State.players.player1.hand = { TRIUMPH, SENTINEL, SHAMAN }
+        p = plan()
+        assert.is_table(p)
+        assert.are.equal(SHAMAN, p.cards[2])
+    end)
+
+    it("an item: the replacement that carries the whole kit is preferred, and so is the ally it fits", function()
+        board({ hand = { TRIUMPH, SENTINEL, SHAMAN } })
+        equip("m", AMULET, "g_amulet")
+        local p = plan()
+        assert.are.equal(SHAMAN, p.cards[2], "the Shaman keeps the Amulet; the Sentinel would drop it")
+        -- two Mashrs, only the Sentinel in hand: the one whose kit it carries (none) is the pick
+        State.units.m = nil
+        State.players.player1.hand = { TRIUMPH, SENTINEL }
+        card_unit("m", "player1", { 10, 1, 10 }, MASHR)
+        card_unit("m2", "player1", { -10, 1, 10 }, MASHR)
+        equip("m", AMULET, "g_amulet")
+        p = plan()
+        assert.are.same({ "m2" }, p.picks, "m would lose its Amulet")
+        -- control: without the Amulet the first in id order
+        EffectRegistry.unequip_attachment("m", AMULET)
+        assert.are.same({ "m" }, plan().picks)
+    end)
+
+    it("never the bot's own active unit while it has AP; a non-active ally is preferred", function()
+        board({ a_card = MASHR, hand = { TRIUMPH, SHAMAN } })
+        State.units.m = nil
+        assert.is_nil(plan(), "the active Mashr still has its AP")
+        State.current_activation.ap = 0
+        local p = plan()
+        assert.is_table(p, "control: its AP spent, it may be traded")
+        assert.are.same({ "a" }, p.picks)
+        -- a non-active ally is preferred to the spent active unit ("a" comes first in id order)
+        card_unit("m", "player1", { 10, 1, 10 }, MASHR)
+        assert.are.same({ "m" }, plan().picks)
+    end)
+end)
+
+-- =========================================================================
 describe("S209 LB3 -- the agent view", function()
     local function view(pk)
         dofile("lua/agent_view.lua")
