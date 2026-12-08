@@ -32953,7 +32953,7 @@ do
         ["Persist"] = 2,
         ["Max Health"] = 2,
         ["Nimble"] = 1,
-        ["Spell Immunity"] = 1,
+        -- (no "Spell Immunity": such a unit may ignore Lobotomy itself -- PP.spell_proof filters it out; S222 D2)
         ["Regeneration"] = 1,
     }
     Bot.LOBOTOMY_DRAWBACK = {
@@ -33042,7 +33042,8 @@ do
         end
         if not _own(a, pk) then
             local w = Bot.lobotomy_threat(active)
-            if seeker(active) or w < Bot.LOBOTOMY_MIN then
+            -- S222 second fix pass (D2): never on a unit that may ignore the spell (Spell Immunity, a Spelleater Mask)
+            if seeker(active) or PP.spell_proof(active) or w < Bot.LOBOTOMY_MIN then
                 return nil
             end
             return {
@@ -33055,13 +33056,9 @@ do
             }
         end
         local best, best_w = nil, nil
-        local ids = {}
+        -- PP.attack_now's list is sorted: with the strict > below, a tie goes to the lower id
         for _, tid in ipairs(PP.attack_now(pk, active) or {}) do
-            ids[#ids + 1] = tid
-        end
-        table.sort(ids)
-        for _, tid in ipairs(ids) do
-            if not seeker(tid) then
+            if not seeker(tid) and not PP.spell_proof(tid) then
                 local w = Bot.lobotomy_worth(tid)
                 if w >= Bot.LOBOTOMY_MIN_GUARD and (best == nil or w > best_w) then
                     best, best_w = tid, w
@@ -34586,10 +34583,7 @@ do
         end
         local total = 0
         for eid, e in pairs(State.units) do
-            -- S222 fix round (R9): an enemy under Lobotomy has no aura (the one predicate; _live_level below reads 0
-            -- for it too, from the empty registry).
-            local lost = EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(eid)
-            if e.owner ~= u.owner and e.position and (tonumber(e.health) or 0) > 0 and not lost then
+            if e.owner ~= u.owner and e.position and (tonumber(e.health) or 0) > 0 then
                 for _, sk in ipairs(e.skills or {}) do
                     local def = Templates.DEFINITIONS[sk.name]
                     if

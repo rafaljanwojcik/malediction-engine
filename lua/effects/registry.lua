@@ -181,13 +181,17 @@ end
 ---list (printed, item, relic and granted records as they stand now). Idempotent.
 ---@param unit_id string
 ---@return boolean restored
-function EffectRegistry.restore_abilities(unit_id)
+---S222 second fix pass (N1): `skip(skill)` (optional) leaves an entry of `unit.skills` unregistered -- Lobotomy's
+---restore passes the Soul Mimicry copies, which end with the same activation (SoulMimicry.restore ungrants them right
+---after), so no copy is registered and ungranted in one breath (no Max Health up-and-down, no handler churn).
+---@param skip function|nil
+function EffectRegistry.restore_abilities(unit_id, skip)
     local u = State.units and State.units[unit_id]
     if not (u and u.abilities_lost == true) then
         return false
     end
     u.abilities_lost = nil
-    EffectRegistry.register_unit_skills(unit_id)
+    EffectRegistry.register_unit_skills(unit_id, skip)
     return true
 end
 
@@ -1219,13 +1223,16 @@ end
 ---Resistance 2 UNCONDITIONAL after any reload — the bearer kept the
 ---damage reduction at full health.
 ---@param unit_id string
-function EffectRegistry.register_unit_skills(unit_id)
+function EffectRegistry.register_unit_skills(unit_id, skip)
     local unit = State.units[unit_id]
     if not unit or not unit.skills then
         return
     end
     for _, skill in ipairs(unit.skills) do
-        local name, level, granted_by, granted_type, condition
+        local name, level, granted_by, granted_type, condition = nil, nil, nil, nil, nil
+        if type(skip) == "function" and skip(skill) then
+            skill = nil
+        end
         if type(skill) == "string" then
             name = skill
             level = 1

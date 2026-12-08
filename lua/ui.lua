@@ -3213,7 +3213,10 @@ end
 -- so the line does not flicker on every sub-step. A prompt of the other seat
 -- (an `answered_by = "opponent"` slot) is not the activating seat's and paints
 -- nothing. A reaction prompt of either seat reads the generic line, never
--- "is activating".
+-- "is activating" -- and so does a SWIFT's own slot prompt (its target picker),
+-- which runs before the cast is committed and can be cancelled with nothing
+-- public (S222 second fix pass, D1: UI_Decision._is_swift_slot_prompt). A
+-- prompt before a cast is committed never names the card to the other seat.
 
 ---The one line a reaction prompt paints for the other seat.
 UI_Decision.WAITING_GENERIC_TEXT = "Waiting for the other player"
@@ -3305,6 +3308,18 @@ function UI_Decision._activating_unit_name(owner_pk)
     return unit.card_name or tostring(act.unit_id)
 end
 
+---S222 second fix pass (D1): is `d` a slot prompt (`action_select_spell_*`) of a SWIFT card? A swift is only ever
+---cast as a reaction, and its slot prompts run before the cast commits.
+---@param d table
+---@return boolean
+function UI_Decision._is_swift_slot_prompt(d)
+    if type(d.type) ~= "string" or d.type:find("^action_select_spell_") == nil or type(d.context) ~= "table" then
+        return false
+    end
+    local c = CARD_DB and CARD_DB[d.context.card_name or ""]
+    return c ~= nil and c.card_type == "swift"
+end
+
 ---What `owner_pk` is doing, for the other seat, or nil for "paint nothing".
 ---Reads the pending decision; with none, the placement turn (terrain, husks,
 ---the husk arbitration confirm).
@@ -3363,14 +3378,11 @@ function UI_Decision.waiting_text(owner_pk)
         else
             doing = "activating " .. name
         end
-    elseif
-        d.type == "action_select_spell_target"
-        and type(d.context) == "table"
-        and d.context.card_name == "Lobotomy"
-    then
-        -- S222 fix round (R7): Lobotomy is cast (public) in either seat's pass, the activating unit's opponent's
-        -- included -- a pass where "activating X" would be false. The offer before it stays generic (swift_reaction).
-        doing = "choosing which non-Seeker enemy loses all its abilities (Lobotomy)"
+    elseif UI_Decision._is_swift_slot_prompt(d) then
+        -- S222 second fix pass (D1): a swift's own prompts (its target, mode ... pickers) come BEFORE the cast is
+        -- committed and can be cancelled with nothing public (SpellsSwift's pick_opts.on_cancel): the reaction's
+        -- generic line, in either seat's pass -- never the card, and never a line that vanishes mid-reaction.
+        return UI_Decision.WAITING_GENERIC_TEXT
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then

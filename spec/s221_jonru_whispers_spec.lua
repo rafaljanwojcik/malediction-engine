@@ -665,6 +665,26 @@ describe("S221 W5 -- fix round (hidden information, the mirror, Ark's Vision, th
         assert.is_truthy(note:find("sees 1 of your deck's 1 cards", 1, true), note)
     end)
 
+    it(
+        "W5k'. the keep: the title says what is kept and what is shuffled in; the waiting seat reads the step",
+        function()
+            board()
+            State.players.player1.discard = { HEAL, LEECH }
+            State.players.player1.deck = { GARGOYLE, ATROCITY, CHIMER }
+            cast("look")
+            local d = ask("keep", "player1")
+            assert.are.equal(
+                "Whispers from the Epitaph: add one of the top 2 cards of your deck to your hand"
+                    .. " (the rest are shuffled in)",
+                d.context.title
+            )
+            assert.are.equal(
+                "Red is choosing a card to keep (Whispers from the Epitaph)",
+                UI_Decision.waiting_text("player1")
+            )
+        end
+    )
+
     it("W5k. the HUD title says what each step asks; the waiting seat reads the step", function()
         board()
         State.players.player1.discard = { HEAL }

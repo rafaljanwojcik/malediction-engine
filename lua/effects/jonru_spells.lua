@@ -860,20 +860,34 @@ Spells.DEFINITIONS[JonruSpells.LOBOTOMY] = {
 }
 
 ---The end of the loss (the activation's end, an abandoned record): the abilities come back. Said once.
----S222 fix round (R5): a unit being defeated (`_defeating`, Combat.process_defeat's guard -- the abandon runs from
----State.end_activation_if_active while the dying unit is still in State.units) gets nothing back: the mark is cleared
----and nothing is registered or said.
+---S222 fix rounds (R5, D3): a unit LEAVING PLAY gets nothing back -- a defeat, Gift of Flesh, Decree of Valcaris,
+---Deadly Bargain, a return to hand, the Everlasting Heart: each abandons the activation's records through
+---State.end_activation_if_active while the unit is still in State.units (and most after deregister_unit). The one
+---test is State.is_leaving_play: the mark is cleared, nothing is registered (no Max Health delta to a parked
+---standee) and nothing is said. A unit that left before the activation ended is not in State.units: nothing either.
 ---@param uid any
 function JonruSpells.lobotomy_end(uid)
     if type(uid) ~= "string" then
         return
     end
     local u = State.units[uid]
-    if u and u._defeating then
+    if not u then
+        return
+    end
+    if State.is_leaving_play and State.is_leaving_play(uid) then
         u.abilities_lost = nil
         return
     end
-    if EffectRegistry.restore_abilities(uid) then
+    -- S222 second fix pass (N1): a Soul Mimicry copy taken during the loss ends with this activation too, and its
+    -- restore (priority 3) ungrants it right after this one: it is not registered here at all.
+    local mark = SoulMimicry and SoulMimicry.MARK
+    local function sm_copy(skill)
+        return mark ~= nil
+            and type(skill) == "table"
+            and type(skill.granted_by) == "string"
+            and skill.granted_by:find(mark, 1, true) ~= nil
+    end
+    if EffectRegistry.restore_abilities(uid, sm_copy) then
         _say("[Lobotomy] " .. tostring(u and u.card_name or uid) .. " regains its abilities.")
     end
 end

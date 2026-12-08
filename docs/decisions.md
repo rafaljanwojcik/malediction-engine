@@ -914,6 +914,13 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
   (a line to that seat's colour). At a hot-seat table, which every game against a bot is, a private line falls back
   to the public chat, so there it names nothing; nor for a bot caster. The caster sees the card arrive in the hand;
   the public line says only "adds one of the N cards looked at". Hidden information.
+- **A prompt before a cast is committed never names the card to the other seat** (second fix pass): a swift's own
+  prompts (its target picker) come before the cast commits and can be cancelled with nothing public, so the waiting
+  seat reads "Waiting for the other player" there, in either seat's pass (`UI_Decision._is_swift_slot_prompt`), as
+  it does for the offer. Whispers' three steps come after its cast is public (the card played, the look or the
+  reveal said in chat), so they keep their named waiting lines; its mode pick reads "is activating", like any
+  channel's. The agent view already made no line for a swift's prompts before its cast (`cast_named`). Hidden
+  information.
 - **Whispers' discard prompt defaults to "none"**: a timeout or a fault exit discards nothing (the card says "may").
   Card text.
 - **Whispers with X = 0, an empty deck or an empty hand does nothing** and says so; the echo stays spent. Card text
@@ -951,10 +958,15 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
   ungrants of Necrophage, Soul Tethering, Chimer Improvement, Raptor's Lift and Graft's passive, which re-sync Max
   Health from the registry) are at priority 3 or 4. Engine rule, not a card ruling.
 - **Soul Mimicry on a lobotomized unit**: the copies go on the unit's record but do not apply (the unit has no
-  abilities); both effects end with the activation, the loss first, so the copies never apply. The chat line says
-  so. Judgment, following the order above.
-- **A unit defeated during the loss gets nothing back** (fix round): the mark is cleared, nothing is re-registered
-  and no "regains its abilities" line follows its defeat.
+  abilities); both effects end with the activation, the loss first, so the copies never apply: Lobotomy's restore
+  leaves them unregistered (`EffectRegistry.restore_abilities`' skip) and Soul Mimicry's restore then takes them off
+  the record. The chat line says so. Judgment, following the order above.
+- **A unit that leaves play during the loss gets nothing back** (fix rounds): a defeat, Gift of Flesh, Decree of
+  Valcaris, Deadly Bargain, a return to hand, the Everlasting Heart. Each ends the activation through
+  `State.end_activation_if_active`, which marks the unit as leaving (`State.is_leaving_play`) while the
+  activation's records are dropped: the mark is cleared, nothing is re-registered (no Max Health change on a
+  parked standee) and no "regains its abilities" line is said. A non-active lobotomized unit still gets its
+  abilities back when the active unit leaves play.
 - **Catch-up grants that do not stack** (Undying Will's Persist, Umberland Lantern's Flying and Phasing) read the
   unit's own record while it is lobotomized (`EffectRegistry.holds_skill`), so a unit that prints the ability gets
   no second copy; a unit without it gets the grant on its record, which applies after the restore. Judgment.
@@ -965,8 +977,9 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
   and attack auras by `Bot.LOBOTOMY_OFFENSE`, Regeneration by the HP it would recover, drawbacks -2; its defences
   count nothing) and casts at 4 or more; on its OWN activation it values the defences (`Bot.LOBOTOMY_GUARD`) of the
   enemies its unit can attack now and takes the highest, at 3 or more. A Truestone Exemplar merely activating is not
-  worth the card. Holding Speak no Evil too, Speak no Evil comes first when it applies. Easy keeps its generic
-  answers. Judgment calls, not rules.
+  worth the card. Holding Speak no Evil too, Speak no Evil comes first when it applies. Never on a unit that may
+  ignore the spell (Spell Immunity, a Spelleater Mask: `PP.spell_proof`), in either pass, and Spell Immunity adds
+  no defensive worth (second fix pass). Easy keeps its generic answers. Judgment calls, not rules.
 
 ## Design calls
 

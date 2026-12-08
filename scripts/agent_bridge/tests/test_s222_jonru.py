@@ -55,6 +55,16 @@ class TestOwnActivationPass(unittest.TestCase):
         # the seat's own Seeker activating: the order is about enemy activations; the agent is asked
         self.assertIsNone(c.orders.apply(window(True)))
 
+    def test_each_own_mark_alone_holds_the_order(self):
+        # the Lua payload carries both (activating.own, swift_window.own); each alone is enough
+        only_act = window(True)
+        only_act["swift_window"].pop("own")
+        only_sw = window(True)
+        only_sw["activating"].pop("own")
+        only_sw["stakes"]["activation"] = only_sw["activating"]
+        for d in (only_act, only_sw):
+            self.assertIsNone(core("swift lobotomy when seeker activates").orders.apply(d))
+
     def test_any_and_unit_orders_do_not_fire_either(self):
         for order in ("swift lobotomy when any activates", "swift lobotomy when m1 activates"):
             self.assertIsNone(core(order).orders.apply(window(True)), order)

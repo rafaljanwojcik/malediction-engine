@@ -626,6 +626,92 @@ describe("S222 L5 -- the bot and the agent", function()
         assert.is_truthy(AgentView.skills_line("k"):find("Lobotomy", 1, true))
         assert.is_truthy(AgentView.skills_line("a"):find("Dash", 1, true))
     end)
+
+    local MASK = "Spelleater Mask" -- a relic: Spell Immunity 1
+
+    it(
+        "L5j (D2). the opponent's pass: no cast on an activating enemy that may ignore it (a Spelleater Mask)",
+        function()
+            card_unit("m", "player2", { 0, 1, 0 }, MUQ, 10)
+            Bot._levels = { player1 = "normal" }
+            assert.are.equal("m", Bot.lobotomy_plan("player1", "m").target, "control: worth 6, no mask")
+            assert.is_true(EffectRegistry.equip_attachment("m", MASK))
+            assert.is_nil(Bot.lobotomy_plan("player1", "m"))
+        end
+    )
+
+    it(
+        "L5k (D2). Spell Immunity adds no defensive worth (a Gateway Guardian is worth its Protection, Resistance)",
+        function()
+            card_unit("g", "player2", { 0, 1, 1.5 }, GUARDIAN)
+            assert.are.equal(4, Bot.lobotomy_worth("g"))
+        end
+    )
+
+    ---Red's own pass with Lobotomy in hand: its Raider activates beside `units` (card names by id, Blue's).
+    local function own_pass(units, masked)
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        local spots = { { 0, 1, 1.5 }, { 1.5, 1, 0 } }
+        local i = 0
+        for _, pair in ipairs(units) do
+            i = i + 1
+            card_unit(pair[1], "player2", spots[i], pair[2])
+        end
+        if masked then
+            assert.is_true(EffectRegistry.equip_attachment(masked, MASK))
+        end
+        State.players.player1.hand = { LOBO }
+        bot_window("player1", "a")
+    end
+
+    it("L5l (D2). its own pass: a Gateway Guardian in reach is not a target", function()
+        own_pass({ { "g", GUARDIAN } })
+        assert.is_false(EffectRegistry.abilities_lost("g"))
+        assert.are.equal(1, count(State.players.player1.hand, LOBO))
+    end)
+
+    it("L5m (D2). its own pass: a Knight wearing a Spelleater Mask is not a target", function()
+        own_pass({ { "g", GUARDIAN }, { "k", KNIGHT } }, "k")
+        assert.is_false(EffectRegistry.abilities_lost("k"))
+        assert.is_false(EffectRegistry.abilities_lost("g"))
+        assert.are.equal(1, count(State.players.player1.hand, LOBO))
+    end)
+
+    it("L5n (D2). control: the same pass with the Knight unmasked casts on the Knight", function()
+        own_pass({ { "g", GUARDIAN }, { "k", KNIGHT } })
+        assert.is_true(EffectRegistry.abilities_lost("k"), chat())
+        assert.is_false(EffectRegistry.abilities_lost("g"))
+    end)
+
+    it(
+        "L5o. LOBOTOMY_MIN_GUARD's boundary: worth 2 (Dead-at-Arms' Persist) casts nothing; worth == bar casts",
+        function()
+            own_pass({ { "d", "Dead-at-Arms" } })
+            assert.are.equal(2, Bot.lobotomy_worth("d"))
+            assert.is_false(EffectRegistry.abilities_lost("d"), "2 < 3")
+        end
+    )
+
+    it("L5o'. a bar equal to the Knight's worth (4) still casts on it", function()
+        local real = Bot.LOBOTOMY_MIN_GUARD
+        Bot.LOBOTOMY_MIN_GUARD = 4
+        local ok, err = pcall(own_pass, { { "k", KNIGHT } })
+        Bot.LOBOTOMY_MIN_GUARD = real
+        assert(ok, tostring(err))
+        assert.is_true(EffectRegistry.abilities_lost("k"), chat())
+    end)
+
+    it("L5p. a tie between two Knights in reach goes to the lower id, whatever order the reach lists them", function()
+        own_pass({ { "k2", KNIGHT }, { "k1", KNIGHT } })
+        assert.is_true(EffectRegistry.abilities_lost("k1"), chat())
+        assert.is_false(EffectRegistry.abilities_lost("k2"))
+    end)
+
+    it("L5q. Frenzied is a drawback (-2) in both worths: a Paxos Gorehorn is worth losing nothing", function()
+        card_unit("g", "player2", { 0, 1, 0 }, "Paxos Gorehorn")
+        assert.are.equal(-2, Bot.lobotomy_threat("g"))
+        assert.are.equal(-2, Bot.lobotomy_worth("g"))
+    end)
 end)
 
 -- =========================================================================
@@ -749,6 +835,33 @@ describe("S222 L8 -- fix round", function()
         assert.are.equal(1, lv("bm", "Onslaught"))
     end)
 
+    it(
+        "L8a' (N1). the restore does not register the Soul Mimicry copies that end with it (no register/ungrant pair)",
+        function()
+            card_unit("u", "player2", { 0, 1, 0 }, RAIDER)
+            card_unit("bm", "player2", { 2, 1, 0 }, BATTLEMASTER)
+            card_unit("r", "player2", { 3, 1, 0 }, RAIDER)
+            card_unit("a", "player1", { 20, 1, 20 }, RAIDER)
+            State.initiative = "player2"
+            lobotomy_on("bm", "u")
+            assert.is_true((SoulMimicry.apply("bm", "r", "player2")))
+            local copies = {}
+            local real = EffectRegistry.register
+            EffectRegistry.register = function(opts)
+                if type(opts) == "table" and tostring(opts.source_id):find(SoulMimicry.MARK, 1, true) then
+                    copies[#copies + 1] = opts.source_id
+                end
+                return real(opts)
+            end
+            local ok, err = pcall(Actions.end_activation)
+            EffectRegistry.register = real
+            assert(ok, tostring(err))
+            assert.are.same({}, copies)
+            assert.is_false(lv("bm", "Dash"))
+            assert.are.equal(1, lv("bm", "Onslaught"), "the printed abilities are back")
+        end
+    )
+
     it("L8b (R1). the restore is a priority-1 handler (before every owned priority-3 one)", function()
         board()
         lobotomy_on("k", "a")
@@ -780,7 +893,9 @@ describe("S222 L8 -- fix round", function()
         Actions.execute_granted_ap_action("sh", "skill", { skill_name = "Heal", targets = { "al" } }, function(r)
             got = r
         end)
-        assert.is_truthy(got and tostring(got.reason):find("Lobotomy", 1, true), tostring(got and got.reason))
+        -- the action door refuses first (before the grant is spent), in its own words
+        assert.are.equal("Heal: " .. EffectRegistry.LOBOTOMY_REASON, got and got.reason)
+        assert.is_not_true(entry.consumed, "the grant stays open")
         assert.are.equal(5, State.units.al.health)
     end)
 
@@ -793,13 +908,16 @@ describe("S222 L8 -- fix round", function()
         local ctx = { action_type = "skill", skill_name = "Heal" }
         local passive = { kind = "passive", skill = "Nimble" }
         local spd = { kind = "stat", stat = "spd" }
+        local ability = { kind = "ability", skill = "Heal", level = 1 }
         answers({})
         activate("a")
         assert.is_true(Spells.mirror_candidate_ok("sh", ctx), "control")
         assert.is_true(APSkills.graft_ally_ok("g", "sh", passive), "control")
+        assert.is_true(APSkills.graft_ally_ok("g", "sh", ability), "control: Graft's Heal (an AP ability)")
         EffectRegistry.lose_abilities("sh")
         assert.is_false(Spells.mirror_candidate_ok("sh", ctx))
         assert.is_false(APSkills.graft_ally_ok("g", "sh", passive))
+        assert.is_false(APSkills.graft_ally_ok("g", "sh", ability))
         assert.is_true(APSkills.graft_ally_ok("g", "sh", spd), "a stat is no ability")
     end)
 
@@ -840,7 +958,35 @@ describe("S222 L8 -- fix round", function()
         assert.are.equal(1, lv("c", "Persist"))
     end)
 
-    it("L8g (R9, R10). the bot's readers: no Dire damage and no aura range from a lobotomized enemy", function()
+    it("L8f' (R8). the Umberland Lantern equipped during the loss writes no second Flying or Phasing", function()
+        local SHADE = "Umberland Shade" -- basic; Flying and Phasing printed
+        card_unit("sd", "player2", { 0, 1, 0 }, SHADE)
+        card_unit("r", "player2", { 3, 1, 0 }, "Stitched Corpse") -- basic; neither printed
+        EffectRegistry.lose_abilities("sd")
+        EffectRegistry.lose_abilities("r")
+        assert.is_true(EffectRegistry.equip_attachment("sd", "Umberland Lantern"))
+        assert.is_true(EffectRegistry.equip_attachment("r", "Umberland Lantern"))
+        local function n(uid, name)
+            local c = 0
+            for _, sk in ipairs(State.units[uid].skills) do
+                if (type(sk) == "table" and sk.name or sk) == name then
+                    c = c + 1
+                end
+            end
+            return c
+        end
+        assert.are.equal(1, n("sd", "Flying"), "its printed Flying only")
+        assert.are.equal(1, n("sd", "Phasing"), "its printed Phasing only")
+        assert.are.equal(1, n("r", "Flying"), "the Lantern's, on the record")
+        assert.are.equal(1, n("r", "Phasing"))
+        EffectRegistry.restore_abilities("r")
+        assert.are.equal(1, lv("r", "Flying"))
+        assert.are.equal(1, lv("r", "Phasing"))
+    end)
+
+    -- (PP.activation_damage reads a lobotomized enemy's Dire as 0 through _live_level and the emptied registry: no
+    -- guard of its own -- the second fix pass removed R9's, which no mutation could tell apart)
+    it("L8g. the bot's readers: no Dire damage and no aura range from a lobotomized enemy", function()
         card_unit("b", "player2", { 0, 1, 0 }, BOAR)
         card_unit("a", "player1", { 0, 1, 1.5 }, RAIDER)
         card_unit("i", "player2", { 8, 1, 8 }, TOTEM)
@@ -858,15 +1004,19 @@ describe("S222 L8 -- fix round", function()
         local AB = AgentView
         card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("s", "player2", { 0, 1, 1.5 }, LONDRIEL)
+        card_unit("c", "player2", { 1.5, 1, 0 }, RAIDER)
+        assert.is_true(EffectRegistry.equip_attachment("c", "Everlasting Heart")) -- a relic carrier in reach
         Engagement.update()
         local ctx = { window_type = "enemy_activation_start", trigger_context = { unit_id = "a" } }
         local own = AB.activation_stakes({ player_key = "player1" }, ctx, ctx.trigger_context)
         assert.is_true(own.activation.own)
         assert.is_nil(own.activation.can_attack_seeker)
+        assert.is_nil(own.activation.can_attack_carrier)
         assert.is_truthy(own.activation.text:find("^YOUR OWN unit"), own.activation.text)
         local enemy = AB.activation_stakes({ player_key = "player2" }, ctx, ctx.trigger_context)
         assert.is_nil(enemy.activation.own)
         assert.is_true(enemy.activation.can_attack_seeker, "control: the enemy's view of the same activation")
+        assert.is_true(enemy.activation.can_attack_carrier, "control")
         local w = AB.swift_window({ pk = "player1" }, ctx)
         assert.is_true(w.own)
         assert.is_false(w.mine)
@@ -875,18 +1025,205 @@ describe("S222 L8 -- fix round", function()
         assert.are.equal("your unit's activation start", AB.OWN_ACTIVATION_WINDOW)
     end)
 
-    it("L8i (R7). the waiting seat reads Lobotomy's target choice; its offer stays generic", function()
-        board()
-        State.pending_decision = {
-            type = "action_select_spell_target",
-            player_key = "player2",
-            context = { card_name = LOBO },
+    it("L8h' (R4). the decision payload core.py reads: activating.own, swift_window.own, the window name", function()
+        dofile("lua/agent_view.lua")
+        local AB = AgentView
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("k", "player2", { 0, 1, 1.5 }, KNIGHT)
+        State.players.player1.hand = { LOBO }
+        State.players.player2.hand = { LOBO }
+        local got = {}
+        State._decision_auto_resolver = function(d)
+            if d.type == "swift_reaction" then
+                local saved = State.pending_decision
+                State.pending_decision = d
+                AB.C.me = d.player_key
+                got[d.player_key] = AB._l.describe({ pk = d.player_key, kind = "decision", decision = d })
+                State.pending_decision = saved
+                return "decline"
+            end
+            return nil
+        end
+        activate("a")
+        -- the exact field names test_s222_jonru.py's window() fixture carries (scripts/agent_bridge/tests)
+        local own, opp = got.player1, got.player2
+        assert.is_table(own, "the own pass was asked")
+        assert.is_true(own.activating.own)
+        assert.is_true(own.swift_window.own)
+        assert.are.equal("activation", own.swift_window.kind)
+        assert.is_nil(own.swift_window.mine)
+        assert.is_truthy(own.info:find("window: " .. AB.OWN_ACTIVATION_WINDOW, 1, true), own.info)
+        assert.is_nil(opp.activating.own, "control: Blue's pass on Red's unit")
+        assert.is_nil(opp.swift_window.own)
+        assert.is_nil(opp.info:find(AB.OWN_ACTIVATION_WINDOW, 1, true), opp.info)
+    end)
+
+    it("L8h''. the Whispers steps ride the payload as `whispers` (core.py's prompt_key)", function()
+        dofile("lua/agent_view.lua")
+        local AB = AgentView
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        local d = {
+            type = "ability_choice",
+            player_key = "player1",
+            context = {
+                source = "Whispers from the Epitaph",
+                options = { { key = "Corpseleech" }, { key = "Preserved Atrocity" } },
+                data = { step = "keep", caster = "player1", window = { "Corpseleech", "Preserved Atrocity" } },
+            },
         }
-        assert.are.equal(
-            "Blue is choosing which non-Seeker enemy loses all its abilities (Lobotomy)",
-            UI_Decision.waiting_text("player2")
-        )
-        State.pending_decision = { type = "swift_reaction", player_key = "player2", context = {} }
-        assert.are.equal(UI_Decision.WAITING_GENERIC_TEXT, UI_Decision.waiting_text("player2"))
+        State.pending_decision = d
+        AB.C.me = "player1"
+        local res = AB._l.describe({ pk = "player1", kind = "decision", decision = d })
+        assert.are.equal("keep", res.whispers)
+        d.context.source = "Stance"
+        AB.cur.full_item = nil
+        res = AB._l.describe({ pk = "player1", kind = "decision", decision = d })
+        assert.is_nil(res.whispers, "control: another ability_choice")
+    end)
+
+    it("L8i (D1). Lobotomy's target picker reads the generic line in BOTH passes; a cancel leaves nothing", function()
+        board()
+        State.players.player1.hand = { LOBO }
+        State.players.player2.hand = { LOBO }
+        local lines = {}
+        -- the auto-resolver answers before State.pending_decision is set: the line is read as the HUD would read it
+        local function line(d)
+            local saved = State.pending_decision
+            State.pending_decision = d
+            local t = UI_Decision.waiting_text(d.player_key)
+            State.pending_decision = saved
+            return tostring(t)
+        end
+        State._decision_auto_resolver = function(d)
+            if d.type == "swift_reaction" then
+                lines[#lines + 1] = d.player_key .. " offer: " .. line(d)
+                return { card_name = LOBO }
+            end
+            if d.type == "action_select_spell_target" then
+                lines[#lines + 1] = d.player_key .. " picker: " .. line(d)
+                -- Blue (the opponent's pass) cancels; Red (the activating seat) casts on the Knight
+                return (d.player_key == "player2") and "cancel" or { target_id = "k" }
+            end
+            return nil
+        end
+        activate("a")
+        local g = UI_Decision.WAITING_GENERIC_TEXT
+        assert.are.same({
+            "player2 offer: " .. g,
+            "player2 picker: " .. g,
+            "player1 offer: " .. g,
+            "player1 picker: " .. g,
+        }, lines)
+        -- Blue's cancel: the card stays in hand, no echo spent
+        assert.are.equal(1, count(State.players.player2.hand, LOBO))
+        assert.are.equal(10, State.players.player2.echo)
+        assert.is_true(EffectRegistry.abilities_lost("k"), chat())
+    end)
+
+    it(
+        "L8i'. control: a non-swift spell's slot prompt (Whispers' mode) reads 'is activating', never the card",
+        function()
+            board()
+            State.current_activation = { unit_id = "a" }
+            State.pending_decision = {
+                type = "action_select_spell_slot_mode",
+                player_key = "player1",
+                context = { card_name = "Whispers from the Epitaph" },
+            }
+            assert.are.equal("Red is activating Boneclaw Raider", UI_Decision.waiting_text("player1"))
+            assert.is_false(UI_Decision._is_swift_slot_prompt(State.pending_decision))
+        end
+    )
+end)
+
+-- =========================================================================
+describe("S222 L9 -- a lobotomized activating unit leaving play (D3)", function()
+    local HEART = "Everlasting Heart"
+
+    ---Blue casts Lobotomy on Red's activating `id` (card `card`, `hp`); the loss is on.
+    local function lobotomized(card, hp)
+        card_unit("a", "player1", { 0, 1, 0 }, card, hp)
+        card_unit("e", "player2", { 20, 1, 20 }, RAIDER)
+        State.players.player2.hand = { LOBO }
+        answers({ player2 = { LOBO } }, "a")
+        activate("a")
+        State._decision_auto_resolver = nil
+        assert.is_true(EffectRegistry.abilities_lost("a"), chat())
+        said = {}
+    end
+
+    ---Nothing came back on the unit that left: no line, no registry entry.
+    local function nothing_restored()
+        assert.is_nil(State.units.a, "the unit left play")
+        assert.is_nil(chat():find("regains its abilities", 1, true), chat())
+        local left = EffectRegistry._by_unit and EffectRegistry._by_unit.a
+        assert.is_true(left == nil or next(left) == nil, "registry entries re-registered on the leaving unit")
+        assert.is_nil(State.current_activation)
+    end
+
+    it("L9a. Gift of Flesh's removal", function()
+        lobotomized(RAIDER)
+        Spells._gift_of_flesh_finish("a", State.units.a)
+        nothing_restored()
+    end)
+
+    it("L9b. Decree of Valcaris (returned to hand, a replacement deployed)", function()
+        lobotomized(RAIDER)
+        State.players.player1.hand = { RAIDER }
+        local def = Spells.DEFINITIONS["Decree of Valcaris"]
+        Spells._resolvers["decree_of_valcaris"](def, { "a", RAIDER }, "player1", function() end)
+        nothing_restored()
+    end)
+
+    it("L9c. Deadly Bargain (banished)", function()
+        lobotomized(RAIDER)
+        local def = Spells.DEFINITIONS["Deadly Bargain"]
+        Spells._resolvers["deadly_bargain"](def, { "a", "" }, "player1", function() end)
+        nothing_restored()
+    end)
+
+    it("L9d. returned to hand (Spells._return_unit_to_hand)", function()
+        lobotomized(RAIDER)
+        Spells._return_unit_to_hand("a")
+        nothing_restored()
+    end)
+
+    it("L9e. the Everlasting Heart's return to hand on lethal damage", function()
+        card_unit("a", "player1", { 0, 1, 0 }, KNIGHT)
+        assert.is_true(EffectRegistry.equip_attachment("a", HEART, "heart_guid", { reason = "play" }))
+        State.units.a.relic_card_guid = "heart_guid"
+        Legacies.register("player1", HEART)
+        State.relic_deck = {}
+        card_unit("e", "player2", { 20, 1, 20 }, RAIDER)
+        State.players.player2.hand = { LOBO }
+        answers({ player2 = { LOBO } }, "a")
+        activate("a")
+        State._decision_auto_resolver = nil
+        assert.is_true(EffectRegistry.abilities_lost("a"), chat())
+        said = {}
+        Combat.apply_damage("a", 50, { source = "attack" }, function() end)
+        nothing_restored()
+        assert.are.equal(1, count(State.players.player1.hand, KNIGHT), "the Heart returned the card")
+    end)
+
+    it("L9f. control: the activation ending with the unit on the table restores it, with the line", function()
+        lobotomized(RAIDER)
+        Actions.end_activation()
+        assert.is_false(EffectRegistry.abilities_lost("a"))
+        assert.is_truthy(chat():find("regains its abilities", 1, true), chat())
+        assert.are.equal(1, lv("a", "Dash"))
+    end)
+
+    it("L9g. control: a NON-active lobotomized unit is restored when the ACTIVE unit leaves play", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("k", "player2", { 0, 1, 1.5 }, KNIGHT)
+        State.players.player1.hand = { LOBO }
+        answers({ player1 = { LOBO } }, "k")
+        activate("a")
+        State._decision_auto_resolver = nil
+        assert.is_true(EffectRegistry.abilities_lost("k"))
+        Spells._return_unit_to_hand("a")
+        assert.is_false(EffectRegistry.abilities_lost("k"))
+        assert.are.equal(1, lv("k", "Protection"))
     end)
 end)
