@@ -988,7 +988,82 @@ function Bridge.draw_cards(player_key, count)
     end
 end
 
+---The Card objects in `player_key`'s hand zone, or nil when there is no zone
+---to read (no GUID, no object, a faulting read). Never throws.
+---@param player_key string
+---@return table|nil cards
+local function _hand_zone_card_objects(player_key)
+    local hz_guid = Bridge._hand_zone_guids[player_key]
+    if not hz_guid then
+        return nil
+    end
+    local ok_hz, hand_zone = pcall(function()
+        return getObjectFromGUID(hz_guid)
+    end)
+    if not ok_hz or not hand_zone then
+        return nil
+    end
+    local ok_objs, objects_in_zone = pcall(function()
+        return hand_zone.getObjects()
+    end)
+    if not ok_objs or type(objects_in_zone) ~= "table" then
+        return nil
+    end
+    local cards = {}
+    for _, obj in ipairs(objects_in_zone) do
+        local ok_type, obj_type = pcall(function()
+            return obj.type
+        end)
+        if ok_type and obj_type == "Card" then
+            table.insert(cards, obj)
+        end
+    end
+    return cards
+end
+
+---Has `player_key`'s dealt hand physically arrived in the hand zone?
+---
+---2026-12-08 (live, Clash vs Bot): `Bridge.draw_card` deals with `takeObject`
+---to the hand zone's POSITION, so each card flies there over several frames and
+---is not in `hand_zone.getObjects()` until it lands. A bot answers the mulligan
+---prompt on its next tick, before the seven have landed; returning the hand
+---then found no cards to put back, and the resync in `Bridge.shuffle_deck`
+---deleted the seven from the engine's deck. `Bidding._mulligan_round` waits on
+---this before it acts on either answer.
+---
+---True when there is nothing physical to wait for -- an empty engine hand, no
+---deck box (headless, or the specs' bare worlds: `return_hand_to_deck` puts
+---nothing back then either), or no readable hand zone -- or when the zone holds
+---at least as many Card objects as the engine's hand. Never throws.
+---@param player_key string
+---@return boolean landed
+function Bridge.hand_has_landed(player_key)
+    local player = State.players[player_key]
+    local want = player and type(player.hand) == "table" and #player.hand or 0
+    if want == 0 then
+        return true
+    end
+    local ok_deck, deck_obj = pcall(Bridge._resolve_deck, player_key)
+    if not ok_deck or not deck_obj then
+        return true
+    end
+    local cards = _hand_zone_card_objects(player_key)
+    if not cards then
+        return true
+    end
+    return #cards >= want
+end
+
 ---Return all hand cards to the deck (logical + physical).
+---
+---🔴 2026-12-08: REFUSES, mutating nothing, when the hand zone holds FEWER
+---Card objects than the engine's hand (cards still in flight from the deal --
+---see `Bridge.hand_has_landed`). Moving the logical hand into the logical deck
+---while some of its cards cannot be put back physically is the same silent
+---divergence as the locked deck below, and it ends the same way: the caller's
+---`Bridge.shuffle_deck` rebuilds the engine's deck from the box and the
+---missing cards are deleted from the game. The caller waits for the hand to
+---land first; this refusal is the defence behind that wait.
 ---
 ---Lock guard (live-discovered 2026-08-05, the same silent-failure class as
 ---Bridge.move_deck_top_to_bottom and Bridge._reinsert_taken_card_into_deck):
@@ -1026,9 +1101,12 @@ end
 ---mock decks, a stale reference) reads as unlocked and behaves exactly as it
 ---did before this guard existed.
 ---@param player_key string
----@return boolean ok False only when a locked physical deck could not be
----  unlocked. Nothing was mutated in that case -- logical or physical.
+---@return boolean ok False when a locked physical deck could not be unlocked,
+---  or when the hand zone holds fewer cards than the hand. Nothing was mutated
+---  in either case -- logical or physical.
 ---@return string|nil reason Human-readable cause of a `false` result; nil on success.
+---@return integer|nil put_back How many cards went back into the deck box; nil
+---  when there was no box or no readable hand zone (nothing physical to do).
 function Bridge.return_hand_to_deck(player_key)
     local player = State.players[player_key]
 
@@ -1037,6 +1115,21 @@ function Bridge.return_hand_to_deck(player_key)
     -- putObject is synchronous and spawns nothing, so the deck object cannot
     -- change under the loop below.
     local deck_obj = Bridge._resolve_deck(player_key)
+    local zone_cards = nil
+    if deck_obj then
+        -- 1a. Every card of the hand must be in the zone to go back (cards
+        -- still in flight from the deal are not). Checked before the lock
+        -- dance, so a refusal leaves the lock alone too.
+        zone_cards = _hand_zone_card_objects(player_key)
+        if zone_cards and #zone_cards < #player.hand then
+            return false,
+                "only "
+                    .. #zone_cards
+                    .. " of the "
+                    .. #player.hand
+                    .. " cards are in the hand zone (the rest have not landed)"
+        end
+    end
     local was_locked = false
     if deck_obj then
         local ok_lock, locked = pcall(function()
@@ -1077,40 +1170,28 @@ function Bridge.return_hand_to_deck(player_key)
         return true
     end
 
-    -- 3. Physical: find cards in the hand zone and put them back into the deck.
+    -- 3. Physical: put the hand zone's cards (read in 1a) back into the deck.
     -- All TTS API access is pcall-guarded to tolerate stale refs and CLR faults.
-    local hz_guid = Bridge._hand_zone_guids[player_key]
-    local ok_hz, hand_zone = pcall(function()
-        return getObjectFromGUID(hz_guid)
-    end)
-    if not ok_hz or not hand_zone then
-        restore_lock()
-        return true
-    end
-
-    local ok_objs, objects_in_zone = pcall(function()
-        return hand_zone.getObjects()
-    end)
-    if not ok_objs or type(objects_in_zone) ~= "table" then
+    if not zone_cards then
         restore_lock()
         return true
     end
 
     -- Each putObject stays individually pcall'd and a fault does NOT abort the
-    -- loop: one stale card must not strand the rest of the hand.
-    for _, card in ipairs(objects_in_zone) do
-        local ok_type, card_type = pcall(function()
-            return card.type
-        end)
-        if ok_type and card_type == "Card" then
-            pcall(function()
-                deck_obj.putObject(card)
-            end)
+    -- loop: one stale card must not strand the rest of the hand. The count of
+    -- the ones that went in is returned, so the caller can refuse to rebuild
+    -- the engine's deck from a box that is missing some of them.
+    local put_back = 0
+    for _, card in ipairs(zone_cards) do
+        if pcall(function()
+            deck_obj.putObject(card)
+        end) then
+            put_back = put_back + 1
         end
     end
 
     restore_lock()
-    return true
+    return true, nil, put_back
 end
 
 ---Return a defeated unit's standee to its original unpack position (the
