@@ -3600,7 +3600,8 @@ end
 -- order) -- else no offer and no exhaust; one `ability_choice` lists every
 -- eligible Hunter of the owner (the owner orders them) and a decline; a Hunter
 -- that tried and did not hit leaves the others to try; a decline or a cancel
--- ends the offers; the attack is Overwatch's (undeclared, a ranged shot by an
+-- ends the offers; a bot seat nothing drives is not asked (the automatic
+-- decline, S206 fix round F1); the attack is Overwatch's (undeclared, a ranged shot by an
 -- engaged Hunter gives free hits first); a hit or a critical hit cancels.
 
 ---The attack `hid` would make on `tid` now: "melee" when a melee attack
@@ -3743,6 +3744,9 @@ function Templates.spellbreaker_offer(ctx, done)
         return
     end
     local tried = {}
+    -- The Hunters this offer has exhausted (card names, in order): a reload at a
+    -- re-raised offer says them (flow.lua's class-B notice).
+    local spent = {}
     local offer
     local function name_of(uid)
         local u = State.units[uid]
@@ -3780,6 +3784,7 @@ function Templates.spellbreaker_offer(ctx, done)
             end
             local level = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1
             h.exhausted = true
+            spent[#spent + 1] = name_of(hid)
             local obj = getObjectFromGUID and h.guid and getObjectFromGUID(h.guid)
             if obj and HudCompat and HudCompat.set_activated then
                 HudCompat.set_activated(obj, true)
@@ -3879,6 +3884,13 @@ function Templates.spellbreaker_offer(ctx, done)
             return
         end
         local owner = State.units[hunters[1]].owner
+        -- S206 fix round (F1): a roster-marked bot seat nothing answers gets the
+        -- automatic decline (the engine contract for every "may" prompt; Demand
+        -- Spell's shape): no Hunter is spent and the cast goes on.
+        if State.bot_undriven and State.bot_undriven(owner) then
+            fin(nil)
+            return
+        end
         -- The HUD paints at most four slots: three Hunters and the decline.
         local listed, facts, options = {}, {}, {}
         for i = 1, math.min(#hunters, 3) do
@@ -3899,6 +3911,10 @@ function Templates.spellbreaker_offer(ctx, done)
         end
         options[#options + 1] = { key = "decline", label = "Decline", decline = true }
         local first_level = facts[1] and facts[1].level or 1
+        local spent_copy = {}
+        for i, nm in ipairs(spent) do
+            spent_copy[i] = nm
+        end
         Templates.ability_choice({
             player_key = owner,
             unit_id = listed[1],
@@ -3913,6 +3929,10 @@ function Templates.spellbreaker_offer(ctx, done)
                 cost = tonumber(ctx.cost),
                 target_id = aid,
                 hunters = facts,
+                -- the cast door (a reload notice words a recalled spell's pile)
+                door = ctx.door,
+                -- the Hunters already spent on this spell (a re-raised offer)
+                spent = spent_copy,
             },
             live = function()
                 return State.current_activation == act and State.units[aid] ~= nil

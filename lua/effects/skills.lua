@@ -3389,8 +3389,9 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
             card_name = spell_name,
             card_type = card.card_type,
             targets = spell_targets,
-            -- Always false (S73 fix round: what `cancelled` means at each
-            -- emitter): a recall opens no counter window, and a recall voided
+            -- Always false ON THIS PATH (S73 fix round: what `cancelled` means
+            -- at each emitter; a Spellbreaker cancel takes `cancel_recall`,
+            -- below, which reports true): a recall opens no counter window, and a recall voided
             -- by Spell Immunity reads `dispatched_targets = {}` / an empty
             -- `affected` -- the channel door's reading of a void.
             cancelled = false,
@@ -3403,97 +3404,170 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         }, banish_tail)
     end
 
-    local def = Spells and Spells.DEFINITIONS[spell_name]
-    local resolver = def and Spells._resolvers and Spells._resolvers[def.effect]
-    -- S28 A2: the two resolver registries are DISJOINT ON PURPOSE
-    -- (effects/spells_swift.lua, the note on _swift_resolvers), and this site
-    -- only ever read the channel one. A recalled swift therefore spent 2 AP,
-    -- banished the card and did nothing — no resolver, no beacon. Membership
-    -- is keyed on the EFFECT, not on card.card_type: Brutal Outburst is a
-    -- swift CARD whose `damage_and_buff` resolver lives in the channel table,
-    -- and it has always worked.
-    local swift_resolvers = SpellsSwift and SpellsSwift._swift_resolvers
-    local is_swift_effect = (def and swift_resolvers and swift_resolvers[def.effect]) ~= nil
-    if not resolver and not is_swift_effect then
-        -- Unimplemented spell: the recall still happened, so still banish.
-        finish_recall()
-        return
-    end
-
-    -- Same contract as Spells.play_spell's dispatcher (spells.lua:2915): a
-    -- resolver returning `true` has taken ownership of the completion and
-    -- calls it itself; anything else means it finished synchronously.
-    -- Passing a real completion also un-breaks the 10 resolver-side call
-    -- sites that invoke resolver_done() BARE, which the old 3-arg dispatch
-    -- left nil: recalling Shatter (a basic channel) threw "attempt to call a
-    -- nil value (upvalue 'resolver_done')" at spells.lua:1542, and since the
-    -- tail never ran the card ended up in NEITHER pile — gone from the
-    -- discard, never added to the banish.
-    --
-    -- The swift branch delegates the identical contract to A1's ONE swift
-    -- dispatch point rather than re-implementing it; that entry point also
-    -- supplies a real `resolver_done`, which is what a replay outside
-    -- Spells.play_spell would otherwise leave nil.
-    --
-    -- CARRY-OVER (S28 A2, deliberate — do not "fix" here): the seat's picker
-    -- supplies at most ONE target id, and some proactive swifts want more
-    -- (sacrifice_heal reads {source, beneficiary, amount}; return_defeated
-    -- reads a card NAME). Those recalls reach their resolver now, but bail on
-    -- their own arity guard. Needs a per-effect target descriptor and a
-    -- multi-step picker; see the matching note in phases.lua.
-    local function dispatch(dispatch_targets)
-        recall_dispatched = Spells._copy_targets(dispatch_targets)
-        if is_swift_effect then
-            SpellsSwift.resolve_swift_effect(def, spell_name, dispatch_targets, caster_pk, nil, finish_recall)
+    -- S206 fix round (F3, builder's ruling): a cancel by a spell-played reaction
+    -- (Spellbreaker). The recalled spell resolves none of its effects, so --
+    -- as Runefold Acquisition's identical "After resolving its effects, banish
+    -- that spell" (the S28 Stage E owner ruling, legacies.lua) -- it is NOT
+    -- banished: it comes to rest in the discard pile it was recalled from (the
+    -- physical card never left it), the 2 AP stay spent, `on_spell_resolved`
+    -- reports `cancelled = true`, and Molech's Augury ("after you resolve")
+    -- does not fire. One-shot with the resolution's tail (`tail_ran`).
+    local function cancel_recall()
+        if tail_ran then
             return
         end
-        if resolver(def, dispatch_targets, caster_pk, finish_recall) ~= true then
-            finish_recall()
+        tail_ran = true
+        if recall_pushed and ResolutionStack.peek() == recall_frame then
+            ResolutionStack.pop()
         end
-    end
-
-    -- A swift's targets are VOID-OR-INTACT and POSITIONAL, so it must NOT go
-    -- through the channel walk below: that hands the resolver
-    -- _filter_immune_targets's COMPACTED `kept`, which silently re-points
-    -- every slot after an ignorer. SpellsSwift already owns the correct gate —
-    -- reuse it rather than transcribing a fifth copy of the walk. It handles its
-    -- own delegating effects (echo_of_sarstan), so the DELEGATING_TARGET_EFFECTS
-    -- test inside Spells.gate_channel_immunity below — which is keyed by CHANNEL
-    -- effect names — is not the right gate here.
-    --
-    -- Unguarded on purpose: `is_swift_effect` is only true because
-    -- SpellsSwift._swift_resolvers answered above, so the module is present,
-    -- and `dispatch` calls SpellsSwift.resolve_swift_effect the same way. A
-    -- `SpellsSwift.gate_swift_immunity and ...` guard would fall a swift
-    -- through to the COMPACTING channel walk below, which is the one outcome
-    -- this branch exists to prevent.
-    if is_swift_effect then
-        SpellsSwift.gate_swift_immunity(def, spell_name, spell_targets, function(dispatch_targets)
-            if not dispatch_targets then
-                -- Somebody ignored: the whole effect is void, but the spell
-                -- was still recalled, so the tail still banishes.
-                finish_recall()
+        recall_pushed = false
+        Events.fire_async("on_spell_resolved", {
+            player_key = caster_pk,
+            card_name = spell_name,
+            card_type = card.card_type,
+            targets = spell_targets,
+            cancelled = true,
+            spell_cost = recall_frame.context.printed_cost,
+            healed_ids = Spells.healed_ids_of(recall_frame),
+            effect = recall_def and recall_def.effect or nil,
+            dispatched_targets = {},
+            trigger_context = nil,
+            affected = Spells.affected_of(recall_frame),
+        }, function()
+            if banish_ran then
                 return
             end
-            dispatch(dispatch_targets)
+            banish_ran = true
+            if Spells and Spells.close_cast_tail then
+                Spells.close_cast_tail(recall_tail)
+            end
+            table.insert(State.players[from_player].discard, spell_name)
+            callback({ valid = true, cancelled = true })
         end)
-        return
     end
 
-    -- Spell Immunity (game_rules.md:530) is a RESOLUTION-time opt-out, and a
-    -- recalled spell resolves like any other — but this dispatch deliberately
-    -- bypasses Spells.play_spell (which would double-fire the two events
-    -- above, re-run can_play_spell against a card that is in a DISCARD not a
-    -- hand, spend echo, and burn the activation's one-channel slot), so the
-    -- gate inside it never ran.
-    --
-    -- S28 Stage F: this used to be a TRANSCRIPTION of the block in
-    -- Spells.play_spell's `finish`, carrying a "KEEP IN SYNC" comment to say so.
-    -- Both now call the one gate, which owns the delegating stand-down, the chat
-    -- line, the anchor void and the flat-list compaction. `finish_recall` is the
-    -- void continuation for the same reason `resolver_done` is over there: the
-    -- spell was still recalled, so the tail still banishes.
-    Spells.gate_channel_immunity(def, spell_name, spell_targets, dispatch, finish_recall)
+    local function resolve_recalled()
+        local def = Spells and Spells.DEFINITIONS[spell_name]
+        local resolver = def and Spells._resolvers and Spells._resolvers[def.effect]
+        -- S28 A2: the two resolver registries are DISJOINT ON PURPOSE
+        -- (effects/spells_swift.lua, the note on _swift_resolvers), and this site
+        -- only ever read the channel one. A recalled swift therefore spent 2 AP,
+        -- banished the card and did nothing — no resolver, no beacon. Membership
+        -- is keyed on the EFFECT, not on card.card_type: Brutal Outburst is a
+        -- swift CARD whose `damage_and_buff` resolver lives in the channel table,
+        -- and it has always worked.
+        local swift_resolvers = SpellsSwift and SpellsSwift._swift_resolvers
+        local is_swift_effect = (def and swift_resolvers and swift_resolvers[def.effect]) ~= nil
+        if not resolver and not is_swift_effect then
+            -- Unimplemented spell: the recall still happened, so still banish.
+            finish_recall()
+            return
+        end
+
+        -- Same contract as Spells.play_spell's dispatcher (spells.lua:2915): a
+        -- resolver returning `true` has taken ownership of the completion and
+        -- calls it itself; anything else means it finished synchronously.
+        -- Passing a real completion also un-breaks the 10 resolver-side call
+        -- sites that invoke resolver_done() BARE, which the old 3-arg dispatch
+        -- left nil: recalling Shatter (a basic channel) threw "attempt to call a
+        -- nil value (upvalue 'resolver_done')" at spells.lua:1542, and since the
+        -- tail never ran the card ended up in NEITHER pile — gone from the
+        -- discard, never added to the banish.
+        --
+        -- The swift branch delegates the identical contract to A1's ONE swift
+        -- dispatch point rather than re-implementing it; that entry point also
+        -- supplies a real `resolver_done`, which is what a replay outside
+        -- Spells.play_spell would otherwise leave nil.
+        --
+        -- CARRY-OVER (S28 A2, deliberate — do not "fix" here): the seat's picker
+        -- supplies at most ONE target id, and some proactive swifts want more
+        -- (sacrifice_heal reads {source, beneficiary, amount}; return_defeated
+        -- reads a card NAME). Those recalls reach their resolver now, but bail on
+        -- their own arity guard. Needs a per-effect target descriptor and a
+        -- multi-step picker; see the matching note in phases.lua.
+        local function dispatch(dispatch_targets)
+            recall_dispatched = Spells._copy_targets(dispatch_targets)
+            if is_swift_effect then
+                SpellsSwift.resolve_swift_effect(def, spell_name, dispatch_targets, caster_pk, nil, finish_recall)
+                return
+            end
+            if resolver(def, dispatch_targets, caster_pk, finish_recall) ~= true then
+                finish_recall()
+            end
+        end
+
+        -- A swift's targets are VOID-OR-INTACT and POSITIONAL, so it must NOT go
+        -- through the channel walk below: that hands the resolver
+        -- _filter_immune_targets's COMPACTED `kept`, which silently re-points
+        -- every slot after an ignorer. SpellsSwift already owns the correct gate —
+        -- reuse it rather than transcribing a fifth copy of the walk. It handles its
+        -- own delegating effects (echo_of_sarstan), so the DELEGATING_TARGET_EFFECTS
+        -- test inside Spells.gate_channel_immunity below — which is keyed by CHANNEL
+        -- effect names — is not the right gate here.
+        --
+        -- Unguarded on purpose: `is_swift_effect` is only true because
+        -- SpellsSwift._swift_resolvers answered above, so the module is present,
+        -- and `dispatch` calls SpellsSwift.resolve_swift_effect the same way. A
+        -- `SpellsSwift.gate_swift_immunity and ...` guard would fall a swift
+        -- through to the COMPACTING channel walk below, which is the one outcome
+        -- this branch exists to prevent.
+        if is_swift_effect then
+            SpellsSwift.gate_swift_immunity(def, spell_name, spell_targets, function(dispatch_targets)
+                if not dispatch_targets then
+                    -- Somebody ignored: the whole effect is void, but the spell
+                    -- was still recalled, so the tail still banishes.
+                    finish_recall()
+                    return
+                end
+                dispatch(dispatch_targets)
+            end)
+            return
+        end
+
+        -- Spell Immunity (game_rules.md:530) is a RESOLUTION-time opt-out, and a
+        -- recalled spell resolves like any other — but this dispatch deliberately
+        -- bypasses Spells.play_spell (which would double-fire the two events
+        -- above, re-run can_play_spell against a card that is in a DISCARD not a
+        -- hand, spend echo, and burn the activation's one-channel slot), so the
+        -- gate inside it never ran.
+        --
+        -- S28 Stage F: this used to be a TRANSCRIPTION of the block in
+        -- Spells.play_spell's `finish`, carrying a "KEEP IN SYNC" comment to say so.
+        -- Both now call the one gate, which owns the delegating stand-down, the chat
+        -- line, the anchor void and the flat-list compaction. `finish_recall` is the
+        -- void continuation for the same reason `resolver_done` is over there: the
+        -- spell was still recalled, so the tail still banishes.
+        Spells.gate_channel_immunity(def, spell_name, spell_targets, dispatch, finish_recall)
+    end
+
+    -- S206 fix round (F3, builder's ruling: docs/decisions.md): a spell played
+    -- through Spell Recall IS played ("Play a basic or elite spell from any
+    -- discard pile"), so the spell-played reactions (Spellbreaker: "Whenever an
+    -- opponent plays a spell") are asked -- here, once the 2 AP are spent, the
+    -- card has left the discard, on_spell_played has fired and the frame and the
+    -- tail record are open, and before the spell resolves. The recall still
+    -- opens no counter-swift window (the engine's precedent, unchanged). With no
+    -- reaction the seam answers synchronously and the recall runs as before.
+    if not Spells.spell_played_reactions then
+        -- a partially loaded spec (no seam): the recall as before
+        resolve_recalled()
+        return
+    end
+    Spells.spell_played_reactions({
+        player_key = caster_pk,
+        card_name = spell_name,
+        card_type = card.card_type,
+        targets = spell_targets,
+        door = "recall",
+        cost = 0,
+        async = true,
+    }, function(reaction)
+        if reaction.cancelled then
+            cancel_recall()
+            return
+        end
+        resolve_recalled()
+    end)
 end
 
 -- Phase 2E-3: Call Spellbound — deploy or add to hand from deck

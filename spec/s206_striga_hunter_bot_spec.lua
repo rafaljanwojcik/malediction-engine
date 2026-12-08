@@ -117,6 +117,12 @@ local function board(opts)
     end
 end
 
+---Red is a bot seat the loop drives (an undriven bot seat is never asked: the automatic decline, S206 fix round).
+local function bot_red()
+    State.bot_players = { player1 = true }
+    State.set_bot_driving(true)
+end
+
 local function offer(spell, targets)
     Spells.play_spell("player2", spell, targets, function() end)
     local d = State.pending_decision
@@ -142,7 +148,7 @@ end)
 describe("S206 HB2 -- the bot as the Hunter's owner", function()
     it("control: a 2-echo heal, no kill, the Hunter has its own work: decline", function()
         board()
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(HEAL, { "b" })
         assert.is_false(Bot._M5.idle("h"), "fixture: the Hunter can attack on its own turn")
         assert.are.same({}, Bot.SPECIFIC.ability_choice(d))
@@ -153,7 +159,7 @@ describe("S206 HB2 -- the bot as the Hunter's owner", function()
 
     it("a 5-echo spell: 65% to hit x 5 echo >= 3 -- take the shot", function()
         board({ hand = { UNMAKE } })
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(UNMAKE, { "h" })
         local a = Bot.SPECIFIC.ability_choice(d)
         assert.are.equal("h", a[1] and a[1].value)
@@ -162,14 +168,26 @@ describe("S206 HB2 -- the bot as the Hunter's owner", function()
 
     it("a likely kill on the active unit: take the shot even against a cheap spell", function()
         board({ a_health = 3 })
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(HEAL, { "b" })
+        assert.are.equal("h", Bot.choose(d))
+    end)
+
+    it("a kill ONLY with the +1 POW (5 health, POW 4 hit): take the shot against a cheap spell", function()
+        board({ a_health = 5 })
+        bot_red()
+        local d = offer(HEAL, { "b" })
+        local M5 = Bot._M5
+        assert.is_false(M5.idle("h"), "fixture: not idle")
+        assert.is_true(M5.hit_p("h", "a", "ranged") * 2 < Bot.SPELLBREAKER_DENY_ECHO, "fixture: not worth the denial")
+        assert.is_true(M5.kill_p("h", "a", "ranged") < Bot.MAY_KILL_P, "fixture: no kill without the +1")
+        assert.is_true(M5.kill_p("h", "a", "ranged", { pow = 1 }) >= Bot.MAY_KILL_P, "fixture: a kill with it")
         assert.are.equal("h", Bot.choose(d))
     end)
 
     it("the Hunter's own activation would do nothing (already spent its use): take the shot", function()
         board()
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(HEAL, { "b" })
         local real = Bot._M5.idle
         Bot._M5.idle = function(uid)
@@ -187,7 +205,7 @@ describe("S206 HB2 -- the bot as the Hunter's owner", function()
         -- h hits on 8+ (65%), "h2" on 7+ (70%): both clear 3 echo on a 5-echo spell; "h2" sorts after "h" by id
         State.units.h2.stats.acc = 5
         activate("a")
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(UNMAKE, { "b" })
         local M5 = Bot._M5
         assert.is_true(M5.hit_p("h2", "a", "ranged") > M5.hit_p("h", "a", "ranged"), "fixture: h2 hits more often")
@@ -199,7 +217,7 @@ describe("S206 HB2 -- the bot as the Hunter's owner", function()
 
     it("an Easy seat may forget the 'may' (M5.easy wraps it)", function()
         board({ hand = { UNMAKE } })
-        State.bot_players = { player1 = true }
+        bot_red()
         local d = offer(UNMAKE, { "h" })
         local saw = nil
         local real = Bot._M5.easy
@@ -234,6 +252,19 @@ describe("S206 HB3 -- the agent view", function()
         assert.is_truthy(info:find("hit 6", 1, true), "the odds (65% to hit): " .. info)
         assert.is_truthy(info:find("cancel", 1, true), info)
         assert.is_true(res.spellbreaker, "core.py's mark")
+        -- no attack misses in this game: a shot that does not hit is a graze
+        assert.is_nil(info:find("miss", 1, true), info)
+        assert.is_truthy(info:find("does not hit (a graze", 1, true), info)
+        assert.is_truthy(info:find("another listed Hunter may try", 1, true), info)
+    end)
+
+    it("the warning says a Hunter is spent only when it attacks (not when the answer finds no legal attack)", function()
+        board()
+        view("player2")
+        local w = AgentView.spellbreaker_warning("player2")
+        assert.is_nil(w:find("either way", 1, true), w)
+        assert.is_truthy(w:find("exhausted when it attacks, hit or not", 1, true), w)
+        assert.is_truthy(w:find("no legal attack", 1, true), w)
     end)
 
     it("control: another ability_choice (Stance) is not marked", function()

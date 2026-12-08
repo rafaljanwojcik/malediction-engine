@@ -12922,15 +12922,16 @@ Spells.SPELL_PLAYED_REACTIONS = {
 }
 
 ---S206: ask every spell-played reaction about a cast that has just been played
----and paid. Called by the three cast doors -- the channel door
+---and paid. Called by the four cast doors -- the channel door
 ---(`_cast_after_payment`), the proactive swift door and the reactive swift door
----(effects/spells_swift.lua) -- after `on_spell_played`, the frame push and the
----cast's tail record, and before the `spell_play` counter window. Not a door:
----Spell Recall (it opens no counter window either) and Mystic Reverberation's
----replay (not a cast).
+---(effects/spells_swift.lua), and Spell Recall (effects/skills.lua; S206 fix
+---round, builder's ruling: a recalled spell is PLAYED) -- after
+---`on_spell_played`, the frame push and the cast's tail record, and before the
+---`spell_play` counter window (Spell Recall opens none) and the resolver. Not a
+---door: Mystic Reverberation's replay (a copy resolves; it is not played).
 ---
 ---`ctx` = { player_key (the caster), card_name, card_type, targets, door =
----"channel" | "proactive" | "reactive", cost (the price charged), async (the
+---"channel" | "proactive" | "reactive" | "recall", cost (the price charged), async (the
 ---door has a continuation), trigger_context? }. A synchronous caller (`async`
 ---not true: the legacy sync shape of Spells.play_spell, which no production
 ---caller uses) asks nothing -- the counter window's own guard for such callers.

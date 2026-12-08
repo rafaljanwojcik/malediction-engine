@@ -200,8 +200,8 @@ its controller**:
 next) is a provider on the seam, not an `on_spell_played` handler (`Events.fire` cannot wait for an answer):
 - Add `{ name = "...", offer = function(ctx, done) ... end }` to `Spells.SPELL_PLAYED_REACTIONS`
   (`lua/effects/spells.lua`). The list is walked in order; the first `{ cancelled = true }` stops it.
-- `ctx` is `{ player_key (the caster), card_name, card_type, targets, door ("channel" | "proactive" | "reactive"),
-  cost (the echo paid), async, trigger_context (reactive only) }`. The active unit is `State.current_activation`.
+- `ctx` is `{ player_key (the caster), card_name, card_type, targets, door ("channel" | "proactive" | "reactive" |
+  "recall"), cost (the echo paid), async, trigger_context (reactive only) }`. The active unit is `State.current_activation`.
 - Call `done(nil)` (no effect) or `done({ cancelled = true, by = <unit or source> })` exactly ONCE on every path: a
   decline, a refused or clobbered prompt, a throw. The seam ignores a second call and reads a throw as nil, but a
   provider that never calls `done` stalls the cast.
@@ -211,9 +211,12 @@ next) is a provider on the seam, not an `on_spell_played` handler (`Events.fire`
   inside its own guards (`spec/s206_spellbreaker_spec.lua` SB6d, `spec/s138_owner_rulings_spec.lua`).
 - A prompt is an ordinary decision (`Templates.ability_choice` serves for a pick of units or a yes/no). Its reload is
   class B and loses the cast in flight; give it a line in `Flow._settle_record` (Spellbreaker's is the pattern).
-- The three doors (channel, proactive swift, reactive swift) call the seam; Runefold and Liastrum Transmuter go
-  through the channel door. Spell Recall does not (its own `on_spell_played`, no counter window); neither do Mystic
-  Reverberation's copies. `spec/s206_spell_reactions_seam_spec.lua` checks each door's order and exactly-once.
+- Four doors call the seam: channel, proactive swift, reactive swift, and Spell Recall (`door = "recall"`, cost 0;
+  S206 fix round, builder's ruling: a recalled spell is played). Runefold and Liastrum Transmuter go through the
+  channel door. Spell Recall still opens no counter window; a cancel there leaves the card in the discard it came
+  from, not banished. Mystic Reverberation's copies are not played and do not call it.
+  `spec/s206_spell_reactions_seam_spec.lua` checks each door's order and exactly-once.
+- An undriven bot seat (`State.bot_undriven`) is not asked: answer `done(nil)` before raising the prompt.
 - Readers to update: the bot's `M5.ability_choice` (or the prompt's own `Bot.SPECIFIC` entry), the agent view's
   `CHOICE_INFO` facts and a mark for core.py's `prompt_key`, and `UI_Decision.waiting_text` for the caster's seat.
 

@@ -16853,8 +16853,8 @@ do
                 .. ". You may exhaust one listed Hunter: it attacks "
                 .. AB.code(data.target_id)
                 .. " with +N POW (N = its level); a hit or a critical hit cancels the spell (it does not resolve, its "
-                .. "echo stays spent, the card is discarded); a graze does not, and the Hunter stays exhausted. After "
-                .. "a miss another listed Hunter may try; Decline ends it. "
+                .. "echo stays spent, the card is discarded); if it does not hit (a graze or a critical graze) the "
+                .. "spell goes on, the Hunter stays exhausted and another listed Hunter may try; Decline ends it. "
                 .. table.concat(AB.spellbreaker_lines(sb), "; ")
         end
         local labels = {}
@@ -19387,7 +19387,8 @@ do
         end
         return "SPELLBREAKER: a spell cast now may be answered -- "
             .. table.concat(AB.spellbreaker_lines(sb), "; ")
-            .. ". On a cancel the echo stays spent and the card is discarded; the Hunter is exhausted either way"
+            .. ". On a cancel the echo stays spent and the card is discarded; a Hunter is exhausted when it attacks, "
+            .. "hit or not (one whose attack is no longer legal when it answers -- no legal attack -- is not spent)"
     end
 
     ---The enemies that get a free hit on `uid` when it later moves away from `dest` (and, for a unit that shoots, when

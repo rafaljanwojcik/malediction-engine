@@ -184,6 +184,11 @@ local function board(opts)
     opts = opts or {}
     card_unit("h", "player1", { 0, 1, 0 }, HUNTER)
     card_unit("a", "player2", opts.apos or { 0, 1, 6 }, RAIDER, opts.a_health)
+    if opts.recall then
+        -- Spell Recall (Ring of Time's skill; the item is not the subject here)
+        table.insert(State.units.a.skills, { name = "Spell Recall", level = 1 })
+        EffectRegistry.register_unit_skills("a")
+    end
     card_unit("b", "player2", { 10, 1, 25 }, RAIDER, 4)
     State.players.player1.echo = 10
     State.players.player2.echo = 10
@@ -886,8 +891,169 @@ describe("S206 SB7 -- reload at the offer (class B)", function()
             assert.are.equal(4, State.units.b.health, "the spell did not resolve")
             assert.is_true(chat_has("Spellbreaker"), chat())
             assert.is_true(chat_has(HEAL), "the notice names the spell: " .. chat())
+            assert.is_true(chat_has("no unit was exhausted"), "no Hunter had been spent: " .. chat())
         end
     )
+
+    local function reload()
+        local saved = onSave()
+        Spells._activation_effects = {}
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        onLoad(saved)
+    end
+
+    it(
+        "SB7b. re-raised after a first Hunter's graze: the notice says that Hunter is exhausted and its damage "
+            .. "stands, and that the Hunters still offered are not",
+        function()
+            board()
+            card_unit("h2", "player1", { 3, 1, 0 }, HUNTER)
+            cast("player2", HEAL, { "b" })
+            die(2)
+            State.resolve_decision("h2")
+            assert.is_true(is_offer(pending()), "re-raised for h: " .. chat())
+            Combat._die_override = nil
+            Combat._die_override_persist = false
+            reload()
+            assert.is_true(State.units.h2.exhausted, "the Hunter that shot stays spent")
+            assert.is_falsy(State.units.h.exhausted)
+            assert.are.equal(12 - 3, State.units.a.health, "its graze stands")
+            assert.is_false(chat_has("no unit was exhausted"), "false after a shot: " .. chat())
+            assert.is_true(chat_has("Striga Hunter already attacked and stays exhausted"), chat())
+            assert.is_true(chat_has("the Hunters still offered are not exhausted"), chat())
+        end
+    )
+
+    it("SB7c. a reload at an offer on a RECALLED spell: the notice says the card is banished", function()
+        board({ recall = true })
+        State.players.player2.discard = { HEAL }
+        APSkills.use_skill("a", "Spell Recall", { HEAL, "player2", { "b" } }, function() end)
+        assert.is_true(is_offer(pending()), chat())
+        reload()
+        assert.are.equal(1, count(State.players.player2.banish, HEAL), "the recall's reload record: " .. chat())
+        assert.are.equal(0, count(State.players.player2.discard, HEAL))
+        assert.are.equal(4, State.units.b.health)
+        assert.is_true(chat_has("the card is banished"), chat())
+        assert.is_false(chat_has("the card is in the discard"), chat())
+    end)
+end)
+
+-- =========================================================================
+describe("S206 SB9 -- a bot seat owns the Hunter", function()
+    after_each(function()
+        State.set_bot_driving(false)
+    end)
+
+    it("SB9a. an UNDRIVEN bot seat is never asked: the automatic decline, the cast goes on", function()
+        board()
+        State.bot_players = { player1 = true }
+        State.set_bot_driving(false)
+        local seen = recorder()
+        local got = cast("player2", HEAL, { "b" })
+        assert.are.equal(0, count_type(seen, "ability_choice", "Spellbreaker"), chat())
+        assert.is_falsy(is_offer(pending()))
+        assert.are.equal(1, #got, "the cast completed")
+        assert.is_false(got[1].cancelled)
+        assert.are.equal(9, State.units.b.health)
+        assert.is_false(State.units.h.exhausted)
+    end)
+
+    it("SB9b. control: a DRIVEN bot seat is asked and answers through Bot.tick; the cast completes once", function()
+        board({ a_health = 3 })
+        State.bot_players = { player1 = true }
+        State.set_bot_driving(true)
+        local got = cast("player2", HEAL, { "b" })
+        assert.is_true(is_offer(pending()), chat())
+        assert.is_true(Bot.owns(pending()))
+        die(19)
+        for _ = 1, 10 do
+            if not (pending() and Bot.owns(pending())) then
+                break
+            end
+            Bot.tick()
+        end
+        assert.is_true(State.units.h.exhausted, "the bot took the shot: " .. chat())
+        assert.are.equal(1, #got)
+        assert.is_true(got[1].cancelled)
+    end)
+end)
+
+-- =========================================================================
+describe("S206 SB10 -- Spell Recall plays a spell (builder's ruling, S206 F3)", function()
+    it("SB10a. an opponent's recalled spell is answered; a hit cancels it (AP spent, not banished)", function()
+        board({ recall = true })
+        State.players.player2.discard = { HEAL }
+        local ap0 = State.current_activation.ap
+        local got = {}
+        APSkills.use_skill("a", "Spell Recall", { HEAL, "player2", { "b" } }, function(r)
+            got[#got + 1] = r
+        end)
+        local d = pending()
+        assert.is_true(is_offer(d), chat())
+        assert.are.equal("recall", d.context.data.door)
+        assert.are.equal(0, d.context.data.cost)
+        die(19)
+        State.resolve_decision("h")
+        assert.is_true(State.units.h.exhausted)
+        assert.are.equal(12 - 5, State.units.a.health)
+        assert.are.equal(4, State.units.b.health, "cancelled: no heal")
+        assert.are.equal(ap0 - 2, State.current_activation.ap)
+        assert.are.equal(1, count(State.players.player2.discard, HEAL))
+        assert.are.equal(0, count(State.players.player2.banish, HEAL))
+        assert.are.equal(1, #got)
+        assert.is_true(got[1].cancelled)
+        assert.is_nil(pending())
+    end)
+
+    it("SB10b. a graze: the recalled spell resolves and is banished as before", function()
+        board({ recall = true })
+        State.players.player2.discard = { HEAL }
+        local got = {}
+        APSkills.use_skill("a", "Spell Recall", { HEAL, "player2", { "b" } }, function(r)
+            got[#got + 1] = r
+        end)
+        die(2)
+        State.resolve_decision("h")
+        assert.are.equal(9, State.units.b.health)
+        assert.are.equal(1, count(State.players.player2.banish, HEAL))
+        assert.are.equal(1, #got)
+        assert.is_falsy(got[1].cancelled)
+    end)
+
+    it("SB10c. control: no Hunter in band -- the recall is exactly as before (no offer)", function()
+        board({ recall = true, apos = { 0, 1, 14 } })
+        State.players.player2.discard = { HEAL }
+        local seen = recorder()
+        local got = {}
+        APSkills.use_skill("a", "Spell Recall", { HEAL, "player2", { "b" } }, function(r)
+            got[#got + 1] = r
+        end)
+        assert.are.equal(0, count_type(seen, "ability_choice", "Spellbreaker"))
+        assert.are.equal(9, State.units.b.health)
+        assert.are.equal(1, count(State.players.player2.banish, HEAL))
+        assert.are.equal(1, #got)
+    end)
+
+    it("SB10d. Mystic Reverberation's copy resolves, it is not played: no offer (unchanged)", function()
+        board()
+        local seen = recorder()
+        local done = {}
+        Spells.replay_effect({
+            card_name = HEAL,
+            player_key = "player2",
+            targets = { "b" },
+            done = function(r)
+                done[#done + 1] = r
+            end,
+        })
+        assert.are.equal(0, count_type(seen, "ability_choice", "Spellbreaker"), chat())
+        assert.are.equal(1, #done, chat())
+        assert.is_true(done[1].replayed)
+        assert.are.equal(9, State.units.b.health, "the copy resolved")
+    end)
 end)
 
 -- =========================================================================

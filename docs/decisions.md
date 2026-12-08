@@ -473,14 +473,31 @@ and `spec/s206_striga_hunter_bot_spec.lua`.
   existing fizzle rules.
 - **The seam's doors**: the channel door, the proactive swift door and the reactive swift door (so a counter swift is
   itself answerable). Runefold and Liastrum Transmuter casts go through `Spells.play_spell`, so through the seam; a
-  cancelled Runefold spell is not banished (the counter precedent). **Spell Recall is not a door**: it fires its own
-  `on_spell_played` and opens no counter window, so no counter swift can answer it either; Spellbreaker follows.
-  Mystic Reverberation copies resolve, they are not played.
+  cancelled Runefold spell is not banished (the counter precedent).
+- **Spell Recall is a door** (builder's ruling, S206 fix round, decided by the session owner; the owner may overturn
+  it). Spell Recall: "Play a basic or elite spell from any discard pile without spending echo. After resolving its
+  effects, banish that spell." Spellbreaker: "Whenever an opponent plays a spell ...". A recalled spell is PLAYED, so
+  it triggers Spellbreaker. The seam is asked once the 2 AP are spent, the card has left the discard, `on_spell_played`
+  has fired and the recall's frame and reload record are open, and before the spell resolves (`ctx.door =
+  "recall"`, cost 0). The trigger still needs the ACTIVE unit to be an enemy of the Hunter in band; Spell Recall is
+  an AP skill of the active unit's side, so a recall during the caster's own activation qualifies. On a cancel the
+  spell does not resolve, the AP stays spent, `on_spell_resolved` reports `cancelled = true`, and the card is **not
+  banished**: it rests in the discard pile it was recalled from (the physical card never left it), and Molech's
+  Augury does not fire. That follows the owner's S28 Stage E ruling on Runefold Acquisition's identical words
+  ("After resolving its effects, banish that spell": a countered spell resolves none of its effects, so it is not
+  banished). The engine's precedent that Spell Recall opens no counter-swift window is unchanged: that window is a
+  separate matter. **Mystic Reverberation copies stay excluded**: a copy resolves (`Spells.replay_effect`), it is not
+  played, so no offer (re-checked, `spec/s206_spellbreaker_spec.lua` SB10d).
 - **Reload at the offer** (Flow class B): the spell-play window's precedent. The cast in flight is lost (card in the
-  discard, echo spent, it does not resolve), the Hunter is not exhausted, and one line names the spell. Settling it as
-  declined and continuing the cast was not possible: the cast's continuation is a closure a reload cannot rebuild.
-- **Seats**: a driven bot, a remote seat and a human are asked; an undriven bot seat is asked too (Overwatch's
-  precedent: its prompt is raised for every seat). **The bot as the Hunter's owner** takes the shot when it is a likely
+  discard, echo spent, it does not resolve; a recalled spell is banished by its own reload record, S73 F3), the
+  Hunters still offered are not exhausted, and one line names the spell. On an offer raised again after a first
+  Hunter's graze, the line names that Hunter: it stays exhausted and its damage stands. Settling it as declined and
+  continuing the cast was not possible: the cast's continuation is a closure a reload cannot rebuild.
+- **Seats**: a driven bot, a remote seat and a human are asked. **An undriven bot seat is not asked**: the automatic
+  decline (S206 fix round; the engine contract's undriven-seat rule, `docs/architecture/engine_contracts.md`, and
+  Demand Spell's shape), so no Hunter is spent and the cast goes on. (The first build cited Overwatch, whose prompt is
+  raised for every seat; Overwatch is the older exception, not the rule, and an undriven offer stalled every enemy
+  cast.) **The bot as the Hunter's owner** takes the shot when it is a likely
   kill with the +N POW (`Bot.MAY_KILL_P`), when the Hunter's own activation would do nothing (`M5.idle`), or when its
   chance to hit times the spell's echo cost reaches `Bot.SPELLBREAKER_DENY_ECHO` (3); the best chance to hit first;
   otherwise it declines. Not modelled: the engaged Hunter's free hits first, and what the spell itself would do.

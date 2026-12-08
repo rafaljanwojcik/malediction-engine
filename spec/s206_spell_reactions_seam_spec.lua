@@ -11,7 +11,8 @@
 -- Covered here, with test providers in the list (the Spellbreaker provider is spec/s206_spellbreaker_spec.lua):
 -- each door, the order (after payment and on_spell_played, before the counter window and the resolver), a cancel
 -- at each door, exactly once (twice-calling provider, a throwing provider, the list stops on a cancel), a
--- synchronous caller (no continuation: nothing asked), Spell Recall (not a door), and a nested cast (Runefold).
+-- synchronous caller (no continuation: nothing asked), Spell Recall (a door since the S206 fix round: a recalled
+-- spell is played; a cancel there is not banished), and a nested cast (Runefold).
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
@@ -398,6 +399,61 @@ describe("S206 seam: the swift doors", function()
         assert.are.equal(12 - 1, State.units.a.health, "the ward prevented 5")
     end)
 
+    it("SR1b. a cancel at the reactive door opens no nested counter window, though the opponent holds one", function()
+        board()
+        table.insert(State.players.player2.hand, WARD)
+        State.players.player1.hand = { RFWARD }
+        local p1, c1 = spy_provider("canceller", { cancelled = true })
+        only(p1)
+        local seen = {}
+        State._on_pending_decision = function(d)
+            seen[#seen + 1] = d.type
+        end
+        local log, undo = spy_windows()
+        local res = {}
+        SpellsSwift.check_timing_window(
+            "damage_about_to_be_dealt",
+            { target_id = "a", attacker_id = "r", damage = 6 },
+            function(r)
+                res[#res + 1] = r
+            end
+        )
+        State.resolve_decision({ card_name = WARD })
+        undo()
+        assert.are.equal(1, #c1, chat())
+        local swift_prompts = 0
+        for _, t in ipairs(seen) do
+            if t == "swift_reaction" then
+                swift_prompts = swift_prompts + 1
+            end
+        end
+        assert.are.equal(1, swift_prompts, "only the damage window's own prompt: " .. chat())
+        assert.are.equal(0, windows_named(log, "spell_play"), "no nested counter window")
+        assert.are.equal(1, count(State.players.player1.hand, RFWARD), "Red's counter never offered")
+        assert.is_nil(State.pending_decision)
+        assert.are.equal(1, #res)
+    end)
+
+    it("SR1c. control: the same ward with no reaction opens the nested window and Red is asked", function()
+        board()
+        table.insert(State.players.player2.hand, WARD)
+        State.players.player1.hand = { RFWARD }
+        local p1 = spy_provider("none", nil)
+        only(p1)
+        local log, undo = spy_windows()
+        SpellsSwift.check_timing_window(
+            "damage_about_to_be_dealt",
+            { target_id = "a", attacker_id = "r", damage = 6 },
+            function() end
+        )
+        State.resolve_decision({ card_name = WARD })
+        undo()
+        assert.are.equal(1, windows_named(log, "spell_play"), chat())
+        local d = State.pending_decision
+        assert.are.equal("swift_reaction", d and d.type)
+        assert.are.equal("player1", d.player_key)
+    end)
+
     it("SR3. a counter swift answering a spell goes through the seam too (nested spell_play window)", function()
         board()
         table.insert(State.players.player2.hand, HEAL)
@@ -417,8 +473,9 @@ end)
 
 -- =========================================================================
 describe("S206 seam: the doors that are not doors", function()
-    it("SN1. Spell Recall plays from a discard and opens no counter window: the seam is not asked", function()
-        -- a Raider granted Spell Recall (Ring of Time's skill; the item is not the subject here)
+    ---Blue's active Raider `a` granted Spell Recall (Ring of Time's skill; the item is not the subject here), Blue's
+    ---damaged Raider `b`, Healing Light in `pile`'s discard (default Blue's own). Red's Raider far off.
+    local function recall_board(pile)
         local stats = Bridge._map_card_stats(CARD_DB[RAIDER])
         State.add_test_unit({
             unit_id = "a",
@@ -432,17 +489,116 @@ describe("S206 seam: the doors that are not doors", function()
         })
         EffectRegistry.register_unit_skills("a")
         card_unit("b", "player2", { 3, 1, 0 }, RAIDER, 4)
-        State.players.player2.discard = { HEAL }
+        card_unit("r", "player1", { 0, 1, 20 }, RAIDER)
+        State.players[pile or "player2"].discard = { HEAL }
         activate("a")
-        local p1, c1 = spy_provider("spy", { cancelled = true })
+    end
+
+    ---Recall Healing Light from `pile` onto `b`; the snapshot each provider takes, and the run's facts.
+    local function recall(pile, providers_answer)
+        local played, resolved, from_discard = 0, {}, 0
+        Events.on("on_spell_played", function()
+            played = played + 1
+        end, { source_id = "s206_spy_played" })
+        Events.on("on_spell_resolved", function(p)
+            resolved[#resolved + 1] = p
+        end, { source_id = "s206_spy_resolved" })
+        Events.on("on_spell_played_from_discard", function()
+            from_discard = from_discard + 1
+        end, { source_id = "s206_spy_from_discard" })
+        local log, undo = spy_windows()
+        local p1, c1 = spy_provider("spy", providers_answer, function()
+            return {
+                ap = State.current_activation and State.current_activation.ap,
+                in_discard = count(State.players[pile].discard, HEAL),
+                played = played,
+                b_health = State.units.b.health,
+                depth = ResolutionStack.depth(),
+            }
+        end)
         only(p1)
+        local ap0 = State.current_activation.ap
+        local got = {}
+        APSkills.use_skill("a", "Spell Recall", { HEAL, pile, { "b" } }, function(r)
+            got[#got + 1] = r
+        end)
+        undo()
+        return {
+            calls = c1,
+            got = got,
+            ap0 = ap0,
+            resolved = resolved,
+            from_discard = from_discard,
+            counter_windows = windows_named(log, "spell_play"),
+        }
+    end
+
+    it(
+        "SN1. Spell Recall IS a door (builder's ruling, S206 F3): asked once, after the AP and the card leave, "
+            .. "before the spell resolves; no counter window either way",
+        function()
+            recall_board()
+            local r = recall("player2", nil)
+            assert.are.equal(1, #r.calls, "the recalled spell is PLAYED: " .. chat())
+            local c = r.calls[1]
+            assert.are.equal("recall", c.ctx.door)
+            assert.are.equal("player2", c.ctx.player_key, "the recall's user plays it")
+            assert.are.equal(HEAL, c.ctx.card_name)
+            assert.are.equal(0, c.ctx.cost, "without spending echo")
+            assert.are.equal(r.ap0 - 2, c.snap.ap, "the 2 AP are spent first")
+            assert.are.equal(0, c.snap.in_discard, "the card has left the discard")
+            assert.are.equal(1, c.snap.played, "on_spell_played first")
+            assert.are.equal(1, c.snap.depth, "the recall's frame is pushed")
+            assert.are.equal(4, c.snap.b_health, "before the resolver")
+            -- no cancel: the recall resolves and banishes exactly as before
+            assert.are.equal(9, State.units.b.health)
+            assert.are.equal(1, count(State.players.player2.banish, HEAL))
+            assert.are.equal(0, count(State.players.player2.discard, HEAL))
+            assert.are.equal(0, r.counter_windows, "Spell Recall still opens no counter window")
+            assert.are.equal(1, #r.got)
+            assert.is_true(r.got[1].valid)
+            assert.is_falsy(r.got[1].cancelled)
+            assert.is_false(r.resolved[1].cancelled)
+            assert.are.equal(1, r.from_discard, "Molech's Augury trigger: played from the caster's own pile")
+        end
+    )
+
+    it(
+        "SN1b. a cancel at the recall door: no resolution, the AP stays spent, the card is NOT banished (it "
+            .. "resolved nothing) and rests in the discard it came from; reported cancelled once",
+        function()
+            recall_board("player1")
+            local r = recall("player1", { cancelled = true })
+            assert.are.equal(1, #r.calls)
+            assert.are.equal(4, State.units.b.health, "the heal never resolved")
+            assert.are.equal(r.ap0 - 2, State.current_activation.ap, "the AP stays spent (no refund)")
+            assert.are.equal(1, count(State.players.player1.discard, HEAL), "back in its owner's discard")
+            assert.are.equal(0, count(State.players.player1.banish, HEAL), "not banished")
+            assert.are.equal(0, count(State.players.player2.discard, HEAL))
+            assert.are.equal(0, r.counter_windows)
+            assert.are.equal(1, #r.got)
+            assert.is_true(r.got[1].valid)
+            assert.is_true(r.got[1].cancelled)
+            assert.are.equal(1, #r.resolved)
+            assert.is_true(r.resolved[1].cancelled)
+            assert.are.equal(0, r.from_discard, "nothing resolved from a discard")
+            assert.are.equal(0, ResolutionStack.depth(), "the frame popped")
+            assert.are.equal(0, #(Spells._open_tails or {}), "the tail record closed")
+        end
+    )
+
+    it("SN1c. control: no provider at all -- the recall is exactly what it was before the door", function()
+        recall_board()
+        only()
         local got = {}
         APSkills.use_skill("a", "Spell Recall", { HEAL, "player2", { "b" } }, function(r)
             got[#got + 1] = r
         end)
-        assert.are.equal(0, #c1, "Spell Recall is not a seam door")
-        assert.are.equal(9, State.units.b.health, "the recalled heal resolved")
-        assert.is_true(got[1] and got[1].valid)
+        assert.are.equal(9, State.units.b.health)
+        assert.are.equal(1, count(State.players.player2.banish, HEAL))
+        assert.are.equal(1, #got)
+        assert.is_true(got[1].valid)
+        assert.is_falsy(got[1].cancelled)
     end)
 
     it("SN2. a nested cast (Runefold Acquisition from the discard) goes through the channel door once", function()
