@@ -12056,8 +12056,11 @@ function Phases._granted_charge_shift_offer(uid, entry)
                 Engagement.update()
             end
             local ids = {}
+            -- S209 (For Hate's Sake): a grant whose charge is fixed on one
+            -- enemy (`charge_target_id`, the active enemy) lists that one only.
+            local only = type(entry) == "table" and entry.charge_target_id or nil
             for eid, enemy in pairs(State.units) do
-                if eid ~= uid and Movement.is_charge_enemy(unit, enemy) then
+                if eid ~= uid and (only == nil or eid == only) and Movement.is_charge_enemy(unit, enemy) then
                     ids[#ids + 1] = eid
                 end
             end
@@ -12117,6 +12120,8 @@ function Phases._run_granted_ap_action(entry, continue)
     -- Assigned below `step` too: the bound's terminal (print + close_grant),
     -- shared by refuse_answer and the resubmission run (W7).
     local give_up
+    -- Assigned below `step` too (S209: the attack-or-charge grant's refused move reaches it from step's callback).
+    local door_refused
 
     -- S50 V14 / W7: the resubmission tracker for Phases._granted_destination --
     -- `last` is the raw coordinates of the last destination refused as an
@@ -12234,7 +12239,8 @@ function Phases._run_granted_ap_action(entry, continue)
         local ok_skills, available_skills = pcall(function()
             return APSkills and APSkills.get_grantable_skills(uid, entry.ap_budget or 0, entry) or {}
         end)
-        if not ok_skills then
+        -- S209 (For Hate's Sake): an attack or a charge only -- no skill.
+        if not ok_skills or entry.attack_or_charge then
             available_skills = {}
         end
         State.set_pending_decision({
@@ -12254,6 +12260,11 @@ function Phases._run_granted_ap_action(entry, continue)
                 -- Review U1: a balance (Entrap the Mind) re-prompts after each
                 -- action; every other grant ends after ONE (the door's consume).
                 ap_balance = entry.ap_balance == true or nil,
+                -- S209 (For Hate's Sake): one action, an attack or a charge on
+                -- `charge_target_id` (the active enemy) -- no move, no skill.
+                attack_or_charge = entry.attack_or_charge == true or nil,
+                charge_target_id = entry.charge_target_id,
+                source = entry.source,
             },
             -- Fix round 1, Finding 2 (Phase C Task 6 / Last Wail): Last Wail
             -- is the first caller that can reach this prompt as a
@@ -12358,6 +12369,15 @@ function Phases._run_granted_ap_action(entry, continue)
                         end
                         step()
                     end)
+                elseif type(choice) == "table" and choice.destination and entry.attack_or_charge then
+                    -- S209 (For Hate's Sake): no move -- the standee snaps back
+                    -- and the prompt is re-raised, counted per answer (a
+                    -- human's misdrop costs nothing; a resubmitter is bounded).
+                    local x, y, z = Movement.finite_xyz(choice.destination)
+                    door_refused("move", {
+                        valid = false,
+                        reason = "an attack, or a charge against the active enemy, only -- no move",
+                    }, "move:" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z), nil)
                 elseif type(choice) == "table" and choice.destination then
                     -- S50 V11 / W5 / V14 / W7, all in Phases._granted_destination
                     -- (shared with the two standalone granted prompts, W8):
@@ -12399,7 +12419,10 @@ function Phases._run_granted_ap_action(entry, continue)
                     -- owner is missing; silently accepting is the defect this fixed.
                     local def = APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[choice.skill_name]
                     local why = "skills unavailable"
-                    if APSkills and APSkills.grant_refusal then
+                    if entry.attack_or_charge then
+                        -- S209 (For Hate's Sake): an attack or a charge only.
+                        why = "an attack or a charge only -- no skill"
+                    elseif APSkills and APSkills.grant_refusal then
                         why = APSkills.grant_refusal(def, entry.ap_budget or 0, entry)
                     end
                     -- S50 fix round (V1): grant_refusal is unit-independent. A
@@ -12468,7 +12491,7 @@ function Phases._run_granted_ap_action(entry, continue)
     ---@param result table the door's { valid = false, reason }
     ---@param key string the answer's identity
     ---@param mode string|nil the mode to re-raise in
-    local function door_refused(what, result, key, mode)
+    door_refused = function(what, result, key, mode)
         local u = State.units[uid]
         if u and u.position and u.guid and getObjectFromGUID then
             Phases._snap_standee_to(getObjectFromGUID(u.guid), u.position)

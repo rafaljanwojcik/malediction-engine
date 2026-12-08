@@ -3247,6 +3247,10 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     -- swap kept). Mirror Spells.play_spell's event ordering so listeners
     -- (counters, on-spell-played triggers, etc.) see the same shape.
     local spell_targets = targets[3] or {}
+    -- S209 (For Hate's Sake's Quicken): a recalled channel is a channel played.
+    if Spells.mark_channel_played then
+        Spells.mark_channel_played(caster_pk, card.card_type)
+    end
     Events.fire("on_spell_played", {
         player_key = caster_pk,
         card_name = spell_name,

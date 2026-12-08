@@ -22,8 +22,28 @@
 --     cannot be played." Curse of Lethargy's window (enemy_activation_start);
 --     the resolver writes the ban onto the activation. The gates that read it
 --     are in the shared predicates (Spells.spell_ban, effects/spells.lua).
+--   For Hate's Sake (channel, unique, 3; S209, stage 13): "An ally performs an
+--     attack. If an opponent played a channel this activation, this spell gains
+--     Quicken and an ally may perform an attack or charge against the active
+--     enemy instead." The base mode is Valorous Command's granted attack. The
+--     Quicken condition `opponent_channel_played` reads the per-seat
+--     `channels_played_by` record (Spells.mark_channel_played). Quickened with
+--     an active ENEMY, the grant is ONE action out of both modes -- an attack on
+--     any enemy, or an attack or charge against the active enemy: an ap_action
+--     entry flagged `attack_or_charge` (no move, no skill, no shift) whose charge
+--     is fixed on `charge_target_id` (Phases._granted_charge_shift_offer and the
+--     Actions door read both).
+--   Triumph Over Weakness (channel, unique, 3; S209, stage 14): "Defeat an ally
+--     you own. You may deploy another unit that costs up to its cost plus 3 in
+--     its place without spending echo. The deployed unit equips any attachments
+--     the defeated unit had." Decree of Valcaris' two slots (an owned non-Seeker
+--     ally; an optional card from the hand); the defeat is Combat.process_defeat's
+--     async arm with the replacement as its first successor (opts.successor),
+--     deployed through ConvokeFallen.deploy_in_place (Convoke Fallen's point and
+--     kit rules), refreshed.
 --
--- Rulings: docs/decisions.md ("Nar'Tak stage 11" / "stage 12").
+-- Rulings: docs/decisions.md ("Nar'Tak stage 11" / "stage 12" / "stage 13" /
+-- "stage 14").
 
 NartakSpells = {}
 
@@ -31,6 +51,11 @@ NartakSpells.WARANA = "Warana"
 NartakSpells.STRIGA = "Break the Striga"
 NartakSpells.RITUAL = "Ritual of the Bloodfruit"
 NartakSpells.SPEAK = "Speak no Evil"
+NartakSpells.HATES_SAKE = "For Hate's Sake"
+NartakSpells.TRIUMPH = "Triumph Over Weakness"
+
+-- Triumph Over Weakness: "costs up to its cost plus 3".
+NartakSpells.TRIUMPH_MARGIN = 3
 
 -- Warana's printed bonus.
 NartakSpells.WARANA_BONUS = 2
@@ -270,4 +295,317 @@ SpellsSwift._swift_resolvers["speak_no_evil"] = function(_def, _targets, player_
             { r = 0.8, g = 0.6, b = 1 }
         )
     end
+end
+
+-- =========================================================
+-- For Hate's Sake (S209, Nar'Tak stage 13)
+-- =========================================================
+
+---The ACTIVE unit when it is an enemy of `player_key` (another seat's unit), else nil.
+---@param player_key string
+---@return string|nil unit_id
+function NartakSpells.active_enemy(player_key)
+    local act = State.current_activation
+    local u = act and act.unit_id and State.units[act.unit_id]
+    if u and player_key and u.owner ~= player_key then
+        return act.unit_id
+    end
+    return nil
+end
+
+---For Hate's Sake's second mode for `player_key` right now: the active enemy when the spell is quickened (an
+---opponent played a channel this activation) and an active enemy exists; else nil (the base mode only).
+---@param player_key string
+---@return string|nil the active enemy
+function NartakSpells.hates_sake_enemy(player_key)
+    local def = Spells.DEFINITIONS[NartakSpells.HATES_SAKE]
+    if not Spells.quicken_holds(player_key, def) then
+        return nil
+    end
+    return NartakSpells.active_enemy(player_key)
+end
+
+---Can `uid` charge `tid` through a granted charge now? The offer's own predicate
+---(Phases._granted_charge_shift_offer): the grant's gates (Single Minded, SPD), Movement.is_charge_enemy and a
+---landing the charge door accepts (Movement.charge_door_landing_any).
+---@param uid string
+---@param tid string
+---@return boolean
+function NartakSpells.can_charge(uid, tid)
+    local u, t = State.units[uid], tid and State.units[tid]
+    if not (u and t and u.position and t.position) then
+        return false
+    end
+    if Actions.granted_move_action_refusal(uid, { allow_charge = true }, "charge") then
+        return false
+    end
+    if not Movement.is_charge_enemy(u, t) then
+        return false
+    end
+    local ok, dest = pcall(Movement.charge_door_landing_any, uid, tid)
+    return ok and dest ~= nil
+end
+
+---The ally slot's narrowing: an ally that can attack an enemy now (the base mode, Valorous Command's
+---requires_attack_target), or -- with the second mode -- charge the active enemy.
+local function _hates_sake_candidate(uid, _answers, _per_slot, pk)
+    if #Phases._get_valid_attack_targets(uid) > 0 then
+        return true
+    end
+    local enemy = NartakSpells.hates_sake_enemy(pk)
+    return enemy ~= nil and enemy ~= uid and NartakSpells.can_charge(uid, enemy)
+end
+
+Spells.DEFINITIONS[NartakSpells.HATES_SAKE] = {
+    spell_type = "channel",
+    echo_cost = 3,
+    effect = "for_hates_sake",
+    target_filter = "allies",
+    quicken = { condition = "opponent_channel_played" },
+    candidate_filter = _hates_sake_candidate,
+}
+
+Spells._resolvers["for_hates_sake"] = function(_def, targets, player_key, resolver_done)
+    local uid = targets and targets[1]
+    local unit = type(uid) == "string" and State.units[uid] or nil
+    local act = State.current_activation
+    if not (unit and act and unit.owner == player_key) then
+        return
+    end
+    act.granted_actions = act.granted_actions or {}
+    local enemy = NartakSpells.hates_sake_enemy(player_key)
+    local entry
+    if enemy and enemy ~= uid then
+        -- ONE action (the door consumes the grant after it): an attack on any enemy (the base mode) or an attack or
+        -- a charge against the active enemy. The budget fits a charge (2 AP) and an attack (1).
+        entry = {
+            unit_id = uid,
+            action = "ap_action",
+            ap_budget = Config.AP_COST_CHARGE,
+            allow_charge = true,
+            attack_or_charge = true,
+            charge_target_id = enemy,
+            source = NartakSpells.HATES_SAKE,
+            label = NartakSpells.HATES_SAKE,
+        }
+    else
+        entry = { unit_id = uid, action = "attack", label = NartakSpells.HATES_SAKE }
+    end
+    table.insert(act.granted_actions, entry)
+    Events.fire("on_free_action_granted", {
+        unit_id = uid,
+        action = entry.action,
+        source = NartakSpells.HATES_SAKE,
+    })
+    return Spells.drive_grant_if_out_of_turn(entry, player_key, resolver_done)
+end
+
+-- =========================================================
+-- Triumph Over Weakness (S209, Nar'Tak stage 14)
+-- =========================================================
+
+---The highest printed cost a replacement for `ally_id` may have (its printed cost + 3), or nil.
+---@param ally_id string|nil
+---@return number|nil
+function NartakSpells.triumph_cap(ally_id)
+    local u = ally_id and State.units[ally_id]
+    if not u then
+        return nil
+    end
+    return Config.printed_echo_cost(u.card_name) + NartakSpells.TRIUMPH_MARGIN
+end
+
+---Is `name` a legal replacement for `ally_id`: a UNIT card (never a Seeker, never a spell) whose printed cost is at
+---most the ally's + 3? Another copy of the ally's own name is allowed.
+---@param name any
+---@param ally_id string|nil
+---@return boolean
+function NartakSpells.triumph_fits(name, ally_id)
+    local card = type(name) == "string" and CARD_DB and CARD_DB[name]
+    local cap = NartakSpells.triumph_cap(ally_id)
+    if type(card) ~= "table" or card.card_type ~= "unit" or not cap then
+        return false
+    end
+    return Config.printed_echo_cost(card) <= cap
+end
+
+---The ally Triumph may defeat for `player_key`: an ally the caster OWNS (never one it only controls through Entrap
+---the Mind), never a Seeker, not already being defeated. Returns nil when allowed, else why.
+---@return string|nil
+function NartakSpells.triumph_ally_refusal(ally_id, player_key)
+    local u = type(ally_id) == "string" and State.units[ally_id] or nil
+    if not u then
+        return "is not on the battlefield"
+    end
+    if u.owner ~= player_key or (u._entrapped_true_owner ~= nil and u._entrapped_true_owner ~= player_key) then
+        return "is not an ally you own"
+    end
+    local card = CARD_DB and CARD_DB[u.card_name]
+    if card and card.card_type == "seeker" then
+        return "is your Seeker"
+    end
+    if u._defeating then
+        return "is already being defeated"
+    end
+    return nil
+end
+
+local VIOLET = { r = 0.75, g = 0.6, b = 1 }
+local AMBER = { r = 1, g = 0.7, b = 0.4 }
+
+local function _say(msg, color)
+    if printToAll then
+        printToAll("[" .. NartakSpells.TRIUMPH .. "] " .. msg, color or VIOLET)
+    end
+end
+
+Spells.DEFINITIONS[NartakSpells.TRIUMPH] = {
+    spell_type = "channel",
+    echo_cost = 3,
+    effect = "triumph_over_weakness",
+    -- The slot-1 sugar for the readers that never see target_slots (Decree's shape).
+    target_filter = "owned_allies",
+    target_slots = {
+        {
+            kind = "unit",
+            filter = "owned_allies",
+            card_type_exclude = "seeker",
+            prompt = "Triumph Over Weakness -- defeat which ally you own?",
+        },
+        {
+            kind = "card_name",
+            source = "hand",
+            source_owner = "caster",
+            optional = true,
+            decline_skips = true,
+            skip_value = "",
+            prompt = "Triumph Over Weakness -- deploy which unit in its place? (Cancel = none)",
+            -- The spell itself is in the hand while the walk runs: the unit clause excludes it.
+            card_filter = function(_card, name, answers)
+                return NartakSpells.triumph_fits(name, answers and answers[1])
+            end,
+        },
+    },
+}
+
+---Is `name` in `pk`'s hand?
+local function _in_hand(pk, name)
+    for _, c in ipairs((State.players[pk] or {}).hand or {}) do
+        if c == name then
+            return true
+        end
+    end
+    return false
+end
+
+Spells._resolvers["triumph_over_weakness"] = function(_def, targets, player_key, resolver_done)
+    local ally_id = targets and targets[1]
+    local why = NartakSpells.triumph_ally_refusal(ally_id, player_key)
+    if why then
+        local u = type(ally_id) == "string" and State.units[ally_id] or nil
+        _say(tostring(u and u.card_name or ally_id) .. " " .. why .. " -- nothing is defeated.", AMBER)
+        return
+    end
+    local ally = State.units[ally_id]
+    local dead_name = tostring(ally.card_name)
+    local repl = targets[2]
+    local successor = nil
+    if type(repl) == "string" and repl ~= "" then
+        if not _in_hand(player_key, repl) then
+            _say(repl .. " is not deployed: it is not in your hand.", AMBER)
+        elseif not NartakSpells.triumph_fits(repl, ally_id) then
+            _say(
+                repl
+                    .. " is not deployed: only a unit costing up to "
+                    .. tostring(NartakSpells.triumph_cap(ally_id))
+                    .. " may replace "
+                    .. dead_name
+                    .. ".",
+                AMBER
+            )
+        else
+            successor = { owner = player_key, card_name = repl, source = NartakSpells.TRIUMPH }
+            -- Review fix F4: will the replacement take the place? Its card still in hand and room at the centre
+            -- (ConvokeFallen.deploy_in_place's own checks). Convoke Fallen reads it: offered only when it will not.
+            function successor.can_take_place(dead_id, dead_unit)
+                return _in_hand(player_key, repl) and ConvokeFallen.place_point(dead_id, dead_unit) ~= nil
+            end
+            function successor.run(dead_id, dead_unit)
+                local new_id, fail, moved, refused = ConvokeFallen.deploy_in_place({
+                    pk = player_key,
+                    card_name = repl,
+                    source = "hand",
+                    dead_id = dead_id,
+                    dead_unit = dead_unit,
+                })
+                if fail == "no_room" then
+                    _say(
+                        "there is no room for "
+                            .. repl
+                            .. ' within 1" of '
+                            .. dead_name
+                            .. "'s position -- it is not deployed and stays in your hand.",
+                        AMBER
+                    )
+                    return nil
+                end
+                if not new_id then
+                    _say(repl .. " is not deployed (" .. tostring(fail) .. ").", AMBER)
+                    return nil
+                end
+                _say(
+                    dead_name
+                        .. " is replaced by "
+                        .. repl
+                        .. " (no echo)"
+                        .. ConvokeFallen.kit_words(moved, refused)
+                        .. "."
+                )
+                return new_id
+            end
+        end
+    end
+    -- Review fix F6: a reload landing on a defeat trigger's prompt finishes this defeat through Flow's sweep, which
+    -- seeds no successor. This mark rides the save (the unit is serialized State) so the reload can say so
+    -- (NartakSpells.reload_settle_notice); the unit and the mark leave together when the defeat finishes.
+    ally._triumph_in_flight = { by = player_key, replacement = successor and repl or nil }
+    -- A real defeat: the async arm (on_unit_defeated, the opponent's mastery, the kit sweep, the activation's
+    -- teardown when the ally is the active unit). The successor runs inside it, before the sweep.
+    Combat.process_defeat(ally_id, nil, function()
+        if resolver_done then
+            resolver_done()
+        end
+    end, { successor = successor })
+    return resolver_done ~= nil or nil
+end
+
+---Review fix F6: the reload notice for a Triumph defeat caught mid-way (a defeat trigger's prompt was pending): Flow's
+---defeat sweep finishes the defeat (no successor), so the replacement is not deployed and stays in the hand, and the
+---spell does not finish -- the open cast tail puts the card in the discard, the echo stays spent (the stage 10 notice
+---for a cast caught mid-flight). Called by Flow's sweep with the unit before its settle; prints nothing for a unit
+---without the mark.
+---@param unit table the unit being settled
+function NartakSpells.reload_settle_notice(unit)
+    local mark = type(unit) == "table" and unit._triumph_in_flight or nil
+    if type(mark) ~= "table" or not printToAll then
+        return
+    end
+    local pdata = mark.by and State.players and State.players[mark.by]
+    local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+    local dead = tostring(unit.card_name or "the ally")
+    local what
+    if type(mark.replacement) == "string" then
+        what = dead .. " is defeated, but " .. mark.replacement .. " is not deployed and stays in the hand"
+    else
+        what = dead .. " is defeated"
+    end
+    printToAll(
+        "Reloaded: "
+            .. who
+            .. NartakSpells.TRIUMPH
+            .. " was caught mid-defeat by the reload: "
+            .. what
+            .. "; the spell does not finish (the card is in the discard, its echo stays spent).",
+        AMBER
+    )
 end

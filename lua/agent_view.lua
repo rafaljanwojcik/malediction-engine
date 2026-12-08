@@ -9551,6 +9551,10 @@ do
         if kind == "attack" then
             return { refused = "this grant is an attack only: no move" }
         end
+        -- S209 (For Hate's Sake): an attack, or a charge against the active enemy
+        if ctx.attack_or_charge then
+            return { refused = "this grant is an attack or a charge against the active enemy: no move" }
+        end
         if shift and not (d.type == "action_granted_ap_choose" and ctx.can_shift) then
             return { refused = "this grant offers no shift (a point is answered as a move)" }
         end
@@ -9800,7 +9804,8 @@ do
                 end
             end
         end
-        if d.type ~= "action_granted_attack_target" then
+        -- S209: no move on an attack-or-charge grant (For Hate's Sake)
+        if d.type ~= "action_granted_attack_target" and not ctx.attack_or_charge then
             for _, m in ipairs(AB.grant_moves(uid, ctx.max_inches)) do
                 out[#out + 1] = {
                     kind = "move",
@@ -11046,6 +11051,70 @@ do
                     out[card] = table.concat(codes, ", ") .. " " .. NartakSpells.held_words(card)
                 end
             end
+        end
+        return out
+    end
+
+    ---S209: the cast step's notes for Triumph Over Weakness and For Hate's Sake in `seat`'s OWN hand ({ [card] =
+    ---note }, or nil). Triumph: per ally it may defeat, the cost cap and the legal replacements in that hand, and the
+    ---warning that the defeat is certain and pays the opponent the ally's cost in mastery. For Hate's Sake: whether it
+    ---is quickened now. Only ever the seat's own hand (hidden information).
+    ---@return table|nil
+    function AB.last_spells_notes(seat)
+        local pl = State.players[seat]
+        if not (pl and NartakSpells and NartakSpells.triumph_fits) then
+            return nil
+        end
+        local out = nil
+        local held = {}
+        for _, c in ipairs(pl.hand or {}) do
+            held[c] = true
+        end
+        if held[NartakSpells.TRIUMPH] then
+            local parts = {}
+            for _, uid in ipairs(all_ids_sorted()) do
+                if NartakSpells.triumph_ally_refusal(uid, seat) == nil then
+                    local u = State.units[uid]
+                    local fits, seen = {}, {}
+                    for _, c in ipairs(pl.hand or {}) do
+                        if not seen[c] and NartakSpells.triumph_fits(c, uid) then
+                            seen[c] = true
+                            fits[#fits + 1] = c .. " (" .. tostring(Config.printed_echo_cost(c)) .. ")"
+                        end
+                    end
+                    table.sort(fits)
+                    parts[#parts + 1] = AB.code(uid)
+                        .. " ("
+                        .. tostring(u.card_name)
+                        .. ", cost "
+                        .. tostring(Config.printed_echo_cost(u.card_name))
+                        .. "): up to "
+                        .. tostring(NartakSpells.triumph_cap(uid))
+                        .. " -- "
+                        .. ((#fits > 0) and table.concat(fits, ", ") or "no unit in hand fits")
+                end
+            end
+            out = out or {}
+            out[NartakSpells.TRIUMPH] = "the defeat is certain and the opponent gains the ally's cost in mastery; "
+                .. "a replacement is optional; per ally: "
+                .. ((#parts > 0) and table.concat(parts, "; ") or "none")
+        end
+        if held[NartakSpells.HATES_SAKE] then
+            local enemy = NartakSpells.hates_sake_enemy(seat)
+            local def = Spells.DEFINITIONS[NartakSpells.HATES_SAKE]
+            local q
+            if enemy then
+                q = "Quicken: an opponent played a channel this activation -- castable now, and the ally may attack "
+                    .. "or charge the active enemy "
+                    .. AB.code(enemy)
+                    .. " instead"
+            elseif Spells.quicken_holds(seat, def) then
+                q = "Quicken holds, but there is no active enemy: an attack only"
+            else
+                q = "no Quicken (no opponent played a channel this activation): an attack, in your own activation"
+            end
+            out = out or {}
+            out[NartakSpells.HATES_SAKE] = q
         end
         return out
     end
@@ -13032,6 +13101,7 @@ do
         ["Shatter"] = PUB, -- an equipped item
         ["Answer the Call"] = PUB, -- the unit is deployed
         ["Decree of Valcaris"] = PUB,
+        ["Triumph Over Weakness"] = PUB, -- S209: the chosen unit is deployed in the open (the offer stays private)
         ["Dimension Breach"] = PUB,
         ["Mind Harvest"] = PUB, -- the opponent "must deploy it": the unit comes onto the board
         ["Back for More"] = PUB, -- from the discard, deployed
@@ -17025,6 +17095,10 @@ do
         local no_discard = (act.unit_discarded_this_activation == true)
                 and castable_without("unit_discarded_this_activation", false)
             or nil
+        -- S209 (For Hate's Sake): an opponent's channel this activation
+        local no_channel = (type(act.channels_played_by) == "table" and next(act.channels_played_by) ~= nil)
+                and castable_without("channels_played_by", nil)
+            or nil
         local own, other = {}, {}
         for _, da in ipairs(defeats) do
             if type(da) == "table" and type(da.card_name) == "string" then
@@ -17056,6 +17130,13 @@ do
                 out[n] = {
                     kind = "discard",
                     text = "a unit card entered a discard pile this activation: "
+                        .. n
+                        .. " is castable only because of it (its Quicken), in this activation",
+                }
+            elseif no_channel and not no_channel[n] then
+                out[n] = {
+                    kind = "channel",
+                    text = "an opponent played a channel this activation: "
                         .. n
                         .. " is castable only because of it (its Quicken), in this activation",
                 }
@@ -17815,6 +17896,13 @@ do
             -- S208 fix round (F4): a unit that already holds a buff spell's bonus (a second cast adds nothing)
             local okh, hn = pcall(AB.held_notes, item.pk)
             for card, note in pairs(okh and hn or {}) do
+                res.grant_notes = res.grant_notes or {}
+                local cur = res.grant_notes[card]
+                res.grant_notes[card] = cur and (cur .. "; " .. note) or note
+            end
+            -- S209: Triumph Over Weakness (the cap, the replacements, the certain defeat) and For Hate's Sake (Quicken)
+            local okl, ln = pcall(AB.last_spells_notes, item.pk)
+            for card, note in pairs(okl and ln or {}) do
                 res.grant_notes = res.grant_notes or {}
                 local cur = res.grant_notes[card]
                 res.grant_notes[card] = cur and (cur .. "; " .. note) or note

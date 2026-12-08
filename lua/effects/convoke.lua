@@ -30,7 +30,9 @@
 --         defeated unit excluded -- it is leaving), else the nearest point
 --         within 1" (rings of 0.25"), else not deployed: the card stays in the
 --         deck (one chat line). The deploy is Duplicate's: Spells._deploy_unit
---         with card_source "deck" + Phases.shuffle_deck_after_take.
+--         with card_source "deck" + Phases.shuffle_deck_after_take. S209: the
+--         point, take, deploy and kit are ConvokeFallen.deploy_in_place, shared
+--         with Triumph Over Weakness (from the hand, refreshed).
 --   CF-d  every attachment the defeated unit had (relics included) moves onto
 --         the new unit through EffectRegistry.equip_attachment (reason
 --         `transfer`, so the G24 / G42 gates apply), EQUIP FIRST AND UNEQUIP
@@ -247,6 +249,123 @@ local function _dock(new_id, att)
     end
 end
 
+---S209 review fix (F4): the point a unit taking `dead_id`'s place deploys at --
+---ConvokeFallen.find_point at the defeated unit's centre, the defeated unit
+---excluded, the unclaimed base radius -- or nil (no room). Read by
+---ConvokeFallen.deploy_in_place and by Triumph Over Weakness's probe
+---(`can_take_place`).
+---@param dead_id string
+---@param dead_unit table|nil
+---@return table|nil point
+function ConvokeFallen.place_point(dead_id, dead_unit)
+    local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
+    if type(cx) ~= "number" or type(cz) ~= "number" then
+        return nil
+    end
+    return ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
+end
+
+---S209: deploy `spec.card_name` for `spec.pk` in the defeated unit's place --
+---Convoke Fallen's rules (CF-c / CF-d), shared with Triumph Over Weakness
+---(effects/nartak_spells.lua): the point (ConvokeFallen.find_point, the
+---defeated unit excluded), the card out of `spec.source` ("deck" or "hand"),
+---Spells._deploy_unit (`spec.exhausted`; never echo), `spec.after_deploy(new_id)`
+---(the deck's shuffle), then the kit (`_move_kit`: equip first, unequip on
+---success) and its physical dock once the card is bound. Runs inside
+---Combat.process_defeat's `_after_defeat_window`, the defeated unit still in
+---State.units. Returns new_id, or nil and why: "no_room" (nothing taken),
+---"gone" (the card is not in that pile), "deploy_failed" (the card is put back:
+---the deck's bottom, or the hand); plus the moved kit and the refused names.
+---@param spec table { pk, card_name, source, dead_id, dead_unit, exhausted, after_deploy }
+---@return string|nil new_id
+---@return string|nil why
+---@return table[] moved { name, guid }
+---@return string[] refused
+function ConvokeFallen.deploy_in_place(spec)
+    local pk, card_name, dead_id, dead_unit = spec.pk, spec.card_name, spec.dead_id, spec.dead_unit
+    local point = ConvokeFallen.place_point(dead_id, dead_unit)
+    if not point then
+        return nil, "no_room", {}, {}
+    end
+    local from_hand = spec.source == "hand"
+    if from_hand then
+        local hand = State.players[pk] and State.players[pk].hand or {}
+        local found = nil
+        for i, c in ipairs(hand) do
+            if c == card_name then
+                found = i
+                break
+            end
+        end
+        if not found then
+            return nil, "gone", {}, {}
+        end
+        table.remove(hand, found)
+    elseif not Phases._remove_from_deck(pk, card_name) then
+        return nil, "gone", {}, {}
+    end
+
+    -- The physical dock waits for the card bind (a deck take lands a frame
+    -- late -- Back for More's S51 / CA-45 shape); the LOGICAL equip below
+    -- is synchronous.
+    local new_id = nil
+    local bind = { done = false }
+    local moved = {}
+    local function on_card_bound()
+        if bind.done then
+            return
+        end
+        bind.done = true
+        if new_id then
+            for _, att in ipairs(moved) do
+                _dock(new_id, att)
+            end
+        end
+    end
+    -- "without spending echo": Spells._deploy_unit never charges echo (the
+    -- caller does), so there is nothing to waive -- S77 F1 dropped a
+    -- `free = true` option here that it never read.
+    new_id = Spells._deploy_unit(pk, card_name, point, {
+        exhausted = spec.exhausted == true,
+        card_source = from_hand and "hand" or "deck",
+        on_card_bound = on_card_bound,
+    })
+    if not new_id then
+        if from_hand then
+            table.insert(State.players[pk].hand, card_name)
+        else
+            Phases._put_on_bottom(pk, { card_name })
+        end
+        return nil, "deploy_failed", {}, {}
+    end
+    if type(spec.after_deploy) == "function" then
+        spec.after_deploy(new_id)
+    end
+
+    local refused
+    moved, refused = _move_kit(dead_id, dead_unit, new_id)
+    if bind.done then
+        for _, att in ipairs(moved) do
+            _dock(new_id, att)
+        end
+    end
+    return new_id, nil, moved, refused
+end
+
+---"Mashr is replaced by X (exhausted, no echo), equipped with A; B could not be equipped." -- the kit part of the
+---replacement line, shared by the two callers of ConvokeFallen.deploy_in_place.
+---@param moved table[]
+---@param refused string[]
+---@return string
+function ConvokeFallen.kit_words(moved, refused)
+    local names = {}
+    for _, att in ipairs(moved or {}) do
+        table.insert(names, att.name)
+    end
+    return ((#names > 0) and (", equipped with " .. table.concat(names, ", ")) or "")
+        .. ((#(refused or {}) > 0) and ("; " .. table.concat(refused, ", ") .. " could not be equipped") or "")
+end
+
 ---The successor a pick registers on the defeat payload (`data.in_place`):
 ---Combat.process_defeat runs `run(dead_id, dead_unit)` inside
 ---`_after_defeat_window`, after the mastery award and before the relic /
@@ -273,12 +392,22 @@ function ConvokeFallen.successor(pk, card_name, rank)
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
-        local point = nil
-        if type(cx) == "number" and type(cz) == "number" then
-            point = ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
-        end
-        if not point then
+        local new_id, why, moved, refused = ConvokeFallen.deploy_in_place({
+            pk = pk,
+            card_name = card_name,
+            source = "deck",
+            dead_id = dead_id,
+            dead_unit = dead_unit,
+            exhausted = true,
+            after_deploy = function()
+                Phases.shuffle_deck_after_take(
+                    pk,
+                    card_name,
+                    "[Convoke Fallen] " .. card_name .. " is on the battlefield"
+                )
+            end,
+        })
+        if why == "no_room" then
             _say(
                 "[Convoke Fallen] there is no room for "
                     .. card_name
@@ -290,52 +419,12 @@ function ConvokeFallen.successor(pk, card_name, rank)
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        if not Phases._remove_from_deck(pk, card_name) then
-            return nil
-        end
-
-        -- The physical dock waits for the card bind (a deck take lands a frame
-        -- late -- Back for More's S51 / CA-45 shape); the LOGICAL equip below
-        -- is synchronous.
-        local new_id = nil
-        local bind = { done = false }
-        local moved = {}
-        local function on_card_bound()
-            if bind.done then
-                return
-            end
-            bind.done = true
-            if new_id then
-                for _, att in ipairs(moved) do
-                    _dock(new_id, att)
-                end
-            end
-        end
-        -- "without spending echo": Spells._deploy_unit never charges echo (the
-        -- caller does), so there is nothing to waive -- S77 F1 dropped a
-        -- `free = true` option here that it never read.
-        new_id = Spells._deploy_unit(pk, card_name, point, {
-            exhausted = true,
-            card_source = "deck",
-            on_card_bound = on_card_bound,
-        })
-        if not new_id then
-            Phases._put_on_bottom(pk, { card_name })
+        if why == "deploy_failed" then
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        Phases.shuffle_deck_after_take(pk, card_name, "[Convoke Fallen] " .. card_name .. " is on the battlefield")
-
-        local refused
-        moved, refused = _move_kit(dead_id, dead_unit, new_id)
-        if bind.done then
-            for _, att in ipairs(moved) do
-                _dock(new_id, att)
-            end
-        end
-        local names = {}
-        for _, att in ipairs(moved) do
-            table.insert(names, att.name)
+        if not new_id then
+            return nil
         end
         _say(
             "[Convoke Fallen] "
@@ -343,13 +432,51 @@ function ConvokeFallen.successor(pk, card_name, rank)
                 .. " is replaced by "
                 .. card_name
                 .. " (exhausted, no echo)"
-                .. ((#names > 0) and (", equipped with " .. table.concat(names, ", ")) or "")
-                .. ((#refused > 0) and ("; " .. table.concat(refused, ", ") .. " could not be equipped") or "")
+                .. ConvokeFallen.kit_words(moved, refused)
                 .. "."
         )
         return new_id
     end
     return s
+end
+
+---S209 review fix (F4): the successor the defeat's caller seeded into
+---`data.in_place` (Triumph Over Weakness) that will take `uid`'s place: one
+---whose `can_take_place(uid, unit)` probe says yes (a seeded successor without
+---a probe is read as taking it). Convoke Fallen's own entries are skipped. Nil
+---when none will.
+---@param data table the on_unit_defeated payload
+---@param uid string
+---@param unit table
+---@return table|nil successor
+function ConvokeFallen._seeded_taker(data, uid, unit)
+    for _, s in ipairs(type(data.in_place) == "table" and data.in_place or {}) do
+        if type(s) == "table" and s.source ~= ConvokeFallen.SKILL then
+            if type(s.can_take_place) ~= "function" then
+                return s
+            end
+            local ok, yes = pcall(s.can_take_place, uid, unit)
+            if ok and yes then
+                return s
+            end
+        end
+    end
+    return nil
+end
+
+---"Mashr's place is already taken by Triumph Over Weakness -- Convoke Fallen is not offered."
+---@param s table|nil the seeded successor (ConvokeFallen._seeded_taker)
+---@param uid string
+---@param unit table
+function ConvokeFallen._say_place_taken(s, uid, unit)
+    _say(
+        "[Convoke Fallen] "
+            .. tostring(unit.card_name or uid)
+            .. "'s place is already taken by "
+            .. tostring(s and s.source or "another unit")
+            .. " -- Convoke Fallen is not offered.",
+        AMBER
+    )
 end
 
 ---The listener body for the seat `pk`.
@@ -397,6 +524,20 @@ function ConvokeFallen._on_unit_defeated(pk, data)
         )
         return
     end
+    -- S209: a successor the defeat's own caller seeded (Triumph Over Weakness,
+    -- Combat.process_defeat's opts.successor) that WILL take this unit's place:
+    -- there is no place left to deploy into, so nothing is searched. Review
+    -- fix F4 (builder's ruling): only when it will -- the seeded successor's
+    -- `can_take_place` probe (its card still in hand, room at the centre). When
+    -- it will not, Convoke Fallen is offered as on any defeat and its successor
+    -- goes after the seeded one (process_defeat runs a later successor only when
+    -- the earlier ones deployed nothing). Read here and again when the offer is
+    -- raised (a trigger drained before it may have changed the hand or the board).
+    local taker = ConvokeFallen._seeded_taker(data, uid, unit)
+    if taker then
+        ConvokeFallen._say_place_taken(taker, uid, unit)
+        return
+    end
     local card_name = unit.card_name
 
     local function run(done)
@@ -413,6 +554,13 @@ function ConvokeFallen._on_unit_defeated(pk, data)
         end
         local names = ConvokeFallen.eligible(pk, rank)
         if not live() or #names == 0 then
+            finish()
+            return
+        end
+        -- Review fix F4: the seeded successor's probe again, now.
+        local now_taker = ConvokeFallen._seeded_taker(data, uid, unit)
+        if now_taker then
+            ConvokeFallen._say_place_taken(now_taker, uid, unit)
             finish()
             return
         end

@@ -115,7 +115,8 @@ describe("S35 pre-Stage-3 rules repairs", function()
         -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter; S208: + Ritual of the Bloodfruit,
         -- Speak no Evil
         assert.are.equal(76, seen.elite)
-        assert.are.equal(47, seen.unique) -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena
+        -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena; S209: + For Hate's Sake, Triumph Over Weakness
+        assert.are.equal(49, seen.unique)
         assert.are.equal(26, seen.legendary) -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre
     end)
 

@@ -3559,6 +3559,18 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
         callback({ valid = false, reason = "no granted AP action available" })
         return
     end
+    -- S209 (For Hate's Sake): an attack, or a charge against `charge_target_id`
+    -- (the active enemy) -- nothing else, refused before the debit.
+    if ga.attack_or_charge then
+        if sub_action ~= "attack" and sub_action ~= "charge" then
+            callback({ valid = false, reason = "this grant is an attack or a charge only" })
+            return
+        end
+        if sub_action == "charge" and ga.charge_target_id ~= nil and params.target_id ~= ga.charge_target_id then
+            callback({ valid = false, reason = "the charge must be against the active enemy" })
+            return
+        end
+    end
 
     -- Check AP cost of sub-action. attack / move / skill / charge / shift
     -- have a handler below; anything else is refused HERE, before the debit

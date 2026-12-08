@@ -5595,7 +5595,14 @@ do
     -- and the moves are the M1 sampler under the grant's own cap.
 
     ---Spell effects that grant an ally an action, by what they grant (BOT3-g).
-    local GRANT_EFFECTS = { grant_attack = "attack", grant_move = "move", grant_ap_action = "ap" }
+    ---S209: For Hate's Sake's base mode is Valorous Command's granted attack (its quickened mode, cast at the quiet
+    ---point of an enemy activation, is M7.hates_sake_plan's).
+    local GRANT_EFFECTS = {
+        grant_attack = "attack",
+        grant_move = "move",
+        grant_ap_action = "ap",
+        for_hates_sake = "attack",
+    }
 
     ---Relentless Surge's cap. The engine writes the literal 3 into the grant
     ---(effects/legacies.lua, `max_inches = 3`); there is no constant to read.
@@ -5936,6 +5943,8 @@ do
         ["Warana"] = "buffs only an attack made this activation",
         ["Break the Striga"] = "buffs only an attack made this activation",
         ["Ritual of the Bloodfruit"] = "buffs only the activation it is played in",
+        -- S209 (Nar'Tak stage 14): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
+        ["Triumph Over Weakness"] = "defeats an ally you own (the opponent gains its cost in mastery)",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
         -- S82 F-4: the mandatory arrangement's first option is the deck as it is.
         ["Rewrite Destiny"] = "value the bot cannot judge (its first option changes nothing)",
@@ -6979,8 +6988,9 @@ do
                     rank = 0
                 elseif HEAL_EFFECTS[def.effect] and Bot.spell_exclusion(name) == nil and _spell_live(pk, def) then
                     rank = 1
-                elseif M7.quiet_plan(pk, ctx, name, def) then
+                elseif M7.quiet_plan(pk, ctx, name, def) or M7.hates_sake_plan(pk, def) then
                     -- S100 (key "somber_quiet", Hard): after a kill and a heal.
+                    -- S209 (key "plan_gaps", Normal and Hard): For Hate's Sake quickened.
                     rank = 2
                 end
                 if
@@ -7005,7 +7015,12 @@ do
                 harmful = best_kill ~= nil or _harmful_any_unit(Spells.DEFINITIONS[best]),
                 kill_only = best_kill,
                 -- S100 (somber_quiet): the M7 plan's slot picks and amount.
-                seeker_plan = best_rank == 2 and M7.quiet_plan(pk, ctx, best, Spells.DEFINITIONS[best]) or nil,
+                seeker_plan = best_rank == 2
+                        and (M7.quiet_plan(pk, ctx, best, Spells.DEFINITIONS[best]) or M7.hates_sake_plan(
+                            pk,
+                            Spells.DEFINITIONS[best]
+                        ))
+                    or nil,
             }
     end
 
@@ -16877,6 +16892,49 @@ do
         return (has and has(uid, "Shielded")) and true or false
     end
 
+    ---S209 For Hate's Sake quickened (key "plan_gaps", Normal and Hard): at the quiet point of an enemy activation,
+    ---an own ally (never a borrowed one) that can attack the ACTIVE enemy now, or charge it (NartakSpells.can_charge),
+    ---with value -- the expected damage of that attack (Bot.attack_profile's e_dealt, a charge's own attack read with
+    ---`charging`) above 0. The pick: the most expected damage, ties to the lower id. nil when the spell is not
+    ---quickened against an active enemy (NartakSpells.hates_sake_enemy), or no ally can reach it.
+    ---@return table|nil plan { picks = { [0] = ally }, value, why }
+    function M7.hates_sake_plan(pk, def)
+        if not (def and def.effect == "for_hates_sake" and NartakSpells and Bot.tuned(pk, "plan_gaps")) then
+            return nil
+        end
+        local enemy = NartakSpells.hates_sake_enemy(pk)
+        if not enemy then
+            return nil
+        end
+        local best, best_v, best_kind = nil, nil, nil
+        for _, aid in ipairs(_m7_own_units(pk)) do
+            if aid ~= enemy and not _borrowed(aid) then
+                local kind = nil
+                for _, t in ipairs(_attack_targets(aid)) do
+                    local tid = type(t) == "table" and (t.unit_id or t.target_id) or t
+                    if tid == enemy then
+                        kind = type(t) == "table" and t.attack_type or "melee"
+                    end
+                end
+                local opts = nil
+                if not kind and NartakSpells.can_charge(aid, enemy) then
+                    kind, opts = "melee", { charging = true }
+                end
+                local prof = kind and Bot.attack_profile(aid, enemy, kind, nil, opts) or nil
+                local v = prof and tonumber(prof.e_dealt) or 0
+                if v > 0 and (best_v == nil or v > best_v) then
+                    best, best_v, best_kind = aid, v, opts and "charge" or kind
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        local picks = {}
+        picks[0] = best
+        return { picks = picks, value = best_v, why = "for hate's sake: " .. best_kind .. " " .. tostring(enemy) }
+    end
+
     ---somber_quiet: the quiet-point plan for Somber Surrender (effect
     ---sacrifice_heal, a swift: "Deal any amount of damage to an ally you
     ---own ... Another ally recovers health equal to the damage"). The
@@ -18057,8 +18115,10 @@ do
         -- enemy's free hit first, and the engaged enemy is attackable anyway.
         -- The destination rides along, so Hard's re-rank (H.granted_ap) keeps
         -- the charge where this order put it.
+        -- S209 (For Hate's Sake, `attack_or_charge`): its charge on the active
+        -- enemy is the grant's own second mode -- offered at Normal too.
         if
-            Bot.tuned(pk, "granted_charge")
+            (Bot.tuned(pk, "granted_charge") or ctx.attack_or_charge == true)
             and budget >= (Config.AP_COST_CHARGE or 2)
             and type(ctx.charge_targets) == "table"
             and not _engaged(uid)
@@ -18122,7 +18182,8 @@ do
                 end
             end
         end
-        if budget >= (Config.AP_COST_MOVE or 1) then
+        -- S209: an attack-or-charge grant (For Hate's Sake) has no move.
+        if budget >= (Config.AP_COST_MOVE or 1) and ctx.attack_or_charge ~= true then
             _append(out, _granted_move_values(uid, nil, false))
         end
         return out
@@ -32226,6 +32287,126 @@ do
         M7.CAST_PLANS[entry[1]] = function(pk, uid)
             return plan(pk, uid)
         end
+    end
+
+    ---S209 Triumph Over Weakness: an ally at or under this share of its max health is DAMAGED (worth trading).
+    Bot.TRIUMPH_DAMAGED = 1 / 3
+    ---S209: an ally whose printed cost is at most this is CHEAP (worth trading).
+    Bot.TRIUMPH_CHEAP = 2
+
+    ---S209 review fix (F5): can a unit of card `name` carry ally `a`'s kit? EffectRegistry.equip_attachment's own
+    ---gates (the `transfer` the deploy uses), read off the card: a Clumsy unit carries nothing; one relic; one item,
+    ---two with Man-at-Arms. Returns relic_ok (every relic it holds can move), all_ok (the whole kit can).
+    ---@param name string
+    ---@param a table the ally
+    ---@return boolean relic_ok
+    ---@return boolean all_ok
+    function PP.triumph_kit_fit(name, a)
+        local card = CARD_DB and CARD_DB[name]
+        local clumsy, max_items = false, 1
+        for _, sk in ipairs(type(card) == "table" and card.skills or {}) do
+            if sk.name == "Clumsy" then
+                clumsy = true
+            elseif sk.name == "Man-at-Arms" then
+                max_items = 2
+            end
+        end
+        local relics, items = 0, 0
+        for _, att in ipairs(a.attachments or {}) do
+            local ad = CARD_DB and CARD_DB[att]
+            if ad and ad.card_type == "relic" then
+                relics = relics + 1
+            else
+                items = items + 1
+            end
+        end
+        if clumsy then
+            return relics == 0, relics + items == 0
+        end
+        return relics <= 1, relics <= 1 and items <= max_items
+    end
+
+    ---S209 Triumph Over Weakness (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): "Defeat an ally you own. You may
+    ---deploy another unit that costs up to its cost plus 3 in its place ..." The defeat is certain and pays the
+    ---opponent the ally's cost in mastery, so the ally is one the bot loses little by: DAMAGED (health <=
+    ---Bot.TRIUMPH_DAMAGED of its max) or CHEAP (printed cost <= Bot.TRIUMPH_CHEAP); never an ally the engine refuses
+    ---(NartakSpells.triumph_ally_refusal: the Seeker, a borrowed unit, one being defeated); never when that mastery
+    ---would reach Config.MASTERY_TO_WIN. The replacement is the costliest unit card in hand that fits
+    ---(NartakSpells.triumph_fits) and costs STRICTLY more than the ally; none -> no plan.
+    ---S209 review fix (F5): never a relic carrier unless the replacement can equip the relic (PP.triumph_kit_fit: a
+    ---Clumsy unit cannot); a replacement that carries the WHOLE kit is preferred to a costlier one that drops an item,
+    ---and so is an ally whose whole kit its replacement carries. Never the bot's own ACTIVE unit while it has AP left
+    ---(the defeat ends the activation); a non-active ally is preferred to a spent active one.
+    ---The pick: the whole kit carried, then a non-active ally, then the largest cost gain; ties to the first ally in
+    ---id order.
+    ---@return table|nil { picks = { ally }, cards = { [2] = replacement }, value, why }
+    function PP.triumph_plan(pk)
+        if not NartakSpells then
+            return nil
+        end
+        local hand = (State.players[pk] or {}).hand or {}
+        local theirs = (State.players[_other(pk)] or {}).mastery or 0
+        local act = State.current_activation
+        local active_id = act and act.unit_id
+        local best, best_key, best_repl = nil, nil, nil
+        ---Is key `k` better than `b` ({ kit, idle, gain }, each larger = better)?
+        local function better(k, b)
+            if b == nil then
+                return true
+            end
+            for i = 1, 3 do
+                if k[i] ~= b[i] then
+                    return k[i] > b[i]
+                end
+            end
+            return false
+        end
+        for _, aid in ipairs(_m7_own_units(pk)) do
+            local a = State.units[aid]
+            local cost = Config.printed_echo_cost(a.card_name)
+            local maxhp = tonumber(a.max_health) or 0
+            local damaged = maxhp > 0 and (tonumber(a.health) or 0) <= maxhp * Bot.TRIUMPH_DAMAGED
+            local active = aid == active_id
+            if
+                (damaged or cost <= Bot.TRIUMPH_CHEAP)
+                and NartakSpells.triumph_ally_refusal(aid, pk) == nil
+                and theirs + cost < (Config.MASTERY_TO_WIN or math.huge)
+                and not (active and (tonumber(act.ap) or 0) > 0)
+            then
+                local repl, rc, rkit = nil, cost, nil
+                for _, name in ipairs(hand) do
+                    local c = Config.printed_echo_cost(name)
+                    local relic_ok, kit_ok = PP.triumph_kit_fit(name, a)
+                    if NartakSpells.triumph_fits(name, aid) and c > cost and relic_ok then
+                        local k = kit_ok and 1 or 0
+                        local take = repl == nil or k > rkit or (k == rkit and (c > rc or (c == rc and name < repl)))
+                        if take then
+                            repl, rc, rkit = name, c, k
+                        end
+                    end
+                end
+                if repl then
+                    local key = { rkit, active and 0 or 1, rc - cost }
+                    if better(key, best_key) then
+                        best, best_key, best_repl = aid, key, repl
+                    end
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        return {
+            picks = { best },
+            cards = { [2] = best_repl },
+            value = best_key[3],
+            why = "triumph: " .. tostring(best) .. " -> " .. tostring(best_repl),
+        }
+    end
+    M7.KEYED_CASTS["Triumph Over Weakness"] = "plan_gaps"
+    M7.NORMAL_CASTS["Triumph Over Weakness"] = true
+    M7.CAST_PLANS["Triumph Over Weakness"] = function(pk)
+        return PP.triumph_plan(pk)
     end
 
     ---S208 Speak no Evil (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction): worth it when the
