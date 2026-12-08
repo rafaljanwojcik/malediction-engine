@@ -67,10 +67,23 @@ context. We know what we just spawned, so we mutate `hand` directly.
 - Scope is hard-locked to `attachment | channel | swift | unit`.
   Terrain, relics, legacies, and seekers don't go through this helper.
 - Speaker-only — no `to <player>` form.
-- 145 entries today (16 attachments + 49 channels + 26 swifts + 54
-  units — i.e. all in-scope cards across the mod). Cards missing from
-  the mod JSON (or unmatched by `card_id_map.lua`) are not spawnable;
-  regenerate the spawn DB after any mod or card-id-map update.
+- 193 entries (2026-12-08: 24 attachments + 64 channels + 29 swifts + 76
+  units, every supported in-scope card the mod holds). Cards missing from
+  the mod JSON, unmapped by both `card_id_map.lua` and
+  `lua/card_id_map_overrides.lua`, or still marked `"unsupported"` in
+  `data/card_database.json` are not spawnable; regenerate the spawn DB after
+  any mod, card-id-map or card-support change (each Seeker-deck stage that
+  unmarks a card). `spec/debug_spawn_spec.lua` G3 checks the output against
+  `CARD_ID_MAP` and `CARD_DB`.
+- The Seeker decks of November 2026 (Nar'Tak, Mad Jonru) are named only in
+  `lua/card_id_map_overrides.lua` (their bags ship their own sheets). Until
+  2026-12-08 the generator read `card_id_map.lua` alone, so `!give` did not
+  know a single Nar'Tak card. It now reads the overrides on top, as the build
+  does. Mad Jonru's ids (92800-92831) exist only in a mod JSON that
+  `scripts/fix_pack_card_ids.py` has patched.
+- The generator's `MOD_JSON` assumes the checkout sits inside the Tabletop
+  Simulator folder. From another checkout, set it before calling:
+  `python -c "import sys; sys.path.insert(0, 'scripts'); from pathlib import Path; import gen_card_spawn_db as g; g.MOD_JSON = Path(r'<TTS>/Mods/Workshop/3408533548.json'); g.write_lua(g.build_entries(), g.OUT_LUA)"`.
 
 ## `card_id_map.lua` gaps and manual overrides
 

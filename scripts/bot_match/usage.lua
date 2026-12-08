@@ -23,6 +23,8 @@
 --   deploy_in_place:<source>     a unit deployed in a defeated unit's place (Triumph: "hand"; Convoke Fallen: "deck");
 --                                a try that deployed nothing is deploy_in_place_failed:<source>
 --   stones_dominance:echo        Stone's Dominance's echo half paid (its draw half is an ability_choice answer)
+--   milled:<source>              a card discarded off the top of the seat's own deck by an effect (Templates.mill:
+--                                Unnerve, Mind Drain), one per card, by the seat whose deck it was (S211 / S212)
 -- A seat that counted nothing is written {} (Game.json_object). A counter that throws never reaches the game: every
 -- count is pcall'd.
 --
@@ -212,6 +214,23 @@ local TARGETS = {
                     bump(pk, "stones_dominance:echo")
                 end
                 return table.unpack(out, 1, out.n)
+            end
+        end,
+    },
+    {
+        "Templates",
+        "mill",
+        function(mill)
+            return function(pk, n, source, on_done, ...)
+                local milled = mill(pk, n, source, on_done, ...)
+                if U.res and type(milled) == "table" then
+                    safe(function()
+                        for _ = 1, #milled do
+                            bump(pk, "milled:" .. tostring(source))
+                        end
+                    end)
+                end
+                return milled
             end
         end,
     },

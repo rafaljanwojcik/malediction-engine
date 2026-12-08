@@ -75,12 +75,15 @@ Templates.DEFINITIONS = {
     },
 
     -- ===== Stat auras (on_compute_stat pipeline, priority 3) =====
+    -- S211 (Mad Jonru stage 1): the level is the penalty (Vorendal prints 2,
+    -- Tormented Head 3); `negate` turns the per-level value into a minus.
     ["Aura of Fear"] = {
         type = "stat_aura",
         range = 6,
         target = "enemies",
         stat = "acc",
-        value = -2,
+        per_level = true,
+        negate = true,
     },
     ["Aura of Fortitude"] = {
         type = "stat_aura",
@@ -149,6 +152,16 @@ Templates.DEFINITIONS = {
         target = "enemies",
         effect = "cap_ap",
         cap = 1,
+    },
+    -- S212 (Mad Jonru stage 2, Corpseleech): "Whenever an enemy engaged with
+    -- this unit activates, its owner discards the top N cards of their deck. If
+    -- a spell was discarded this way, they lose N echo." Dire's gate; the
+    -- discard is Templates.mill; the level is both numbers.
+    ["Mind Drain"] = {
+        type = "on_activate_aura",
+        check = "engaged",
+        target = "enemies",
+        effect = "mind_drain",
     },
 
     -- ===== On-defeat triggers (on_unit_defeated, priority 3) =====
@@ -220,6 +233,12 @@ Templates.DEFINITIONS = {
         effect = "self_damage",
         damage = 1,
     },
+    -- S211 (Mad Jonru stage 1, Tormented Head): "Whenever a graze is scored
+    -- against this unit, the attacker's owner discards the top N cards from
+    -- their deck." On on_attack_outcome (every attack resolution: the bearer's
+    -- enemy's own attack, a retaliation, the card attacks), defender side,
+    -- `graze_against`'s test (a critical graze is not a graze). The level is N.
+    ["Unnerve"] = { type = "unnerve" },
 
     -- ===== Guardian's Aegis synthetic aura =====
     ["_GuardiansAegis_ResistAura"] = {
@@ -483,8 +502,12 @@ local function _create_stat_aura_handler(effect, def)
             return
         end
         local mod = def.per_level and effect.level or (def.value or 0)
+        if def.negate then
+            mod = -mod
+        end
         -- S66 (G1): by NAME -- two emitters' Inspire on one recipient apply
-        -- once, the highest (owner ruling); two Aura of Fear give one -2.
+        -- once, the highest (owner ruling); two Aura of Fear give one -2, an
+        -- Aura of Fear 2 beside an Aura of Fear 3 one -3 (S211).
         StatMods.contribute(payload, effect.skill_name, mod)
     end
 end
@@ -650,6 +673,51 @@ local function _create_on_activate_aura_handler(effect, def)
         elseif def.effect == "cap_ap" then
             if State.current_activation and State.current_activation.unit_id == data.unit_id then
                 State.current_activation.ap = math.min(State.current_activation.ap, def.cap)
+            end
+        elseif def.effect == "mind_drain" then
+            -- S212: the activating unit's owner (its controller) mills N; one
+            -- or more spells (channel / swift cards) among the cards that left
+            -- costs N echo once, floored at 0. One trigger per Corpseleech
+            -- (FAQ Dire / Noxious Fumes: each emitter applies).
+            local pk = activating.owner
+            local function drain(done)
+                Templates.mill(pk, amt, "Mind Drain", function(names)
+                    local spell = false
+                    for _, n in ipairs(names or {}) do
+                        local c = CARD_DB and CARD_DB[n]
+                        if c and (c.card_type == "channel" or c.card_type == "swift") then
+                            spell = true
+                        end
+                    end
+                    local p = State.players[pk]
+                    if spell and p then
+                        local before = p.echo or 0
+                        p.echo = math.max(0, before - amt)
+                        if printToAll then
+                            printToAll(
+                                string.format(
+                                    "[Mind Drain] a spell was discarded: %s loses %d echo (%d -> %d).",
+                                    tostring(pk),
+                                    before - p.echo,
+                                    before,
+                                    p.echo
+                                ),
+                                { r = 0.85, g = 0.6, b = 1 }
+                            )
+                        end
+                        if UI_Engine and UI_Engine.update then
+                            pcall(UI_Engine.update)
+                        end
+                    end
+                    if done then
+                        done()
+                    end
+                end)
+            end
+            if queue then
+                table.insert(data.continuations, drain)
+            else
+                drain(nil)
             end
         end
     end
@@ -1749,6 +1817,131 @@ local function _create_mockery_handler(effect, def)
         end
         if UI_Engine and UI_Engine.update then
             UI_Engine.update()
+        end
+    end
+end
+
+---S211 (Mad Jonru): `pk` discards the top `n` cards of their deck -- min(n,
+---#deck), top first (deck[1]) -- to their discard pile. A discard is not a
+---draw: a short or empty deck discards what it has and is never a loss
+---(Salvage's SV-a). The logical move is made at once; the physical cards follow
+---through Phases.mirror_deck_takes_no_shuffle (a failed take is repaired to the
+---deck top and is not reported). on_card_discarded fires per card that left,
+---with `source`, and one chat line names them. `on_done(names)` runs exactly
+---once with the cards that left (an empty list for an empty deck).
+---@param pk string
+---@param n number
+---@param source string the ability (the event's `source`, the chat label)
+---@param on_done fun(names: string[])|nil
+---@return string[] milled the cards taken off the deck now
+function Templates.mill(pk, n, source, on_done)
+    local reported = false
+    local function finish(names)
+        if reported then
+            return
+        end
+        reported = true
+        if on_done then
+            on_done(names)
+        end
+    end
+    local p = State.players and State.players[pk]
+    local milled = {}
+    if not p or type(p.deck) ~= "table" then
+        finish({})
+        return milled
+    end
+    p.discard = p.discard or {}
+    local count = math.min(tonumber(n) or 0, #p.deck)
+    for _ = 1, count do
+        local c = table.remove(p.deck, 1)
+        table.insert(p.discard, c)
+        milled[#milled + 1] = c
+    end
+    if #milled == 0 then
+        finish({})
+        return milled
+    end
+    local function after(results)
+        local names = {}
+        for i, c in ipairs(milled) do
+            local r = type(results) == "table" and results[i] or nil
+            if r == nil or r.ok then
+                names[#names + 1] = c
+                pcall(Events.fire, "on_card_discarded", { player_key = pk, card_name = c, source = source })
+            end
+        end
+        if #names > 0 and printToAll then
+            printToAll(
+                string.format(
+                    "[%s] %s discards the top %s of their deck: %s.",
+                    tostring(source),
+                    tostring(pk),
+                    (#names == 1) and "card" or (#names .. " cards"),
+                    table.concat(names, ", ")
+                ),
+                { r = 0.85, g = 0.6, b = 1 }
+            )
+        end
+        finish(names)
+    end
+    local takes = {}
+    for _, c in ipairs(milled) do
+        takes[#takes + 1] = { name = c, dest = "discard" }
+    end
+    if not (Phases and Phases.mirror_deck_takes_no_shuffle) then
+        after(nil)
+        return milled
+    end
+    local ok = pcall(Phases.mirror_deck_takes_no_shuffle, pk, takes, function(results)
+        local ok_body = pcall(after, results)
+        if not ok_body then
+            finish(milled)
+        end
+    end)
+    if not ok then
+        finish(milled)
+    end
+    if UI_Engine and UI_Engine.update then
+        pcall(UI_Engine.update)
+    end
+    return milled
+end
+
+---S211: Unnerve N on the bearer `effect.unit_id`: a graze scored against it
+---(on_attack_outcome, `result_type == "graze"`: a hit, a critical hit and a
+---critical graze are not; a graze whose damage is prevented still is) makes
+---the attacker's owner (read when the attack resolves) discard the top N cards
+---of their deck. Queued on the ordered fire's continuations when there is one
+---(a section 14.4 trigger of the bearer's seat), inline otherwise.
+---@param effect table
+---@return function
+local function _create_unnerve_handler(effect)
+    return function(data)
+        if type(data) ~= "table" or data.target_id ~= effect.unit_id then
+            return
+        end
+        local rt = data.result_type
+        if rt == nil and type(data.result) == "table" then
+            rt = data.result.result_type
+        end
+        if rt ~= "graze" then
+            return
+        end
+        local attacker = data.attacker_id and State.units[data.attacker_id]
+        local pk = attacker and attacker.owner
+        if not pk or not State.units[effect.unit_id] then
+            return
+        end
+        local n = effect.level or 2
+        if type(data.continuations) == "table" then
+            table.insert(data.continuations, function(done)
+                Templates.mill(pk, n, "Unnerve", function()
+                    done()
+                end)
+            end)
+        else
+            Templates.mill(pk, n, "Unnerve")
         end
     end
 end
@@ -4569,6 +4762,14 @@ function Templates.register_effect(effect)
         -- paths that fire neither on_attack_resolved nor
         -- on_retaliation_resolved).
         on("on_attack_outcome", _create_mockery_handler(effect, def), {
+            source_id = effect.source_id,
+            owner = effect.owner,
+            priority = 3,
+        })
+    elseif def.type == "unnerve" then
+        -- S211: the outcome event (every attack resolution), merged into the
+        -- attack emitters' ordered fire (Combat.OUTCOME_ALSO).
+        on("on_attack_outcome", _create_unnerve_handler(effect), {
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 3,

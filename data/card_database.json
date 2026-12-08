@@ -9066,8 +9066,7 @@
         "Abomination"
       ],
       "echo_cost": 4,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Chimer Fleshgrafter",
@@ -9274,8 +9273,7 @@
       "rank": "elite",
       "echo_cost": 2,
       "ability_text": null,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Tormented Head",
@@ -9301,8 +9299,7 @@
       "rank": "unique",
       "echo_cost": 2,
       "ability_text": null,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Corpseleech",
@@ -9335,8 +9332,7 @@
         "Beast"
       ],
       "echo_cost": 2,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Preserved Atrocity",
@@ -9369,8 +9365,7 @@
         "Horror"
       ],
       "echo_cost": 6,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Epitaph Librarian",

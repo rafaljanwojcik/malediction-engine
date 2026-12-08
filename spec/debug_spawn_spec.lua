@@ -182,3 +182,81 @@ describe("DebugSpawn", function()
         end)
     end)
 end)
+
+-- S212 (tooling): the Seeker decks of November 2026 (Nar'Tak, Mad Jonru) are named only in
+-- lua/card_id_map_overrides.lua, which scripts/gen_card_spawn_db.py did not read, so `!give` did not know them
+-- ("unknown card: Triumph Over Weakness"). The generator now reads the overrides on top of card_id_map.lua and
+-- leaves out the cards card_database.json still marks unsupported.
+describe("DebugSpawn -- the spawn DB covers every supported in-scope card the mod holds", function()
+    require("card_id_map_overrides")
+    local SCOPE = { attachment = true, channel = true, swift = true, unit = true }
+
+    it("G1. the Nar'Tak deck's cards and Mad Jonru's supported ones are spawnable", function()
+        for _, name in ipairs({
+            "Triumph Over Weakness",
+            "Anga Pummeler",
+            "Anga-Kith Fangs",
+            "Speak no Evil",
+            "Liastrum Mindcage",
+            "Tormented Head",
+            "Corpseleech",
+            "Abyssal Hybrid",
+            "Preserved Atrocity",
+        }) do
+            assert.is_table(CARD_SPAWN_DB[name], name)
+        end
+        assert.are.equal(19600, CARD_SPAWN_DB["Triumph Over Weakness"].card_id)
+        assert.are.equal(92830, CARD_SPAWN_DB["Preserved Atrocity"].card_id, "the highest of 92829 / 92830")
+    end)
+
+    it("G2. a card the engine does not support yet is not in the spawn DB", function()
+        assert.is_nil(CARD_DB["Lobotomy"])
+        assert.is_nil(CARD_SPAWN_DB["Lobotomy"])
+    end)
+
+    it(
+        "G3. census: every CARD_ID_MAP name of an in-scope CARD_DB type is in CARD_SPAWN_DB, and nothing else",
+        function()
+            local missing = {}
+            for _, name in pairs(CARD_ID_MAP) do
+                local c = CARD_DB[name]
+                if c and SCOPE[c.card_type] and not CARD_SPAWN_DB[name] then
+                    missing[name] = true
+                end
+            end
+            local extra = {}
+            for name in pairs(CARD_SPAWN_DB) do
+                local c = CARD_DB[name]
+                if not (c and SCOPE[c.card_type]) then
+                    extra[#extra + 1] = name
+                end
+            end
+            assert.are.same({}, missing)
+            assert.are.same({}, extra)
+        end
+    )
+
+    it("G4. DebugSpawn.give hands Triumph Over Weakness to Red", function()
+        State.init()
+        Bridge._hand_zone_guids = { player1 = "hz0001", player2 = "hz0002" }
+        State.players.player1.hand = {}
+        local real_get, real_spawn = _G.getObjectFromGUID, _G.spawnObjectData
+        local captured
+        _G.getObjectFromGUID = function()
+            return _tts_mock.make_object({ guid = "hz0001" })
+        end
+        _G.spawnObjectData = function(params)
+            captured = params
+            if params.callback_function then
+                params.callback_function(_tts_mock.make_object({ guid = "newcard2" }))
+            end
+            return _tts_mock.make_object({ guid = "newcard2" })
+        end
+        local ok, err = DebugSpawn.give("Triumph Over Weakness", "player1")
+        _G.getObjectFromGUID, _G.spawnObjectData = real_get, real_spawn
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(19600, captured.data.CardID)
+        assert.is_table(captured.data.CustomDeck["196"])
+        assert.are.same({ "Triumph Over Weakness" }, State.players.player1.hand)
+    end)
+end)

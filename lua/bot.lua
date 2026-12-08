@@ -14512,6 +14512,9 @@ do
             ["Regeneration"] = "guard",
             ["Resistance"] = "guard",
             ["Persist"] = "guard",
+            -- S211: Tormented Head (-3 ACC to enemies within 6", Unnerve on a graze): a bearer in the
+            -- enemies' reach, where the guard score puts it.
+            ["Aura of Fear"] = "guard",
             ["Range"] = "ranged",
             ["Ranged Expert"] = "ranged",
             ["Power"] = "attack",
@@ -14523,8 +14526,12 @@ do
             ["Knockback"] = "attack",
             ["Swarm"] = "attack",
             ["Clean Strike"] = "attack",
-            ["Arcane Precision"] = "ranged",
+            -- S211: +X ACC (Mad Jonru stage 0; it was +X RNG and "ranged" until then).
+            ["Arcane Precision"] = "attack",
             ["Penance"] = "attack",
+            -- S211 (Mad Jonru stage 1): Liastrum Mindcage's only skill; its free move or free attack
+            -- serves a bearer that attacks.
+            ["Single Minded"] = "attack",
             -- S198 fix round (F6): no "Relentless" row. Anga-Kith Fangs, the only item printing
             -- it, is decided by its first skill (Accuracy: "attack"); a row nothing reads is not kept.
             -- S199: no "Disruptor" row either, for the same reason: Intemerate Charm is decided by Max
@@ -23653,6 +23660,9 @@ do
         ["Aura of Swarm"] = "aura",
         ["Battle Cry"] = "commander",
         ["Berserk"] = "none",
+        -- S212 (Abyssal Hybrid): +1 POW above half HP, kept up by its Energy Drain: a melee fighter's buff
+        -- (Berserk, its complement, is "none"; the Hybrid's stats give it no job, so the skill does).
+        ["Invigorated"] = "brawler",
         ["Bestow Regeneration"] = "aura,healer",
         ["Bombardment"] = "shooter",
         ["Call Spellbound"] = "summoner",
@@ -23670,6 +23680,7 @@ do
         ["Decaying"] = "compelled",
         ["Devastate"] = "none",
         ["Dire"] = "tarpit",
+        ["Mind Drain"] = "tarpit", -- S212 (Corpseleech): punishes an engaged enemy's activation, as Dire
         -- S201 (Nar'Tak Bluebane): a spell tax around the bearer, no place it must stand.
         ["Disruptor"] = "none",
         -- S204 (Ka'Raa, Eyes of Avakra): an attack skill paid with a spell (Fervor's reading).
@@ -23679,6 +23690,7 @@ do
         ["Heavy"] = "none",
         ["Distract"] = "bodyguard,hold",
         ["Draining Presence"] = "tarpit",
+        ["Drained"] = "none", -- S212 (Preserved Atrocity): deployed exhausted
         ["Dual Spell"] = "caster",
         ["Empower Spell"] = "caster",
         ["Energy Drain"] = "front",

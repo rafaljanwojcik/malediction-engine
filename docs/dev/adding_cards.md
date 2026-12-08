@@ -266,6 +266,20 @@ Live (the session owner's): start a game the way a player does with the new seek
 the unpack (the deck count, the Seeker and legacy slots, the starting echo, the standees on the tray, the terrain on
 the tray), then the terrain capture above.
 
+## Discarding off the top of a deck, and units deployed exhausted
+
+(checked, Mad Jonru stages 1-2, 2026-12-08)
+- **A mill** ("discards the top N cards of their deck": Unnerve, Mind Drain) goes through `Templates.mill(pk, n,
+  source, on_done)` (`lua/effects/templates.lua`): min(n, #deck) from the top to the discard at once, the physical
+  cards through `Phases.mirror_deck_takes_no_shuffle`, `on_card_discarded` per card with `source`, one chat line, and
+  `on_done(names)` once with the cards that left. An empty deck discards nothing and is no loss. The harness counts
+  it (`milled:<source>`, `scripts/bot_match/usage.lua`). Salvage (`pack_spells_b.lua`) predates it and keeps its own.
+- **A unit deployed exhausted by its own text** (Drained) is read from the card by `Bridge.deploys_exhausted(name)`,
+  ORed into every unit constructor's `exhausted` (`Bridge.place_unit`, `Bridge.deploy_unit`, `Spells._deploy_unit`,
+  skills.lua's summon). A new constructor (a table literal with `deployed_this_round = true`) must call it too:
+  `spec/s212_jonru_simple_units_spec.lua` DR6 is the census. `Bridge.place_unit` marks the model
+  (`HudCompat.set_activated`); the summon paths' claim already syncs the model to the flag.
+
 ## Forced movement and Heavy
 
 (checked, stage 8, 2026-12-08) Heavy ignores a push, pull, place or swap that an enemy's effect makes
@@ -396,8 +410,8 @@ and `Bridge.attach_relic_to_unit`.
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).
 - A spec that answers a prompt by type at activation start (`Phases._action_activate`) now meets Stance first
   when a Knight of the Takras is activated.
-- Level-blind constants remain: Overwatch +2, Catalyst -2, Aura of Fear -2 (`templates.lua`). Syphon and Harvest read
-  their level.
+- Level-blind constants remain: Overwatch +2, Catalyst -2 (`templates.lua`). Syphon, Harvest and (since S211) Aura of
+  Fear read their level (a `stat_aura` with `per_level = true, negate = true` is a penalty of the level).
 - Specs that pick "some card" by iteration order may start picking a new card (`combat_spec`, `endgame_spec`,
   `s35`, `s50`, `s193`).
 - Griza and Liena are deck keys, not both Seekers: Liena, Who Dreams is a legacy (its Seeker is Kar-Mamok), and

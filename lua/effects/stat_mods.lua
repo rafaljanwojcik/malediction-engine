@@ -53,6 +53,11 @@ StatMods.DEFINITIONS = {
     ["Berserk"] = {
         { stat = "pow_mod", per_level = true, condition = "own_half_hp" },
     },
+    -- S212 (Mad Jonru stage 2, Abyssal Hybrid): "While this unit's health is
+    -- greater than half its HP, it gets +N POW" -- Berserk's complement.
+    ["Invigorated"] = {
+        { stat = "pow_mod", per_level = true, condition = "own_above_half_hp" },
+    },
     ["Swarm"] = {
         { stat = "pow_mod", per_level = true, condition = "target_engaged_ally" },
     },
@@ -63,11 +68,10 @@ StatMods.DEFINITIONS = {
     -- S75 (P1): counted stat mods -- the value is read live from game state by
     -- a StatMods.AMOUNTS function at every compute (never cached), so it
     -- follows the discard / the attachments as they change.
-    -- "+X RNG, X = spells in your discard pile": a printed-0 RNG is raised
-    -- (the Range-on-a-printed-0 precedent, S53); a printed-NULL RNG is not
-    -- (Combat.effective_stat short-circuits it before the pipeline).
+    -- "+X Accuracy, X = spells in your discard pile" (S211, Mad Jonru stage 0:
+    -- the card face prints the Accuracy icon; S75 to S210 read it as +X RNG).
     ["Arcane Precision"] = {
-        { stat = "rng", amount = "spells_in_owner_discard" },
+        { stat = "acc", amount = "spells_in_owner_discard" },
     },
     -- "+1 POW for each attachment equipped": POW is pow_mod (R-S52-5 -- once
     -- on a hit, a graze and a crit; never added to both printed pows).
@@ -142,6 +146,30 @@ StatMods.AMOUNTS = {
 --   {unit_id, stat_name, base, value, context}
 -- context = {attack_type?, attacker_id?, defender_id?}
 
+---Berserk / Invigorated: is the unit at or below half its HP (health <=
+---floor(max_health / 2)) or above it? S126: under Spirit Master the condition
+---reads the SPIRIT that attacks (skills.lua forwards the master's pow_mod with
+---`context.proxy_id`). July 2026 FAQ p32, SPIRIT MASTER + BERSERK: a master
+---below half HP on a Spirit above half -- "does that other Spirit gain the
+---increase in [POW] from Berserk? A: No."; a master above half on a Spirit
+---below half -- "A: Yes." (S212: Invigorated reads the same unit.)
+---@param payload table on_compute_stat payload
+---@return string|nil "at_or_below" | "above", nil for no unit
+function StatMods.half_hp_state(payload)
+    local unit = State.units[payload.unit_id]
+    local ctx = payload.context
+    if ctx and ctx.proxy_id and ctx.attacker_id == payload.unit_id and State.units[ctx.proxy_id] then
+        unit = State.units[ctx.proxy_id]
+    end
+    if not unit then
+        return nil
+    end
+    if unit.health <= math.floor(unit.max_health / 2) then
+        return "at_or_below"
+    end
+    return "above"
+end
+
 StatMods.CONDITIONS = {
     melee_attack = function(payload)
         return payload.context
@@ -197,21 +225,13 @@ StatMods.CONDITIONS = {
     end,
 
     own_half_hp = function(payload)
-        local unit = State.units[payload.unit_id]
-        -- S126: under Spirit Master the condition reads the SPIRIT that attacks
-        -- (skills.lua forwards the master's pow_mod with `context.proxy_id`).
-        -- July 2026 FAQ p32, SPIRIT MASTER + BERSERK: a master below half HP on
-        -- a Spirit above half -- "does that other Spirit gain the increase in
-        -- [POW] from Berserk? A: No."; a master above half on a Spirit below
-        -- half -- "A: Yes."
-        local ctx = payload.context
-        if ctx and ctx.proxy_id and ctx.attacker_id == payload.unit_id and State.units[ctx.proxy_id] then
-            unit = State.units[ctx.proxy_id]
-        end
-        if not unit then
-            return false
-        end
-        return unit.health <= math.floor(unit.max_health / 2)
+        return StatMods.half_hp_state(payload) == "at_or_below"
+    end,
+
+    -- S212: Invigorated, the complement (health > floor(HP / 2)); the same
+    -- Spirit Master proxy reading as Berserk's.
+    own_above_half_hp = function(payload)
+        return StatMods.half_hp_state(payload) == "above"
     end,
 
     target_engaged_ally = function(payload)

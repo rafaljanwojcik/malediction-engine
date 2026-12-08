@@ -97,10 +97,17 @@ local AUDIT = {
         "Ranged Expert",
         "Ranged Expert 1 '+1 POW on ranged attacks' + Range 3 '+3 RNG'",
     },
+    -- S211 (Mad Jonru stage 0): Arcane Precision is +X ACC, so the item serves the bearer's attacks.
     ["Myrkosian Magnifier"] = {
-        "ranged",
+        "attack",
         "Arcane Precision",
-        "Arcane Precision 1: 'This unit gets +X RNG' (Clean Strike 1 is minor)",
+        "Arcane Precision 1: 'This unit gets +X ACC' (Clean Strike 1 is minor)",
+    },
+    -- S211 (Mad Jonru stage 1): the free move or attack Single Minded gives serves a bearer that attacks.
+    ["Liastrum Mindcage"] = {
+        "attack",
+        "Single Minded",
+        "Single Minded 1: 'it can only perform either move or attack actions. It may perform a free action'",
     },
     ["Oskarite Blade"] = {
         "attack",
@@ -136,6 +143,12 @@ local AUDIT = {
         "caster",
         "Empower Spell",
         "Empower Spell 1 'During this unit's activation' + Spell Focus 1 'next spell ... costs 1 fewer echo'",
+    },
+    -- S211: -3 ACC to enemies within 6" and Unnerve on a graze work on a bearer the enemies reach.
+    ["Tormented Head"] = {
+        "guard",
+        "Aura of Fear",
+        "Aura of Fear 3 'While enemies are within 6 inches, they get -3 ACC' + Unnerve 2 (a graze on it mills two)",
     },
     ["Shadow Shroud"] = { "attack", "Ambush", "Ambush 1: '+1 POW on attacks against refreshed enemies'" },
     ["Tear of Gold"] = {
@@ -187,7 +200,8 @@ describe("S96 bot item roles (audit of every CARD_DB attachment)", function()
     it("R1. census: every attachment in CARD_DB is audited and resolves to a known role", function()
         local all = items()
         -- catches: a card-DB update adding or dropping an item without an audit row
-        assert.are.equal(22, #all, "attachment count") -- S198: + Anga-Kith Fangs; S199: + Intemerate Charm
+        -- S198: + Anga-Kith Fangs; S199: + Intemerate Charm; S211: + Liastrum Mindcage, Tormented Head
+        assert.are.equal(24, #all, "attachment count")
         local support = 0
         for _, name in ipairs(all) do
             local role = Bot._M6S1.item_role(name)

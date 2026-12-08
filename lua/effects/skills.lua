@@ -2744,8 +2744,8 @@ local function _build_summoned_unit(card, card_name, owner, position, uid)
         -- S121: REFRESHED. July 2026 rulebook p10: "Units enter play
         -- refreshed." Neither summon text says otherwise -- Necromancy: "Play
         -- and deploy it nearby without spending echo."; Call Spellbound: "You
-        -- may play it and deploy it within 6 inches."
-        exhausted = false,
+        -- may play it and deploy it within 6 inches." S212: Drained excepted.
+        exhausted = Bridge.deploys_exhausted(card_name),
         health = max_health,
         max_health = max_health,
         conditions = {},

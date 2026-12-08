@@ -6531,6 +6531,9 @@ do
                     end
                     if okw and w then
                         local mod = def.per_level and (tonumber(lv) or 1) or (def.value or 0)
+                        if def.negate then
+                            mod = -mod -- S211: Aura of Fear's level is its penalty
+                        end
                         out[#out + 1] = string.format(
                             '%s %s%s: %s of %s (within %s")',
                             tostring(def.stat),
@@ -10878,7 +10881,16 @@ do
                 end
             end
         end
-        if #fh == 0 and #sk == 0 then
+        -- S211 (Tormented Head): Unnerve N on the target -- a graze against it makes the attacker's owner discard
+        -- the top N cards of their deck (templates.lua `type = "unnerve"`); a fact, not an answer that deals damage
+        local unnerve = nil
+        if tu.owner ~= u.owner and EffectRegistry and EffectRegistry.has_skill then
+            local oku, lv = pcall(EffectRegistry.has_skill, t, "Unnerve")
+            if oku and lv then
+                unnerve = tonumber(lv) or 2
+            end
+        end
+        if #fh == 0 and #sk == 0 and not unnerve then
             return nil
         end
         local total = 0
@@ -10906,11 +10918,20 @@ do
         if #sk > 0 then
             total = total + hit_dmg(t)
         end
+        if unnerve then
+            parts[#parts + 1] = string.format(
+                "%s has Unnerve %d (a graze against it: you discard the top %d cards of your deck)",
+                AB.code(t),
+                unnerve,
+                unnerve
+            )
+        end
         local hp = tonumber(u.health) or 0
         local lethal = total >= hp and hp > 0
         return {
             free_hits = (#codes > 0) and codes or nil,
             skills = (#sk > 0) and sk or nil,
+            unnerve = unnerve,
             lethal = lethal or nil,
             text = table.concat(parts, "; ")
                 .. (lethal and string.format(" (%s hp %d: LETHAL if all land as hits)", AB.code(a), hp) or ""),
