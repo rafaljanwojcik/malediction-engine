@@ -673,6 +673,74 @@ function Combat.fire_attack_outcome(attacker_id, target_id, attack_type, result,
 end
 
 -- =========================================================
+-- S207 (Nar'Tak stage 10): the damage an attack DEALT
+-- =========================================================
+-- Stone's Dominance counts what one attack dealt, after reductions and
+-- preventions, an absorb and overkill included: the figure Combat.apply_damage
+-- already tallies for Trial of Stone (`context.tally`, July 2026 FAQ p24). It is
+-- added up on the attack's result table, per unit the attack was aimed at (an
+-- absorber's share is booked to the unit it absorbed for), from every apply that
+-- names the attack: `context.source_context.attack` (every attack path's own
+-- damage), or `context.dealt_for` where the apply is a rider of the attack that
+-- carries no attack context (Rend and Devastate's extra damage, each Trial of
+-- Stone swing). A separate effect (a splash, Death Throes, a second attack) names
+-- no attack and is not counted.
+
+---Book `n` damage an apply landed (or absorbed) to the attack it names, if any.
+---@param context table|nil the apply_damage context
+---@param target_id string|nil the unit the apply hit
+---@param n number|nil
+function Combat.note_attack_dealt(context, target_id, n)
+    if type(context) ~= "table" then
+        return
+    end
+    local sc = type(context.source_context) == "table" and context.source_context or nil
+    local atk = context.dealt_for
+    if type(atk) ~= "table" then
+        atk = sc and sc.attack
+    end
+    if type(atk) ~= "table" then
+        return
+    end
+    local key = (sc and sc.absorbed_for) or target_id
+    if key == nil then
+        return
+    end
+    atk.dealt_to = type(atk.dealt_to) == "table" and atk.dealt_to or {}
+    atk.dealt_to[key] = (atk.dealt_to[key] or 0) + math.max(0, tonumber(n) or 0)
+    -- the activation the attack was made in (false: none), stamped when its
+    -- damage is first booked: a retaliation drained before the attack's outcome
+    -- is read can kill the attacker and end that activation (review fix F1)
+    if atk.activation == nil then
+        atk.activation = State.current_activation or false
+    end
+    -- the dealing unit's seat and card, read while it is on the table (it may be
+    -- gone by the time the attack's outcome is read: a retaliation, its own Recoil)
+    local src = context.source_unit_id or context.dealt_by
+    local u = src and State.units[src]
+    if atk.dealt_by_owner == nil and u then
+        atk.dealt_by_owner = u.owner
+        atk.dealt_by_true_owner = u._entrapped_true_owner
+        atk.dealt_by_card = u.card_name
+    end
+end
+
+---The damage one attack dealt: the highest amount booked to a single unit it was
+---aimed at (an attack aimed at one unit: that unit's figure). 0 for none.
+---@param result table|nil the attack's resolve_attack result
+---@return number
+function Combat.attack_dealt(result)
+    local best = 0
+    local d = type(result) == "table" and result.dealt_to or nil
+    for _, n in pairs(type(d) == "table" and d or {}) do
+        if type(n) == "number" and n > best then
+            best = n
+        end
+    end
+    return best
+end
+
+-- =========================================================
 -- Dice
 -- =========================================================
 
@@ -1430,6 +1498,8 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                 if type(t) == "table" then
                     t.damage = (t.damage or 0) + (payload.absorbed_amount or 0) + (landed or 0)
                 end
+                -- S207: the same figure, on the attack it belongs to (Stone's Dominance).
+                Combat.note_attack_dealt(context, target_id, (payload.absorbed_amount or 0) + (landed or 0))
             end
 
             if amount <= 0 then

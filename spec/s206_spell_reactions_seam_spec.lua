@@ -4,9 +4,10 @@
 -- door Spells.play_spell / _cast_after_payment, the proactive swift door and the reactive swift door in
 -- spells_swift.lua) once the spell is played and paid -- after `on_spell_played`, the frame push and the cast's
 -- tail record -- and BEFORE the `spell_play` counter window and the resolver. It asks an ordered list of providers
--- (Spells.SPELL_PLAYED_REACTIONS: Spellbreaker today, Bloodboil next); each calls back once; one that cancels ends
--- the list, and the door then skips the counter window and settles the spell as a cancelled one (the echo stays
--- spent, the card goes to the discard: the engine's existing cancel).
+-- (Spells.SPELL_PLAYED_REACTIONS: Spellbreaker, then Bloodboil since S207); each calls back once; a cancel is kept
+-- (S207: the cancellers after it are skipped, the others still asked), and the door then skips the counter window
+-- and settles the spell as a cancelled one (the echo stays spent, the card goes to the discard: the engine's
+-- existing cancel).
 --
 -- Covered here, with test providers in the list (the Spellbreaker provider is spec/s206_spellbreaker_spec.lua):
 -- each door, the order (after payment and on_spell_played, before the counter window and the resolver), a cancel
@@ -212,20 +213,57 @@ describe("S206 seam: the shape", function()
         assert.is_function(Spells.spell_played_reactions)
     end)
 
-    it("SM1. the providers are asked in order; a cancel ends the list and is delivered once", function()
+    it("SM0b. S207: Bloodboil is the second provider; Spellbreaker is flagged a canceller, Bloodboil is not", function()
+        local list = Spells.SPELL_PLAYED_REACTIONS
+        assert.are.equal("Bloodboil", list[2] and list[2].name)
+        assert.is_function(list[2].offer)
+        assert.is_true(list[1].cancels)
+        assert.is_nil(list[2].cancels)
+    end)
+
+    it("SM1. S207: after a cancel the cancellers are skipped, the others still asked; delivered once", function()
+        local seen_cancelled = {}
+        local function noting(p, name)
+            local inner = p.offer
+            p.offer = function(ctx, done)
+                seen_cancelled[name] = ctx.cancelled == true
+                return inner(ctx, done)
+            end
+            return p
+        end
         local p1, c1 = spy_provider("one", nil)
-        local p2, c2 = spy_provider("two", { cancelled = true })
-        local p3, c3 = spy_provider("three", nil)
-        only(p1, p2, p3)
+        local p2, c2 = spy_provider("two", { cancelled = true, by = "two" })
+        local p3, c3 = spy_provider("three", { cancelled = true, by = "three" })
+        p3.cancels = true
+        local p4, c4 = spy_provider("four", { cancelled = true, by = "four" })
+        only(noting(p1, "one"), p2, p3, noting(p4, "four"))
         local got = {}
         Spells.spell_played_reactions({ player_key = "player2", card_name = HEAL, async = true }, function(r)
             got[#got + 1] = r
         end)
         assert.are.equal(1, #c1)
+        assert.is_false(seen_cancelled.one, "not cancelled yet when the first is asked")
         assert.are.equal(1, #c2)
-        assert.are.equal(0, #c3, "the list stops on a cancel")
+        assert.are.equal(0, #c3, "a canceller is skipped once the spell is cancelled")
+        assert.are.equal(1, #c4, "a non-canceller is still asked")
+        assert.is_true(seen_cancelled.four, "and told the spell is cancelled")
         assert.are.equal(1, #got)
         assert.is_true(got[1].cancelled)
+        assert.are.equal("two", got[1].by, "the first cancel is kept")
+    end)
+
+    it("SM1b. control: with no cancel the canceller after it is asked", function()
+        local p1, c1 = spy_provider("one", nil)
+        local p3, c3 = spy_provider("three", nil)
+        p3.cancels = true
+        only(p1, p3)
+        local got = {}
+        Spells.spell_played_reactions({ player_key = "player2", card_name = HEAL, async = true }, function(r)
+            got[#got + 1] = r
+        end)
+        assert.are.equal(1, #c1)
+        assert.are.equal(1, #c3)
+        assert.is_false(got[1].cancelled)
     end)
 
     it("SM2. a provider calling back twice advances once; a throwing provider advances once (beacon)", function()

@@ -145,7 +145,17 @@ swift names one of thirteen existing timing windows; a new window needs a fire p
 needed only when none of its skills has one (Anga-Kith Fangs and Intemerate Charm needed none).
 
 **A legacy** needs its `echo_cost` (the starting echo) and, per skill, a `Legacies._handlers` entry or an arm in
-`EffectRegistry._dispatch_legacy_skill`; handlers must be safe to register twice (reload).
+`EffectRegistry._dispatch_legacy_skill`; handlers must be safe to register twice (reload): `Events.on` does not
+dedupe by source id, so call `Events.off(source_id)` first (Stone's Dominance), or register nothing and read
+`State._legacy_effects` (serialized) where the effect runs (Bloodboil, `Legacies.seat_has_legacy_skill`). A
+once-per-activation latch belongs on `State.current_activation` (it is saved with it); a check that runs after the
+attack's retaliations (a priority-4 `on_attack_outcome` continuation) must use the activation the attack was made in,
+`result.activation` (stamped by `Combat.note_attack_dealt`; `false` for none), not the one current when it runs: a
+retaliation may have ended it (stage 10 review fix). A legacy "draw a card" goes
+through `Legacies._draw` (the s37 fence allows one `Phases.draw_card` in legacies.lua). To read how much damage one
+attack dealt, use `Combat.attack_dealt(result)` on `on_attack_outcome` at priority 4 (after Rend's extra damage);
+an apply that is part of an attack but names no attack context passes `dealt_for = result` (stage 10). Check
+`spec/s197_unknown_cards_warning_spec.lua`: a test there may use the legacy as the "unsupported" example.
 
 **A Seeker deck** needs a `SEEKER_LIST` row placed next to its faction (the menu prints a header at each faction
 change), every bag card resolving through `CARD_ID_MAP` to a `CARD_DB` row (a seeker or legacy that does not
@@ -196,10 +206,13 @@ its controller**:
 
 ## Reactions to a spell being played
 
-(checked, stage 9, 2026-12-08) A reaction that may **stop** a spell after it is played and paid (Spellbreaker; Bloodboil
-next) is a provider on the seam, not an `on_spell_played` handler (`Events.fire` cannot wait for an answer):
+(checked, stage 10, 2026-12-08) A reaction to a spell after it is played and paid that may **stop** it or must
+**wait for an answer** (Spellbreaker; Bloodboil) is a provider on the seam, not an `on_spell_played` handler
+(`Events.fire` cannot wait for an answer):
 - Add `{ name = "...", offer = function(ctx, done) ... end }` to `Spells.SPELL_PLAYED_REACTIONS`
-  (`lua/effects/spells.lua`). The list is walked in order; the first `{ cancelled = true }` stops it.
+  (`lua/effects/spells.lua`), with `cancels = true` when the reaction exists to cancel the spell. The list is walked
+  in order. After the first `{ cancelled = true }` the `cancels` entries are skipped and the others are still asked,
+  with `ctx.cancelled = true` (Bloodboil: the spell was still played); the result stays that first cancel.
 - `ctx` is `{ player_key (the caster), card_name, card_type, targets, door ("channel" | "proactive" | "reactive" |
   "recall"), cost (the echo paid), async, trigger_context (reactive only) }`. The active unit is `State.current_activation`.
 - Call `done(nil)` (no effect) or `done({ cancelled = true, by = <unit or source> })` exactly ONCE on every path: a

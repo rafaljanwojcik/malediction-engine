@@ -509,6 +509,81 @@ and `spec/s206_striga_hunter_bot_spec.lua`.
   connector keys the offer "spellbreaker"; as Overwatch (declining is free), 'end all' stops at it and 'end all' sent
   at it declines.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 10 (Guise of the Videre: Stone's Dominance and Bloodboil; the
+owner may overturn). Guise of the Videre is Nar'Tak Bluebane's legendary legacy (20 echo). "Stone's Dominance: Once
+per activation, whenever an attack of an ally you own deals 5+ damage, gain 1 echo. Once per activation, whenever an
+attack of an ally you own deals 8+ damage, you may draw a card." "Bloodboil: Once per enemy activation, whenever an
+opponent plays a spell, you may discard a card. If you do, an ally you own performs a melee attack against the active
+enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_check`, `Legacies.bloodboil_offer`,
+`Legacies.bloodboil_open`, `Legacies.bloodboil_allies` (`lua/effects/legacies.lua`); `Combat.note_attack_dealt` and
+`Combat.attack_dealt` (`lua/combat.lua`); the seam's `cancels` flag (`lua/effects/spells.lua`). Guarded by
+`spec/s207_stones_dominance_spec.lua`, `spec/s207_bloodboil_spec.lua` and `spec/s207_guise_bot_spec.lua`.
+- **Stone's Dominance counts any attack made by a unit the legacy's owner owns** (an Entrapped enemy it controls is
+  not one), in any activation, its own side's or the enemy's (a retaliation, an Overwatch or Spellbreaker shot, a
+  Bloodboil attack count). Each half has its own latch, once per activation, kept on the activation record (it
+  survives a save and load). An attack made outside any activation (an end-of-activation granted move's free hit or
+  Overwatch shot) uses a latch on the seat, cleared when the next activation starts. In a mirror match each seat has
+  its own latches. **The latch is the one of the activation the attack was made in** (review fix F1): the activation is
+  stamped on the attack's result when its damage is first booked (`Combat.note_attack_dealt`), so a retaliation that
+  kills the attacker (Counterattack, Riposte) or the active unit before the check runs does not open the idle latch
+  for a second echo in the same activation. **A sub-activation (Last Wail, Entrap the Mind) is its own activation**
+  for these latches: it is a fresh activation record, as for `skill_usage` and Protection's uses. The chat line names
+  the attacker's card even when the attacker is gone (stamped with the seat).
+- **The damage counted is what the attack dealt to its target**: after reductions and preventions, with an absorbed
+  share (Protection, Martyr's Vexillum, a Rush of Salvation absorber) and overkill included: Trial of Stone's FAQ
+  reading, the same figure as the engine's damage tally. **Damage taken by a Protection or Rush absorber counts as
+  dealt by the attack (what the absorber suffers, after its own Resistance); prevented damage does not** (a graze
+  Phasing prevents, a lethal blow Price of Devotion prevents: 0). **Overkill counts** (Trial of Stone's tally reads
+  the same way). The attack's riders count (Rend's and Devastate's extra damage, booked to the attack, also when a
+  Rush absorber takes it); each Trial of Stone swing counts for its own side (the defender's swing back for the
+  defender's owner). Separate effects do not: a splash, Death Throes, Trapjaw, and Cleave's second attack
+  (an attack of its own). For an attack aimed at several units, the highest single amount counts.
+- **Thresholds**: 5 or more gains 1 echo (automatic); 8 or more offers the draw. One attack can trigger both halves.
+  The draw is a "may": the generic `ability_choice` (`source = "Stone's Dominance"`, Draw or Decline), as Hammerhaft's
+  Heritage asks for its draw. **A declined draw does not use the half up** (the next 8+ attack of the activation is
+  offered again), as Dreadful Command gives its use back on a decline. With an empty deck there is no offer (a line
+  says so) and the half is not used up. An undriven bot seat is not asked (no draw); the echo still comes. An offer
+  displaced into the queue stays good after its activation ends (review fix F4): it is withdrawn only once that
+  activation's draw was taken, or the deck is empty.
+- **Order**: the check runs at priority 4 on `on_attack_outcome`, after the attack's own priority-3 triggers, so Rend's
+  extra damage is counted. On a plain outcome fire (a retaliation, Trial of Stone) it runs inline.
+- **Bloodboil's trigger** is the spell-played seam and its doors (the channel door, both swift doors, Spell Recall),
+  as Spellbreaker's. Only during an enemy activation (the active unit is the caster's and an enemy of the legacy's
+  owner), and only for the opponent's spell. Once per enemy activation, used up only by an actual discard; a decline
+  keeps it.
+- **The offer** is the generic `optional_discard` (`source = "Bloodboil"`, marked `bloodboil`) to the legacy's owner,
+  listing the whole hand. No offer with an empty hand, or when no ally the owner owns can make a legal melee attack on
+  the active enemy now. **A unit the seat only controls (Entrap the Mind) is not "an ally you own"**. An exhausted ally
+  may attack (the attack is granted, not an activation). No move is granted. The discarded card is named in chat (a
+  discard is public). The allies are checked again when the answer comes, BEFORE the discard (review fix F5): with
+  none left, nothing is discarded, the use is not spent and a line says so. Once the card is discarded, the attack is
+  made or a line says why not (the ally can no longer attack; the enemy activation ended while the pick waited).
+- **The attack**: one ally makes it (no pick prompt for one; with several, the owner picks through `ability_choice`,
+  at most four listed, the first by default). It is a free melee attack (`Actions._resolve_free_attack`,
+  `undeclared`, no attack_declared window), with no POW bonus. It does not cancel the spell and does not exhaust the
+  ally. The HUD names the roll a "Bloodboil attack".
+- **With Spellbreaker**: Spellbreaker is asked first, then Bloodboil. A cancelled spell still offers Bloodboil (the
+  spell was played). So the seam changed: an entry flagged `cancels` (Spellbreaker) is skipped once the spell is
+  cancelled, the others are still asked (with `ctx.cancelled = true`), and the result stays cancelled (`by` names the
+  first canceller). If Spellbreaker's shot defeats the active enemy, there is no Bloodboil offer.
+- **If Bloodboil's attack defeats the active unit**, its activation ends with it and the spell still resolves under
+  the existing fizzle rules (as after Spellbreaker's shot).
+- **Reload**: at the offer, the cast in flight is lost (Flow class B, Spellbreaker's precedent) and the notice says no
+  card was discarded and no attack was made; at the ally pick, it says a card was discarded but no attack was made
+  (the use stays spent). A recalled spell's notice says the card is banished; a cancelled spell's says it was already
+  cancelled. At the attack's own die roll (review fix F7), the notice says the card was discarded but the ally does
+  not attack, and the spell is lost as above; at a Spellbreaker shot's die roll, it says the Hunter stays exhausted and
+  does not attack (and names the Hunters that already attacked), and the cast is lost.
+- **The bot** discards its least valuable card (`discard_order`) when the best ally's attack is a likely kill
+  (`Bot.MAY_KILL_P`), when that card is dead or unaffordable and the attack does any damage, or when the expected
+  damage reaches `Bot.BLOODBOIL_DAMAGE` (4) and the card's echo cost; it picks the ally with the best kill chance,
+  then the most expected damage. It always takes Stone's Dominance's draw.
+- **The agent** sees the offer's facts (the spell, the active enemy, the allies, what a decline keeps), a warning on
+  the caster's cast rows and own swift window while the enemy's Bloodboil can answer (never naming the enemy's hand),
+  and the legacy's two skills in its legacy rows. The connector keys the offer "bloodboil": 'end all!' declines it
+  (declining is free), 'end all' sent at it declines it, and a standing 'decline optional_discard' (meant for cast
+  costs) never answers it; 'decline bloodboil always' does.
+
 ## Design calls
 
 At the table:

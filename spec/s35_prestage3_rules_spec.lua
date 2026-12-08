@@ -113,7 +113,7 @@ describe("S35 pre-Stage-3 rules repairs", function()
         assert.are.equal(61, seen.basic) -- S200: + Knight; S202/S203: + Anga Pummeler, Hunter's Scenthound
         assert.are.equal(74, seen.elite) -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter
         assert.are.equal(47, seen.unique) -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena
-        assert.are.equal(25, seen.legendary) -- S201: + Nar'Tak Bluebane
+        assert.are.equal(26, seen.legendary) -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre
     end)
 
     describe("Pact of Demise — 'enemy rank <= ally rank'", function()

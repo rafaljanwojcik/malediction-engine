@@ -11237,7 +11237,7 @@ do
         local sbw = nil
         for _, o in ipairs(out) do
             if o.kind == "spell" and o.card then
-                sbw = AB.spellbreaker_warning(item.pk)
+                sbw = AB.cast_reaction_warning(item.pk)
                 break
             end
         end
@@ -16707,6 +16707,29 @@ do
     AB.CHOICE_INFO.optional_discard = function(_item, d, ctx)
         local src = tostring(ctx.source or "discard")
         local what
+        if ctx.bloodboil then
+            -- S207 Bloodboil: the enemy played a spell during its activation
+            local codes = {}
+            for _, f in ipairs(type(ctx.allies) == "table" and ctx.allies or {}) do
+                codes[#codes + 1] = AB.code(type(f) == "table" and f.unit_id or f)
+            end
+            return "BLOODBOIL (your Legacy "
+                .. tostring((State.players[d.player_key] or {}).legacy_card or "Guise of the Videre")
+                .. '): "'
+                .. tostring(skill_text_at("Bloodboil", 1):gsub("%s+", " "))
+                .. '" The enemy played '
+                .. tostring(ctx.spell)
+                .. (ctx.cancelled and " (already cancelled)" or "")
+                .. " during the activation of "
+                .. unit_tag(ctx.active_id)
+                .. ". Discard any card from your hand (public) and one of your allies "
+                .. table.concat(codes, ", ")
+                .. " makes a free melee attack on "
+                .. AB.code(ctx.active_id)
+                .. " (no POW bonus, it is not exhausted, the spell is not cancelled); "
+                .. (#codes > 1 and "you then pick the ally; " or "")
+                .. "decline = no discard, no attack, and Bloodboil stays available this enemy activation"
+        end
         if ctx.demand then
             -- S205 Demand Spell: the defender's answer between the roll and the damage
             local aid = ctx.attacker_id
@@ -16840,6 +16863,12 @@ do
     end
     AB.CHOICE_INFO.ability_choice = function(_item, _d, ctx)
         local src = tostring(ctx.source or "ability")
+        if ctx.source == "Bloodboil" and type(ctx.data) == "table" then
+            -- S207: the card is discarded; which ally makes the free melee attack
+            return "BLOODBOIL: you discarded a card; pick the ally that makes a free melee attack (no POW bonus) on "
+                .. unit_tag(ctx.data.target_id)
+                .. ", the active enemy"
+        end
         if ctx.source == "Spellbreaker" and type(ctx.data) == "table" then
             -- S206: what is at stake -- the spell, the echo the caster already paid, each listed Hunter's shot
             local data = ctx.data
@@ -17142,8 +17171,8 @@ do
             .. " echo"
             -- S206: an enemy Hunter that may answer a swift cast now
             .. (
-                (u and u.owner == item.pk and AB.spellbreaker_warning(item.pk))
-                    and ("; " .. AB.spellbreaker_warning(item.pk))
+                (u and u.owner == item.pk and AB.cast_reaction_warning(item.pk))
+                    and ("; " .. AB.cast_reaction_warning(item.pk))
                 or ""
             )
     end
@@ -17531,6 +17560,9 @@ do
             -- S206 (core.py reads it): the Spellbreaker offer rides the generic `ability_choice`; keyed apart
             spellbreaker = (d and d.type == "ability_choice" and type(ctx) == "table" and ctx.source == "Spellbreaker")
                 or nil,
+            -- S207 (core.py reads it): the Bloodboil offer rides the generic `optional_discard`; keyed apart, so a
+            -- standing "decline optional_discard" for cast costs never answers it
+            bloodboil = (d and d.type == "optional_discard" and type(ctx) == "table" and ctx.bloodboil == true) or nil,
             context = (#parts > 0) and table.concat(parts, ", ") or nil,
             no_target = AB.cur.no_target,
             -- round 12c (core.py reads it): the menu options the engine's gate refuses now, { label, kind, reason }
@@ -19389,6 +19421,53 @@ do
             .. table.concat(AB.spellbreaker_lines(sb), "; ")
             .. ". On a cancel the echo stays spent and the card is discarded; a Hunter is exhausted when it attacks, "
             .. "hit or not (one whose attack is no longer legal when it answers -- no legal attack -- is not spent)"
+    end
+
+    ---S207: the enemy's Bloodboil that may answer a spell seat `caster_pk` plays now (Legacies.bloodboil_open: an
+    ---enemy seat holding the skill, a card in its hand, unused this activation, an ally that can melee the caster's
+    ---active unit): { seat, target, allies } or nil.
+    function AB.bloodboil_at(caster_pk)
+        if not (Legacies and Legacies.bloodboil_open and Legacies.seat_has_legacy_skill) then
+            return nil
+        end
+        for _, seat in ipairs({ "player1", "player2" }) do
+            if seat ~= caster_pk and Legacies.seat_has_legacy_skill(seat, "Bloodboil") then
+                local ok, aid, allies = pcall(Legacies.bloodboil_open, seat, caster_pk)
+                if ok and aid then
+                    return { seat = seat, target = aid, allies = allies }
+                end
+            end
+        end
+        return nil
+    end
+
+    ---S207: the warning on a cast by seat `pk` now: the enemy's Bloodboil may answer it. The enemy's hand is never
+    ---named (only that it holds a card).
+    function AB.bloodboil_warning(pk)
+        local ok, bb = pcall(AB.bloodboil_at, pk)
+        if not (ok and type(bb) == "table") then
+            return nil
+        end
+        local codes = {}
+        for _, uid in ipairs(bb.allies or {}) do
+            codes[#codes + 1] = AB.code(uid)
+        end
+        return "BLOODBOIL: a spell cast now lets the enemy discard a card for a free melee attack on "
+            .. AB.code(bb.target)
+            .. " by one of "
+            .. table.concat(codes, ", ")
+            .. " (once this activation; the spell still resolves)"
+    end
+
+    ---S206 / S207: every enemy reaction warning on a cast by seat `pk` now, joined, or nil.
+    function AB.cast_reaction_warning(pk)
+        local parts = {}
+        for _, w in ipairs({ AB.spellbreaker_warning(pk) or false, AB.bloodboil_warning(pk) or false }) do
+            if w then
+                parts[#parts + 1] = w
+            end
+        end
+        return (#parts > 0) and table.concat(parts, "; ") or nil
     end
 
     ---The enemies that get a free hit on `uid` when it later moves away from `dest` (and, for a unit that shoots, when

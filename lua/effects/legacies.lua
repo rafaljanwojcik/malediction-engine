@@ -1201,6 +1201,14 @@ function Legacies.flush_deploy_hammerhaft(player_key, on_done)
     return true
 end
 
+---A legacy's "draw a card": the ONE `Phases.draw_card` call in this file
+---(S207: Hammerhaft's Heritage and Stone's Dominance share it; the s37 fence
+---counts it). Callers check the deck is not empty first.
+---@param player_key string
+function Legacies._draw(player_key)
+    Phases.draw_card(player_key)
+end
+
 ---One Hammerhaft's Heritage "you may draw a card" offer (S126: split out of
 ---the on_item_equipped handler so the deploy phase's deferred offers raise the
 ---same prompt). `after` (optional) runs once the offer is answered, refused or
@@ -1254,10 +1262,10 @@ function Legacies._offer_hammerhaft_draw(player_key, item_name, unit_id, after)
         end,
         callback = function(choice)
             if type(choice) == "table" and choice.draw == true then
-                -- 🔴 `Phases.draw_card`, and it must stay the ONLY draw call
-                -- in this file -- see the CA-46 note above and the
-                -- source-scan fence in spec/s37_deck_mirror_spec.lua.
-                Phases.draw_card(player_key)
+                -- 🔴 through Legacies._draw (the file's ONLY `Phases.draw_card`)
+                -- -- see the CA-46 note above and the source-scan fence in
+                -- spec/s37_deck_mirror_spec.lua.
+                Legacies._draw(player_key)
                 glog("Hammerhaft's Heritage: " .. gseat(player_key) .. " draws a card")
             end
             next_step()
@@ -8612,6 +8620,520 @@ function Legacies.rehydrate_entrap_the_mind()
         end
     end
 end
+
+-- =========================================================
+-- S207 (Nar'Tak stage 10): Guise of the Videre
+-- =========================================================
+-- "Stone's Dominance: Once per activation, whenever an attack of an ally you
+-- own deals 5+ damage, gain 1 echo. Once per activation, whenever an attack of
+-- an ally you own deals 8+ damage, you may draw a card."
+-- "Bloodboil: Once per enemy activation, whenever an opponent plays a spell,
+-- you may discard a card. If you do, an ally you own performs a melee attack
+-- against the active enemy."
+-- Builder's rulings: docs/decisions.md, Nar'Tak stage 10.
+
+local GUISE_OF_THE_VIDERE = "Guise of the Videre"
+
+---Does `uid` belong to `pk` -- an ally `pk` OWNS (an Entrapped enemy `pk`
+---controls is not one: bot.lua's ownership reading)?
+---@param uid string|nil
+---@param pk string
+---@return boolean
+function Legacies.owns_unit(uid, pk)
+    local u = uid and State.units[uid]
+    return u ~= nil and u.owner == pk and (u._entrapped_true_owner == nil or u._entrapped_true_owner == pk)
+end
+
+---Does seat `pk`'s legacy (State._legacy_effects, serialized) carry `skill`?
+---@param pk string
+---@param skill string
+---@return boolean
+function Legacies.seat_has_legacy_skill(pk, skill)
+    for _, l in ipairs((State._legacy_effects and State._legacy_effects[pk]) or {}) do
+        if l == skill then
+            return true
+        end
+        local cd = CARD_DB and CARD_DB[l]
+        for _, s in ipairs((cd and cd.skills) or {}) do
+            if s.name == skill then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------
+-- Stone's Dominance
+-- ---------------------------------------------------------
+
+Legacies.STONES_DOMINANCE_ECHO_AT = 5
+Legacies.STONES_DOMINANCE_DRAW_AT = 8
+
+---The latch table of seat `pk` for activation record `act` (nil: the one in
+---progress): the activation record's (serialized with it, cleared with it), or
+--- -- for an attack made outside any activation (`act` false: an
+---end-of-activation granted move's free hit or Overwatch shot) -- the seat's
+---own, cleared when the next activation starts. Review fix F1: the check passes
+---the activation the attack was MADE in (Combat.note_attack_dealt's stamp), so a
+---record that has since ended (the attacker killed by a retaliation drained
+---first) still holds that activation's latch. A sub-activation (Last Wail,
+---Entrap the Mind) is a fresh record, so it is its own activation here, as for
+---skill_usage and protection_uses.
+---@param pk string
+---@param act table|false|nil
+---@return table|nil latch { echo = true?, draw = true? }
+function Legacies.stones_dominance_latch(pk, act)
+    if act == nil then
+        act = State.current_activation
+    end
+    if act then
+        act.stones_dominance = act.stones_dominance or {}
+        act.stones_dominance[pk] = act.stones_dominance[pk] or {}
+        return act.stones_dominance[pk]
+    end
+    local p = State.players[pk]
+    if not p then
+        return nil
+    end
+    p.stones_dominance_idle = p.stones_dominance_idle or {}
+    return p.stones_dominance_idle
+end
+
+---Was the attack in `data` made by an ally `pk` owns? The attacker read live,
+---else as Combat.note_attack_dealt stamped it while it was on the table.
+local function _stones_attacker_owned(data, pk)
+    local aid = data.attacker_id
+    if aid and State.units[aid] then
+        return Legacies.owns_unit(aid, pk)
+    end
+    local r = data.result
+    return type(r) == "table"
+        and r.dealt_by_owner == pk
+        and (r.dealt_by_true_owner == nil or r.dealt_by_true_owner == pk)
+end
+
+---The draw half: "you may draw a card". Raised once the echo half has paid.
+---An empty deck: no offer, the half stays unused. An undriven bot seat: the
+---automatic decline. A declined draw does not use the half up.
+local function _stones_offer_draw(pk, latch, dealt)
+    local p = State.players[pk]
+    if not p then
+        return
+    end
+    if #(p.deck or {}) == 0 then
+        if printToAll then
+            printToAll("[Stone's Dominance] deck is empty -- no card to draw", { r = 1, g = 0.8, b = 0.4 })
+        end
+        return
+    end
+    if State.bot_undriven and State.bot_undriven(pk) then
+        return
+    end
+    -- Review fix F4: the latch is the stamped activation's (F1), so the offer
+    -- stays good after that activation ended (a retaliation killed the active
+    -- unit while the offer waited in the queue): an earned draw is not lost.
+    local function live()
+        local pl = State.players[pk]
+        return not latch.draw and pl ~= nil and #(pl.deck or {}) > 0
+    end
+    Templates.ability_choice({
+        player_key = pk,
+        source = "Stone's Dominance",
+        card_name = GUISE_OF_THE_VIDERE,
+        title = "Stone's Dominance: draw a card?",
+        text = "An attack of your ally dealt " .. tostring(dealt) .. " damage (8+): you may draw a card.",
+        options = {
+            { key = "draw", label = "Draw a card" },
+            { key = "decline", label = "Decline", decline = true },
+        },
+        default = "decline",
+        data = { dealt = dealt, deck = #p.deck },
+        rescue_on_clobber = true,
+        live = live,
+        on_choice = function(key)
+            if key ~= "draw" or latch.draw then
+                return
+            end
+            local pl = State.players[pk]
+            if not pl or #(pl.deck or {}) == 0 then
+                return
+            end
+            latch.draw = true
+            Legacies._draw(pk)
+            glog("Stone's Dominance: " .. gseat(pk) .. " draws a card")
+        end,
+    })
+end
+
+---Evaluate one attack for seat `pk`.
+---@param pk string
+---@param data table the on_attack_outcome payload
+function Legacies.stones_dominance_check(pk, data)
+    if type(data) ~= "table" or not _stones_attacker_owned(data, pk) then
+        return
+    end
+    local dealt = Combat.attack_dealt(data.result)
+    if dealt < Legacies.STONES_DOMINANCE_ECHO_AT then
+        return
+    end
+    local r = data.result
+    local latch = Legacies.stones_dominance_latch(pk, r.activation)
+    local p = State.players[pk]
+    if not latch or not p then
+        return
+    end
+    if not latch.echo then
+        latch.echo = true
+        p.echo = (p.echo or 0) + 1
+        local aid = data.attacker_id
+        local who = (aid and State.units[aid] and gunit(aid)) or r.dealt_by_card or gunit(aid)
+        local line = "Stone's Dominance: "
+            .. gseat(pk)
+            .. " gains 1 Echo ("
+            .. tostring(who)
+            .. "'s attack dealt "
+            .. tostring(dealt)
+            .. ")"
+        if printToAll then
+            printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+        end
+        glog(line)
+    end
+    if dealt >= Legacies.STONES_DOMINANCE_DRAW_AT and not latch.draw then
+        _stones_offer_draw(pk, latch, dealt)
+    end
+end
+
+function Legacies._register_stones_dominance(player_key)
+    local sid = "legacy:stones_dominance:" .. player_key
+    -- Events.on does not dedupe by source_id: a second registration (a reload
+    -- path, a re-register) replaces the first.
+    Events.off(sid)
+    -- Priority 4: after the attack's own priority-3 triggers, so Rend's extra
+    -- damage (a priority-3 continuation) is booked before the count is read.
+    Events.on("on_attack_outcome", function(data)
+        if type(data) ~= "table" then
+            return
+        end
+        if type(data.continuations) == "table" then
+            table.insert(data.continuations, function(done)
+                Legacies.stones_dominance_check(player_key, data)
+                done()
+            end)
+            return
+        end
+        Legacies.stones_dominance_check(player_key, data)
+    end, {
+        source_id = sid,
+        owner = player_key,
+        priority = 4,
+        description = "Stone's Dominance",
+    })
+    -- the idle latch (an attack outside any activation) lasts until the next activation
+    Events.on("on_activation_start", function()
+        local p = State.players[player_key]
+        if p then
+            p.stones_dominance_idle = nil
+        end
+    end, {
+        source_id = sid,
+        owner = player_key,
+        priority = 4,
+        description = "Stone's Dominance (latch)",
+    })
+end
+Legacies._handlers["Stone's Dominance"] = Legacies._register_stones_dominance
+
+-- ---------------------------------------------------------
+-- Bloodboil
+-- ---------------------------------------------------------
+
+---The allies of `pk` that can make a legal melee attack against `aid` now (an
+---exhausted ally may: the attack is granted, not activated), sorted by id.
+---@param pk string
+---@param aid string
+---@return string[]
+function Legacies.bloodboil_allies(pk, aid)
+    local out = {}
+    if not (aid and State.units[aid]) then
+        return out
+    end
+    for uid, u in pairs(State.units) do
+        if uid ~= aid and not u._defeating and (u.health or 0) > 0 and Legacies.owns_unit(uid, pk) then
+            local ok, v = pcall(Combat.validate_melee_attack, uid, aid)
+            if ok and type(v) == "table" and v.valid then
+                out[#out + 1] = uid
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+---Is seat `pk` offered Bloodboil for a spell `caster` just played? Returns the
+---active enemy's id and the eligible allies, else nil.
+---@param pk string
+---@param caster string
+---@return string|nil aid
+---@return string[]|nil allies
+function Legacies.bloodboil_open(pk, caster)
+    if pk == caster then
+        return nil
+    end
+    local act = State.current_activation
+    local aid = act and act.unit_id
+    local active = aid and State.units[aid]
+    if not active or active._defeating or active.owner == pk then
+        return nil
+    end
+    if act.bloodboil_used and act.bloodboil_used[pk] then
+        return nil
+    end
+    local p = State.players[pk]
+    if not p or #(p.hand or {}) == 0 then
+        return nil
+    end
+    local allies = Legacies.bloodboil_allies(pk, aid)
+    if #allies == 0 then
+        return nil
+    end
+    return aid, allies
+end
+
+---The seam provider (Spells.SPELL_PLAYED_REACTIONS, after Spellbreaker). Calls
+---`done(nil)` exactly once: Bloodboil never cancels the spell. Asks each seat
+---holding the skill (in a mirror match only the caster's opponent can be asked).
+---@param ctx table the seam's context { player_key (caster), card_name, door, cancelled? }
+---@param done fun(result: table|nil)
+function Legacies.bloodboil_offer(ctx, done)
+    -- One-shot, held while inside this provider's own pcalls (Spellbreaker's
+    -- shape): the cast's continuation never runs under them.
+    local finished = false
+    local depth = 0
+    local held = false
+    local function fin()
+        if finished then
+            return
+        end
+        finished = true
+        if depth > 0 then
+            held = true
+            return
+        end
+        done(nil)
+    end
+    local function guarded(fn)
+        depth = depth + 1
+        local ok, err = pcall(fn)
+        depth = depth - 1
+        if not ok then
+            if printToAll then
+                printToAll("[Bloodboil] failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+            end
+            fin()
+        end
+        if depth == 0 and held then
+            held = false
+            done(nil)
+        end
+    end
+    local caster = type(ctx) == "table" and ctx.player_key or nil
+    local card_name = type(ctx) == "table" and ctx.card_name or nil
+    local pk = nil
+    for _, seat in ipairs({ "player1", "player2" }) do
+        if seat ~= caster and Legacies.seat_has_legacy_skill(seat, "Bloodboil") then
+            pk = seat
+        end
+    end
+    if not pk or not caster then
+        fin()
+        return
+    end
+    local act = State.current_activation
+    local aid, allies = Legacies.bloodboil_open(pk, caster)
+    if not aid then
+        fin()
+        return
+    end
+    -- An undriven bot seat gets the automatic decline.
+    if State.bot_undriven and State.bot_undriven(pk) then
+        fin()
+        return
+    end
+    local function name_of(uid)
+        local u = State.units[uid]
+        return tostring((u and u.card_name) or uid)
+    end
+    local function say(line)
+        if printToAll then
+            printToAll(line, { r = 1, g = 0.6, b = 0.4 })
+        end
+        glog(line)
+    end
+    local a_card = name_of(aid)
+
+    local function attack(uid)
+        guarded(function()
+            if
+                not State.units[uid]
+                or not State.units[aid]
+                or State.current_activation ~= act
+                or not Combat.validate_melee_attack(uid, aid).valid
+            then
+                say("Bloodboil: " .. name_of(uid) .. " can no longer attack " .. a_card .. " -- no attack.")
+                fin()
+                return
+            end
+            say("Bloodboil: " .. name_of(uid) .. " makes a melee attack against " .. a_card .. ".")
+            Actions._resolve_free_attack(uid, aid, "melee", {
+                -- review fix F7: the cast in flight, for a reload's notice
+                roll = {
+                    reason = "bloodboil",
+                    spell = card_name,
+                    door = ctx.door,
+                    cancelled = (ctx.cancelled == true) or nil,
+                },
+                undeclared = true,
+            }, function()
+                fin()
+            end)
+        end)
+    end
+
+    local function pick_ally()
+        local live = Legacies.bloodboil_allies(pk, aid)
+        if #live == 0 or State.current_activation ~= act then
+            say("Bloodboil: no ally can attack " .. a_card .. " -- no attack.")
+            fin()
+            return
+        end
+        if #live == 1 then
+            attack(live[1])
+            return
+        end
+        local options = {}
+        for i = 1, math.min(#live, 4) do
+            options[#options + 1] = {
+                key = live[i],
+                label = name_of(live[i]) .. ": melee attack " .. a_card,
+            }
+        end
+        guarded(function()
+            Templates.ability_choice({
+                player_key = pk,
+                unit_id = live[1],
+                source = "Bloodboil",
+                card_name = GUISE_OF_THE_VIDERE,
+                title = "Bloodboil: which ally attacks " .. a_card .. "?",
+                text = "Bloodboil: an ally you own performs a melee attack against the active enemy.",
+                options = options,
+                default = live[1],
+                data = {
+                    spell = card_name,
+                    caster = caster,
+                    target_id = aid,
+                    door = ctx.door,
+                    cancelled = (ctx.cancelled == true) or nil,
+                },
+                live = function()
+                    return State.current_activation == act and State.units[aid] ~= nil
+                end,
+                on_choice = function(key)
+                    if key == nil or not State.units[key] then
+                        say("Bloodboil: the moment passed -- no attack.")
+                        fin()
+                        return
+                    end
+                    attack(key)
+                end,
+            })
+        end)
+    end
+
+    local facts = {}
+    for i, uid in ipairs(allies) do
+        facts[i] = { unit_id = uid, card = name_of(uid) }
+    end
+    local candidates = {}
+    for i, c in ipairs(State.players[pk].hand) do
+        candidates[i] = c
+    end
+    guarded(function()
+        State.enqueue_decision({
+            type = "optional_discard",
+            player_key = pk,
+            unit_id = allies[1],
+            context = {
+                source = "Bloodboil",
+                bloodboil = true,
+                candidates = candidates,
+                spell = card_name,
+                caster = caster,
+                active_id = aid,
+                active_card = a_card,
+                allies = facts,
+                door = ctx.door,
+                cancelled = (ctx.cancelled == true) or nil,
+                decline_label = "Decline",
+            },
+            revalidate = function()
+                local ok = State.current_activation == act and State.units[aid] ~= nil
+                if not ok then
+                    fin()
+                end
+                return ok
+            end,
+            on_refused = function()
+                fin()
+            end,
+            callback = function(choice)
+                local pick = type(choice) == "table" and choice.card_name or nil
+                local p = State.players[pk]
+                local in_hand = false
+                for _, c in ipairs((p and p.hand) or {}) do
+                    in_hand = in_hand or (c == pick)
+                end
+                if
+                    type(pick) ~= "string"
+                    or not in_hand
+                    or State.current_activation ~= act
+                    or not State.units[aid]
+                    or (act.bloodboil_used and act.bloodboil_used[pk])
+                then
+                    fin()
+                    return
+                end
+                -- Review fix F5: re-check BEFORE the discard that an ally can
+                -- still attack (one may have moved or fallen while the offer
+                -- waited): with none, nothing is paid and the use is not spent.
+                if #Legacies.bloodboil_allies(pk, aid) == 0 then
+                    say("Bloodboil: no ally can attack " .. a_card .. " -- no card discarded.")
+                    fin()
+                    return
+                end
+                if Phases._discard_from_hand(pk, pick) == nil then
+                    fin()
+                    return
+                end
+                act.bloodboil_used = act.bloodboil_used or {}
+                act.bloodboil_used[pk] = true
+                guarded_bridge_call("[Bloodboil] physical discard mirror failed for " .. pk, function()
+                    Legacies._mirror_hand_discard(pk, pick, "Bloodboil")
+                end)
+                say("Bloodboil: " .. gseat(pk) .. " discards " .. pick .. ".")
+                pick_ally()
+            end,
+        })
+    end)
+end
+
+function Legacies._register_bloodboil(_player_key)
+    -- Nothing to register: the seam (Spells.SPELL_PLAYED_REACTIONS) asks
+    -- Legacies.bloodboil_offer, which reads State._legacy_effects (serialized),
+    -- so a reload or a second registration changes nothing.
+end
+Legacies._handlers["Bloodboil"] = Legacies._register_bloodboil
 
 -- =========================================================
 -- Reset (for testing)

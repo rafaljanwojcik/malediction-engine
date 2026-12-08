@@ -163,15 +163,17 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- so gen_card_db.py keeps them out of CARD_DB; their ids are mapped.
         -- S201: Nar'Tak Bluebane (18900) is supported now; Guise of the Videre (19000), its legacy, is not.
         -- S202: Anga Pummeler (19100) is supported now; the test names Warana (19400), still unsupported.
+        -- S207: Guise of the Videre is supported now; the test names Mad Jonru's legacy, Malwat Cauldron (92825).
         assert.is_nil(CARD_DB["Warana"])
-        assert.is_nil(CARD_DB["Guise of the Videre"])
+        assert.is_nil(CARD_DB["Malwat Cauldron"])
         assert.are.equal("Warana", CARD_ID_MAP[19400])
-        assert.are.equal("Guise of the Videre", CARD_ID_MAP[19000])
+        assert.are.equal("Malwat Cauldron", CARD_ID_MAP[92825])
         assert.is_table(CARD_DB["Nar'Tak Bluebane"])
+        assert.is_table(CARD_DB["Guise of the Videre"])
         local contained = {
             { CardID = 19400, GUID = "b1", Nickname = "" },
             { CardID = 19400, GUID = "b2", Nickname = "" },
-            { CardID = 19000, GUID = "b3", Nickname = "" },
+            { CardID = 92825, GUID = "b3", Nickname = "" },
         }
         local red = make({
             type = "Deck",
@@ -196,7 +198,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
         assert.is_truthy(hits[1]:find("Warana x2", 1, true))
-        assert.is_truthy(hits[1]:find("Guise of the Videre", 1, true))
+        assert.is_truthy(hits[1]:find("Malwat Cauldron", 1, true))
         assert.is_nil(hits[1]:find("with no name", 1, true))
     end)
 
@@ -283,13 +285,13 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.are.equal(1, #lines_with("instead of on its legacy asset slot"))
     end)
 
-    it("the Nar'Tak bag's unknown legacy: Red is told it starts with 0 echo", function()
-        local contained = {
-            { CardID = 18900, GUID = "n1", Nickname = "" },
-            { CardID = 19000, GUID = "g1", Nickname = "" },
-            { CardID = 19100, GUID = "p1", Nickname = "" },
-        }
-        local red = make({
+    ---A bag deck of the given CardIDs (no nicknames), at Red's side.
+    local function bag(ids)
+        local contained = {}
+        for i, cid in ipairs(ids) do
+            contained[i] = { CardID = cid, GUID = "g" .. i, Nickname = "" }
+        end
+        return make({
             type = "Deck",
             guid = "bagD",
             getGUID = function()
@@ -303,6 +305,26 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
             end,
             _contained_objects = contained,
         })
+    end
+
+    -- S207: Guise of the Videre (19000) is supported now, so the Nar'Tak bag has no unknown legacy: no 0-echo line.
+    -- Left inside the deck it is the deck-contained legacy (the asset slot records it, with its 20 echo).
+    it("the Nar'Tak bag's legacy is supported now: no 'no supported legacy' line", function()
+        local red = bag({ 18900, 19000, 19100 })
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(20, CARD_DB["Guise of the Videre"].echo_cost)
+        assert.are.equal(0, #lines_with("no supported legacy"))
+        assert.are.equal(0, #lines_with("does not support yet"))
+        assert.are.equal(1, #lines_with("instead of on its legacy asset slot"))
+    end)
+
+    it("Mad Jonru's bag's unknown legacy (Malwat Cauldron): Red is told it starts with 0 echo", function()
+        local red = bag({ 92825, 92826 })
         _G.getAllObjects = function()
             return { red }
         end

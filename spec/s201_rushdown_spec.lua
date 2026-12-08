@@ -747,11 +747,11 @@ describe("S201 R5 -- Nar'Tak is recognised as its seat's Seeker", function()
     end
 
     it(
-        "an imported deck's loose Nar'Tak card is the seat's Seeker; the unknown legacy stays in the deck, named",
+        "an imported deck's loose Nar'Tak card is the seat's Seeker; its loose legacy (S207: built) is its Legacy",
         function()
             assert.are.equal(NARTAK, CARD_ID_MAP[18900])
             assert.are.equal("Guise of the Videre", CARD_ID_MAP[19000])
-            assert.is_nil(CARD_DB["Guise of the Videre"], "the legacy is not built yet")
+            assert.is_table(CARD_DB["Guise of the Videre"], "S207: the legacy is built")
             local orig = _G.getAllObjects
             _G.getAllObjects = function()
                 return { loose("nartak1", 18900, -13), loose("guise1", 19000, -13) }
@@ -759,10 +759,11 @@ describe("S201 R5 -- Nar'Tak is recognised as its seat's Seeker", function()
             Setup.populate_decks_from_table()
             _G.getAllObjects = orig
             assert.are.equal(NARTAK, State.players.player1.seeker_card)
-            assert.is_nil(State.players.player1.legacy_card)
-            assert.are.same({ "Guise of the Videre" }, State.players.player1.deck)
-            assert.is_truthy(chat():find("Guise of the Videre", 1, true), chat())
-            assert.is_falsy(chat():find("does not support yet[^\n]*Nar'Tak"), chat())
+            assert.are.equal("Guise of the Videre", State.players.player1.legacy_card)
+            assert.are.equal(20, State.players.player1.echo, "the legacy's echo cost is the starting echo")
+            assert.are.same({}, State.players.player1.deck)
+            assert.is_falsy(chat():find("does not support yet", 1, true), chat())
+            assert.is_falsy(chat():find("no supported legacy", 1, true), chat())
         end
     )
 

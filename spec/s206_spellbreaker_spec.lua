@@ -939,6 +939,48 @@ describe("S206 SB7 -- reload at the offer (class B)", function()
         assert.is_true(chat_has("the card is banished"), chat())
         assert.is_false(chat_has("the card is in the discard"), chat())
     end)
+
+    -- S207 review fix F7: a reload at the Hunter's own die roll says what is lost
+    -- and what stands (the generic "die roll was abandoned" said neither).
+    it("SB7d. a reload at the shot's die roll: the Hunter stays exhausted, the attack and the cast are lost", function()
+        board()
+        cast("player2", HEAL, { "b" })
+        State.resolve_decision("h")
+        local d = pending()
+        assert.are.equal("die_roll", d and d.type, chat())
+        assert.are.equal("spellbreaker", d.context.reason)
+        reload()
+        assert.is_true(State.units.h.exhausted, "the price stays paid")
+        assert.are.equal(12, State.units.a.health, "no attack")
+        assert.are.equal(1, count(State.players.player2.discard, HEAL), chat())
+        assert.are.equal(4, State.units.b.health, "the spell did not resolve")
+        assert.is_true(chat_has("Reloaded: Red's Spellbreaker attack was abandoned"), chat())
+        assert.is_true(chat_has("Striga Hunter stays exhausted and does not attack Boneclaw Raider"), chat())
+        assert.is_true(chat_has(HEAL .. " was caught mid-cast by the reload and does not resolve"), chat())
+        assert.is_true(chat_has("the card is in the discard, its echo stays spent"), chat())
+        assert.is_false(chat_has("die roll was abandoned"), "not the generic line: " .. chat())
+    end)
+
+    it("SB7e. a reload at a second Hunter's die roll also names the Hunter that already attacked", function()
+        board()
+        card_unit("h2", "player1", { 3, 1, 0 }, HUNTER)
+        cast("player2", HEAL, { "b" })
+        die(2)
+        State.resolve_decision("h2")
+        assert.is_true(is_offer(pending()), "re-raised for h: " .. chat())
+        Combat._die_override = nil
+        Combat._die_override_persist = false
+        State.resolve_decision("h")
+        assert.are.equal("die_roll", pending() and pending().type, chat())
+        reload()
+        assert.is_true(State.units.h.exhausted and State.units.h2.exhausted, "both stay spent")
+        assert.is_true(
+            chat_has(
+                "Striga Hunter stays exhausted and does not attack Boneclaw Raider (Striga Hunter already attacked"
+            ),
+            chat()
+        )
+    end)
 end)
 
 -- =========================================================================

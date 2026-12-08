@@ -4972,7 +4972,9 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             local defender_tally = { damage = 0 }
             -- S198: each swing is the swinging unit's damage (`source_unit_id`), so a
             -- Relentless swinger's damage is not reduced (Combat.is_relentless).
-            local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id }
+            -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
+            local ally_ctx =
+                { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id, dealt_for = result1 }
             local defender_ctx = { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id }
             local ally_damage = result1.damage
             -- S75 F2: the swing that rolled second (nil when the defender does not
@@ -5070,6 +5072,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
                 Combat.penance_then(defender_id, ally_id, "melee", function()
                     Combat.roll_die(defender.owner, function(die2)
                         result2 = Combat.resolve_attack(defender_id, ally_id, "melee", die2)
+                        defender_ctx.dealt_for = result2
                         damage_ally(result2.damage)
                     end, {
                         reason = "trial_of_stone",
@@ -12903,18 +12906,32 @@ end
 ---The reactions to "an opponent plays a spell" that can CANCEL it, asked in this
 ---order once a cast is played and paid and before its `spell_play` counter
 ---window (builder's ruling 8: spell-played reactions resolve before counter
----swifts). Each entry is `{ name, offer = fn(ctx, done) }`; `offer` calls
+---swifts). Each entry is `{ name, offer = fn(ctx, done), cancels? }`; `offer` calls
 ---`done(nil)` (no reaction, or one that did not cancel) or
 ---`done({ cancelled = true })` EXACTLY once, on every path (a provider that never
 ---calls back stalls the cast). Spellbreaker (effects/templates.lua) is the first;
----stage 10's Bloodboil appends its own entry. The functions are looked up at call
----time (templates.lua loads before this file).
+---S207: Bloodboil (effects/legacies.lua) is the second. An entry flagged
+---`cancels = true` is a reaction whose point is the cancel: it is skipped once
+---the spell is cancelled. An entry without the flag still runs after a cancel
+---(Bloodboil, builder's ruling 8: "an opponent plays a spell" happened), with
+---`ctx.cancelled = true`. The functions are looked up at call time
+---(templates.lua and legacies.lua load before the casts run).
 Spells.SPELL_PLAYED_REACTIONS = {
     {
         name = "Spellbreaker",
+        cancels = true,
         offer = function(ctx, done)
             if Templates and Templates.spellbreaker_offer then
                 return Templates.spellbreaker_offer(ctx, done)
+            end
+            done(nil)
+        end,
+    },
+    {
+        name = "Bloodboil",
+        offer = function(ctx, done)
+            if Legacies and Legacies.bloodboil_offer then
+                return Legacies.bloodboil_offer(ctx, done)
             end
             done(nil)
         end,
@@ -12935,7 +12952,9 @@ Spells.SPELL_PLAYED_REACTIONS = {
 ---door has a continuation), trigger_context? }. A synchronous caller (`async`
 ---not true: the legacy sync shape of Spells.play_spell, which no production
 ---caller uses) asks nothing -- the counter window's own guard for such callers.
----Providers are asked in order; the first that cancels ends the list. `on_done`
+---Providers are asked in order. S207: the first cancel is KEPT (the result
+---stays cancelled, `by` names the first canceller); after it the `cancels`
+---entries are skipped and the others still asked (ctx.cancelled = true). `on_done`
 ---gets `{ cancelled = bool, by = string? }` exactly once. Returns that result
 ---when everything answered synchronously, else nil.
 ---@param ctx table
@@ -12962,13 +12981,18 @@ function Spells.spell_played_reactions(ctx, on_done)
         return result
     end
     local list = Spells.SPELL_PLAYED_REACTIONS or {}
+    local cancel = nil
     local function step(i)
         if delivered then
             return
         end
         local entry = list[i]
         if not entry then
-            deliver(nil)
+            deliver(cancel)
+            return
+        end
+        if cancel and entry.cancels then
+            step(i + 1)
             return
         end
         local advanced = false
@@ -12980,9 +13004,9 @@ function Spells.spell_played_reactions(ctx, on_done)
         local in_provider = true
         local held = nil
         local function proceed(res)
-            if type(res) == "table" and res.cancelled == true then
-                deliver(res)
-                return
+            if cancel == nil and type(res) == "table" and res.cancelled == true then
+                cancel = res
+                ctx.cancelled = true
             end
             step(i + 1)
         end
