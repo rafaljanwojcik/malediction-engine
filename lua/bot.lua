@@ -19556,6 +19556,10 @@ do
     ---Kill read (Combat.preview_attack over the 20 faces): a reactive attack
     ---is worth its price when at least this fraction of faces kills.
     Bot.MAY_KILL_P = 0.5
+    ---S206 Spellbreaker: a shot is worth the Hunter's exhaust when its chance
+    ---to hit times the spell's echo cost reaches this (a 5-echo spell at 65%,
+    ---not a 2-echo one), unless it kills or the Hunter is idle (M5.spellbreaker).
+    Bot.SPELLBREAKER_DENY_ECHO = 3
     ---M5-ctl-4: percent chance an Easy seat REMEMBERS a "may" (else it
     ---forgets: the generic decline answers).
     Bot.EASY.MAY_P = 50
@@ -20417,6 +20421,9 @@ do
     function M5.ability_choice(d)
         local ctx = type(d.context) == "table" and d.context or {}
         local opts = type(ctx.options) == "table" and ctx.options or {}
+        if ctx.source == "Spellbreaker" then
+            return M5.spellbreaker(d)
+        end
         local first = nil
         if ctx.source == "Stance" and Templates and Templates.stance_default_pick then
             local uid = ctx.unit_id or d.unit_id
@@ -20504,6 +20511,71 @@ do
             return M5.easy(d, "overwatch", { M5.a({ overwatch = true }, "overwatch " .. mid, "overwatch") })
         end
         return {}
+    end
+
+    ---Fraction of the 20 die faces on which `aid`'s attack on `tid` hits or
+    ---critically hits (Combat.preview_attack: spends nothing). A POW bonus does
+    ---not change it.
+    function M5.hit_p(aid, tid, atype)
+        if not (aid and tid and State.units[aid] and State.units[tid] and Combat and Combat.preview_attack) then
+            return 0
+        end
+        local hits = 0
+        for face = 1, 20 do
+            local ok, r = pcall(Combat.preview_attack, aid, tid, atype or "melee", face)
+            if ok and type(r) == "table" and (r.result_type == "hit" or r.result_type == "crit_hit") then
+                hits = hits + 1
+            end
+        end
+        return hits / 20
+    end
+
+    ---Spellbreaker (S206, Nar'Tak stage 9): the offer lists the owner's eligible
+    ---Hunters and a decline. A Hunter is worth its shot when it is a likely kill
+    ---on the active enemy with the +N POW (Overwatch's rule), when its own
+    ---activation would do nothing (Overwatch's rule), or when its chance to hit
+    ---times the spell's echo cost (the price the caster loses on a cancel: the
+    ---proxy for what the spell is worth) reaches Bot.SPELLBREAKER_DENY_ECHO.
+    ---Not modelled: the free hits an engaged ranged Hunter gives first, and the
+    ---spell's effect itself. The worthy Hunters, best chance to hit first; none,
+    ---{} (the generic answer: the decline). Easy may forget the "may".
+    function M5.spellbreaker(d)
+        local ctx = type(d.context) == "table" and d.context or {}
+        local data = type(ctx.data) == "table" and ctx.data or {}
+        local tid = data.target_id
+        local cost = tonumber(data.cost) or 0
+        if not (tid and State.units[tid]) then
+            return {}
+        end
+        local rows = {}
+        for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+            local hid = type(o) == "table" and not o.decline and o.key or nil
+            if type(hid) == "string" and State.units[hid] then
+                local atype = M5.attack_type(hid, tid)
+                if atype then
+                    local lvl = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1
+                    local hp = M5.hit_p(hid, tid, atype)
+                    if
+                        M5.kill_p(hid, tid, atype, { pow = lvl }) >= Bot.MAY_KILL_P
+                        or M5.idle(hid)
+                        or hp * cost >= Bot.SPELLBREAKER_DENY_ECHO
+                    then
+                        rows[#rows + 1] = { hid = hid, hp = hp, label = tostring(o.label) }
+                    end
+                end
+            end
+        end
+        table.sort(rows, function(x, y)
+            if x.hp ~= y.hp then
+                return x.hp > y.hp
+            end
+            return x.hid < y.hid
+        end)
+        local out = {}
+        for _, r in ipairs(rows) do
+            out[#out + 1] = M5.a(r.hid, "Spellbreaker: " .. r.label, "spellbreaker")
+        end
+        return M5.easy(d, "spellbreaker", out)
     end
 
     ---distract (D): turn a LETHAL hit on the target into 1 damage (never
@@ -23476,6 +23548,8 @@ do
         ["Soul Tithe"] = "economy",
         ["Spell Focus"] = "caster",
         ["Spell Immunity"] = "none",
+        -- S206: a reaction from where it stands, as Overwatch (no shooter tag: Deadly Shot gives the Hunter that)
+        ["Spellbreaker"] = "hold",
         ["Spell Strike"] = "caster",
         ["Spirit Master"] = "commander",
         -- S200 (Knight of the Takras): a per-activation +ACC / +SPD pick for a melee unit -- the

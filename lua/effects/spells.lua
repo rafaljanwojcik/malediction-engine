@@ -12897,6 +12897,129 @@ function Spells.bot_may_ask(player_key, card_name)
 end
 
 -- =========================================================
+-- S206 (Nar'Tak stage 9): the spell-played reaction seam
+-- =========================================================
+
+---The reactions to "an opponent plays a spell" that can CANCEL it, asked in this
+---order once a cast is played and paid and before its `spell_play` counter
+---window (builder's ruling 8: spell-played reactions resolve before counter
+---swifts). Each entry is `{ name, offer = fn(ctx, done) }`; `offer` calls
+---`done(nil)` (no reaction, or one that did not cancel) or
+---`done({ cancelled = true })` EXACTLY once, on every path (a provider that never
+---calls back stalls the cast). Spellbreaker (effects/templates.lua) is the first;
+---stage 10's Bloodboil appends its own entry. The functions are looked up at call
+---time (templates.lua loads before this file).
+Spells.SPELL_PLAYED_REACTIONS = {
+    {
+        name = "Spellbreaker",
+        offer = function(ctx, done)
+            if Templates and Templates.spellbreaker_offer then
+                return Templates.spellbreaker_offer(ctx, done)
+            end
+            done(nil)
+        end,
+    },
+}
+
+---S206: ask every spell-played reaction about a cast that has just been played
+---and paid. Called by the four cast doors -- the channel door
+---(`_cast_after_payment`), the proactive swift door and the reactive swift door
+---(effects/spells_swift.lua), and Spell Recall (effects/skills.lua; S206 fix
+---round, builder's ruling: a recalled spell is PLAYED) -- after
+---`on_spell_played`, the frame push and the cast's tail record, and before the
+---`spell_play` counter window (Spell Recall opens none) and the resolver. Not a
+---door: Mystic Reverberation's replay (a copy resolves; it is not played).
+---
+---`ctx` = { player_key (the caster), card_name, card_type, targets, door =
+---"channel" | "proactive" | "reactive" | "recall", cost (the price charged), async (the
+---door has a continuation), trigger_context? }. A synchronous caller (`async`
+---not true: the legacy sync shape of Spells.play_spell, which no production
+---caller uses) asks nothing -- the counter window's own guard for such callers.
+---Providers are asked in order; the first that cancels ends the list. `on_done`
+---gets `{ cancelled = bool, by = string? }` exactly once. Returns that result
+---when everything answered synchronously, else nil.
+---@param ctx table
+---@param on_done fun(result: table)|nil
+---@return table|nil
+function Spells.spell_played_reactions(ctx, on_done)
+    local result = nil
+    local delivered = false
+    local function deliver(res)
+        if delivered then
+            return
+        end
+        delivered = true
+        result = {
+            cancelled = (type(res) == "table" and res.cancelled == true) or false,
+            by = type(res) == "table" and res.by or nil,
+        }
+        if on_done then
+            on_done(result)
+        end
+    end
+    if type(ctx) ~= "table" or ctx.async ~= true then
+        deliver(nil)
+        return result
+    end
+    local list = Spells.SPELL_PLAYED_REACTIONS or {}
+    local function step(i)
+        if delivered then
+            return
+        end
+        local entry = list[i]
+        if not entry then
+            deliver(nil)
+            return
+        end
+        local advanced = false
+        -- The pcall covers the PROVIDER only, never the cast's continuation: an
+        -- answer given while the provider is still running (no prompt) is held
+        -- and acted on after the pcall returns, so a throw further down the cast
+        -- (its resolution, the counter window) reaches the door's own catch
+        -- (S138's stranded-card returns) instead of being swallowed here.
+        local in_provider = true
+        local held = nil
+        local function proceed(res)
+            if type(res) == "table" and res.cancelled == true then
+                deliver(res)
+                return
+            end
+            step(i + 1)
+        end
+        local function done(res)
+            if advanced then
+                return
+            end
+            advanced = true
+            if in_provider then
+                held = { res = res }
+                return
+            end
+            proceed(res)
+        end
+        local ok, err = pcall(entry.offer, ctx, done)
+        in_provider = false
+        if not ok then
+            if printToAll then
+                printToAll(
+                    "[Engine] " .. tostring(entry.name) .. " (spell played) failed: " .. tostring(err),
+                    { r = 1, g = 0.4, b = 0.4 }
+                )
+            end
+            if not advanced then
+                advanced = true
+                held = { res = nil }
+            end
+        end
+        if held then
+            proceed(held.res)
+        end
+    end
+    step(1)
+    return result
+end
+
+-- =========================================================
 -- Resolution
 -- =========================================================
 
@@ -13292,22 +13415,42 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         finish(counter_result and counter_result.cancelled or false)
     end
 
-    if SpellsSwift and SpellsSwift.check_timing_window then
-        local counter_ctx = {
-            player_key = player_key,
-            card_name = card_name,
-            card_type = card.card_type,
-            targets = targets,
-        }
-        if callback then
-            SpellsSwift.check_timing_window("spell_play", counter_ctx, counter_done)
+    local function open_counter_window()
+        if SpellsSwift and SpellsSwift.check_timing_window then
+            local counter_ctx = {
+                player_key = player_key,
+                card_name = card_name,
+                card_type = card.card_type,
+                targets = targets,
+            }
+            if callback then
+                SpellsSwift.check_timing_window("spell_play", counter_ctx, counter_done)
+            else
+                local counter_result = SpellsSwift.check_timing_window("spell_play", counter_ctx)
+                counter_done(counter_result)
+            end
         else
-            local counter_result = SpellsSwift.check_timing_window("spell_play", counter_ctx)
-            counter_done(counter_result)
+            counter_done(nil)
         end
-    else
-        counter_done(nil)
     end
+
+    -- S206: the spell-played reactions (Spellbreaker) answer first; a cancel
+    -- skips the counter window and settles the cast as a cancelled one.
+    Spells.spell_played_reactions({
+        player_key = player_key,
+        card_name = card_name,
+        card_type = card.card_type,
+        targets = targets,
+        door = "channel",
+        cost = cost,
+        async = callback ~= nil,
+    }, function(reaction)
+        if reaction.cancelled then
+            counter_done({ cancelled = true })
+            return
+        end
+        open_counter_window()
+    end)
 
     return sync_result
 end

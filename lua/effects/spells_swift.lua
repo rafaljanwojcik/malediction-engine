@@ -3150,22 +3150,43 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
         end
 
         -- Nested counter-spell window: opponent can counter this reactive swift.
-        if on_done then
-            SpellsSwift.check_timing_window("spell_play", {
-                player_key = responder,
-                card_name = card_name,
-                card_type = "swift",
-                targets = targets,
-            }, once(after_counter))
-        else
-            local counter_result = SpellsSwift.check_timing_window("spell_play", {
-                player_key = responder,
-                card_name = card_name,
-                card_type = "swift",
-                targets = targets,
-            })
-            after_counter(counter_result)
+        local function open_counter_window()
+            if on_done then
+                SpellsSwift.check_timing_window("spell_play", {
+                    player_key = responder,
+                    card_name = card_name,
+                    card_type = "swift",
+                    targets = targets,
+                }, once(after_counter))
+            else
+                local counter_result = SpellsSwift.check_timing_window("spell_play", {
+                    player_key = responder,
+                    card_name = card_name,
+                    card_type = "swift",
+                    targets = targets,
+                })
+                after_counter(counter_result)
+            end
         end
+
+        -- S206: the spell-played reactions (Spellbreaker) answer first; a
+        -- cancel skips the nested counter window (the swift is cancelled).
+        Spells.spell_played_reactions({
+            player_key = responder,
+            card_name = card_name,
+            card_type = "swift",
+            targets = targets,
+            door = "reactive",
+            cost = cost,
+            async = on_done ~= nil,
+            trigger_context = trigger_context,
+        }, function(reaction)
+            if reaction.cancelled then
+                after_counter({ cancelled = true })
+                return
+            end
+            open_counter_window()
+        end)
     end
 
     Spells.pay_cast_cost(responder, card_name, cost, on_done ~= nil, function(ok, reason, charged)
@@ -4603,18 +4624,38 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
         targets = targets,
     }
 
-    if callback then
-        SpellsSwift.check_timing_window(
-            "spell_play",
-            counter_context,
-            once(function(counter_res)
-                finish(counter_res and counter_res.cancelled or false)
-            end)
-        )
-    else
-        local counter_res = SpellsSwift.check_timing_window("spell_play", counter_context)
-        finish(counter_res and counter_res.cancelled or false)
+    local function open_counter_window()
+        if callback then
+            SpellsSwift.check_timing_window(
+                "spell_play",
+                counter_context,
+                once(function(counter_res)
+                    finish(counter_res and counter_res.cancelled or false)
+                end)
+            )
+        else
+            local counter_res = SpellsSwift.check_timing_window("spell_play", counter_context)
+            finish(counter_res and counter_res.cancelled or false)
+        end
     end
+
+    -- S206: the spell-played reactions (Spellbreaker) answer first; a cancel
+    -- skips the counter window and settles the swift as a cancelled one.
+    Spells.spell_played_reactions({
+        player_key = player_key,
+        card_name = card_name,
+        card_type = card.card_type,
+        targets = targets,
+        door = "proactive",
+        cost = cost,
+        async = callback ~= nil,
+    }, function(reaction)
+        if reaction.cancelled then
+            finish(true)
+            return
+        end
+        open_counter_window()
+    end)
 
     return sync_result
 end

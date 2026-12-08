@@ -11233,8 +11233,20 @@ do
         if not (uid and State.units[uid]) then
             return
         end
+        -- S206: the enemy Spellbreaker Hunters that may answer any cast now (one read for every spell row)
+        local sbw = nil
+        for _, o in ipairs(out) do
+            if o.kind == "spell" and o.card then
+                sbw = AB.spellbreaker_warning(item.pk)
+                break
+            end
+        end
         for _, o in ipairs(out) do
             local w = nil
+            if o.kind == "spell" and o.card and sbw then
+                AB.cur.cast_warning = AB.cur.cast_warning or {}
+                AB.cur.cast_warning[o.card] = sbw
+            end
             if o.kind == "spell" and o.card then
                 local need = AB.spell_needs(o.card)
                 if hits_enemies(o.card) and (need == "move" or need == "ranged") then
@@ -11250,7 +11262,7 @@ do
                     w = AB.cast_warning(uid, o.card)
                     if w then
                         AB.cur.cast_warning = AB.cur.cast_warning or {}
-                        AB.cur.cast_warning[o.card] = w
+                        AB.cur.cast_warning[o.card] = sbw and (w .. "; " .. sbw) or w
                     end
                 end
             elseif (o.kind == "move" or o.kind == "shift" or o.kind == "charge") and o.x then
@@ -16828,6 +16840,23 @@ do
     end
     AB.CHOICE_INFO.ability_choice = function(_item, _d, ctx)
         local src = tostring(ctx.source or "ability")
+        if ctx.source == "Spellbreaker" and type(ctx.data) == "table" then
+            -- S206: what is at stake -- the spell, the echo the caster already paid, each listed Hunter's shot
+            local data = ctx.data
+            local sb = AB.spellbreaker_at(data.caster)
+            return "SPELLBREAKER: the enemy played "
+                .. tostring(data.spell)
+                .. " ("
+                .. tostring(data.cost or "?")
+                .. " echo paid) during the activation of "
+                .. unit_tag(data.target_id)
+                .. ". You may exhaust one listed Hunter: it attacks "
+                .. AB.code(data.target_id)
+                .. " with +N POW (N = its level); a hit or a critical hit cancels the spell (it does not resolve, its "
+                .. "echo stays spent, the card is discarded); if it does not hit (a graze or a critical graze) the "
+                .. "spell goes on, the Hunter stays exhausted and another listed Hunter may try; Decline ends it. "
+                .. table.concat(AB.spellbreaker_lines(sb), "; ")
+        end
         local labels = {}
         local fb = Templates
                 and Templates.ability_choice_fallback
@@ -17111,6 +17140,12 @@ do
             .. "; you have "
             .. tostring((State.players[item.pk] or {}).echo or 0)
             .. " echo"
+            -- S206: an enemy Hunter that may answer a swift cast now
+            .. (
+                (u and u.owner == item.pk and AB.spellbreaker_warning(item.pk))
+                    and ("; " .. AB.spellbreaker_warning(item.pk))
+                or ""
+            )
     end
 
     ---Demand Confession's discard (effects/pack_spells_b.lua): the caster picks one card of the enemy's hand it was
@@ -17493,6 +17528,9 @@ do
             -- S205 fix round (review F1, core.py reads it): Demand Spell's answer rides the generic `optional_discard`;
             -- this stable mark keys it apart from the cast-cost offer (the connector never answers it by itself)
             demand = (d and d.type == "optional_discard" and type(ctx) == "table" and ctx.demand == true) or nil,
+            -- S206 (core.py reads it): the Spellbreaker offer rides the generic `ability_choice`; keyed apart
+            spellbreaker = (d and d.type == "ability_choice" and type(ctx) == "table" and ctx.source == "Spellbreaker")
+                or nil,
             context = (#parts > 0) and table.concat(parts, ", ") or nil,
             no_target = AB.cur.no_target,
             -- round 12c (core.py reads it): the menu options the engine's gate refuses now, { label, kind, reason }
@@ -19285,6 +19323,72 @@ do
                 .. (o.pr and (" (" .. o.kind .. ", +2 POW): " .. prof_line(o.pr)) or (": " .. tostring(o.why)))
         end
         return out
+    end
+
+    ---S206: the enemy Spellbreaker bearers that may answer a spell seat `caster_pk` plays now, by the engine's own
+    ---list (Templates.spellbreaker_hunters: refreshed, an enemy of the active unit, which is the caster's, nearby or
+    ---within RNG, with a legal attack on it) -- each with its shot on the active unit: { holder, target, kind, level,
+    ---pr, p_hit } (pr: the shot's profile with the +level POW on every damaging class but a critical graze).
+    function AB.spellbreaker_at(caster_pk)
+        if not (Templates and Templates.spellbreaker_hunters) then
+            return {}
+        end
+        local okh, hunters, aid = pcall(Templates.spellbreaker_hunters, caster_pk)
+        if not (okh and type(hunters) == "table" and aid) then
+            return {}
+        end
+        local out = {}
+        for _, hid in ipairs(hunters) do
+            local kind = Templates.spellbreaker_attack_type(hid, aid)
+            local lvl = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1
+            local pr = kind and profile(hid, aid, kind, nil) or nil
+            local p_hit = nil
+            if pr then
+                local dmg = {}
+                for k, dv in pairs(pr.dmg or {}) do
+                    dmg[k] = (dv > 0 and k ~= "crit_graze") and (dv + lvl) or dv
+                end
+                local killed, dealt = AB.swings_kill({ { p = pr.p, dmg = dmg } }, State.units[aid].health or 0)
+                p_hit = (tonumber((pr.p or {}).hit) or 0) + (tonumber((pr.p or {}).crit_hit) or 0)
+                pr = { p = pr.p, dmg = dmg, e_dealt = dealt, p_kill = killed, _view_t = aid }
+            end
+            out[#out + 1] = { holder = hid, target = aid, kind = kind, level = lvl, pr = pr, p_hit = p_hit }
+        end
+        return out
+    end
+
+    ---One line per Spellbreaker shot AB.spellbreaker_at finds: "E3 Spellbreaker, 1 reaction shot at M1 (ranged, +1
+    ---POW): <odds>; a hit or a critical hit (N%) cancels the spell".
+    function AB.spellbreaker_lines(sb)
+        local out = {}
+        for _, o in ipairs(sb or {}) do
+            out[#out + 1] = AB.code(o.holder)
+                .. " Spellbreaker, 1 reaction shot at "
+                .. AB.code(o.target)
+                .. " ("
+                .. tostring(o.kind)
+                .. ", +"
+                .. tostring(o.level)
+                .. " POW)"
+                .. (o.pr and (": " .. prof_line(o.pr)) or "")
+                .. "; a hit or a critical hit ("
+                .. pct(o.p_hit)
+                .. ") cancels the spell"
+        end
+        return out
+    end
+
+    ---S206: the warning on a cast by seat `pk` now (a spell row of the action menu, a swift window during its own
+    ---activation): the enemy Hunters that may answer it, or nil. Mirrors the Overwatch move warnings.
+    function AB.spellbreaker_warning(pk)
+        local ok, sb = pcall(AB.spellbreaker_at, pk)
+        if not (ok and type(sb) == "table" and #sb > 0) then
+            return nil
+        end
+        return "SPELLBREAKER: a spell cast now may be answered -- "
+            .. table.concat(AB.spellbreaker_lines(sb), "; ")
+            .. ". On a cancel the echo stays spent and the card is discarded; a Hunter is exhausted when it attacks, "
+            .. "hit or not (one whose attack is no longer legal when it answers -- no legal attack -- is not spent)"
     end
 
     ---The enemies that get a free hit on `uid` when it later moves away from `dest` (and, for a unit that shoots, when

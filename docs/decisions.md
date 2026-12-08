@@ -440,6 +440,75 @@ movement effects.)" Code: `APSkills.DEFINITIONS["Demand Spell"]`, `APSkills.dema
   agent with an empty hand has only the decline to send, so how fast the answer comes can hint that the hand holds no
   spell. The prompt itself reads the same either way.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 9 (Striga Hunter: Spellbreaker; the owner may overturn).
+Spellbreaker 1: "Whenever an opponent plays a spell during the activation of an enemy nearby or within RNG, you may
+exhaust this unit. If you do, it performs an attack with +1 POW against that enemy. On a hit, cancel that spell."
+Code: `Spells.SPELL_PLAYED_REACTIONS` and `Spells.spell_played_reactions` (`lua/effects/spells.lua`), called by the
+three cast doors (`_cast_after_payment`; `_proactive_swift_after_payment` and `_play_reactive_swift` in
+`lua/effects/spells_swift.lua`); `Templates.spellbreaker_offer`, `spellbreaker_hunters`, `spellbreaker_attack_type`
+(`lua/effects/templates.lua`). Guarded by `spec/s206_spell_reactions_seam_spec.lua`, `spec/s206_spellbreaker_spec.lua`
+and `spec/s206_striga_hunter_bot_spec.lua`.
+- **"That enemy" is the active unit** (the activation the text names), an enemy of the Hunter, nearby (1") or within
+  its effective RNG (Overwatch's band, `_overwatch_in_band`, line of effect included). No trigger outside an
+  activation, none for the Hunter's own side's spells, and none during its own side's activation (the active unit is
+  then an ally, not "an enemy").
+- **Only with a legal attack now** (deck plan ruling 7): melee if it validates, else ranged (Overwatch's order;
+  Spotter applies through `Combat.validate_ranged_attack`). No legal attack: no offer, and the Hunter is not
+  exhausted. The answer is checked again when it is given; a Hunter that can no longer attack is not spent.
+- **The offer** is the generic `ability_choice` (`source = "Spellbreaker"`) at the Hunter's owner: one option per
+  eligible Hunter ("Exhaust <unit>: attack <enemy>", at most three, the HUD's slots) and a Decline. The owner orders
+  them by picking (plan ruling 8). A Hunter that tried and did not hit leaves the others to try; a decline or a cancel
+  ends the offers for that spell.
+- **The attack** is a free attack with +N POW (N = the level; a temporary `pow_mod`, Overwatch's shape), so Deadly
+  Shot within half RNG stacks. It is undeclared (no attack_declared window: the target is fixed by the card). A
+  ranged shot by an engaged Hunter gives its engaged enemies a free hit first (`Actions.ranged_free_hits_then`, as
+  Overwatch). **A hit or a critical hit cancels; a graze or a critical graze does not** ("On a hit").
+- **Cancel** is the engine's existing counter cancel (plan ruling 6): the spell does not resolve, its echo stays spent,
+  the card goes to its owner's discard, reducers' costs stay paid, and what already fired on the spell being played
+  (`on_spell_played`: Disruptor's surcharge, Syphon's discard) stays done. No card is marked "cannot be cancelled"
+  (grep found no such flag), so every spell can be cancelled.
+- **Timing**: after the spell is played and paid, before the `spell_play` counter window and before resolution; a
+  cancel skips the counter window. If the shot defeats the active unit the activation ends with it (the existing
+  teardown) and the spell is cancelled only on a hit; a spell whose own target was defeated by the shot meets the
+  existing fizzle rules.
+- **The seam's doors**: the channel door, the proactive swift door and the reactive swift door (so a counter swift is
+  itself answerable). Runefold and Liastrum Transmuter casts go through `Spells.play_spell`, so through the seam; a
+  cancelled Runefold spell is not banished (the counter precedent).
+- **Spell Recall is a door** (builder's ruling, S206 fix round, decided by the session owner; the owner may overturn
+  it). Spell Recall: "Play a basic or elite spell from any discard pile without spending echo. After resolving its
+  effects, banish that spell." Spellbreaker: "Whenever an opponent plays a spell ...". A recalled spell is PLAYED, so
+  it triggers Spellbreaker. The seam is asked once the 2 AP are spent, the card has left the discard, `on_spell_played`
+  has fired and the recall's frame and reload record are open, and before the spell resolves (`ctx.door =
+  "recall"`, cost 0). The trigger still needs the ACTIVE unit to be an enemy of the Hunter in band; Spell Recall is
+  an AP skill of the active unit's side, so a recall during the caster's own activation qualifies. On a cancel the
+  spell does not resolve, the AP stays spent, `on_spell_resolved` reports `cancelled = true`, and the card is **not
+  banished**: it rests in the discard pile it was recalled from (the physical card never left it), and Molech's
+  Augury does not fire. That follows the owner's S28 Stage E ruling on Runefold Acquisition's identical words
+  ("After resolving its effects, banish that spell": a countered spell resolves none of its effects, so it is not
+  banished). The engine's precedent that Spell Recall opens no counter-swift window is unchanged: that window is a
+  separate matter. **Mystic Reverberation copies stay excluded**: a copy resolves (`Spells.replay_effect`), it is not
+  played, so no offer (re-checked, `spec/s206_spellbreaker_spec.lua` SB10d).
+- **Reload at the offer** (Flow class B): the spell-play window's precedent. The cast in flight is lost (card in the
+  discard, echo spent, it does not resolve; a recalled spell is banished by its own reload record, S73 F3), the
+  Hunters still offered are not exhausted, and one line names the spell. On an offer raised again after a first
+  Hunter's graze, the line names that Hunter: it stays exhausted and its damage stands. Settling it as declined and
+  continuing the cast was not possible: the cast's continuation is a closure a reload cannot rebuild.
+- **Seats**: a driven bot, a remote seat and a human are asked. **An undriven bot seat is not asked**: the automatic
+  decline (S206 fix round; the engine contract's undriven-seat rule, `docs/architecture/engine_contracts.md`, and
+  Demand Spell's shape), so no Hunter is spent and the cast goes on. (The first build cited Overwatch, whose prompt is
+  raised for every seat; Overwatch is the older exception, not the rule, and an undriven offer stalled every enemy
+  cast.) **The bot as the Hunter's owner** takes the shot when it is a likely
+  kill with the +N POW (`Bot.MAY_KILL_P`), when the Hunter's own activation would do nothing (`M5.idle`), or when its
+  chance to hit times the spell's echo cost reaches `Bot.SPELLBREAKER_DENY_ECHO` (3); the best chance to hit first;
+  otherwise it declines. Not modelled: the engaged Hunter's free hits first, and what the spell itself would do.
+  **The bot as the caster** does not discount a cast for Spellbreaker (it models no Overwatch or counter risk on a
+  cast either).
+- **The agent** sees the offer's facts (the spell, the echo paid, each Hunter's odds, what a hit cancels), a warning
+  on every cast option at the action menu and in a swift window of its own activation while an enemy Hunter can
+  answer (the connector stops a cast step on it, as on an Overwatch landing), and chat lines for the outcome. The
+  connector keys the offer "spellbreaker"; as Overwatch (declining is free), 'end all' stops at it and 'end all' sent
+  at it declines.
+
 ## Design calls
 
 At the table:

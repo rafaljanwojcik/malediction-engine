@@ -1197,6 +1197,43 @@ local function _settle_record(rec)
         elseif p.type == "ability_choice" and ctx.mandatory == true and _settle_mandatory_choice(p, ctx) then
             -- S200 fix round (F2): settled and announced in place.
             return
+        elseif p.type == "ability_choice" and ctx.source == "Spellbreaker" and printToAll then
+            -- S206: the offer sits inside a cast that is played and paid. A
+            -- reload loses the cast in flight exactly as at its counter window
+            -- (the open tail above put the card in the discard, the echo stays
+            -- spent, the spell does not resolve); the Hunters still offered are
+            -- not spent. S206 fix round: a re-raised offer names the Hunters
+            -- that already attacked (`data.spent`: exhausted, their damage
+            -- stands); a recalled spell's record banishes the card (S73 F3).
+            local pdata = p.player_key and State.players and State.players[p.player_key]
+            local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+            local data = type(ctx.data) == "table" and ctx.data or {}
+            local recall = data.door == "recall"
+            local pile = recall and "the card is banished (Spell Recall)" or "the card is in the discard"
+            local cost = recall and "the AP stays spent" or "its echo stays spent"
+            local spent = type(data.spent) == "table" and data.spent or {}
+            local hunters = "no unit was exhausted"
+            if #spent > 0 then
+                local verb = " already attacked and stay exhausted (their damage stands)"
+                if #spent == 1 then
+                    verb = " already attacked and stays exhausted (its damage stands)"
+                end
+                hunters = table.concat(spent, ", ") .. verb .. "; the Hunters still offered are not exhausted"
+            end
+            printToAll(
+                "Reloaded: "
+                    .. who
+                    .. "Spellbreaker offer was abandoned: "
+                    .. tostring(data.spell or "the spell")
+                    .. " was caught mid-cast by the reload and does not resolve ("
+                    .. pile
+                    .. ", "
+                    .. cost
+                    .. "; "
+                    .. hunters
+                    .. ").",
+                SETTLE_AMBER
+            )
         elseif p.type == "optional_discard" and ctx.demand == true and printToAll then
             -- S205: Demand Spell's answer sits between an attack's roll and its
             -- damage, so the attack is lost as at every such prompt (class B):
