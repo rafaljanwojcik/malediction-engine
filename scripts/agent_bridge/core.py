@@ -3980,6 +3980,9 @@ class Core:
             lines.append(held)
         if d.get("no_target"):
             lines.append("NOT OFFERED (no valid target now): " + ", ".join(d["no_target"]))
+        if d.get("speak_no_evil"):
+            # S208 fix round (F1): the Speak no Evil ban in force: why the menu has no cast or skill rows
+            lines.append(f"BANNED: {d['speak_no_evil']}")
         if d.get("type") == "action_choose_action":
             # round 16 (review13c G5: the "one more move" fact was gone from the view after a cast): at every menu of
             # the unit while it holds

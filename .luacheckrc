@@ -96,6 +96,8 @@ globals = {
     "PackSpellsA",
     -- S78 (D-3 batch 4): lua/effects/pack_spells_b.lua.
     "PackSpellsB",
+    -- S208 (Nar'Tak stages 11-12): lua/effects/nartak_spells.lua.
+    "NartakSpells",
     -- S78 (D-3 batch 4): lua/effects/soul_mimicry.lua.
     "SoulMimicry",
     -- S81 (Stage 3 milestone 1): lua/bot.lua, the Clash vs Bot opponent.

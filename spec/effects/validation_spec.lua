@@ -20,6 +20,7 @@ require("effects.spells_swift")
 -- S78: the pack spells' real defs live in their own files (the S34 stubs are gone).
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.legacies")
 require("effects.skills")
 require("effects.necrophage")
@@ -47,16 +48,17 @@ describe("Card Coverage Validation", function()
         EffectRegistry.reset()
     end)
 
-    it("CARD_DB has 223 cards", function()
+    it("CARD_DB has 227 cards", function()
         -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198) + Intemerate Charm (S199)
         -- + Anga Ravager and Knight of the Takras (S200) + Nar'Tak Bluebane (S201) + Anga Pummeler (S202)
         -- + Hunter's Scenthound (S203) + Ka'Raa, Eyes of Avakra (S204) + Helena, Bane of the Striga (S205)
-        -- + Striga Hunter (S206) + Guise of the Videre (S207)
+        -- + Striga Hunter (S206) + Guise of the Videre (S207) + Warana, Ritual of the Bloodfruit, Break the Striga and
+        -- Speak no Evil (S208)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(223, count)
+        assert.are.equal(227, count)
     end)
 
     it("every spell card has a Spells.DEFINITIONS entry", function()

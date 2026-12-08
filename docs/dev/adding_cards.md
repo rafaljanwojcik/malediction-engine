@@ -56,7 +56,7 @@ another level's text.
   (`Setup.populate_decks_from_table` -> `Setup._record_asset_card` records it as the seat's `seeker_card`), the
   defeat (`Combat.process_defeat` sends it to `seeker_zone` and scores Seeker mastery), and the bot's and the
   agent's reads.
-- `spec/s197_unknown_cards_warning_spec.lua` names unsupported Nar'Tak cards by id (Warana, 19400, since stage 5); when one becomes supported,
+- `spec/s197_unknown_cards_warning_spec.lua` names unsupported Nar'Tak cards by id (For Hate's Sake, 18800, since stage 11); when one becomes supported,
   move that test to a card still unsupported.
 - Until its legacy is supported, an imported deck starts with no echo (the starting echo is the legacy's), and the
   legacy card is shuffled into the deck and named by the "does not support yet" line.
@@ -232,6 +232,37 @@ its controller**:
 - An undriven bot seat (`State.bot_undriven`) is not asked: answer `done(nil)` before raising the prompt.
 - Readers to update: the bot's `M5.ability_choice` (or the prompt's own `Bot.SPECIFIC` entry), the agent view's
   `CHOICE_INFO` facts and a mark for core.py's `prompt_key`, and `UI_Decision.waiting_text` for the caster's seat.
+
+## A new effects file
+
+(checked, stage 11, 2026-12-08, `lua/effects/nartak_spells.lua`) A file of spell definitions and resolvers, loaded
+after `spells.lua`, `spells_swift.lua` and the pack files:
+- `lua/_build_order.txt` (the build and the connector's mirror read it), `.luacheckrc` (its global),
+  `scripts/bot_match/game.lua`'s `Game.MODULES`, and a `require` after `require("effects.pack_spells_b")` in every spec
+  that has one (the specs that walk `CARD_DB` against `Spells.DEFINITIONS` fail without it). `spec/s73_f2_fixes_spec.lua`
+  F-A reads the resolver files' source text: add the file there too.
+- Channel resolvers go in `Spells._resolvers`; a swift's in `SpellsSwift._swift_resolvers`, or in `Spells._resolvers`
+  when the swift has no reaction window (Brutal Outburst's route through the swift wrapper).
+- Each basic or elite spell needs a `MysticReverberation.CLASS` row (`spec/s73_mystic_reverberation_spec.lua` F1).
+- A no-target swift that affects a unit (the activating enemy) needs a row in `spells_swift.lua`'s
+  `_ATTACKER_IMMUNE_EFFECTS` and `_affected_unit`, or Spell Immunity is never asked.
+- `bot.lua` loads in specs that do not load the new file: name its cards by string there, and guard any call into it.
+
+## An activation-wide ban and its readers
+
+(checked, stage 12, Speak no Evil) A rule that forbids something for the rest of an activation lives on the
+activation record (so it ends with the activation on every path and rides a save) and is read through one predicate
+(`Spells.spell_ban`, `Spells.action_abilities_banned`). Readers that do NOT go through `Spells.can_play_spell`, and so
+need their own gate: the reactive scan in `_check_timing_window_once` (gate before the hand scan: no prompt, no stalled
+window), Spell Recall's resolver (above the `table.remove`), `Legacies.get_runefold_spells` (the picker), and for AP
+abilities `APSkills.can_use_skill`, `get_grantable_skills` and `use_skill_from_grant`. Everything else (the hand drop
+and its refusal line, the quiet-point and step lists, Echo of Sarstan, Liastrum Transmuter, the bot's castable list and
+skill menu, the agent's hand rows) inherits through `can_play_spell` / `can_use_skill`. A sub-activation is a fresh
+record: decide whether the parent's ban holds in it (`Actions._saved_activation`). Show it at the HUD
+(`action_context` in `Phases._prompt_action`, the banner in `UI_Decision._show_action_choose_action`, and drop the
+hint for what is banned). A spell ban also binds skills that PLAY a spell for every unit, not only the banned one: mark
+the definition (`plays_spell`, Spell Recall) so `can_use_skill` never lists it. The agent's note must reach the agent:
+a field the view sets is not shown until `scripts/agent_bridge/core.py` prints it.
 
 ## Known traps
 

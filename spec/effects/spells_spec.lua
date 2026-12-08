@@ -21,6 +21,7 @@ require("effects.spells_swift")
 -- defs were never seen by the fence.
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.skills")
 require("terrain")
 require("phases")

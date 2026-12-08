@@ -833,5 +833,19 @@ class TestS207Bloodboil(unittest.TestCase):
         self.assertEqual(ad.answers[0][1], "2")
 
 
+class TestS208SpeakNoEvilLine(unittest.TestCase):
+    """S208 fix round (F1): the view's `speak_no_evil` (why the menu has no cast or skill rows) is one line."""
+
+    NOTE = "Speak no Evil: spells cannot be played this activation; M1 cannot use action abilities"
+
+    def test_the_ban_is_one_line_of_the_menu(self):
+        c = Core(Fake([]))
+        out = c._decision_text(dict(menu(1), speak_no_evil=self.NOTE))
+        self.assertEqual([ln for ln in out.splitlines() if "Speak no Evil" in ln], ["BANNED: " + self.NOTE])
+
+    def test_no_ban_no_line(self):
+        self.assertNotIn("BANNED", Core(Fake([]))._decision_text(menu(1)))
+
+
 if __name__ == "__main__":
     unittest.main()

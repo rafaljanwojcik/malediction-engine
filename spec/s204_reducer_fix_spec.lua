@@ -12,9 +12,9 @@
 --   F4  Discharge Spell: a refused die gives the discarded spell back.
 --   F6  cover for single terms of the seam (each example names the term it pins).
 --
--- Every unit is a REAL CARD_DB row. Drown in Oblivion carries a HARVEST FIXTURE where named (no supported card
--- prints Harvest yet -- Warana is stage 11); the swift-door example gives it a hand slot (SLOT FIXTURE). Both are
--- restored after each example.
+-- Every unit is a REAL CARD_DB row. Drown in Oblivion carries a HARVEST FIXTURE where named (written before Warana,
+-- stage 11, was supported); the swift-door example gives it a hand slot (SLOT FIXTURE). Both are restored after each
+-- example.
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")

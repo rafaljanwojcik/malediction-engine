@@ -56,6 +56,7 @@ require("effects.spells_swift")
 -- fence) see Triumvirate Liturgy and Crackling Trap, both mode-led.
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.soul_mimicry")
 require("effects.skills")
 require("effects.legacies")

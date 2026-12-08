@@ -37,6 +37,7 @@ require("effects.spells_swift")
 -- S78: the pack spells' real defs live in their own files (the S34 stubs are gone).
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.legacies")
 require("effects.skills")
 require("effects.mystic_reverberation")
@@ -1096,6 +1097,8 @@ describe("S73 F2 F: fences", function()
             .. read("lua/effects/pack_spells_a.lua") -- S78
             .. "\n"
             .. read("lua/effects/pack_spells_b.lua") -- S78
+            .. "\n"
+            .. read("lua/effects/nartak_spells.lua") -- S208
         local checked = 0
         for name, cls in pairs(MysticReverberation.CLASS) do
             if cls ~= "refused" and cls ~= "no_unit" and cls ~= "part" then

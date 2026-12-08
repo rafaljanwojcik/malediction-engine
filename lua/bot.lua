@@ -5932,6 +5932,10 @@ do
         ["Second Wind"] = "conditional on unit counts; the ally must be exhausted",
         ["Rites of Might"] = "buffs only an attack made this activation",
         ["Thunderous Devastation"] = "buffs only an attack made this activation",
+        -- S208 (Nar'Tak stage 11): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
+        ["Warana"] = "buffs only an attack made this activation",
+        ["Break the Striga"] = "buffs only an attack made this activation",
+        ["Ritual of the Bloodfruit"] = "buffs only the activation it is played in",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
         -- S82 F-4: the mandatory arrangement's first option is the deck as it is.
         ["Rewrite Destiny"] = "value the bot cannot judge (its first option changes nothing)",
@@ -6826,6 +6830,20 @@ do
             for _, name in ipairs(ctx.available_swifts or {}) do
                 local def = Spells.DEFINITIONS[name]
                 if def and def.effect == "retribution" then
+                    local cost = _swift_affordable(pk, name, true)
+                    if cost then
+                        consider(name, 0, cost)
+                    end
+                end
+            end
+        elseif ctx.window_type == "enemy_activation_start" then
+            -- S208 (key "plan_gaps"): Speak no Evil on an activating enemy worth denying (Bot.speak_no_evil_worth)
+            if not Bot.tuned(pk, "plan_gaps") then
+                return {}
+            end
+            for _, name in ipairs(ctx.available_swifts or {}) do
+                local def = Spells.DEFINITIONS[name]
+                if def and def.effect == "speak_no_evil" and Bot.speak_no_evil_worth(pk, tctx.unit_id) then
                     local cost = _swift_affordable(pk, name, true)
                     if cost then
                         consider(name, 0, cost)
@@ -19560,6 +19578,10 @@ do
     ---to hit times the spell's echo cost reaches this (a 5-echo spell at 65%,
     ---not a 2-echo one), unless it kills or the Hunter is idle (M5.spellbreaker).
     Bot.SPELLBREAKER_DENY_ECHO = 3
+    ---S208 Speak no Evil: the opponent's hand count and echo at which a spell this activation is likely enough to deny
+    ---(Bot.speak_no_evil_worth).
+    Bot.SPEAK_MIN_HAND = 2
+    Bot.SPEAK_MIN_ECHO = 2
     ---S207 Bloodboil: the expected damage (landed, over the 20 faces) an ally's
     ---melee attack must reach for a discard to pay for it, when the card is worth
     ---more than that (M5.bloodboil); a card's echo cost above it raises the bar.
@@ -19958,6 +19980,15 @@ do
         end
         if ctx.cancel_on_no then
             return { yes }
+        end
+        -- S208 (key "plan_gaps"): Warana as Harvest fodder -- discarded for 2 echo off the spell being played unless
+        -- its own plan would cast it at this activation (M7.cast_plan on the bot's active unit).
+        if ctx.source == "Harvest" and first == "Warana" and Bot.tuned(pk, "plan_gaps") then
+            local act = State.current_activation
+            local mine = act and State.units[act.unit_id] and State.units[act.unit_id].owner == pk
+            if not (mine and M7.cast_plan(pk, act.unit_id, first)) then
+                return M5.easy(d, "optional_discard", { yes })
+            end
         end
         if M5.is_swift(ctx.card_name) then
             return {}
@@ -24227,10 +24258,14 @@ do
     ---health, no unit): the attacker-side reads of _compute_profile
     ---(resolve_attack's order, preview context, Brutal Charge, the skill
     ---delta, Clean Strike, Devastate on a crit) with NO defender-side
-    ---mitigation (no unit to read it from).
+    ---mitigation (no unit to read it from). S208 fix round (F3): the
+    ---defender stands for a unit of the attacker's other seat, so the read
+    ---carries `defender_owner` (Break the Striga's X reads that seat's discard).
     ---@return table
     function PP.hyp_profile(a, kind, skill, charging, def, hp)
-        local ctx = { attack_type = kind, attacker_id = a, preview = true }
+        local au = State.units[a]
+        local dseat = au and au.owner and ((au.owner == "player1") and "player2" or "player1") or nil
+        local ctx = { attack_type = kind, attacker_id = a, preview = true, defender_owner = dseat }
         local function stat(name)
             local ok, v = pcall(Combat.effective_stat, a, name, ctx)
             return (ok and type(v) == "number") and v or 0
@@ -32070,6 +32105,154 @@ do
     M7.NORMAL_CASTS["Thunderous Devastation"] = true
     M7.CAST_PLANS["Thunderous Devastation"] = function(pk, uid)
         return PP.td_plan(pk, uid)
+    end
+
+    ---S208: the enemies the bot's ACTIVE unit `uid` can attack from where it stands now (Phases' own target
+    ---list, as PP.td_plan reads it), with AP left for the attack; {} otherwise.
+    ---@return string[]
+    function PP.attack_now(pk, uid)
+        local u = State.units[uid]
+        local act = State.current_activation
+        if not (u and _own(u, pk) and act and act.unit_id == uid) then
+            return {}
+        end
+        if (tonumber(act.ap) or 0) < (Config.AP_COST_ATTACK or 1) then
+            return {}
+        end
+        local out = {}
+        for _, t in ipairs(_attack_targets(uid)) do
+            local tid = type(t) == "table" and (t.unit_id or t.target_id) or t
+            local e = tid and State.units[tid]
+            if e and e.owner ~= pk then
+                out[#out + 1] = tid
+            end
+        end
+        table.sort(out)
+        return out
+    end
+
+    ---S208 fix round (F4): `uid` already holds `card`'s bonus (NartakSpells.bonus_held): same-name bonuses apply
+    ---once, so a second cast on it adds nothing. The bot's one-spell-an-activation rule (_castable) already stops
+    ---most second casts; a Dual Spell caster's second channel from the hand is the one it lets through.
+    ---@return boolean
+    function PP.bonus_held(card, uid)
+        return NartakSpells ~= nil and NartakSpells.bonus_held ~= nil and NartakSpells.bonus_held(card, uid)
+    end
+
+    ---S208 Warana (key "plan_gaps"; M7.CAST_PLANS): "an ally's next attack deals 2 extra damage" -- cast on the
+    ---ACTIVE unit when it can attack an enemy now (else the bonus expires unused: Rites of Might's exclusion).
+    ---@return table|nil { picks = { [0] = uid }, why }
+    function PP.warana_plan(pk, uid)
+        local ts = PP.attack_now(pk, uid)
+        if #ts == 0 or PP.bonus_held("Warana", uid) then
+            return nil
+        end
+        return { picks = { [0] = uid }, why = "warana before attacking " .. tostring(ts[1]) }
+    end
+
+    ---S208 Break the Striga (key "plan_gaps"): "... X extra damage, where X is the number of spells in the discard
+    ---pile of the defender's owner" -- cast on the ACTIVE unit when it can attack an enemy now and X against the best
+    ---such enemy is at least 1 (the pile is public). The plan's value is that X.
+    ---@return table|nil { picks = { [0] = uid }, value, why }
+    function PP.striga_plan(pk, uid)
+        local best, bx = nil, 0
+        if not NartakSpells or PP.bonus_held("Break the Striga", uid) then
+            return nil
+        end
+        for _, tid in ipairs(PP.attack_now(pk, uid)) do
+            local x = NartakSpells.striga_x(tid)
+            if x > bx then
+                best, bx = tid, x
+            end
+        end
+        if not best then
+            return nil
+        end
+        return { picks = { [0] = uid }, value = bx, why = "striga X=" .. tostring(bx) .. " on " .. tostring(best) }
+    end
+
+    ---S208: Ritual of the Bloodfruit's printed +2 SPD (NartakSpells.RITUAL_BUFFS; restated here so the bot loads
+    ---without the spell module, as partial-load specs do).
+    PP.RITUAL_SPD = 2
+
+    ---S208 Ritual of the Bloodfruit (key "plan_gaps"): +1 POW, +2 SPD, +3 ACC this activation, on an ally the
+    ---caster owns -- cast on the ACTIVE unit when it can attack an enemy now (ACC and POW land on that attack), or
+    ---when it has the AP to move and then attack and an enemy is within its move-and-attack reach with the +2 SPD
+    ---(centre-to-centre inches, less the two bases: a reach estimate, not the engine's move check).
+    ---@return table|nil { picks = { [0] = uid }, why }
+    function PP.ritual_plan(pk, uid)
+        if PP.bonus_held("Ritual of the Bloodfruit", uid) then
+            return nil
+        end
+        local ts = PP.attack_now(pk, uid)
+        if #ts > 0 then
+            return { picks = { [0] = uid }, why = "ritual before attacking " .. tostring(ts[1]) }
+        end
+        local u = State.units[uid]
+        local act = State.current_activation
+        if not (u and _own(u, pk) and act and act.unit_id == uid and (tonumber(act.ap) or 0) >= 2) then
+            return nil
+        end
+        local spd = tonumber(Combat.effective_stat(uid, "spd")) or 0
+        local rng = tonumber(u.stats and u.stats.rng) or 0
+        local reach = spd + math.max(rng, 0)
+        local ids = {}
+        for eid, e in pairs(State.units) do
+            if e.owner ~= pk and e.position and u.position then
+                ids[#ids + 1] = eid
+            end
+        end
+        table.sort(ids)
+        for _, eid in ipairs(ids) do
+            local e = State.units[eid]
+            local d = Movement.to_inches(Movement.distance(u.position, e.position))
+                - Movement.base_radius_of(uid)
+                - Movement.base_radius_of(eid)
+            if d <= reach + PP.RITUAL_SPD then
+                return { picks = { [0] = uid }, why = "ritual: move (SPD +2) and attack " .. tostring(eid) }
+            end
+        end
+        return nil
+    end
+
+    for _, entry in ipairs({
+        { "Warana", PP.warana_plan },
+        { "Break the Striga", PP.striga_plan },
+        { "Ritual of the Bloodfruit", PP.ritual_plan },
+    }) do
+        local plan = entry[2]
+        M7.KEYED_CASTS[entry[1]] = "plan_gaps"
+        M7.NORMAL_CASTS[entry[1]] = true
+        M7.CAST_PLANS[entry[1]] = function(pk, uid)
+            return plan(pk, uid)
+        end
+    end
+
+    ---S208 Speak no Evil (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction): worth it when the
+    ---activating enemy `uid` has an AP-cost skill to deny, or its owner could play a spell this activation -- a hand
+    ---of at least Bot.SPEAK_MIN_HAND cards and at least Bot.SPEAK_MIN_ECHO echo (both public: the hand's COUNT, never
+    ---its cards). Returns the reason, or nil.
+    ---@return string|nil
+    function Bot.speak_no_evil_worth(pk, uid)
+        local u = uid and State.units[uid]
+        if not u or _own(u, pk) then
+            return nil
+        end
+        local names = {}
+        for name in pairs(APSkills and APSkills.DEFINITIONS or {}) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            if EffectRegistry.has_skill(uid, name) then
+                return "denies " .. name
+            end
+        end
+        local opp = State.players[u._entrapped_true_owner or u.owner] or {}
+        if #(opp.hand or {}) >= Bot.SPEAK_MIN_HAND and (tonumber(opp.echo) or 0) >= Bot.SPEAK_MIN_ECHO then
+            return "the opponent holds " .. #(opp.hand or {}) .. " cards and " .. tostring(opp.echo) .. " echo"
+        end
+        return nil
     end
 
     ---The item role fit (key "plan_gaps"): ITEM_FIT for a bearer whose role

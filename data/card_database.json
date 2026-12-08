@@ -9624,8 +9624,7 @@
       "rank": "basic",
       "echo_cost": 2,
       "ability_text": "During this activation, an ally's next attack deals X extra damage, where X is the number of spells in the discard pile of the defender's owner.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Speak no Evil",
@@ -9641,8 +9640,7 @@
       "rank": "elite",
       "echo_cost": 3,
       "ability_text": "Choose an enemy that is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "For Hate's Sake",
@@ -9847,8 +9845,7 @@
       "rank": "basic",
       "echo_cost": 2,
       "ability_text": "During this activation, an ally's next attack deals 2 extra damage. Harvest 2: Whenever you play a spell, you may discard this card. If you do, reduce the cost of that spell by 2.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Ritual of the Bloodfruit",
@@ -9864,8 +9861,7 @@
       "rank": "elite",
       "echo_cost": 3,
       "ability_text": "Until the end of this activation, an ally gets +1 POW, +2 SPD, and +3 ACC.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Triumph Over Weakness",

@@ -110,8 +110,11 @@ describe("S35 pre-Stage-3 rules repairs", function()
         end
         assert.is_nil(seen.champion, "no card is rank 'champion'")
         assert.is_nil(seen.seeker, "no card is rank 'seeker' — Seekers are rank 'legendary'")
-        assert.are.equal(61, seen.basic) -- S200: + Knight; S202/S203: + Anga Pummeler, Hunter's Scenthound
-        assert.are.equal(74, seen.elite) -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter
+        -- S200: + Knight; S202/S203: + Anga Pummeler, Hunter's Scenthound; S208: + Warana, Break the Striga
+        assert.are.equal(63, seen.basic)
+        -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter; S208: + Ritual of the Bloodfruit,
+        -- Speak no Evil
+        assert.are.equal(76, seen.elite)
         assert.are.equal(47, seen.unique) -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena
         assert.are.equal(26, seen.legendary) -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre
     end)

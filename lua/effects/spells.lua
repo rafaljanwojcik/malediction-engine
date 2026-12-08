@@ -3583,6 +3583,49 @@ function Spells.enforce_balance_legal(player_key)
     return #(them.hand or {}) > mine
 end
 
+-- S208 (Nar'Tak stage 12): Speak no Evil -- "Choose an enemy that is being
+-- activated. During this activation, that enemy cannot use action abilities and
+-- spells cannot be played." The ban is a record on the activation it was cast
+-- into, `State.current_activation.speak_no_evil = { unit_id, by }` (written by
+-- the resolver, effects/nartak_spells.lua), so it ends with that activation on
+-- every path that ends one (End Activation, the unit's defeat, an early
+-- teardown) and rides a save with the activation (State.serialize deep-copies
+-- current_activation; a sub-activation's parent rides Flow's saved_activation).
+-- These two readers are the only ones: every door asks them.
+Spells.SPEAK_NO_EVIL = "Speak no Evil"
+Spells.SPEAK_NO_EVIL_REASON = "Speak no Evil: spells cannot be played this activation"
+Spells.SPEAK_NO_EVIL_ABILITY_REASON = "Speak no Evil: this unit cannot use action abilities this activation"
+
+---The Speak no Evil ban in force, or nil: the current activation's record or,
+---inside a sub-activation (Last Wail, Entrap the Mind), its parent's -- the
+---sub-activation happens "during this activation".
+---@return table|nil { unit_id, by }
+function Spells.spell_ban()
+    local act = State.current_activation
+    if type(act) ~= "table" then
+        return nil
+    end
+    if type(act.speak_no_evil) == "table" then
+        return act.speak_no_evil
+    end
+    if act.is_sub_activation then
+        local parent = Actions and Actions._saved_activation
+        if type(parent) == "table" and type(parent.speak_no_evil) == "table" then
+            return parent.speak_no_evil
+        end
+    end
+    return nil
+end
+
+---Is `unit_id` the enemy Speak no Evil chose, while its ban is in force (no
+---action abilities: AP-cost skills, charge skills, granted AP skill use)?
+---@param unit_id string|nil
+---@return boolean
+function Spells.action_abilities_banned(unit_id)
+    local ban = Spells.spell_ban()
+    return ban ~= nil and ban.unit_id == unit_id
+end
+
 ---Check if a player can play a spell.
 ---@param player_key string "player1"|"player2"
 ---@param card_name string
@@ -3622,6 +3665,14 @@ function Spells.can_play_spell(player_key, card_name)
     end
     if card.card_type ~= "channel" and card.card_type ~= "swift" then
         return { valid = false, reason = "card is not a spell" }
+    end
+
+    -- S208: Speak no Evil -- "spells cannot be played" by either player, by
+    -- any door that asks this function (channel, swift, the swift wrapper, a
+    -- hand drop, the quiet-point and step lists, Echo of Sarstan, Liastrum
+    -- Transmuter, Runefold through _can_free_cast, the bot and the agent rows).
+    if Spells.spell_ban() then
+        return { valid = false, reason = Spells.SPEAK_NO_EVIL_REASON }
     end
 
     -- Get definition (may not exist for spells not yet implemented)

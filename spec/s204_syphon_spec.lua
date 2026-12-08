@@ -15,8 +15,9 @@
 -- Syphon only while its bearer is the active unit and only for its owner's spells; Harvest at any time, one offer
 -- per OTHER copy in hand; reductions after every other price modifier, floored at 0; a free cast raises no offer.
 --
--- No supported card prints Harvest yet (Warana is stage 11): the Harvest examples give Drown in Oblivion a
--- `harvest = 2` field for the example only (HARVEST FIXTURE, restored after each example).
+-- Written before Warana (stage 11) was supported: the Harvest examples give Drown in Oblivion a `harvest = 2` field
+-- for the example only (HARVEST FIXTURE, restored after each example). Warana's own runs are in
+-- spec/s208_warana_harvest_spec.lua.
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
@@ -206,7 +207,7 @@ local function board(opts)
 end
 
 local function harvest_fixture()
-    -- HARVEST FIXTURE: no supported card prints Harvest yet (Warana, stage 11). For this example only, Drown in
+    -- HARVEST FIXTURE (written before Warana, stage 11, was supported). For this example only, Drown in
     -- Oblivion carries the field the engine reads (`Spells.DEFINITIONS[name].harvest`). Restored in after_each.
     Spells.DEFINITIONS[DROWN].harvest = 2
 end
@@ -236,7 +237,7 @@ describe("S204 Syphon: the card and the skill", function()
         })
         assert.is_table(SKILL_DB["Syphon"])
         assert.is_table(SKILL_DB["Discharge Spell"])
-        -- Harvest stays held back until its card (Warana) is built: the keyword lives in the spell definition.
+        -- Harvest stays held back in the taxonomy (S208 too): the keyword lives in Warana's spell definition.
         assert.is_nil(SKILL_DB["Harvest"])
     end)
 

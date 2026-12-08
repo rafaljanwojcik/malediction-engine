@@ -192,6 +192,11 @@ MysticReverberation.CLASS = {
     -- can hold it, and TC's own exhaust (5+ recovered) makes it exhausted by
     -- the time the spell resolves. Reachable, so a real swap row.
     ["Twisted Charity"] = "swap",
+    -- S208 (effects/nartak_spells.lua): the Nar'Tak deck's spells.
+    ["Warana"] = "swap", -- Rites of Might's shape: the chosen ally's next attack
+    ["Break the Striga"] = "swap", -- the same; X is read at that attack
+    ["Ritual of the Bloodfruit"] = "swap", -- owned allies only (Raptor's Lift's)
+    ["Speak no Evil"] = "no_unit", -- the enemy actor (Curse of Lethargy's shape)
 }
 
 ---S78: spells whose every UNIT answer is a victim of one shared effect, not a

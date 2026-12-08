@@ -584,6 +584,71 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   (declining is free), 'end all' sent at it declines it, and a standing 'decline optional_discard' (meant for cast
   costs) never answers it; 'decline bloodboil always' does.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 11 (Warana, Ritual of the Bloodfruit, Break the Striga; the
+owner may overturn). Warana: "During this activation, an ally's next attack deals 2 extra damage. Harvest 2: Whenever
+you play a spell, you may discard this card. If you do, reduce the cost of that spell by 2." Break the Striga: "During
+this activation, an ally's next attack deals X extra damage, where X is the number of spells in the discard pile of the
+defender's owner." Ritual of the Bloodfruit: "Until the end of this activation, an ally gets +1 POW, +2 SPD, and +3
+ACC." Code: `lua/effects/nartak_spells.lua`. Guarded by `spec/s208_nartak_buff_spells_spec.lua`,
+`spec/s208_warana_harvest_spec.lua` and `spec/s208_nartak_spells_bot_spec.lua`.
+- **Warana and Break the Striga read as Rites of Might**, whose text is the same ("During this activation, an ally's
+  next attack deals X extra damage"): the ally is chosen when the spell is cast (any ally, the "allies" filter), and the
+  bonus is a one-shot on the attack's `bonus_damage` read. It applies to every result (hit, graze, critical hit,
+  critical graze: "extra damage" is bonus damage, game_rules 6.3), is used up by that one attack, and expires unused at
+  the end of the activation. A preview does not use it. A retaliation by that ally is an attack, so it is "its next
+  attack" if it comes first. Different spells stack on one attack; two casts of the same spell on one ally apply once
+  (contributions by name, the Forced March ruling), and both are used.
+- **Break the Striga's X is read when the attack is made**, from the attack's defender: the channel and swift cards
+  in the discard pile of the defender's owner (its true owner under Entrap the Mind). The caster's own pile does not
+  count; banished cards are not in a discard pile. X may be 0 (the bonus is still used up). An attack on several units
+  reads the defender of the first `bonus_damage` read, as Rites of Might.
+- **Warana's Harvest 2** is the definition's `harvest = 2` (stage 7's seam): one offer per other copy in hand, never
+  the copy being played, after Syphon. The taxonomy keeps Harvest marked unsupported, as stage 7 left it: no card's
+  skill list names it (it is a spell keyword), and `SKILL_DB["Harvest"]` stays nil.
+- **Ritual of the Bloodfruit** targets one ally the caster owns (the Seeker included; not an Entrapped enemy). It is a
+  swift with no reaction window: cast from the hand or the menu on its owner's activation, or at a quiet-point window
+  during either activation (on its own unit, then the buffs end with that activation). "Until the end of this
+  activation" is the current activation. Three named stat records (`damage_and_buff`, POW is `pow_mod`), cleaned at
+  the activation's end, dropped by a reload if the ally is gone, and rebuilt by a reload otherwise. +2 SPD in the middle
+  of a move follows Forced March and Raptor's Lift: the move check reads the buffed SPD.
+- **Ritual's "an ally" uses the `allies` filter**, the same as Warana, Break the Striga and Rites of Might (fix
+  round, F6; the builder first used `owned_allies`). The difference (`Phases._get_valid_spell_targets`): `allies` is
+  every unit the caster's seat controls, `owned_allies` drops a unit the seat controls but does not own (an enemy
+  taken through Entrap the Mind, `_entrapped_true_owner`). The card prints "an ally", not "an ally you own", and the
+  July 2026 FAQ (Entrap the Mind) calls a controlled enemy "just an ally", so a controlled unit is a legal target.
+  Raptor's Lift prints "an ally" too and still uses `owned_allies`; that older card is left as it is and noted for
+  the owner.
+- **Same-name bonuses apply once** (fix round, F4): a second Warana / Break the Striga on a unit whose latch is
+  unspent, or a second Ritual on a unit holding its buffs, adds nothing. The cast stays legal; the resolver says so in
+  chat ("... already has Warana's bonus: a second cast adds nothing"), the agent view's cast step carries it as a
+  note (`AB.held_notes`), and the bot never plans it (`NartakSpells.bonus_held`, read by the three cast plans).
+
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 12 (Speak no Evil; the owner may overturn). "Choose an enemy that
+is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played." Code:
+the resolver in `lua/effects/nartak_spells.lua`; the ban's readers `Spells.spell_ban` and
+`Spells.action_abilities_banned` (`lua/effects/spells.lua`). Guarded by `spec/s208_speak_no_evil_spec.lua` and
+`spec/s208_nartak_spells_bot_spec.lua`.
+- **Timing**: only as an enemy's activation starts, the window Curse of Lethargy uses (`enemy_activation_start`).
+- **The ban** is a record on the activation (`speak_no_evil = { unit_id, by }`). It starts when the spell resolves, so
+  a counter against Speak no Evil itself (Runefold Ward) is legal, and the reaction step (Spellbreaker, Bloodboil)
+  applies to it. It ends with the activation on every path (End Activation, the unit's defeat, an early teardown) and
+  survives a reload.
+- **"Cannot use action abilities"**: the chosen enemy uses no AP-cost ability: an APSkills skill, a charge skill
+  (Rushdown), or a granted AP skill use (Discharge Spell is one of these, so it is blocked for that enemy only). Move,
+  attack, charge and shift are actions, not abilities, and stay legal.
+- **"Spells cannot be played"**: by either player, through every door: channel, swift, a reaction swift (the window
+  closes without a prompt), Spell Recall, Runefold, Liastrum Transmuter, Echo of Sarstan, a hand drop (refused with
+  "Speak no Evil: spells cannot be played this activation"). A Mystic Reverberation copy is not played and still
+  resolves.
+- **Spell Immunity**: if the chosen enemy ignores the spell, the whole spell is ignored (no ban at all).
+- **A sub-activation** (Last Wail, Entrap the Mind) happens during the banned activation: no spell may be played in
+  it. The ability ban stays with the chosen unit, so another unit's sub-activation may use its abilities.
+  A skill that PLAYS a spell (Spell Recall, `plays_spell`) is not offered to any unit under the ban
+  (`APSkills.can_use_skill`, fix round F2); Discharge Spell discards a spell and plays none, so another unit keeps it.
+- **The bot** casts it (Normal and Hard) when the activating enemy has an AP skill to deny, or its owner holds at least
+  `Bot.SPEAK_MIN_HAND` (2) cards and `Bot.SPEAK_MIN_ECHO` (2) echo. The hand's count is public; its cards are never
+  read.
+
 ## Design calls
 
 At the table:

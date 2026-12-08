@@ -2048,6 +2048,12 @@ function Phases._prompt_action(opts)
         single_minded = act.single_minded or nil,
         sm_choice = act.sm_choice,
         sm_free_available = sm_free_available or nil,
+        -- S208: Speak no Evil's ban, for the HUD's banner: "spells" when no
+        -- spell can be played this activation, "unit" when this unit is also
+        -- the enemy it chose (no action abilities).
+        speak_no_evil = (Spells and Spells.spell_ban and Spells.spell_ban())
+                and (Spells.action_abilities_banned(uid) and "unit" or "spells")
+            or nil,
     }
     ---@param choice any
     local function on_answer(choice)
