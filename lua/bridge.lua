@@ -3209,8 +3209,19 @@ function Bridge.discard_hand_card_by_name(player_key, card_name, opts)
                 -- setRotation here mirror move_card_to_discard's tail; the
                 -- redundant setPositionSmooth there is harmless because
                 -- the card is already outside the zone by then.
-                local base = DISCARD_POSITIONS[player_key] or { 0, 1.05, 0 }
-                local stack = (State.players[player_key] and #State.players[player_key].discard) or 0
+                -- S216 (Graft): `opts.to_banish` sends the card to the BANISH pile instead (a hand banish; the
+                -- caller has already put it on the logical banish pile).
+                local to_banish = type(opts) == "table" and opts.to_banish == true
+                local base = (to_banish and BANISH_POSITIONS[player_key])
+                    or DISCARD_POSITIONS[player_key]
+                    or { 0, 1.05, 0 }
+                local pdata = State.players[player_key]
+                local stack = 0
+                if pdata and to_banish then
+                    stack = #(pdata.banish or {})
+                elseif pdata then
+                    stack = #(pdata.discard or {})
+                end
                 local target = { x = base[1], y = base[2] + stack * 0.15, z = base[3] }
                 pcall(function()
                     card.setLock(false)
@@ -3222,7 +3233,11 @@ function Bridge.discard_hand_card_by_name(player_key, card_name, opts)
                     card.setRotation({ x = 0, y = 180, z = 0 })
                 end)
                 Bridge._mark_hand_discard(guid)
-                Bridge.move_card_to_discard(player_key, guid)
+                if to_banish then
+                    Bridge.move_card_to_banish(player_key, guid)
+                else
+                    Bridge.move_card_to_discard(player_key, guid)
+                end
                 return true
             else
                 -- Match without readable GUID: keep looping in case a duplicate
@@ -3359,15 +3374,18 @@ end
 ---@param player_key string
 ---@param card_name string
 ---@param source string chat prefix / attention source, e.g. "Spelleater"
----@param opts table|nil `{ believed = string, line = fun(seat): string }` --
+---@param opts table|nil `{ believed = string, line = fun(seat): string, to_banish = boolean }` --
 ---  what State believes and the exhausted chat line, for a caller whose card is
----  not simply "in the discard pile" (the summon residue)
+---  not simply "in the discard pile" (the summon residue); S219 (R5): `to_banish`
+---  sends the card to the seat's BANISH pile (a hand banish, Graft), and the
+---  lines name that pile
 function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts)
     source = tostring(source or "Engine")
     opts = type(opts) == "table" and opts or {}
     local seat = Bridge.seat_word(player_key)
-    local believed = opts.believed or ("in " .. seat .. "'s discard pile, not in the hand")
-    local stamp = { arrived_before = Bridge._hand_arrival_counter or 0 }
+    local pile = (opts.to_banish == true) and "banish pile" or "discard pile"
+    local believed = opts.believed or ("in " .. seat .. "'s " .. pile .. ", not in the hand")
+    local stamp = { arrived_before = Bridge._hand_arrival_counter or 0, to_banish = (opts.to_banish == true) or nil }
     local function raise_attention(class)
         if State and State.note_attention then
             State.note_attention({
@@ -3392,7 +3410,9 @@ function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts
                         .. tostring(moved)
                         .. ") -- it may be between "
                         .. seat
-                        .. "'s hand and the discard pile. Check the pile and move it there by hand if it is not.",
+                        .. "'s hand and the "
+                        .. pile
+                        .. ". Check the pile and move it there by hand if it is not.",
                     { 1, 0.5, 0.5 }
                 )
             end
@@ -3419,7 +3439,11 @@ function Bridge.discard_hand_card_with_retry(player_key, card_name, source, opts
                     .. seat
                     .. "'s hand bar after "
                     .. tostring(#(Bridge.RETRY_DELAYS or {}) + 1)
-                    .. " tries -- the engine has it in the discard pile; move it to the discard pile by hand."
+                    .. " tries -- the engine has it in the "
+                    .. pile
+                    .. "; move it to the "
+                    .. pile
+                    .. " by hand."
                 )
             printToAll(line, { 1, 0.5, 0.5 })
         end

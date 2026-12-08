@@ -217,6 +217,20 @@ describe("S212 MD -- Mind Drain", function()
         assert.truthy(chat():find("Mind Drain", 1, true), chat())
     end)
 
+    -- S219 (L2): the game log had no line for a mill (public: the cards go to the discard face up).
+    it("MD2b. the game log names the seat, the cards milled and the echo lost", function()
+        State.players.player1.deck = { CHANNEL, SWIFT, FILLER }
+        card_unit("cl", "player2", { 1.6, 1, 0 }, LEECH)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        activate("x")
+        local log = table.concat(GameLog.lines(40), "\n")
+        local mill = "Mind Drain: Red discards the top 2 cards of their deck (" .. CHANNEL .. ", " .. SWIFT .. ")"
+        assert.truthy(log:find(mill, 1, true), log)
+        assert.truthy(log:find("Mind Drain: Red loses 2 echo", 1, true), log)
+        assert.falsy(log:find("player1", 1, true), "the seat's name, never its key: " .. log)
+        assert.falsy(chat():find("player1", 1, true), "nor in the chat lines: " .. chat())
+    end)
+
     it("MD3. the echo loss stops at 0", function()
         State.players.player1.deck = { CHANNEL, FILLER }
         State.players.player1.echo = 1

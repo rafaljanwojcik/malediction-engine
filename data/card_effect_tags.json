@@ -239,6 +239,16 @@
     "attack_buff": "it gets +2 POW"
    }
   },
+  "Body Harvest": {
+   "type": "swift",
+   "cost": 2,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "you may search your deck for a unit of its rank or that shares one of its abilities. If you do, you may reveal it and add it to your hand"
+   }
+  },
   "Boneclaw Raider": {
    "type": "unit",
    "cost": 6,
@@ -329,6 +339,32 @@
    ],
    "why": {
     "card_advantage": "draw two cards"
+   }
+  },
+  "Chimer Fleshgrafter": {
+   "type": "unit",
+   "cost": 5,
+   "tags": [
+    "free_action",
+    "echo_advantage",
+    "ranged_trait"
+   ],
+   "why": {
+    "free_action": "Graft: another ally you own within 3 inches performs an action of up to 1AP using the chosen ability or stat",
+    "echo_advantage": "Essence Binder 2: Whenever an enemy is defeated during this unit's activation, you gain 2 echo",
+    "ranged_trait": "stats: range 3"
+   }
+  },
+  "Chimer Improvement": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "defence_buff",
+    "attack_buff"
+   ],
+   "why": {
+    "defence_buff": "During this activation, an ally gains Resistance 2",
+    "attack_buff": "During this activation, an ally gains Berserk 2"
    }
   },
   "Choice of Brutality": {
@@ -1085,6 +1121,30 @@
     "defence_buff": "it may ignore that spell",
     "ranged_trait": "stats: range 8",
     "retaliation_trait": "it may retaliate after the damage resolves"
+   }
+  },
+  "Mad Jonru, Starving Maw": {
+   "type": "seeker",
+   "cost": 10,
+   "tags": [
+    "free_action",
+    "attack_buff"
+   ],
+   "why": {
+    "free_action": "Graft: another ally you own within 3 inches performs an action of up to 1AP using the chosen ability or stat",
+    "attack_buff": "Necrophage: This unit gains all the abilities of the banished unit until the end of its activation"
+   }
+  },
+  "Malwat Cauldron": {
+   "type": "legacy",
+   "cost": 20,
+   "tags": [
+    "card_advantage",
+    "heal"
+   ],
+   "why": {
+    "card_advantage": "Feverish Study: During the refresh phase, draw an extra card",
+    "heal": "Salvage the Flesh: whenever you banish one or more cards, an ally you own recovers 2 health"
    }
   },
   "Mind Harvest": {
@@ -2364,6 +2424,16 @@
    "card": "Reclaim Spell (Epitaph Librarian)",
    "text": "you may play a basic or elite spell from its owner's discard pile. If you do, banish that spell after resolving its effects.",
    "decision": "tagged card_advantage (a spell played that is not from your hand); Death's Whisper (deck order) is not tagged"
+  },
+  {
+   "card": "Graft (Mad Jonru, Starving Maw; Chimer Fleshgrafter)",
+   "text": "Banish a unit from your hand or discard pile and choose one of its abilities or stats. If you do, another ally you own within 3\" performs an action of up to 1AP using the chosen ability or stat.",
+   "decision": "tagged free_action (an ally's extra action of up to 1 AP); the leased stat is not tagged attack_buff (it replaces a value, it may be lower)"
+  },
+  {
+   "card": "Feverish Study (Malwat Cauldron)",
+   "text": "During the refresh phase, draw an extra card. If you have 2 or less units in your discard pile, discard a card.",
+   "decision": "tagged card_advantage; the discard at 2 or fewer units is a cost, not tagged"
   }
  ]
 }

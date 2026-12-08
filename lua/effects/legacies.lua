@@ -9174,6 +9174,303 @@ end
 Legacies._handlers["Bloodboil"] = Legacies._register_bloodboil
 
 -- =========================================================
+-- S217 (Mad Jonru stage 7): Malwat Cauldron
+-- =========================================================
+-- "Feverish Study: During the refresh phase, draw an extra card. If you have 2 or less units in your discard pile,
+-- discard a card."
+-- "Salvage the Flesh: During the action phase, whenever you banish one or more cards, an ally you own recovers 2
+-- health."
+-- Builder's rulings: docs/decisions.md, Mad Jonru stages 6-8 (plan rulings 15, 16). Both read State._legacy_effects
+-- (serialized) where they act, so nothing is registered and a reload or a second registration changes nothing.
+
+local MALWAT_CAULDRON = "Malwat Cauldron"
+Legacies.FEVERISH_STUDY = "Feverish Study"
+Legacies.SALVAGE_THE_FLESH = "Salvage the Flesh"
+Legacies.FEVERISH_UNITS_AT = 2
+Legacies.SALVAGE_HEAL = 2
+
+---The extra cards seat `pk` draws in the refresh phase (Feverish Study: 1).
+---@param pk string
+---@return number
+function Legacies.extra_refresh_draws(pk)
+    return Legacies.seat_has_legacy_skill(pk, Legacies.FEVERISH_STUDY) and 1 or 0
+end
+
+---The unit cards (CARD_DB card_type "unit") in seat `pk`'s discard pile.
+---@param pk string
+---@return number
+function Legacies.discard_unit_count(pk)
+    local n = 0
+    local p = State.players[pk]
+    for _, c in ipairs((p and p.discard) or {}) do
+        local cd = type(c) == "string" and CARD_DB and CARD_DB[c]
+        if cd and cd.card_type == "unit" then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+---Feverish Study, after the refresh's draws: mark each seat that owes the discard (2 or fewer units in its discard
+---pile now). The mark (`players[pk].feverish_discard_owed`) is saved with the seat, so a reload asks again.
+function Legacies.feverish_mark_discards()
+    for _, pk in ipairs({ "player1", "player2" }) do
+        local p = State.players[pk]
+        if
+            p
+            and Legacies.seat_has_legacy_skill(pk, Legacies.FEVERISH_STUDY)
+            and Legacies.discard_unit_count(pk) <= Legacies.FEVERISH_UNITS_AT
+        then
+            p.feverish_discard_owed = true
+        end
+    end
+end
+
+---Does any seat owe its Feverish Study discard?
+---@return boolean
+function Legacies.feverish_owed()
+    for _, pk in ipairs({ "player1", "player2" }) do
+        if State.players[pk] and State.players[pk].feverish_discard_owed then
+            return true
+        end
+    end
+    return false
+end
+
+---Discard `card` (or, if it is not in the hand, the last card) from `pk`'s hand for Feverish Study, logically and on
+---the table, and clear the seat's debt. An empty hand clears it with nothing to discard (nil returned).
+---@param pk string
+---@param card any
+---@return boolean|nil discarded
+function Legacies.feverish_discard(pk, card)
+    local p = State.players[pk]
+    if not p then
+        return
+    end
+    p.feverish_discard_owed = nil
+    local hand = p.hand or {}
+    if #hand == 0 then
+        return
+    end
+    local pick = hand[#hand]
+    for _, c in ipairs(hand) do
+        if c == card then
+            pick = c
+            break
+        end
+    end
+    if Phases._discard_from_hand(pk, pick) == nil then
+        return
+    end
+    guarded_bridge_call("[Feverish Study] physical discard mirror failed for " .. pk, function()
+        Legacies._mirror_hand_discard(pk, pick, Legacies.FEVERISH_STUDY)
+    end)
+    local line = "Feverish Study: " .. gseat(pk) .. " discards " .. tostring(pick)
+    if printToAll then
+        printToAll(line .. ".", { r = 0.85, g = 0.6, b = 1 })
+    end
+    glog(line)
+    return true
+end
+
+---Feverish Study's discards, the initiative seat first, one prompt at a time (the existing `jinx_discard`, marked
+---`feverish`: mandatory, its owner chooses, a junk answer costs the last card), then `done()`. Called by the
+---refresh after the draws and by Flow's re-entry after a reload: the debt is saved
+---(`players[pk].feverish_discard_owed`) and the prompt is Flow class A, so a reload that lost the prompt raises it
+---again (spec/s217 FS8).
+---@param done function
+function Legacies.drain_feverish_discards(done)
+    local first = State.initiative == "player2" and "player2" or "player1"
+    local order = { first, first == "player1" and "player2" or "player1" }
+    for _, pk in ipairs(order) do
+        local p = State.players[pk]
+        if p and p.feverish_discard_owed then
+            if #(p.hand or {}) == 0 then
+                p.feverish_discard_owed = nil
+            else
+                local finished = false
+                local function finish_with(card)
+                    if finished then
+                        return
+                    end
+                    finished = true
+                    local ok, err = pcall(Legacies.feverish_discard, pk, card)
+                    if not ok and printToAll then
+                        printToAll("[Feverish Study] discard failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+                    end
+                    if State.players[pk] then
+                        State.players[pk].feverish_discard_owed = nil
+                    end
+                    Legacies.drain_feverish_discards(done)
+                end
+                State.enqueue_decision({
+                    type = "jinx_discard",
+                    player_key = pk,
+                    context = {
+                        source_label = Legacies.FEVERISH_STUDY,
+                        feverish = true,
+                        units_in_discard = Legacies.discard_unit_count(pk),
+                        hand = p.hand,
+                    },
+                    revalidate = function(entry)
+                        local h = State.players[pk] and State.players[pk].hand
+                        if not h or #h == 0 then
+                            finish_with(nil)
+                            return false
+                        end
+                        entry.context.hand = h
+                        return true
+                    end,
+                    on_refused = function()
+                        finish_with(nil)
+                    end,
+                    callback = function(choice)
+                        finish_with(type(choice) == "table" and choice.card_name or nil)
+                    end,
+                })
+                return
+            end
+        end
+    end
+    done()
+end
+
+---The allies seat `pk` owns that Salvage the Flesh can heal now (damaged, not being defeated), the most health
+---missing first (a Seeker first on a tie, then by id).
+---@param pk string
+---@return string[]
+function Legacies.salvage_allies(pk)
+    local out = {}
+    for uid, u in pairs(State.units) do
+        local hp = tonumber(u.health) or 0
+        local mx = tonumber(u.max_health) or hp
+        if Legacies.owns_unit(uid, pk) and not u._defeating and hp > 0 and hp < mx then
+            out[#out + 1] = uid
+        end
+    end
+    local function missing(uid)
+        local u = State.units[uid]
+        return math.min(Legacies.SALVAGE_HEAL, (tonumber(u.max_health) or 0) - (tonumber(u.health) or 0)),
+            (tonumber(u.max_health) or 0) - (tonumber(u.health) or 0)
+    end
+    local function seeker(uid)
+        local cd = CARD_DB and CARD_DB[State.units[uid].card_name]
+        return cd ~= nil and cd.card_type == "seeker"
+    end
+    table.sort(out, function(a, b)
+        local ga, ma = missing(a)
+        local gb, mb = missing(b)
+        if ga ~= gb then
+            return ga > gb
+        end
+        if ma ~= mb then
+            return ma > mb
+        end
+        if seeker(a) ~= seeker(b) then
+            return seeker(a)
+        end
+        return a < b
+    end)
+    return out
+end
+
+---Heal `uid` for Salvage the Flesh (2), with its chat and game-log line. false when `uid` is no ally `pk` owns.
+---@param pk string
+---@param uid string
+---@return boolean
+function Legacies.salvage_heal(pk, uid)
+    local u = State.units[uid]
+    if not (u and Legacies.owns_unit(uid, pk)) then
+        return false
+    end
+    local before = tonumber(u.health) or 0
+    Combat.recover_health(uid, Legacies.SALVAGE_HEAL)
+    local after = State.units[uid] and tonumber(State.units[uid].health) or before
+    local line = "Salvage the Flesh: " .. gunit(uid) .. " recovers " .. tostring(after - before) .. " health"
+    if printToAll then
+        printToAll(line .. ".", { r = 0.6, g = 1, b = 0.6 })
+    end
+    glog(line)
+    return true
+end
+
+-- A Salvage pick lost to a reload is made (it is mandatory): the default (the most wounded), through the same heal
+-- (Flow -> Templates.settle_lost_choice). The seat rides in the prompt's data.
+if Templates and Templates.ABILITY_CHOICE_SETTLE then
+    Templates.ABILITY_CHOICE_SETTLE["Salvage the Flesh"] = function(ctx, key)
+        local pk = type(ctx.data) == "table" and ctx.data.pk or nil
+        if type(pk) ~= "string" or type(key) ~= "string" then
+            return false
+        end
+        return Legacies.salvage_heal(pk, key)
+    end
+end
+
+---Salvage the Flesh, on one report of the banish seam (Spells.note_banished calls it after Echoing): in the action
+---phase, a banish made by a seat holding the skill heals one ally it owns 2 (ruling 15: the seat whose effect
+---banishes, once per event, any owned ally; a bid never counts -- it is the refresh phase; a reload's settle is no
+---banish at the table). One candidate heals at once; two or more ask the seat (`ability_choice`, mandatory, the
+---most wounded first and the default; up to four listed, Bloodboil's limit).
+---@param ev table the seam's event { by, owner, cards, from, source, phase, settle, ... }
+function Legacies.salvage_on_banished(ev)
+    if type(ev) ~= "table" or ev.settle or ev.phase ~= "action" then
+        return
+    end
+    local pk = ev.by
+    if type(pk) ~= "string" or not Legacies.seat_has_legacy_skill(pk, Legacies.SALVAGE_THE_FLESH) then
+        return
+    end
+    local allies = Legacies.salvage_allies(pk)
+    if #allies == 0 then
+        return
+    end
+    if #allies == 1 then
+        Legacies.salvage_heal(pk, allies[1])
+        return
+    end
+    local options = {}
+    for i = 1, math.min(#allies, 4) do
+        local u = State.units[allies[i]]
+        options[#options + 1] = {
+            key = allies[i],
+            label = gunit(allies[i]) .. " (" .. tostring(u.health) .. "/" .. tostring(u.max_health) .. ")",
+        }
+    end
+    Templates.ability_choice({
+        player_key = pk,
+        unit_id = allies[1],
+        source = Legacies.SALVAGE_THE_FLESH,
+        card_name = MALWAT_CAULDRON,
+        title = "Salvage the Flesh: which ally recovers 2 health?",
+        text = "Salvage the Flesh: you banished "
+            .. tostring(#(ev.cards or {}))
+            .. " card(s); an ally you own recovers 2 health.",
+        options = options,
+        default = allies[1],
+        mandatory = true,
+        rescue_on_clobber = true,
+        data = { pk = pk, cards = ev.cards, source_of_banish = ev.source },
+        on_choice = function(key)
+            if key == nil then
+                return
+            end
+            Legacies.salvage_heal(pk, key)
+        end,
+    })
+end
+
+function Legacies._register_feverish_study(_player_key)
+    -- Nothing to register: Phases._do_refresh reads State._legacy_effects (Legacies.extra_refresh_draws).
+end
+Legacies._handlers["Feverish Study"] = Legacies._register_feverish_study
+
+function Legacies._register_salvage_the_flesh(_player_key)
+    -- Nothing to register: the banish seam (Spells.note_banished) calls Legacies.salvage_on_banished, which reads
+    -- State._legacy_effects.
+end
+Legacies._handlers["Salvage the Flesh"] = Legacies._register_salvage_the_flesh
+
+-- =========================================================
 -- Reset (for testing)
 -- =========================================================
 

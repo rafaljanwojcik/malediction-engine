@@ -9003,8 +9003,7 @@
         "Horror"
       ],
       "echo_cost": 10,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Malwat Cauldron",
@@ -9028,8 +9027,7 @@
       "card_type": "legacy",
       "rank": "legendary",
       "echo_cost": 20,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Abyssal Hybrid",
@@ -9103,8 +9101,7 @@
         "Human"
       ],
       "echo_cost": 5,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Experiment 2, Alekia",
@@ -9163,8 +9160,7 @@
       "rank": "basic",
       "echo_cost": 3,
       "ability_text": "Choose one: * During this activation, an ally gains Resistance 2. (Whenever this unit is dealt damage, it suffers 2 fewer damage.) * During this activation, an ally gains Berserk 2. (While this unit's health is lower than or equal to half its HP, it gets +2 POW.)",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Lobotomy",
@@ -9417,8 +9413,7 @@
       "rank": "basic",
       "echo_cost": 2,
       "ability_text": "Banish a unit that has been defeated this activation from your discard pile. If you do, you may search your deck for a unit of its rank or that shares one of its abilities. If you do, you may reveal it and add it to your hand, then shuffle your deck.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Whispers from the Epitaph",

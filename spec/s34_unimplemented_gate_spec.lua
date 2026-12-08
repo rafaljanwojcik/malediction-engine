@@ -30,6 +30,7 @@ require("effects.resolution")
 require("effects.spells_swift")
 require("effects.pack_spells_b")
 require("effects.nartak_spells")
+require("effects.jonru_spells")
 require("effects.skills")
 require("effects.soul_mimicry") -- S78: so the DEFINITIONS census sees its def
 require("terrain")

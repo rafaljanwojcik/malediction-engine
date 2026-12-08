@@ -24,6 +24,7 @@ effects/spells_swift.lua
 effects/pack_spells_a.lua
 effects/pack_spells_b.lua
 effects/nartak_spells.lua
+effects/jonru_spells.lua
 effects/legacies.lua
 effects/skills.lua
 effects/mystic_reverberation.lua

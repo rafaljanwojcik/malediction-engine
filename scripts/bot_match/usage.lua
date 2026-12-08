@@ -29,6 +29,12 @@
 --   echoing:<how>                Echoing paid ("defeated" or "banished"), by the seat that gained the echo (S213)
 --   (S214 / S215: Transmuter's draw is answer:ability_choice:Transmuter:draw; Reclaim Spell's pick is
 --   answer:ability_choice:Reclaim Spell:<card>, its cast spell:<card>, its banish banished:Reclaim Spell)
+--   (S216: Graft is skill:Graft, its banish banished:Graft and its ally's action grant:Graft:<attack|move|ap_action>)
+--   salvage:heal                 Salvage the Flesh healed an ally (Malwat Cauldron, S217), by the healing seat
+--   feverish:discard             Feverish Study's discard made (Malwat Cauldron, S217); its extra draw is not counted
+--   chimer:<ability>             Chimer Improvement granted Resistance / Berserk 2 (S218), by the casting seat
+--   harvest:find                 Body Harvest's search took a unit card into the hand (S218); its banish is
+--                                banished:Body Harvest
 --   milled:<source>              a card discarded off the top of the seat's own deck by an effect (Templates.mill:
 --                                Unnerve, Mind Drain), one per card that reached the discard (Templates.mill's
 --                                report: a short deck counts what it had, a failed physical take repaired to the
@@ -224,6 +230,58 @@ local TARGETS = {
                 local out = table.pack(check(pk, data, ...))
                 if U.res and p and type(before) == "number" and type(p.echo) == "number" and p.echo > before then
                     bump(pk, "stones_dominance:echo")
+                end
+                return table.unpack(out, 1, out.n)
+            end
+        end,
+    },
+    {
+        "Legacies",
+        "salvage_heal",
+        function(heal)
+            return function(pk, uid, ...)
+                local out = table.pack(heal(pk, uid, ...))
+                if U.res and out[1] == true then
+                    bump(pk, "salvage:heal")
+                end
+                return table.unpack(out, 1, out.n)
+            end
+        end,
+    },
+    {
+        "Legacies",
+        "feverish_discard",
+        function(discard)
+            return function(pk, card, ...)
+                local out = table.pack(discard(pk, card, ...))
+                if U.res and out[1] == true then
+                    bump(pk, "feverish:discard")
+                end
+                return table.unpack(out, 1, out.n)
+            end
+        end,
+    },
+    {
+        "JonruSpells",
+        "chimer_grant",
+        function(grant)
+            return function(pk, uid, mode, ...)
+                local out = table.pack(grant(pk, uid, mode, ...))
+                if U.res and out[1] == true then
+                    bump(pk, "chimer:" .. tostring(mode))
+                end
+                return table.unpack(out, 1, out.n)
+            end
+        end,
+    },
+    {
+        "JonruSpells",
+        "harvest_find",
+        function(find)
+            return function(pk, ...)
+                local out = table.pack(find(pk, ...))
+                if U.res and type(out[1]) == "string" then
+                    bump(pk, "harvest:find")
                 end
                 return table.unpack(out, 1, out.n)
             end

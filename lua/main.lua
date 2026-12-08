@@ -1125,6 +1125,70 @@ local function _drop_owner_ok(d, player_color)
     return false, owner_color
 end
 
+---S219 (L4, V1): a card dropped while no deploy door takes one (an item's
+---open equip target or its confirm, a placement, a swap pick) goes back to its
+---owner's hand ONLY when every one of these holds:
+---  * it is not the open prompt's own card (`context.card_obj`, by GUID) --
+---    that card is out on the table on purpose while its target is picked;
+---  * the dropper may act for the owner (`_drop_owner_ok`: hot seat and a bot
+---    seat behave as at every other card door);
+---  * the owner's PHYSICAL hand (`getHandObjects`) holds fewer cards of that
+---    name than the LOGICAL hand -- so one of them really is out of the hand.
+---    A table twin of a card still held, or a card whose seat's hand cannot be
+---    read, is left where it is.
+---The move itself needs the engine's ownership tag (`_return_card_to_owner`).
+---A line is printed only when the card actually moved.
+---@param obj userdata
+---@param d table the open decision
+---@param player_color string
+local function _refuse_card_drop_to_hand(obj, d, player_color)
+    local ok, card_name, card_owner = pcall(Bridge.detect_zone_card, nil, obj)
+    if not (ok and card_name and card_owner) then
+        return
+    end
+    local guid = Bridge._card_guid_of and Bridge._card_guid_of(obj)
+    local own = d and d.context and d.context.card_obj
+    local own_guid = own and Bridge._card_guid_of and Bridge._card_guid_of(own)
+    if guid and own_guid and guid == own_guid then
+        return
+    end
+    if not _drop_owner_ok({ player_key = card_owner }, player_color) then
+        return
+    end
+    local p = State.players and State.players[card_owner]
+    local logical = 0
+    for _, c in ipairs((p and p.hand) or {}) do
+        if c == card_name then
+            logical = logical + 1
+        end
+    end
+    local color = p and p.color
+    local read, list = pcall(function()
+        return Player[color].getHandObjects()
+    end)
+    if not (color and read and type(list) == "table") then
+        return
+    end
+    local physical = 0
+    for _, held in ipairs(list) do
+        local ok_n, n = pcall(Bridge.detect_zone_card, nil, held)
+        if ok_n and n == card_name then
+            physical = physical + 1
+        end
+    end
+    if physical >= logical then
+        return
+    end
+    if _return_card_to_owner(card_owner, obj, card_name) then
+        local seat = (GameLog and GameLog.seat and GameLog.seat(card_owner)) or tostring(card_owner)
+        _tell(
+            player_color,
+            tostring(card_name) .. " cannot be played now — returned to " .. seat .. "'s hand.",
+            { r = 1, g = 0.5, b = 0.4 }
+        )
+    end
+end
+
 ---S193 review R-S6: a card door's seat check. Called once the card's owner
 ---(the hand it came from) is known to be the prompt's seat `d.player_key`:
 ---the DROPPING colour must be that seat's too (`_drop_owner_ok` -- hot seat,
@@ -2525,6 +2589,11 @@ function onObjectDrop(player_color, dropped_obj)
             end
         elseif d.type == "deploy_equip_select" and dropped_obj.type == "Card" then
             _handle_deploy_equip_drop(dropped_obj, d, player_color)
+        elseif dropped_obj.type == "Card" and player_color ~= nil then
+            -- S219 (L4): no deploy door takes a card now (an item's equip target or its confirm is open, a model is
+            -- being placed, a swap is being picked): a card a seat let go of that its owner's hand still holds goes
+            -- back there (moves only on the ownership evidence, _return_card_to_owner), as the refused drops above.
+            _refuse_card_drop_to_hand(dropped_obj, d, player_color)
         elseif strays then
             _home_tray_standee(dropped_obj)
         end

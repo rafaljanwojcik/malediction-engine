@@ -111,15 +111,17 @@ describe("S35 pre-Stage-3 rules repairs", function()
         assert.is_nil(seen.champion, "no card is rank 'champion'")
         assert.is_nil(seen.seeker, "no card is rank 'seeker' — Seekers are rank 'legendary'")
         -- S200: + Knight; S202/S203: + Anga Pummeler, Hunter's Scenthound; S208: + Warana, Break the Striga
-        -- S212: + Corpseleech, Abyssal Hybrid; S213: + Jonru's Collector
-        assert.are.equal(66, seen.basic)
+        -- S212: + Corpseleech, Abyssal Hybrid; S213: + Jonru's Collector; S218: + Chimer Improvement, Body Harvest
+        assert.are.equal(68, seen.basic)
         -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter; S208: + Ritual of the Bloodfruit,
-        -- Speak no Evil; S211: + Liastrum Mindcage; S212: + Preserved Atrocity
-        assert.are.equal(78, seen.elite)
+        -- Speak no Evil; S211: + Liastrum Mindcage; S212: + Preserved Atrocity; S216: + Chimer Fleshgrafter
+        assert.are.equal(79, seen.elite)
         -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena; S209: + For Hate's Sake, Triumph Over Weakness;
         -- S211: + Tormented Head; S214: + Experiment 2, Alekia; S215: + Epitaph Librarian
         assert.are.equal(52, seen.unique)
-        assert.are.equal(26, seen.legendary) -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre
+        -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre; S216: + Mad Jonru, Starving Maw;
+        -- S217: + Malwat Cauldron
+        assert.are.equal(28, seen.legendary)
     end)
 
     describe("Pact of Demise — 'enemy rank <= ally rank'", function()

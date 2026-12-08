@@ -104,12 +104,17 @@ flag. `ConvokeFallen.deploy_in_place` goes through `Spells._deploy_unit`, so it 
 **Graft (stage 6).** Four slots: pile (hand / discard, only when it holds a unit card); the unit card; what to use
 (a printed AP ability of at most 1 AP that `APSkills.grant_refusal` accepts, any passive, or a stat: ACC, POW, RNG,
 SPD); the ally (another unit the seat owns within 3" with line of effect that can take such an action).
-`can_use_skill` refuses Graft when no walk can finish. The resolver banishes the card, calls `note_banished`, arms
-an activation-effect record (ability: a grant `<uid>:graft:<skill>`; stat: an `on_compute_stat` replace at priority
-4), inserts an `ap_action` entry with `ap_budget = 1` and a flag (`graft_skill = X`, or `graft_kind = "move"` for
-SPD, `"attack"` for ACC / POW / RNG, none for a passive), and drives it at once. The record is dropped when the
-entry closes and on every abandon route. The flags are read in the four places listed under "A granted action
-fixed on one target" in adding_cards.md. Slot-walk and charge skills cannot be the grafted action (GR-a).
+`can_use_skill` refuses Graft when no walk can finish. As built (S216): the resolver banishes the card through
+`State.banish_cards` (the seam reports it), then inserts a plain grant entry with `door = "graft"` and drives it at
+once: a stat is `entry.stat_lease = { stat, value | hit, graze }`, read by `Combat.stat_lease` inside
+`Combat.effective_stat` (it replaces the printed value before the modifier pipeline; not an `on_compute_stat`
+handler), with an `attack` grant (ACC / POW; RNG a ranged one) or a `move` grant (SPD); an AP ability is an
+`ap_action` grant lending the skill (`entry.lent_skill`, run through `Phases._prompt_mirrored_skill`); a passive is
+granted to the ally with source id `graft:<uid>:<skill>` and an activation-effect record `graft_passive` that owns
+only the ungrant, on an `ap_action` grant of 1 AP. `APSkills.graft_end` ends the lease (`entry.lease_done`) and the
+passive when the action closes; the activation's end and its abandon routes end them too, and a reload ends any
+Graft the save caught open (`APSkills.graft_settle_after_load`). Slot-walk and charge skills cannot be the grafted
+action (GR-a).
 
 **Lobotomy (stage 10).** Record `{ unit_id }`. On arm: generalise Soul Mimicry's stash to every registry entry of
 the unit, printed and granted; Max Health sync through `EffectRegistry._settle_hp_loss`; re-snapshot
@@ -122,9 +127,10 @@ in each cast door once the cancelled card has reached its pile. The replay uses 
 `Spells.cast_from_discard(pk, owner_pk, name, { free = true, banish_after = false, extra_channel = true })`.
 
 **Feverish Study (stage 7).** Per-seat draw count `CARDS_DRAWN_PER_REFRESH + Legacies.extra_refresh_draws(pk)`;
-the both-short precheck uses each seat's own count; after the draws a serialized
-`State.pending_refresh_discards` is drained by `jinx_discard` prompts (initiative seat first), then the bid.
-A reload re-raises the prompt (Flow class A).
+the both-short precheck uses each seat's own count; after the draws each seat that owes the discard is marked
+(`State.players[pk].feverish_discard_owed`, saved with the seat; `Legacies.feverish_mark_discards`) and
+`Legacies.drain_feverish_discards` raises `jinx_discard` prompts (initiative seat first), then the bid. A reload
+re-raises the prompt (Flow class A). The agent view's deck clock reads the same per-seat count (`AB.refresh_need`).
 
 **Decision types.** One new: `reveal_cards` (Whispers mode 2; about 11 edits in 6 files; `s68` / `s81` pins move).
 Reused: `ability_choice`, `jinx_discard`, the slot walk, `proactive_swift_window`, `action_granted_*`.

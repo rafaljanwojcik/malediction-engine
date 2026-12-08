@@ -306,6 +306,10 @@ describe("S215 RS -- Reclaim Spell", function()
         assert.are.equal("player1", seen[1].by)
         assert.are.equal("player2", seen[1].owner)
         assert.are.equal("Reclaim Spell", seen[1].source)
+        -- S219 (L2): the game log names the seat (never its key) and whose discard pile
+        local log = table.concat(GameLog.lines(40), "\n")
+        assert.truthy(log:find("Reclaim Spell: Red plays " .. HEAL .. " from Blue's discard pile", 1, true), log)
+        assert.falsy(log:find("player1", 1, true), log)
     end)
 
     it("RS2. only during the Librarian's own activation: another ally's kill offers nothing", function()
@@ -680,6 +684,32 @@ describe("S215 FX -- fix round", function()
         kill_by_attack("lib", "t")
         assert.are.equal(1, #offers, chat())
         assert.are.same({ BINDINGS, "decline" }, offered(offers[1]))
+    end)
+
+    -- S216 (leftover L2): the slot-list arm of Spells.spell_target_live. Answer the Call's FIRST slot is a card_name
+    -- slot over the CASTER's hand (a unit card); with no unit in hand it has no candidate and is not listed.
+    it(
+        "FX3d. a slot-list spell whose first slot has no candidate is not listed (Answer the Call, no unit in hand)",
+        function()
+            local offers = answers("decline")
+            State.players.player2.discard = { "Answer the Call", HEAL }
+            board()
+            kill_by_attack("lib", "t")
+            assert.are.equal(1, #offers, chat())
+            assert.are.same({ HEAL, "decline" }, offered(offers[1]))
+            assert.is_false(Spells.spell_target_live("player1", "Answer the Call"))
+        end
+    )
+
+    it("FX3e. control: a unit card in the caster's hand makes Answer the Call listed", function()
+        local offers = answers("decline")
+        State.players.player2.discard = { "Answer the Call", HEAL }
+        State.players.player1.hand = { "Corpseleech" }
+        board()
+        assert.is_true(Spells.spell_target_live("player1", "Answer the Call"))
+        kill_by_attack("lib", "t")
+        assert.are.equal(1, #offers, chat())
+        assert.are.same({ "Answer the Call", HEAL, "decline" }, offered(offers[1]))
     end)
 
     it("FX4. Death's Whisper fires once per bearer: two of a seat's units in range, two looks", function()

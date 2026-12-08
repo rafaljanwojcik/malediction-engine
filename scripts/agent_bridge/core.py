@@ -692,8 +692,8 @@ PROMPT_HELP = {
     "defeat that is not damage), or do not persist",
     "demand_confession_discard": "Demand Confession: choose the enemy card it discards",
     # round 17 (review14b K13(3): the prompt came with no ASKED)
-    "jinx_discard": "Jinx (an enemy unit with Jinx was defeated): choose the card from your hand you discard (it goes "
-    "face up)",
+    "jinx_discard": "Jinx (an enemy unit with Jinx was defeated) or your Legacy's Feverish Study (the refresh): choose "
+    "the card from your hand you discard (it goes face up)",
     "triumvirate_refresh": "Triumvirate Liturgy: choose the exhausted ally it refreshes",
     # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
     "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "

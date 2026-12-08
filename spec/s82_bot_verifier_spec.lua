@@ -635,6 +635,9 @@ describe("S82 verifier gaps -- BOT2-e skills", function()
             -- S205 (Nar'Tak stage 8): a melee attack the defender may answer with
             -- a discard (spec/s205_helena_bot_spec.lua).
             ["Demand Spell"] = "attack",
+            -- S216 (Mad Jonru stage 6): a planned Graft, gated by Bot.graft_plan
+            -- (spec/s216_jonru_graft_spec.lua).
+            ["Graft"] = "graft",
         }, Bot.SKILL_KINDS)
     end)
 

@@ -828,6 +828,48 @@ plan's rulings 7, 8, 14 and 17 are built as written. Code: `Spells.note_banished
   Transmuter draw and then offers its extra channel; it takes a Reclaim Spell only for a spell it would cast anyway
   within its echo reserve, the best value tier first, then the costliest. These are judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 6-8 (Mad Jonru and Graft, Chimer Fleshgrafter; Malwat
+Cauldron; Chimer Improvement, Body Harvest; the owner may overturn). The plan's rulings 2-6, 15, 16, 18 and 24 are
+built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua/effects/skills.lua`),
+`Combat.stat_lease` (`lua/combat.lua`), `Legacies.feverish_*` / `Legacies.salvage_*` (`lua/effects/legacies.lua`),
+`lua/effects/jonru_spells.lua`. Guarded by `spec/s216_jonru_graft_spec.lua`, `spec/s217_jonru_cauldron_spec.lua` and
+`spec/s218_jonru_swifts_spec.lua`.
+- **Graft's leased stat replaces the ally's printed value** inside `Combat.effective_stat`, before the modifier
+  pipeline, so the ally's own modifiers still apply (ruling 4). The plan's "priority 4 of on_compute_stat" would have
+  come after the modifiers.
+- **The Graft ally must be able to act now**: another unit its seat owns (an Entrapped enemy is not one), not being
+  defeated, within 3" with line of effect. An exhausted ally is allowed (ruling 5).
+- **A Seeker card is not a "unit card" for Graft or Body Harvest** (`card_type` "unit" only).
+- **Graft's banish from the hand is face up** (the banish pile is public).
+- **Graft never offers DEF or HP, nor an RNG or SPD of 0** (ruling 2: there is no action "using" them).
+- **A Graft "ability"** is a skill with an engine definition costing at most 1 AP that the granted-action loop can
+  run; any other named skill is a passive, held for one action of up to 1 AP (ruling 3).
+- **Feverish Study counts the units after the draws**; the discard is mandatory, and a junk answer discards the last
+  card in the hand. A reload that lost the prompt raises it again (the debt is saved with the seat,
+  `players[pk].feverish_discard_owed`; corrected in the fix round: it said the reload discards the last card). The
+  initiative seat discards first.
+- **Salvage the Flesh offers up to 4 allies** (Bloodboil's precedent), the most wounded first, then the Seeker; with
+  one candidate it heals without a prompt, and a reload that lost the choice heals the first offered ally, whether
+  the choice was on screen or still queued behind another prompt (fix round: a queued one used to be dropped; the
+  same holds for Stance's mandatory choice).
+- **Body Harvest takes one card per defeat**: the casts of one activation can banish at most as many copies of a
+  card as were defeated in it (a per-activation tally, `current_activation.harvested`); another copy in the discard
+  pile from an earlier round is not one (fix round). The bot and the agent view read the same test. A cast that
+  finds its defeat already used (a second copy cast with nothing left) resolves with nothing to act on: the echo
+  stays spent, and the chat and the game log say so (second fix pass).
+- **Chimer Improvement on an ally that already holds the ability**: the highest level applies once (the rulebook's
+  "same ability twice"; Resistance 1 plus the granted 2 reduces by 2). Its grant ends with the activation it was
+  cast in, the opponent's included (it is cast at that activation's quiet point).
+- **Body Harvest's "may search" is the second prompt**: declining it is not searching, so the deck is neither
+  searched nor shuffled. A taken card is revealed to both seats and the deck is shuffled (ruling 24: "a search always
+  shuffles"). The prompt lists card names only, never the deck order.
+- **Body Harvest re-checks the search at resolution**: a named card that no longer matches or left the deck is not
+  taken; the banish (already paid for) still happens.
+- **The bot**: Graft is planned for stat uses only; Feverish Study discards its least valuable card; Salvage takes
+  the default. Chimer Improvement: Berserk 2 on its active unit at half HP or lower that can attack now, or Resistance
+  2 at the opponent's quiet point on a unit the active enemy could defeat (`Bot.CHIMER_MIN_KILL`). Body Harvest only
+  when the deck holds a match, taking the costliest. Easy casts neither. Judgment calls, not rules.
+
 ## Design calls
 
 At the table:

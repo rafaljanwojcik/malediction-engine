@@ -195,6 +195,80 @@ local function strip_comment(line)
     return line
 end
 
+---S216 (leftover L1): each `State.banish_cards(` call's WHOLE argument text, across lines, with comments stripped and
+---strings kept: { line = n, args = { top-level argument texts } }. The census reads `report = false` from it, so the
+---key on its own line of a multi-line opts table, or spelled `["report"] = false`, is seen.
+local function banish_calls(src)
+    local lines, starts = {}, {}
+    local n = 0
+    for raw in (src .. "\n"):gmatch("([^\n]*)\n") do
+        n = n + 1
+        lines[n] = strip_comment(raw)
+    end
+    local text = table.concat(lines, "\n")
+    local pos = 1
+    for i = 1, n do
+        starts[i] = pos
+        pos = pos + #lines[i] + 1
+    end
+    local function line_of(at)
+        local lo = 1
+        for i = 1, n do
+            if starts[i] <= at then
+                lo = i
+            end
+        end
+        return lo
+    end
+    local out = {}
+    local at = 1
+    while true do
+        local s, e = text:find("State%.banish_cards%(", at)
+        if not s then
+            break
+        end
+        local depth, q, i = 1, nil, e + 1
+        local args, cur = {}, {}
+        while i <= #text and depth > 0 do
+            local ch = text:sub(i, i)
+            if q then
+                if ch == "\\" then
+                    cur[#cur + 1] = ch
+                    i = i + 1
+                    ch = text:sub(i, i)
+                elseif ch == q then
+                    q = nil
+                end
+                cur[#cur + 1] = ch
+            elseif ch == '"' or ch == "'" then
+                q = ch
+                cur[#cur + 1] = ch
+            elseif ch == "(" or ch == "{" or ch == "[" then
+                depth = depth + 1
+                cur[#cur + 1] = ch
+            elseif ch == ")" or ch == "}" or ch == "]" then
+                depth = depth - 1
+                if depth > 0 then
+                    cur[#cur + 1] = ch
+                end
+            elseif ch == "," and depth == 1 then
+                args[#args + 1] = table.concat(cur)
+                cur = {}
+            else
+                cur[#cur + 1] = ch
+            end
+            i = i + 1
+        end
+        args[#args + 1] = table.concat(cur)
+        for k, a in ipairs(args) do
+            args[k] = a:match("^%s*(.-)%s*$")
+        end
+        out[#out + 1] = { line = line_of(s), args = args }
+        at = i
+    end
+    return out
+end
+
 local function banish_census(files)
     local res = { violations = {}, stale_allow = {}, report_false = {}, writer_found = false }
     local used = {}
@@ -210,6 +284,7 @@ local function banish_census(files)
     for _, f in ipairs(files) do
         if f.path ~= "lua/test_harness.lua" then
             local fn, in_writer, aliases = "?", false, {}
+            local fn_at = {}
             local n = 0
             for raw in (f.src .. "\n"):gmatch("([^\n]*)\n") do
                 n = n + 1
@@ -225,9 +300,7 @@ local function banish_census(files)
                     in_writer = false
                 end
                 local where = f.path .. ":" .. n .. " (" .. fn .. "): " .. raw:match("^%s*(.-)%s*$")
-                if raw:find("State%.banish_cards%(.-report%s*=%s*false") then
-                    res.report_false[#res.report_false + 1] = f.path .. ":" .. fn
-                end
+                fn_at[n] = fn
                 local line = strip_comment(raw)
                 local marked = raw:find("banish-census: not a pile", 1, true) ~= nil
                 if not in_writer and not marked then
@@ -282,6 +355,34 @@ local function banish_census(files)
                     scan("State%.players%[[^%]]+%]%[([^%]]+)%]")
                     for name in pairs(aliases) do
                         scan("%f[%w_]" .. name .. "%[([^%]]+)%]")
+                    end
+                end
+            end
+            -- S216 (L1): `report = false` read from each call's whole argument text (any line of a multi-line
+            -- opts table, a `["report"]` key); opts the census cannot read (not a table literal, a key that is
+            -- not a literal) are a violation of their own.
+            for _, call in ipairs(banish_calls(f.src)) do
+                local cfn = fn_at[call.line] or "?"
+                local cwhere = f.path .. ":" .. call.line .. " (" .. cfn .. "): State.banish_cards opts "
+                local opts = call.args[4]
+                local is_def = f.path == "lua/state.lua" and cfn == "State.banish_cards" and call.args[1] == "by"
+                if not is_def and opts ~= nil and opts ~= "" and opts ~= "nil" then
+                    if opts:sub(1, 1) ~= "{" then
+                        res.violations[#res.violations + 1] = cwhere .. "not a table literal: " .. opts
+                    else
+                        local off = opts:find("%f[%w_]report%s*=%s*false") ~= nil
+                        for key, val in opts:gmatch("%[([^%]]-)%]%s*=%s*([%w_]+)") do
+                            key = key:match("^%s*(.-)%s*$")
+                            local lit = key:match('^"(.*)"$') or key:match("^'(.*)'$")
+                            if lit == nil then
+                                res.violations[#res.violations + 1] = cwhere .. "a computed key: [" .. key .. "]"
+                            elseif lit == "report" and val == "false" then
+                                off = true
+                            end
+                        end
+                        if off then
+                            res.report_false[#res.report_false + 1] = f.path .. ":" .. cfn
+                        end
                     end
                 end
             end
@@ -646,6 +747,57 @@ describe("S213 BS -- every banish site reports through the seam, once, with who 
         assert.are.equal(0, #banish_census({ { path = "lua/state.lua", src = src(writer) } }).violations)
         assert.are.equal(1, #banish_census({ { path = "lua/combat.lua", src = src(writer) } }).violations)
     end)
+
+    it("BS11c. the census sees `report = false` however the call is spelled (whole argument text)", function()
+        local function src(lines)
+            return table.concat(lines, "\n") .. "\n"
+        end
+        local function census(lines)
+            return banish_census({ { path = "lua/x.lua", src = src(lines) } })
+        end
+        -- on its own line inside a multi-line opts table
+        assert.are.same(
+            { "lua/x.lua:X.a" },
+            census({
+                "function X.a(pk, c)",
+                "    State.banish_cards(pk, pk, c, {",
+                '        from = "discard",',
+                "        report = false,",
+                "    })",
+                "end",
+            }).report_false
+        )
+        -- under a computed key
+        assert.are.same(
+            { "lua/x.lua:X.b" },
+            census({
+                "function X.b(pk, c)",
+                '    State.banish_cards(pk, pk, c, { ["report"] = false })',
+                "end",
+            }).report_false
+        )
+        -- a key the census cannot read (a variable), or opts it cannot see (not a table literal): a violation
+        assert.is_true(#census({
+            "function X.c(pk, c, k)",
+            '    State.banish_cards(pk, pk, c, { from = "hand", [k] = false })',
+            "end",
+        }).violations >= 1, "a computed key it cannot read")
+        assert.is_true(#census({
+            "function X.d(pk, c, o)",
+            "    State.banish_cards(pk, pk, c, o)",
+            "end",
+        }).violations >= 1, "opts that are not a table literal")
+        -- a call with no opts, a report = true, and a comment naming report = false: clean
+        local clean = census({
+            "function X.e(pk, c)",
+            "    State.banish_cards(pk, pk, c)",
+            '    State.banish_cards(pk, pk, c, { from = "hand", report = true })',
+            "    -- State.banish_cards(pk, pk, c, { report = false })",
+            "end",
+        })
+        assert.are.same({}, clean.report_false)
+        assert.are.same({}, clean.violations)
+    end)
 end)
 
 -- =========================================================================
@@ -926,5 +1078,33 @@ describe("S215 LOG -- the banish and Echoing lines", function()
         for k = n_j + 1, #AV.J.lines do
             assert.is_nil(AV.J.lines[k].text:find("[banished]", 1, true), AV.J.lines[k].text)
         end
+    end)
+end)
+
+-- =========================================================================
+describe("S216 L3 -- a banish to an unknown owner loses no card", function()
+    it("L3a. State.banish_cards refuses an unknown owner: nothing written, false returned", function()
+        local seen = watch()
+        assert.are.equal(false, State.banish_cards("player1", "nobody", HEAL, { from = "discard", source = "x" }))
+        assert.are.equal(0, #seen)
+        assert.are.equal(0, #State.players.player1.banish)
+        assert.are.equal(0, #State.players.player2.banish)
+    end)
+
+    it(
+        "L3b. Spell Plunder's banish to an unknown owner leaves the card where it was (validated before removal)",
+        function()
+            State.players.player1.hand = { HEAL }
+            assert.is_false(Spells._banish_plundered("player1", "nobody", HEAL, "hand"))
+            assert.are.same({ HEAL }, State.players.player1.hand)
+            assert.are.equal(0, #State.players.player1.banish)
+        end
+    )
+
+    it("L3c. control: a known owner takes the card into its banish pile", function()
+        State.players.player1.hand = { HEAL }
+        assert.is_true(Spells._banish_plundered("player1", "player2", HEAL, "hand"))
+        assert.are.same({}, State.players.player1.hand)
+        assert.are.same({ HEAL }, State.players.player2.banish)
     end)
 end)

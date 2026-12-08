@@ -86,6 +86,55 @@ function Combat.printed_stat_is_null(unit_id, stat_name)
     return card.stats[key] == nil
 end
 
+---S216 (Graft): a probe lease, VM only (never saved): `{ unit_id, lease }` while a candidate check asks "what could
+---this unit do with that stat" (APSkills.graft_ally_ok). nil otherwise.
+Combat._lease_probe = nil
+
+---S216 (Graft, Mad Jonru stage 6): the stat `unit_id` uses instead of its printed one, or nil. A lease rides an open
+---grant entry of the live activation (`entry.stat_lease = { stat = "acc"|"pow"|"rng"|"spd", value, hit, graze }`,
+---ended by `entry.lease_done`), so it is saved with the activation and ends with it on every path. "pow" answers
+---both pow_hit and pow_graze. The probe (Combat._lease_probe) answers first.
+---@param unit_id string
+---@param stat_name string
+---@return number|nil
+function Combat.stat_lease(unit_id, stat_name)
+    local function read(lease)
+        if type(lease) ~= "table" then
+            return nil
+        end
+        if lease.stat == "pow" then
+            if stat_name == "pow_hit" then
+                return tonumber(lease.hit)
+            elseif stat_name == "pow_graze" then
+                return tonumber(lease.graze)
+            end
+            return nil
+        end
+        if lease.stat == stat_name then
+            return tonumber(lease.value)
+        end
+        return nil
+    end
+    local probe = Combat._lease_probe
+    if type(probe) == "table" and probe.unit_id == unit_id then
+        return read(probe.lease)
+    end
+    local act = State.current_activation
+    local list = type(act) == "table" and act.granted_actions or nil
+    if type(list) ~= "table" then
+        return nil
+    end
+    for _, e in ipairs(list) do
+        if type(e) == "table" and e.unit_id == unit_id and e.stat_lease ~= nil and not e.lease_done then
+            local v = read(e.stat_lease)
+            if v ~= nil then
+                return v
+            end
+        end
+    end
+    return nil
+end
+
 ---Return the effective value of a stat for a unit.
 ---Fires the on_compute_stat pipeline so registered modifiers can adjust the
 ---value -- EXCEPT for a stat the unit's card prints as null
@@ -127,6 +176,13 @@ function Combat.effective_stat(unit_id, stat_name, context)
     -- it), which is why the old `base == "-"` arm above was dropped.
     if Combat.printed_stat_is_null(unit_id, stat_name) then
         return 0
+    end
+
+    -- S216 (Graft, ruling 4): a leased stat REPLACES the unit's printed value for the grant's action; every
+    -- modifier below still applies to it. A printed-null stat stays 0 above (no effect alters it).
+    local leased = Combat.stat_lease(unit_id, stat_name)
+    if leased ~= nil then
+        base = leased
     end
 
     -- Phase 2D: fire on_compute_stat pipeline for stat modifiers

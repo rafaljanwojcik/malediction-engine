@@ -6833,6 +6833,8 @@ do
                 end
                 return
             end
+            -- S219 (V2): NOT Feverish Study ("During the refresh phase, draw an extra card"): its card is in `need`
+            -- (AB.refresh_need), and an extra draw here would count it a second time
             if
                 (
                     low:find("draw a card", 1, true)
@@ -6921,11 +6923,25 @@ do
         return first + math.floor(left / need), (left % need) + 1, nil
     end
 
-    function AB.clock(seat)
+    ---The cards seat `pk` draws at each Refresh: Config.CARDS_DRAWN_PER_REFRESH plus its known extra refresh draws
+    ---(Legacies.extra_refresh_draws: Feverish Study, a public Legacy), as Phases._do_refresh draws them.
+    ---@return integer
+    function AB.refresh_need(pk)
         local need = tonumber(Config and Config.CARDS_DRAWN_PER_REFRESH) or 2
+        if Legacies and Legacies.extra_refresh_draws then
+            local ok, extra = pcall(Legacies.extra_refresh_draws, pk)
+            if ok and tonumber(extra) then
+                need = need + tonumber(extra)
+            end
+        end
+        return need
+    end
+
+    function AB.clock(seat)
         local round = tonumber(State.round) or 1
         local phase = State.current_phase
         local function side(pk, deck)
+            local need = AB.refresh_need(pk)
             local pl = State.players[pk] or {}
             deck = deck or #(pl.deck or {})
             -- round 13 (review10a B16 (10)): in setup a seat whose opening hand is not drawn yet (hand 0) still draws
@@ -6985,6 +7001,9 @@ do
         -- round 13 (review10a T6): "Reveal one card at a time from the top of your deck until you reveal an item. You
         -- may play it ... or add it to your hand. Shuffle the rest ... into your deck": the item leaves
         ["Call to Arms"] = { n = 1 },
+        -- S219 (R2): "you may search your deck for a unit of its rank or that shares one of its abilities ... add it
+        -- to your hand": one card leaves the deck, no draw
+        ["Body Harvest"] = { n = 1, upto = true },
     }
 
     ---Round 13 (review10a T6, review10b U15 (5)): the net cards a card takes off its own deck where its text reads
@@ -11171,6 +11190,51 @@ do
         return out
     end
 
+    ---S218: the cast step's notes for Mad Jonru's swifts in `seat`'s OWN hand ({ [card] = note }, or nil). Body
+    ---Harvest: the unit cards of the seat's own it may banish now (defeated this activation, in its discard pile), or
+    ---that it has none. Chimer Improvement: which of the seat's units satisfy Berserk's condition now (health half its
+    ---HP or lower).
+    ---@return table|nil
+    function AB.jonru_notes(seat)
+        local pl = State.players[seat]
+        if not (pl and JonruSpells) then
+            return nil
+        end
+        local held = {}
+        for _, c in ipairs(pl.hand or {}) do
+            held[c] = true
+        end
+        local out = nil
+        if held[JonruSpells.HARVEST] then
+            local fallen, seen = {}, {}
+            for _, c in ipairs(pl.discard or {}) do
+                if not seen[c] and JonruSpells.harvest_fallen(seat, c) then
+                    seen[c] = true
+                    fallen[#fallen + 1] = c
+                end
+            end
+            out = out or {}
+            local search = "; then search the deck for a unit of its rank or sharing an ability"
+            out[JonruSpells.HARVEST] = #fallen > 0
+                    and ("can banish (defeated this activation): " .. table.concat(fallen, ", ") .. search)
+                or "no unit card of yours was defeated this activation: nothing to banish"
+        end
+        if held[JonruSpells.CHIMER] then
+            local low = {}
+            for _, tid in ipairs(all_ids_sorted()) do
+                local u = State.units[tid]
+                local hp = u and tonumber(u.max_health) or 0
+                if u and u.owner == seat and hp > 0 and (tonumber(u.health) or 0) <= hp / 2 then
+                    low[#low + 1] = AB.code(tid)
+                end
+            end
+            out = out or {}
+            out[JonruSpells.CHIMER] = "lasts this activation; Berserk 2 gives +2 POW now to: "
+                .. (#low > 0 and table.concat(low, ", ") or "none (no ally at half health or lower)")
+        end
+        return out
+    end
+
     ---S209: the cast step's notes for Triumph Over Weakness and For Hate's Sake in `seat`'s OWN hand ({ [card] =
     ---note }, or nil). Triumph: per ally it may defeat, the cost cap and the legal replacements in that hand, and the
     ---warning that the defeat is certain and pays the opponent the ally's cost in mastery. For Hate's Sake: whether it
@@ -12293,6 +12357,27 @@ do
                         end
                         o.full_hp = (#at_full > 0) and at_full or nil
                     end
+                    -- S216: Graft names the unit cards it could banish now, per pile (the engine's lists: each has a
+                    -- use some ally within 3" can act on); the walk then offers the uses and the allies
+                    if def and def.graft and not o.why_not and APSkills.graft_piles then
+                        local user = State.units[uid]
+                        local gpk = user and user.owner
+                        local okg, parts = pcall(function()
+                            local rows = {}
+                            for _, pile in ipairs(APSkills.graft_piles(uid, gpk)) do
+                                rows[#rows + 1] = pile
+                                    .. ": "
+                                    .. table.concat(APSkills.graft_cards(uid, gpk, pile), ", ")
+                            end
+                            return rows
+                        end)
+                        if okg and type(parts) == "table" and #parts > 0 then
+                            o.text = (o.text and o.text ~= "" and (o.text .. " ") or "")
+                                .. "can graft now ("
+                                .. table.concat(parts, "; ")
+                                .. ")"
+                        end
+                    end
                     -- S202: Tremor names the units it would hit from here (the engine's list), own ones marked
                     if def and def.effect == "tremor" and (o.text == nil or o.text == "") then
                         o.text = AB.skill_text(o.skill, uid)
@@ -13223,6 +13308,8 @@ do
         ["Back for More"] = PUB, -- from the discard, deployed
         ["Deadly Bargain"] = PUB, -- from the discard; a Spirit deployed
         ["Death Undone"] = PUB, -- from the discard
+        ["Body Harvest"] = PUB, -- S218: from the discard; the found unit is revealed (ruling 24)
+        ["Chimer Improvement"] = PUB, -- S218: an ally and an ability, both in the open
         ["Spell Plunder"] = PUB, -- the opponent's discard
         ["Chaotic Bargain"] = PUB, -- "discard a card": face up
         ["Convoke"] = PUB, -- "Reveal it and add it to your hand"
@@ -16366,6 +16453,12 @@ do
                         and "; Hammerhaft's Heritage: a destroyed item of yours gains you echo equal to its cost"
                     or ""
                 )
+        elseif ty == "jinx_discard" and type(ctx) == "table" and ctx.feverish then
+            -- S217: Malwat Cauldron's Feverish Study rides this prompt
+            out[#out + 1] = "Feverish Study (your Legacy): you drew an extra card this refresh and have "
+                .. tostring(ctx.units_in_discard or 0)
+                .. " unit card(s) in your discard pile (2 or less), so you must discard a card from your hand; you "
+                .. "choose which"
         elseif ty == "jinx_discard" then
             out[#out + 1] = "Jinx: you must discard a card from your hand; you choose which"
         elseif ty == "overwatch" then
@@ -18019,6 +18112,13 @@ do
             -- S209: Triumph Over Weakness (the cap, the replacements, the certain defeat) and For Hate's Sake (Quicken)
             local okl, ln = pcall(AB.last_spells_notes, item.pk)
             for card, note in pairs(okl and ln or {}) do
+                res.grant_notes = res.grant_notes or {}
+                local cur = res.grant_notes[card]
+                res.grant_notes[card] = cur and (cur .. "; " .. note) or note
+            end
+            -- S218: Body Harvest's fallen cards and Chimer Improvement's Berserk condition
+            local okj, jn = pcall(AB.jonru_notes, item.pk)
+            for card, note in pairs(okj and jn or {}) do
                 res.grant_notes = res.grant_notes or {}
                 local cur = res.grant_notes[card]
                 res.grant_notes[card] = cur and (cur .. "; " .. note) or note

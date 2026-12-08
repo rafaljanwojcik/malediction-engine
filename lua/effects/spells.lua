@@ -8734,6 +8734,13 @@ function Spells.note_banished(by, cards, opts)
             printToAll("[Echoing] failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
         end
     end
+    -- S217: Salvage the Flesh (Malwat Cauldron) reads the same report.
+    if Legacies and Legacies.salvage_on_banished then
+        local ok, err = pcall(Legacies.salvage_on_banished, ev)
+        if not ok and printToAll then
+            printToAll("[Salvage the Flesh] failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
+        end
+    end
     return ev
 end
 
@@ -8822,6 +8829,10 @@ end
 ---       "hand" (the default) for every abort exit
 ---@return boolean moved
 local function _banish_plundered(player_key, opponent, spell_name, resting_pile, source)
+    -- S216 (L3): an owner with no banish pile is refused BEFORE the card leaves the caster's pile (it was lost).
+    if not State.can_banish_to(opponent) then
+        return false
+    end
     local moved = _take_plundered_out(player_key, spell_name, resting_pile)
     if moved then
         State.banish_cards(player_key, opponent, spell_name, { from = "discard", source = source or "Spell Plunder" })
@@ -9352,8 +9363,12 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         "_free_next_spell",
     })
     -- S194: a card in a discard pile is public.
+    -- S219 (L2): the seat's name (GameLog.seat), never its key, and whose pile.
     if GameLog and GameLog.note then
-        pcall(GameLog.note, source .. ": " .. tostring(pk) .. " plays " .. tostring(name) .. " from a discard pile")
+        local seat = (GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+        local pile = (owner_pk == pk) and "their own discard pile"
+            or (((GameLog.seat and GameLog.seat(owner_pk)) or tostring(owner_pk)) .. "'s discard pile")
+        pcall(GameLog.note, source .. ": " .. seat .. " plays " .. tostring(name) .. " from " .. pile)
     end
     local resting = "hand"
     local tail_ran = false

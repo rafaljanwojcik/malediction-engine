@@ -49,6 +49,7 @@ require("effects.spells_swift")
 -- channel); its def lives in pack_spells_b since the S34 stubs were deleted.
 require("effects.pack_spells_b")
 require("effects.nartak_spells")
+require("effects.jonru_spells")
 require("effects.legacies")
 require("effects.skills")
 require("terrain")
