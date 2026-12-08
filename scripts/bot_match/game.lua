@@ -55,6 +55,7 @@ Game.MODULES = {
     "effects.spells_swift",
     "effects.pack_spells_a",
     "effects.pack_spells_b",
+    "effects.nartak_spells",
     "effects.legacies",
     "effects.skills",
     "effects.mystic_reverberation",

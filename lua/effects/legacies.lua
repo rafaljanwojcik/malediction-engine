@@ -4962,6 +4962,11 @@ function Legacies.get_runefold_spells(player_key)
     if not State.current_activation or not State.current_activation._runefold_available then
         return {}
     end
+    -- S208: Speak no Evil -- no spell is played this activation (the cast
+    -- itself refuses through _can_free_cast -> Spells.can_play_spell).
+    if Spells and Spells.spell_ban and Spells.spell_ban() then
+        return {}
+    end
     local player = State.players and State.players[player_key]
     if not player or not player.discard then
         return {}

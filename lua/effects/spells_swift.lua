@@ -2740,6 +2740,9 @@ local _ATTACKER_IMMUNE_EFFECTS = {
     -- activating enemy is affected without a target slot (the resolvers write State.current_activation)
     curse_of_lethargy = true,
     dreadheart_presence = true,
+    -- S208: "Choose an enemy that is being activated. During this activation, that enemy cannot use action
+    -- abilities and spells cannot be played." Ignored by the enemy, the whole spell is ignored (no ban).
+    speak_no_evil = true,
 }
 
 ---S164: the unit a no-target swift of `_ATTACKER_IMMUNE_EFFECTS` affects, from its window's context.
@@ -2751,7 +2754,7 @@ local function _affected_unit(def, trigger_context)
     if def.effect == "retribution" then
         return tc.source_unit_id or tc.attacker_id
     end
-    if def.effect == "curse_of_lethargy" or def.effect == "dreadheart_presence" then
+    if def.effect == "curse_of_lethargy" or def.effect == "dreadheart_presence" or def.effect == "speak_no_evil" then
         local act = State.current_activation
         return (act and act.unit_id) or tc.unit_id
     end
@@ -3566,6 +3569,14 @@ local function _check_timing_window_once(window_type, context, on_done)
 
     -- Depth check
     if ResolutionStack.depth() >= ResolutionStack.MAX_DEPTH then
+        deliver({ responded = false })
+        return sync_result
+    end
+
+    -- S208: Speak no Evil -- "spells cannot be played" this activation: no
+    -- reaction swift either, so the window closes before it scans a hand (and
+    -- never raises a prompt whose every card would then refuse itself).
+    if Spells.spell_ban and Spells.spell_ban() then
         deliver({ responded = false })
         return sync_result
     end

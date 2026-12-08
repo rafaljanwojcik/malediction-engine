@@ -48,6 +48,7 @@ require("effects.spells_swift")
 -- S78 F1: the W12 fixture's "Salvage" is the REAL card (a recallable basic
 -- channel); its def lives in pack_spells_b since the S34 stubs were deleted.
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.legacies")
 require("effects.skills")
 require("terrain")

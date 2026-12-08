@@ -47,6 +47,7 @@ require("effects.spells_swift")
 -- so the CLASS fences below read what the game reads, not the S34 stubs.
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
+require("effects.nartak_spells")
 require("effects.legacies")
 require("effects.skills")
 require("effects.mystic_reverberation")

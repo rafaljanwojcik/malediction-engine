@@ -6231,6 +6231,13 @@ function UI_Decision._show_action_choose_action(d)
         end
         sm_prefix = "[SINGLE MINDED — " .. body .. "] | "
     end
+    -- S208: Speak no Evil's ban, so a player does not drop a spell that will
+    -- only be refused (the drop names the reason too).
+    if ctx.speak_no_evil == "unit" then
+        sm_prefix = "[SPEAK NO EVIL — no spells, no action abilities this activation] | " .. sm_prefix
+    elseif ctx.speak_no_evil then
+        sm_prefix = "[SPEAK NO EVIL — no spells this activation] | " .. sm_prefix
+    end
     local text = sm_prefix .. mode_prefix .. "Drop unit=Move, Click target=Attack, Drop spell=Cast"
     -- Show "Undo Last" only when an undo snapshot is available — saves the
     -- player a click in the common case where there's nothing to revert.

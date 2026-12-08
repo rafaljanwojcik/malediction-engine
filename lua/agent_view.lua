@@ -7305,15 +7305,22 @@ do
         -- public: the swifts it has played or bid this game (discard / banish face up), never its hand
         local rs = AB.revealed_swifts(opp)
         v.opp.revealed_swifts = (#rs > 0) and rs or nil
+        -- S208: Speak no Evil's ban (public: the spell was played face up): no spell of either seat this activation
+        local ban = Spells and Spells.spell_ban and Spells.spell_ban() or nil
         for i, card in ipairs(pl.hand or {}) do
             local db = CARD_DB[card] or {}
             v.me.hand[i] = { card = card, type = db.card_type, cost = db.echo_cost, text = AB.card_text(card, 120) }
+            if ban and (db.card_type == "channel" or db.card_type == "swift") then
+                v.me.hand[i].why = Spells.SPEAK_NO_EVIL_REASON
+                v.me.hand[i].text = "[not now: " .. Spells.SPEAK_NO_EVIL_REASON .. "] " .. v.me.hand[i].text
+            end
             -- a spell that cannot be cast now says why, by the engine's own checks (Spells.can_play_spell: one channel
             -- per activation, the timing, the echo; then the target slots, AB.spell_has_targets)
             local own_turn = State.current_activation
                 and State.units[State.current_activation.unit_id or ""]
                 and State.units[State.current_activation.unit_id].owner == seat
             local why = own_turn
+                    and not ban
                     and (db.card_type == "channel" or db.card_type == "swift")
                     and AB.cast_block(seat, card)
                 or nil
@@ -10983,6 +10990,49 @@ do
             return "attack"
         end
         return nil
+    end
+
+    ---S208: Break the Striga's X against each enemy `uid` can attack now (AB.attackable), as one note for the cast
+    ---step -- nil when the seat holds no Break the Striga or `uid` is not its active unit.
+    ---@return string|nil
+    function AB.striga_note(seat, uid)
+        local u = uid and State.units[uid]
+        local pl = State.players[seat]
+        if not (u and u.owner == seat and pl and NartakSpells) then
+            return nil
+        end
+        local held = false
+        for _, c in ipairs(pl.hand or {}) do
+            if c == NartakSpells.STRIGA then
+                held = true
+            end
+        end
+        if not held then
+            return nil
+        end
+        local parts = {}
+        for _, code in ipairs(AB.attackable(uid)) do
+            local eid = AB.uid_of(code)
+            parts[#parts + 1] = code .. " X=" .. tostring(NartakSpells.striga_x(eid))
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return "X (spells in the defender's owner's discard, read at the attack): " .. table.concat(parts, ", ")
+    end
+
+    ---S208: the Speak no Evil ban in force at this activation, as words, or nil.
+    ---@return string|nil
+    function AB.speak_no_evil_note()
+        local ban = Spells and Spells.spell_ban and Spells.spell_ban()
+        if not ban then
+            return nil
+        end
+        local w = Spells.SPEAK_NO_EVIL_REASON
+        if ban.unit_id and State.units[ban.unit_id] then
+            w = w .. "; " .. AB.code(ban.unit_id) .. " cannot use action abilities"
+        end
+        return w
     end
 
     ---The enemies the active unit `uid` can attack this activation (AB.attack_plan), as codes.
@@ -17726,6 +17776,16 @@ do
             end
             -- a spell whose benefit needs an attack / move / shot this activation that the menu's checks rule out
             res.cast_warning = AB.cur.cast_warning
+            -- S208: Break the Striga's X against each enemy the active unit can attack now (read at the attack: the
+            -- spells in the defender's owner's discard, a public pile), shown as the cast step's note
+            local okx, xs = pcall(AB.striga_note, item.pk, uid)
+            if okx and xs then
+                res.grant_notes = res.grant_notes or {}
+                res.grant_notes[NartakSpells.STRIGA] = xs
+            end
+            -- S208: the Speak no Evil ban in force (no cast row; the hand rows say why)
+            local okb, bw = pcall(AB.speak_no_evil_note)
+            res.speak_no_evil = okb and bw or nil
             -- a SPD / RNG bonus wasted on an own target only (core reads grant_warning_targets per 'cast X on T')
             for card, per in pairs(AB.cur.cast_target_warn or {}) do
                 res.grant_warning_targets = res.grant_warning_targets or {}

@@ -229,6 +229,19 @@ played" has no precedent: gate at the top of `Spells.can_play_spell`, in Spell R
 in the reactive scan in `spells_swift.lua` (which does not call `can_play_spell` per card). The bot reads
 `act.cannot_attack` in two places; add the same reads.
 
+*As built (stage 12, 2026-12-08), corrections to the paragraph above:* one record, not two flags:
+`current_activation.speak_no_evil = { unit_id, by }`, read only through `Spells.spell_ban()` (which also reads the
+parent of a sub-activation) and `Spells.action_abilities_banned(uid)`. Gates: `Spells.can_play_spell` (after the
+spell-type check, so every door that asks it inherits the ban: channel, swift wrapper, hand drop, quiet-point and step
+lists, Echo of Sarstan, Liastrum Transmuter, Runefold's cast, the bot, the agent rows), the reactive scan (closes the
+window before it scans a hand), Spell Recall's copy, `Legacies.get_runefold_spells`, `APSkills.can_use_skill` (so
+`get_available_skills` and `Phases.usable_charge_skill` follow), `get_grantable_skills` and `use_skill_from_grant`.
+Spell Immunity through `_ATTACKER_IMMUNE_EFFECTS` and `_affected_unit` (Curse of Lethargy's rows). The bot did not read
+`cannot_attack` for this: it reads the same predicates, so nothing bot-side was needed for the ban itself. HUD: the
+action menu's context carries `speak_no_evil` ("unit" or "spells") and the prompt line opens with a SPEAK NO EVIL
+banner; the resolver prints a chat line. The bot casts it from a new `enemy_activation_start` branch of the reaction
+policy (`Bot.speak_no_evil_worth`); the agent's hand rows give the reason and the menu carries `speak_no_evil`.
+
 **Rushdown (M)**, `APSkills.DEFINITIONS`, `ap_cost = 2`. Reuse the charge flow (`Phases._action_charge_drag`,
 `_action_charge_execute`, `_charge_run`) with a marker; on a hit bank one free melee attack and drain it through
 Cleave's path (`Phases._drain_cleave_attacks`, decision `cleave_attack`) with a label option for its chat lines.
@@ -456,6 +469,15 @@ gets its own notice (`flow.lua` `_settle_cast_attack_roll`: the die context carr
 - Ritual of the Bloodfruit: proactive swift, three `damage_and_buff` records (as Raptor's Lift). S.
 - Warana: Rites of Might's `bonus_damage` latch with a fixed plus 2; Harvest via the cost seam. S.
 - Break the Striga: as Rites of Might but X is read at the attack; confirm the stat context carries the defender.
+
+*As built (stage 11, 2026-12-08):* `lua/effects/nartak_spells.lua`. Warana and Break the Striga share one latch builder
+(`bonus_damage`, by name, spent unless a preview); the stat context does carry the defender (`Combat.resolve_attack`'s
+ctx has `defender_id`), and `NartakSpells.striga_x(defender_id)` counts the defender owner's channel and swift
+cards. Both target any ally (Rites of Might's filter). Ritual is a channel-dispatched swift (Brutal Outburst's route)
+arming three `damage_and_buff` records named after the spell. Bot: the three are in `Bot.SPELL_EXCLUDED` and cast on
+plans (`PP.warana_plan`, `PP.striga_plan`, `PP.ritual_plan`, key "plan_gaps", Normal and Hard); Warana is Harvest
+fodder in `M5.optional_discard` unless its own plan is live. Agent: Break's X per attackable enemy is the cast step's
+note (`AB.striga_note`).
 - Intemerate Charm (after Disruptor), Anga-Kith Fangs (after Relentless): data plus `ITEM_ROLES`. S.
 
 ## Decision types
@@ -505,8 +527,8 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 8 | Demand Spell and Heavy (DONE 2026-12-08) | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
 | 9 | Spell-played reactions (DONE 2026-12-08) | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua`; `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | the seam at the three cast doors and Spell Recall; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
 | 10 | Legacy (DONE 2026-12-08) | Guise of the Videre | `legacies.lua`; `combat.lua`, `spells.lua`, `templates.lua`, `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
-| 11 | Simple spells | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
-| 12 | Speak no Evil | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
+| 11 | Simple spells (DONE 2026-12-08) | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
+| 12 | Speak no Evil (DONE 2026-12-08) | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
 | 13 | For Hate's Sake | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `phases.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |
 | 14 | Triumph Over Weakness | Triumph Over Weakness | `nartak_spells.lua`, `combat.lua`, `convoke.lua` or a shared helper | cancelled means no defeat; mastery; kit transfer including a relic; no room |
 | 15 | Deck | none | `setup.lua`, harness fixtures, agent files, docs | `s87` 11 decks; a full headless bot match on the deck |

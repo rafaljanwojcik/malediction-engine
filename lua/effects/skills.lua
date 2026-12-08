@@ -344,6 +344,14 @@ function APSkills.can_use_skill(unit_id, skill_name)
         return { valid = false, reason = "unknown AP skill: " .. skill_name }
     end
 
+    -- S208: Speak no Evil -- "that enemy cannot use action abilities" this
+    -- activation: every AP-cost skill (a charge skill such as Rushdown too, so
+    -- Phases.usable_charge_skill drops it). Moving, attacking, charging and
+    -- shifting are not abilities and stay legal.
+    if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
+        return { valid = false, reason = Spells.SPEAK_NO_EVIL_ABILITY_REASON }
+    end
+
     -- Must have enough AP
     if not Actions.has_ap(def.ap_cost) then
         return { valid = false, reason = "insufficient AP" }
@@ -3217,6 +3225,12 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         callback({ valid = false, reason = "not implemented in the engine yet" })
         return
     end
+    -- S208: Speak no Evil -- a recall PLAYS a spell, and "spells cannot be
+    -- played" this activation. Same position rule as the two gates above.
+    if Spells.spell_ban and Spells.spell_ban() then
+        callback({ valid = false, reason = Spells.SPEAK_NO_EVIL_REASON })
+        return
+    end
 
     -- Remove from discard
     table.remove(State.players[from_player].discard, found)
@@ -4698,6 +4712,11 @@ function APSkills.use_skill_from_grant(unit_id, skill_name, targets, entry, call
         callback({ valid = false, reason = "unknown skill" })
         return
     end
+    -- S208: Speak no Evil's chosen enemy (the granted list already drops it).
+    if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
+        callback({ valid = false, reason = Spells.SPEAK_NO_EVIL_ABILITY_REASON })
+        return
+    end
     -- S57 / CA-39: a LENT skill (Arcane Mirroring, R-S57-1 §3) -- the grant
     -- entry names the skill and the level the enemy used, and the ally's own
     -- skills are not consulted for that name. Second of the two gates on this
@@ -4801,6 +4820,10 @@ end
 ---@return table[] Array of {skill_name, level, ap_cost} sorted by name
 function APSkills.get_grantable_skills(unit_id, ap_budget, grant)
     local result = {}
+    -- S208: Speak no Evil's chosen enemy uses no action ability, granted AP included.
+    if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
+        return result
+    end
     for skill_name, def in pairs(APSkills.DEFINITIONS) do
         local level = EffectRegistry.has_skill(unit_id, skill_name)
         if level and APSkills.grant_refusal(def, ap_budget, grant) == nil then
