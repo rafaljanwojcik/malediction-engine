@@ -4008,8 +4008,9 @@ function APSkills.demand_spell_ask(attacker_id, target_id, n, result, deal)
         if printToAll then
             printToAll(line, { r = 0.6, g = 0.8, b = 1 })
         end
+        -- guarded as Movement.heavy_note's: a failing log never stops the attack
         if GameLog and GameLog.note then
-            GameLog.note(line)
+            pcall(GameLog.note, line)
         end
     end
     local function declined(why)

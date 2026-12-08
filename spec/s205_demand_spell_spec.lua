@@ -555,6 +555,157 @@ describe("S205 Demand Spell: seats", function()
 end)
 
 -- =========================================================================
+-- Fix round (review F1, F4, F5)
+describe("S205 Demand Spell: fix round", function()
+    it("DM17. the agent stakes read the damage if declined: lethal only with the 2 is flagged; control", function()
+        board({ HEAL })
+        State.units.en.health = 7 -- a hit for 5 leaves it at 2; 5 + 2 defeats it
+        answer_incidental()
+        die(15)
+        door()
+        local d = State.pending_decision
+        assert.are.equal("optional_discard", d.type)
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player2"
+        local st = AgentView.prompt_stakes(d)
+        assert.is_table(st)
+        assert.is_true(st.lethal, "7 on a 7-hp unit")
+        assert.are.equal(7, st.damage)
+
+        reset_all()
+        board({ HEAL })
+        State.units.en.health = 8 -- 7 does not defeat it
+        answer_incidental()
+        die(15)
+        door()
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player2"
+        local st2 = AgentView.prompt_stakes(State.pending_decision)
+        assert.is_false(st2.lethal)
+        assert.are.equal(7, st2.damage)
+    end)
+
+    it(
+        "DM18. the decision body marks a Demand prompt (`demand`), names the target; a cast-cost one is unmarked",
+        function()
+            board({ HEAL })
+            answer_incidental()
+            die(15)
+            door()
+            local d = State.pending_decision
+            assert.are.equal("en", d.unit_id, "the unit the defender's seat decides about: its own, the target")
+            dofile("lua/agent_view.lua")
+            AgentView.C.me = "player2"
+            local item = { pk = "player2", kind = "decision", decision = d }
+            AgentView.options(item)
+            local res = AgentView._l.describe(item)
+            assert.is_true(res.demand)
+            assert.are.equal(AgentView.code("en"), res.unit)
+            assert.is_true(res.unit_mine)
+            -- control: the same prompt type without the Demand context (Syphon / Harvest's cast-cost offer)
+            local plain = {
+                type = "optional_discard",
+                player_key = "player2",
+                context = { source = "Syphon", card_name = HEAL, candidates = { HEAL } },
+            }
+            local item2 = { pk = "player2", kind = "decision", decision = plain }
+            AgentView.options(item2)
+            assert.is_nil(AgentView._l.describe(item2).demand)
+        end
+    )
+
+    it("DM19. a discard mirrors the physical card once (Legacies._mirror_hand_discard); a decline does not", function()
+        local calls = {}
+        local saved = Legacies._mirror_hand_discard
+        Legacies._mirror_hand_discard = function(pk, name, source)
+            calls[#calls + 1] = tostring(pk) .. "|" .. tostring(name) .. "|" .. tostring(source)
+        end
+        board({ HEAL })
+        answer_incidental()
+        die(15)
+        door()
+        State.resolve_decision({ card_name = HEAL })
+        local got = calls
+        calls = {}
+        reset_all()
+        board({ HEAL })
+        answer_incidental()
+        die(15)
+        door()
+        State.resolve_decision("decline")
+        Legacies._mirror_hand_discard = saved
+        assert.are.same({ "player2|" .. HEAL .. "|Demand Spell" }, got)
+        assert.are.same({}, calls)
+    end)
+
+    it(
+        "DM20. clobbered by another prompt: the 2 land exactly once, the line says why, the activation goes on",
+        function()
+            board({ HEAL })
+            answer_incidental()
+            die(15)
+            door()
+            local d = State.pending_decision
+            assert.are.equal("optional_discard", d.type)
+            local other_answered = 0
+            State.set_pending_decision({
+                type = "s205_clobber_probe",
+                player_key = "player1",
+                context = {},
+                callback = function()
+                    other_answered = other_answered + 1
+                end,
+            })
+            assert.are.equal(12 - 7, State.units.en.health, chat())
+            assert.is_truthy(chat():find("could not be shown", 1, true), chat())
+            assert.are.same({ HEAL }, State.players.player2.hand)
+            -- the activation's own menu is up again (the raised probe was displaced by the attack's tail, or is next)
+            local guard = 0
+            while pending_type() == "s205_clobber_probe" and guard < 3 do
+                guard = guard + 1
+                State.resolve_decision(nil)
+            end
+            assert.are.equal("action_choose_action", pending_type(), chat())
+            assert.are.equal("he", State.current_activation.unit_id)
+            -- a late answer to the displaced prompt changes nothing
+            d.callback("decline")
+            assert.are.equal(12 - 7, State.units.en.health)
+        end
+    )
+
+    it("DM21. the attack deals once: a second answer after the first (a defensive guard) deals nothing", function()
+        board({ HEAL })
+        answer_incidental()
+        die(15)
+        door()
+        local d = State.pending_decision
+        State.resolve_decision("decline")
+        assert.are.equal(12 - 7, State.units.en.health)
+        d.callback("decline")
+        assert.are.equal(12 - 7, State.units.en.health, "no second damage packet")
+    end)
+
+    it("DM22. a game log that throws does not stop the attack (the chat line's GameLog.note is guarded)", function()
+        local saved = GameLog and GameLog.note
+        GameLog = GameLog or {}
+        GameLog.note = function()
+            error("s205 game log down")
+        end
+        board({ HEAL })
+        answer_incidental()
+        die(15)
+        local ok, err = pcall(function()
+            door()
+            State.resolve_decision("decline")
+        end)
+        GameLog.note = saved
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(12 - 7, State.units.en.health, chat())
+        assert.are.equal("action_choose_action", pending_type())
+    end)
+end)
+
+-- =========================================================================
 describe("S205 Demand Spell: reload at the prompt (Flow class B)", function()
     it("DM16. the attack is lost: no damage, no discard, the AP stays spent, one notice names it", function()
         local store, n = {}, 0

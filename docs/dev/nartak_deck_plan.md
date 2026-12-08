@@ -264,6 +264,13 @@ attack opens no declaration window, so "reactions at declaration" do not apply. 
 `extra_for(a, t)` (the level against an empty hand, half otherwise; `extra_for` now receives the target), an
 `M5.optional_discard` Demand branch, `PP.SKILL_TAGS` "brawler".
 
+*Stage 8 fix round:* the agent view marks the decision body `demand = true` and `AB.prompt_stakes` reads
+`damage_if_declined` (net of reductions), so a decline only the extra makes lethal is flagged. The connector
+(`scripts/agent_bridge/core.py`, `prompt_key`) keys it "demand_spell" with its own help line and never answers it
+by itself ('end all' / 'end all!', standing orders, the one-answer routine, `CAST_OPEN`); the cast-cost
+`optional_discard` is unchanged. The chat line's `GameLog.note` is guarded. Known limitation: an empty hand's
+answer can come fast enough to hint at the empty hand (`docs/decisions.md`).
+
 **Discharge Spell (S to M)**, `APSkills.DEFINITIONS`, Fervor's shape: `slots` walked by
 `Phases._prompt_skill_slots` (already supports `card_name` from the hand); `APSkills.skill_slots` gets a third arm.
 
@@ -375,6 +382,14 @@ call a primitive, so they ask `Movement.heavy_blocks_swap` first; `fire_swap_mov
 Thunderous Devastation skip their distance prompt for a Heavy enemy. 13 production calls pass `by`
 (`spec/s205_heavy_spec.lua` F1 fences them). Readers: `S3.forced_choice`, `P.plan_telekinesis`, `PP.deny_options`,
 `PP.plan_menu`'s deny block and the agent's Heartstab Blast facts predict no movement for an enemy Heavy unit.
+
+*Stage 8 fix round:* Telekinesis and both Amblis Transposition slots no longer offer an enemy Heavy unit (the move is
+the whole effect, so the cast bought nothing): a slot `candidate_filter` (`Spells.heavy_move_refusal`) and a new
+optional slot field `refused_note` (`Spells.heavy_move_note`; `Phases._walk_target_slots` tells the caster's seat
+once a walk, or adds it to the "No valid targets" line). The resolver gates stay as the backstop. Swap Spellbound
+needed nothing: its filter is an own Spellbound ally, never an enemy (its resolver's Heavy gate is unreachable in
+play, and a refused swap gives the AP back through `use_skill`). The F1 fence now scans every `lua/**/*.lua` file
+and requires a real `by` field that is not `nil` (`docs/dev/adding_cards.md`).
 
 **Stone's Dominance (M)**, `Legacies._handlers`, on `on_attack_outcome` (it covers every attack path). Two
 once-per-activation flags per seat. The engine has no "damage this attack dealt" figure on the event

@@ -1578,6 +1578,15 @@ Spells.DEFINITIONS = {
                 kind = "unit",
                 filter = "any_unit",
                 prompt = "Telekinesis -- choose a unit to move",
+                -- S205 fix round (review F2): the place is the whole effect, so
+                -- an enemy Heavy unit (it ignores the caster's place) is no
+                -- target; the resolver's own gate stays as the backstop.
+                candidate_filter = function(unit_id, _answers, _per_slot, pk)
+                    return Spells.heavy_move_refusal(unit_id, pk) == nil
+                end,
+                refused_note = function(_answers, _per_slot, _trigger_context, pk)
+                    return Spells.heavy_move_note(pk)
+                end,
             },
             {
                 kind = "position",
@@ -1627,11 +1636,22 @@ Spells.DEFINITIONS = {
                 kind = "unit",
                 filter = "any_unit",
                 prompt = "Amblis Transposition -- choose the first unit",
+                -- S205 fix round (review F2): a swap with an enemy Heavy unit
+                -- does not happen at all, so neither slot offers one.
+                candidate_filter = function(unit_id, _answers, _per_slot, pk)
+                    return Spells.heavy_move_refusal(unit_id, pk) == nil
+                end,
+                refused_note = function(_answers, _per_slot, _trigger_context, pk)
+                    return Spells.heavy_move_note(pk)
+                end,
             },
             {
                 kind = "unit",
                 filter = "any_unit",
                 prompt = "Amblis Transposition -- choose the unit to swap it with",
+                refused_note = function(_answers, _per_slot, _trigger_context, pk)
+                    return Spells.heavy_move_note(pk)
+                end,
                 -- Both halves of the card's one restriction, plus the one the
                 -- card does not print because it is unthinkable at a table:
                 -- the resolver does NOT check that the two ids differ, so an
@@ -1642,9 +1662,12 @@ Spells.DEFINITIONS = {
                 -- caster would offer pairs the resolver's own
                 -- `Movement.is_within(unit_a, unit_b, 10)` then refuses -- 4 echo
                 -- for nothing, nothing printed. Rim-to-rim, matching it exactly.
-                candidate_filter = function(unit_id, answers)
+                candidate_filter = function(unit_id, answers, _per_slot, pk)
                     local anchor = answers and answers[1]
                     if not anchor or unit_id == anchor then
+                        return false
+                    end
+                    if Spells.heavy_move_refusal(unit_id, pk) then
                         return false
                     end
                     if not State.units[anchor] or not State.units[unit_id] then
@@ -5251,6 +5274,46 @@ function Spells._amblis_fit_ok(unit_a, unit_b)
     -- Movement.swap_fit_ok is the one Swap read (S62 review, lens B: Swap
     -- Spellbound is the same §14.5 Swap and reads it too).
     return Movement.swap_fit_ok(unit_a, unit_b)
+end
+
+---S205 fix round (review F2): the reason a seat hears for an enemy Heavy unit
+---that an effect whose ONLY result is moving it cannot target.
+Spells.HEAVY_REFUSAL = "Heavy: ignores forced movement"
+
+---S205 fix round (review F2): why `unit_id` is no target for seat `pk`'s
+---effect whose only result is moving it (Telekinesis, both Amblis
+---Transposition slots): it is Heavy and on the other side, so it would ignore
+---the move and the cast would buy nothing. nil when it is a target. `pk` nil
+---(a caller that names no seat) refuses nothing: the resolver's gate decides.
+---PURE (a candidate filter: called more than once per candidate).
+---@param unit_id string
+---@param pk string|nil the casting seat
+---@return string|nil
+function Spells.heavy_move_refusal(unit_id, pk)
+    if pk ~= nil and Movement.heavy_ignores and Movement.heavy_ignores(unit_id, pk) then
+        return Spells.HEAVY_REFUSAL
+    end
+    return nil
+end
+
+---S205 fix round (review F2): the line the caster's seat is told at such a
+---slot (the walk's `refused_note`): the enemy Heavy units it does not offer,
+---"<card>, <card> -- Heavy: ignores forced movement (not a target)"; nil when
+---there are none.
+---@param pk string|nil
+---@return string|nil
+function Spells.heavy_move_note(pk)
+    local names = {}
+    for uid, u in pairs(State.units or {}) do
+        if Spells.heavy_move_refusal(uid, pk) then
+            names[#names + 1] = tostring(u.card_name or uid)
+        end
+    end
+    if #names == 0 then
+        return nil
+    end
+    table.sort(names)
+    return table.concat(names, ", ") .. " -- " .. Spells.HEAVY_REFUSAL .. " (not a target)"
 end
 
 -- Amblis Transposition: swap two units within 10" of each other

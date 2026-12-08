@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core import PROMPT_HELP, Core  # noqa: E402
+from core import PROMPT_HELP, Core, Orders  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 from test_r13 import view  # noqa: E402
 
@@ -398,6 +398,114 @@ class TestSmallPrompts(unittest.TestCase):
         # engine S204: the generic optional discard (Syphon, Harvest) has an ASKED line, and it is a cast's own prompt
         self.assertIn("discard a card", PROMPT_HELP["optional_discard"])
         self.assertTrue(Core.CAST_OPEN.match("optional_discard"))
+
+
+DEMAND_OPTS = [
+    {"code": "1", "label": "discard Healing Light", "card": "Healing Light"},
+    {"code": "2", "label": "decline: Take 2 extra damage", "kind": "decline"},
+]
+CAST_OPTS = [
+    {"code": "1", "label": "discard Healing Light", "card": "Healing Light"},
+    {"code": "2", "label": "decline", "kind": "decline"},
+]
+
+
+def demand(i, **kw):
+    """Demand Spell's answer as the view sends it: the generic optional_discard with the `demand` mark."""
+    return dict(prompt(i, "optional_discard", DEMAND_OPTS), demand=True, unit="M2", **kw)
+
+
+def cast_cost(i, **kw):
+    """The cast-cost offer (Syphon, Harvest): the same prompt type, no mark."""
+    return dict(prompt(i, "optional_discard", CAST_OPTS), **kw)
+
+
+class TestS205DemandIsNeverAutoAnswered(unittest.TestCase):
+    """S205 fix round (review F1): a Demand Spell prompt is keyed apart from the cast-cost offer and never answered
+    by 'end all', a standing order or the single-answer routine; the cast-cost offer keeps its behaviour."""
+
+    def test_the_key(self):
+        self.assertEqual(Core.prompt_key(demand(1)), "demand_spell")
+        self.assertEqual(Core.prompt_key(cast_cost(1)), "optional_discard")
+        self.assertIn("DEMAND SPELL", PROMPT_HELP["demand_spell"])
+        self.assertIn("extra damage", PROMPT_HELP["demand_spell"])
+
+    def test_cast_open_does_not_match_a_demand_prompt(self):
+        self.assertFalse(Core._cast_open(demand(1)))
+        self.assertTrue(Core._cast_open(cast_cost(1)))
+
+    def test_end_all_bang_stops_at_a_demand_prompt(self):
+        sel = [{"code": "1", "label": "activate M2 (Shade)"}]
+        q = [
+            dict(menu(1), round=3),
+            dict(prompt(2, "action_select_unit", sel), round=3),
+            demand(3, round=3),
+            dict(menu(4, unit="M2"), round=3),
+        ]
+        ad = Fake(q)
+        c = Core(ad)
+        c.wait_for_turn(1)
+        out = c.act(["end all!"])
+        self.assertEqual([a[1] for a in ad.answers], ["4", "1"], out)
+        self.assertIn("STOPPED in 'end all'", out)
+        self.assertIn("demand_spell", out)
+        self.assertNotIn("declined optional_discard", out)
+
+    def test_end_all_bang_still_declines_the_cast_cost_offer(self):
+        sel = [{"code": "1", "label": "activate M2 (Shade)"}]
+        q = [
+            dict(menu(1), round=3),
+            dict(prompt(2, "action_select_unit", sel), round=3),
+            dict(cast_cost(3, round=3), unit="M2"),
+            dict(menu(4, unit="M2"), round=3),
+            dict(menu(5), round=4),
+        ]
+        ad = Fake(q)
+        c = Core(ad)
+        c.wait_for_turn(1)
+        out = c.act(["end all!"])
+        self.assertEqual([a[1] for a in ad.answers], ["4", "1", "2", "4"], out)
+        self.assertIn("declined optional_discard", out)
+
+    def test_end_all_sent_at_a_demand_prompt_is_refused(self):
+        ad = Fake([demand(1, round=3)])
+        c = Core(ad)
+        c.wait_for_turn(1)
+        out = c.act(["end all"])
+        self.assertEqual(ad.answers, [], out)
+        self.assertIn("Demand Spell", out)
+
+    def test_a_standing_decline_does_not_answer_a_demand_prompt(self):
+        o = Orders()
+        o.set("decline optional_discard always")
+        self.assertIsNone(o.apply(demand(1)))
+        self.assertEqual(o.apply(cast_cost(1))[0], "2", "control: the cast-cost offer is declined")
+        o2 = Orders()
+        o2.set("decline demand_spell always")
+        self.assertIsNone(o2.apply(demand(1)))
+
+    def test_a_demand_prompt_with_only_the_decline_wakes_the_agent(self):
+        one = dict(demand(1), options=[DEMAND_OPTS[1]], forced=True)
+        ad = Fake([one, menu(2)])
+        c = Core(ad)
+        out = c.wait_for_turn(1)
+        self.assertEqual(ad.answers, [], out)
+        self.assertIn("demand_spell", out)
+        # control: the cast-cost offer with one answer is the routine single answer
+        one_c = dict(cast_cost(1), options=[CAST_OPTS[1]], forced=True)
+        ad2 = Fake([one_c, menu(2)])
+        Core(ad2).wait_for_turn(1)
+        self.assertEqual([a[1] for a in ad2.answers], ["2"])
+
+    def test_a_marked_one_real_answer_does_not_answer_a_demand_prompt(self):
+        # (the view marks no Demand row today; the connector's own rule holds even if a later mark did)
+        p = dict(demand(1), only_answer={"code": "2", "why": "probe"})
+        ad = Fake([p, menu(2)])
+        out = Core(ad).wait_for_turn(1)
+        self.assertEqual(ad.answers, [], out)
+        ad2 = Fake([dict(cast_cost(1), only_answer={"code": "2", "why": "probe"}), menu(2)])
+        Core(ad2).wait_for_turn(1)
+        self.assertEqual([a[1] for a in ad2.answers], ["2"], "control")
 
     def test_order_notes_collapse(self):
         c = Core(Fake([menu(1)]))

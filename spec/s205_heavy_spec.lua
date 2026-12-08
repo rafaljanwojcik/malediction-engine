@@ -482,6 +482,158 @@ describe("S205 Heavy: every forced-move site", function()
 end)
 
 -- =========================================================================
+-- Fix round (review F2 / F3): an enemy Heavy unit is no target for an effect whose ONLY result is moving it
+-- (Telekinesis, both Amblis Transposition slots); the resolver gates stay as the backstop.
+describe("S205 Heavy: no target for an effect that only moves it", function()
+    local told, saved_tell
+    before_each(function()
+        told = {}
+        saved_tell = Phases._tell_seat
+        Phases._tell_seat = function(pk, msg)
+            told[#told + 1] = tostring(pk) .. ":" .. tostring(msg)
+        end
+    end)
+    after_each(function()
+        Phases._tell_seat = saved_tell
+    end)
+
+    local function ids(list)
+        local out = {}
+        for _, v in ipairs(list or {}) do
+            out[#out + 1] = type(v) == "table" and (v.unit_id or v.id) or v
+        end
+        table.sort(out)
+        return out
+    end
+
+    ---The engine's candidates for slot `i` of `card` cast by `pk`, the answers so far `answers`.
+    local function slot_cands(pk, card, i, answers)
+        local def = Spells.DEFINITIONS[card]
+        local synth = assert(Phases._unit_slot_synth(card, def, def.target_slots[i], i, answers or {}, {}, nil, pk))
+        return ids(Phases._get_valid_spell_targets(pk, synth))
+    end
+
+    local function told_text()
+        return table.concat(told, "\n")
+    end
+
+    it("TK2. Telekinesis' unit slot: never an enemy Heavy unit; its own Heavy unit and an enemy Raider are", function()
+        card_unit("cs", "player1", { -8, 1, -8 }, RAIDER)
+        card_unit("he", "player2", { 0, 1, 0 }, HELENA)
+        card_unit("en", "player2", { 4, 1, 0 }, RAIDER)
+        card_unit("h2", "player1", { 0, 1, 6 }, HELENA)
+        assert.are.same({ "cs", "en", "h2" }, slot_cands("player1", "Telekinesis", 1))
+        -- control: the other seat casting it moves its own Helena and may move Red's Raider, never Red's Helena
+        assert.are.same({ "cs", "en", "he" }, slot_cands("player2", "Telekinesis", 1))
+    end)
+
+    it("TK3. the seat is told why (the walk's picker): the Heavy unit is named, once, before the pick", function()
+        card_unit("cs", "player1", { -8, 1, -8 }, RAIDER)
+        card_unit("he", "player2", { 0, 1, 0 }, HELENA)
+        State.players.player1.hand = { "Telekinesis" }
+        State.players.player1.echo = 10
+        Phases._walk_target_slots("player1", "Telekinesis", Spells.DEFINITIONS.Telekinesis, {
+            on_targets = function() end,
+            on_cancel = function() end,
+        })
+        assert.are.equal("action_select_spell_target", State.pending_decision and State.pending_decision.type)
+        assert.are.same({ "cs" }, ids(State.pending_decision.context.valid_targets))
+        assert.are.equal(1, #told, told_text())
+        assert.is_truthy(told[1]:find("player1:", 1, true), told_text())
+        assert.is_truthy(told[1]:find(HELENA, 1, true), told_text())
+        assert.is_truthy(told[1]:find("Heavy: ignores forced movement", 1, true), told_text())
+        -- the agent view's rows at the same prompt: the own Raider only, never Helena
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player1"
+        local d = State.pending_decision
+        local rows = AgentView.options({ pk = "player1", kind = "decision", decision = d })
+        local text = {}
+        for _, o in ipairs(rows) do
+            text[#text + 1] = tostring(o.label) .. " " .. tostring(o.target or "")
+        end
+        local all = table.concat(text, " | ")
+        assert.is_nil(all:find("Helena", 1, true), all)
+        assert.is_truthy(all:find("Boneclaw Raider", 1, true) or all:find("M1", 1, true), all)
+    end)
+
+    it("TK3c. control: no Heavy enemy on the board, no line", function()
+        card_unit("cs", "player1", { -8, 1, -8 }, RAIDER)
+        card_unit("en", "player2", { 0, 1, 0 }, RAIDER)
+        card_unit("h2", "player1", { 0, 1, 6 }, HELENA)
+        Phases._walk_target_slots("player1", "Telekinesis", Spells.DEFINITIONS.Telekinesis, {
+            on_targets = function() end,
+            on_cancel = function() end,
+        })
+        assert.are.same({ "cs", "en", "h2" }, ids(State.pending_decision.context.valid_targets))
+        assert.are.equal(0, #told, told_text())
+    end)
+
+    it("AT2. Amblis Transposition: neither slot offers an enemy Heavy unit; its own Heavy unit is offered", function()
+        card_unit("cs", "player1", { -20, 1, -20 }, RAIDER)
+        card_unit("rd", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("he", "player2", { 5, 1, 0 }, HELENA)
+        card_unit("en", "player2", { -5, 1, 0 }, RAIDER)
+        card_unit("h2", "player1", { 0, 1, 5 }, HELENA)
+        assert.are.same({ "cs", "en", "h2", "rd" }, slot_cands("player1", "Amblis Transposition", 1))
+        assert.are.same({ "en", "h2" }, slot_cands("player1", "Amblis Transposition", 2, { "rd" }))
+        -- control: the other seat's cast offers its own Helena in both slots
+        assert.is_truthy(table.concat(slot_cands("player2", "Amblis Transposition", 1), ","):find("he", 1, true))
+        assert.is_truthy(
+            table.concat(slot_cands("player2", "Amblis Transposition", 2, { "rd" }), ","):find("he", 1, true)
+        )
+    end)
+
+    it("AT2b. slot 2 left with only an enemy Heavy unit: the cast is not made and the seat is told why", function()
+        card_unit("cs", "player1", { -20, 1, -20 }, RAIDER)
+        card_unit("rd", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("he", "player2", { 5, 1, 0 }, HELENA)
+        local cancelled, cast = false, nil
+        Phases._walk_target_slots("player1", "Amblis Transposition", Spells.DEFINITIONS["Amblis Transposition"], {
+            fixed = { [1] = "rd" },
+            on_targets = function(t)
+                cast = t
+            end,
+            on_cancel = function()
+                cancelled = true
+            end,
+        })
+        assert.is_true(cancelled, told_text())
+        assert.is_nil(cast)
+        assert.is_truthy(told_text():find("No valid targets", 1, true), told_text())
+        assert.is_truthy(told_text():find("Heavy: ignores forced movement", 1, true), told_text())
+    end)
+
+    it(
+        "AT3. the backstop with the enemy Heavy unit in the FIRST slot: no swap, both stay, the echo is spent",
+        function()
+            card_unit("cs", "player1", { -8, 1, -8 }, RAIDER)
+            card_unit("rd", "player1", { 0, 1, 0 }, RAIDER)
+            card_unit("he", "player2", { 5, 1, 0 }, HELENA)
+            begin("cs")
+            State.players.player1.hand = { "Amblis Transposition" }
+            State.players.player1.echo = 20
+            Spells.play_spell("player1", "Amblis Transposition", { "he", "rd" })
+            assert.is_true(near(x("he"), 5), "Helena stays")
+            assert.is_true(near(x("rd"), 0), "the Raider stays too")
+            assert.is_false(moved("rd"))
+            assert.is_false(moved("he"))
+            assert.are.equal(1, heavy_lines(), chat())
+            assert.are.equal(0, #State.players.player1.hand, "the spell is cast (and paid)")
+        end
+    )
+
+    it("SS2. Swap Spellbound never offers an enemy unit (an ally filter): Heavy cannot reach its pick", function()
+        card_unit("na", "player1", { 0, 1, 0 }, NARIEV)
+        card_unit("sb", "player2", { 4, 1, 0 }, SENTINEL)
+        grant_heavy("sb")
+        assert.is_false(APSkills.is_valid_target("na", "Swap Spellbound", "sb"))
+        card_unit("s2", "player1", { 0, 1, 4 }, SENTINEL)
+        grant_heavy("s2")
+        assert.is_true(APSkills.is_valid_target("na", "Swap Spellbound", "s2"), "control: its own Heavy ally")
+    end)
+end)
+
+-- =========================================================================
 describe("S205 Heavy: the source fence", function()
     local function read(rel)
         local f = assert(io.open(rel, "r"))
@@ -520,29 +672,75 @@ describe("S205 Heavy: the source fence", function()
         return out
     end
 
+    ---Every engine source file (lua/**/*.lua), by a recursive listing; the build order is the fallback.
+    local function engine_files()
+        local files, seen = {}, {}
+        local function add(rel)
+            rel = rel:gsub("\\", "/")
+            local at = rel:find("/lua/", 1, true)
+            if at then
+                rel = rel:sub(at + 1)
+            end
+            if rel:match("^lua/.+%.lua$") and not seen[rel] then
+                seen[rel], files[#files + 1] = true, rel
+            end
+        end
+        if type(io.popen) == "function" then
+            local cmd = (package.config:sub(1, 1) == "\\") and [[dir /b /s lua\*.lua]] or [[find lua -name "*.lua"]]
+            local ok, ph = pcall(io.popen, cmd)
+            if ok and ph then
+                for line in (ph:read("*a") or ""):gmatch("[^\r\n]+") do
+                    add(line)
+                end
+                ph:close()
+            end
+        end
+        if #files == 0 then
+            for rel in read("lua/_build_order.txt"):gmatch("[^\r\n]+") do
+                rel = rel:match("^%s*(.-)%s*$")
+                if rel ~= "" and rel:sub(1, 1) ~= "#" then
+                    add("lua/" .. rel)
+                end
+            end
+        end
+        table.sort(files)
+        return files
+    end
+
+    ---Does a call's argument text name a real `by` field with a value (not `by = nil`)?
+    local function passes_by(c)
+        return c:find("[{,%s]by%s*=") ~= nil and c:find("[{,%s]by%s*=%s*nil[%s,}]") == nil
+    end
+
     it("F1. every production force_push / force_pull / teleport_unit call passes its controller (`by`)", function()
-        local files = {
-            "lua/effects/registry.lua",
-            "lua/effects/templates.lua",
-            "lua/effects/skills.lua",
-            "lua/effects/spells.lua",
-            "lua/effects/spells_swift.lua",
-            "lua/effects/legacies.lua",
-            "lua/actions.lua",
-            "lua/phases.lua",
-            "lua/combat.lua",
-        }
-        local seen = 0
+        local files = engine_files()
+        assert.is_true(#files >= 40, "the listing saw " .. #files .. " files")
+        local seen, by_file = 0, {}
         for _, f in ipairs(files) do
             local src = read(f)
             for _, name in ipairs({ "force_push", "force_pull", "teleport_unit" }) do
                 for _, c in ipairs(calls(src, name)) do
-                    seen = seen + 1
-                    assert.is_truthy(c:find("by =", 1, true), f .. ": " .. c)
+                    -- the primitives' own definitions (`function Movement.force_push(unit_id, ...)`) are not calls
+                    local def = f == "lua/movement.lua" and src:find("function " .. c:gsub("%p", "%%%0"), 1) ~= nil
+                    if not def then
+                        seen = seen + 1
+                        by_file[f] = true
+                        assert.is_true(passes_by(c), f .. ": " .. c)
+                    end
                 end
             end
         end
         assert.is_true(seen >= 13, "the census saw " .. seen .. " calls")
+        assert.is_true(by_file["lua/effects/spells.lua"] and by_file["lua/effects/registry.lua"] or false)
+    end)
+
+    it("F1b. the fence's matcher: a real `by` field only", function()
+        assert.is_true(passes_by("Movement.force_push(u, p, 2, { by = pk })"))
+        assert.is_true(passes_by("Movement.teleport_unit(u, d, {\n by = owner,\n})"))
+        assert.is_false(passes_by("Movement.force_push(u, p, 2, { pushed_by = pk })"), "a field ending in by")
+        assert.is_false(passes_by("Movement.force_push(u, p, 2, { by = nil })"))
+        assert.is_false(passes_by("Movement.force_push(u, p, 2)"))
+        assert.is_false(passes_by("Movement.force_push(u, p, 2, { standby=1 })"))
     end)
 
     it("F2. both swaps ask Movement.heavy_blocks_swap before they write", function()

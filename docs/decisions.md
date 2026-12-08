@@ -426,6 +426,19 @@ movement effects.)" Code: `APSkills.DEFINITIONS["Demand Spell"]`, `APSkills.dema
   at all. Chat and the log say "<unit> is Heavy and ignores the push / pull / place / swap".
 - **A swap with a Heavy unit an enemy's effect would move does not happen at all** (both stay): a swap is one forced
   move of two units, and half a swap is not a swap.
+- **An enemy Heavy unit is not a legal target for an effect whose only result is moving it** (fix round): Telekinesis
+  and both slots of Amblis Transposition do not offer it, and the caster's seat is told why ("Heavy: ignores forced
+  movement"); the caster pays for nothing. Swap Spellbound targets only an own Spellbound ally, so an enemy unit is
+  never its target. An effect that also does something else (Knockback, Tremor, Heartstab Blast, Thunderous
+  Devastation: damage) keeps the Heavy unit a legal target. The resolvers' own Heavy gates stay as the backstop.
+- **The agent connector never answers a Demand Spell prompt by itself** (fix round): not 'end all' / 'end all!', not a
+  standing order ('decline optional_discard always' or any other), not the one-answer routine; the decision body marks
+  it (`demand`) and the connector keys it "demand_spell", apart from the cast-cost `optional_discard` (Syphon,
+  Harvest), which keeps its behaviour. The agent's stakes read the damage if declined, so a decline that only the
+  extra damage makes lethal is flagged.
+- **Known limitation (hidden information)**: an undriven bot defender declines at once, and a driven bot or a remote
+  agent with an empty hand has only the decline to send, so how fast the answer comes can hint that the hand holds no
+  spell. The prompt itself reads the same either way.
 
 ## Design calls
 

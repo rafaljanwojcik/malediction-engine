@@ -8190,6 +8190,7 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
 
     local answers = {} -- flat, positional -- exactly what the resolver reads
     local per_slot = {} -- what each slot contributed, for `on_slot` back-refs
+    local told_notes = {} -- S205 fix round: each slot `refused_note` is said once a walk
     local settled = false
 
     local function abort(reason)
@@ -8739,6 +8740,20 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 abort("Could not compute targets for " .. tostring(card_name))
                 return
             end
+            -- S205 fix round (review F2): an optional `refused_note` on the slot
+            -- (a string, or a function of the answers so far, like the other
+            -- fields) names units its filter refuses for a reason the seat
+            -- should hear (an enemy Heavy unit at a slot whose only result is
+            -- moving it). Said once per walk, before the pick; on an empty list
+            -- it rides on the abort's reason instead. A faulted note says nothing.
+            local refused_note, note_faulted = resolve_field(slot.refused_note)
+            if note_faulted or type(refused_note) ~= "string" or refused_note == "" then
+                refused_note = nil
+            end
+            if #candidates > 0 and refused_note and not told_notes[refused_note] then
+                told_notes[refused_note] = true
+                Phases._tell_seat(pk, tostring(card_name) .. ": " .. refused_note, { r = 1, g = 0.8, b = 0.4 })
+            end
             if #candidates == 0 then
                 if slot.optional then
                     accept({})
@@ -8773,6 +8788,9 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                     -- list is empty (Rebounding Throw's thrower with no ranged
                     -- attack read as a bare "No valid targets" -- play-test).
                     local why = type(slot.empty_reason) == "string" and (" -- " .. slot.empty_reason) or ""
+                    if refused_note then
+                        why = why .. " -- " .. refused_note
+                    end
                     abort("No valid targets for " .. tostring(card_name) .. why)
                 end
                 return
