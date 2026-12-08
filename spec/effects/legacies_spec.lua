@@ -3416,12 +3416,25 @@ describe("Legacies", function()
     -- 8. Everlasting Heart
     -- =========================================================
 
+    -- S220: the Heart has no handler of its own any more. A carrier is defeated by
+    -- the ordinary Combat.process_defeat, which sends its card to its owner's hand
+    -- (spec/s220_everlasting_heart_defeat_spec.lua). Until S220 every example below
+    -- fired on_lethal_damage at the Heart's handler, which removed the unit
+    -- itself; they now drive the defeat the way the game does (a direct
+    -- process_defeat for a unit at 0, apply_damage + the defeat check otherwise)
+    -- and assert the same outcomes.
     describe("Everlasting Heart", function()
-        before_each(function()
-            Legacies.register("player1", "Everlasting Heart")
-        end)
+        ---Lethal damage, then the defeat check and process_defeat -- the shape of
+        ---every production damage caller.
+        local function heart_kill(uid, amount)
+            Combat.apply_damage(uid, amount, {}, function()
+                if Combat.check_defeat(uid) then
+                    Combat.process_defeat(uid, nil, function() end)
+                end
+            end)
+        end
 
-        it("returns non-Seeker relic bearer to hand on lethal damage", function()
+        it("returns non-Seeker relic bearer to hand on its defeat", function()
             local saved_db = CARD_DB
             CARD_DB = CARD_DB or {}
             CARD_DB["Warrior"] = { card_type = "unit", rank = "elite", echo_cost = 4 }
@@ -3434,11 +3447,7 @@ describe("Legacies", function()
             State.players.player1.hand = {}
             State.relic_deck = {}
 
-            Events.fire("on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("u1", nil, function() end)
 
             -- Unit should be removed from battlefield
             assert.is_nil(State.units.u1)
@@ -3468,11 +3477,7 @@ describe("Legacies", function()
             State.relic_deck = { "Dummy1", "Dummy2" }
             State.players.player1.hand = {}
 
-            Events.fire("on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("u1", nil, function() end)
 
             -- Bottom is index #deck (TTS convention used by Bridge.return_relic_to_deck).
             assert.are.equal(3, #State.relic_deck)
@@ -3523,11 +3528,7 @@ describe("Legacies", function()
                 spawned = data
             end, { source_id = "test_husk_spawn" })
 
-            Events.fire("on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("u1", nil, function() end)
 
             _G.getObjectFromGUID = orig
             assert.is_not_nil(spawned)
@@ -3574,11 +3575,7 @@ describe("Legacies", function()
                 table.insert(msgs, m)
             end
 
-            local ok = pcall(Events.fire, "on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            local ok = pcall(Combat.process_defeat, "u1", nil, function() end)
 
             _G.printToAll = saved_print
             _G.getObjectFromGUID = orig
@@ -3652,11 +3649,7 @@ describe("Legacies", function()
             State.players.player1.discard = {}
             State.relic_deck = {}
 
-            Events.fire("on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("u1", nil, function() end)
 
             -- Heart → deck, Sword → discard, unit card → hand.
             assert.are.equal("Everlasting Heart", State.relic_deck[#State.relic_deck])
@@ -3744,7 +3737,7 @@ describe("Legacies", function()
                 end,
             }
 
-            Events.fire("on_lethal_damage", { target_id = "u1", amount = 5, context = {} })
+            Combat.process_defeat("u1", nil, function() end)
 
             _G.getObjectFromGUID = orig_get
 
@@ -3843,13 +3836,6 @@ describe("Legacies", function()
                 stats = { hp = 10, acc = 5, def = 10, spd = 5, pow = "5/2", rng = 6 },
                 guid = "guid_heart_hp_bar",
             })
-            -- equip_attachment re-registers the relic's own Legacies handler
-            -- (its Legacies._handlers[attachment_name] tail) and this describe's
-            -- before_each already registered it. Drop the earlier copy so
-            -- exactly one handler runs;
-            -- a second copy is a no-op (the unit is gone by the time it sees the
-            -- event) but it would muddy the call trace.
-            Events.off("legacy:everlasting_heart:player1")
             assert.is_true(EffectRegistry.equip_attachment("u1", "Everlasting Heart"))
             assert.are.equal(15, State.units.u1.max_health, "precondition: the Heart's Max Health 5 is live")
 
@@ -3874,7 +3860,7 @@ describe("Legacies", function()
                 end,
             }
 
-            Combat.apply_damage("u1", 4, {})
+            heart_kill("u1", 4)
 
             _G.getObjectFromGUID = orig_get
 
@@ -3889,20 +3875,23 @@ describe("Legacies", function()
             end
             -- HudCompat.reset_health floors the bar at 0 first, then adds exactly
             -- max_health back. Order matters (hud_compat.lua:32-42): reversing it
-            -- pushes current well beyond max.
-            assert.are.equal(2, #health, "reset_health is a floor-then-restore pair, and nothing else touches the bar")
-            assert.are.equal(-9999, health[1].amount)
-            assert.are.equal(
-                10,
-                health[2].amount,
-                "the bar must be restored to the POST-unequip max (base 10), not the 15 it carried with the Heart on"
-            )
-            assert.are.equal(2, health_calls_at_park, "the HP bar must be full BEFORE the model leaves for the tray")
-            assert.are.equal(
-                #health,
-                health_calls_at_park,
-                "apply_damage's own tail must not re-damage a bar the handler already reset"
-            )
+            -- pushes current well beyond max. S220: the damage tail's -4 now runs
+            -- BEFORE the defeat (the unit is still on the table during the tail;
+            -- process_defeat runs in the caller), so the reset pair is the LAST
+            -- write and the bar goes home full. Before S220 the Heart's handler
+            -- reset first and the tail had to be kept from re-damaging it.
+            assert.are.equal(3, #health, "the hit's -4, then the floor-then-restore pair, and nothing else")
+            assert.are.equal(-4, health[1].amount, "the hit lands on the bar first")
+            assert.are.equal(-9999, health[2].amount)
+            -- S220: the ordinary defeat resets the bar to the max the unit died
+            -- with (15, the Heart still on: the sweep does not unequip), exactly
+            -- as for any Max Health carrier; the next deployment converges the
+            -- model on the new unit's statline (Bridge, HudCompat.set_health).
+            -- Before S220 the Heart's own handler unequipped first and reset to
+            -- the post-unequip 10.
+            assert.are.equal(15, health[3].amount, "the bar is restored to the max the unit died with")
+            assert.are.equal(3, health_calls_at_park, "the HP bar must be full BEFORE the model leaves for the tray")
+            assert.are.equal(#health, health_calls_at_park, "nothing touches the bar after the model is parked")
 
             CARD_DB = saved_db
         end)
@@ -3931,9 +3920,9 @@ describe("Legacies", function()
             setup_activation("u1")
             State.activation_order.last_player = nil
 
-            Combat.apply_damage("u1", 4, {})
+            heart_kill("u1", 4)
 
-            assert.is_nil(State.units.u1, "precondition: the Heart fired and took the unit off the table")
+            assert.is_nil(State.units.u1, "precondition: the carrier was defeated and left the table")
             assert.is_nil(
                 State.current_activation,
                 "a current_activation pointing at a unit that is gone from State.units freezes the turn"
@@ -3964,7 +3953,7 @@ describe("Legacies", function()
             State.relic_deck = {}
             setup_activation("attacker")
 
-            Combat.apply_damage("u1", 4, {})
+            heart_kill("u1", 4)
 
             assert.is_nil(State.units.u1)
             assert.is_not_nil(State.current_activation, "the attacker's activation survives its victim")
@@ -3973,12 +3962,12 @@ describe("Legacies", function()
             CARD_DB = saved_db
         end)
 
-        it("a standee whose obj.call throws does not strand the rest of the Heart", function()
-            -- The clear is pcall'd because by this point the handler has already
-            -- moved the card to hand and spawned the husk, and still has the
-            -- Heart card and the unit card to move. HudCompat.set_activated ends
-            -- in a bare obj.call, so a stale-userdata NRE there would abort the
-            -- handler mid-flight and leave the standee on the battlefield.
+        it("a standee whose obj.call throws does not strand the rest of the defeat", function()
+            -- The HP-bar reset and the Activated clear are guarded because the
+            -- defeat still has the standee, the Heart card and the unit card to
+            -- move. A stale-userdata NRE in a bare obj.call would abort the defeat
+            -- mid-flight and leave the standee on the battlefield (S220: the
+            -- defeat sweep's reset_health is pcall'd, as the Heart's park was).
             local saved_db = CARD_DB
             CARD_DB = CARD_DB or {}
             CARD_DB["Warrior"] = { card_type = "unit", rank = "elite", echo_cost = 4 }
@@ -4021,11 +4010,11 @@ describe("Legacies", function()
                 end,
             }
 
-            local ok = pcall(Events.fire, "on_lethal_damage", { target_id = "u1", amount = 5, context = {} })
+            local ok = pcall(Combat.process_defeat, "u1", nil, function() end)
 
             _G.getObjectFromGUID = orig_get
 
-            assert.is_true(ok, "a dead standee wrapper must not abort the Heart")
+            assert.is_true(ok, "a dead standee wrapper must not abort the defeat")
             assert.are.equal("guid_dead_wrapper", parked, "the standee must still be parked")
             assert.are.equal("Warrior", State.players.player1.hand[1])
 
@@ -4043,15 +4032,15 @@ describe("Legacies", function()
                 attachments = { "Everlasting Heart" },
             })
             State.players.player1.hand = {}
+            State.players.player1.seeker_zone = {}
 
-            Events.fire("on_lethal_damage", {
-                target_id = "s1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("s1", nil, function() end)
 
-            -- Unit should NOT be removed (Everlasting Heart doesn't trigger)
-            assert.is_truthy(State.units.s1)
+            -- S220: a Seeker carrier is defeated as a Seeker -- its Seeker zone,
+            -- never the hand (before S220: the handler left the unit alone).
+            assert.is_nil(State.units.s1)
+            assert.are.equal(0, #State.players.player1.hand)
+            assert.are.same({ "TestSeeker" }, State.players.player1.seeker_zone)
 
             CARD_DB = saved_db
         end)
@@ -4065,15 +4054,16 @@ describe("Legacies", function()
                 health = 0,
                 attachments = {},
             })
+            State.players.player1.hand = {}
+            State.players.player1.discard = {}
 
-            Events.fire("on_lethal_damage", {
-                target_id = "u1",
-                amount = 5,
-                context = {},
-            })
+            Combat.process_defeat("u1", nil, function() end)
 
-            -- Unit should still exist (no Everlasting Heart to save it)
-            assert.is_truthy(State.units.u1)
+            -- No Heart: the ordinary defeat, card to the discard (before S220
+            -- this asserted the Heart's handler left a non-carrier alone).
+            assert.is_nil(State.units.u1)
+            assert.are.equal(0, #State.players.player1.hand)
+            assert.are.same({ "Warrior" }, State.players.player1.discard)
 
             CARD_DB = saved_db
         end)

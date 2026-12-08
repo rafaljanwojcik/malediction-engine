@@ -582,8 +582,8 @@ describe("S144 Q1 -- a defeated unit's abilities cease to be in effect (RB p16)"
     -- The leak itself (bookkeeping, not an ability in effect): S144 found that
     -- nothing on the defeat path called EffectRegistry.deregister_unit, and
     -- Events.off(unit_id) matches no "<uid>:<skill>" source. Gift of Flesh,
-    -- Decree of Valcaris, Deadly Bargain, Spells._return_unit_to_hand and
-    -- Everlasting Heart DO deregister; S145 added it to the defeat (combat.lua
+    -- Decree of Valcaris, Deadly Bargain and Spells._return_unit_to_hand DO
+    -- deregister (so did the Everlasting Heart's own handler, until S220); S145 added it to the defeat (combat.lua
     -- _after_defeat_window) and the Cleave force-clean (resolve_retaliation).
     local function handler_count()
         local n = 0

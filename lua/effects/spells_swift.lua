@@ -414,7 +414,8 @@ _swift_resolvers["return_defeated"] = function(_def, targets, player_key)
 
     local found = false
     for _, da in ipairs(State.current_activation.defeated_allies) do
-        if da.card_name == card_name and da.owner == player_key then
+        -- S220: not a defeat whose card went to hand (Everlasting Heart): no card of it is in the discard.
+        if da.card_name == card_name and da.owner == player_key and not da.to_hand then
             found = true
             break
         end

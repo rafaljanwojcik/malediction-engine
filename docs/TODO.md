@@ -179,6 +179,13 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+**Everlasting Heart's defeat: live look owed.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
+defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Owed: one
+live kill of a carrier wearing an item, with a capture of the chat line, the card in the hand zone, the husk, the
+item in the discard and the standee in its tray. Known and accepted: the tray standee's bar reads the max the unit
+died with (the Heart's +5 included) until the card is deployed again, as for any Max Health carrier; the carrier's
+item cards get the defeat sweep's single physical move (the Heart's own loop retried, S92).
+
 **Loading overlay: live check owed.** Built and specced (`lua/loading.lua`, `spec/loading_overlay_spec.lua`);
 not yet seen in a live game: that it covers the menu on a fresh load and lifts when the menu is usable, covers the
 table from Confirm Seekers until Start the Game, that the bar moves, that clicks on the table and on panels under
@@ -311,6 +318,8 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 - Two Andravon seats can answer each other's fully prevented Divine Retribution attacks in turn, limited only by
   cards in hand. Text allows it; FAQ silent.
 - Brewing Fate / Fortune's Favor say "a player", but only the defender's seat is asked.
+- Reaper's Edge ("banished") against an Everlasting Heart carrier ("return it to its owner's hand"): today the
+  card returns to hand (standing behaviour, decisions.md).
 - Cursed Resolve and a spell cancelled by a counter (the less certain half of a delegated ruling).
 - Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
 - Duplicate finding no copy: the "no copy left" line is public. Private instead?

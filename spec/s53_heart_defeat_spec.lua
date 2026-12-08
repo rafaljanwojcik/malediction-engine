@@ -8,14 +8,14 @@
 -- Stage 2 (CA-30) its `destroy` unequips paid the opponent each ITEM's cost one
 -- by one but never the UNIT's cost.
 --
--- THE SHAPE NOW: the handler pays the opponent `unit echo_cost + Σ attachment
--- echo_cost` ONCE (the same sum `combat.lua`'s `_after_defeat_window` makes),
--- prints one "was defeated" line, and strips the kit with reason `defeat` -- the
--- word that tells `fire_item_destroyed` "already counted, do not pay again" while
--- Hammerhaft's Heritage is still paid. Then the card returns to hand as before.
---
--- SCOPE FENCE (ruled): mastery only. No `on_unit_defeated`, no §11 relic-loss
--- penalty, no `Combat.process_defeat` -- those are separate open questions.
+-- THE SHAPE SINCE S220 (spec/s220_everlasting_heart_defeat_spec.lua): the
+-- carrier is defeated by the ordinary `Combat.process_defeat` -- on_unit_defeated,
+-- the unit's cost to the opponent once (S121: no kit term), the kit to the
+-- discard with reason `defeat` (Hammerhaft's Heritage still paid), the relic
+-- penalty and the husk -- and only the card's destination changes: its owner's
+-- hand, with one "[Everlasting Heart] ... was defeated" line. Before S220 a Heart
+-- handler on on_lethal_damage did all of this itself and fired no
+-- on_unit_defeated (the old scope fence, now closed).
 --
 -- Fixture shape: spec/s53_item_mastery_spec.lua (real rows, recording chat,
 -- HUD read through `UI.setAttribute`) crossed with spec/s44_ca52_spec.lua's
@@ -129,15 +129,22 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
         return uid
     end
 
-    ---Deal a lethal hit through the real damage pipeline (which fires
-    ---on_lethal_damage, where the Heart listens).
+    ---Deal a lethal hit through the real damage pipeline, then the defeat check
+    ---and Combat.process_defeat, as every production damage caller does (S220:
+    ---the Heart carrier is defeated there).
     ---@param uid string
     local function kill(uid)
         local completed = 0
         Combat.apply_damage(uid, 50, { source = "attack" }, function()
-            completed = completed + 1
+            if Combat.check_defeat(uid) then
+                Combat.process_defeat(uid, nil, function()
+                    completed = completed + 1
+                end)
+            else
+                completed = completed + 1
+            end
         end)
-        assert.are.equal(1, completed, "PRECONDITION: the damage drain reached its terminal")
+        assert.are.equal(1, completed, "PRECONDITION: the damage and the defeat reached their terminal")
     end
 
     before_each(function()
@@ -215,7 +222,7 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
         assert.are.equal(
             5,
             State.players.player2.mastery,
-            "Knight of Astaris 5 only, awarded once by the Heart's defeat -- the kit pays nothing"
+            "Knight of Astaris 5 only, awarded once by the defeat -- the kit pays nothing"
         )
         assert.are.equal(0, State.players.player1.mastery, "the defeated unit's owner gains nothing")
         assert.are.equal(1, count_in(State.players.player1.hand, CARRIER), "the unit card is in its owner's hand")
@@ -300,18 +307,18 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
         assert.are.equal("defeat", destroys[1].reason, "already counted by the defeat -- must not be `destroy`")
     end)
 
-    -- (e) the Seeker arm is unchanged.
-    it("(e) a Seeker carrier is not this handler's business: no mastery, unit stays", function()
+    -- (e) the Seeker arm. Before S220 this fired on_lethal_damage alone and
+    -- asserted the Heart handler left a Seeker untouched; the handler is gone, so
+    -- it now asserts the ordinary Seeker defeat: Seeker zone, not the hand.
+    it("(e) a Seeker carrier is defeated as a Seeker: its Seeker zone, not the hand, no Heart line", function()
         local uid = carrier(SEEKER, { BOW })
 
-        Events.fire("on_lethal_damage", { target_id = uid, amount = 50, context = {} })
+        kill(uid)
 
-        assert.is_not_nil(State.units[uid], "the handler returned early -- the seeker is untouched")
-        assert.are.equal(0, State.players.player2.mastery, "no mastery from THIS handler for a seeker")
-        assert.are.equal(0, State.players.player1.mastery)
-        assert.are.equal(0, #State.players.player1.hand)
-        assert.are.equal(0, #destroys)
-        assert.are.equal(0, #lines_with("was defeated"))
+        assert.is_nil(State.units[uid], "the Seeker was defeated")
+        assert.are.equal(0, #State.players.player1.hand, "a Seeker never returns to hand")
+        assert.are.equal(1, count_in(State.players.player1.seeker_zone, SEEKER), "its Seeker zone")
+        assert.are.equal(0, #lines_with("[Everlasting Heart]"))
     end)
 
     -- (f) the HUD shows it.
@@ -342,14 +349,11 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
     -- Fix round 1
     -- =========================================================
 
-    -- (g) CHARACTERISATION of a real production damage caller. apply_damage_seq
-    -- runs check_defeat / process_defeat after each target ONLY while
-    -- `State.units[tid]` still exists (combat.lua ~1185). The Heart has already
-    -- nil'd the unit, so the sweep is never reached -- "no second unit cost" is
-    -- structural, not a race this example exercises. The process_defeat spy
-    -- pins that structural reason explicitly: if a future change kept the unit
-    -- in State.units, this goes red before any double award could ship.
-    it("(g) characterisation: through Combat.apply_damage_seq, process_defeat never runs; exactly 7", function()
+    -- (g) A real production damage caller. Before S220 this pinned that
+    -- process_defeat NEVER ran (the Heart had nil'd the unit) and that no
+    -- on_unit_defeated fired. S220 reverses both: the sweep runs exactly once and
+    -- is the only award, and the defeat event fires exactly once.
+    it("(g) through Combat.apply_damage_seq, process_defeat runs once and pays 5 once", function()
         local uid = carrier(CARRIER, { BOW })
         local real_process_defeat = Combat.process_defeat
         local sweeps = 0
@@ -392,22 +396,25 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
 
         assert.are.equal(1, completed, "PRECONDITION: the sequence reached its terminal")
         assert.is_nil(State.units[uid], "PRECONDITION: the carrier left the table")
-        assert.are.equal(0, sweeps, "the gate at combat.lua ~1185 sees no unit: process_defeat is never called")
+        assert.are.equal(1, sweeps, "S220: the ordinary defeat runs, once")
         -- S121: July 2026 RB p16 "the opponent gains mastery equal to the defeated unit's cost" -- no kit term.
-        assert.are.equal(5, State.players.player2.mastery, "5 once, from the Heart alone")
+        assert.are.equal(5, State.players.player2.mastery, "5 once")
         assert.are.equal(0, State.players.player1.mastery)
-        assert.are.equal(0, defeats, "scope fence: the Heart fires no on_unit_defeated (open question)")
+        assert.are.equal(1, defeats, "S220: the carrier's defeat fires on_unit_defeated, once")
         assert.are.equal(1, count_in(State.players.player1.hand, CARRIER))
     end)
 
     -- (h) a unit already inside process_defeat (its on_unit_defeated drain
-    -- keeps it in State.units with `_defeating = true`) is the sweep's: a
-    -- re-entrant lethal hit must not make the Heart pay unit + kit on top.
-    it("(h) a carrier already being defeated (_defeating) is left to the sweep: no award, no return", function()
+    -- keeps it in State.units with `_defeating = true`) is that defeat's: a
+    -- re-entrant lethal hit and a second process_defeat must not pay or move the
+    -- card on top. (Before S220 this fired on_lethal_damage at the Heart handler;
+    -- the handler is gone and the re-entry guard is process_defeat's own.)
+    it("(h) a carrier already being defeated (_defeating) is left to that defeat: no award, no return", function()
         local uid = carrier(CARRIER, { BOW })
         State.units[uid]._defeating = true
 
         Events.fire("on_lethal_damage", { target_id = uid, amount = 50, context = {} })
+        Combat.process_defeat(uid, nil, function() end)
 
         assert.is_not_nil(State.units[uid], "the handler did not take the unit")
         assert.are.equal(0, State.players.player2.mastery, "no Heart award on top of the in-flight defeat")
@@ -470,26 +477,28 @@ describe("S53 R-S53-4: Everlasting Heart is a defeat -- the opponent is paid uni
 
             kill(uid)
 
-            assert.is_nil(State.units[uid], "the true owner's Heart took the unit")
+            assert.is_nil(State.units[uid], "the carrier was defeated")
             -- S121: July 2026 RB p16 "the opponent gains mastery equal to the defeated unit's cost" -- no kit term.
             assert.are.equal(5, State.players.player2.mastery)
             assert.are.equal(0, State.players.player1.mastery)
             assert.are.equal(1, count_in(State.players.player1.hand, CARRIER))
         end)
 
-        it("registers the Entrap restore at a priority that sorts strictly before the Heart", function()
+        -- Before S220 this pinned the Entrap restore's priority strictly below
+        -- the Heart's priority-1 on_lethal_damage handler. S220 removed that
+        -- handler: the Heart is decided in process_defeat, after the restore.
+        it("no Heart handler listens on on_lethal_damage; the Entrap restore stays first (priority 0)", function()
             entrapped(false)
-            local heart_p, entrap_p
+            local heart_seen, entrap_p = false, nil
             for _, h in ipairs(Events._handlers.on_lethal_damage or {}) do
-                if h.source_id == "legacy:everlasting_heart:player1" then
-                    heart_p = h.priority
+                if type(h.source_id) == "string" and h.source_id:find("everlasting_heart", 1, true) then
+                    heart_seen = true
                 elseif type(h.source_id) == "string" and h.source_id:find("legacy:entrap_the_mind:", 1, true) then
                     entrap_p = h.priority
                 end
             end
-            assert.is_number(heart_p, "PRECONDITION: the Heart is registered")
-            assert.is_number(entrap_p, "PRECONDITION: the Entrap restore is registered")
-            assert.is_true(entrap_p < heart_p, "Entrap " .. entrap_p .. " must be < Heart " .. heart_p)
+            assert.is_false(heart_seen, "the Heart has no lethal-damage handler since S220")
+            assert.are.equal(0, entrap_p, "the Entrap restore runs before every priority-1 handler")
         end)
     end)
 

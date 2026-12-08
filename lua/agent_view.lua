@@ -625,11 +625,11 @@ do
     end
 
     ---S189 (item 1): what the defeat of `uid` scores, as the engine scores it. The opponent gains the unit card's cost
-    ---(Combat.defeat_mastery, July 2026 rulebook p16; the Everlasting Heart's return-to-hand is a defeat too, R-S53-4);
-    ---a relic carrier's owner loses Config.RELIC_CARRIER_MASTERY_PENALTY (rulebook p17 Losing Relics; the Heart's own
-    ---handler charges it too, effects/legacies.lua S121); a Seeker returns to its Seeker zone (rules 11); a non-Seeker
-    ---Everlasting Heart carrier returns to its owner's hand. { worth, loss (0 when no carrier), carrier, seeker, heart }
-    ---or nil for an unknown unit.
+    ---(Combat.defeat_mastery, July 2026 rulebook p16; an Everlasting Heart carrier is defeated too, FAQ p20);
+    ---a relic carrier's owner loses Config.RELIC_CARRIER_MASTERY_PENALTY (rulebook p17 Losing Relics; the Heart's
+    ---carrier too: since S220 it is the ordinary defeat, combat.lua); a Seeker returns to its Seeker zone (rules 11); a
+    ---non-Seeker Everlasting Heart carrier's card returns to its owner's hand (Combat.heart_returns_to_hand).
+    ---{ worth, loss (0 when no carrier), carrier, seeker, heart } or nil for an unknown unit.
     ---@param uid string
     ---@return table|nil
     function AB.defeat_worth(uid)
@@ -659,8 +659,8 @@ do
 
     ---S189 fix (review A F6): the Reap holders of `side` on the board, { { uid, level } } sorted by uid. Reap N
     ---(Templates "score_mastery", effects/templates.lua _create_on_kill_handler) pays the KILLER's owner +N on an
-    ---enemy's defeat; the other on-defeat mastery writers are the cost (combat.lua), the carrier's -10 (combat.lua),
-    ---the Everlasting Heart's cost (legacies.lua) and (S189 fix 2, the verifier) the swift Back for More
+    ---enemy's defeat; the other on-defeat mastery writers are the cost (combat.lua, an Everlasting Heart carrier's
+    ---too since S220), the carrier's -10 (combat.lua) and (S189 fix 2, the verifier) the swift Back for More
     ---(effects/spells_swift.lua 2053: on a carrier's defeat it moves the relic and pays +10), which is never counted
     ---here: the other seat's copy is a card in its hidden hand (counting it would leak it), and the seat's own is a
     ---reaction it has not played. Gift of Flesh's half cost is its own sacrifice.
@@ -26217,6 +26217,10 @@ do
         local okm, m = pcall(Combat.defeat_mastery, p.card_name)
         if okm and tonumber(m) and tonumber(m) > 0 and p.killer_owner and p.killer_owner ~= p.owner then
             text = text .. " (" .. tostring(p.killer_owner) .. " +" .. tostring(m) .. " mastery)"
+        end
+        if p.returns_to_hand then
+            -- S220: Everlasting Heart, the card returns to its owner's hand
+            text = text .. "; its card returns to its owner's hand (Everlasting Heart)"
         end
         AV.journal_note(p.owner, "result", text)
     end

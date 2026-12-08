@@ -38,7 +38,8 @@ EffectRegistry.ITEM_EVENT_REASONS = {
     -- the listeners (Hammerhaft's Heritage pays on destroy | defeat | banish).
     destroy = true,
     -- Destroyed because the bearer was DEFEATED (combat.lua's sweep, Gift of
-    -- Flesh, Everlasting Heart). Still a destruction for Hammerhaft's Heritage.
+    -- Flesh; an Everlasting Heart carrier goes through the sweep since S220).
+    -- Still a destruction for Hammerhaft's Heritage.
     defeat = true,
     -- S53 / R-S53-3: destroyed as collateral of a BANISH (Deadly Bargain's
     -- un-received kit): the item is gone to the discard and Hammerhaft's
@@ -1742,8 +1743,8 @@ function EffectRegistry._rearm_attachment_handlers(unit_id)
     end
 end
 
----Invoke the relic-name-keyed `Legacies._handlers` (Everlasting Heart,
----Martyr's Vexillum, Tempest Scepter) for every relic `unit_id` carries, for
+---Invoke the relic-name-keyed `Legacies._handlers` (Martyr's Vexillum,
+---Tempest Scepter; Everlasting Heart has none since S220, combat.lua) for every relic `unit_id` carries, for
 ---the unit's CURRENT seat, once per (seat, relic) -- de-duped through
 ---`_relic_legacy_registered`. S69 (ADJ-4): the one path for the equip, the
 ---load (`rehydrate_after_load`) and Entrap the Mind's flip and restore
@@ -2681,8 +2682,7 @@ function EffectRegistry._sync_max_health(unit_id)
             -- every +HP gain or loss is a "Max Health" effect registered or
             -- deregistered -- register / deregister / deregister_unit).
             if (EffectRegistry._hp_silent or 0) > 0 then
-                -- A unit LEAVING play (deregister_unit, Demanifest, the
-                -- Everlasting Heart's return to hand): its health is moot and its
+                -- A unit LEAVING play (deregister_unit, Demanifest): its health is moot and its
                 -- bar is about to be reset, so the pre-S128 clamp stands and the
                 -- standee is not pushed a second health change.
                 unit.health = math.max(1, math.min(unit.health, new_max))

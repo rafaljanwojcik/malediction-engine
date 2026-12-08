@@ -1,0 +1,460 @@
+-- S220 -- Everlasting Heart: the carrier's defeat is a defeat for every
+-- "is defeated" / "defeats" ability.
+--
+-- The printed relic: "When this unit is defeated, if it's not a Seeker, return
+-- it to its owner's hand." July 2026 FAQ p20 EVERLASTING HEART: "When a unit with
+-- this relic is defeated, does my opponent gain mastery? A: Yes." -- the carrier
+-- IS defeated. Until S220 the Heart's on_lethal_damage handler removed the unit
+-- itself and never fired `on_unit_defeated`, so every defeat listener missed
+-- the defeat (found in a live game: a Body Harvest tally, Echoing, Essence
+-- Binder, Reap ...).
+--
+-- THE SHAPE NOW: no handler of its own. `Combat.process_defeat` (and Gift of
+-- Flesh's own defeat) run the ordinary defeat and send a non-Seeker Heart
+-- carrier's card to its owner's HAND instead of the discard pile, with one
+-- "[Everlasting Heart] ... was defeated" chat line. Mastery, the -10 relic
+-- penalty and the husk are the ordinary defeat's, once each. Effects that need
+-- the card in the discard pile (Body Harvest, Death Undone) find nothing there
+-- and touch neither the hand nor another copy in the pile.
+--
+-- Every unit is a real CARD_DB row with its printed skills.
+
+require("config")
+require("cards")
+require("state")
+require("events")
+require("movement")
+require("geometry")
+require("engagement")
+require("hud_compat")
+require("combat")
+require("actions")
+require("effects.registry")
+require("effects.stat_mods")
+require("effects.templates")
+require("effects.spells")
+require("effects.resolution")
+require("effects.spells_swift")
+require("effects.skills")
+require("effects.jonru_spells")
+require("effects.legacies")
+require("effects.active_relics")
+require("phases")
+require("terrain")
+require("endgame")
+require("bridge")
+require("ui")
+require("game_log")
+
+before_each(function()
+    _tts_mock.snapshot()
+end)
+
+after_each(function()
+    _tts_mock.restore()
+end)
+
+describe("S220 Everlasting Heart: the carrier's defeat fires every defeat ability, once", function()
+    local HEART = "Everlasting Heart" -- real relic row
+    local COLLECTOR = "Jonru's Collector" -- real unit: cost 3, Undertaker 2, Echoing 2
+    local FLESHGRAFTER = "Chimer Fleshgrafter" -- real unit: Graft, Essence Binder 2
+    local BLADE = "Oskarite Blade" -- real attachment: Power, Reap 2
+    local SEEKER = "Auric Evenhand" -- real seeker
+
+    local said, defeats, to_hand_moves, to_discard_moves
+
+    local function lines_with(needle)
+        local out = {}
+        for _, entry in ipairs(said) do
+            if type(entry) == "string" and entry:find(needle, 1, true) then
+                out[#out + 1] = entry
+            end
+        end
+        return out
+    end
+
+    local function count_in(list, name)
+        local n = 0
+        for _, c in ipairs(list or {}) do
+            if c == name then
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    ---A unit from its real CARD_DB row, skills registered as in a game.
+    local function card_unit(id, owner, pos, card_name, health)
+        local card = CARD_DB[card_name]
+        assert(card, "fixture drift: no CARD_DB row for " .. card_name)
+        local stats = Bridge._map_card_stats(card)
+        local skills = {}
+        for _, s in ipairs(card.skills or {}) do
+            table.insert(skills, { name = s.name, level = s.level })
+        end
+        State.add_test_unit({
+            unit_id = id,
+            owner = owner,
+            card_name = card_name,
+            position = pos,
+            stats = stats,
+            skills = skills,
+            max_health = stats.hp,
+            health = health or stats.hp,
+        })
+        State.units[id].guid = "g_" .. id
+        State.units[id].card_guid = "card_" .. id
+        State.units[id].attachment_guids = {}
+        EffectRegistry.register_unit_skills(id)
+        return id
+    end
+
+    ---player1's Heart carrier (the relic equipped as a claim does).
+    local function carrier(card_name, id)
+        local uid = card_unit(id or "carrier", "player1", { 0, 1, 0 }, card_name or COLLECTOR)
+        assert.is_true(
+            EffectRegistry.equip_attachment(uid, HEART, "heart_card", { reason = "play" }),
+            "PRECONDITION: the carrier wears Everlasting Heart"
+        )
+        State.units[uid].relic_card_guid = "heart_card"
+        return uid
+    end
+
+    ---The killer, player2's Chimer Fleshgrafter beside the carrier.
+    local function killer()
+        return card_unit("killer", "player2", { 2, 1, 0 }, FLESHGRAFTER)
+    end
+
+    ---Activate `uid` the way a turn does.
+    local function activate(uid)
+        local owner = State.units[uid].owner
+        State.active_player = owner
+        State.activation_order = {
+            last_player = (owner == "player1") and "player2" or "player1",
+            player1_done = false,
+            player2_done = false,
+        }
+        Actions.begin_activation(uid)
+        assert.are.equal(uid, State.current_activation and State.current_activation.unit_id, "PRECONDITION")
+    end
+
+    ---A lethal hit through a production damage caller (apply_damage, then the
+    ---defeat check and Combat.process_defeat).
+    local function kill(uid, killer_id)
+        local completed = 0
+        Combat.apply_damage_seq({ uid }, 50, { source = "attack", source_unit_id = killer_id }, killer_id, function()
+            completed = completed + 1
+        end)
+        assert.are.equal(1, completed, "PRECONDITION: the damage reached its terminal")
+    end
+
+    before_each(function()
+        State.init()
+        Events.reset()
+        EffectRegistry.reset()
+        Terrain.reset()
+        Engagement.reset()
+        Combat.reset()
+        Actions.reset()
+        Spells.reset()
+        SpellsSwift.reset()
+        APSkills.reset()
+        Legacies.reset()
+        GameLog.reset()
+        GameLog.register()
+        State._decision_auto_resolver = function(entry)
+            if entry.type == "die_roll" then
+                return 10
+            end
+            return {}
+        end
+        State._on_pending_decision = nil
+
+        State.current_phase = "action"
+        State.round = 2
+        State.initiative = "player1"
+        State.active_player = "player2"
+        for _, pk in ipairs({ "player1", "player2" }) do
+            State.players[pk].echo = 0
+            State.players[pk].mastery = 0
+            State.players[pk].hand = {}
+            State.players[pk].discard = {}
+        end
+        State.relic_deck = {}
+
+        assert.are.equal(3, CARD_DB[COLLECTOR].echo_cost, "PRECONDITION: the Collector costs 3")
+        assert.are.equal("relic", CARD_DB[HEART].card_type, "PRECONDITION: the Heart is a relic")
+
+        said, defeats, to_hand_moves, to_discard_moves = {}, {}, {}, {}
+        _G.printToAll = function(msg)
+            table.insert(said, msg)
+        end
+        _G.getObjectFromGUID = function()
+            return nil
+        end
+        _G.getAllObjects = function()
+            return {}
+        end
+        Bridge.move_attachment_card_to_discard = function()
+            return true
+        end
+        Bridge.move_card_to_hand = function(owner, guid)
+            table.insert(to_hand_moves, { owner = owner, guid = guid })
+        end
+        Bridge.move_card_to_discard = function(owner, guid)
+            table.insert(to_discard_moves, { owner = owner, guid = guid })
+        end
+        Bridge.return_standee_to_origin = function() end
+        Bridge.return_relic_to_deck = function() end
+        Bridge.spawn_husk = function() end
+        Bridge.move_card_from_discard_to_banish = function()
+            return true
+        end
+        EffectRegistry.reflow_attachment_cards = function()
+            return 0
+        end
+        Events.on("on_unit_defeated", function(data)
+            table.insert(defeats, data)
+        end, { source_id = "s220_defeat_probe", priority = 9 })
+    end)
+
+    after_each(function()
+        State._decision_auto_resolver = nil
+        State._on_pending_decision = nil
+    end)
+
+    it("fires on_unit_defeated exactly once, marked as a return to hand", function()
+        local uid = carrier()
+        local kid = killer()
+
+        kill(uid, kid)
+
+        assert.is_nil(State.units[uid], "the carrier left the table")
+        assert.are.equal(1, #defeats, "one defeat event for one defeat")
+        assert.are.equal(uid, defeats[1].unit_id)
+        assert.are.equal("player1", defeats[1].owner)
+        assert.are.equal(kid, defeats[1].killer_id)
+        assert.is_true(defeats[1].returns_to_hand, "listeners can tell the card is not going to the discard")
+    end)
+
+    it("sends the card to its owner's hand, not the discard, physically too", function()
+        local uid = carrier()
+        kill(uid, killer())
+
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "the card is in its owner's hand")
+        assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR), "and not in the discard pile")
+        assert.are.equal(0, count_in(State.players.player2.hand, COLLECTOR), "never the opponent's hand")
+        assert.are.same({ { owner = "player1", guid = "card_carrier" } }, to_hand_moves, "one physical move to hand")
+        assert.are.same({}, to_discard_moves, "no physical move to the discard")
+    end)
+
+    it("pays the opponent once, charges the relic penalty once, spawns one husk", function()
+        State.players.player1.mastery = 15
+        local uid = carrier()
+        kill(uid, killer())
+
+        assert.are.equal(3, State.players.player2.mastery, "the Collector's cost, once")
+        assert.are.equal(5, State.players.player1.mastery, "15 - 10 for losing the relic, once")
+        assert.are.equal(1, count_in(State.relic_deck, HEART), "the Heart is at the bottom of the relic deck once")
+        local husks = 0
+        for _ in pairs(State.husks or {}) do
+            husks = husks + 1
+        end
+        assert.are.equal(1, husks, "one husk at the death spot")
+    end)
+
+    it("says it in one chat line and one game-log line", function()
+        local uid = carrier()
+        kill(uid, killer())
+
+        local heart = lines_with("[Everlasting Heart]")
+        assert.are.equal(1, #heart, "one Heart line")
+        assert.are.equal(
+            "[Everlasting Heart] Red "
+                .. COLLECTOR
+                .. " was defeated — Blue gains 3 mastery; the card returns to hand.",
+            heart[1]
+        )
+        local logged = {}
+        for _, l in ipairs(GameLog.lines()) do
+            if l:find(COLLECTOR, 1, true) and l:find("is defeated", 1, true) then
+                logged[#logged + 1] = l
+            end
+        end
+        assert.are.equal(1, #logged, "one game-log line: " .. table.concat(logged, " | "))
+        assert.is_truthy(
+            logged[1]:find("Everlasting Heart: " .. COLLECTOR .. " (Red) is defeated by", 1, true),
+            logged[1]
+        )
+        assert.is_truthy(logged[1]:find("and returns to Red's hand", 1, true), logged[1])
+    end)
+
+    it("Echoing (the carrier's own defeat ability) pays its owner once", function()
+        local uid = carrier()
+        kill(uid, killer())
+
+        assert.are.equal(2, State.players.player1.echo, "Echoing 2, in the action phase")
+    end)
+
+    it("Essence Binder (the active killer) pays its owner once", function()
+        local uid = carrier()
+        local kid = killer()
+        activate(kid)
+
+        kill(uid, kid)
+
+        assert.are.equal(2, State.players.player2.echo, "Essence Binder 2")
+    end)
+
+    it("Reap (the killer's item) pays its owner once, on top of the defeat's mastery", function()
+        local uid = carrier()
+        local kid = killer()
+        assert.is_true(EffectRegistry.equip_attachment(kid, BLADE, "blade_card", { reason = "play" }), "PRECONDITION")
+
+        kill(uid, kid)
+
+        assert.are.equal(3 + 2, State.players.player2.mastery, "the cost 3 + Reap 2")
+    end)
+
+    it("logs the defeat for the activation, as a card that went to hand", function()
+        local uid = carrier()
+        local kid = killer()
+        activate(kid)
+
+        kill(uid, kid)
+
+        local act = State.current_activation
+        assert.are.equal(1, #act.defeated_allies, "the defeat is in the activation's log")
+        assert.are.equal(COLLECTOR, act.defeated_allies[1].card_name)
+        assert.is_true(act.defeated_allies[1].to_hand, "marked: the card went to its owner's hand")
+        assert.is_true(
+            Spells.quicken_holds("player1", { quicken = { condition = "ally_defeated" } }),
+            "an ally WAS defeated (Ravenous Swarm)"
+        )
+        assert.is_false(
+            Spells.quicken_holds("player1", { quicken = { condition = "unit_entered_discard" } }),
+            "but no unit card entered a discard pile (Consume Carcass)"
+        )
+    end)
+
+    it("Body Harvest finds nothing to banish, says so, and leaves an older copy alone", function()
+        State.players.player1.discard = { COLLECTOR } -- a copy defeated in an earlier activation
+        local uid = carrier()
+        local kid = killer()
+        activate(kid)
+        kill(uid, kid)
+
+        assert.is_false(JonruSpells.harvest_fallen("player1", COLLECTOR), "the defeated card is not in the discard")
+        said = {}
+        Spells._resolvers["body_harvest"]({}, { COLLECTOR, JonruSpells.HARVEST_NONE }, "player1")
+
+        assert.are.equal(1, #lines_with("finds no unit defeated this activation"), table.concat(said, " | "))
+        assert.are.same({ COLLECTOR }, State.players.player1.discard, "the older copy stays in the discard")
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "the returned card stays in hand")
+    end)
+
+    it("Death Undone offers nothing and takes nothing", function()
+        State.players.player1.discard = { COLLECTOR }
+        local uid = carrier()
+        local kid = killer()
+        activate(kid)
+        kill(uid, kid)
+
+        local slot = Spells.DEFINITIONS["Death Undone"].target_slots[1]
+        assert.is_false(slot.card_filter(nil, COLLECTOR, {}, {}, "player1"), "the picker does not offer it")
+        SpellsSwift._swift_resolvers["return_defeated"]({}, { COLLECTOR }, "player1")
+
+        assert.are.same({ COLLECTOR }, State.players.player1.discard, "the older copy stays in the discard")
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "one copy in hand, not two")
+    end)
+
+    it("a carrier that is the active unit ends its activation and hands the turn on", function()
+        local uid = carrier()
+        activate(uid)
+
+        kill(uid, nil)
+
+        assert.is_nil(State.current_activation, "the activation of a defeated unit is torn down")
+        assert.are.equal("player1", State.activation_order.last_player, "recorded for the hand-off")
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
+        assert.are.equal(1, #defeats)
+    end)
+
+    it("a direct defeat (no lethal damage) of a carrier also returns the card to hand", function()
+        local uid = carrier()
+        State.units[uid].health = 0
+
+        Combat.process_defeat(uid, nil, function() end)
+
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
+        assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
+        assert.are.equal(1, #defeats)
+    end)
+
+    it("a Reaper's Edge kill does not banish a Heart carrier: the card returns to hand", function()
+        local uid = carrier()
+        local kid = killer()
+        assert.is_true(EffectRegistry.equip_attachment(kid, "Reaper's Edge", "edge_card", { reason = "play" }))
+
+        kill(uid, kid)
+
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
+        assert.is_falsy(defeats[1].banished)
+    end)
+
+    it("a Seeker carrier goes to its Seeker zone, not the hand", function()
+        local uid = carrier(SEEKER, "seeker")
+        kill(uid, killer())
+
+        assert.are.equal(0, count_in(State.players.player1.hand, SEEKER))
+        assert.are.equal(1, count_in(State.players.player1.seeker_zone, SEEKER))
+        assert.are.equal(0, #lines_with("[Everlasting Heart]"))
+    end)
+
+    it("reload: a defeat caught mid-way still sends the card to hand, after the relic left the carrier", function()
+        local uid = carrier()
+        -- A trigger that holds the defeat open (a prompt nobody answered before the save).
+        Events.on("on_unit_defeated", function(data)
+            if data.unit_id == uid then
+                table.insert(data.continuations, function() end)
+            end
+        end, { source_id = "s220_hold", priority = 8 })
+        local kid = killer()
+        Combat.apply_damage_seq({ uid }, 50, { source = "attack", source_unit_id = kid }, kid, function() end)
+        assert.is_not_nil(State.units[uid], "PRECONDITION: the defeat is suspended")
+        assert.is_true(State.units[uid]._defeating, "PRECONDITION: mid-defeat")
+        -- The relic leaves the carrier before the save (Back for More takes it).
+        EffectRegistry.unequip_attachment(uid, HEART, nil, { reason = "transfer" })
+
+        local saved = State.serialize()
+        State.init()
+        Events.off("s220_hold")
+        State.deserialize(saved)
+        local u = State.units[uid]
+        assert.is_not_nil(u, "PRECONDITION: the unit came back with the save")
+        -- What flow.lua's reload sweep does for a flagged unit.
+        u._defeating = nil
+        Combat.process_defeat(uid, nil, function() end, { reload_settle = true })
+
+        assert.is_nil(State.units[uid])
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "the card is in its owner's hand")
+        assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
+    end)
+
+    describe("Gift of Flesh on a carrier ('It is defeated')", function()
+        it("fires the defeat once and returns the card to hand", function()
+            local uid = carrier()
+            activate(uid)
+
+            Spells._resolvers["gift_of_flesh"]({}, { uid }, "player1", function() end)
+
+            assert.is_nil(State.units[uid])
+            assert.are.equal(1, #defeats)
+            assert.is_true(defeats[1].returns_to_hand)
+            assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
+            assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
+            assert.are.same({ { owner = "player1", guid = "card_carrier" } }, to_hand_moves)
+            assert.are.equal(1, #lines_with("[Everlasting Heart]"))
+        end)
+    end)
+end)

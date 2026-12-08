@@ -83,6 +83,20 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
   Lethargy, Dreadheart's Presence).
 - **A unit whose first move is refused stays exhausted**: activation exhausts at its start.
 - **A move whose destination overlaps a friendly base is nudged**, not refused (text silent; standing behaviour).
+- **Everlasting Heart: the carrier's defeat fires defeat abilities.** The carrier is defeated (FAQ p20 EVERLASTING
+  HEART: "When a unit with this relic is defeated, does my opponent gain mastery? A: Yes."), so every "is defeated" /
+  "defeats" ability fires once (Echoing, Essence Binder, Reap, Reclaim Spell, Death's Whisper, Transmuter, Last
+  Wail ...), the opponent gains the unit's cost once, the owner loses 10 for the relic once, one husk is placed,
+  and the card goes to its owner's hand instead of the discard pile. Effects that take the defeated card from the
+  discard (Body Harvest, Death Undone) find nothing for that defeat and touch neither the hand nor another copy in
+  the pile; "a unit card entered a discard pile" (Consume Carcass's Quicken) is not met. Gift of Flesh on a carrier
+  is the same. A Seeker carrier goes to its Seeker zone. Code: `Combat.heart_returns_to_hand`, decided when the
+  defeat starts and kept on the unit (`_heart_return`) across a reload. Ruling of 2026-12-08, found in a live game
+  (Body Harvest missed a Heart defeat). Replaces the "mastery only" scope of G21 in
+  `docs/architecture/engine_contracts.md`.
+- **A Reaper's Edge kill of an Everlasting Heart carrier returns the card to hand, not to the banish pile**
+  (standing behaviour: before 2026-12-08 the Heart took the unit before Reaper's Edge was read). Open for the owner
+  (TODO.md).
 
 Builder's rulings of 2026-12-07, Nar'Tak deck stage 1 (Relentless; the owner may overturn). Relentless: "Damage
 dealt by this unit cannot be prevented, absorbed, or reduced." (Anga-Kith Fangs, Anga Ravager). Code:

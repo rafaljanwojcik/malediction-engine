@@ -1794,19 +1794,18 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                     tail_ran = true
 
                     -- The HUD sync is SKIPPED when an on_lethal_damage handler took the
-                    -- unit out of State.units. Everlasting Heart does exactly that
-                    -- (Legacies._register_everlasting_heart): it resets the standee's HP
-                    -- bar to full and parks the model back in its tray. That handler is
-                    -- synchronous — it pushes no continuation — so _drain_lethal falls
-                    -- straight through to this tail three statements later, and a bare
-                    -- modify_health(-amount) re-damaged the bar that was just restored.
-                    -- Measured pre-fix on a 3 HP carrier taking 4: -9999, +10, -4, i.e.
-                    -- the model went home reading 6/10.
+                    -- unit out of State.units. Until S220 Everlasting Heart did exactly
+                    -- that (it removed the carrier itself, reset the standee's HP bar and
+                    -- parked the model, and a bare modify_health(-amount) here then
+                    -- re-damaged the restored bar). Since S220 the Heart carrier is
+                    -- defeated by the ordinary Combat.process_defeat in the caller (its
+                    -- card goes to hand there), so no handler on this event removes a
+                    -- unit today; the guard stays for any that would.
                     --
                     -- Syncing a model whose unit has left the table is meaningless in
-                    -- general, not just for the Heart: the handler that removed it owns
-                    -- the model now. The ordinary (dominant) lethal path is untouched —
-                    -- nothing else on this event nils State.units[target_id]; Last Wail
+                    -- general: the handler that removed it owns the model now. The
+                    -- ordinary (dominant) lethal path is untouched --
+                    -- nothing on this event nils State.units[target_id]; Last Wail
                     -- restores health and leaves the unit in place, and defeat
                     -- processing runs in the CALLER, after this tail. The other two
                     -- on_lethal_damage fire sites (effects/templates.lua Protection
@@ -2273,6 +2272,66 @@ function Combat.defeat_mastery(card_name)
     return cost
 end
 
+---S220: the relic whose carrier's card returns to hand on its defeat.
+Combat.EVERLASTING_HEART = "Everlasting Heart"
+
+---S220: does the defeat of `unit` send its card to its owner's HAND (Everlasting
+---Heart: "When this unit is defeated, if it's not a Seeker, return it to its owner's
+---hand.")? True for a non-Seeker unit that carries the Heart, or one already marked
+---by the defeat that started for it (`unit._heart_return`, serialized with the unit
+---so a reload mid-defeat keeps the answer even if the relic has left the carrier
+---since). The carrier IS defeated (July 2026 FAQ p20 EVERLASTING HEART): every defeat
+---ability fires; only the card's destination changes.
+---@param unit table|nil
+---@return boolean
+function Combat.heart_returns_to_hand(unit)
+    if type(unit) ~= "table" then
+        return false
+    end
+    if unit._heart_return == true then
+        return true
+    end
+    local card = CARD_DB and CARD_DB[unit.card_name]
+    if card and card.card_type == "seeker" then
+        return false
+    end
+    for _, att in ipairs(unit.attachments or {}) do
+        if att == Combat.EVERLASTING_HEART then
+            return true
+        end
+    end
+    return false
+end
+
+---S220: the one chat line of a Heart carrier's defeat: "[Everlasting Heart] <Color>
+---<unit> was defeated — <Opp> gains N mastery; the card returns to hand." (the
+---mastery clause only when N > 0).
+---@param owner string the defeated unit's owner
+---@param card_name string
+---@param awarded number|nil the mastery the opponent gained for the unit
+function Combat.say_heart_return(owner, card_name, awarded)
+    if not printToAll then
+        return
+    end
+    local opponent = (owner == "player1") and "player2" or "player1"
+    local color = (State.players[owner] and State.players[owner].color) or owner
+    local award = ""
+    if type(awarded) == "number" and awarded > 0 then
+        local paid = (State.players[opponent] and State.players[opponent].color) or opponent
+        award = " — " .. tostring(paid) .. " gains " .. tostring(awarded) .. " mastery"
+    end
+    printToAll(
+        "[Everlasting Heart] "
+            .. tostring(color)
+            .. " "
+            .. tostring(card_name)
+            .. " was defeated"
+            .. award
+            .. "; the card returns to hand.",
+        { 0.6, 0.9, 0.7 }
+    )
+end
+
 ---Lose the relic a defeated unit was carrying: §11 Losing Relics, entire.
 ---
 ---EXTRACTED VERBATIM from Combat.process_defeat's own sweep, which was the only
@@ -2691,6 +2750,15 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     end
     unit._defeating = true
 
+    -- S220: Everlasting Heart -- decided once, when the defeat starts (the unit
+    -- carried the relic when it was defeated), and kept on the unit: a successor
+    -- or Back for More may take the relic before the card moves, and a reload
+    -- mid-defeat must give the same answer.
+    local heart_return = Combat.heart_returns_to_hand(unit)
+    if heart_return then
+        unit._heart_return = true
+    end
+
     local owner = unit.owner
     local opponent = (owner == "player1") and "player2" or "player1"
     local card_name = unit.card_name
@@ -2727,6 +2795,10 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
             unit_id = unit_id,
             card_name = card_name,
             owner = owner,
+            -- S220: the card went to its owner's hand (Everlasting Heart), so a
+            -- "from the discard pile" effect (Death Undone, Body Harvest) has no
+            -- card of this defeat to take.
+            to_hand = heart_return or nil,
         })
     end
 
@@ -2748,7 +2820,9 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         end
         return false
     end
-    if killer_id and unit_has_attachment(killer_id, "Reaper's Edge") then
+    -- S220: a Heart carrier's card returns to hand, not to the banish pile (the
+    -- standing behaviour: before S220 the Heart took the unit before this sweep).
+    if killer_id and not heart_return and unit_has_attachment(killer_id, "Reaper's Edge") then
         local killed_data = CARD_DB and CARD_DB[card_name]
         if killed_data and killed_data.card_type ~= "seeker" then
             local killer = State.units[killer_id]
@@ -2894,7 +2968,11 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         if unit.guid and unit.max_health then
             local obj = getObjectFromGUID(unit.guid)
             if obj and HudCompat and HudCompat.reset_health then
-                HudCompat.reset_health(obj, unit.max_health)
+                -- S220: pcall'd, as the Everlasting Heart's own park was before it
+                -- came through here: reset_health is two bare obj.calls, and a
+                -- stale-userdata fault must not cost the rest of the defeat (the
+                -- standee return, the card move, the removal).
+                pcall(HudCompat.reset_health, obj, unit.max_health)
             end
             -- Same reasoning for the "Activated" flag: the model keeps its own
             -- condition state, nothing on the defeat path cleared it, and
@@ -2932,6 +3010,9 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 defeated = true,
                 unit_id = unit_id,
             })
+        elseif heart_return then
+            -- S220: Everlasting Heart, the card goes to its owner's hand.
+            table.insert(player.hand, card_name)
         else
             table.insert(player.discard, card_name)
         end
@@ -2966,9 +3047,16 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 Bridge.move_card_to_seeker_zone(owner, unit.card_guid)
             elseif banish_unit and Bridge.move_card_to_banish then
                 Bridge.move_card_to_banish(owner, unit.card_guid)
+            elseif heart_return then
+                if Bridge.move_card_to_hand and unit.card_guid and unit.card_guid ~= "" then
+                    Bridge.move_card_to_hand(owner, unit.card_guid)
+                end
             elseif Bridge.move_card_to_discard then
                 Bridge.move_card_to_discard(owner, unit.card_guid)
             end
+        end
+        if heart_return then
+            Combat.say_heart_return(owner, card_name, mastery)
         end
 
         -- Move non-relic attachments to discard (engine state + physical card).
@@ -3022,8 +3110,21 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 table.insert(player.discard, att_name)
                 if Bridge and Bridge.move_attachment_card_to_discard and attachment_anchor_pos then
                     local att_guid = att.guid
-                    local moved_ok, moved_key =
-                        Bridge.move_attachment_card_to_discard(owner, att_name, attachment_anchor_pos, att_guid, swept)
+                    -- S220: pcall'd, as the Everlasting Heart's own item loop was
+                    -- before its carrier came through this sweep: a live-TTS fault
+                    -- on one card is a miss (the beacon below), never a throw that
+                    -- truncates the rest of the defeat.
+                    local call_ok, moved_ok, moved_key = pcall(
+                        Bridge.move_attachment_card_to_discard,
+                        owner,
+                        att_name,
+                        attachment_anchor_pos,
+                        att_guid,
+                        swept
+                    )
+                    if not call_ok then
+                        moved_ok, moved_key = false, nil
+                    end
                     if moved_ok and moved_key ~= nil then
                         swept[moved_key] = true
                     end
@@ -3301,6 +3402,8 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         owner = owner,
         card_name = card_name,
         banished = banish_unit,
+        -- S220: Everlasting Heart -- a defeat whose card goes to its owner's hand.
+        returns_to_hand = heart_return or nil,
         continuations = async_ok and {} or nil,
         -- S77: the successor list (nil on the sync arm -- Convoke Fallen reads
         -- that as "this defeat cannot pause for a choice").

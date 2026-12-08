@@ -616,12 +616,16 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
 
     -- =========================================================
     -- Everlasting Heart -- the logical half was already there.
+    --
+    -- S220: the carrier's kit now goes through Combat.process_defeat's sweep (the
+    -- Heart's own handler and its item loop are gone; the card still returns to
+    -- hand). These examples used to fire on_lethal_damage at that handler; they
+    -- now run the defeat and pin the same item-routing claims on the sweep.
     -- =========================================================
     describe("Everlasting Heart", function()
         ---A carrier wearing the Heart and two BOUND items, at 0 HP.
         ---@return string uid
         local function heart_scenario()
-            Legacies.register("player1", "Everlasting Heart")
             local uid = make_unit("s44_carrier", "player1", {
                 health = 0,
                 skills = { "Man-at-Arms" },
@@ -640,7 +644,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
         it("discards each non-relic item exactly once -- no doubles", function()
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.is_nil(State.units.s44_carrier, "PRECONDITION: the carrier left the table")
             assert.are.equal("S44 Bearer", State.players.player1.hand[1], "PRECONDITION: the unit card went to hand")
@@ -656,7 +660,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
         it("dispatches both item cards with the GUIDs they were bound to", function()
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(2, #discards, "one dispatch per non-relic item")
             assert.are.equal(SWORD, discards[1].name)
@@ -671,7 +675,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
         it("inserts each name before dispatching its card", function()
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(2, #discards)
             assert.are.equal(1, discards[1].discard_len, "the first card stacks on a pile of one -- its own name")
@@ -681,7 +685,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
         it("never sends the relic to a seat's discard pile", function()
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(0, count_in(State.players.player1.discard, HEART), "a relic belongs to the relic deck")
             for _, call in ipairs(discards) do
@@ -707,7 +711,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
             end
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(2, #discards)
             for _, call in ipairs(discards) do
@@ -726,13 +730,13 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
             Bridge.move_attachment_card_to_discard = nil
 
             local ok = pcall(function()
-                Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+                Combat.process_defeat("s44_carrier", nil, function() end)
             end)
 
-            assert.is_true(ok, "a mod build without the primitive must not throw out of the handler")
+            assert.is_true(ok, "a mod build without the primitive must not throw out of the defeat")
             assert.are.equal(1, count_in(State.players.player1.discard, SWORD))
             assert.are.equal(1, count_in(State.players.player1.discard, SHIELD))
-            assert.is_nil(State.units.s44_carrier, "the rest of the handler must still have run")
+            assert.is_nil(State.units.s44_carrier, "the rest of the defeat must still have run")
             assert.are.equal("S44 Bearer", State.players.player1.hand[1])
             assert.is_false(
                 said_anything_about("physical discard mirror failed"),
@@ -747,22 +751,24 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
             bridge_answer = "throw"
 
             local ok = pcall(function()
-                Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+                Combat.process_defeat("s44_carrier", nil, function() end)
             end)
 
-            assert.is_true(ok, "a live-TTS fault must not escape the handler")
-            -- S92 fix round: a throw is a miss, retried per item.
-            assert.are.equal(2 * (1 + #Bridge.RETRY_DELAYS), #discards, "both dispatches were attempted, and retried")
+            assert.is_true(ok, "a live-TTS fault must not escape the defeat")
+            -- S220: the defeat sweep's dispatch, which tries once per item (the
+            -- Heart's own loop retried, S92; that loop is gone) and reports a miss.
+            assert.are.equal(2, #discards, "both dispatches were attempted")
             assert.are.equal(2, #State.players.player1.discard, "the logical half already landed")
             assert.are.equal("S44 Bearer", State.players.player1.hand[1], "the card still reaches the hand")
             assert.are.equal(HEART, State.relic_deck[#State.relic_deck], "the Heart still reaches the relic deck")
-            assert.is_true(said_anything_about("Everlasting Heart"))
+            assert.is_true(said_anything_about("card was not found on the table"), "the miss is reported")
+            assert.is_true(said_anything_about("[Everlasting Heart]"), "and the defeat finished")
         end)
 
         it("does not reflow -- the carrier is leaving the table", function()
             heart_scenario()
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(0, #reflows, "there is no dock row left to close a gap in")
         end)
@@ -772,7 +778,7 @@ describe("S44 CA-52: a destroyed item reaches the discard, logically and physica
             Legacies.register("player1", "Hammerhaft's Heritage")
             State.players.player1.echo = 0
 
-            Events.fire("on_lethal_damage", { target_id = "s44_carrier", amount = 5, context = {} })
+            Combat.process_defeat("s44_carrier", nil, function() end)
 
             assert.are.equal(2, #destroys, "the relic is gated out inside the one emitter")
             assert.are.equal(5, State.players.player1.echo, "2 + 3, each paid exactly once")

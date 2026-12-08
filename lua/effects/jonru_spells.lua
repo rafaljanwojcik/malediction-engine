@@ -177,7 +177,8 @@ end
 local function _tally(act, key, pk, name)
     local n = 0
     for _, da in ipairs((act and type(act[key]) == "table" and act[key]) or {}) do
-        if type(da) == "table" and da.card_name == name and da.owner == pk then
+        -- S220: a defeat whose card went to hand (Everlasting Heart) left no card in the discard to harvest.
+        if type(da) == "table" and da.card_name == name and da.owner == pk and not da.to_hand then
             n = n + 1
         end
     end

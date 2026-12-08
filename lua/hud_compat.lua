@@ -694,7 +694,7 @@ function HudCompat.set_activated(obj, activated, activating)
     --
     -- The ModifyCondition pair is guarded HERE rather than at the call sites,
     -- because only 4 of the 14 sites pcall this function: actions.lua:311,
-    -- effects/skills.lua:1459, effects/legacies.lua's Everlasting Heart park,
+    -- effects/skills.lua:1459, effects/spells.lua's Spells._release_unit_model,
     -- and resync_activated_labels below. The other ten call it straight —
     -- actions.lua:161, combat.lua:1023, phases.lua:5271,
     -- effects/templates.lua:1104/1441/1737, effects/spells.lua:834/901,

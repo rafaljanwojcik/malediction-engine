@@ -13925,8 +13925,8 @@ describe("Bridge deployed-row exits unlock the parked card", function()
     end)
 
     it("move_card_to_hand unlocks, in _place_card_obj_in_hand -- the Everlasting Heart path", function()
-        -- The sharpest of the four. Everlasting Heart (effects/legacies.lua)
-        -- calls Bridge.move_card_to_hand on a LIVE deployed unit, so the card
+        -- The sharpest of the four. Everlasting Heart (combat.lua's defeat
+        -- sweep since S220) calls Bridge.move_card_to_hand on a LIVE deployed unit, so the card
         -- comes back out of the row while its unit is still on the table --
         -- and a card that will not leave lands in the hand zone never, with
         -- the player watching it not move.

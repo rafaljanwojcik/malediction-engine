@@ -689,7 +689,8 @@ Spells.DEFINITIONS = {
                         return false
                     end
                     for _, da in ipairs(act.defeated_allies) do
-                        if da.card_name == name and da.owner == pk then
+                        -- S220: not a defeat whose card went to hand (Everlasting Heart).
+                        if da.card_name == name and da.owner == pk and not da.to_hand then
                             return true
                         end
                     end
@@ -6636,12 +6637,16 @@ _resolvers["gift_of_flesh"] = function(_def, targets, player_key, resolver_done)
     -- only after this resolver had removed the unit and -- when the caster ate
     -- the ACTIVE unit -- ended the activation: the prompt offered Play and the
     -- answer was refused "(the activation ended)", the revealed spell lost.
+    -- S220: "It is defeated" -- an Everlasting Heart carrier's card returns to
+    -- its owner's hand (Combat.heart_returns_to_hand), decided now, at the defeat.
+    local to_hand = (Combat and Combat.heart_returns_to_hand and Combat.heart_returns_to_hand(unit)) or false
     local defeat_payload = {
         unit_id = ally_id,
         killer_id = nil,
         owner = unit.owner,
         card_name = unit.card_name,
         source = "gift_of_flesh",
+        returns_to_hand = to_hand or nil,
         continuations = {},
     }
     -- Read NOW: a continuation can suspend the drain past the replay's frame.
@@ -6654,7 +6659,7 @@ _resolvers["gift_of_flesh"] = function(_def, targets, player_key, resolver_done)
     Events.fire_ordered("on_unit_defeated", defeat_payload)
     Events.drain_continuations(defeat_payload.continuations, function()
         Spells._leaving[ally_id] = nil
-        Spells._gift_of_flesh_finish(ally_id, unit)
+        Spells._gift_of_flesh_finish(ally_id, unit, to_hand)
 
         -- Award half mastery to opponent
         State.players[opponent].mastery = State.players[opponent].mastery + half_mastery
@@ -6692,7 +6697,8 @@ end
 ---on_unit_defeated continuations have drained.
 ---@param ally_id string
 ---@param unit table the unit record captured before the fire
-function Spells._gift_of_flesh_finish(ally_id, unit)
+---@param to_hand boolean|nil S220: an Everlasting Heart carrier, whose card returns to its owner's hand
+function Spells._gift_of_flesh_finish(ally_id, unit, to_hand)
     if State.units[ally_id] ~= unit then
         -- A continuation already took the unit off the table; nothing to remove.
         return
@@ -6703,6 +6709,7 @@ function Spells._gift_of_flesh_finish(ally_id, unit)
             unit_id = ally_id,
             card_name = unit.card_name,
             owner = unit.owner,
+            to_hand = to_hand or nil, -- S220: see combat.lua's process_defeat
         })
     end
 
@@ -6822,12 +6829,23 @@ function Spells._gift_of_flesh_finish(ally_id, unit)
     -- dispatch inside _release_unit_model stacks the card by the length of
     -- this very list (Bridge.move_card_to_discard), so releasing first would
     -- land it on top of the card already there.
-    table.insert(State.players[unit.owner].discard, unit.card_name)
+    -- S220: an Everlasting Heart carrier's card goes to its owner's hand instead.
+    local card_dest = to_hand and "hand" or "discard"
+    if to_hand then
+        table.insert(State.players[unit.owner].hand, unit.card_name)
+    else
+        table.insert(State.players[unit.owner].discard, unit.card_name)
+    end
 
     -- Release both physicals: the model parks at its tray slot, NOT destroyed
     -- — the card is going to the discard and can come back from there — and
-    -- the physical card follows its logical copy onto the discard pile.
-    Spells._release_unit_model(unit, "discard")
+    -- the physical card follows its logical copy onto the discard pile (or
+    -- into the hand).
+    Spells._release_unit_model(unit, card_dest)
+    if to_hand and Combat and Combat.say_heart_return then
+        -- No mastery clause: Gift of Flesh pays its own half award after this.
+        Combat.say_heart_return(unit.owner, unit.card_name, nil)
+    end
 
     -- 🔴 S44 FIX ROUND 1, FOUND LIVE: THE CASTER CAN EAT ITSELF, and until now
     -- that froze the table. "Choose an ally you own" admits the ACTIVE unit, so
@@ -14450,7 +14468,12 @@ function Spells._register_quicken_tracking()
         source_id = "spells_quicken_discard",
         priority = 1,
     })
-    Events.on("on_unit_defeated", function()
+    Events.on("on_unit_defeated", function(data)
+        -- S220: an Everlasting Heart carrier's card goes to its owner's hand: no
+        -- unit card entered a discard pile.
+        if type(data) == "table" and data.returns_to_hand then
+            return
+        end
         if State.current_activation then
             State.current_activation.unit_discarded_this_activation = true
         end
