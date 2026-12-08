@@ -56,6 +56,7 @@ Game.MODULES = {
     "effects.pack_spells_a",
     "effects.pack_spells_b",
     "effects.nartak_spells",
+    "effects.jonru_spells",
     "effects.legacies",
     "effects.skills",
     "effects.mystic_reverberation",

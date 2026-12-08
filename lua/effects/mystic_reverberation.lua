@@ -197,6 +197,9 @@ MysticReverberation.CLASS = {
     ["Break the Striga"] = "swap", -- the same; X is read at that attack
     ["Ritual of the Bloodfruit"] = "swap", -- owned allies only (Raptor's Lift's)
     ["Speak no Evil"] = "no_unit", -- the enemy actor (Curse of Lethargy's shape)
+    -- S218 (effects/jonru_spells.lua): the Mad Jonru deck's swifts.
+    ["Chimer Improvement"] = "swap", -- the ally (slot 1); the ability (slot 2) is kept
+    ["Body Harvest"] = "no_unit", -- a card from the discard, a card from the deck
 }
 
 ---S78: spells whose every UNIT answer is a victim of one shared effect, not a

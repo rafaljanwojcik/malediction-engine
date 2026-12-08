@@ -5943,6 +5943,10 @@ do
         ["Warana"] = "buffs only an attack made this activation",
         ["Break the Striga"] = "buffs only an attack made this activation",
         ["Ritual of the Bloodfruit"] = "buffs only the activation it is played in",
+        -- S218 (Mad Jonru stage 8): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard; the
+        -- quiet-point arm M7.jonru_quiet_plan).
+        ["Chimer Improvement"] = "an ability for this activation only",
+        ["Body Harvest"] = "banishes a card of yours; its value is the deck search",
         -- S209 (Nar'Tak stage 14): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
         ["Triumph Over Weakness"] = "defeats an ally you own (the opponent gains its cost in mastery)",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
@@ -6998,9 +7002,14 @@ do
                     rank = 0
                 elseif HEAL_EFFECTS[def.effect] and Bot.spell_exclusion(name) == nil and _spell_live(pk, def) then
                     rank = 1
-                elseif M7.quiet_plan(pk, ctx, name, def) or M7.hates_sake_plan(pk, def) then
+                elseif
+                    M7.quiet_plan(pk, ctx, name, def)
+                    or M7.hates_sake_plan(pk, def)
+                    or M7.jonru_quiet_plan(pk, ctx, name)
+                then
                     -- S100 (key "somber_quiet", Hard): after a kill and a heal.
                     -- S209 (key "plan_gaps", Normal and Hard): For Hate's Sake quickened.
+                    -- S218 (key "plan_gaps", Normal and Hard): Chimer Improvement, Body Harvest.
                     rank = 2
                 end
                 if
@@ -7029,7 +7038,7 @@ do
                         and (M7.quiet_plan(pk, ctx, best, Spells.DEFINITIONS[best]) or M7.hates_sake_plan(
                             pk,
                             Spells.DEFINITIONS[best]
-                        ))
+                        ) or M7.jonru_quiet_plan(pk, ctx, best))
                     or nil,
             }
     end
@@ -7096,6 +7105,9 @@ do
         -- S202 (Nar'Tak stage 5): no target, every other unit nearby
         -- (Bot.tremor_gain gates it); the menu places it (Bot.decision_answers).
         ["Tremor"] = "area",
+        -- S216 (Mad Jonru stage 6): only with a plan (Bot.graft_plan), whose
+        -- picks answer the walk's four slots; the menu places it.
+        ["Graft"] = "graft",
     }
 
     ---S202: what Tremor would do from where `uid` stands, for seat `pk`, over
@@ -7175,6 +7187,68 @@ do
         end
         table.sort(out)
         return out
+    end
+
+    ---S216: how much better `ally_id` attacks with Graft `use` (a stat use) than
+    ---with its own stat: POW 2 a point of the hit number + 1 of the graze, ACC
+    ---2 a point, RNG 4 when the ally has nothing to attack without it. 0 for
+    ---anything else (SPD and the abilities: the bot does not plan them).
+    ---@param ally_id string
+    ---@param use table
+    ---@return number
+    function Bot.graft_gain(ally_id, use)
+        if type(use) ~= "table" or use.kind ~= "stat" then
+            return 0
+        end
+        local function eff(stat)
+            return tonumber(Combat.effective_stat(ally_id, stat)) or 0
+        end
+        if use.stat == "pow" then
+            return 2 * ((tonumber(use.hit) or 0) - eff("pow_hit")) + ((tonumber(use.graze) or 0) - eff("pow_graze"))
+        elseif use.stat == "acc" then
+            return 2 * ((tonumber(use.value) or 0) - eff("acc"))
+        elseif use.stat == "rng" then
+            local ok, own = pcall(Phases._get_granted_attack_targets, ally_id)
+            return (ok and type(own) == "table" and #own == 0) and 4 or 0
+        end
+        return 0
+    end
+
+    ---S216: the Graft the bot makes with `uid` for seat `pk`, or nil: `{ pile, card, use, ally, score }` over the
+    ---engine's own lists (APSkills.graft_piles / _cards / _uses / _allies: each pick is one the walk offers). A
+    ---stat for an attack only (Bot.graft_gain at least 2); a discard card before a hand card, and a hand card only
+    ---when the seat cannot afford it now (its echo cost above the echo). Deterministic (the lists are ordered;
+    ---the first best wins), so each slot prompt recomputes the same plan.
+    ---@param uid string
+    ---@param pk string
+    ---@return table|nil
+    function Bot.graft_plan(uid, pk)
+        local p = State.players and State.players[pk]
+        if not (p and APSkills and APSkills.graft_piles) then
+            return nil
+        end
+        local echo = tonumber(p.echo) or 0
+        local best, best_score = nil, 1
+        for _, pile in ipairs(APSkills.graft_piles(uid, pk)) do
+            for _, card in ipairs(APSkills.graft_cards(uid, pk, pile)) do
+                local c = CARD_DB and CARD_DB[card]
+                local spare = pile == "discard" or (c and (tonumber(c.echo_cost) or 0) > echo)
+                if spare then
+                    for _, use in ipairs(APSkills.graft_uses(card)) do
+                        if use.kind == "stat" and use.stat ~= "spd" then
+                            for _, aid in ipairs(APSkills.graft_allies(uid, use)) do
+                                local score = Bot.graft_gain(aid, use) - ((pile == "hand") and 0.5 or 0)
+                                if score > best_score then
+                                    best_score = score
+                                    best = { pile = pile, card = card, use = use.key, ally = aid, score = score }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
     end
 
     ---S204: the spell Discharge Spell would discard for `pk` -- the least
@@ -7326,7 +7400,9 @@ do
             local ok_use, use = pcall(APSkills.can_use_skill, uid, name)
             if kind and ok_use and type(use) == "table" and use.valid then
                 local def = APSkills.DEFINITIONS[name]
-                local targets = (def.target_filter or def.slots or Phases._skill_needs_target(def))
+                -- (S216: Graft's walk is planned whole by Bot.graft_plan, never by its targets)
+                local targets = kind ~= "graft"
+                        and (def.target_filter or def.slots or Phases._skill_needs_target(def))
                         and Bot.skill_targets(uid, name)
                     or nil
                 if kind == "attack" then
@@ -7411,6 +7487,12 @@ do
                     local g = Bot.tremor_gain(uid, pk)
                     if g.enemies > 0 and not g.own_seeker and g.value > 0 and (g.defeats > 0 or g.enemy > g.own) then
                         table.insert(out, { name = name, kind = kind })
+                    end
+                elseif kind == "graft" then
+                    -- S216: the planned Graft; its ally rides the entry (the walk's last slot).
+                    local plan = Bot.graft_plan(uid, pk)
+                    if plan then
+                        table.insert(out, { name = name, kind = kind, target_id = plan.ally })
                     end
                 elseif kind ~= "charge" and (targets == nil or #targets > 0) and _utility_ok(uid, pk, def) then
                     -- (S201: kind "charge", Rushdown, is offered on the menu's charges -- add_charges -- never here)
@@ -9546,8 +9628,12 @@ do
         local points = {}
         -- S202: an area skill (Tremor) that passed its gate.
         local areas = {}
+        -- S216: a planned Graft.
+        local grafts = {}
         for _, e in ipairs(skills) do
-            if e.kind == "attack" then
+            if e.kind == "graft" then
+                table.insert(grafts, e)
+            elseif e.kind == "attack" then
                 table.insert(offence, { target_id = e.target_id, skill = e, rank = 0 })
             elseif e.kind == "area" then
                 table.insert(areas, e)
@@ -9596,6 +9682,18 @@ do
             end
             return (a.skill and a.skill.name or "") < (b.skill and b.skill.name or "")
         end)
+        -- S216: a planned Graft (an ally's better attack for 1 AP) comes before the unit's own attacks while the
+        -- unit keeps an AP to attack with after it (2 AP, not engaged: it would provoke), or when it has no attack
+        -- of its own; otherwise after them (below). It stands in for an attack when gating the utilities.
+        local graft_first = #offence == 0 or (ap_left >= 2 and not engaged)
+        local function add_grafts()
+            for _, e in ipairs(grafts) do
+                table.insert(out, _skill_answer(uid, e, tried[_tried_key("skill", e.name)]))
+            end
+        end
+        if graft_first then
+            add_grafts()
+        end
         -- S82 F-5: only an UNTRIED attack skill stands in for the plain attack
         -- when gating the charge and the utilities; a refused one does not.
         local skill_attacks = 0
@@ -9612,6 +9710,14 @@ do
                     value = { action = "attack", target_id = a.target_id, attack_type = a.attack_type },
                     label = "attack " .. tostring(a.target_id),
                 })
+            end
+        end
+        if not graft_first then
+            add_grafts()
+        end
+        for _, e in ipairs(grafts) do
+            if not tried[_tried_key("skill", e.name)] then
+                skill_attacks = skill_attacks + 1
             end
         end
         -- A charge spends the whole activation, so it is offered only at full AP
@@ -17335,6 +17441,17 @@ do
             end
             return {}
         end
+        -- S216: Graft's ally -- the plan's, or nothing.
+        local gdef = splan and APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[splan.skill_name]
+        if gdef and gdef.graft then
+            local gp = Bot.graft_plan(splan.unit_id, pk)
+            for _, id in ipairs(_offered_ids(ctx)) do
+                if gp and id == gp.ally then
+                    return { _v({ target_id = id }, "graft ally " .. tostring(id)) }
+                end
+            end
+            return {}
+        end
         local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[name]
         -- M7 (S96, M7-G2 / L2): a Hard override's planned unit for THIS slot
         -- (matched by the slot's prompt), or nothing; a slot it did not plan
@@ -17627,6 +17744,19 @@ do
         end
         -- S204: Discharge Spell's spell pick -- the least valuable first (Bot.discharge_fodder's order).
         local skdef = splan and APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[splan.skill_name]
+        -- S216: Graft's pile, card and use -- the plan's (recomputed: the walk changes nothing until it resolves);
+        -- with no plan, or a pick not offered, nothing (the generic cancel backs out of the walk).
+        if skdef and skdef.graft then
+            local gp = Bot.graft_plan(splan.unit_id, d.player_key)
+            for _, v in ipairs(_option_values(d.context)) do
+                if gp and (v == gp.pile or v == gp.card or v == gp.use) then
+                    local a = _v({ card_name = v }, "graft " .. tostring(v))
+                    a.repeatable = true
+                    return { a }
+                end
+            end
+            return out
+        end
         if skdef and skdef.discard_spell and Bot._M6S3 then
             for _, v in ipairs(Bot._M6S3.discard_order(d.player_key, _option_values(d.context))) do
                 table.insert(out, _v({ card_name = v }, "discard " .. tostring(v)))
@@ -21981,6 +22111,22 @@ do
         return out
     end
 
+    ---S217: Feverish Study's discard (a `jinx_discard` marked `feverish`, Malwat Cauldron): the least valuable card
+    ---of the hand (S3.discard_order). A Jinx discard, and an Easy seat, keep the generic answer (the last card).
+    Bot.SPECIFIC.jinx_discard = function(d)
+        local ctx = type(d) == "table" and d.context or nil
+        local pk = d and d.player_key
+        if not (type(ctx) == "table" and ctx.feverish) or Bot.is_easy(pk) then
+            return {}
+        end
+        local hand = (State.players[pk] and State.players[pk].hand) or {}
+        local pick = S3.discard_order(pk, hand)[1]
+        if pick == nil then
+            return {}
+        end
+        return { _v({ card_name = pick }, "Feverish Study: discard " .. tostring(pick)) }
+    end
+
     ---Enforce Balance (SpellsSwift.bot_enforce_discard): the least valuable.
     function S3.enforce_discard(pk, names)
         if Bot.is_easy(pk) or type(names) ~= "table" or #names == 0 then
@@ -23720,6 +23866,8 @@ do
         ["Cleave"] = "finisher",
         ["Clumsy"] = "cannot_claim",
         ["Command Beast"] = "commander",
+        -- S216 (Mad Jonru, Chimer Fleshgrafter): banish a unit card, an ally within 3" acts with its stat or ability.
+        ["Graft"] = "commander",
         ["Convoke Fallen"] = "death_effect",
         ["Counterattack"] = "front",
         ["Curse"] = "hostile_aura",
@@ -32353,6 +32501,141 @@ do
         M7.CAST_PLANS[entry[1]] = function(pk, uid)
             return plan(pk, uid)
         end
+    end
+
+    -- ---- S218 (Mad Jonru stage 8): Chimer Improvement and Body Harvest ----
+
+    ---S218: the least chance that the active enemy's attack now defeats an ally before the bot spends Chimer
+    ---Improvement's Resistance 2 on that ally at a quiet point.
+    Bot.CHIMER_MIN_KILL = 0.25
+
+    ---S218: the level `uid` holds of `skill` (0 for none).
+    local function _level_of(uid, skill)
+        local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, skill)
+        return tonumber(lv) or 0
+    end
+
+    ---S218 Chimer Improvement on the bot's OWN activation (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): Berserk 2
+    ---on the ACTIVE unit when it can attack an enemy now and its health is half its HP or lower (Berserk's condition:
+    ---the +2 POW lands on that attack), unless it already holds Berserk 2 or more.
+    ---@return table|nil { picks = { [1] = uid }, cards = { [2] = "Berserk" }, why }
+    function PP.chimer_plan(pk, uid)
+        local u = State.units[uid]
+        if not (u and _own(u, pk)) or #PP.attack_now(pk, uid) == 0 then
+            return nil
+        end
+        local hp = tonumber(u.max_health) or tonumber(u.stats and u.stats.hp) or 0
+        local health = tonumber(u.health) or 0
+        if hp <= 0 or health > hp / 2 or _level_of(uid, "Berserk") >= 2 then
+            return nil
+        end
+        return { picks = { [1] = uid }, cards = { [2] = "Berserk" }, why = "chimer: berserk 2 before attacking" }
+    end
+
+    ---S218 Chimer Improvement at the opponent's quiet point: Resistance 2 on the bot's own unit the ACTIVE enemy can
+    ---attack now with the highest chance of defeating it (at least Bot.CHIMER_MIN_KILL; Bot.attack_profile's p_kill),
+    ---unless it already holds Resistance 2 or more. Ties: the lower id.
+    ---@return table|nil
+    function PP.chimer_quiet_plan(pk, ctx)
+        local active = ctx and ctx.unit_id
+        local e = active and State.units[active]
+        local act = State.current_activation
+        if not (e and not _own(e, pk) and act and act.unit_id == active and (tonumber(act.ap) or 0) >= 1) then
+            return nil
+        end
+        local best, best_p = nil, nil
+        for _, t in ipairs(_attack_targets(active)) do
+            local tid = type(t) == "table" and (t.unit_id or t.target_id) or t
+            local u = tid and State.units[tid]
+            if u and u.owner == pk and _level_of(tid, "Resistance") < 2 then
+                local kind = type(t) == "table" and t.attack_type or "melee"
+                local prof = Bot.attack_profile(active, tid, kind)
+                local p = prof and tonumber(prof.p_kill) or 0
+                if
+                    p >= Bot.CHIMER_MIN_KILL
+                    and (best == nil or p > best_p or (p == best_p and tostring(tid) < tostring(best)))
+                then
+                    best, best_p = tid, p
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        return {
+            picks = { [1] = best },
+            cards = { [2] = "Resistance" },
+            why = "chimer: resistance 2 on " .. tostring(best) .. " (p_kill " .. string.format("%.2f", best_p) .. ")",
+        }
+    end
+
+    ---S218 Body Harvest (key "plan_gaps", Normal and Hard; M7.CAST_PLANS and the quiet point): when a unit card of the
+    ---bot's own that was defeated this activation is in its discard pile and its deck holds a unit card that answers
+    ---the search (JonruSpells.harvest_match) -- the costliest such card (then by name); over every fallen card, the
+    ---best find. No find: no cast (the banish alone is not worth 2 echo).
+    ---@return table|nil { cards = { [1] = fallen, [2] = find }, value, why }
+    function PP.harvest_plan(pk)
+        if not JonruSpells then
+            return nil
+        end
+        local p = State.players[pk] or {}
+        local best_f, best_c, best_cost = nil, nil, nil
+        local seen = {}
+        for _, f in ipairs(p.discard or {}) do
+            if not seen[f] and JonruSpells.harvest_fallen(pk, f) then
+                seen[f] = true
+                for _, c in ipairs(p.deck or {}) do
+                    if JonruSpells.harvest_match(f, c) then
+                        local cost = tonumber(CARD_DB[c] and CARD_DB[c].echo_cost) or 0
+                        if
+                            best_c == nil
+                            or cost > best_cost
+                            or (cost == best_cost and (c < best_c or (c == best_c and f < best_f)))
+                        then
+                            best_f, best_c, best_cost = f, c, cost
+                        end
+                    end
+                end
+            end
+        end
+        if not best_c then
+            return nil
+        end
+        return {
+            cards = { [1] = best_f, [2] = best_c },
+            value = best_cost,
+            why = "body harvest: " .. best_f .. " for " .. best_c,
+        }
+    end
+
+    M7.KEYED_CASTS["Chimer Improvement"] = "plan_gaps"
+    M7.NORMAL_CASTS["Chimer Improvement"] = true
+    M7.CAST_PLANS["Chimer Improvement"] = function(pk, uid)
+        return PP.chimer_plan(pk, uid)
+    end
+    M7.KEYED_CASTS["Body Harvest"] = "plan_gaps"
+    M7.NORMAL_CASTS["Body Harvest"] = true
+    M7.CAST_PLANS["Body Harvest"] = function(pk)
+        return PP.harvest_plan(pk)
+    end
+
+    ---S218: the quiet-point plan (Bot.proactive_swift_choice, rank 2) for Chimer Improvement and Body Harvest, at a
+    ---Normal or Hard seat with key "plan_gaps" on. nil for every other card.
+    ---@return table|nil
+    function M7.jonru_quiet_plan(pk, ctx, name)
+        if name ~= "Chimer Improvement" and name ~= "Body Harvest" then
+            return nil
+        end
+        if Bot.is_easy(pk) or not Bot.tuned(pk, "plan_gaps") then
+            return nil
+        end
+        local ok, plan
+        if name == "Chimer Improvement" then
+            ok, plan = pcall(PP.chimer_quiet_plan, pk, ctx)
+        else
+            ok, plan = pcall(PP.harvest_plan, pk)
+        end
+        return ok and type(plan) == "table" and plan or nil
     end
 
     ---S209 Triumph Over Weakness: an ally at or under this share of its max health is DAMAGED (worth trading).

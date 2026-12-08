@@ -194,6 +194,15 @@ CARD_SPAWN_DB["Bloodfrenzy Berserker"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Body Harvest"] = {
+    card_id = 92818,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Boneclaw Raider"] = {
     card_id = 17520,
     sheet_id = 175,
@@ -280,6 +289,24 @@ CARD_SPAWN_DB["Chaotic Bargain"] = {
     sheet_id = 173,
     sheet_key = "173",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/15904444586420741941/0E0F502744239A27787A615430DA71064E10E3F1/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Chimer Fleshgrafter"] = {
+    card_id = 92811,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Chimer Improvement"] = {
+    card_id = 92815,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,

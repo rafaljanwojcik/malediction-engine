@@ -21,6 +21,7 @@ require("effects.spells_swift")
 require("effects.pack_spells_a")
 require("effects.pack_spells_b")
 require("effects.nartak_spells")
+require("effects.jonru_spells")
 require("effects.legacies")
 require("effects.skills")
 require("effects.necrophage")
@@ -56,11 +57,13 @@ describe("Card Coverage Validation", function()
         -- Speak no Evil (S208) + For Hate's Sake and Triumph Over Weakness (S209)
         -- + Liastrum Mindcage and Tormented Head (S211) + Corpseleech, Abyssal Hybrid and Preserved Atrocity (S212)
         -- + Jonru's Collector (S213) + Experiment 2, Alekia (S214) + Epitaph Librarian (S215)
+        -- + Mad Jonru, Starving Maw and Chimer Fleshgrafter (S216) + Malwat Cauldron (S217)
+        -- + Chimer Improvement and Body Harvest (S218)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(237, count)
+        assert.are.equal(242, count)
     end)
 
     it("every spell card has a Spells.DEFINITIONS entry", function()

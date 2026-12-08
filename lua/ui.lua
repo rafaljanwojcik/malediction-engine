@@ -3349,6 +3349,8 @@ function UI_Decision.waiting_text(owner_pk)
             doing = "choosing which ally attacks with Bloodboil"
         elseif actx.source == "Stone's Dominance" then
             doing = "deciding whether to draw a card (Stone's Dominance)"
+        elseif actx.source == "Salvage the Flesh" then
+            doing = "choosing which ally recovers 2 health (Salvage the Flesh)"
         elseif not name then
             return UI_Decision.WAITING_GENERIC_TEXT
         else
@@ -7303,7 +7305,18 @@ function UI_Decision._show_jinx_discard(d)
     -- rebuilt without the alias (a scripted resolve, or a future raiser).
     local hand = ctx.hand or (State.players[d.player_key] and State.players[d.player_key].hand) or {}
 
-    _show_hud_prompt("JINX — " .. source .. " was defeated: you MUST discard a card.", "Discard last card", nil)
+    if ctx.feverish then
+        -- S217: Malwat Cauldron's Feverish Study rides this prompt.
+        _show_hud_prompt(
+            "FEVERISH STUDY — "
+                .. tostring(ctx.units_in_discard or 0)
+                .. " unit(s) in your discard pile (2 or less): you MUST discard a card.",
+            "Discard last card",
+            nil
+        )
+    else
+        _show_hud_prompt("JINX — " .. source .. " was defeated: you MUST discard a card.", "Discard last card", nil)
+    end
     local rendered = UI_Decision._show_card_pick_panel("DISCARD A CARD", hand, { decision_type = "jinx_discard" })
     if not rendered then
         -- Panel painted nothing (empty hand — the engine guards against

@@ -166,15 +166,17 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- S207: Guise of the Videre is supported now; the test names Mad Jonru's legacy, Malwat Cauldron (92825).
         -- S208: Warana is supported now; the test names For Hate's Sake (18800), still unsupported.
         -- S209: For Hate's Sake is supported now (every Nar'Tak card is); the test names Mad Jonru's Lobotomy
-        -- (92800 / 92801), still unsupported.
+        -- (92800 / 92801), still unsupported. S217: Malwat Cauldron is supported now; the test names
+        -- Expropriate (92821).
         assert.is_table(CARD_DB["Warana"])
         assert.is_table(CARD_DB["For Hate's Sake"])
         assert.is_nil(CARD_DB["Lobotomy"])
-        assert.is_nil(CARD_DB["Malwat Cauldron"])
+        assert.is_nil(CARD_DB["Expropriate"])
+        assert.is_table(CARD_DB["Malwat Cauldron"])
         assert.are.equal("For Hate's Sake", CARD_ID_MAP[18800])
         assert.are.equal("Lobotomy", CARD_ID_MAP[92800])
         assert.are.equal("Lobotomy", CARD_ID_MAP[92801])
-        assert.are.equal("Malwat Cauldron", CARD_ID_MAP[92825])
+        assert.are.equal("Expropriate", CARD_ID_MAP[92821])
         assert.is_table(CARD_DB["Nar'Tak Bluebane"])
         assert.is_table(CARD_DB["Guise of the Videre"])
         local contained = {
@@ -182,7 +184,7 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
             { CardID = 92801, GUID = "b2", Nickname = "" },
             { CardID = 18800, GUID = "b5", Nickname = "" },
             { CardID = 19400, GUID = "b4", Nickname = "" },
-            { CardID = 92825, GUID = "b3", Nickname = "" },
+            { CardID = 92821, GUID = "b3", Nickname = "" },
         }
         local red = make({
             type = "Deck",
@@ -209,7 +211,8 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.is_truthy(hits[1]:find("Lobotomy x2", 1, true))
         assert.is_nil(hits[1]:find("Warana", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("For Hate's Sake", 1, true), "a supported card is not named")
-        assert.is_truthy(hits[1]:find("Malwat Cauldron", 1, true))
+        assert.is_truthy(hits[1]:find("Expropriate", 1, true))
+        assert.is_nil(hits[1]:find("Malwat Cauldron", 1, true), "a supported card is not named")
         assert.is_nil(hits[1]:find("with no name", 1, true))
     end)
 
@@ -334,9 +337,11 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.are.equal(1, #lines_with("instead of on its legacy asset slot"))
     end)
 
-    it("Mad Jonru's bag's unknown legacy (Malwat Cauldron): Red is told it starts with 0 echo", function()
+    it("a bag with an unknown card and no legacy: Red is told it starts with 0 echo", function()
         -- S212: Corpseleech (92826) is supported now; the second card is Lobotomy (92800), still unsupported.
-        local red = bag({ 92825, 92800 })
+        -- S217: Malwat Cauldron (92825) is supported now, so the bag holds no legacy at all (the warning cannot tell
+        -- an unknown legacy from any other unknown card: it speaks when the seat has none).
+        local red = bag({ 92800 })
         _G.getAllObjects = function()
             return { red }
         end
@@ -346,6 +351,19 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         assert.is_nil(State.players.player1.legacy_card)
         assert.are.equal(0, State.players.player1.echo)
         assert.are.equal(1, #lines_with("Red has no supported legacy, so Red starts with 0 echo."))
+    end)
+
+    it("Mad Jonru's bag's legacy is supported now (S217): no 'no supported legacy' line", function()
+        local red = bag({ 92825, 92800 })
+        _G.getAllObjects = function()
+            return { red }
+        end
+
+        Setup.populate_decks_from_table()
+
+        assert.are.equal(20, CARD_DB["Malwat Cauldron"].echo_cost)
+        assert.are.equal(0, #lines_with("no supported legacy"))
+        assert.are.equal(1, #lines_with("does not support yet"), "Lobotomy still is")
     end)
 
     it("does not fail when the card database is not loaded", function()

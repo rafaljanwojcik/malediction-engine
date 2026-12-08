@@ -12954,7 +12954,12 @@ function Phases._prompt_mirrored_skill(entry, def, continue)
     Actions.execute_granted_ap_action(uid, "skill", { skill_name = skill_name }, function(result)
         if type(result) == "table" and result.valid == false and printToAll then
             printToAll(
-                "Arcane Mirroring: " .. _safe_scalar(skill_name) .. " refused: " .. _safe_scalar(result.reason),
+                -- S216: Graft lends a skill the same way (`entry.source`).
+                tostring(entry.source or "Arcane Mirroring")
+                    .. ": "
+                    .. _safe_scalar(skill_name)
+                    .. " refused: "
+                    .. _safe_scalar(result.reason),
                 REFUSAL_AMBER
             )
         end
@@ -15069,10 +15074,12 @@ function Phases._do_refresh()
     -- never even reached -- the same rule as Endgame.check_immediate_loss's
     -- both-flags branch, applied where the flags would have been set one at
     -- a time.
-    if
-        #State.players.player1.deck < Config.CARDS_DRAWN_PER_REFRESH
-        and #State.players.player2.deck < Config.CARDS_DRAWN_PER_REFRESH
-    then
+    -- S217 (Feverish Study): each seat draws its own count, and the both-short check reads it.
+    local function draws_for(pk)
+        local extra = (Legacies and Legacies.extra_refresh_draws and Legacies.extra_refresh_draws(pk)) or 0
+        return Config.CARDS_DRAWN_PER_REFRESH + extra
+    end
+    if #State.players.player1.deck < draws_for("player1") and #State.players.player2.deck < draws_for("player2") then
         State.players.player1.deck_empty_loss = true
         State.players.player2.deck_empty_loss = true
         if Endgame and Endgame.resolve_both_short then
@@ -15087,9 +15094,9 @@ function Phases._do_refresh()
             break
         end
         if Bridge and Bridge.draw_cards then
-            Bridge.draw_cards(player_key, Config.CARDS_DRAWN_PER_REFRESH)
+            Bridge.draw_cards(player_key, draws_for(player_key))
         else
-            for _ = 1, Config.CARDS_DRAWN_PER_REFRESH do
+            for _ = 1, draws_for(player_key) do
                 if not Phases._draw_card(player_key) then
                     break
                 end
@@ -15108,10 +15115,19 @@ function Phases._do_refresh()
     -- Without the auto-advance the round stalled in refresh: challenger
     -- pass / contest resolution would just call back into a no-op, leaving
     -- the player to manually click Advance Phase to escape.
-    if Bidding and Bidding.start_initiative_bid then
-        Bidding.start_initiative_bid(function()
-            Phases.advance()
-        end)
+    -- S217 (Feverish Study): a seat that owes its discard discards first (Legacies.drain_feverish_discards).
+    local function bid()
+        if Bidding and Bidding.start_initiative_bid then
+            Bidding.start_initiative_bid(function()
+                Phases.advance()
+            end)
+        end
+    end
+    if Legacies and Legacies.feverish_mark_discards then
+        Legacies.feverish_mark_discards()
+        Legacies.drain_feverish_discards(bid)
+    else
+        bid()
     end
     -- When Bidding isn't loaded (busted specs), the phase stays in "refresh"
     -- and the test driver advances manually via Phases.advance().

@@ -8734,6 +8734,13 @@ function Spells.note_banished(by, cards, opts)
             printToAll("[Echoing] failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
         end
     end
+    -- S217: Salvage the Flesh (Malwat Cauldron) reads the same report.
+    if Legacies and Legacies.salvage_on_banished then
+        local ok, err = pcall(Legacies.salvage_on_banished, ev)
+        if not ok and printToAll then
+            printToAll("[Salvage the Flesh] failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
+        end
+    end
     return ev
 end
 
@@ -8822,6 +8829,10 @@ end
 ---       "hand" (the default) for every abort exit
 ---@return boolean moved
 local function _banish_plundered(player_key, opponent, spell_name, resting_pile, source)
+    -- S216 (L3): an owner with no banish pile is refused BEFORE the card leaves the caster's pile (it was lost).
+    if not State.can_banish_to(opponent) then
+        return false
+    end
     local moved = _take_plundered_out(player_key, spell_name, resting_pile)
     if moved then
         State.banish_cards(player_key, opponent, spell_name, { from = "discard", source = source or "Spell Plunder" })

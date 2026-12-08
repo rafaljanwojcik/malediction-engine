@@ -575,6 +575,14 @@ function State.bot_undriven(player_key)
     return State.bot_picks(player_key) and State._bot_driving ~= true
 end
 
+---S216 (leftover L3): can `owner` take a card into its banish pile (a seat with a player record)? A caller that
+---takes the card out of a pile before State.banish_cards asks this first, so an unknown owner loses no card.
+---@param owner any
+---@return boolean
+function State.can_banish_to(owner)
+    return type(owner) == "string" and type(State.players) == "table" and type(State.players[owner]) == "table"
+end
+
 ---S215 fix round (Mad Jonru stages 3-5, review B1): THE ONE WRITER that adds cards to a banish pile. It puts each
 ---card on `owner`'s banish pile and reports the banish through the seam (Spells.note_banished: Echoing, Salvage the
 ---Flesh, the game log, the harness counters), one event for all the cards. Every engine banish goes through here;
@@ -587,13 +595,15 @@ end
 ---@param owner string the seat whose banish pile takes the cards
 ---@param cards string|string[]
 ---@param opts table|nil `{ from, source, defeated, settle, unit_id, report }` (see Spells.note_banished)
----@return table|nil ev the seam's event (nil: nothing banished, or no report)
+---@return table|false|nil ev the seam's event (nil: nothing banished, or no report; false: `owner` is no seat, so
+---  nothing was written -- S216, a caller that took the card out first must put it back, or ask
+---  State.can_banish_to before taking it)
 function State.banish_cards(by, owner, cards, opts)
     opts = type(opts) == "table" and opts or {}
-    local pdata = owner and State.players and State.players[owner]
-    if type(pdata) ~= "table" then
-        return nil
+    if not State.can_banish_to(owner) then
+        return false
     end
+    local pdata = State.players[owner]
     local list = {}
     if type(cards) == "string" then
         list[1] = cards

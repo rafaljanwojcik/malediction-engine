@@ -177,6 +177,17 @@ APSkills.DEFINITIONS = {
         attack_kind = "any",
         discard_spell = true,
     },
+    ["Graft"] = {
+        -- S216 (Mad Jonru stage 6: Mad Jonru, Starving Maw; Chimer Fleshgrafter): "Banish a unit from your hand or
+        -- discard pile and choose one of its abilities or stats. If you do, another ally you own within 3"
+        -- performs an action of up to 1AP using the chosen ability or stat." The walk (APSkills.skill_slots
+        -- "graft"): the pile, the unit card, what to use, the ally; the resolver banishes the card and drives the
+        -- ally's action at once (APSkills.graft_*). Not usable when no walk can finish (APSkills.can_use_skill).
+        ap_cost = 1,
+        effect = "graft",
+        slots = "graft",
+        graft = true,
+    },
     ["Demand Spell"] = {
         -- S205 (Nar'Tak stage 8, Helena, Bane of the Striga): "This unit
         -- performs a melee attack. Before resolving damage, the defender's
@@ -393,6 +404,15 @@ function APSkills.can_use_skill(unit_id, skill_name)
         end
         if not any then
             return { valid = false, reason = "no valid target" }
+        end
+    end
+
+    -- S216: Graft is usable only when a whole walk can finish: a unit card in the hand or discard pile with a use
+    -- that another ally the seat owns within 3" can act on (APSkills.graft_piles).
+    if def.graft then
+        local unit = State.units[unit_id]
+        if #APSkills.graft_piles(unit_id, unit and unit.owner) == 0 then
+            return { valid = false, reason = 'no unit card to graft, or no ally within 3" to use it' }
         end
     end
 
@@ -677,6 +697,56 @@ function APSkills.skill_slots(unit_id, skill_name)
                     return ct == "channel" or ct == "swift"
                 end,
                 prompt = skill_name .. " — discard which spell?",
+            },
+        }
+    end
+    if def.slots == "graft" then
+        -- S216: the pile, the unit card, the use, the ally (each list narrowed to what can still finish).
+        local owner = State.units[unit_id] and State.units[unit_id].owner
+        return {
+            {
+                kind = "mode",
+                options = function()
+                    local out = {}
+                    for _, pile in ipairs(APSkills.graft_piles(unit_id, owner)) do
+                        out[#out + 1] = { value = pile, label = APSkills.GRAFT_PILE_WORDS[pile] }
+                    end
+                    return out
+                end,
+                prompt = skill_name .. " — banish a unit card from which pile?",
+            },
+            {
+                kind = "card_name",
+                options = function(answers)
+                    local out = {}
+                    for _, name in ipairs(APSkills.graft_cards(unit_id, owner, answers[1])) do
+                        out[#out + 1] = { value = name, label = name }
+                    end
+                    return out
+                end,
+                prompt = skill_name .. " — banish which unit card?",
+            },
+            {
+                kind = "mode",
+                options = function(answers)
+                    local out = {}
+                    for _, use in ipairs(APSkills.graft_uses(answers[2])) do
+                        if #APSkills.graft_allies(unit_id, use) > 0 then
+                            out[#out + 1] = { value = use.key, label = use.label }
+                        end
+                    end
+                    return out
+                end,
+                prompt = skill_name .. " — use which of its abilities or stats?",
+            },
+            {
+                kind = "unit",
+                filter = "owned_allies",
+                candidate_filter = function(cand, answers)
+                    local use = APSkills.graft_use(answers and answers[2], answers and answers[3])
+                    return use ~= nil and APSkills.graft_ally_ok(unit_id, cand, use)
+                end,
+                prompt = skill_name .. ' — which ally within 3" performs the action?',
             },
         }
     end
@@ -3940,6 +4010,493 @@ end
 -- on_card_discarded fires, nothing is played, Syphon is not offered), then an
 -- attack (melee when in reach, FV-b) that deals N extra damage on every class.
 -- Both answers are checked before the card moves.
+-- =========================================================
+-- S216: Graft (Mad Jonru stage 6; docs/dev/jonru_deck_plan.md rulings 2-6)
+-- =========================================================
+--
+-- "Banish a unit from your hand or discard pile and choose one of its abilities or stats. If you do, another ally
+-- you own within 3" performs an action of up to 1AP using the chosen ability or stat."
+--   * a stat (ACC, POW -- both numbers --, RNG, SPD; never DEF or HP, ruling 2) REPLACES the ally's printed value
+--     for that action, every modifier still applying (ruling 4): a lease on the grant entry, read by
+--     Combat.stat_lease. ACC / POW: an attack (either kind); RNG: a ranged attack; SPD: a move (ruling 3);
+--   * an AP ability of at most 1 AP is the action itself (lent, as Arcane Mirroring lends one); one the granted
+--     loop cannot run (a slot walk, a charge, a picker: APSkills.grant_refusal) is not offered;
+--   * any other ability is a passive: the ally has it (granted) for an action of up to 1 AP (attack, move or one of
+--     its own abilities);
+--   * the ally: another unit the seat OWNS, within 3" with line of effect (Movement.is_within), exhausted or not
+--     (ruling 5), that can take such an action now;
+--   * the banish goes through State.banish_cards (`by` = the seat, `from` = the pile, source "Graft").
+-- The grant is driven at once, inside the skill; the lease and the granted passive end when the action does, with
+-- the activation, and on a reload (APSkills.graft_settle_after_load, from Flow.settle_logical).
+
+APSkills.GRAFT = "Graft"
+APSkills.GRAFT_RANGE = 3
+APSkills.GRAFT_PILE_WORDS = { hand = "Your hand", discard = "Your discard pile" }
+local _GRAFT_STAT_WORDS = { acc = "Accuracy", pow = "Power", rng = "Range", spd = "Speed" }
+local _GRAFT_STATS = { "acc", "pow", "rng", "spd" }
+
+---The unit cards (CARD_DB card_type "unit") in `pk`'s `pile` ("hand" / "discard"), each name once, in pile order.
+---@param pk string|nil
+---@param pile string|nil
+---@return string[]
+function APSkills.graft_pile_units(pk, pile)
+    local out, seen = {}, {}
+    local p = pk and State.players and State.players[pk]
+    if not p or (pile ~= "hand" and pile ~= "discard") then
+        return out
+    end
+    for _, name in ipairs(p[pile] or {}) do
+        local card = type(name) == "string" and CARD_DB and CARD_DB[name]
+        if card and card.card_type == "unit" and not seen[name] then
+            seen[name] = true
+            out[#out + 1] = name
+        end
+    end
+    return out
+end
+
+---What a Graft may use of unit card `name`, in the card's order: its stats (not null; RNG and SPD above 0), then its
+---abilities. Each `{ key, kind = "stat"|"ability"|"passive", stat, value, hit, graze, skill, level, label }`.
+---@param name string|nil
+---@return table[]
+function APSkills.graft_uses(name)
+    local out = {}
+    local card = type(name) == "string" and CARD_DB and CARD_DB[name]
+    if not (card and card.card_type == "unit") then
+        return out
+    end
+    local st = card.stats or {}
+    for _, stat in ipairs(_GRAFT_STATS) do
+        if stat == "pow" then
+            local hit, graze = tonumber(st.power_hit), tonumber(st.power_graze)
+            if hit ~= nil and graze ~= nil then
+                out[#out + 1] = {
+                    key = "stat:pow",
+                    kind = "stat",
+                    stat = "pow",
+                    hit = hit,
+                    graze = graze,
+                    label = "Power " .. hit .. "/" .. graze .. " (an attack)",
+                }
+            end
+        else
+            local field = (stat == "acc" and "accuracy") or (stat == "rng" and "range") or "speed"
+            local v = tonumber(st[field])
+            if v ~= nil and (stat == "acc" or v > 0) then
+                local what = (stat == "spd" and "a move") or (stat == "rng" and "a ranged attack") or "an attack"
+                out[#out + 1] = {
+                    key = "stat:" .. stat,
+                    kind = "stat",
+                    stat = stat,
+                    value = v,
+                    label = _GRAFT_STAT_WORDS[stat] .. " " .. v .. " (" .. what .. ")",
+                }
+            end
+        end
+    end
+    for _, s in ipairs(card.skills or {}) do
+        local def = APSkills.DEFINITIONS[s.name]
+        local level = tonumber(s.level) or 1
+        local shown = s.name .. ((level ~= 1) and (" " .. level) or "")
+        if def then
+            -- an AP ability of at most 1 AP that the granted loop can run (the action itself, ruling 3)
+            if (def.ap_cost or 0) <= 1 and APSkills.grant_refusal(def, 1, { graft = true }) == nil then
+                out[#out + 1] = {
+                    key = "skill:" .. s.name,
+                    kind = "ability",
+                    skill = s.name,
+                    level = level,
+                    label = shown .. " (" .. tostring(def.ap_cost or 0) .. " AP, the action)",
+                }
+            end
+        else
+            out[#out + 1] = {
+                key = "skill:" .. s.name,
+                kind = "passive",
+                skill = s.name,
+                level = level,
+                label = shown .. " (passive, on an action of up to 1 AP)",
+            }
+        end
+    end
+    return out
+end
+
+---The use `key` of card `name` (APSkills.graft_uses), or nil.
+---@param name any
+---@param key any
+---@return table|nil
+function APSkills.graft_use(name, key)
+    for _, use in ipairs(APSkills.graft_uses(name)) do
+        if use.key == key then
+            return use
+        end
+    end
+    return nil
+end
+
+---The lease a stat use puts on the grant entry (Combat.stat_lease), or nil for an ability.
+---@param use table
+---@return table|nil
+function APSkills.graft_lease(use)
+    if type(use) ~= "table" or use.kind ~= "stat" then
+        return nil
+    end
+    if use.stat == "pow" then
+        return { stat = "pow", hit = use.hit, graze = use.graze }
+    end
+    return { stat = use.stat, value = use.value }
+end
+
+---Run `fn` with `lease` on `uid` as a probe (Combat._lease_probe), the query memo set aside (its answers were
+---computed without the lease). Never throws; returns fn's first result, or nil on a throw.
+local function _with_probe(uid, lease, fn)
+    local saved_probe = Combat._lease_probe
+    local memo = Movement and Movement._query_memo
+    if Movement then
+        Movement._query_memo = nil
+    end
+    Combat._lease_probe = { unit_id = uid, lease = lease }
+    local ok, out = pcall(fn)
+    Combat._lease_probe = saved_probe
+    if Movement then
+        Movement._query_memo = memo
+    end
+    return ok and out or nil
+end
+
+---Can `ally_id` be Graft's ally for `user_id` with `use`: another unit the user's seat OWNS (an Entrapped enemy is
+---"just an ally"), not being defeated, within 3" with line of effect, and able to take the action now (ruling 3):
+---ACC / POW an attack (melee and ranged stats not null); RNG a ranged attack with the leased Range; SPD a move (a
+---Speed that is not null); an ability the ally could use as the action (its target, if it needs one); a passive
+---any action. Exhausted allies may (ruling 5).
+---@param user_id string
+---@param ally_id string
+---@param use table
+---@return boolean
+function APSkills.graft_ally_ok(user_id, ally_id, use)
+    local user = State.units[user_id]
+    local ally = State.units[ally_id]
+    if not (user and ally and type(use) == "table") or ally_id == user_id then
+        return false
+    end
+    if ally.owner ~= user.owner then
+        return false
+    end
+    if ally._entrapped_true_owner ~= nil and ally._entrapped_true_owner ~= user.owner then
+        return false
+    end
+    if ally._defeating or (tonumber(ally.health) or 0) <= 0 then
+        return false
+    end
+    if not Movement.is_within(user_id, ally_id, APSkills.GRAFT_RANGE) then
+        return false
+    end
+    if use.kind == "stat" then
+        if use.stat == "spd" then
+            return type(ally.stats and ally.stats.spd) == "number" and not Combat.printed_stat_is_null(ally_id, "spd")
+        end
+        local lease = APSkills.graft_lease(use)
+        if use.stat == "rng" then
+            if not Combat.has_ranged_stats(ally_id) then
+                return false
+            end
+            local list = _with_probe(ally_id, lease, function()
+                return Phases._get_valid_attack_targets_of_type(ally_id, "ranged")
+            end)
+            return type(list) == "table" and #list > 0
+        end
+        if not (Combat.has_melee_stats(ally_id) or Combat.has_ranged_stats(ally_id)) then
+            return false
+        end
+        local list = _with_probe(ally_id, lease, function()
+            return Phases._get_granted_attack_targets(ally_id)
+        end)
+        return type(list) == "table" and #list > 0
+    end
+    if use.kind == "ability" then
+        local def = APSkills.DEFINITIONS[use.skill]
+        if not def or APSkills.grant_refusal(def, 1, { graft = true }) ~= nil then
+            return false
+        end
+        if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(ally_id) then
+            return false
+        end
+        if not Phases._skill_needs_target(def) then
+            return true
+        end
+        local ok, list = pcall(Phases._get_valid_skill_targets, ally_id, use.skill, def)
+        return ok and type(list) == "table" and #list > 0
+    end
+    return use.kind == "passive"
+end
+
+---The allies (ids, sorted) that can act with `use` for `user_id`.
+---@param user_id string
+---@param use table|nil
+---@return string[]
+function APSkills.graft_allies(user_id, use)
+    local out = {}
+    if type(use) ~= "table" then
+        return out
+    end
+    for aid in pairs(State.units) do
+        if APSkills.graft_ally_ok(user_id, aid, use) then
+            out[#out + 1] = aid
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+---The unit cards of `pile` with at least one use some ally can act on.
+---@param user_id string
+---@param pk string|nil
+---@param pile string|nil
+---@return string[]
+function APSkills.graft_cards(user_id, pk, pile)
+    local out = {}
+    for _, name in ipairs(APSkills.graft_pile_units(pk, pile)) do
+        for _, use in ipairs(APSkills.graft_uses(name)) do
+            if #APSkills.graft_allies(user_id, use) > 0 then
+                out[#out + 1] = name
+                break
+            end
+        end
+    end
+    return out
+end
+
+---The piles ("hand", "discard") holding a card Graft can use now.
+---@param user_id string
+---@param pk string|nil
+---@return string[]
+function APSkills.graft_piles(user_id, pk)
+    local out = {}
+    for _, pile in ipairs({ "hand", "discard" }) do
+        if #APSkills.graft_cards(user_id, pk, pile) > 0 then
+            out[#out + 1] = pile
+        end
+    end
+    return out
+end
+
+---The granted-skill source id of a passive Graft lends `ally_id`.
+---@param ally_id string
+---@param skill string
+---@return string
+function APSkills.graft_source(ally_id, skill)
+    return "graft:" .. tostring(ally_id) .. ":" .. tostring(skill)
+end
+
+-- The passive's record (Spells.arm_activation_effect): data = { target_id, temp_source }. The grant lives in the
+-- serialized unit.skills; the record ungrants it at activation end, and on every route that ends an activation
+-- without that event (Raptor's Lift's shape). The resolver drops it as soon as the action ends.
+if Spells and Spells._effect_builders then
+    Spells._effect_base_sid["graft_passive"] = function(d)
+        return tostring(d.temp_source) .. ":cleanup"
+    end
+    Spells._effect_builders["graft_passive"] = function(rec)
+        local d = rec.data
+        if type(d.target_id) ~= "string" or type(d.temp_source) ~= "string" then
+            error("graft_passive record without target_id / temp_source")
+        end
+        Events.on("on_activation_end", function()
+            EffectRegistry.ungrant_skill(d.target_id, d.temp_source)
+        end, { source_id = rec.sid, priority = 3 })
+    end
+    Spells._effect_abandon["graft_passive"] = function(rec)
+        local d = rec.data or {}
+        if type(d.target_id) == "string" and type(d.temp_source) == "string" then
+            EffectRegistry.ungrant_skill(d.target_id, d.temp_source)
+        end
+    end
+end
+
+---End a Graft grant: the lease off, the passive ungranted and its record dropped. Idempotent.
+---@param entry table
+function APSkills.graft_end(entry)
+    if type(entry) ~= "table" or type(entry.graft) ~= "table" then
+        return
+    end
+    entry.lease_done = true
+    local g = entry.graft
+    if g.temp_source then
+        EffectRegistry.ungrant_skill(entry.unit_id, g.temp_source)
+    end
+    if g.sid and Spells and Spells.drop_activation_effect then
+        Spells.drop_activation_effect(g.sid)
+    end
+end
+
+---S216: a reload ends every Graft grant the save caught open (its prompt was lost; Flow skips the door grant and
+---says so): the lease and the lent passive go. Called by Flow.settle_logical, after the records' rehydrate.
+function APSkills.graft_settle_after_load()
+    local act = State.current_activation
+    for _, e in ipairs((type(act) == "table" and act.granted_actions) or {}) do
+        if type(e) == "table" and type(e.graft) == "table" and not e.lease_done then
+            APSkills.graft_end(e)
+        end
+    end
+end
+
+---The chat / game-log name of a unit.
+local function _graft_name(uid)
+    local u = State.units[uid]
+    return tostring((u and u.card_name) or uid)
+end
+
+---Take one copy of `name` out of `pk`'s `pile`. true when taken.
+local function _graft_take(pk, pile, name)
+    local p = State.players[pk]
+    local list = nil
+    if p and pile == "hand" then
+        list = p.hand
+    elseif p and pile == "discard" then
+        list = p.discard
+    end
+    for i, c in ipairs(list or {}) do
+        if c == name then
+            table.remove(list, i)
+            return true
+        end
+    end
+    return false
+end
+
+_skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
+    local pile, card, key, ally_id = targets[1], targets[2], targets[3], targets[4]
+    local unit = State.units[unit_id]
+    local pk = unit and unit.owner
+    local act = State.current_activation
+    local use = APSkills.graft_use(card, key)
+    if not (unit and act and (pile == "hand" or pile == "discard")) then
+        callback({ valid = false, reason = "Graft: no activation or no pile" })
+        return
+    end
+    local held = false
+    for _, name in ipairs(APSkills.graft_pile_units(pk, pile)) do
+        if name == card then
+            held = true
+        end
+    end
+    if not held then
+        callback({ valid = false, reason = "Graft: no such unit card in your " .. tostring(pile) })
+        return
+    end
+    if not use then
+        callback({ valid = false, reason = "Graft: that card has no such ability or stat" })
+        return
+    end
+    if type(ally_id) ~= "string" or not APSkills.graft_ally_ok(unit_id, ally_id, use) then
+        callback({ valid = false, reason = "Graft: that ally cannot act with it" })
+        return
+    end
+    if not State.can_banish_to(pk) or not _graft_take(pk, pile, card) then
+        callback({ valid = false, reason = "Graft: the card could not be banished" })
+        return
+    end
+    State.banish_cards(pk, pk, card, { from = pile, source = APSkills.GRAFT, unit_id = unit_id })
+    -- The physical card follows (after the logical insert: the Bridge stacks by #banish). Physical only.
+    if Bridge then
+        if pile == "discard" and Bridge.move_card_from_discard_to_banish then
+            pcall(Bridge.move_card_from_discard_to_banish, pk, card)
+        elseif pile == "hand" and Bridge.discard_hand_card_by_name then
+            pcall(Bridge.discard_hand_card_by_name, pk, card, { to_banish = true })
+        end
+    end
+    local line = "[Graft] "
+        .. _graft_name(unit_id)
+        .. " banishes "
+        .. tostring(card)
+        .. " from "
+        .. (pile == "hand" and "the hand" or "the discard pile")
+        .. ": "
+        .. _graft_name(ally_id)
+        .. " performs an action using its "
+        .. tostring(use.label)
+    if printToAll then
+        printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+    end
+    if GameLog and GameLog.note then
+        GameLog.note(line)
+    end
+
+    act.granted_actions = act.granted_actions or {}
+    local g = { use = use.key, card = card }
+    local entry = { unit_id = ally_id, door = "graft", label = "GRAFT", source = APSkills.GRAFT, graft = g }
+    local def = nil
+    if use.kind == "stat" then
+        entry.stat_lease = APSkills.graft_lease(use)
+        if use.stat == "spd" then
+            entry.action = "move"
+        else
+            entry.action = "attack"
+            if use.stat == "rng" then
+                entry.attack_type = "ranged"
+            end
+        end
+    elseif use.kind == "ability" then
+        def = APSkills.DEFINITIONS[use.skill]
+        entry.action = "ap_action"
+        entry.ap_budget = (def and def.ap_cost) or 1
+        entry.lent_skill = { name = use.skill, level = use.level }
+        entry.skipped = true
+    else
+        local source = APSkills.graft_source(ally_id, use.skill)
+        EffectRegistry.grant_skill(ally_id, {
+            skill_name = use.skill,
+            source_id = source,
+            level = use.level,
+            source_type = "granted",
+            owner = pk,
+        })
+        g.temp_source = source
+        local rec = Spells
+            and Spells.arm_activation_effect
+            and Spells.arm_activation_effect("graft_passive", { target_id = ally_id, temp_source = source })
+        g.sid = rec and rec.sid or nil
+        entry.action = "ap_action"
+        entry.ap_budget = 1
+        entry.skipped = true
+    end
+    table.insert(act.granted_actions, entry)
+    Events.fire("on_free_action_granted", {
+        unit_id = ally_id,
+        action = entry.action,
+        source = APSkills.GRAFT,
+        graft_use = use.key,
+    })
+
+    local finished = false
+    local function fin()
+        if finished then
+            return
+        end
+        finished = true
+        APSkills.graft_end(entry)
+        if not entry.consumed then
+            entry.skipped = true
+        end
+        entry.closed = true
+        Phases._action_mode = nil
+        local cur = State.current_activation
+        if cur and cur.unit_id and Bridge and Bridge.show_movement_range then
+            pcall(Bridge.show_movement_range, cur.unit_id)
+        end
+        callback({ valid = true })
+    end
+    if entry.action == "attack" then
+        Phases._prompt_granted_attack(entry, fin)
+    elseif entry.action == "move" then
+        Phases._prompt_granted_move(entry, fin)
+    elseif def then
+        Phases._prompt_mirrored_skill(entry, def, fin)
+    else
+        Phases._run_granted_ap_action(entry, fin)
+    end
+end
+
 _skill_resolvers["discharge_spell"] = function(def, unit_id, level, targets, callback)
     local target_id, spell = targets[1], targets[2]
     local unit = State.units[unit_id]

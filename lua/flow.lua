@@ -268,6 +268,11 @@ local function _decision_class(ty, ctx)
     if ty == "proactive_swift_window" and type(ctx) == "table" and Flow.STEP_CLASS[ctx.step] then
         return Flow.STEP_CLASS[ctx.step]
     end
+    -- S217: Feverish Study's discard rides jinx_discard, but its debt is saved (players[pk].feverish_discard_owed)
+    -- and the refresh re-entry raises it again: A.
+    if ty == "jinx_discard" and type(ctx) == "table" and ctx.feverish then
+        return "A"
+    end
     return (ty and Flow.CLASS[ty]) or "B"
 end
 
@@ -675,6 +680,8 @@ local function _door_name(ga)
         return "Arcane Mirroring"
     elseif door == "command_beast" then
         return "Command Beast move"
+    elseif door == "graft" then
+        return "Graft action"
     end
     return (tostring(door):gsub("_", " "))
 end
@@ -780,6 +787,11 @@ function Flow.settle_logical()
     if Legacies and Legacies.rehydrate_soul_tethering then
         Legacies.rehydrate_soul_tethering()
     end
+    -- S216: a Graft grant the save caught open ends (its lease and its lent passive); the grant itself is a door
+    -- grant, skipped and announced below.
+    if APSkills and APSkills.graft_settle_after_load then
+        APSkills.graft_settle_after_load()
+    end
 
     act = State.current_activation
     if type(act) == "table" then
@@ -787,8 +799,14 @@ function Flow.settle_logical()
             act.is_charging = false
         end
         for _, ga in ipairs(act.granted_actions or {}) do
-            if type(ga) == "table" and not ga.consumed and not ga.skipped and _is_door_grant(ga) then
+            -- S216: a Graft ability / passive grant is born `skipped` (it is driven at once, as
+            -- Spells._drive_grant_now does); one the save caught open (not `closed`) was lost all the same.
+            local open_graft = type(ga) == "table" and type(ga.graft) == "table" and not ga.closed
+            if type(ga) == "table" and not ga.consumed and (not ga.skipped or open_graft) and _is_door_grant(ga) then
                 ga.skipped = true
+                if open_graft then
+                    ga.closed = true
+                end
                 Flow._door_skipped = Flow._door_skipped or {}
                 -- The seat now: the sweep may remove the unit before the notice.
                 local gu = ga.unit_id and State.units[ga.unit_id]
@@ -865,6 +883,13 @@ function Flow.reenter_from_state(record)
         -- went to the banish piles in Bidding.rehydrate_after_load.
         if Flow._bid_settled then
             Phases.advance()
+        elseif Legacies and Legacies.feverish_owed and Legacies.feverish_owed() then
+            -- S217: a Feverish Study discard the save still owes comes first, then the bid.
+            Legacies.drain_feverish_discards(function()
+                Bidding.start_initiative_bid(function()
+                    Phases.advance()
+                end)
+            end)
         else
             Bidding.start_initiative_bid(function()
                 Phases.advance()

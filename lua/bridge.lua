@@ -3209,8 +3209,19 @@ function Bridge.discard_hand_card_by_name(player_key, card_name, opts)
                 -- setRotation here mirror move_card_to_discard's tail; the
                 -- redundant setPositionSmooth there is harmless because
                 -- the card is already outside the zone by then.
-                local base = DISCARD_POSITIONS[player_key] or { 0, 1.05, 0 }
-                local stack = (State.players[player_key] and #State.players[player_key].discard) or 0
+                -- S216 (Graft): `opts.to_banish` sends the card to the BANISH pile instead (a hand banish; the
+                -- caller has already put it on the logical banish pile).
+                local to_banish = type(opts) == "table" and opts.to_banish == true
+                local base = (to_banish and BANISH_POSITIONS[player_key])
+                    or DISCARD_POSITIONS[player_key]
+                    or { 0, 1.05, 0 }
+                local pdata = State.players[player_key]
+                local stack = 0
+                if pdata and to_banish then
+                    stack = #(pdata.banish or {})
+                elseif pdata then
+                    stack = #(pdata.discard or {})
+                end
                 local target = { x = base[1], y = base[2] + stack * 0.15, z = base[3] }
                 pcall(function()
                     card.setLock(false)
@@ -3222,7 +3233,11 @@ function Bridge.discard_hand_card_by_name(player_key, card_name, opts)
                     card.setRotation({ x = 0, y = 180, z = 0 })
                 end)
                 Bridge._mark_hand_discard(guid)
-                Bridge.move_card_to_discard(player_key, guid)
+                if to_banish then
+                    Bridge.move_card_to_banish(player_key, guid)
+                else
+                    Bridge.move_card_to_discard(player_key, guid)
+                end
                 return true
             else
                 -- Match without readable GUID: keep looping in case a duplicate
