@@ -472,6 +472,19 @@ describe("S205 Demand Spell: hidden information", function()
         assert.are.equal("Take 2 extra damage", texts.enginePromptBtn1)
     end)
 
+    it("DM10b. with no spell to offer nothing is printed: no 'no valid entries' line tells the table", function()
+        board({})
+        answer_incidental()
+        die(15)
+        door()
+        said = {}
+        assert.is_true(UI_Decision.show(State.pending_decision))
+        for _, line in ipairs(said) do
+            assert.is_nil(line:find("no valid entries", 1, true), line)
+        end
+        assert.are.equal("Take 2 extra damage", texts.enginePromptBtn1)
+    end)
+
     it("DM11. the attacker's seat sees only the generic waiting line; the prompt is hand-gated", function()
         board({ HEAL })
         answer_incidental()

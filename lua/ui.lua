@@ -7456,6 +7456,14 @@ function UI_Decision._show_optional_discard(d)
         text = source .. " — you may discard a card."
     end
     local entries = type(ctx.candidates) == "table" and ctx.candidates or {}
+    -- An empty list is answerable (the decline button), not a render fault: paint the prompt alone. The shared
+    -- panel would print its red "has no valid entries" line to the whole table -- for Demand Spell that line told
+    -- the attacker the defender holds no spell (seen live, Nar'Tak playtest 2026-12-08).
+    if #entries == 0 then
+        _hide_swift_reaction_panel()
+        _show_hud_prompt(empty_text, decline, nil)
+        return
+    end
     _show_pick_prompt(text, empty_text, decline, "DISCARD A CARD", entries, "optional_discard")
 end
 
