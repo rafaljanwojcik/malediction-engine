@@ -7915,6 +7915,9 @@ do
                 local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
                 t = t .. ": DEFEATED, +" .. tostring(okw and worth or "?") .. " to " .. (mine and "the enemy" or "you")
                 harm = harm or mine
+            elseif ad.push and Movement.heavy_ignores and Movement.heavy_ignores(uid, seat) then
+                -- S205: Heavy ignores the caster's push; the damage still lands
+                t = t .. "; Heavy: not pushed"
             elseif ad.push and Movement.forced_move_stop then
                 local ux, uz = xz(u.position)
                 local dx, dz = ux - ax, uz - az
@@ -16651,10 +16654,21 @@ do
                 }
             end
         end
+        local decline = ctx.cancel_on_no and "do not discard: the cast is cancelled (nothing else can pay it)"
+            or "do not discard"
+        if ctx.demand then
+            -- S205 Demand Spell: what declining costs
+            decline = "do not discard: the attack deals "
+                .. tostring(ctx.bonus)
+                .. " extra damage ("
+                .. tostring(ctx.damage)
+                .. " -> "
+                .. tostring(ctx.damage_if_declined)
+                .. ")"
+        end
         out[#out + 1] = {
             kind = ctx.cancel_on_no and "cancel" or "decline",
-            label = ctx.cancel_on_no and "do not discard: the cast is cancelled (nothing else can pay it)"
-                or "do not discard",
+            label = decline,
             send = "decline",
         }
         return out
@@ -16662,6 +16676,25 @@ do
     AB.CHOICE_INFO.optional_discard = function(_item, d, ctx)
         local src = tostring(ctx.source or "discard")
         local what
+        if ctx.demand then
+            -- S205 Demand Spell: the defender's answer between the roll and the damage
+            local aid = ctx.attacker_id
+            return "DEMAND SPELL ("
+                .. unit_tag(aid)
+                .. "): "
+                .. AB.skill_text("Demand Spell", aid)
+                .. " The attack on "
+                .. unit_tag(ctx.target_id or d.unit_id)
+                .. " rolled d20="
+                .. tostring(ctx.die_value)
+                .. ": a "
+                .. tostring(ctx.result_type)
+                .. " for "
+                .. tostring(ctx.damage)
+                .. " damage before reductions; with no discard it deals "
+                .. tostring(ctx.damage_if_declined)
+                .. ". Only your spells are listed (a discard is public)"
+        end
         if ctx.source == "Syphon" then
             local uid = ctx.unit_id or d.unit_id
             what = "SYPHON (" .. unit_tag(uid) .. "): " .. AB.skill_text("Syphon", uid)

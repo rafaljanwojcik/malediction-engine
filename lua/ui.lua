@@ -7379,7 +7379,29 @@ function UI_Decision._show_optional_discard(d)
     local spell = ctx.card_name or "this spell"
     local decline = (ctx.cancel_on_no == true) and "Cancel cast" or "Decline"
     local text
-    if ctx.cast_cost == true or ctx.cost ~= nil then
+    local empty_text = source .. " — no card left to discard."
+    if ctx.demand == true then
+        -- S205 Demand Spell: the defender's answer, after the roll and before
+        -- the damage. The SAME words whether or not a spell is offered (the
+        -- empty repaint included), so nothing on screen tells the hand.
+        local labels = { crit_hit = "critical hit", hit = "hit", graze = "graze", crit_graze = "critical graze" }
+        text = source
+            .. " — "
+            .. tostring(ctx.attacker_card or "the attacker")
+            .. "'s attack on "
+            .. tostring(ctx.target_card or "your unit")
+            .. " rolled a "
+            .. tostring(labels[ctx.result_type] or ctx.result_type or "?")
+            .. " ("
+            .. tostring(ctx.damage or "?")
+            .. " damage). Discard a spell, or it deals "
+            .. tostring(ctx.bonus or "?")
+            .. " extra ("
+            .. tostring(ctx.damage_if_declined or "?")
+            .. ")."
+        empty_text = text
+        decline = tostring(ctx.decline_label or "Decline")
+    elseif ctx.cast_cost == true or ctx.cost ~= nil then
         text = source
             .. " — discard a card to reduce "
             .. spell
@@ -7394,14 +7416,7 @@ function UI_Decision._show_optional_discard(d)
         text = source .. " — you may discard a card."
     end
     local entries = type(ctx.candidates) == "table" and ctx.candidates or {}
-    _show_pick_prompt(
-        text,
-        source .. " — no card left to discard.",
-        decline,
-        "DISCARD A CARD",
-        entries,
-        "optional_discard"
-    )
+    _show_pick_prompt(text, empty_text, decline, "DISCARD A CARD", entries, "optional_discard")
 end
 
 ---HUD prompt + card-pick panel for Andravon's Protection (S24 Stage 8).

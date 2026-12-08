@@ -632,6 +632,9 @@ describe("S82 verifier gaps -- BOT2-e skills", function()
             -- S204 (Nar'Tak stage 7): an attack paid with a spell, gated by
             -- Bot.discharge_fodder (spec/s204_karaa_bot_spec.lua).
             ["Discharge Spell"] = "attack",
+            -- S205 (Nar'Tak stage 8): a melee attack the defender may answer with
+            -- a discard (spec/s205_helena_bot_spec.lua).
+            ["Demand Spell"] = "attack",
         }, Bot.SKILL_KINDS)
     end)
 

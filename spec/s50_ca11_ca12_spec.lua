@@ -413,6 +413,8 @@ describe("S50 CA-11: APSkills.grant_refusal owns the grant exclusion, one term p
         -- name here is one the terms let through, and nothing else.
         assert.are.same({
             "Bombardment",
+            -- S205: Demand Spell (1 AP, the unit-target skill_attack picker) as Feign Opening.
+            "Demand Spell",
             "Feign Opening",
             "Focused Blast",
             "Heal",
@@ -434,9 +436,10 @@ describe("S50 CA-11: APSkills.grant_refusal owns the grant exclusion, one term p
         -- S76: Feign Opening costs 1 AP, so it fits a budget of 1; Focused
         -- Blast (2 AP) does not.
         assert.are.same(
-            -- S202: + Tremor (1 AP)
+            -- S202: + Tremor (1 AP); S205: + Demand Spell (1 AP)
             {
                 "Bombardment",
+                "Demand Spell",
                 "Feign Opening",
                 "Heal",
                 "Spirit Master",

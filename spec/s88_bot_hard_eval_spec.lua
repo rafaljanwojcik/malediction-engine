@@ -334,6 +334,8 @@ describe("S88 P1 -- SKILL_MODEL drift fence: the real skill deals what the model
         { "Fervor", "Knight of the Takras", { 1.6, 1, 0 }, "melee", fervor = 1 },
         { "Overwhelm", "Reckless Researcher", { 3.5, 1, 0 }, "ranged" },
         { "Bombardment", "Sek'Takar, Scarred Arsonist", { 6, 1, 0 }, "ranged" },
+        -- S205: Demand Spell against an empty hand (the seed's): the model's +2, the engine's decline (+2).
+        { "Demand Spell", "Helena, Bane of the Striga", { 1.6, 1, 0 }, "melee" },
     }
 
     it("every attack skill the bot uses is either modelled or named plain", function()

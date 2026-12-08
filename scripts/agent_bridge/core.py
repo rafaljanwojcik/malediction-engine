@@ -676,10 +676,12 @@ PROMPT_HELP = {
     # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
     "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "
     "effect are below); send one listed option (an answer naming none is refused and asked again)",
-    # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid
-    "optional_discard": "you may discard a card from your hand to make this cast cheaper (the source, the spell and "
-    "the price are below; never the spell itself): send a listed card, or decline (the card goes only once the cast "
-    "has paid)",
+    # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid; engine S205:
+    # also Demand Spell's answer, asked of the defender between an enemy attack's roll and its damage
+    "optional_discard": "you may discard a card from your hand: to make this cast cheaper (Syphon, Harvest: the "
+    "source, the spell and the price are below; never the spell itself; the card goes only once the cast has paid), "
+    "or, at DEMAND SPELL, a spell of yours to stop the enemy attack's extra damage (the roll and the damage with and "
+    "without it are below); send a listed card, or decline",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }

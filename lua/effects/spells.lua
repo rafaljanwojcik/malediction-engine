@@ -4767,7 +4767,7 @@ _resolvers["cataclysmic_blast"] = function(def, targets, player_key, resolver_do
 end
 
 -- Heartstab Blast: 3 spell damage to units within engagement range of target ally, then push 2"
-_resolvers["heartstab_blast"] = function(def, targets, _player_key, resolver_done)
+_resolvers["heartstab_blast"] = function(def, targets, player_key, resolver_done)
     local ally_id = targets[1]
     if not ally_id or not State.units[ally_id] then
         return
@@ -4837,7 +4837,8 @@ _resolvers["heartstab_blast"] = function(def, targets, _player_key, resolver_don
                     Combat.process_defeat(uid, nil, step)
                 else
                     if State.units[uid] then
-                        Movement.force_push(uid, ally_pos, 2)
+                        -- S205: the caster's push (Heavy ignores it on an enemy)
+                        Movement.force_push(uid, ally_pos, 2, { by = player_key })
                     end
                     step()
                 end
@@ -5212,7 +5213,7 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
 end
 
 -- Telekinesis: place any unit within 5" of current position to new position
-_resolvers["telekinesis"] = function(_def, targets)
+_resolvers["telekinesis"] = function(_def, targets, player_key)
     local target_id = targets[1]
     local dest = targets[2]
     if not target_id or not dest or not State.units[target_id] then
@@ -5229,7 +5230,8 @@ _resolvers["telekinesis"] = function(_def, targets)
     -- battlefield, on a model / husk or inside a tall / short region (the
     -- slot's position_filter refused the seat before the echo; a scripted
     -- answer lands here and is told why).
-    local res = Movement.teleport_unit(target_id, dest)
+    -- S205: the caster's place (Heavy ignores it on an enemy; the echo stays spent)
+    local res = Movement.teleport_unit(target_id, dest, { by = player_key })
     if res and res.moved == false and res.reason and printToAll then
         printToAll("Telekinesis: " .. tostring(res.reason), _REFUSE_COLOR)
     end
@@ -5252,7 +5254,7 @@ function Spells._amblis_fit_ok(unit_a, unit_b)
 end
 
 -- Amblis Transposition: swap two units within 10" of each other
-_resolvers["amblis_transposition"] = function(_def, targets)
+_resolvers["amblis_transposition"] = function(_def, targets, player_key)
     local unit_a = targets[1]
     local unit_b = targets[2]
     if not unit_a or not unit_b then
@@ -5278,6 +5280,12 @@ _resolvers["amblis_transposition"] = function(_def, targets)
         if printToAll then
             printToAll("Amblis Transposition: " .. tostring(why), _REFUSE_COLOR)
         end
+        return
+    end
+
+    -- S205: Heavy -- an enemy Heavy unit in the caster's swap blocks the whole
+    -- swap (both stay; the echo stays spent).
+    if Movement.heavy_blocks_swap(unit_a, unit_b, player_key) then
         return
     end
 
@@ -10076,11 +10084,17 @@ Spells._effect_builders["thunderous_devastation"] = function(rec)
             return -- nothing to push, or the defender did not survive the attack
         end
         local attacker_pos = attacker.position
+        -- S205: the caster's push; a Heavy enemy ignores it (no prompt).
+        local by = player_key
+        if Movement.heavy_ignores(defender_id, by) then
+            Movement.heavy_note(defender_id, "push")
+            return
+        end
         if not data.continuations then
             -- Direct-fire caller (tests that don't drain a continuations
             -- queue): apply the full push with no prompt — same fallback as
             -- EffectRegistry._register_knockback_generic.
-            Movement.force_push(defender_id, attacker_pos, max_push)
+            Movement.force_push(defender_id, attacker_pos, max_push, { by = by })
             return
         end
         table.insert(data.continuations, function(done)
@@ -10091,7 +10105,7 @@ Spells._effect_builders["thunderous_devastation"] = function(rec)
                     max_inches = max_push,
                     on_resolve = function(distance)
                         if distance and distance > 0 and State.units[defender_id] then
-                            Movement.force_push(defender_id, attacker_pos, distance)
+                            Movement.force_push(defender_id, attacker_pos, distance, { by = by })
                         end
                         done()
                     end,
@@ -10099,7 +10113,7 @@ Spells._effect_builders["thunderous_devastation"] = function(rec)
             else
                 -- No UI bound (unit tests without the UI layer): apply the
                 -- full push so the engine behaves predictably.
-                Movement.force_push(defender_id, attacker_pos, max_push)
+                Movement.force_push(defender_id, attacker_pos, max_push, { by = by })
                 done()
             end
         end)

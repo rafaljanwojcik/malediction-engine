@@ -1444,6 +1444,9 @@ EffectRegistry.BUILTIN_SKILLS = {
     ["Flying"] = true,
     ["Nimble"] = true,
     ["Reach"] = true,
+    -- S205: read by the forced-move primitives (Movement.heavy_ignores) and
+    -- the two swaps (Movement.heavy_blocks_swap).
+    ["Heavy"] = true,
     -- Attack modifiers (combat, actions)
     ["Ranged Only"] = true,
     ["Pinpoint"] = true,
@@ -3152,12 +3155,19 @@ function EffectRegistry._register_knockback_generic()
             return
         end
         local attacker_pos = attacker.position
+        -- S205: the attacker's seat pushes. A Heavy defender of the other
+        -- side ignores it: no prompt (there is nothing to choose), one line.
+        local by = attacker.owner
+        if Movement.heavy_ignores(data.target_id, by) then
+            Movement.heavy_note(data.target_id, "push")
+            return
+        end
         if not data.continuations then
             -- Direct-fire caller (tests that don't drain a continuations
             -- queue, or any future caller that fires the event inline).
             -- Apply the push at level n with no prompt — same fallback the
             -- Pull handler uses.
-            Movement.force_push(data.target_id, attacker_pos, n)
+            Movement.force_push(data.target_id, attacker_pos, n, { by = by })
             return
         end
         table.insert(data.continuations, function(done)
@@ -3171,7 +3181,7 @@ function EffectRegistry._register_knockback_generic()
                     pending_result = rt,
                     on_resolve = function(distance)
                         if distance and distance > 0 and State.units[data.target_id] then
-                            Movement.force_push(data.target_id, attacker_pos, distance)
+                            Movement.force_push(data.target_id, attacker_pos, distance, { by = by })
                         end
                         done()
                     end,
@@ -3180,7 +3190,7 @@ function EffectRegistry._register_knockback_generic()
                 -- No UI bound (unit tests with State._decision_auto_resolver
                 -- set to nil): fall back to applying the full push so the
                 -- engine behaves predictably without a UI layer.
-                Movement.force_push(data.target_id, attacker_pos, n)
+                Movement.force_push(data.target_id, attacker_pos, n, { by = by })
                 done()
             end
         end)

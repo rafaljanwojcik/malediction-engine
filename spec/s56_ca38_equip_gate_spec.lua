@@ -389,6 +389,7 @@ describe("S56 / CA-38: the equip door's unimplemented-skill gate", function()
                 "Command Beast", -- S77
                 "Sentinel", -- S77
                 "Unleash", -- S77
+                "Heavy", -- S205 (Movement.heavy_ignores)
             }
             for _, sn in ipairs(real) do
                 assert.is_truthy(EffectRegistry.is_skill_implemented(sn), sn .. " must read as implemented")
