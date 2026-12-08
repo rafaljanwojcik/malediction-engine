@@ -89,11 +89,24 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
   Wail ...), the opponent gains the unit's cost once, the owner loses 10 for the relic once, one husk is placed,
   and the card goes to its owner's hand instead of the discard pile. Effects that take the defeated card from the
   discard (Body Harvest, Death Undone) find nothing for that defeat and touch neither the hand nor another copy in
-  the pile; "a unit card entered a discard pile" (Consume Carcass's Quicken) is not met. Gift of Flesh on a carrier
+  the pile; "a unit card entered a discard pile" (Consume Carcass's Quicken) is not met, and Chaotic Impulse
+  ("Whenever a defeated unit enters your discard pile") does not trigger. Gift of Flesh on a carrier
   is the same. A Seeker carrier goes to its Seeker zone. Code: `Combat.heart_returns_to_hand`, decided when the
   defeat starts and kept on the unit (`_heart_return`) across a reload. Ruling of 2026-12-08, found in a live game
   (Body Harvest missed a Heart defeat). Replaces the "mastery only" scope of G21 in
   `docs/architecture/engine_contracts.md`.
+- **An Entrapped Everlasting Heart carrier's card goes to its true owner's hand.** A carrier taken by Entrap the
+  Mind and defeated without damage (Price of Devotion's sacrifice: no lethal damage, so Entrap does not hand the
+  unit back first) returns to the hand of the seat that owns the card, not the controller's (the card text says
+  "its owner's hand"). Left as it was: who gains the mastery and who pays the relic penalty in that case (they
+  follow the controller, the unit's `owner` at the defeat, as for every defeat of a controlled unit; the same
+  reading as Convoke Fallen's CF-a in `lua/effects/convoke.lua`). Code: `heart_hand_owner` in `Combat.process_defeat`.
+- **An Everlasting Heart carrier's defeat prints one chat line.** "[Everlasting Heart] Red Jonru's Collector was
+  defeated — Blue gains 3 mastery; the card returns to hand." The relic's own "Everlasting Heart returns to deck
+  on carrier defeat." line is dropped for it (`quiet_return` on `Combat.lose_relic_on_defeat`), on both the
+  ordinary defeat and Gift of Flesh. The line said nothing about the relic deck before either; the relic still
+  goes to the bottom of the relic deck. Warnings (a relic card with no GUID, a husk that could not spawn) still
+  print.
 - **A Reaper's Edge kill of an Everlasting Heart carrier returns the card to hand, not to the banish pile**
   (standing behaviour: before 2026-12-08 the Heart took the unit before Reaper's Edge was read). Open for the owner
   (TODO.md).

@@ -26211,16 +26211,17 @@ do
             return
         end
         local text = "\1" .. p.unit_id .. "\1 (" .. tostring(p.card_name) .. ") is defeated"
+        if p.returns_to_hand then
+            -- S220: Everlasting Heart, the card returns to its owner's hand. Right
+            -- after "is defeated": a journal line is cut at 120 characters.
+            text = text .. " (Everlasting Heart: card to hand)"
+        end
         if type(p.killer_id) == "string" then
             text = text .. " by " .. mark(p.killer_id)
         end
         local okm, m = pcall(Combat.defeat_mastery, p.card_name)
         if okm and tonumber(m) and tonumber(m) > 0 and p.killer_owner and p.killer_owner ~= p.owner then
             text = text .. " (" .. tostring(p.killer_owner) .. " +" .. tostring(m) .. " mastery)"
-        end
-        if p.returns_to_hand then
-            -- S220: Everlasting Heart, the card returns to its owner's hand
-            text = text .. "; its card returns to its owner's hand (Everlasting Heart)"
         end
         AV.journal_note(p.owner, "result", text)
     end

@@ -6822,7 +6822,8 @@ function Spells._gift_of_flesh_finish(ally_id, unit, to_hand)
     -- Guarded on the module: spells.lua is concatenated ahead of nothing in
     -- particular, and a resolver spec that loads this file alone must not fault.
     if Combat and Combat.lose_relic_on_defeat then
-        Combat.lose_relic_on_defeat(ally_id, unit)
+        -- S220: a Heart carrier's own line (below) is the one line of its defeat.
+        Combat.lose_relic_on_defeat(ally_id, unit, nil, { quiet_return = to_hand or nil })
     end
 
     -- Move card to discard. The LOGICAL insert comes first: the physical

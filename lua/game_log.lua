@@ -678,7 +678,7 @@ function H.on_unit_defeated(p)
         text = text .. " and banished"
     elseif p.returns_to_hand then
         -- S220: an Everlasting Heart carrier, defeated; its card returns to hand.
-        text = "Everlasting Heart: " .. text .. " and returns to " .. seat(p.owner) .. "'s hand"
+        text = "Everlasting Heart: " .. text .. " and returns to " .. seat(p.hand_owner or p.owner) .. "'s hand"
     end
     GameLog.add(text)
 end

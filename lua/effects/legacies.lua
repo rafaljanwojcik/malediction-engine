@@ -5435,6 +5435,11 @@ function Legacies._register_chaotic_impulse(player_key)
         if data.banished then
             return
         end
+        -- S220: an Everlasting Heart carrier's card goes to its owner's HAND,
+        -- so it never enters a discard pile either.
+        if data.returns_to_hand then
+            return
+        end
         -- Only unit cards. A defeated Seeker goes to the seeker zone.
         local card = CARD_DB and CARD_DB[data.card_name]
         if not card or card.card_type ~= "unit" then

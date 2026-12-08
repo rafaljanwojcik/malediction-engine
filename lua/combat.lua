@@ -2382,6 +2382,10 @@ end
 ---           and a `death_pos` nudged off the vacated square by
 ---           `Endgame.free_husk_position_near` (or nil when the unit's position
 ---           is unreadable, so the standee read below still runs).
+---        S220 adds a fourth:
+---         * `quiet_return = true` drops the "<relic> returns to deck on
+---           carrier <event>." line (an Everlasting Heart carrier's defeat
+---           prints its own one line instead). Warnings still print.
 ---@return boolean lost true when the unit was carrying a relic
 function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
     if type(unit) ~= "table" then
@@ -2560,8 +2564,10 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
                 -- S193 (online fix 5.2): the table hears the relic go back to
                 -- the deck; the GUID trace is debug output. The player line
                 -- keeps "to deck on carrier <event>", which the s44 / s45
-                -- specs read for the event word.
-                if printToAll then
+                -- specs read for the event word. S220: `opts.quiet_return` drops
+                -- it for an Everlasting Heart carrier, whose own line
+                -- (Combat.say_heart_return) is the one line of that defeat.
+                if printToAll and not opts.quiet_return then
                     printToAll(
                         tostring(relic_name) .. " returns to deck on carrier " .. event_label .. ".",
                         { 0.6, 0.8, 1 }
@@ -2762,6 +2768,12 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     local owner = unit.owner
     local opponent = (owner == "player1") and "player2" or "player1"
     local card_name = unit.card_name
+    -- S220: the Heart returns the card to its OWNER's hand. An Entrapped unit
+    -- defeated without damage (Price of Devotion's sacrifice: no
+    -- on_lethal_damage, so Entrap's restore never ran) still has `owner` =
+    -- its controller here; the true owner is the marker. Only the card's
+    -- destination reads it -- mastery and the relic penalty keep `owner`.
+    local heart_hand_owner = unit._entrapped_true_owner or owner
 
     -- The killer's owner, captured NOW while killer_id still resolves to a
     -- live unit. Card effects that read "whenever YOU defeat an enemy" need
@@ -2957,7 +2969,7 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 end
             end
         end
-        Combat.lose_relic_on_defeat(unit_id, unit, relic_death_pos)
+        Combat.lose_relic_on_defeat(unit_id, unit, relic_death_pos, { quiet_return = heart_return or nil })
 
         -- Reset the standee's physical HP bar to full before returning it to
         -- the reserve. The RSS_Model script tracks its own state.health.current
@@ -3012,7 +3024,7 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
             })
         elseif heart_return then
             -- S220: Everlasting Heart, the card goes to its owner's hand.
-            table.insert(player.hand, card_name)
+            table.insert(State.players[heart_hand_owner].hand, card_name)
         else
             table.insert(player.discard, card_name)
         end
@@ -3049,7 +3061,7 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 Bridge.move_card_to_banish(owner, unit.card_guid)
             elseif heart_return then
                 if Bridge.move_card_to_hand and unit.card_guid and unit.card_guid ~= "" then
-                    Bridge.move_card_to_hand(owner, unit.card_guid)
+                    Bridge.move_card_to_hand(heart_hand_owner, unit.card_guid)
                 end
             elseif Bridge.move_card_to_discard then
                 Bridge.move_card_to_discard(owner, unit.card_guid)
@@ -3404,6 +3416,8 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         banished = banish_unit,
         -- S220: Everlasting Heart -- a defeat whose card goes to its owner's hand.
         returns_to_hand = heart_return or nil,
+        -- whose hand (the true owner of an Entrapped unit, else `owner`)
+        hand_owner = heart_return and heart_hand_owner or nil,
         continuations = async_ok and {} or nil,
         -- S77: the successor list (nil on the sync arm -- Convoke Fallen reads
         -- that as "this defeat cannot pause for a choice").

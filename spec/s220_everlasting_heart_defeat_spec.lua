@@ -267,8 +267,10 @@ describe("S220 Everlasting Heart: the carrier's defeat fires every defeat abilit
         local uid = carrier()
         kill(uid, killer())
 
-        local heart = lines_with("[Everlasting Heart]")
-        assert.are.equal(1, #heart, "one Heart line")
+        -- Every line that mentions the Heart, not only the tagged one (the
+        -- relic's own "returns to deck on carrier defeat." line is dropped).
+        local heart = lines_with(HEART)
+        assert.are.equal(1, #heart, "one Heart line: " .. table.concat(heart, " || "))
         assert.are.equal(
             "[Everlasting Heart] Red "
                 .. COLLECTOR
@@ -441,6 +443,126 @@ describe("S220 Everlasting Heart: the carrier's defeat fires every defeat abilit
         assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
     end)
 
+    it("finds the Heart in any attachment slot (an item equipped before the relic was claimed)", function()
+        local uid = card_unit("carrier", "player1", { 0, 1, 0 }, COLLECTOR)
+        assert.is_true(EffectRegistry.equip_attachment(uid, BLADE, "blade_card", { reason = "play" }), "PRECONDITION")
+        assert.is_true(EffectRegistry.equip_attachment(uid, HEART, "heart_card", { reason = "play" }), "PRECONDITION")
+        assert.are.equal(HEART, State.units[uid].attachments[2], "PRECONDITION: the Heart is in slot 2")
+
+        kill(uid, killer())
+
+        assert.is_true(defeats[1].returns_to_hand)
+        assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
+        assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
+    end)
+
+    it(
+        "decided when the defeat starts: a successor that takes the relic mid-defeat leaves the card going to hand",
+        function()
+            local uid = carrier()
+            local took = 0
+            -- What Back for More / Convoke Fallen / Triumph Over Weakness do: a
+            -- successor run in the defeat's window that moves the relic off the unit.
+            Events.on("on_unit_defeated", function(data)
+                if data.unit_id == uid and type(data.in_place) == "table" then
+                    table.insert(data.in_place, {
+                        source = "s220 successor",
+                        run = function(id)
+                            EffectRegistry.unequip_attachment(id, HEART, nil, { reason = "transfer" })
+                            took = took + 1
+                            return nil
+                        end,
+                    })
+                end
+            end, { source_id = "s220_successor", priority = 8 })
+
+            kill(uid, killer())
+
+            assert.are.equal(1, took, "PRECONDITION: the successor ran on the live path")
+            assert.is_nil(State.units[uid])
+            assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "the card still goes to hand")
+            assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
+        end
+    )
+
+    it("an Entrapped carrier sacrificed by Price of Devotion goes to its TRUE owner's hand", function()
+        -- player2's carrier, controlled by player1 through Entrap the Mind (the
+        -- flip: owner = controller, the marker keeps the true owner). The
+        -- sacrifice is a defeat without damage, so Entrap's restore (on
+        -- on_lethal_damage) never ran.
+        local uid = card_unit("ctrl", "player2", { 0, 1, 0 }, COLLECTOR)
+        assert.is_true(EffectRegistry.equip_attachment(uid, HEART, "heart_card", { reason = "play" }), "PRECONDITION")
+        State.units[uid].owner = "player1"
+        State.units[uid]._entrapped_true_owner = "player2"
+        local saved = card_unit("saved", "player1", { 2, 1, 0 }, FLESHGRAFTER, 5)
+
+        local done = 0
+        SpellsSwift._swift_resolvers["price_of_devotion"]({}, { saved, uid, 5 }, "player1", {}, function()
+            done = done + 1
+        end)
+
+        assert.are.equal(1, done, "PRECONDITION: the resolver ran to its end")
+        assert.is_nil(State.units[uid], "the sacrifice was defeated")
+        assert.are.equal(0, count_in(State.players.player1.hand, COLLECTOR), "never the controller's hand")
+        assert.are.equal(1, count_in(State.players.player2.hand, COLLECTOR), "its true owner's hand")
+        assert.are.same({ { owner = "player2", guid = "card_ctrl" } }, to_hand_moves, "the physical card too")
+        local logged = {}
+        for _, l in ipairs(GameLog.lines()) do
+            if l:find("Everlasting Heart:", 1, true) then
+                logged[#logged + 1] = l
+            end
+        end
+        assert.are.equal(1, #logged)
+        assert.is_truthy(logged[1]:find("returns to Blue's hand", 1, true), logged[1])
+    end)
+
+    it("the chat line has no mastery clause for an award of 0", function()
+        Combat.say_heart_return("player1", COLLECTOR, 0)
+        assert.are.same({ "[Everlasting Heart] Red " .. COLLECTOR .. " was defeated; the card returns to hand." }, said)
+    end)
+
+    describe("Chaotic Impulse ('whenever a defeated unit enters your discard pile')", function()
+        local peeks
+        before_each(function()
+            Legacies._register_chaotic_impulse("player1")
+            State.players.player1.deck = { "Fireball", "Fireball" }
+            peeks = 0
+            local orig = Phases._peek_top
+            Phases._peek_top = function(pk, n)
+                if pk == "player1" then
+                    peeks = peeks + 1
+                end
+                return orig(pk, n)
+            end
+        end)
+
+        it("does not trigger for a Heart carrier's defeat: its card goes to hand", function()
+            local uid = carrier()
+            kill(uid, killer())
+
+            assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "PRECONDITION")
+            assert.are.equal(0, peeks, "no card revealed")
+        end)
+
+        it("does not trigger for a carrier eaten by Gift of Flesh either", function()
+            local uid = carrier()
+            activate(card_unit("caster", "player1", { 0, 1, 4 }, FLESHGRAFTER))
+
+            Spells._resolvers["gift_of_flesh"]({}, { uid }, "player1", function() end)
+
+            assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "PRECONDITION")
+            assert.are.equal(0, peeks, "no card revealed")
+        end)
+
+        it("control: it still triggers for an ordinary defeat", function()
+            local uid = card_unit("plain", "player1", { 0, 1, 0 }, COLLECTOR)
+            kill(uid, killer())
+
+            assert.are.equal(1, count_in(State.players.player1.discard, COLLECTOR), "PRECONDITION")
+            assert.is_true(peeks > 0, "the top card is revealed")
+        end)
+    end)
+
     describe("Gift of Flesh on a carrier ('It is defeated')", function()
         it("fires the defeat once and returns the card to hand", function()
             local uid = carrier()
@@ -454,7 +576,35 @@ describe("S220 Everlasting Heart: the carrier's defeat fires every defeat abilit
             assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR))
             assert.are.equal(0, count_in(State.players.player1.discard, COLLECTOR))
             assert.are.same({ { owner = "player1", guid = "card_carrier" } }, to_hand_moves)
-            assert.are.equal(1, #lines_with("[Everlasting Heart]"))
+            local heart = lines_with(HEART)
+            assert.are.same(
+                { "[Everlasting Heart] Red " .. COLLECTOR .. " was defeated; the card returns to hand." },
+                heart,
+                "one Heart line, naming the carrier's own seat, no mastery clause"
+            )
+        end)
+
+        it("logs the defeat as a card that went to hand: no quicken, no Body Harvest, no Death Undone", function()
+            State.players.player1.discard = { COLLECTOR } -- a copy defeated in an earlier activation
+            local uid = carrier()
+            activate(card_unit("caster", "player1", { 0, 1, 4 }, FLESHGRAFTER))
+
+            Spells._resolvers["gift_of_flesh"]({}, { uid }, "player1", function() end)
+
+            local act = State.current_activation
+            assert.are.equal(1, #act.defeated_allies, "PRECONDITION: the defeat is in the activation's log")
+            assert.is_true(act.defeated_allies[1].to_hand, "marked: the card went to its owner's hand")
+            assert.is_true(Spells.quicken_holds("player1", { quicken = { condition = "ally_defeated" } }))
+            assert.is_false(
+                Spells.quicken_holds("player1", { quicken = { condition = "unit_entered_discard" } }),
+                "no unit card entered a discard pile"
+            )
+            assert.is_false(JonruSpells.harvest_fallen("player1", COLLECTOR), "Body Harvest finds nothing")
+            local slot = Spells.DEFINITIONS["Death Undone"].target_slots[1]
+            assert.is_false(slot.card_filter(nil, COLLECTOR, {}, {}, "player1"), "Death Undone offers nothing")
+            SpellsSwift._swift_resolvers["return_defeated"]({}, { COLLECTOR }, "player1")
+            assert.are.same({ COLLECTOR }, State.players.player1.discard, "the older copy stays in the discard")
+            assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "one copy in hand, not two")
         end)
     end)
 end)
