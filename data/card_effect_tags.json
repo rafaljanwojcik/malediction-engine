@@ -1109,6 +1109,16 @@
     "echo_advantage": "it costs 2 fewer echo"
    }
   },
+  "Lobotomy": {
+   "type": "swift",
+   "cost": 3,
+   "tags": [
+    "control_enemy"
+   ],
+   "why": {
+    "control_enemy": "That enemy loses all abilities until the end of the activation"
+   }
+  },
   "Londriel, Spellwarden": {
    "type": "seeker",
    "cost": 10,
@@ -2017,6 +2027,16 @@
     "attack_buff": "they get +2 ACC",
     "free_move": "performs an attack or a move",
     "free_action": "performs an attack or a move"
+   }
+  },
+  "Whispers from the Epitaph": {
+   "type": "channel",
+   "cost": 3,
+   "tags": [
+    "card_advantage"
+   ],
+   "why": {
+    "card_advantage": "Look at the top X cards from your deck. Add one to your hand / You may choose one of the revealed cards for them to discard"
    }
   },
   "Will of the Forge": {

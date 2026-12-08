@@ -200,6 +200,9 @@ MysticReverberation.CLASS = {
     -- S218 (effects/jonru_spells.lua): the Mad Jonru deck's swifts.
     ["Chimer Improvement"] = "swap", -- the ally (slot 1); the ability (slot 2) is kept
     ["Body Harvest"] = "no_unit", -- a card from the discard, a card from the deck
+    -- S221 / S222 (effects/jonru_spells.lua): Mad Jonru stages 9-10.
+    ["Whispers from the Epitaph"] = "no_unit", -- cards of a deck or a hand
+    ["Lobotomy"] = "no_unit", -- an enemies-only slot: a bearer is always the caster's own unit
 }
 
 ---S78: spells whose every UNIT answer is a victim of one shared effect, not a

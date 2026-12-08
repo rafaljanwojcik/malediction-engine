@@ -6635,6 +6635,10 @@ do
         if not u then
             return nil
         end
+        -- S222: Lobotomy (EffectRegistry.abilities_lost, the one predicate): the printed list would mislead
+        if EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(uid) then
+            return "NONE: it has lost all abilities until the end of the activation (Lobotomy)"
+        end
         local out, seen = {}, {}
         local function add(name, lv)
             if type(name) ~= "string" or name:sub(1, 1) == "_" or seen[name] then
@@ -11232,6 +11236,30 @@ do
             out[JonruSpells.CHIMER] = "lasts this activation; Berserk 2 gives +2 POW now to: "
                 .. (#low > 0 and table.concat(low, ", ") or "none (no ally at half health or lower)")
         end
+        if held[JonruSpells.WHISPERS] and JonruSpells.whispers_x then
+            -- S221: X now (the card in hand is not counted), the deck, the enemy's hand COUNT (public)
+            local x = JonruSpells.whispers_x(seat)
+            local opp = State.players[(seat == "player1") and "player2" or "player1"] or {}
+            out = out or {}
+            out[JonruSpells.WHISPERS] = "X = "
+                .. x
+                .. " (your discard pile; the card itself is not counted): mode look sees "
+                .. math.min(x, #(pl.deck or {}))
+                .. " of your deck's "
+                .. #(pl.deck or {})
+                .. " cards; mode reveal makes the enemy reveal "
+                .. math.min(x, #(opp.hand or {}))
+                .. " of the "
+                .. #(opp.hand or {})
+                .. " cards in hand"
+                .. ((x == 0) and " (X = 0: either mode does nothing)" or "")
+        end
+        if held[JonruSpells.LOBOTOMY] then
+            -- S222: a reaction, never a cast row
+            out = out or {}
+            out[JonruSpells.LOBOTOMY] = "a reaction only: offered as any unit is chosen to activate (either seat's); "
+                .. "a non-Seeker enemy loses every ability (printed, items, granted) until that activation ends"
+        end
         return out
     end
 
@@ -13310,6 +13338,8 @@ do
         ["Death Undone"] = PUB, -- from the discard
         ["Body Harvest"] = PUB, -- S218: from the discard; the found unit is revealed (ruling 24)
         ["Chimer Improvement"] = PUB, -- S218: an ally and an ability, both in the open
+        ["Whispers from the Epitaph"] = PUB, -- S221: the mode is said aloud (the cards looked at are not: the keep is HID)
+        ["Lobotomy"] = PUB, -- S222: an enemy unit on the board
         ["Spell Plunder"] = PUB, -- the opponent's discard
         ["Chaotic Bargain"] = PUB, -- "discard a card": face up
         ["Convoke"] = PUB, -- "Reveal it and add it to your hand"
@@ -13323,6 +13353,16 @@ do
     ---type, or the spell of a spell slot, is not classified.
     function AB.choice_class(ty, ctx)
         local c = AB.CHOICE_CLASS[ty]
+        -- S221: Whispers from the Epitaph's keep is a card of the caster's own deck, added to a hidden hand
+        if
+            ty == "ability_choice"
+            and type(ctx) == "table"
+            and ctx.source == "Whispers from the Epitaph"
+            and type(ctx.data) == "table"
+            and ctx.data.step == "keep"
+        then
+            return HID
+        end
         if c == "slot" then
             local spell = type(ctx) == "table" and ctx.card_name or nil
             return (type(spell) == "string" and AB.SLOT_CLASS[spell]) or HID
@@ -14259,11 +14299,18 @@ do
             end
         end
         act.can_attack = can
-        act.text = AB.code(aid)
+        -- S222: Lobotomy's any-seat pass asks the activating unit's OWN seat (SpellsSwift._activation_start_window)
+        local own = a.owner == (d.player_key or me())
+        act.own = own or nil
+        act.text = (own and "YOUR OWN unit " or "")
+            .. AB.code(aid)
             .. " ("
             .. tostring(a.card_name)
             .. ") is being activated; by the reach check it can attack this activation: "
-            .. ((#parts > 0) and table.concat(parts, "; ") or "none of your units")
+            .. (
+                (#parts > 0) and table.concat(parts, "; ")
+                or (own and "none of the enemy units" or "none of your units")
+            )
         st.activation = act
         st.attacks_note = act.text
         return st
@@ -17221,6 +17268,33 @@ do
     end
     AB.CHOICE_INFO.ability_choice = function(_item, _d, ctx)
         local src = tostring(ctx.source or "ability")
+        if ctx.source == "Whispers from the Epitaph" and type(ctx.data) == "table" then
+            -- S221: the three steps, each at the seat that chooses
+            local data = ctx.data
+            local names = {}
+            for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+                if type(o) == "table" and o.decline ~= true then
+                    names[#names + 1] = tostring(o.label or o.key)
+                end
+            end
+            if data.step == "keep" then
+                return "WHISPERS FROM THE EPITAPH: you look at the top cards of your deck ("
+                    .. table.concat(names, ", ")
+                    .. "). Add ONE to your hand (hidden); the rest are shuffled into your deck. Choose one"
+            elseif data.step == "reveal" then
+                return "WHISPERS FROM THE EPITAPH (the enemy's spell): reveal "
+                    .. tostring(data.need or "?")
+                    .. " cards from your hand, one per answer (revealed so far: "
+                    .. ((type(data.revealed) == "table" and #data.revealed > 0) and table.concat(data.revealed, ", ") or "none")
+                    .. "). The enemy then may choose one revealed card for you to discard: reveal what you least mind "
+                    .. "losing. Choose one of: "
+                    .. table.concat(names, " / ")
+            elseif data.step == "discard" then
+                return "WHISPERS FROM THE EPITAPH: the enemy revealed "
+                    .. table.concat(names, ", ")
+                    .. ". You may choose one of them for the enemy to discard (or none)"
+            end
+        end
         if ctx.source == "Bloodboil" and type(ctx.data) == "table" then
             -- S207: the card is discarded; which ally makes the free melee attack
             return "BLOODBOIL: you discarded a card; pick the ally that makes a free melee attack (no POW bonus) on "

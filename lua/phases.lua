@@ -13381,6 +13381,11 @@ local function _equip_has_skill(uid, unit, name)
             return true
         end
     end
+    -- S222: a unit under Lobotomy has no ability (Clumsy, Man-at-Arms) -- not
+    -- even the raw list's.
+    if EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(uid) then
+        return false
+    end
     for _, s in ipairs((unit and unit.skills) or {}) do
         if type(s) == "table" and s.name == name then
             return true

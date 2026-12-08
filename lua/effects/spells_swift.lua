@@ -3629,6 +3629,11 @@ local function _check_timing_window_once(window_type, context, on_done)
             return sync_result
         end
         responder = (unit.owner == "player1") and "player2" or "player1"
+        -- S222 (Lobotomy): the second pass `_activation_start_window` opens asks
+        -- the ACTIVATING unit's owner, for `timing.any_seat` cards only.
+        if type(context) == "table" and context._eas_pass == "any_seat" then
+            responder = unit.owner
+        end
     elseif window_type == "action_phase_any" then
         -- Non-active player (opponent of currently activating unit)
         if State.current_activation then
@@ -3694,7 +3699,8 @@ local function _check_timing_window_once(window_type, context, on_done)
     -- once a Seize has voided the declaration, no any-seat card at all -- the
     -- chain re-check recomputes the responder from the NEW initiative, and
     -- Landshift is offered again at the re-declaration, not at a void one).
-    local any_seat_pass = type(context) == "table" and context._fad_pass == "any_seat"
+    local any_seat_pass = type(context) == "table"
+        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat")
     local seized = type(context) == "table" and context.initiative_seized == true
     local available = {}
     -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
@@ -4414,7 +4420,65 @@ function SpellsSwift.check_timing_window(window_type, context, on_done)
     if window_type == "first_activator_declared" and type(context) == "table" and context._fad_pass == nil then
         return _first_activator_window(context, on_done)
     end
+    if window_type == "enemy_activation_start" and type(context) == "table" and context._eas_pass == nil then
+        return SpellsSwift._activation_start_window(context, on_done)
+    end
     return _check_timing_window_once(window_type, context, on_done)
+end
+
+---S222 (Lobotomy): `enemy_activation_start` asks BOTH seats. Lobotomy is
+---castable "as a player chooses a unit to activate but before that unit is
+---activated" by either player, but the window has one printed responder (the
+---activating unit's opponent -- Curse of Lethargy's, Speak no Evil's). So the
+---window runs twice on the SAME context, `_first_activator_window`'s shape:
+---the printed pass exactly as before, then -- unless that pass was cancelled
+---or the activating unit is gone -- an any-seat pass at the activating unit's
+---owner that scans only the cards whose `timing.any_seat` is true. A pass with
+---nothing to offer delivers at once with no prompt, so a table with no
+---Lobotomy in hand sees exactly the pre-S222 window. Once per window per
+---seat: the printed pass is not re-run after an any-seat cast (S78's ruling
+---LS-c, the same shape). `context._eas_pass` marks the pass; cleared on the way out.
+---@param context table { unit_id }
+---@param on_done fun(result: table)|nil
+---@return table|nil
+function SpellsSwift._activation_start_window(context, on_done)
+    local function combine(r1, r2)
+        return {
+            responded = ((r1 and r1.responded) or (r2 and r2.responded)) and true or false,
+            cancelled = ((r1 and r1.cancelled) or (r2 and r2.cancelled)) and true or false,
+        }
+    end
+    local function second_pass_wanted(r1)
+        return not (r1 and r1.cancelled) and State.units[context.unit_id] ~= nil
+    end
+    context._eas_pass = "printed"
+    if on_done then
+        local combined = nil
+        _check_timing_window_once("enemy_activation_start", context, function(r1)
+            if not second_pass_wanted(r1) then
+                context._eas_pass = nil
+                combined = r1
+                on_done(r1)
+                return
+            end
+            context._eas_pass = "any_seat"
+            _check_timing_window_once("enemy_activation_start", context, function(r2)
+                context._eas_pass = nil
+                combined = combine(r1, r2)
+                on_done(combined)
+            end)
+        end)
+        return combined
+    end
+    local r1 = _check_timing_window_once("enemy_activation_start", context)
+    if r1 == nil or not second_pass_wanted(r1) then
+        context._eas_pass = nil
+        return r1
+    end
+    context._eas_pass = "any_seat"
+    local r2 = _check_timing_window_once("enemy_activation_start", context)
+    context._eas_pass = nil
+    return combine(r1, r2)
 end
 
 ---A proactive swift's cast once its cost is paid (S72): the activation flags,

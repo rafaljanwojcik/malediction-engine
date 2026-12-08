@@ -25,12 +25,33 @@
 --     Convoke's (Phases.mirror_deck_take_to_hand, whose physical take ends in a
 --     shuffle). The pick is revealed to both seats (ruling 24).
 --
--- Rulings: docs/decisions.md ("Mad Jonru stage 8").
+-- S221 / S222 (Mad Jonru stages 9-10):
+--   Whispers from the Epitaph (channel, elite, 3): "Choose one (X is the number
+--     of cards in your discard pile): * Look at the top X cards from your deck.
+--     Add one to your hand and shuffle the rest into your deck. * An opponent
+--     reveals X cards from their hand. You may choose one of the revealed cards
+--     for them to discard." One mode slot; X is read when it resolves (the cast
+--     card is in no pile then, so it never counts itself). Every choice is the
+--     generic `ability_choice` (Templates.ability_choice: owned by the seat that
+--     chooses, the bot's M5.ability_choice, the agent view's rows), marked
+--     `data.step` = "keep" (the caster, hidden), "reveal" (the opponent, one
+--     card per prompt) or "discard" (the caster, optional).
+--   Lobotomy (swift, elite, 3): "As a player chooses a unit to activate but
+--     before that unit is activated, choose a non-Seeker enemy. That enemy loses
+--     all abilities until the end of the activation." Curse of Lethargy's window
+--     (enemy_activation_start) with `any_seat`: the activating unit's opponent is
+--     asked first, then its owner (SpellsSwift._activation_start_window). The
+--     loss is EffectRegistry.lose_abilities / abilities_lost (the one predicate);
+--     an activation-effect record owns the restore.
+--
+-- Rulings: docs/decisions.md ("Mad Jonru stage 8", "Mad Jonru deck stages 9-10").
 
 JonruSpells = {}
 
 JonruSpells.CHIMER = "Chimer Improvement"
 JonruSpells.HARVEST = "Body Harvest"
+JonruSpells.WHISPERS = "Whispers from the Epitaph"
+JonruSpells.LOBOTOMY = "Lobotomy"
 
 -- Chimer Improvement's printed level, for either ability.
 JonruSpells.CHIMER_LEVEL = 2
@@ -368,4 +389,530 @@ Spells._resolvers["body_harvest"] = function(_def, targets, player_key)
             .. removed
             .. " (added to the hand; the deck is shuffled)"
     )
+end
+
+-- =========================================================
+-- Whispers from the Epitaph (S221)
+-- =========================================================
+
+local function _opponent(pk)
+    return (pk == "player1") and "player2" or "player1"
+end
+
+---The distinct names of `list`, in first-seen order, and how many of each.
+local function _distinct(list)
+    local out, n = {}, {}
+    for _, c in ipairs(list or {}) do
+        if n[c] == nil then
+            out[#out + 1] = c
+            n[c] = 0
+        end
+        n[c] = n[c] + 1
+    end
+    return out, n
+end
+
+---`list` without one copy of each name in `taken` (a multiset difference).
+local function _minus(list, taken)
+    local left = {}
+    for _, c in ipairs(taken or {}) do
+        left[c] = (left[c] or 0) + 1
+    end
+    local out = {}
+    for _, c in ipairs(list or {}) do
+        if (left[c] or 0) > 0 then
+            left[c] = left[c] - 1
+        else
+            out[#out + 1] = c
+        end
+    end
+    return out
+end
+
+---Card-name options for an `ability_choice` (key = the name; "Name (x2)" for copies).
+local function _name_options(list)
+    local names, n = _distinct(list)
+    local opts = {}
+    for _, c in ipairs(names) do
+        opts[#opts + 1] = { key = c, label = (n[c] > 1) and (c .. " (x" .. n[c] .. ")") or c }
+    end
+    return opts
+end
+
+local function _undriven(pk)
+    return State.bot_undriven and State.bot_undriven(pk) or false
+end
+
+JonruSpells.WHISPERS_LABELS = {
+    look = "Look at the top X cards of your deck: add one to your hand, shuffle the rest into your deck",
+    reveal = "An opponent reveals X cards from their hand: you may choose one of them for them to discard",
+}
+
+---X: the cards in `pk`'s discard pile now. Read when the spell resolves -- the cast card is held out of every pile
+---until its tail puts it on the discard, so it never counts itself (ruling 9a).
+---@param pk string
+---@return number
+function JonruSpells.whispers_x(pk)
+    local p = State.players and State.players[pk]
+    return #((p and p.discard) or {})
+end
+
+Spells.DEFINITIONS[JonruSpells.WHISPERS] = {
+    spell_type = "channel",
+    echo_cost = 3,
+    effect = "whispers_epitaph",
+    target_slots = {
+        {
+            kind = "mode",
+            prompt = "Whispers from the Epitaph -- choose one (X = the cards in your discard pile)",
+            options = function()
+                return {
+                    { value = "look", label = JonruSpells.WHISPERS_LABELS.look },
+                    { value = "reveal", label = JonruSpells.WHISPERS_LABELS.reveal },
+                }
+            end,
+        },
+    },
+}
+
+---The look's apply: `keep` from `window` (the looked-at cards still on top of the deck) into the hand, the rest
+---shuffled into the deck (Hunter's Sense's body: Spells._hunters_sense_apply -- the take's mirror shuffles). The kept
+---card is named to the caster only; the public line names nothing.
+---@param pk string
+---@param window string[]
+---@param keep string
+function JonruSpells.whispers_keep(pk, window, keep)
+    local found = false
+    for _, c in ipairs(window or {}) do
+        if c == keep then
+            found = true
+        end
+    end
+    if not found then
+        keep = window[1]
+    end
+    Spells._hunters_sense_apply(pk, window, keep)
+    Spells.tell_seat(pk, "[Whispers from the Epitaph] you add " .. tostring(keep) .. " to your hand.")
+    _say(
+        "[Whispers from the Epitaph] "
+            .. _seat_name(pk)
+            .. " adds one of the "
+            .. #window
+            .. " cards looked at to their hand and shuffles the rest into the deck."
+    )
+end
+
+---Is the top of `pk`'s deck still `window`, in order?
+local function _top_is(pk, window)
+    local deck = State.players[pk].deck or {}
+    for i, c in ipairs(window) do
+        if deck[i] ~= c then
+            return false
+        end
+    end
+    return true
+end
+
+---The "keep" prompt over `window` (or the only card, with no question). Calls `finish` once.
+local function _whispers_keep_prompt(pk, window, finish)
+    if #window == 0 then
+        finish()
+        return
+    end
+    local names = _distinct(window)
+    if #names == 1 or _undriven(pk) then
+        JonruSpells.whispers_keep(pk, window, window[1])
+        finish()
+        return
+    end
+    Templates.ability_choice({
+        player_key = pk,
+        source = JonruSpells.WHISPERS,
+        card_name = JonruSpells.WHISPERS,
+        title = "Whispers from the Epitaph: add which card to your hand?",
+        text = "You look at the top "
+            .. #window
+            .. " cards of your deck. Add one to your hand; the rest are shuffled in",
+        options = _name_options(window),
+        default = window[1],
+        mandatory = true,
+        data = { step = "keep", caster = pk, window = window },
+        on_choice = function(key)
+            if _top_is(pk, window) then
+                JonruSpells.whispers_keep(pk, window, key or window[1])
+            else
+                _say("[Whispers from the Epitaph] the top of the deck changed since the look: nothing is added.")
+            end
+            finish()
+        end,
+    })
+end
+
+---Mode "look". Calls `finish` once.
+function JonruSpells.whispers_look(pk, x, finish)
+    local seat = _seat_name(pk)
+    if x <= 0 then
+        _say("[Whispers from the Epitaph] " .. seat .. "'s discard pile is empty (X = 0): no card is looked at.")
+        finish()
+        return
+    end
+    local top = Phases._peek_top(pk, x)
+    if #top == 0 then
+        _say("[Whispers from the Epitaph] " .. seat .. "'s deck is empty: no card is looked at.")
+        finish()
+        return
+    end
+    _say(
+        "[Whispers from the Epitaph] "
+            .. seat
+            .. " looks at the top "
+            .. #top
+            .. " card"
+            .. ((#top == 1) and "" or "s")
+            .. " of their deck (X = "
+            .. x
+            .. ")."
+    )
+    if not (Legacies and Legacies.fire_cards_peeked) then
+        _whispers_keep_prompt(pk, top, finish)
+        return
+    end
+    -- Ark's Vision ("whenever you look at one or more cards from the top of your deck"): offered first; a card it
+    -- draws leaves the look, and the keep is chosen from what remains (Hunter's Sense's S140 order).
+    Legacies.fire_cards_peeked(pk, top, "whispers_epitaph", function(payload)
+        local rec = payload and payload.arks_vision
+        local window = {}
+        for i, c in ipairs(top) do
+            if not (rec and rec.drawn and rec.index == i) then
+                window[#window + 1] = c
+            end
+        end
+        if not _top_is(pk, window) then
+            _say("[Whispers from the Epitaph] the top of the deck changed since the look: nothing is added.")
+            finish()
+            return
+        end
+        _whispers_keep_prompt(pk, window, finish)
+    end, { replaces_window = true })
+end
+
+---The caster's optional discard over `revealed` (the opponent's revealed cards). Calls `finish` once.
+local function _whispers_discard_prompt(pk, opp, revealed, finish)
+    local function apply(key)
+        local hand = State.players[opp].hand or {}
+        local held = false
+        for _, c in ipairs(hand) do
+            if c == key then
+                held = true
+            end
+        end
+        if type(key) ~= "string" or key == "none" or not held then
+            _say(
+                "[Whispers from the Epitaph] "
+                    .. _seat_name(pk)
+                    .. " has "
+                    .. _seat_name(opp)
+                    .. " discard none of them."
+            )
+            finish()
+            return
+        end
+        if Phases._discard_from_hand(opp, key) and Bridge and Bridge.discard_hand_card_with_retry then
+            pcall(Bridge.discard_hand_card_with_retry, opp, key, JonruSpells.WHISPERS)
+        end
+        _say(
+            "[Whispers from the Epitaph] "
+                .. _seat_name(pk)
+                .. " chooses "
+                .. key
+                .. ": "
+                .. _seat_name(opp)
+                .. " discards it."
+        )
+        finish()
+    end
+    if _undriven(pk) then
+        apply(nil)
+        return
+    end
+    local opts = _name_options(revealed)
+    opts[#opts + 1] = { key = "none", label = "Discard none of them", decline = true }
+    Templates.ability_choice({
+        player_key = pk,
+        source = JonruSpells.WHISPERS,
+        card_name = JonruSpells.WHISPERS,
+        title = "Whispers from the Epitaph: which revealed card does " .. _seat_name(opp) .. " discard?",
+        text = _seat_name(opp)
+            .. " revealed "
+            .. table.concat(revealed, ", ")
+            .. ". You may choose one for them to discard",
+        options = opts,
+        default = "none",
+        data = { step = "discard", caster = pk, opponent = opp, revealed = revealed },
+        on_choice = apply,
+    })
+end
+
+---Mode "reveal". The opponent chooses the X cards (one prompt per card, at their seat); the revealed cards are
+---public. Calls `finish` once.
+function JonruSpells.whispers_reveal(pk, x, finish)
+    local opp = _opponent(pk)
+    local seat, oseat = _seat_name(pk), _seat_name(opp)
+    local hand = (State.players[opp] and State.players[opp].hand) or {}
+    if x <= 0 then
+        _say(
+            "[Whispers from the Epitaph] "
+                .. seat
+                .. "'s discard pile is empty (X = 0): "
+                .. oseat
+                .. " reveals nothing."
+        )
+        finish()
+        return
+    end
+    if #hand == 0 then
+        _say("[Whispers from the Epitaph] " .. oseat .. " has no card in hand to reveal.")
+        finish()
+        return
+    end
+    local need = math.min(x, #hand)
+    local revealed = {}
+    local function done_revealing()
+        _say(
+            "[Whispers from the Epitaph] "
+                .. oseat
+                .. " reveals "
+                .. #revealed
+                .. " card"
+                .. ((#revealed == 1) and "" or "s")
+                .. " (X = "
+                .. x
+                .. "): "
+                .. table.concat(revealed, ", ")
+                .. "."
+        )
+        _whispers_discard_prompt(pk, opp, revealed, finish)
+    end
+    if need >= #hand then
+        for _, c in ipairs(hand) do
+            revealed[#revealed + 1] = c
+        end
+        done_revealing()
+        return
+    end
+    local function ask()
+        local left = _minus(State.players[opp].hand or {}, revealed)
+        if #revealed >= need or #left == 0 then
+            done_revealing()
+            return
+        end
+        if _undriven(opp) then
+            revealed[#revealed + 1] = left[1]
+            ask()
+            return
+        end
+        Templates.ability_choice({
+            player_key = opp,
+            source = JonruSpells.WHISPERS,
+            card_name = JonruSpells.WHISPERS,
+            title = "Whispers from the Epitaph: reveal a card (" .. (#revealed + 1) .. " of " .. need .. ")",
+            text = seat
+                .. " cast Whispers from the Epitaph: reveal "
+                .. need
+                .. " cards from your hand, one at a time; "
+                .. seat
+                .. " may then choose one of them for you to discard",
+            options = _name_options(left),
+            default = left[1],
+            mandatory = true,
+            data = { step = "reveal", caster = pk, opponent = opp, need = need, revealed = _minus(revealed, {}) },
+            on_choice = function(key)
+                local fresh = _minus(State.players[opp].hand or {}, revealed)
+                local pick = fresh[1]
+                for _, c in ipairs(fresh) do
+                    if c == key then
+                        pick = key
+                    end
+                end
+                if pick == nil then
+                    done_revealing()
+                    return
+                end
+                revealed[#revealed + 1] = pick
+                ask()
+            end,
+        })
+    end
+    ask()
+end
+
+Spells._resolvers["whispers_epitaph"] = function(_def, targets, player_key, resolver_done)
+    local ran = false
+    local function finish()
+        if ran then
+            return
+        end
+        ran = true
+        if resolver_done then
+            resolver_done()
+        end
+    end
+    local mode = targets and targets[1]
+    if not (State.players and State.players[player_key]) or (mode ~= "look" and mode ~= "reveal") then
+        _say("[Whispers from the Epitaph] no mode was chosen -- nothing happens.")
+        return
+    end
+    local x = JonruSpells.whispers_x(player_key)
+    local ok, err = pcall(function()
+        if mode == "look" then
+            JonruSpells.whispers_look(player_key, x, finish)
+        else
+            JonruSpells.whispers_reveal(player_key, x, finish)
+        end
+    end)
+    if not ok then
+        _say("[Whispers from the Epitaph] the spell could not resolve (" .. tostring(err) .. ").")
+        finish()
+    end
+    return true
+end
+
+-- A MANDATORY Whispers prompt lost to a reload (Flow class B, Templates.settle_lost_choice): the keep is made with the
+-- fallback (the first card looked at) when the top is still those cards; a reveal is not made (nothing moves -- the
+-- rest of the effect is lost, as every class-B prompt's; the cast card is in the discard by its tail record).
+Templates.ABILITY_CHOICE_SETTLE[JonruSpells.WHISPERS] = function(ctx, key)
+    local data = type(ctx) == "table" and type(ctx.data) == "table" and ctx.data or nil
+    if not (data and data.step == "keep" and type(data.caster) == "string" and type(data.window) == "table") then
+        return false
+    end
+    local pk, window = data.caster, data.window
+    if not (State.players and State.players[pk]) or #window == 0 or not _top_is(pk, window) then
+        return false
+    end
+    JonruSpells.whispers_keep(pk, window, key)
+    return true
+end
+
+-- =========================================================
+-- Lobotomy (S222)
+-- =========================================================
+
+---Is `uid` a Seeker unit?
+local function _is_seeker(uid)
+    local u = State.units[uid]
+    local c = u and CARD_DB and CARD_DB[u.card_name]
+    return c ~= nil and c.card_type == "seeker"
+end
+
+Spells.DEFINITIONS[JonruSpells.LOBOTOMY] = {
+    spell_type = "swift",
+    echo_cost = 3,
+    effect = "lobotomy",
+    -- "As a player chooses a unit to activate": either seat (ruling 10a) -- the
+    -- activating unit's opponent in the window's printed pass, its owner in the
+    -- any-seat pass (SpellsSwift._activation_start_window).
+    timing = { window = "enemy_activation_start", any_seat = true },
+    target_slots = {
+        {
+            kind = "unit",
+            filter = "enemies",
+            card_type_exclude = "seeker",
+            prompt = "Lobotomy -- which non-Seeker enemy loses all abilities until the end of the activation?",
+        },
+    },
+}
+
+---The end of the loss (the activation's end, an abandoned record): the abilities come back. Said once.
+---@param uid any
+function JonruSpells.lobotomy_end(uid)
+    if type(uid) == "string" and EffectRegistry.restore_abilities(uid) then
+        local u = State.units[uid]
+        _say("[Lobotomy] " .. tostring(u and u.card_name or uid) .. " regains its abilities.")
+    end
+end
+
+-- The record (Spells.arm_activation_effect): data = { target_id }. The builder re-asserts the mark (a reload keeps it
+-- on the serialized unit anyway) and owns the restore at the activation's end; the abandon restores too.
+Spells._effect_base_sid["lobotomy"] = function(d)
+    return "spell:lobotomy:" .. tostring(d.target_id)
+end
+Spells._effect_builders["lobotomy"] = function(rec)
+    local tid = rec.data.target_id
+    if type(tid) ~= "string" then
+        error("lobotomy record without target_id")
+    end
+    local u = State.units[tid]
+    if u then
+        u.abilities_lost = true
+    end
+    Events.on("on_activation_end", function()
+        JonruSpells.lobotomy_end(tid)
+    end, {
+        source_id = rec.sid,
+        priority = 3,
+    })
+end
+Spells._effect_abandon["lobotomy"] = function(rec)
+    JonruSpells.lobotomy_end(rec.data and rec.data.target_id)
+end
+
+---Apply Lobotomy from caster `pk` to `uid`: the record, then the loss (a lost Max Health can defeat the unit: `done`
+---runs after that defeat settles). false (and `done` called) when `uid` is no non-Seeker enemy of `pk`.
+---@param pk string
+---@param uid any
+---@param done function|nil
+---@return boolean
+function JonruSpells.lobotomize(pk, uid, done)
+    local u = type(uid) == "string" and State.units[uid] or nil
+    if not u or u.owner == pk or _is_seeker(uid) then
+        _say("[Lobotomy] no non-Seeker enemy to choose -- nothing happens.")
+        if done then
+            done()
+        end
+        return false
+    end
+    local name = tostring(u.card_name or uid)
+    if EffectRegistry.abilities_lost(uid) then
+        _say("[Lobotomy] " .. name .. " has already lost all its abilities this activation.")
+        if done then
+            done()
+        end
+        return false
+    end
+    _say(
+        "[Lobotomy] "
+            .. name
+            .. " ("
+            .. _seat_name(u.owner)
+            .. ") loses all its abilities until the end of the activation."
+    )
+    Spells.arm_activation_effect("lobotomy", { target_id = uid })
+    -- Frenzied was read when the activation began (Actions.begin_activation's snapshot): a unit that lost it is not
+    -- compelled to charge.
+    local act = State.current_activation
+    if type(act) == "table" and act.unit_id == uid then
+        act.frenzied_must_charge = false
+    end
+    EffectRegistry.lose_abilities(uid, done)
+    return true
+end
+
+SpellsSwift._swift_resolvers["lobotomy"] = function(_def, targets, player_key, _trigger_context, resolver_done)
+    local uid = targets and targets[1]
+    if uid == nil then
+        -- Voided (Spell Immunity) or no target handed.
+        _say("[Lobotomy] the spell has no target -- nothing happens.")
+        return
+    end
+    local ran = false
+    JonruSpells.lobotomize(player_key, uid, function()
+        if ran then
+            return
+        end
+        ran = true
+        if resolver_done then
+            resolver_done()
+        end
+    end)
+    return true
 end

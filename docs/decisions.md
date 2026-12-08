@@ -897,6 +897,48 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
   2 at the opponent's quiet point on a unit the active enemy could defeat (`Bot.CHIMER_MIN_KILL`). Body Harvest only
   when the deck holds a match, taking the costliest. Easy casts neither. Judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 9-10 (Whispers from the Epitaph; Lobotomy; the owner may
+overturn). The brief's rulings are built as given: X counted at resolution without the card itself, and 0 allowed;
+the opponent chooses what to reveal; revealed cards are public; the caster may decline; Lobotomy in any player's
+activation on any non-Seeker enemy; every named ability lost, grants gained later included (this overrules the
+plan's ruling 20, which kept them); unnamed relic effects stay; a lost Max Health can defeat; Spell Immunity may
+ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `EffectRegistry.abilities_lost` /
+`lose_abilities` / `restore_abilities` (`lua/effects/registry.lua`), `SpellsSwift._activation_start_window`
+(`lua/effects/spells_swift.lua`). Guarded by `spec/s221_jonru_whispers_spec.lua` and
+`spec/s222_jonru_lobotomy_spec.lua`.
+- **Whispers reveals one card at a time**: the opponent answers one prompt per card (X prompts), each listing what
+  is left in their hand. With X at least their hand size the whole hand is revealed with no prompt. Judgment: the
+  existing prompts pick one item, and this keeps the opponent's hand off the caster's screen.
+- **Whispers' discard prompt defaults to "none"**: a timeout or a fault exit discards nothing (the card says "may").
+  Card text.
+- **Whispers with X = 0, an empty deck or an empty hand does nothing** and says so; the echo stays spent. Card text
+  ("X cards" of nothing).
+- **Whispers' look fires Ark's Vision** like Hunter's Sense (it is a look at the top of the deck), before the keep.
+  Judgment, following the Hunter's Sense precedent.
+- **A reload with a Whispers prompt open**: a lost keep is made with the first card looked at, if the deck top still
+  holds the window (otherwise nothing moves, never a duplicate); a lost reveal or discard prompt moves nothing.
+  Judgment (the stated default the brief allows).
+- **Undriven bot seats** (a bot seat while no bot drives it) keep the first card, reveal their hand's first cards and
+  discard nothing, with no prompt. Judgment.
+- **Lobotomy's two passes**: at `enemy_activation_start` the activating unit's opponent is asked first, then the
+  activating unit's owner. A cast in the second pass does not reopen the first (the Landshift / first-activator
+  window precedent). Judgment; the card says only "a player".
+- **A second Lobotomy on a unit that already lost its abilities does nothing** (the card is spent, the chat says
+  so). Card text: there is nothing left to lose.
+- **Restoring an item's Max Health raises the unit's health by the same amount** (the normal Max Health sync, the
+  same as equipping the item). Rulebook / engine precedent.
+- **An aura that grants a named ability (Aura of Swarm) grants nothing to a lobotomized unit**; a plain stat aura
+  from another unit still applies (it is that unit's ability, not the target's). FAQ (stat keywords are abilities);
+  judgment on the split.
+- **Frenzied lost**: when the target is the activating unit, its compulsion to charge is lifted for that activation.
+  Card text.
+- **A lobotomized Clumsy unit can be equipped** while the loss lasts (Clumsy is an ability). Card text.
+- **The bot**: Normal and Hard cast Whispers in reveal mode while the opponent holds a card, else look mode with 2 or
+  more deck cards; they keep their best card, reveal their least valuable, discard the opponent's costliest. Lobotomy
+  on an activating enemy whose abilities are worth at least 4 (AP skills 2, defensive ones more, drawbacks minus),
+  or, on its own activation, on the enemy its unit can attack with the most defensive worth (at least 2). Easy keeps
+  its generic answers. Judgment calls, not rules.
+
 ## Design calls
 
 At the table:
