@@ -1188,11 +1188,10 @@ describe("S222 L9 -- a lobotomized activating unit leaving play (D3)", function(
         nothing_restored()
     end)
 
-    it("L9e. the Everlasting Heart's return to hand on lethal damage", function()
+    it("L9e. an Everlasting Heart carrier's defeat (the card returns to hand)", function()
         card_unit("a", "player1", { 0, 1, 0 }, KNIGHT)
         assert.is_true(EffectRegistry.equip_attachment("a", HEART, "heart_guid", { reason = "play" }))
         State.units.a.relic_card_guid = "heart_guid"
-        Legacies.register("player1", HEART)
         State.relic_deck = {}
         card_unit("e", "player2", { 20, 1, 20 }, RAIDER)
         State.players.player2.hand = { LOBO }
@@ -1201,7 +1200,9 @@ describe("S222 L9 -- a lobotomized activating unit leaving play (D3)", function(
         State._decision_auto_resolver = nil
         assert.is_true(EffectRegistry.abilities_lost("a"), chat())
         said = {}
+        -- the Heart no longer removes the unit itself: the ordinary defeat runs and the card goes to the hand
         Combat.apply_damage("a", 50, { source = "attack" }, function() end)
+        Combat.process_defeat("a", nil, function() end)
         nothing_restored()
         assert.are.equal(1, count(State.players.player1.hand, KNIGHT), "the Heart returned the card")
     end)
