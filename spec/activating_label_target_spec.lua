@@ -232,6 +232,88 @@ describe("owner fix 2026-12-08: the activation marker gives way to a click butto
         assert.are.same({}, HudCompat._label_wanted)
     end)
 
+    it("a marker painted while an Activate button is up waits for the button to go", function()
+        -- Review round 3b: the Activate painter holds too (a ready unit has no
+        -- marker, so only a paint that lands under the button can show it).
+        Bridge.show_activate_buttons("player2", { { unit_id = "fresh", guid = "fresh" } })
+        HudCompat.set_activated(objs.fresh, true, true)
+        assert.are.same({ "Activate" }, ctl.fresh.labels(), "nothing over the Activate")
+        Bridge.clear_unit_buttons()
+        assert.are.same({ "ACTIVATING" }, ctl.fresh.labels())
+        no_errors()
+    end)
+
+    -- Review round 3b, item 3: a painter that throws partway through its
+    -- loop (a createButton fault on one standee) still gives the marker back
+    -- to every standee its own clear released and that carries no button
+    -- now; the error still reaches the caller.
+    local painters = {
+        activate = function(list)
+            local entries = {}
+            for _, uid in ipairs(list) do
+                table.insert(entries, { unit_id = uid, guid = uid })
+            end
+            Bridge.show_activate_buttons("player2", entries)
+        end,
+        attack = function(list)
+            local entries = {}
+            for _, uid in ipairs(list) do
+                table.insert(entries, { unit_id = uid })
+            end
+            Bridge.show_attack_target_buttons(entries, "attack")
+        end,
+        spell = function(list)
+            local entries = {}
+            for _, uid in ipairs(list) do
+                table.insert(entries, { unit_id = uid })
+            end
+            Bridge.show_spell_target_buttons(entries)
+        end,
+        claim = function(list)
+            local entries = {}
+            for _, uid in ipairs(list) do
+                table.insert(entries, { unit_id = uid, husk_id = "h" })
+            end
+            Bridge.show_claim_buttons("player2", entries)
+        end,
+    }
+    for _, name in ipairs({ "activate", "attack", "spell", "claim" }) do
+        it("the " .. name .. " painter throwing for one unit still gives released markers back", function()
+            Bridge.show_spell_target_buttons({ { unit_id = "act" }, { unit_id = "far" } })
+            ctl.act.flush()
+            ctl.far.flush()
+            assert.are.same({}, markers("act"), "PRECONDITION: held off")
+            assert.are.same({}, markers("far"), "PRECONDITION: held off")
+            -- `done` (player2, exhausted) throws; `fresh` paints before it.
+            objs.done.createButton = function()
+                error("createButton fault")
+            end
+            local ok = pcall(painters[name], { "fresh", "done" })
+            assert.is_false(ok, "the fault still reaches the caller")
+            assert.are.same({ "ACTIVATING" }, markers("act"), "released, no button: marker back")
+            assert.are.same({ "ACTIVATED" }, markers("far"), "released, no button: marker back")
+            no_errors()
+        end)
+    end
+
+    -- Review round 3b, item 5: a standee whose marker this module has not
+    -- painted since a load (HudCompat._labelled forgotten, the marker button
+    -- itself saved with the object) reads its unit's State when held off: an
+    -- exhausted enemy under a Target before the onLoad resync gets ACTIVATED
+    -- back, not nothing.
+    it("an unknown standee (not painted since a load) gets its unit's marker back", function()
+        HudCompat._labelled = {}
+        Bridge.show_attack_target_buttons({ { unit_id = "far" } }, "attack")
+        assert.are.same({ "Target" }, ctl.far.labels(), "the saved marker is swept off under the button")
+        Bridge.clear_unit_buttons()
+        assert.are.same({ "ACTIVATED" }, ctl.far.labels())
+        HudCompat._labelled = {}
+        Bridge.show_attack_target_buttons({ { unit_id = "fresh" } }, "attack")
+        Bridge.clear_unit_buttons()
+        assert.are.same({}, ctl.fresh.labels(), "a ready unit: none")
+        no_errors()
+    end)
+
     it("a standee that vanished while held off is forgotten on clear", function()
         Bridge.show_spell_target_buttons({ { unit_id = "act" } })
         objs.act = nil

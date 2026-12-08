@@ -1942,6 +1942,11 @@ end
 
 ---S193 (3.2): put a REGISTERED unit's standee back where the engine has it
 ---(unit.position). Anything else is left alone. Never throws.
+---Review round 3b (2026-12-08): only when it actually LEFT that position
+---(Bridge.standee_off) -- a plain left-click fires pickup + drop with no
+---movement, and must neither start a needless smooth move nor earn the
+---caller's "Finish the current prompt first." An unreadable position counts
+---as moved (put back, as before).
 ---@param obj userdata
 ---@return boolean put_back true when a registered standee was sent back
 local function _put_back_registered(obj)
@@ -1955,6 +1960,9 @@ local function _put_back_registered(obj)
     local uid = guid and Bridge and Bridge.find_unit_by_guid and Bridge.find_unit_by_guid(guid) or nil
     local unit = uid and State.units[uid]
     if unit and unit.position then
+        if Bridge.standee_off and Bridge.standee_off(obj, unit.position) == false then
+            return false
+        end
         pcall(function()
             obj.setPositionSmooth(unit.position)
         end)
@@ -2534,6 +2542,8 @@ function onObjectDrop(player_color, dropped_obj)
             -- S193 (online fix 3.2): nothing takes a standee now -- a stray
             -- drag of a registered unit goes back to its engine position.
             -- Owner fix 2026-12-08: in hot seat too (a coloured release).
+            -- Review round 3b: silent, and a click (no movement) is not
+            -- moved at all (_put_back_registered's did-it-move test).
             if _registered_strays_go_back(player_color) then
                 _put_back_registered(dropped_obj)
             end
@@ -2651,7 +2661,9 @@ function onObjectDrop(player_color, dropped_obj)
             -- position instead of staying where it fell. Owner fix
             -- 2026-12-08: in hot seat too (seen live vs the bot: the active
             -- unit dragged during Stance's ability_choice lay on another
-            -- unit), and the dropper is told why, once.
+            -- unit), and the dropper is told why, once. Review round 3b:
+            -- only a standee that actually moved -- a plain left-click on
+            -- the active standee (pickup + drop, no movement) is no stray.
             if _registered_strays_go_back(player_color) and _put_back_registered(dropped_obj) then
                 _tell(player_color, "Finish the current prompt first.", { r = 1, g = 0.7, b = 0.4 })
             end

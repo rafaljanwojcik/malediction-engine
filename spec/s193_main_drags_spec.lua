@@ -93,11 +93,11 @@ describe("S193 S2B 3.1 / 3.2: standee drags", function()
         return obj, smooth
     end
 
-    local function generic(guid)
+    local function generic(guid, at, otype)
         local smooth = {}
-        local obj = _tts_mock.make_object({ guid = guid, type = "Generic" })
+        local obj = _tts_mock.make_object({ guid = guid, type = otype or "Generic" })
         obj.getPosition = function()
-            return { x = 9, y = 1, z = 9 }
+            return at or { x = 9, y = 1, z = 9 }
         end
         obj.setPositionSmooth = function(p)
             table.insert(smooth, p)
@@ -346,13 +346,95 @@ describe("S193 S2B 3.1 / 3.2: standee drags", function()
             assert.are.same({}, smooth)
         end)
 
-        it("hot seat: an unregistered object is still left alone", function()
-            State.set_hot_seat(true)
-            State.pending_decision = { type = "die_roll", player_key = "player1" }
-            local o, smooth = generic("prop")
-            onObjectDrop("Red", o)
-            assert.are.same({}, smooth)
-        end)
+        ---Every line a drop prints, whichever channel it takes.
+        local function capture_lines()
+            local lines = {}
+            Bridge.tell = function(_color, msg)
+                table.insert(lines, msg)
+            end
+            _G.printToAll = function(msg)
+                table.insert(lines, msg)
+            end
+            _G.printToColor = function(msg)
+                table.insert(lines, msg)
+            end
+            return lines
+        end
+
+        -- Review round 3b, item 1: an engine d20 dropped during die_roll (or
+        -- any other unregistered object: a prop, a token) reaches the "prompt
+        -- takes no standee" branch. It gets neither a move nor the line.
+        for _, hot in ipairs({ true, false }) do
+            for _, dtype in ipairs({ "die_roll", "ability_choice" }) do
+                for _, kind in ipairs({ "Dice", "Generic", "Tile" }) do
+                    local what = (hot and "hot seat" or "online") .. ", " .. dtype .. ", a " .. kind
+                    it(what .. ": an unregistered object gets no move and no line", function()
+                        State.set_hot_seat(hot)
+                        local lines = capture_lines()
+                        State.pending_decision = { type = dtype, player_key = "player1", context = {} }
+                        local o, smooth = generic("prop", nil, kind)
+                        onObjectDrop("Red", o)
+                        assert.are.same({}, smooth)
+                        assert.are.same({}, lines, "no line for an unregistered object")
+                        State.pending_decision = nil
+                        onObjectDrop("Red", o)
+                        assert.are.same({}, smooth)
+                        assert.are.same({}, lines)
+                    end)
+                end
+            end
+        end
+
+        -- Review round 3b, item 2: TTS fires pickup + drop for a plain
+        -- left-click. A standee that did not leave its engine position is
+        -- not a stray drag: no line, no needless smooth move -- in hot seat
+        -- and online, with a prompt that takes no standee and with none.
+        for _, hot in ipairs({ true, false }) do
+            local where = hot and "hot seat" or "online"
+            it(where .. ": a click on the active standee during a prompt: no line, no move", function()
+                State.set_hot_seat(hot)
+                local lines = capture_lines()
+                State.pending_decision =
+                    { type = "ability_choice", player_key = "player1", context = { source = "Stance", options = {} } }
+                -- lifted by the pickup, a hair off in x / z
+                local o, smooth = generic("act", { x = 3.02, y = 2.4, z = 2.97 })
+                onObjectDrop("Red", o)
+                assert.are.same({}, smooth)
+                assert.are.same({}, lines)
+                assert.are.equal(0, #resolved)
+            end)
+
+            it(where .. ": a click with no decision pending: no move", function()
+                State.set_hot_seat(hot)
+                local lines = capture_lines()
+                State.pending_decision = nil
+                local o, smooth = generic("act", { x = 3, y = 1, z = 3 })
+                onObjectDrop("Red", o)
+                assert.are.same({}, smooth)
+                assert.are.same({}, lines)
+            end)
+
+            it(where .. ": a real drag during a prompt goes back, told once", function()
+                State.set_hot_seat(hot)
+                local lines = capture_lines()
+                State.pending_decision = { type = "die_roll", player_key = "player1" }
+                local o, smooth = generic("act", { x = 3.5, y = 1, z = 3 })
+                onObjectDrop("Red", o)
+                assert.are.same({ { 3, 1, 3 } }, smooth)
+                assert.are.equal(1, #lines)
+                assert.is_truthy(lines[1]:find("Finish the current prompt first", 1, true), lines[1])
+            end)
+
+            it(where .. ": a real drag with no decision pending goes back, silently", function()
+                State.set_hot_seat(hot)
+                local lines = capture_lines()
+                State.pending_decision = nil
+                local o, smooth = generic("act", { x = 3, y = 1, z = 2.5 })
+                onObjectDrop("Red", o)
+                assert.are.same({ { 3, 1, 3 } }, smooth)
+                assert.are.same({}, lines)
+            end)
+        end
 
         it("a nil colour: unchanged", function()
             State.pending_decision = nil
