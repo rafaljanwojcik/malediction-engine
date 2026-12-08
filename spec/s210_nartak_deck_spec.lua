@@ -203,9 +203,16 @@ describe("S210 Nar'Tak deck: the box", function()
 end)
 
 describe("S210 Nar'Tak deck: the harness's use counters (scripts/bot_match/usage.lua)", function()
+    -- read once, as the file loads: the world installs the counters. A later test in this file (and other
+    -- specs in the same process) uninstalls them, so a shuffled order must not decide this.
+    local installed_by_the_world = Game.Usage.installed()
+
     before_each(function()
         _tts_mock.snapshot()
         State.init()
+        if not Game.Usage.installed() then
+            Game.Usage.install()
+        end
     end)
 
     after_each(function()
@@ -214,6 +221,7 @@ describe("S210 Nar'Tak deck: the harness's use counters (scripts/bot_match/usage
     end)
 
     it("G1. counts a spell, a skill and a discard answer by seat while a game runs, nothing between games", function()
+        assert.is_true(installed_by_the_world)
         assert.is_true(Game.Usage.installed())
         local res = { player1 = {}, player2 = {} }
         Game.Usage.res = res
