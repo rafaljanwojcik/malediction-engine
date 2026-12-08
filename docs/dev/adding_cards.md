@@ -391,6 +391,46 @@ successor in `data.in_place`, or the defeat's own caller passes one as `opts.suc
 first). A spec of the physical mirror spies `Bridge.take_card_to_deployed_area`, `Bridge.move_card_to_attachment_slot`
 and `Bridge.attach_relic_to_unit`.
 
+## The live check of a card: a short set-up scenario
+
+The default since the first content sweeps (the legacy repository's driving notes say the same): one short scenario
+per card or skill, in a real game, with the real buttons. Not a whole game played to reach the card.
+
+1. **Reach the phase honestly.** Start through the menu chain (`docs/dev/driving_the_game.md`, Step 0) and let the
+   game run to the phase the card needs. The quick way: a vs-bot game with `State.bot_players.player1 = true` so the
+   bot does both setups, then `State.bot_players.player1 = nil` and `UI_Decision.show(State.pending_decision)` at
+   your first prompt. Setup, the mulligan and the bid are then real.
+2. **Seed only the thing under test**, on top of that game: the card in the hand, the echo to pay for it, a unit
+   moved into range, health low enough for the branch to be reachable, `Combat._die_override` (the value) with
+   `_die_override_persist` (true) when the branch needs a hit or a graze. Say in the hand-off what was seeded.
+3. **Check the preconditions before firing**: the attack validates, the target is in range, the handler is
+   registered. A scenario that cannot trigger reads as a bug.
+4. **Fire it the way a player does**: the button's own global through the bridge, or a real click or drag with
+   `scripts/mouse/` when the path under test is the click itself (hit areas, covered buttons, drops).
+5. **Read the result twice**: live state and the game log (`GameLog.lines(n)`) from the VM, and a screen capture of
+   what the player sees. They fail differently.
+6. **Clean up**: clear the die override, remove seeded units, and say what is left on the table.
+
+Make the assertion able to fail: a hand where the chosen card is not the last card, a target that is not the only
+legal one, a second copy of the unit so "each" and "one" differ.
+
+A whole game by hand is still worth one run per deck (Nar'Tak: 2026-12-08, five rounds by real mouse). It found what
+no scenario looked for: the bot mulligan losing cards in flight, a dragged unit staying where it fell in hot seat,
+the ACTIVATING marker covering the Target button. It is the wrong tool for covering every card: about an hour a
+game, and the dice decide which cards come up.
+
+Real-mouse notes (top-down camera `lookAt({position={0,0,0}, pitch=89, yaw=0, distance=52})`, 1920x1080: screen =
+(960 + 18.4 x, 541 - 18.4 z)):
+
+- Grab a standee by the lower half of its base. The health bar above it takes the grab on the upper half.
+- A drag that does nothing: the game may have switched to another tool (the line tool was seen twice). F1
+  (`key.ps1 -Vk 112`) selects the grab tool again. Or the move is refused: tall terrain on the path.
+- The prompt's buttons move with their number and labels. Capture the panel before clicking.
+- The full busted run on all cores starves the game: bridge calls time out and clicks are lost. Do not drive the game
+  while it runs.
+- `screenshot_tts.ps1` without `-NoActivate` can hang the game window when the game already has focus. Prefer
+  `-NoActivate` and put a `timeout` on the call.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

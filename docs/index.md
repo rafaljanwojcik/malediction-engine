@@ -64,7 +64,7 @@
 
 | Document | Description |
 |---|---|
-| [adding_cards.md](dev/adding_cards.md) | What must be touched to add a card, a skill or a Seeker deck: the home of each kind of rule, the specs that guard it, the bots' tables, known traps |
+| [adding_cards.md](dev/adding_cards.md) | What must be touched to add a card, a skill or a Seeker deck: the home of each kind of rule, the specs that guard it, the bots' tables, the live check (a short set-up scenario), known traps |
 | [nartak_deck_plan.md](dev/nartak_deck_plan.md) | Build plan for the Nar'Tak deck: design per mechanic, the two generic prompts, the serial stages, the builder's rule rulings, risks |
 | [jonru_deck_plan.md](dev/jonru_deck_plan.md) | Build plan for the Mad Jonru deck: the 17 cards, what exists and what is new, 14 serial stages, proposed rulings, risks |
 | [new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md) | Scope for the Nar'Tak and Mad Jonru decks: the 34 cards with their text, the 25 new skills, what blocks them today, proposed stages |
