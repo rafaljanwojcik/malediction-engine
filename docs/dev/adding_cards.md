@@ -161,6 +161,39 @@ excluded.
 **An unknown card today is inert** (no error found): a deploy or equip drop says "Unknown card." and returns
 the card; an action drop says "Not a spell card"; an unknown seeker or legacy sits in the deck and gives no echo.
 
+## Forced movement and Heavy
+
+(checked, stage 8, 2026-12-08) Heavy ignores a push, pull, place or swap that an enemy's effect makes
+(`docs/decisions.md`, Nar'Tak stage 8). The gate is inside the primitives, so **a new forced-move effect must pass
+its controller**:
+- `Movement.force_push(unit_id, from, inches, { by = <seat or unit> })`, `Movement.force_pull(unit_id, toward,
+  inches, standoff, { puller_id = ..., by = ... })` and `Movement.teleport_unit(unit_id, dest, { by = ... })`. `by`
+  is the seat whose effect it is (the attacker's or bearer's owner, the caster's seat), or a unit (read as its owner).
+  With no `by` nothing is gated. `spec/s205_heavy_spec.lua` F1 lists every `lua/**/*.lua` file (a recursive
+  listing; the build order as the fallback), takes each `Movement.force_push(` / `force_pull(` / `teleport_unit(`
+  call with its balanced argument text (a line commented out before the call, and the three definitions in
+  `movement.lua`, are skipped) and fails on a call whose arguments have no `by` field (`[{,%s]by%s*=`: `pushed_by =`
+  does not count) or pass `by = nil`. It does not check that the value is the right seat.
+- An effect whose ONLY result is moving the unit (Telekinesis, both Amblis Transposition slots) does not offer an
+  enemy Heavy unit as a target: a `candidate_filter` on the slot (`Spells.heavy_move_refusal(uid, pk)`) and a
+  `refused_note` (`Spells.heavy_move_note(pk)`) that tells the caster's seat why ("... -- Heavy: ignores forced
+  movement (not a target)"; on an empty slot it rides on the "No valid targets" line). The resolver's gate stays as
+  the backstop. An effect that also deals damage (Knockback, Tremor, Heartstab Blast, Thunderous Devastation) keeps
+  the Heavy unit a legal target.
+- An ignored move returns `{ moved = false, heavy = true, moved_inches = 0 }`, writes nothing, fires no
+  `on_move_resolved` and prints the line itself (`Movement.heavy_note`). Do not treat it as a blocked push.
+- An effect that asks the controller how far to move (Knockback, Pull, Thunderous Devastation) checks
+  `Movement.heavy_ignores(target, by)` first and raises no prompt.
+- A swap that writes both positions itself (Swap Spellbound, Amblis Transposition) asks
+  `Movement.heavy_blocks_swap(a, b, by)` before writing; `Movement.fire_swap_moves` is not gated.
+- The current sites: Knockback (`registry.lua`), Pull and Repelled (`templates.lua`), Heartstab Blast, Telekinesis,
+  Amblis Transposition and Thunderous Devastation (`spells.lua`), Teleport, Relocate, Swap Spellbound and Tremor
+  (`skills.lua`). Not forced movement: granted moves, Trample Through, Rush of Salvation, Overrun's own move,
+  charges.
+- A bot or agent reader that predicts a push or a place should skip an enemy Heavy unit
+  (`Movement.heavy_ignores(uid, seat)`), as `S3.forced_choice`, `P.plan_telekinesis`, `PP.deny_options` and the
+  agent's area facts do.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

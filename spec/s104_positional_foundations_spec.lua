@@ -311,8 +311,8 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             aura = 7,
             bodyguard = 7,
             -- S200: + Anga Ravager (Rend), + Knight of the Takras (Stance); S201: + Nar'Tak (Rushdown);
-            -- S202: + Anga Pummeler (Tremor)
-            brawler = 12,
+            -- S202: + Anga Pummeler (Tremor); S205: + Helena, Bane of the Striga (Demand Spell)
+            brawler = 13,
             cannot_claim = 9, -- S203: + Hunter's Scenthound (Clumsy)
             caster = 11, -- S204: + Ka'Raa, Eyes of Avakra (Syphon)
             claimer = 7, -- S200: + Knight of the Takras
@@ -324,7 +324,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             economy = 3,
             finisher = 12,
             flanker = 11, -- S200: + Anga Ravager; S203: + Hunter's Scenthound
-            front = 24, -- S201: + Nar'Tak Bluebane (its stats)
+            front = 25, -- S201: + Nar'Tak Bluebane (its stats); S205: + Helena (its stats)
             glass_cannon = 4,
             healer = 4,
             hold = 8,
@@ -340,7 +340,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             shooter_short = 7,
             slow = 4,
             stationary = 2,
-            striker = 22, -- S200: + Anga Ravager; S201: + Nar'Tak Bluebane
+            striker = 23, -- S200: + Anga Ravager; S201: + Nar'Tak Bluebane; S205: + Helena
             summoner = 4,
             swarm = 3,
             tarpit = 4,

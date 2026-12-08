@@ -4550,6 +4550,88 @@ end
 
 local FORCED_LINE_COLOR = { r = 0.7, g = 0.9, b = 1 }
 
+-- =========================================================
+-- S205 (Nar'Tak stage 8): Heavy
+-- =========================================================
+-- "Whenever a forced movement would affect this unit, it may ignore that
+-- effect. (Pushing, pulling, placing, and swapping are forced movement
+-- effects.)" Builder's ruling (plan ruling 11): no prompt -- a forced move
+-- caused by an ENEMY's effect is always ignored, one caused by the unit's own
+-- side always made. Only the movement is ignored; the rest of the effect (its
+-- damage) still applies. The effect's controller is PASSED by every caller
+-- (`opts.by`: a seat key, or the unit whose effect it is), never guessed from
+-- the active player (a reaction, a retaliation, a spell cast in a window).
+-- `by` nil = no gate (every production call passes it: spec/s205_heavy_spec.lua
+-- F1 fences the call sites).
+
+---The seat behind `by`: a seat key as is, a unit id read as its owner (its
+---controller, through Entrap the Mind), else nil.
+---@param by string|nil
+---@return string|nil
+local function _heavy_side(by)
+    if by == "player1" or by == "player2" then
+        return by
+    end
+    local u = type(by) == "string" and State.units[by] or nil
+    return u and u.owner or nil
+end
+
+---Would a forced move of `unit_id` caused by `by`'s effect be ignored
+---(Heavy, and `by` is the other side)? Read at the moment of the move (a
+---lent or granted Heavy counts while the unit has it).
+---@param unit_id string
+---@param by string|nil a seat key or a unit id
+---@return boolean
+function Movement.heavy_ignores(unit_id, by)
+    local unit = State.units[unit_id]
+    local side = _heavy_side(by)
+    if not unit or side == nil or side == unit.owner then
+        return false
+    end
+    local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Heavy")
+    return lv and true or false
+end
+
+---The line for an ignored forced move ("<card> is Heavy and ignores the
+---push"), in chat and the game log. `noun`: push, pull, place or swap.
+---@param unit_id string
+---@param noun string
+function Movement.heavy_note(unit_id, noun)
+    local unit = State.units[unit_id]
+    local line = tostring((unit and unit.card_name) or unit_id) .. " is Heavy and ignores the " .. tostring(noun)
+    if printToAll then
+        printToAll(line, FORCED_LINE_COLOR)
+    end
+    if GameLog and GameLog.note then
+        pcall(GameLog.note, line)
+    end
+end
+
+---The result a primitive returns for a move Heavy ignored: what a push
+---blocked at 0 reports (moved = false, moved_inches = 0), plus `heavy`.
+local function _heavy_result(unit_id, noun, requested)
+    Movement.heavy_note(unit_id, noun)
+    return { moved = false, heavy = true, requested_inches = requested, moved_inches = 0 }
+end
+
+---A §14.5 Swap of `unit_a` and `unit_b` by `by`'s effect: true (and the
+---line) when one of the two is Heavy against `by` -- the whole swap then does
+---not happen, both stay. Read by Amblis Transposition and Swap Spellbound
+---before they write.
+---@param unit_a string
+---@param unit_b string
+---@param by string|nil
+---@return boolean
+function Movement.heavy_blocks_swap(unit_a, unit_b, by)
+    for _, id in ipairs({ unit_a, unit_b }) do
+        if Movement.heavy_ignores(id, by) then
+            Movement.heavy_note(id, "swap")
+            return true
+        end
+    end
+    return false
+end
+
 ---Commit a forced slide at its stop: position, standee, the chat line when
 ---the stop clipped the request, engagement, on_move_resolved. Shared by
 ---force_push and force_pull. A stop of 0 writes nothing and fires nothing.
@@ -4672,11 +4754,17 @@ end
 ---@param unit_id string
 ---@param away_from_pos table Position to push away from
 ---@param distance_inches number Push distance in game inches
----@return table {moved=bool, new_position=table|nil, requested_inches, moved_inches, stopped_by, stopped_kind}
-function Movement.force_push(unit_id, away_from_pos, distance_inches)
+---@param opts table|nil S205: `{ by = <seat key or unit id> }` -- whose effect
+--- pushes (Heavy ignores an enemy's: `{ moved = false, heavy = true,
+--- moved_inches = 0 }`, nothing written, no event).
+---@return table {moved=bool, new_position=table|nil, requested_inches, moved_inches, stopped_by, stopped_kind, heavy}
+function Movement.force_push(unit_id, away_from_pos, distance_inches, opts)
     local unit = State.units[unit_id]
     if not unit then
         return { moved = false }
+    end
+    if Movement.heavy_ignores(unit_id, opts and opts.by) then
+        return _heavy_result(unit_id, "push", distance_inches)
     end
 
     local ux, _, uz = _get_xyz(unit.position)
@@ -4712,11 +4800,15 @@ end
 --- engaged ... by being pulled BY IT". Omitted, the payload carries neither,
 --- and Trapjaw reads that as "not pulled by the bearer". The one production
 --- caller, the Pull skill (templates.lua `_do_pull_prompt`), passes it.
----@return table {moved=bool, new_position=table|nil, requested_inches, moved_inches, stopped_by, stopped_kind}
+--- S205: `opts.by` -- whose effect pulls (Heavy, as Movement.force_push).
+---@return table {moved=bool, new_position=table|nil, requested_inches, moved_inches, stopped_by, stopped_kind, heavy}
 function Movement.force_pull(unit_id, toward_pos, distance_inches, min_distance_inches, opts)
     local unit = State.units[unit_id]
     if not unit then
         return { moved = false }
+    end
+    if Movement.heavy_ignores(unit_id, opts and opts.by) then
+        return _heavy_result(unit_id, "pull", distance_inches)
     end
 
     local ux, _, uz = _get_xyz(unit.position)
@@ -4750,11 +4842,16 @@ end
 ---(a teleport has none). Updates engagement. Fires on_move_resolved.
 ---@param unit_id string
 ---@param destination table {x,y,z}
----@return table {moved=bool, new_position=table|nil, reason=string|nil}
-function Movement.teleport_unit(unit_id, destination)
+---@param opts table|nil S205: `{ by = <seat key or unit id> }` -- whose effect
+--- places (Heavy ignores an enemy's place: `{ moved = false, heavy = true }`).
+---@return table {moved=bool, new_position=table|nil, reason=string|nil, heavy=boolean|nil}
+function Movement.teleport_unit(unit_id, destination, opts)
     local unit = State.units[unit_id]
     if not unit then
         return { moved = false }
+    end
+    if Movement.heavy_ignores(unit_id, opts and opts.by) then
+        return _heavy_result(unit_id, "place", nil)
     end
 
     local ok, why = Movement.place_point_ok(unit_id, destination)

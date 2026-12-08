@@ -533,6 +533,20 @@ EVENT_SWIFTS = ("death undone", "ravenous swarm", "consume carcass")
 EVENT_TEXT = re.compile(r"(?:defeated|entered a discard pile)(?: during)? this activation", re.I)
 
 
+def prompt_key(d: dict) -> str:
+    """S205 fix round (review F1): the key a prompt is known by here. Demand Spell's answer rides the engine's generic
+    `optional_discard` (the view marks it `demand`): it is keyed "demand_spell", apart from the cast-cost offer (Syphon,
+    Harvest), and no 'end all', standing order or routine answers it (a decline is the enemy's extra damage)."""
+    ty = str(d.get("type") or "")
+    if ty == "optional_discard" and d.get("demand"):
+        return "demand_spell"
+    return ty
+
+
+# S205 fix round (review F1): prompt keys the bridge never answers by itself (the agent always decides)
+NEVER_AUTO = ("demand_spell",)
+
+
 def swift_trigger(o: dict, d: dict | None = None) -> str | None:
     """Round 14 (V1): why a card offered at a quiet point is castable NOW (an event of this activation), or None for
     a card castable at any quiet moment: the option's `trigger`, the decision's `window_triggers` entry for it, else
@@ -676,10 +690,16 @@ PROMPT_HELP = {
     # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
     "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "
     "effect are below); send one listed option (an answer naming none is refused and asked again)",
-    # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid
-    "optional_discard": "you may discard a card from your hand to make this cast cheaper (the source, the spell and "
-    "the price are below; never the spell itself): send a listed card, or decline (the card goes only once the cast "
-    "has paid)",
+    # engine S204: the generic optional discard (Syphon, Harvest), offered while a cast is being paid (Demand Spell's
+    # answer rides the same type and is keyed "demand_spell" below)
+    "optional_discard": "you may discard a card from your hand to make this cast cheaper (Syphon, Harvest: the "
+    "source, the spell and the price are below; never the spell itself; the card goes only once the cast has paid); "
+    "send a listed card, or decline",
+    # S205 fix round (review F1): Demand Spell's answer, keyed apart (prompt_key); never answered for you
+    "demand_spell": "DEMAND SPELL: an enemy unit's attack on your unit has rolled (the roll and the result are below); "
+    "before its damage you may discard a SPELL from your hand: then it deals its damage, else that damage plus its "
+    "extra damage (both totals are below). Send a listed spell, or decline (no order or 'end all' answers this for "
+    "you)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }
@@ -1354,6 +1374,8 @@ class Orders:
     def apply(self, d: dict):
         """(option code, what it did) when an order answers this decision, else None (wake the agent)."""
         ty = str(d.get("type") or "")
+        if prompt_key(d) in NEVER_AUTO:
+            return None  # S205 fix round (review F1): no order answers a Demand Spell prompt
         st = d.get("stakes") or {}
         if st.get("damage_prevented"):
             st = dict(st, lethal=False)  # round 12e: the hit is already prevented (a reopened window)
@@ -1953,6 +1975,8 @@ class Core:
     # ------------------------------------------------------------------ helpers
     def _routine(self, d: dict) -> bool:
         ty = str(d.get("type") or "")
+        if prompt_key(d) in NEVER_AUTO:
+            return False  # S205 fix round (review F1): even its one answer (an empty hand's decline) is the agent's
         if any(ty == r or ty.startswith(r + ":") for r in self.routine):
             return True
         if TARGET_PROMPTS.search(ty):
@@ -1972,6 +1996,8 @@ class Core:
         `end_phase_claim_order` when only one side has a claim at this end phase (the race's claims now). (code,
         note) or None. Never where the guard's stakes are (none of these carry any)."""
         ty = str(d.get("type") or "")
+        if prompt_key(d) in NEVER_AUTO:
+            return None  # S205 fix round (review F1)
         opts = d.get("options") or []
         oa = d.get("only_answer")
         aa = [o for o in opts if o.get("auto_answerable")]
@@ -3841,9 +3867,9 @@ class Core:
                 s += f" (on activation: {oa})"
             s += self._bid_card_note(o, str(d.get("type")))
             opts.append(s)
-        head = f"DECISION #{self._shown_no(d)} {d.get('type')}" + (f" unit {d['unit']}" if d.get("unit") else "")
+        head = f"DECISION #{self._shown_no(d)} {prompt_key(d)}" + (f" unit {d['unit']}" if d.get("unit") else "")
         head += f" ap left {d['ap']}" if d.get("ap") is not None else ""
-        ty0 = str(d.get("type"))
+        ty0 = prompt_key(d)
         help_line = PROMPT_HELP.get(ty0) or PROMPT_HELP.get(":".join(ty0.split(":")[:2]))
         if d.get("prompt") and ty0 in LUA_WORDED:
             help_line = None  # round 15: the Lua side's PROMPT_WORDS say it (one ASKED text, not two)
@@ -4332,7 +4358,7 @@ class Core:
     @staticmethod
     def _asked(d: dict) -> str:
         """What a prompt asks, in one line (its help line and its own prompt text)."""
-        ty0 = str(d.get("type"))
+        ty0 = prompt_key(d)
         help_line = PROMPT_HELP.get(ty0) or PROMPT_HELP.get(":".join(ty0.split(":")[:2]))
         return "; ".join(x for x in (d.get("prompt"), help_line) if x) or ty0
 
@@ -4900,6 +4926,14 @@ class Core:
         if "value" in step:
             return None, step["value"], None
         if step.get("end_all"):
+            if prompt_key(d) in NEVER_AUTO:
+                # S205 fix round (review F1): a decline here is the enemy attack's extra damage, never 'end all's
+                return (
+                    None,
+                    None,
+                    "'end all' does not answer a Demand Spell prompt (a decline lets the enemy attack deal its extra "
+                    "damage): send a listed spell or 'decline', then 'end all'",
+                )
             if d.get("type") not in ("action_choose_action", "action_select_unit"):
                 dec = self._decline_opt(d)
                 if dec:
@@ -6250,7 +6284,7 @@ class Core:
                 lab = next((str(o.get("label")) for o in d.get("options") or [] if o.get("code") == value), "decline")
                 # round 14 (review11d Q6): the run remembers it: that prompt type is declined at every later unit of
                 # this round's 'end all'
-                self.end_all_declined.setdefault(d.get("round", self.round_now), set()).add(str(d.get("type")))
+                self.end_all_declined.setdefault(d.get("round", self.round_now), set()).add(prompt_key(d))
                 r = self._deliver(d, value, None)
                 sent = True
                 log.append(f"step {i + 1} {step!r}: {d.get('type')}: {lab}" + (" REFUSED" if r.get("refused") else ""))
@@ -6773,6 +6807,13 @@ class Core:
     CAST_OPEN = re.compile(
         r"^action_select_(?:spell|skill)_|^(?:soul_sacrifice|catalyst|optional_discard|liastrum_transmuter)$"
     )
+    prompt_key = staticmethod(prompt_key)
+
+    @classmethod
+    def _cast_open(cls, d: dict | None) -> bool:
+        """A decision that is a cast's or a skill's own prompt still open (by its key: a Demand Spell prompt, the
+        enemy attack's answer, is not the seat's cast even though it rides `optional_discard`)."""
+        return bool(d and d.get("status") == "decision" and cls.CAST_OPEN.search(prompt_key(d)))
 
     def _plan_outcome(self, plan: list, echo0, units0: dict, start_unit, d: dict | None = None) -> str:
         """Round 12b (review9 B14, pilot complaints): after a plan with a cast or a cancel, the seat's echo before and
@@ -6789,7 +6830,7 @@ class Core:
         cancel = any("cancel" in w for w in words)
         out = []
         e1 = self.echo_now
-        open_ = bool(d and d.get("status") == "decision" and self.CAST_OPEN.search(str(d.get("type") or "")))
+        open_ = self._cast_open(d)
         if (cast or cancel or self.echo_pending is not None) and open_:
             if self.echo_pending is None:
                 self.echo_pending = echo0
@@ -7430,8 +7471,10 @@ class Core:
             else:
                 # round 13 (review10b U4): a prompt 'end all' itself opened (Necrophage at the activation it made):
                 # stop once with it named; 'end all' sent at it declines it and goes on
-                dec = self._decline_opt(d)
-                ty0 = str(d.get("type") or "")
+                # S205 fix round (review F1): by its key, so a Demand Spell prompt ("demand_spell": in neither
+                # END_ALL_DECLINES nor any round's declined set) always stops here
+                dec = None if prompt_key(d) in NEVER_AUTO else self._decline_opt(d)
+                ty0 = prompt_key(d)
                 st0 = d.get("stakes") or {}
                 rnd0 = d.get("round", round0)
                 again = ty0 in self.end_all_declined.get(rnd0, set())
@@ -7456,7 +7499,7 @@ class Core:
                     d = nxt
                     continue
                 return d, (
-                    f"STOPPED in 'end all': a {d.get('type')} prompt"
+                    f"STOPPED in 'end all': a {ty0} prompt"
                     + (f" for {d['unit']}" if d.get("unit") else "")
                     + " needs a choice"
                     + (f" ('end all' at it answers '{dec['label']}' and goes on)" if dec else " (answer it first)")

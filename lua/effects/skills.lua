@@ -175,6 +175,18 @@ APSkills.DEFINITIONS = {
         attack_kind = "any",
         discard_spell = true,
     },
+    ["Demand Spell"] = {
+        -- S205 (Nar'Tak stage 8, Helena, Bane of the Striga): "This unit
+        -- performs a melee attack. Before resolving damage, the defender's
+        -- owner may discard a spell. If they don't, this attack deals N extra
+        -- damage." A unit-target picker over APSkills.skill_attack_type, melee
+        -- ONLY; the defender's answer sits between the roll and the damage
+        -- (_run_skill_attack's `before_damage`, APSkills.demand_spell_ask).
+        ap_cost = 1,
+        effect = "demand_spell",
+        target_filter = "skill_attack",
+        attack_kind = "melee",
+    },
     ["Fervor"] = {
         -- "You may spend up to N echo. If you do, this unit performs an attack
         -- that deals that much extra damage." Target, then amount: the
@@ -517,6 +529,10 @@ function APSkills.skill_attack_type(unit_id, skill_name, target_id)
             return "melee", nil
         end
         melee_reason = v.reason
+    end
+    -- S205: "melee" (Demand Spell) -- a melee attack only, never a shot.
+    if kind == "melee" then
+        return nil, melee_reason
     end
     -- Ranged: a printed-null RNG can never shoot (section 5); a printed 0 can
     -- be raised by the bonus.
@@ -1430,7 +1446,8 @@ _skill_resolvers["teleport"] = function(_def, unit_id, _level, targets, callback
     -- region) -- the door's own nudge handles shallow overlaps and refuses
     -- stacks before this; bounds and regions are what reaches here. The
     -- refund wrapper gives the 2 AP back on valid = false.
-    local res = Movement.teleport_unit(unit_id, dest)
+    -- S205: its own place (Heavy on the bearer does not stop it).
+    local res = Movement.teleport_unit(unit_id, dest, { by = State.units[unit_id] and State.units[unit_id].owner })
     if not res or not res.moved then
         callback({ valid = false, reason = (res and res.reason) or "no valid destination" })
         return
@@ -1461,6 +1478,13 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
             callback({ valid = false, reason = why })
             return
         end
+    end
+
+    -- S205: Heavy -- a swap the caster's side makes; an enemy Heavy unit in it
+    -- (never a target today: the filter is an ally) blocks the whole swap.
+    if Movement.heavy_blocks_swap and Movement.heavy_blocks_swap(unit_id, target_id, unit.owner) then
+        callback({ valid = false, reason = "Heavy: the swap does not happen" })
+        return
     end
 
     -- Swap positions
@@ -3663,7 +3687,9 @@ end
 ---@param unit_id string
 ---@param target_id string
 ---@param attack_type string "melee"|"ranged"
----@param opts table { reason: string, bonus: number, on_refused?: fun() }
+---S205: `opts.before_damage(result, deal)` runs between the final roll and
+---the damage step; it must call `deal(extra)` once (Demand Spell's answer).
+---@param opts table { reason: string, bonus: number, on_refused?: fun(), before_damage?: function }
 ---@param callback fun(result: table)
 local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback)
     local function roll()
@@ -3681,38 +3707,55 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
                 unit.owner,
                 Combat.offer_after_roll_then(unit_id, target_id, "skill attack", function(die_value)
                     local result = Combat.resolve_attack(unit_id, target_id, attack_type, die_value)
-                    local bonus = opts.bonus or 0
-                    -- S166 E1: this bonus is on every class ("deals N extra damage"), kept on a Distract graze.
-                    result.extra_damage = bonus
-                    _apply_skill_attack_damage(unit_id, target_id, result.damage + bonus, result, function()
-                        local function _after_defeat(defeated)
-                            Actions.note_hit(unit_id, target_id, attack_type, result)
-                            local ev = {
-                                attacker_id = unit_id,
-                                target_id = target_id,
-                                attack_type = attack_type,
-                                result = result,
-                                defeated = defeated,
-                                defender_defeated = defeated,
-                                retaliators = {},
-                                continuations = {},
-                            }
-                            Combat.stamp_attack_outcome(ev)
-                            Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                            Actions.drain_attack_resolved(ev, unit_id, function()
-                                result.valid = true
-                                result.defeated = defeated
-                                callback(result)
-                            end)
+                    -- S205: `opts.before_damage(result, deal)` -- the roll is final
+                    -- (the after-the-roll swifts are behind us) and nothing of the
+                    -- damage step has started (no chat line, no Knockback push, no
+                    -- prevention prompt). It calls `deal(extra)` exactly once with
+                    -- the extra damage it adds (Demand Spell's answer).
+                    local dealt = false
+                    local function deal(extra)
+                        if dealt then
+                            return
                         end
-                        if State.units[target_id] and Combat.check_defeat(target_id) then
-                            Combat.process_defeat(target_id, unit_id, function()
-                                _after_defeat(true)
-                            end)
-                        else
-                            _after_defeat(false)
-                        end
-                    end)
+                        dealt = true
+                        local bonus = (opts.bonus or 0) + (tonumber(extra) or 0)
+                        -- S166 E1: this bonus is on every class ("deals N extra damage"), kept on a Distract graze.
+                        result.extra_damage = bonus
+                        _apply_skill_attack_damage(unit_id, target_id, result.damage + bonus, result, function()
+                            local function _after_defeat(defeated)
+                                Actions.note_hit(unit_id, target_id, attack_type, result)
+                                local ev = {
+                                    attacker_id = unit_id,
+                                    target_id = target_id,
+                                    attack_type = attack_type,
+                                    result = result,
+                                    defeated = defeated,
+                                    defender_defeated = defeated,
+                                    retaliators = {},
+                                    continuations = {},
+                                }
+                                Combat.stamp_attack_outcome(ev)
+                                Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
+                                Actions.drain_attack_resolved(ev, unit_id, function()
+                                    result.valid = true
+                                    result.defeated = defeated
+                                    callback(result)
+                                end)
+                            end
+                            if State.units[target_id] and Combat.check_defeat(target_id) then
+                                Combat.process_defeat(target_id, unit_id, function()
+                                    _after_defeat(true)
+                                end)
+                            else
+                                _after_defeat(false)
+                            end
+                        end)
+                    end
+                    if opts.before_damage then
+                        opts.before_damage(result, deal)
+                    else
+                        deal(0)
+                    end
                 end, function(reason)
                     callback({ valid = true, cancelled = true, reason = reason })
                 end),
@@ -3924,6 +3967,146 @@ _skill_resolvers["feign_opening"] = function(def, unit_id, _level, targets, call
     end, "retaliation", { no_forfeit = true })
 end
 
+---S205: the seat's colour for a chat line ("Blue"), else the key.
+local function _seat_word(pk)
+    local p = pk and State.players[pk]
+    return tostring((p and p.color) or pk or "?")
+end
+
+---S205 (Nar'Tak stage 8) Demand Spell: "Before resolving damage, the
+---defender's owner may discard a spell. If they don't, this attack deals N
+---extra damage." Asks the defender's owner through the generic
+---`optional_discard` (context.source = "Demand Spell"), then calls
+---`deal(0)` on a discard, `deal(n)` otherwise -- exactly once.
+---  * ALWAYS asked, even with no spell in hand (then the only answer is the
+---    decline): skipping the prompt would tell the attacker the hand holds no
+---    spell. Every result deals damage (there is no miss), so every attack asks.
+---  * Only the spells (channel or swift) in hand are offered
+---    (APSkills.hand_spells); an answer naming anything else declines.
+---  * A discard is a discard (Phases._discard_from_hand: on_card_discarded,
+---    the physical mirror) and public; a decline names no card.
+---  * An undriven bot seat is not asked (it would stall): it declines. A
+---    driven bot seat and a remote seat are asked (the bot loop, the agent).
+---  * A prompt that cannot be shown (on_refused) reads as no discard.
+---  * Reload: Flow class B, as every prompt between an attack's roll and its
+---    damage -- the attack is lost (Flow's own notice, `_settle_record`).
+---@param attacker_id string
+---@param target_id string
+---@param n number the extra damage (the level)
+---@param result table the resolve_attack result
+---@param deal fun(extra: number)
+function APSkills.demand_spell_ask(attacker_id, target_id, n, result, deal)
+    local defender = State.units[target_id]
+    local attacker = State.units[attacker_id]
+    if not defender then
+        deal(0)
+        return
+    end
+    local pk = defender.owner
+    local a_name = tostring((attacker and attacker.card_name) or attacker_id)
+    local function say(line)
+        if printToAll then
+            printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+        end
+        -- guarded as Movement.heavy_note's: a failing log never stops the attack
+        if GameLog and GameLog.note then
+            pcall(GameLog.note, line)
+        end
+    end
+    local function declined(why)
+        say(
+            "[Demand Spell] "
+                .. _seat_word(pk)
+                .. " discards no spell"
+                .. (why or "")
+                .. ": "
+                .. a_name
+                .. "'s attack deals "
+                .. tostring(n)
+                .. " extra damage."
+        )
+        deal(n)
+    end
+    if State.bot_undriven and State.bot_undriven(pk) then
+        declined(nil)
+        return
+    end
+    local candidates = APSkills.hand_spells(pk)
+    local damage = tonumber(result and result.damage) or 0
+    State.set_pending_decision({
+        type = "optional_discard",
+        player_key = pk,
+        unit_id = target_id,
+        refuse_on_clobber = true,
+        context = {
+            source = "Demand Spell",
+            demand = true,
+            attacker_id = attacker_id,
+            attacker_card = a_name,
+            target_id = target_id,
+            target_card = tostring(defender.card_name or target_id),
+            result_type = result and result.result_type,
+            die_value = result and result.die_value,
+            damage = damage,
+            bonus = n,
+            damage_if_declined = damage + n,
+            candidates = candidates,
+            decline_label = "Take " .. tostring(n) .. " extra damage",
+        },
+        on_refused = function()
+            declined(" (the prompt could not be shown)")
+        end,
+        callback = function(choice)
+            local pick = type(choice) == "table" and choice.card_name or nil
+            if type(pick) == "string" then
+                for _, c in ipairs(APSkills.hand_spells(pk)) do
+                    if c == pick and Phases._discard_from_hand(pk, pick) ~= nil then
+                        if Legacies and Legacies._mirror_hand_discard and Bridge then
+                            local ok_m, err_m = pcall(Legacies._mirror_hand_discard, pk, pick, "Demand Spell")
+                            if not ok_m and printToAll then
+                                printToAll(
+                                    "[Demand Spell] physical discard failed: " .. tostring(err_m),
+                                    { r = 1, g = 0.3, b = 0.3 }
+                                )
+                            end
+                        end
+                        say(
+                            "[Demand Spell] "
+                                .. _seat_word(pk)
+                                .. " discards "
+                                .. pick
+                                .. ": "
+                                .. a_name
+                                .. "'s attack deals no extra damage."
+                        )
+                        deal(0)
+                        return
+                    end
+                end
+            end
+            declined(nil)
+        end,
+    })
+end
+
+-- Demand Spell N (S205): a melee attack; the defender's owner answers between
+-- the roll and the damage (APSkills.demand_spell_ask), N the level.
+_skill_resolvers["demand_spell"] = function(def, unit_id, level, targets, callback)
+    local target_id = targets[1]
+    if not _q1_target_ok(unit_id, "Demand Spell", def, target_id) then
+        callback({ valid = false, reason = "no valid target" })
+        return
+    end
+    local n = tonumber(level) or 0
+    _run_skill_attack(unit_id, target_id, "melee", {
+        reason = "demand_spell",
+        bonus = 0,
+        before_damage = function(result, deal)
+            APSkills.demand_spell_ask(unit_id, target_id, n, result, deal)
+        end,
+    }, callback)
+end
+
 -- Overrun: a MOVE (OV-a) whose path passes over units and husks; 2 damage to
 -- each unit passed over (OV-b). The granted-move emitter shape
 -- (Actions.execute_granted_move): free hits, a push interrupts, the write,
@@ -4072,7 +4255,8 @@ _skill_resolvers["relocate"] = function(def, unit_id, _level, targets, callback)
         end
     end
     table.sort(victims)
-    local res = Movement.teleport_unit(unit_id, dest)
+    -- S205: its own place (Heavy on the bearer does not stop it).
+    local res = Movement.teleport_unit(unit_id, dest, { by = State.units[unit_id] and State.units[unit_id].owner })
     if not res or not res.moved then
         callback({ valid = false, reason = (res and res.reason) or "no valid destination" })
         return
@@ -4127,6 +4311,9 @@ _skill_resolvers["tremor"] = function(def, unit_id, level, _targets, callback)
     end
     local ox, oy, oz = Movement.finite_xyz(unit.position)
     local origin = { ox, oy, oz }
+    -- S205: the side whose effect pushes, read now (the unit may fall to a
+    -- retaliation-free tick before the pushes; its owner does not change).
+    local by = unit.owner
     local victims = APSkills.tremor_victims(unit_id)
     local amount = tonumber(level) or 1
     local ctx = { source = "skill", skill_name = "Tremor", source_unit_id = unit_id }
@@ -4150,7 +4337,7 @@ _skill_resolvers["tremor"] = function(def, unit_id, level, _targets, callback)
         end)
         for _, uid in ipairs(left) do
             if State.units[uid] then
-                Movement.force_push(uid, origin, def.push or 2)
+                Movement.force_push(uid, origin, def.push or 2, { by = by })
             end
         end
         callback({ valid = true, damaged = victims, pushed = left })

@@ -1788,8 +1788,10 @@ local function _create_repelled_handlers(effect)
         local inches = effect.level or 1
         -- force_push refuses a unit no longer on the battlefield (a Recoil
         -- ordered first can have killed the bearer).
+        -- S205: its own push (Heavy on the bearer does not stop it).
         local function push()
-            Movement.force_push(bid, from, inches)
+            local b = State.units[bid]
+            Movement.force_push(bid, from, inches, { by = b and b.owner })
         end
         if type(data.continuations) == "table" then
             table.insert(data.continuations, function(done)
@@ -3616,7 +3618,13 @@ local function _do_pull_prompt(effect, target_id, on_done)
                     -- engagement range so trap-on-engage effects
                     -- (Trapjaw Chain) still fire. S69 S2b: the bearer is
                     -- the puller -- Trapjaw bites only on a pull BY IT.
-                    Movement.force_pull(target_id, b.position, distance, standoff, { puller_id = effect.unit_id })
+                    Movement.force_pull(
+                        target_id,
+                        b.position,
+                        distance,
+                        standoff,
+                        { puller_id = effect.unit_id, by = b.owner }
+                    )
                 end
             end
             on_done()
@@ -3656,6 +3664,12 @@ local function _create_pull_handler(effect)
         end
         local bearer = State.units[effect.unit_id]
         if not bearer then
+            return
+        end
+        -- S205: a Heavy defender of the other side ignores the pull: no
+        -- prompt, one line.
+        if Movement.heavy_ignores(data.target_id, bearer.owner) then
+            Movement.heavy_note(data.target_id, "pull")
             return
         end
 

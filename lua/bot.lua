@@ -1561,6 +1561,21 @@ do
         return tonumber(lv) or 0
     end
 
+    ---S205: Demand Spell's extra damage as the attacker can know it -- the
+    ---defender's owner may discard a spell to stop it, and the hand is hidden:
+    ---the level against an empty hand, half of it (rounded down) against any
+    ---other (plan ruling 5).
+    local function _demand_extra(uid, tid)
+        local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Demand Spell")
+        lv = tonumber(lv) or 0
+        local t = tid and State.units[tid]
+        local p = t and State.players[t.owner]
+        if p and #(p.hand or {}) == 0 then
+            return lv
+        end
+        return math.floor(lv / 2)
+    end
+
     ---Per attack skill: the ACC delta its resolver registers for its own
     ---roll, the extra damage it adds per class AFTER classification (part of
     ---the same damage instance, so it is mitigated with it), and how many
@@ -1601,6 +1616,8 @@ do
         -- S204: "performs an attack that deals N extra damage" -- N the level, every class (S166 E1).
         ["Discharge Spell"] = { kind = "any", attacks = 1, extra_for = _discharge_extra },
         ["Feign Opening"] = { kind = "any", attacks = 1, feign = true },
+        -- S205: a melee attack; +level unless the defender discards a spell (_demand_extra).
+        ["Demand Spell"] = { kind = "melee", attacks = 1, extra_for = _demand_extra },
         ["Overwhelm"] = { kind = "ranged", attacks = 1, plain = true },
         ["Bombardment"] = { kind = "ranged", attacks = 1, plain = true },
         ["Spirit Master"] = { kind = "melee", attacks = 1, plain = true },
@@ -1770,7 +1787,7 @@ do
             graze = graze_raw,
             crit_graze = cs and graze_raw or (Config.CRIT_GRAZE_DAMAGE + bonus),
         }
-        local fixed = model and model.extra_for and model.extra_for(a) or nil
+        local fixed = model and model.extra_for and model.extra_for(a, t) or nil
         if model and model.feign then
             -- Guarded against recursion: the reverse profile is a PLAIN one.
             local rev = Bot.attack_profile(t, a, kind)
@@ -7013,6 +7030,8 @@ do
         -- S204 (Ka'Raa): discard a spell for an attack with +N; gated on a spell the bot
         -- cannot use now (Bot.discharge_fodder).
         ["Discharge Spell"] = "attack",
+        -- S205 (Helena): a melee attack the defender may answer with a discard.
+        ["Demand Spell"] = "attack",
         ["Spirit Master"] = "attack",
         ["Heal"] = "heal",
         ["Curse"] = "utility",
@@ -18592,7 +18611,9 @@ do
         if Endgame and Endgame.can_claim_relic then
             local claimants = {}
             for _, eid in ipairs(_enemy_units(pk)) do
-                if State.units[eid].exhausted == true then
+                -- S205: a Heavy enemy ignores the caster's place.
+                local heavy = Movement.heavy_ignores and Movement.heavy_ignores(eid, pk)
+                if State.units[eid].exhausted == true and not heavy then
                     for _, hid in ipairs(husks) do
                         local okc, c = pcall(Endgame.can_claim_relic, eid, hid)
                         if okc and type(c) == "table" and c.valid then
@@ -19821,6 +19842,28 @@ do
         end
         local first = S3.discard_order(pk, names)[1]
         local yes = M5.a({ card_name = first }, "discard " .. tostring(first), "optional_discard")
+        if ctx.demand then
+            -- S205 Demand Spell (plan ruling 4): the least valuable spell goes
+            -- when the extra damage matters more -- it would defeat the unit
+            -- the attack alone does not, or the spell is dead or unaffordable.
+            local tid = ctx.target_id or d.unit_id
+            local t = tid and State.units[tid]
+            local hp = t and tonumber(t.health)
+            local dmg = tonumber(ctx.damage) or 0
+            local more = dmg + (tonumber(ctx.bonus) or 0)
+            if hp then
+                local plain = S3.landed(tid, dmg, ctx.result_type, ctx.attacker_id)
+                local with = S3.landed(tid, more, ctx.result_type, ctx.attacker_id)
+                if plain < hp and with >= hp then
+                    return { yes }
+                end
+            end
+            local echo_now = (State.players[pk] or {}).echo or 0
+            if S3.card_rank(first, echo_now, true, pk) <= 1 then
+                return M5.easy(d, "optional_discard", { yes })
+            end
+            return {}
+        end
         if ctx.cancel_on_no then
             return { yes }
         end
@@ -21388,6 +21431,11 @@ do
         local t = tid and State.units[tid]
         local src = State.units[(kind == "push") and ctx.attacker_id or ctx.bearer_id]
         if not (t and src) or S3.ours(t, pk) then
+            return 0
+        end
+        -- S205: Heavy ignores this seat's push or pull (the engine asks no
+        -- such prompt; a direct read is answered the same way).
+        if Movement.heavy_ignores and Movement.heavy_ignores(tid, pk) then
             return 0
         end
         -- A Knockback is answered BEFORE its own hit lands (registry.lua
@@ -23362,6 +23410,9 @@ do
         ["Disruptor"] = "none",
         -- S204 (Ka'Raa, Eyes of Avakra): an attack skill paid with a spell (Fervor's reading).
         ["Discharge Spell"] = "none",
+        -- S205 (Helena): a melee attack with a bonus; Heavy is a passive.
+        ["Demand Spell"] = "brawler",
+        ["Heavy"] = "none",
         ["Distract"] = "bodyguard,hold",
         ["Draining Presence"] = "tarpit",
         ["Dual Spell"] = "caster",
@@ -28403,6 +28454,7 @@ do
                                 how = "kill"
                             elseif
                                 (PP.has(rec.uid, "Knockback") or PP.has(rec.uid, "Pull"))
+                                and not (Movement.heavy_ignores and Movement.heavy_ignores(c.uid, pk))
                                 and rec.can_melee
                                 and rim <= math.max(rec.melee, rec.melee_walk, rec.melee_charge) + PP.EPS
                             then
@@ -29236,7 +29288,11 @@ do
                             local v = b.stake * p
                             if how == "charge" and b.kind == "claimer" then
                                 v = b.stake
-                            elseif PP.has(uid, "Knockback") or PP.has(uid, "Pull") then
+                            elseif
+                                (PP.has(uid, "Knockback") or PP.has(uid, "Pull"))
+                                and not (Movement.heavy_ignores and Movement.heavy_ignores(tid, pk))
+                            then
+                                -- S205: never against a Heavy enemy (it ignores the push)
                                 v = math.max(v, 0.5 * b.stake)
                             end
                             if v > best_v then

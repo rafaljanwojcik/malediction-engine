@@ -1197,6 +1197,23 @@ local function _settle_record(rec)
         elseif p.type == "ability_choice" and ctx.mandatory == true and _settle_mandatory_choice(p, ctx) then
             -- S200 fix round (F2): settled and announced in place.
             return
+        elseif p.type == "optional_discard" and ctx.demand == true and printToAll then
+            -- S205: Demand Spell's answer sits between an attack's roll and its
+            -- damage, so the attack is lost as at every such prompt (class B):
+            -- no damage, no discard, the AP stays spent. Said plainly, so the
+            -- defender's seat is not read as having chosen anything.
+            local pdata = p.player_key and State.players and State.players[p.player_key]
+            local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+            printToAll(
+                "Reloaded: "
+                    .. who
+                    .. "answer to Demand Spell was abandoned: "
+                    .. tostring(ctx.attacker_card or "the")
+                    .. "'s attack on "
+                    .. tostring(ctx.target_card or "its target")
+                    .. " is lost (no damage dealt; the AP stays spent).",
+                SETTLE_AMBER
+            )
         else
             _announce_abandoned(p)
         end

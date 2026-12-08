@@ -7915,6 +7915,9 @@ do
                 local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
                 t = t .. ": DEFEATED, +" .. tostring(okw and worth or "?") .. " to " .. (mine and "the enemy" or "you")
                 harm = harm or mine
+            elseif ad.push and Movement.heavy_ignores and Movement.heavy_ignores(uid, seat) then
+                -- S205: Heavy ignores the caster's push; the damage still lands
+                t = t .. "; Heavy: not pushed"
             elseif ad.push and Movement.forced_move_stop then
                 local ux, uz = xz(u.position)
                 local dx, dz = ux - ax, uz - az
@@ -14144,6 +14147,25 @@ do
                 .. " -> "
                 .. hp
                 .. ((hp > 0) and " (it survives; the damage has landed)" or " (DEFEATED)")
+        elseif d.type == "optional_discard" and ctx.demand == true and tonumber(ctx.damage_if_declined) then
+            -- S205 fix round (review F1): Demand Spell's answer is asked before any damage step: the stakes are what a
+            -- decline lands (the attack's damage plus the extra), net of the target's reductions, so a decline that
+            -- only the extra makes lethal is flagged (the guard and the standing orders read `lethal`)
+            local raw = tonumber(ctx.damage_if_declined)
+            local net, steps = AB.pending_net(tgt, raw)
+            st = AB.stakes(tgt, net)
+            st.pre_damage = true
+            st.pending = raw
+            st.if_discarded = tonumber(ctx.damage)
+            local hp = tonumber(State.units[tgt].health) or 0
+            notes[#notes + 1] = "if you decline: "
+                .. raw
+                .. ((#steps > 0) and (", " .. table.concat(steps, ", ")) or "")
+                .. " -> "
+                .. net
+                .. ((net >= hp and hp > 0) and ", LETHAL" or ", not lethal")
+                .. "; if you discard a spell: "
+                .. tostring(ctx.damage)
         elseif tonumber(ctx.pending_damage) and ctx.damage == nil and ctx.amount == nil then
             -- round 18b (review15c S12): a prompt with the attack's damage still pending (the attacker's Knockback
             -- choice): the net the pipeline will land, as the defender's pre-damage window says it
@@ -16651,10 +16673,21 @@ do
                 }
             end
         end
+        local decline = ctx.cancel_on_no and "do not discard: the cast is cancelled (nothing else can pay it)"
+            or "do not discard"
+        if ctx.demand then
+            -- S205 Demand Spell: what declining costs
+            decline = "do not discard: the attack deals "
+                .. tostring(ctx.bonus)
+                .. " extra damage ("
+                .. tostring(ctx.damage)
+                .. " -> "
+                .. tostring(ctx.damage_if_declined)
+                .. ")"
+        end
         out[#out + 1] = {
             kind = ctx.cancel_on_no and "cancel" or "decline",
-            label = ctx.cancel_on_no and "do not discard: the cast is cancelled (nothing else can pay it)"
-                or "do not discard",
+            label = decline,
             send = "decline",
         }
         return out
@@ -16662,6 +16695,25 @@ do
     AB.CHOICE_INFO.optional_discard = function(_item, d, ctx)
         local src = tostring(ctx.source or "discard")
         local what
+        if ctx.demand then
+            -- S205 Demand Spell: the defender's answer between the roll and the damage
+            local aid = ctx.attacker_id
+            return "DEMAND SPELL ("
+                .. unit_tag(aid)
+                .. "): "
+                .. AB.skill_text("Demand Spell", aid)
+                .. " The attack on "
+                .. unit_tag(ctx.target_id or d.unit_id)
+                .. " rolled d20="
+                .. tostring(ctx.die_value)
+                .. ": a "
+                .. tostring(ctx.result_type)
+                .. " for "
+                .. tostring(ctx.damage)
+                .. " damage before reductions; with no discard it deals "
+                .. tostring(ctx.damage_if_declined)
+                .. ". Only your spells are listed (a discard is public)"
+        end
         if ctx.source == "Syphon" then
             local uid = ctx.unit_id or d.unit_id
             what = "SYPHON (" .. unit_tag(uid) .. "): " .. AB.skill_text("Syphon", uid)
@@ -17438,6 +17490,9 @@ do
             info = info,
             forced = AB.cur.forced or (AB.cur.complete and #opts == 1) or nil,
             stakes = AB.prompt_stakes(d),
+            -- S205 fix round (review F1, core.py reads it): Demand Spell's answer rides the generic `optional_discard`;
+            -- this stable mark keys it apart from the cast-cost offer (the connector never answers it by itself)
+            demand = (d and d.type == "optional_discard" and type(ctx) == "table" and ctx.demand == true) or nil,
             context = (#parts > 0) and table.concat(parts, ", ") or nil,
             no_target = AB.cur.no_target,
             -- round 12c (core.py reads it): the menu options the engine's gate refuses now, { label, kind, reason }

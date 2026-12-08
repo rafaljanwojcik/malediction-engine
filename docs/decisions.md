@@ -385,6 +385,61 @@ by N." Code: `Spells.offer_cost_reducers` (the old `Spells.offer_catalyst`, kept
   values least. It uses Discharge Spell only to discard a spell it cannot use now: dead to it, or more than its echo
   even at the lowest price the seam would offer it (Ka'Raa's own Syphon counts, fix round).
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 8 (Helena, Bane of the Striga: Demand Spell and Heavy; the
+owner may overturn). Demand Spell 2 (1 AP): "This unit performs a melee attack. Before resolving damage, the
+defender's owner may discard a spell. If they don't, this attack deals 2 extra damage." Heavy: "Whenever a forced
+movement would affect this unit, it may ignore that effect. (Pushing, pulling, placing, and swapping are forced
+movement effects.)" Code: `APSkills.DEFINITIONS["Demand Spell"]`, `APSkills.demand_spell_ask`,
+`_skill_resolvers.demand_spell` and `_run_skill_attack`'s `before_damage` (`lua/effects/skills.lua`);
+`Movement.heavy_ignores`, `Movement.heavy_note`, `Movement.heavy_blocks_swap` and the `opts.by` of
+`Movement.force_push` / `force_pull` / `teleport_unit` (`lua/movement.lua`). Guarded by
+`spec/s205_demand_spell_spec.lua`, `spec/s205_heavy_spec.lua` and `spec/s205_helena_bot_spec.lua`.
+- **Demand Spell is a skill attack, melee only** ("performs a melee attack"): a target Helena could melee now, never
+  a shot (`APSkills.skill_attack_type` kind `"melee"`). Like Feign Opening and Discharge Spell it does not use up the
+  unit's attack action and opens no declaration window (no skill attack does).
+- **The defender's owner answers after the roll is final and before any damage step** ("Before resolving damage"):
+  after the after-the-roll swifts (Brutal Outburst), before Knockback's push and before the damage pipeline's
+  prevention prompts (Distract, Protection, Andravon's Protection), which then see the total. Every result deals
+  damage (the engine has no miss: a critical graze is 1), so every Demand Spell attack asks.
+- **Asked even with no spell in hand** (hidden information): the prompt reads the same either way, only the decline
+  is then possible, and the other seat sees the generic waiting line. Only spells (channel or swift) are offered;
+  the discard is public (`on_card_discarded`, chat and log name it); a decline names no card.
+- **The extra damage is part of the attack's one damage packet** ("this attack deals 2 extra damage"): Resistance
+  and the other reductions apply once to the total; it lands on every result class and survives a Distract
+  conversion (S166 E1).
+- **Seats**: an undriven bot seat is not asked (it would stall) and does not discard; a driven bot seat and a remote
+  seat are asked. A prompt that cannot be shown reads as no discard (the 2 land; chat says why). A reload at the
+  prompt loses the attack as at every prompt between a roll and its damage (Flow class B): no damage, no discard,
+  the AP stays spent, and one line names it.
+- **The bot defending** discards its least valuable spell when the 2 matter more than the card: they would defeat
+  the unit the attack alone would not, or the spell is dead to it or unaffordable; otherwise it declines. **The bot
+  attacking** counts the 2 against an empty hand and 1 (half, rounded down) against any other.
+- **Heavy is not a choice** (plan ruling 11): a forced move caused by an ENEMY's effect is always ignored; one caused
+  by the unit's own side is always made (its own Repelled push, its own Teleport or Relocate, its side's Tremor,
+  Heartstab Blast, Telekinesis or Amblis Transposition). "That effect" is read as the movement only: the damage and
+  the rest of the effect still apply (the Knockback hit, Tremor's and Heartstab Blast's damage, a spent spell).
+- **Whose effect it is is passed, never guessed**: every forced-move call names its controller (`opts.by`: the
+  attacker's or bearer's owner, the caster's seat), so a reaction or a retaliation is judged by who made it, not by
+  whose turn it is.
+- **An ignored move moves nothing and fires nothing**: no `on_move_resolved`, so a follow-up keyed to the move
+  (Trapjaw Chain's "pulled by it") does not fire; Knockback, Pull and Thunderous Devastation raise no distance prompt
+  at all. Chat and the log say "<unit> is Heavy and ignores the push / pull / place / swap".
+- **A swap with a Heavy unit an enemy's effect would move does not happen at all** (both stay): a swap is one forced
+  move of two units, and half a swap is not a swap.
+- **An enemy Heavy unit is not a legal target for an effect whose only result is moving it** (fix round): Telekinesis
+  and both slots of Amblis Transposition do not offer it, and the caster's seat is told why ("Heavy: ignores forced
+  movement"); the caster pays for nothing. Swap Spellbound targets only an own Spellbound ally, so an enemy unit is
+  never its target. An effect that also does something else (Knockback, Tremor, Heartstab Blast, Thunderous
+  Devastation: damage) keeps the Heavy unit a legal target. The resolvers' own Heavy gates stay as the backstop.
+- **The agent connector never answers a Demand Spell prompt by itself** (fix round): not 'end all' / 'end all!', not a
+  standing order ('decline optional_discard always' or any other), not the one-answer routine; the decision body marks
+  it (`demand`) and the connector keys it "demand_spell", apart from the cast-cost `optional_discard` (Syphon,
+  Harvest), which keeps its behaviour. The agent's stakes read the damage if declined, so a decline that only the
+  extra damage makes lethal is flagged.
+- **Known limitation (hidden information)**: an undriven bot defender declines at once, and a driven bot or a remote
+  agent with an empty hand has only the decline to send, so how fast the answer comes can hint that the hand holds no
+  spell. The prompt itself reads the same either way.
+
 ## Design calls
 
 At the table:
