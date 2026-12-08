@@ -193,6 +193,54 @@ unit's activation and the activation of enemies within 3", spells your opponents
   at all) and the action an Arcane Mirroring ally repeats (a granted action, not a spell). Arcane Mirroring itself
   is a swift and pays it like any other.
 
+Builder's rulings of 2026-12-07, Nar'Tak deck stage 3 (Anga Ravager and Knight of the Takras; the owner may
+overturn). Code: `APSkills.echo_max` and the Fervor resolver (`lua/effects/skills.lua`), Stance and the generic
+`ability_choice` prompt (`Templates.ability_choice`, `lua/effects/templates.lua`); guarded by
+`spec/s200_ravager_knight_spec.lua`, `spec/s200_ability_choice_spec.lua` and `spec/s200_ravager_knight_bot_spec.lua`.
+- **Fervor N spends up to N echo** (Fervor 1 on the Knight: 1; Fervor 2 on Siro: 2, as before). The limit is the
+  unit's Fervor level. Arcane Mirroring cannot lend Fervor at all: a mirrored ability goes through the granted-action
+  path, and that path refuses every skill that walks a target-then-amount picker (`APSkills.grant_refusal`, the
+  `slots` term, ruling GR-a of S76), so Fervor is never a mirror candidate. A request over the limit is refused
+  like an over-limit Fervor 2 request always was: "invalid echo amount", the AP back, no echo spent. Ruling FV-a'
+  stands: spending 0 is not "if you do", and with 0 echo Fervor is not offered.
+- **Rend: the second melee hit only** (fix round; builder's ruling, the owner may overturn). "Whenever this unit
+  scores a second melee hit against the same enemy during an activation, it deals N extra damage" pays once per
+  enemy per activation, on the second hit, never on the third or a later one. For it: the card says "a second", not
+  "each hit after the first", and a third hit is not a second. Against it: a hit after the second is still a hit
+  after a first, and the engine paid every hit from the second on (`second_melee_hit`, hits >= 2) since the
+  template was written. That reading was never a recorded ruling, only the code. This changes cards already in the
+  game: Feral Gauntlets (Rend 3) and Muq'Tovor (Rend 5) now pay once per enemy too, so Onslaught's three hits on one
+  enemy add the bonus once. A hit that already paid cannot pay again if the same attack's trigger fires twice (a
+  latch on the activation record). A Rend gained after the second hit does not pay on the third. The bot's damage
+  model adds the bonus to the next swing only when exactly one hit is in.
+- **Retaliation hits do not count toward Rend's "second hit"** (standing reading, stated here): only the hits of
+  the unit's own attacks are counted (paid, free, granted and skill attacks, through `Actions.note_hit`). A
+  Counterattack or Riposte hit is counted by no one, so it is neither a first nor a second hit.
+- On a Relentless unit the Rend bonus is Relentless too (ruling 3a of stage 1). Rend 4 is Rend at level 4.
+- **Stance is mandatory** ("choose one"): there is no decline. A prompt that cannot be shown, and the bot's
+  "no preference" answer, take the default pick (below). An answer that names neither option is refused and the
+  prompt is asked again with a line naming the two answers; the fourth such answer in a row takes the default, so
+  nothing can stall.
+- **A unit with two Stances is asked once, at the higher level** (same-name abilities collapse: the printed Stance 2
+  and a granted Stance 3 give one prompt at +3).
+- **Once per activation, before the unit acts**: the choice is made as the activation starts, on the same step as
+  Command Beast and Unleash. It is made on every activation the unit has. Last Wail's and Entrap the Mind's
+  sub-activations are granted actions, not activations, and ask nothing.
+- **The buff lasts until the activation ends on every route**: the end of the activation, a defeat or a return to
+  hand mid-activation, and a reload after the activation is gone. A reload during the activation keeps it.
+- **A unit that gains Stance after its activation started is not asked** (the moment "whenever this unit
+  activates" is over), so a copy of Stance (Soul Tethering, Necrophage) does nothing that activation.
+- **A bot seat that no bot loop answers gets the default pick without a prompt**, as Ark's Vision. The default pick
+  is +Speed when the unit can attack no enemy from where it stands, is not engaged, and some enemy is out of its
+  charge range now and inside it with the extra Speed; otherwise +Accuracy. The bot uses the same rule. The "inside
+  it with the extra Speed" half is a distance check only (no line of effect, no blocking terrain or models).
+- **A reload while the Stance prompt is open makes the default pick** (fix round; the choice is mandatory, so it is
+  not left unmade): while the same activation is still live, the default pick is applied the way an answer would
+  be, one line says so ("Reloaded: Red's Stance choice was made automatically: +2 Accuracy.") and the action menu is
+  raised again. If the activation is gone, or a Stance bonus is somehow already on the unit, nothing is applied and
+  the line reads "... was abandoned." A choice that can be declined (later uses of the same prompt) is still lost
+  on a reload, as every other mid-resolution prompt.
+
 ## Design calls
 
 At the table:

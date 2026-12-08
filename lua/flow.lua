@@ -41,7 +41,8 @@ Flow._record = nil
 -- command_beast, catalyst, convoke_fallen + S78 salvage_pick, demand_confession_reveal,
 -- demand_confession_answer, demand_confession_discard, triumvirate_refresh,
 -- choice_of_malady + S79 proactive_swift_window, enforce_balance_discard
--- + S135 arks_vision + S151 action_granted_charge_pick: 96). C 6 / A 16 / A* 19 / B 55.
+-- + S135 arks_vision + S151 action_granted_charge_pick + S200 ability_choice: 97).
+-- C 6 / A 16 / A* 19 / B 56.
 --   A   re-raise the same step from State through its owner's entry.
 --   A*  re-raise the PARENT step, as a cancel would; nothing was spent yet.
 --   B   the prompt was mid-resolution; its continuation was a closure. Decline
@@ -200,6 +201,12 @@ Flow.CLASS = {
     sentinel = "B",
     unleash = "B",
     command_beast = "B",
+    -- S200: the generic labelled-button choice (Stance), raised from the
+    -- on_activation_start drain exactly as Command Beast; nothing is applied
+    -- before the answer, so a lost prompt loses only the choice and the
+    -- activation start is re-derived (the action menu). The notice names the
+    -- source (`context.source`, _lost_what).
+    ability_choice = "B",
     -- S77: Mashr's "when this unit is defeated, you may search your deck for a
     -- Fallen unit ...", raised from the ordered on_unit_defeated drain. Nothing
     -- is searched or moved until the pick's callback registers the successor,
@@ -946,10 +953,15 @@ local LOST_WHAT = {
 }
 
 ---@param ty string|nil
+---@param ctx table|nil the record's sanitized context
 ---@return string
-local function _lost_what(ty)
+local function _lost_what(ty, ctx)
     if not ty then
         return "prompt"
+    end
+    -- S200: the generic choice is named by its source ("Stance choice").
+    if ty == "ability_choice" and type(ctx) == "table" and type(ctx.source) == "string" then
+        return ctx.source .. " choice"
     end
     if LOST_WHAT[ty] then
         return LOST_WHAT[ty]
@@ -971,7 +983,7 @@ local function _announce_abandoned(p)
     local pdata = p.player_key and State.players and State.players[p.player_key]
     local seat = pdata and pdata.color
     local who = seat and (seat .. "'s ") or "the "
-    printToAll("Reloaded: " .. who .. _lost_what(p.type) .. " was abandoned.", SETTLE_AMBER)
+    printToAll("Reloaded: " .. who .. _lost_what(p.type, p.context) .. " was abandoned.", SETTLE_AMBER)
 end
 
 ---Q1 (REFUND), mirroring the AP and the colour of the engine's OWN refusal of
@@ -1014,6 +1026,37 @@ local function _settle_attack_roll(ctx, what)
         act.ap = act.ap + Config.AP_COST_ATTACK
     end
     State.clear_undo()
+end
+
+---S200 fix round (F2): a MANDATORY `ability_choice` (Stance: "choose one")
+---lost to a reload is not left unmade: while the activation it was raised for
+---is still live, its fallback pick is applied through the source's own path
+---(Templates.settle_lost_choice -> Templates.ABILITY_CHOICE_SETTLE[source]) and
+---one plain line says so -- "Reloaded: Red's Stance choice was made
+---automatically: +2 Accuracy." Returns false when nothing was applied (no
+---settle for the source, the activation gone, the pick already armed): the
+---caller then reads it as abandoned, as before.
+---@param p table the record's pending entry
+---@param ctx table its sanitized context
+---@return boolean settled
+local function _settle_mandatory_choice(p, ctx)
+    if not (Templates and Templates.settle_lost_choice) then
+        return false
+    end
+    local label = Templates.settle_lost_choice(ctx)
+    if not label then
+        return false
+    end
+    if printToAll then
+        local pdata = p.player_key and State.players and State.players[p.player_key]
+        local seat = pdata and pdata.color
+        local who = seat and (seat .. "'s ") or "the "
+        printToAll(
+            "Reloaded: " .. who .. _lost_what(p.type, ctx) .. " was made automatically: " .. label .. ".",
+            SETTLE_AMBER
+        )
+    end
+    return true
 end
 
 ---Q9: snap ONE standee to its State position (only the record's unit_id /
@@ -1127,6 +1170,9 @@ local function _settle_record(rec)
             _settle_attack_roll(ctx)
         elseif p.type == "penance" and ctx.perform_attack == true then
             _settle_attack_roll(ctx, LOST_WHAT.penance)
+        elseif p.type == "ability_choice" and ctx.mandatory == true and _settle_mandatory_choice(p, ctx) then
+            -- S200 fix round (F2): settled and announced in place.
+            return
         else
             _announce_abandoned(p)
         end

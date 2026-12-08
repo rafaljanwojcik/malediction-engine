@@ -3331,6 +3331,15 @@ function UI_Decision.waiting_text(owner_pk)
         end
     elseif UI_Decision.WAITING_GENERIC[d.type] then
         return UI_Decision.WAITING_GENERIC_TEXT
+    elseif d.type == "ability_choice" then
+        -- S200: the activating seat's own choice (Stance, at its activation
+        -- start) reads like its action prompts; any other seat's choice is a
+        -- reaction and reads the generic line.
+        local name = UI_Decision._activating_unit_name(owner_pk)
+        if not name then
+            return UI_Decision.WAITING_GENERIC_TEXT
+        end
+        doing = "activating " .. name
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then
@@ -3762,6 +3771,10 @@ function UI_Decision.show(d)
     -- S135: Ark's Vision's "you may reveal one of them" (effects/legacies.lua).
     elseif d.type == "arks_vision" then
         handler = UI_Decision._show_arks_vision
+    -- S200: the generic labelled-button choice (Stance; effects/templates.lua
+    -- Templates.ability_choice).
+    elseif d.type == "ability_choice" then
+        handler = UI_Decision._show_ability_choice
     elseif d.type == "soul_tethering" then
         handler = UI_Decision._show_soul_tethering
     elseif d.type == "soul_tethering_ally" then
@@ -5268,6 +5281,12 @@ local DECISION_BTN_CHOICES = {
     -- a real Decline -> "decline". The pick is a card-pick slot click
     -- ({ card_name = "<index of the looked-at card>" }); anything else declines.
     arks_vision = { "decline" },
+    -- ability_choice (S200): the options are card-pick slots ({ card_name =
+    -- <key> }). btn1 paints only on the empty-panel fault exit, and answers
+    -- { auto = true } -- the engine's fallback answer (the prompt's `default`,
+    -- else its decline option, else the first: Templates.ability_choice_fallback);
+    -- never refused, never a freeze.
+    ability_choice = { { auto = true } },
     -- soul_tethering (3 chained steps, one type each): btn1 = "Decline" →
     -- "decline" at every step. Each step's pick comes from a card-pick slot
     -- click; the ally step carries unit ids in `name`, the skill step skill
@@ -7836,6 +7855,42 @@ function UI_Decision._show_unleash(d)
         entries,
         "unleash"
     )
+end
+
+---HUD prompt + card-pick panel for the generic `ability_choice` (S200; Stance
+---on Knight of the Takras). ctx.options is { key, label, tooltip? } (2 to 4); a
+---slot click resolves { card_name = <key> }. The panel carries no tooltips, so
+---each option's tooltip is written into the HUD text. Mandatory: btn1 paints
+---only on the empty-panel fault exit ({ auto = true } -> the default). The seat
+---is named once, by the badge.
+---@param d table Decision data: context = {source, unit_id, card_name, title, text, options, default}
+function UI_Decision._show_ability_choice(d)
+    local ctx = d.context or {}
+    local source = tostring(ctx.source or "Ability")
+    local entries = {}
+    local lines = {}
+    for _, o in ipairs(ctx.options or {}) do
+        if type(o) == "table" and o.key ~= nil then
+            local label = tostring(o.label or o.key)
+            entries[#entries + 1] = { label = label, name = o.key }
+            if o.tooltip then
+                lines[#lines + 1] = label .. ": " .. tostring(o.tooltip)
+            end
+        end
+    end
+    local title = ctx.title or (source .. ": choose")
+    local text = string.upper(title)
+    if #lines > 0 then
+        -- one line, as every HUD prompt (no prompt paints a newline)
+        text = text .. " — " .. table.concat(lines, "; ")
+    end
+    local empty_text = string.upper(source) .. " — nothing to choose; Continue takes the default."
+    if #entries == 0 then
+        _hide_swift_reaction_panel()
+        _show_hud_prompt(empty_text, "Continue", nil)
+        return
+    end
+    _show_pick_prompt(text, empty_text, "Continue", "CHOOSE ONE", entries, "ability_choice", true)
 end
 
 ---HUD prompt + card-pick panel for Command Beast (S77; Irynia and Aratan).

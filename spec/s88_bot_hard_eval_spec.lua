@@ -329,7 +329,9 @@ describe("S88 P1 -- SKILL_MODEL drift fence: the real skill deals what the model
         { "Sweep", "Epher, the Setting Sun", { 1.6, 1, 0 }, "melee", second = { -1.6, 1, 0 } },
         { "Onslaught", "Astaris Battlemaster", { 1.6, 1, 0 }, "melee" },
         { "Focused Blast", "Athan, Prime Decimator", { 8, 1, 0 }, "ranged" },
-        { "Fervor", "Siro, Hand of Law", { 1.6, 1, 0 }, "melee", fervor = true },
+        { "Fervor", "Siro, Hand of Law", { 1.6, 1, 0 }, "melee", fervor = 2 },
+        -- S200: Fervor 1 (Knight of the Takras): the model and the engine both stop at the level.
+        { "Fervor", "Knight of the Takras", { 1.6, 1, 0 }, "melee", fervor = 1 },
         { "Overwhelm", "Reckless Researcher", { 3.5, 1, 0 }, "ranged" },
         { "Bombardment", "Sek'Takar, Scarred Arsonist", { 6, 1, 0 }, "ranged" },
     }
@@ -345,7 +347,7 @@ describe("S88 P1 -- SKILL_MODEL drift fence: the real skill deals what the model
 
     for _, c in ipairs(CASES) do
         local name, card, tpos, kind = c[1], c[2], c[3], c[4]
-        it(name .. ": crit_hit, hit, graze and crit_graze faces", function()
+        it(name .. " (" .. card .. "): crit_hit, hit, graze and crit_graze faces", function()
             local function seed()
                 State.init()
                 State.current_phase = "action"
@@ -383,8 +385,8 @@ describe("S88 P1 -- SKILL_MODEL drift fence: the real skill deals what the model
                 if c.second then
                     targets = { "foe", "foe2" }
                 elseif c.fervor then
-                    assert.are.equal(2, Bot.SKILL_MODEL.Fervor.extra_for("me"), "the bot would spend 2")
-                    targets = { "foe", 2 }
+                    assert.are.equal(c.fervor, Bot.SKILL_MODEL.Fervor.extra_for("me"), "the bot spends the level")
+                    targets = { "foe", c.fervor }
                 end
                 local before = State.units.foe.health
                 local out

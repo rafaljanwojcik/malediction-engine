@@ -163,16 +163,19 @@ APSkills.DEFINITIONS = {
         extra_damage = 5,
     },
     ["Fervor"] = {
-        -- "You may spend up to 2 echo. If you do, this unit performs an attack
+        -- "You may spend up to N echo. If you do, this unit performs an attack
         -- that deals that much extra damage." Target, then amount: the
         -- slot walk (APSkills.skill_slots, `slots`).
         ap_cost = 1,
         effect = "fervor",
         slots = "fervor",
         attack_kind = "any",
-        echo_max = 2,
+        -- S200 (Nar'Tak stage 3): the most echo is the skill's LEVEL (Fervor 1
+        -- on Knight of the Takras, Fervor 2 on Siro): APSkills.echo_max. It
+        -- was a fixed 2 until then.
+        echo_per_level = true,
         -- S76 F2 (ruling FV-a'): "If you do" -- spending 0 is not doing it, so
-        -- there is no attack. The amount is 1..min(2, echo); a seat with no
+        -- there is no attack. The amount is 1..min(level, echo); a seat with no
         -- echo cannot use Fervor (APSkills.can_use_skill, before any AP).
         echo_min = 1,
     },
@@ -469,8 +472,24 @@ local function _q1_target_ok(unit_id, skill_name, def, target_id)
     return true
 end
 
+---S200: the most echo `unit_id` may spend on `skill_name` -- the skill's level
+---for an echo-spending skill (`def.echo_per_level`: Fervor N, "spend up to N
+---echo"), read with EffectRegistry.has_skill (the highest copy, as every level
+---read). nil for any other skill; 0 for a unit that lacks the skill.
+---@param unit_id string
+---@param skill_name string
+---@return number|nil
+function APSkills.echo_max(unit_id, skill_name)
+    local def = APSkills.DEFINITIONS[skill_name]
+    if not (def and def.echo_per_level) then
+        return nil
+    end
+    local level = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, skill_name)
+    return tonumber(level) or 0
+end
+
 ---The ordered slots a `def.slots` skill walks (Phases._walk_target_slots, the
----spell machinery): Fervor = the enemy, then the echo amount 1..min(2, echo)
+---spell machinery): Fervor = the enemy, then the echo amount 1..min(level, echo)
 ---(ruling FV-a', S76 F2); Soul Tithe = the ally, then the damage 1..3 (ST-a). The unit
 ---slots narrow through _q1_target_ok, so the walk paints exactly what the
 ---resolver accepts. nil for any other skill.
@@ -499,7 +518,7 @@ function APSkills.skill_slots(unit_id, skill_name)
                 max = function()
                     local unit = State.units[unit_id]
                     local p = unit and State.players[unit.owner]
-                    return math.min(def.echo_max, (p and p.echo) or 0)
+                    return math.min(APSkills.echo_max(unit_id, skill_name) or 0, (p and p.echo) or 0)
                 end,
                 prompt = skill_name .. " — spend how much echo (extra damage)?",
             },
@@ -3615,13 +3634,15 @@ _skill_resolvers["focused_blast"] = function(def, unit_id, _level, targets, call
     }, callback)
 end
 
--- Fervor: spend 1..2 echo (FV-a', S76 F2: spending none is not "if you do" --
+-- Fervor N: spend 1..N echo (FV-a', S76 F2: spending none is not "if you do" --
 -- no attack), then an attack (melee when in reach, FV-b) that deals that much
--- extra damage.
-_skill_resolvers["fervor"] = function(def, unit_id, _level, targets, callback)
+-- extra damage. S200: N is the level the use was granted at (use_skill's
+-- has_skill read, or a lent copy's level on the grant door).
+_skill_resolvers["fervor"] = function(def, unit_id, level, targets, callback)
     local target_id = targets[1]
     local spend = targets[2]
-    if type(spend) ~= "number" or spend ~= math.floor(spend) or spend < def.echo_min or spend > def.echo_max then
+    local most = tonumber(level) or APSkills.echo_max(unit_id, "Fervor") or 0
+    if type(spend) ~= "number" or spend ~= math.floor(spend) or spend < def.echo_min or spend > most then
         callback({ valid = false, reason = "invalid echo amount" })
         return
     end

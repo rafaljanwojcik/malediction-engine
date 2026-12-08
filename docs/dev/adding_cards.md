@@ -16,7 +16,14 @@ starts with a spec that fails (`CONTRIBUTING.md`), and ends with a live check in
 
 
 **Every card.** Remove its `unsupported` mark, regenerate `lua/cards.lua` (`scripts/gen_card_db.py`), and bump
-the counts the specs pin (`cards_spec`, `validation_spec`, `s35` rank counts, `test_harness.lua`). The generator
+the counts the specs pin (`cards_spec`, `validation_spec`, `s35` rank counts, `test_harness.lua`). Edit the two
+data files with a JSON load and dump that keeps their format (checked: `card_database.json` round-trips with
+`json.dumps(obj, indent=2, ensure_ascii=False) + "
+"`, `skill_taxonomy.json` with
+`json.dumps(obj, ensure_ascii=False) + "
+"`, both with LF line ends). A skill held back as `"unsupported": true`
+in the taxonomy is unmarked the same way, and a level held back under `levels_unsupported` moves into `levels`
+(drop `levels_unsupported` when it empties). The generator
 emits only fixed fields per kind: a spell gets `echo_cost` and `ability_text` and nothing else, so a spell keyword
 (Harvest on Warana, Quicken on For Hate's Sake) must live in the spell's definition.
 
@@ -29,9 +36,34 @@ emits only fixed fields per kind: a spell gets `echo_cost` and `ability_text` an
 A skill that reads its level needs the level's text in the taxonomy; without it the agent's view silently shows
 another level's text.
 
-**A new prompt (decision type)** needs six places: `Flow.CLASS`, a `UI_Decision.show` arm, the render list in
-`lua/test_harness.lua`, `AB.CHOICE_CLASS` (and `AB.SLOT_CLASS`) in `lua/agent_view.lua`, `Bot.SPECIFIC` or
-`Bot.GENERIC`, and a tutorial lesson; the counts in `s68` and `s81` then change.
+**A new unit card** (checked, stage 3, 2026-12-07) also changes:
+- `PP.SKILL_TAGS` in `lua/bot.lua` needs a row for each new skill name. The unit also needs a job tag, from its
+  stats or from a skill's tag, or `s104`'s completeness check fails.
+- `s104`'s TAG COUNTS move with every new unit. Its stats alone can add `mobile`, `striker`, `flanker` or
+  `claimer`, so run the spec and update the counts it prints.
+- `Bot.SKILL_KINDS` (an AP skill) and `Bot.SKILL_MODEL` (an attack skill, `s88`).
+- `Bot.COPY_SKILLS`, when a copier (Soul Tethering, Necrophage) should value the skill.
+- `spec/cards_spec.lua` and `spec/effects/validation_spec.lua` (counts), and `s35` (rank counts).
+- `lua/card_id_map_overrides.lua`, when the deck bag's id is not in `CARD_ID_MAP` (Nar'Tak's were already there).
+
+`data/card_effect_tags.json` lists only deck cards; it needs an entry when the deck lands.
+
+**A new prompt (decision type)** (checked, stage 3, `ability_choice`) needs about 11 edits in 6 files, and no
+tutorial lesson (`Tutorial.lesson_key` falls back to `"effect"`):
+- `lua/flow.lua`: `Flow.CLASS`, and the `LOST_WHAT` label (or `_lost_what`) for a class-B notice;
+- `lua/ui.lua`: a `UI_Decision.show` arm, a show function, and `DECISION_BTN_CHOICES`. A card-pick panel
+  registers its type through `_show_card_pick_panel`'s `decision_type`. A `waiting_text` entry is needed when the
+  other seat should see more than nothing; `TURN_OWNER_TYPES` only for a seat's own turn prompt, never for a
+  reaction. Routing to the owner's seat is the default, and only the roll prompts are exempt;
+- `lua/test_harness.lua`: the `S37_RENDERABLE_TYPES` list;
+- `lua/agent_view.lua`: `AB.CHOICE_CLASS` (`s164` scans for every raised type), a `FULL.<type>` row builder,
+  `AB.CHOICE_INFO.<type>`, and `AB.GIVE_UP_LAST` when there is a decline;
+- `lua/bot.lua`: `Bot.GENERIC` (it needs an answer that works with an empty context, for `s81`), and
+  `Bot.SPECIFIC`;
+- `scripts/agent_bridge/core.py`: `PROMPT_HELP`.
+
+The counts in `s68` and `s81` then change. A generic choice that several cards can use exists:
+`Templates.ability_choice` (`ability_choice`, labelled buttons by `context.source`).
 
 **A spell** needs `Spells.DEFINITIONS[name]` and a resolver (`Spells._resolvers`; swifts use the separate
 `SpellsSwift._swift_resolvers`). The pattern is `lua/effects/pack_spells_a.lua`. A definition with
@@ -62,8 +94,10 @@ the card; an action drop says "Not a spell card"; an unknown seeker or legacy si
 
 ## Known traps
 
-- Fervor's echo limit is hard-coded to 2 in `lua/effects/skills.lua` (checked): a card with another Fervor level
-  needs it read per level.
+- Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).
+- A spec that answers a prompt by type at activation start (`Phases._action_activate`) now meets Stance first
+  when a Knight of the Takras is activated.
+- Level-blind constants remain: Overwatch +2, Catalyst -2, Aura of Fear -2 (`templates.lua`).
 - Specs that pick "some card" by iteration order may start picking a new card (`combat_spec`, `endgame_spec`,
   `s35`, `s50`, `s193`).
 - Griza and Liena are deck keys, not both Seekers: Liena, Who Dreams is a legacy (its Seeker is Kar-Mamok), and

@@ -2,7 +2,8 @@
 --
 -- Card text (Anga-Kith Fangs, Attachment / Item / Elite, 1 echo, Primal Blood): "This unit gains:
 -- Accuracy +1: This unit gets +1 ACC. Relentless: Damage dealt by this unit cannot be prevented,
--- absorbed, or reduced." (Anga Ravager prints Relentless too, with Rend 4; it stays unsupported here.)
+-- absorbed, or reduced."
+-- (Anga Ravager prints Relentless too, with Rend 4; supported since S200, spec/s200_ravager_knight_spec.lua.)
 --
 -- Builder's rulings of 2026-12-07 (docs/decisions.md, "Rule rulings", owner may overturn):
 --   1. Relentless beats every effect whose text says prevent, absorb, reduce or "fewer".

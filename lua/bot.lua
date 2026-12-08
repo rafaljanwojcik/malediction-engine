@@ -1500,7 +1500,8 @@ do
     --      is still above 0;
     --   p5 an armed floor_health (Diehard): health cannot fall below floor.
     --   Devastate (crit hit) and Rend (the attacker's SECOND melee hit on
-    --   this target this activation, Actions.melee_hits_by) are separate
+    --   this target this activation -- that hit only, not the third or a
+    --   later one: Actions.melee_hits_by == 1 before the swing) are separate
     --   apply_damage instances AFTER the attack: each is mitigated on its own
     --   (never by Phasing -- they carry no attack result).
     -- NOT modelled (interactive or chosen at the table): Protection, Distract,
@@ -1540,12 +1541,13 @@ do
     local CLASSES = { "crit_hit", "hit", "graze", "crit_graze" }
 
     ---The Fervor spend the bot would choose: _slot_number_answers' largest
-    ---offered amount (1..min(echo_max, echo)) that keeps Bot.echo_reserve,
+    ---offered amount (1..min(level, echo)) that keeps Bot.echo_reserve,
     ---floored at echo_min (the bot only offers Fervor when echo_min fits).
+    ---S200: the limit is the bearer's Fervor level (APSkills.echo_max).
     local function _fervor_extra(uid)
         local unit = State.units[uid]
         local def = APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS["Fervor"]
-        local emax = (def and def.echo_max) or 2
+        local emax = (APSkills and APSkills.echo_max and APSkills.echo_max(uid, "Fervor")) or 0
         local emin = (def and def.echo_min) or 1
         local pk = unit and unit.owner
         local echo = (pk and State.players[pk] and State.players[pk].echo) or 0
@@ -1564,7 +1566,7 @@ do
     ---                stage P2 must sum both (Bot.sweep_score).
     ---  Onslaught     melee, up to 3 plain attacks on one target (`attacks`).
     ---  Focused Blast ranged, +5 on all four (its +6 RNG is a reach rule only).
-    ---  Fervor        melee or ranged, + the echo spent (1..2) on all four.
+    ---  Fervor        melee or ranged, + the echo spent (1..level) on all four.
     ---  Feign Opening + the damage the target's retaliation deals the attacker
     ---                first, ESTIMATED as the target's expected plain attack
     ---                on the attacker (rounded, at most the attacker's health).
@@ -1775,7 +1777,8 @@ do
         local dfn = _defence(t, a)
         local devastate = _live_level(a, "Devastate")
         local rend = 0
-        if kind == "melee" and Actions and Actions.melee_hits_by and Actions.melee_hits_by(a, t) >= 1 then
+        -- S200 fix round (F1): Rend pays on the SECOND hit only -- the next swing is it when one hit is in.
+        if kind == "melee" and Actions and Actions.melee_hits_by and Actions.melee_hits_by(a, t) == 1 then
             rend = _live_level(a, "Rend")
         end
         local hp = target.health or 0
@@ -12931,6 +12934,10 @@ do
         sentinel = { { charge = false } },
         unleash = { "decline" },
         command_beast = { "decline" },
+        -- S200: the engine's fallback answer (the prompt's `default`, else its
+        -- decline option, else the first: Templates.ability_choice_fallback) --
+        -- never refused, so a mandatory pick is never skipped.
+        ability_choice = { { auto = true } },
         convoke_fallen = { "decline" },
         salvage_pick = { "decline" },
         demand_confession_reveal = { "decline" },
@@ -17470,7 +17477,9 @@ do
             cap = (pick and pick.name == name and tonumber(pick.health)) and (pick.health - 1) or -math.huge
         end
         local sdef = APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[name]
-        if sdef and sdef.echo_max then
+        -- An echo-spending amount (Fervor: `echo_per_level`, S200; the offered
+        -- values already stop at the level, APSkills.skill_slots).
+        if sdef and sdef.echo_per_level then
             local echo = (State.players[d.player_key] or {}).echo or 0
             cap = math.min(cap, echo - Bot.echo_reserve(d.player_key))
         end
@@ -19384,8 +19393,11 @@ do
         ["Rend"] = "buff",
         ["Clean Strike"] = "buff",
         ["Brutal Charge"] = "buff",
-        -- S198 fix round (F6): no "Relentless" row -- these copy from UNIT cards (Soul Tethering,
-        -- Necrophage) and no supported unit prints it; add it with a test when Anga Ravager lands.
+        -- S200: Anga Ravager prints it -- the copier's own damage goes through Resistance, a Rush
+        -- absorber and the other mitigators for the rest of the activation.
+        ["Relentless"] = "buff",
+        -- No "Stance" row: a copy lands mid-activation, and a unit that gains Stance then is not
+        -- asked (Stance's on_activation_start fire is over) -- worth nothing this activation.
         ["Persist"] = "guard",
         ["Resistance"] = "guard",
         ["Phasing"] = "guard",
@@ -20148,6 +20160,41 @@ do
         return out
     end
 
+    ---ability_choice (S200): the generic labelled-button choice, by its source.
+    ---Stance ("choose one: +N Accuracy / +N Speed", mandatory): the engine's own
+    ---default rule (Templates.stance_default_pick -- the pick an undriven bot
+    ---seat gets): +Speed when no enemy is attackable now but one comes into
+    ---charge range with it, else +Accuracy; the other option behind it. Any
+    ---other source (S200 fix round, F4a): its `default` first, else the option
+    ---flagged `decline`, else the first option (Templates.ability_choice_fallback,
+    ---the engine's own fallback); then the rest in order. Every level answers the
+    ---same (Stance is a mandatory pick, no "may" for Easy to forget).
+    function M5.ability_choice(d)
+        local ctx = type(d.context) == "table" and d.context or {}
+        local opts = type(ctx.options) == "table" and ctx.options or {}
+        local first = nil
+        if ctx.source == "Stance" and Templates and Templates.stance_default_pick then
+            local uid = ctx.unit_id or d.unit_id
+            local lvl = type(ctx.data) == "table" and tonumber(ctx.data.level) or nil
+            lvl = lvl or (uid and tonumber(EffectRegistry.has_skill(uid, "Stance")))
+            first = Templates.stance_default_pick(uid, lvl or 1)
+        elseif Templates and Templates.ability_choice_fallback then
+            first = Templates.ability_choice_fallback(opts, ctx.default)
+        end
+        local out = {}
+        for _, o in ipairs(opts) do
+            if type(o) == "table" and o.key ~= nil and o.key == first then
+                table.insert(out, M5.a(o.key, tostring(ctx.source) .. ": " .. tostring(o.label), "ability_choice"))
+            end
+        end
+        for _, o in ipairs(opts) do
+            if type(o) == "table" and o.key ~= nil and o.key ~= first then
+                table.insert(out, M5.a(o.key, tostring(ctx.source) .. ": " .. tostring(o.label), "ability_choice"))
+            end
+        end
+        return out
+    end
+
     ---demand_confession_reveal (D, M5-ctl-6): reveal the costliest card (the
     ---hardest cost for the opponent to match).
     function M5.demand_confession_reveal(d)
@@ -20807,6 +20854,7 @@ do
     Bot.SPECIFIC.warding_insight = M5.top_or_away("bottom")
     Bot.SPECIFIC.molechs_augury = M5.top_or_away("discard")
     Bot.SPECIFIC.arks_vision = M5.arks_vision
+    Bot.SPECIFIC.ability_choice = M5.ability_choice
     M5.register_hooks()
 
     local BLIND_FALLBACK_OFF = {
@@ -23153,6 +23201,8 @@ do
         ["Regeneration"] = "front",
         ["Relocate"] = "mobile",
         ["Reload"] = "shooter",
+        -- S200 (Anga Ravager): an attack property with no place on the board.
+        ["Relentless"] = "none",
         ["Rend"] = "brawler",
         ["Repelled"] = "shooter",
         ["Resistance"] = "front",
@@ -23168,6 +23218,9 @@ do
         ["Spell Immunity"] = "none",
         ["Spell Strike"] = "caster",
         ["Spirit Master"] = "commander",
+        -- S200 (Knight of the Takras): a per-activation +ACC / +SPD pick for a melee unit -- the
+        -- Knight's only job tag (its stats make it neither front nor striker; Fervor reads "none").
+        ["Stance"] = "brawler",
         ["Swap Spellbound"] = "summoner",
         ["Swarm"] = "swarm",
         ["Sweep"] = "brawler",

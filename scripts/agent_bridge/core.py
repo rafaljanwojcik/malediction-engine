@@ -673,6 +673,9 @@ PROMPT_HELP = {
     "jinx_discard": "Jinx (an enemy unit with Jinx was defeated): choose the card from your hand you discard (it goes "
     "face up)",
     "triumvirate_refresh": "Triumvirate Liturgy: choose the exhausted ally it refreshes",
+    # engine S200: the generic labelled-button choice (Stance: +N ACC or +N SPD until the activation ends)
+    "ability_choice": "an ability of your unit asks you to choose one option (the source, the unit and each option's "
+    "effect are below); send one listed option (an answer naming none is refused and asked again)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }

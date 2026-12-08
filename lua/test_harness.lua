@@ -630,7 +630,7 @@ if CARD_DB then
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        ctx.assert_eq(count, 214, "CARD_DB has 214 cards (184 base + 28 pack + 2 Nar'Tak)")
+        ctx.assert_eq(count, 216, "CARD_DB has 216 cards (184 base + 28 pack + 4 Nar'Tak)")
         local tarok = CARD_DB["Tarok Beast"]
         ctx.assert_true(tarok ~= nil, "Tarok Beast exists")
         ctx.assert_eq(tarok.stats.accuracy, 2, "Tarok Beast accuracy is 2")
@@ -643,7 +643,7 @@ if CARD_DB then
         for _ in pairs(SKILL_DB) do
             count = count + 1
         end
-        ctx.assert_eq(count, 132, "SKILL_DB has 132 skills (110 base + 20 pack + Relentless + Disruptor)")
+        ctx.assert_eq(count, 133, "SKILL_DB has 133 skills (110 base + 20 pack + Relentless + Disruptor + Stance)")
         local ambush = SKILL_DB["Ambush"]
         ctx.assert_true(ambush ~= nil, "Ambush exists")
         ctx.assert_eq(ambush.ap_cost, 0, "Ambush ap_cost is 0")
@@ -17117,6 +17117,7 @@ if Phases and Events and State then
                 "molechs_augury",
                 "chaotic_impulse",
                 "arks_vision", -- S135
+                "ability_choice", -- S200
                 "soul_tethering",
                 "soul_tethering_ally",
                 "soul_tethering_skill",
