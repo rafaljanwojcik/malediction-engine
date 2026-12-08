@@ -550,11 +550,20 @@ Spell, Triumph and For Hate's Sake; `action_granted_attack_target`, `action_gran
 - Terrain: the box's five tokens are Auric's five (same images, scales and GUIDs), so the harness borrows Auric's
   capture through `Game.TERRAIN_STAND_INS` / `Game.terrain_of` (the connector's mirror world too) until the live
   capture: `capture_terrain_fixture.py` gained `--seekers` / `--out` and a `("nartak", "auric")` pair;
-  `gen_terrain_fixture.py` gained `--keep-existing` (docs/TODO.md has the commands).
+  `gen_terrain_fixture.py` gained `--keep-existing` (docs/TODO.md has the commands). Fix round: the live capture
+  came in (`scripts/cache/terrain_fixture_nartak.json`, 5 pieces), was merged with `--keep-existing` (the ten other
+  blocks byte-identical), and the stand-in row was removed.
 - `s87` pins 11 decks. The bot tables need nothing for the seeker itself (keyed on skills and cards; stages 1-14
   added those). `V.SEEKERS` in `scripts/bot_match/value.lua` is left at ten (the learned model's inputs).
 - Agent: also `SEEKERS` in `scripts/agent_bridge/session.py`; `DECKS.md` printed Nar'Tak's range as "None" and now
-  prints "--" for a seeker without a ranged attack; `test_r16`'s size cap rose to fit the eleventh guide.
+  prints "rng 0" like the other melee seekers (fix round; "--" before it); `test_r16`'s size cap rose to fit the
+  eleventh guide.
+- Fix round (2026-12-08): the use counters are wrapped once per process and re-installed by every game, book
+  `{ auto = true }` as "auto", a failed deploy in place apart, a granted attack by its grant
+  (`free_attack:granted:<grant>`, `Actions.execute_granted_attack` passes `grant_source`), and a seat with no counts
+  as `{}`; `s210` G1b-G6 test them, including the same seeded game with and without them. Card data checked against
+  Herald Helper (`scripts/crosscheck_cards.py`) and the printed faces: Striga Hunter DEF 13 / HP 12, Thrice Murdered
+  SPD 8, two text typos (`docs/decisions.md`).
 - The harness gained per-game use counters (`scripts/bot_match/usage.lua`, `res.usage` in `games.jsonl`).
   Headless, 34 games, no error, stall, timeout, tick error or red line: key `hard` (the menu's Normal), Nar'Tak as
   either seat, 6 games each against Sigrith (0-6), Thundersteps (2-4), Polinore (0-6) and Vorendal (3-3), a mirror

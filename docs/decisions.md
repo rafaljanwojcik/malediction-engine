@@ -957,6 +957,18 @@ rules starts with removing its mark, and those guards then say what is owed. The
 the seeker menu until their decks are built. Their CardIDs are in `lua/card_id_map_overrides.lua` (faces matched to
 the deck builder's images, identical pictures); the Mad Jonru ids are the renumbered 92800-92831.
 
+**When the deck builder and the printed card disagree, the printed card wins** (2026-12-08, Nar'Tak stage 15 fix
+round). `data/card_database.json` came from the official deck builder, and the builder has been wrong; Herald Helper,
+the second source `scripts/crosscheck_cards.py` compares with, has been wrong too. The tiebreaker is the card face
+itself (the mod's cached card images). Settled this way:
+- **Striga Hunter: Defense 13, Health 12** as printed. The builder (and our data until this fix) had them swapped,
+  12 and 13.
+- **Disgraced Kinship: graze 1** as printed (ours); Herald Helper's 2 is wrong (the cross-check's allowlist).
+
+**Thrice Murdered: Speed 8**, as its printed card face says (ours was 9, the builder's value). Builder's ruling
+(2026-12-08, the owner may overturn): an unrecorded errata could explain the builder's 9, and none is known, so the
+printed card stands.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

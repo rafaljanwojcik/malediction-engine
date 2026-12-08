@@ -214,7 +214,7 @@ describe("S210 Nar'Tak deck: the harness's use counters (scripts/bot_match/usage
     end)
 
     it("G1. counts a spell, a skill and a discard answer by seat while a game runs, nothing between games", function()
-        assert.is_true(Game.Usage._installed)
+        assert.is_true(Game.Usage.installed())
         local res = { player1 = {}, player2 = {} }
         Game.Usage.res = res
         State.units.k1 = { owner = "player2", card_name = "Knight of the Takras" }
@@ -233,6 +233,260 @@ describe("S210 Nar'Tak deck: the harness's use counters (scripts/bot_match/usage
         Game.Usage.res = nil
         Events.fire("on_spell_played", { player_key = "player1", card_name = "Warana" })
         assert.are.equal(1, res.player1["spell:Warana"])
+    end)
+
+    ---Raise a prompt and answer it (the real State.resolve_decision, wrapped).
+    local function answer(dtype, pk, context, choice)
+        State.set_pending_decision({ type = dtype, player_key = pk, context = context, callback = function() end })
+        State.resolve_decision(choice)
+    end
+
+    it("G1b. books each prompt's answer by its word: a unit pick, a decline, an auto, a discard", function()
+        local res = { player1 = {}, player2 = {} }
+        Game.Usage.res = res
+        State.units.h1 = { owner = "player2", card_name = "Striga Hunter" }
+        -- Spellbreaker (templates.lua): one option per Hunter, keyed by its unit id, then the decline
+        local spellbreaker = {
+            source = "Spellbreaker",
+            options = {
+                { key = "h1", label = "Striga Hunter" },
+                { key = "decline", label = "Decline", decline = true },
+            },
+        }
+        answer("ability_choice", "player2", spellbreaker, { key = "h1" })
+        answer("ability_choice", "player2", spellbreaker, { key = "decline" })
+        answer("ability_choice", "player2", spellbreaker, { auto = true })
+        -- Stance: plain option keys stay themselves
+        local stance =
+            { source = "Stance", options = { { key = "acc", label = "ACC" }, { key = "spd", label = "SPD" } } }
+        answer("ability_choice", "player1", stance, { key = "spd" })
+        -- Harvest's optional discard: a pick, a decline, the engine's fallback
+        local harvest = { source = "Harvest", candidates = { "Warana" } }
+        answer("optional_discard", "player1", harvest, { card_name = "Warana" })
+        answer("optional_discard", "player1", harvest, "decline")
+        answer("optional_discard", "player2", harvest, { auto = true })
+        answer("cleave_attack", "player1", { source = "Rushdown" }, { target_id = "h1" })
+        answer("cleave_attack", "player1", { source = "Rushdown" }, "decline")
+        answer("cleave_attack", "player1", { source = "Rushdown" }, { auto = true })
+        assert.are.same({
+            ["answer:ability_choice:Spellbreaker:pick"] = 1,
+            ["answer:ability_choice:Spellbreaker:decline"] = 1,
+            ["answer:ability_choice:Spellbreaker:auto"] = 1,
+            ["answer:optional_discard:Harvest:auto"] = 1,
+        }, res.player2)
+        assert.are.same({
+            ["answer:ability_choice:Stance:spd"] = 1,
+            ["answer:optional_discard:Harvest:discard"] = 1,
+            ["answer:optional_discard:Harvest:decline"] = 1,
+            ["answer:cleave_attack:Rushdown:attack"] = 1,
+            ["answer:cleave_attack:Rushdown:decline"] = 1,
+            ["answer:cleave_attack:Rushdown:auto"] = 1,
+        }, res.player1)
+    end)
+
+    it("G1c. a cancel, a free attack, Stone's Dominance's echo and a deploy in place go to the right seat", function()
+        local res = { player1 = {}, player2 = {} }
+        Game.Usage.res = res
+        State.units.h1 = { owner = "player2", card_name = "Striga Hunter" }
+        State.units.n1 = { owner = "player1", card_name = "Nar'Tak Bluebane" }
+        State.players.player1.echo = 3
+        State.players.player2.echo = 3
+        local saved_deploy = ConvokeFallen.deploy_in_place
+        -- the inner functions, stubbed under the counters (install() wraps what is there)
+        Actions._resolve_free_attack = function(_, _, _, _, cb)
+            cb({ valid = true })
+            return "free-ret"
+        end
+        Spells.spell_played_reactions = function(ctx, on_done)
+            local r = { cancelled = ctx.card_name == "Warana", by = "h1" }
+            on_done(r)
+            return r
+        end
+        Legacies.stones_dominance_check = function(pk, data)
+            if data.dealt >= 3 then
+                State.players[pk].echo = State.players[pk].echo + 1
+            end
+        end
+        ConvokeFallen.deploy_in_place = function(spec)
+            if spec.card_name == "Anga Ravager" then
+                return "u_new", nil, {}, {}
+            end
+            return nil, "no_room", {}, {}
+        end
+        local ok, err = pcall(function()
+            Game.Usage.install()
+            -- Spellbreaker's Hunter (player2's) cancels player1's Warana; a spell nobody cancels books nothing
+            Spells.spell_played_reactions(
+                { player_key = "player1", card_name = "Warana", async = true },
+                function() end
+            )
+            Spells.spell_played_reactions({ player_key = "player1", card_name = "Speak no Evil" }, function() end)
+            -- free attacks by the attacker's owner, labelled by the die's reason, else the grant, else the source
+            Actions._resolve_free_attack("h1", "n1", "ranged", { roll = { reason = "spellbreaker" } }, function() end)
+            Actions._resolve_free_attack("n1", "h1", "melee", { grant_source = "For Hate's Sake" }, function() end)
+            Actions._resolve_free_attack("n1", "h1", "melee", { source = "cleave_retaliation" }, function() end)
+            Actions._resolve_free_attack("n1", "h1", "melee", nil, function() end)
+            -- Stone's Dominance: only a check that paid the echo counts
+            Legacies.stones_dominance_check("player1", { dealt = 2 })
+            Legacies.stones_dominance_check("player1", { dealt = 4 })
+            -- a deploy in place: a success, and a try that deployed nothing
+            ConvokeFallen.deploy_in_place({ pk = "player1", card_name = "Anga Ravager", source = "hand" })
+            ConvokeFallen.deploy_in_place({ pk = "player1", card_name = "Warana", source = "deck" })
+        end)
+        Game.Usage.uninstall()
+        ConvokeFallen.deploy_in_place = saved_deploy
+        assert(ok, err)
+        assert.are.same({
+            ["cancel:Striga Hunter"] = 1,
+            ["free_attack:spellbreaker"] = 1,
+        }, res.player2)
+        assert.are.same({
+            ["free_attack:granted:For Hate's Sake"] = 1,
+            ["free_attack:cleave_retaliation"] = 1,
+            ["free_attack:other"] = 1,
+            ["stones_dominance:echo"] = 1,
+            ["deploy_in_place:hand"] = 1,
+            ["deploy_in_place_failed:deck"] = 1,
+        }, res.player1)
+    end)
+
+    it("G2. a wrapped function's arguments and results pass through unchanged, counting or not", function()
+        local saved_deploy = ConvokeFallen.deploy_in_place
+        local calls = {}
+        local function inner(tag)
+            return function(...)
+                calls[#calls + 1] = { tag, select("#", ...), ... }
+                return tag .. "-1", nil, tag .. "-3"
+            end
+        end
+        Events.fire = inner("fire")
+        State.resolve_decision = inner("resolve")
+        Actions._resolve_free_attack = inner("free")
+        Spells.spell_played_reactions = inner("reactions")
+        Legacies.stones_dominance_check = inner("stones")
+        ConvokeFallen.deploy_in_place = inner("deploy")
+        local got = {}
+        local ok, err = pcall(function()
+            Game.Usage.install()
+            assert.is_true(Game.Usage.installed())
+            for _, on in ipairs({ true, false }) do
+                Game.Usage.res = on and { player1 = {}, player2 = {} } or nil
+                local function call(tag, f, ...)
+                    got[#got + 1] = { tag, table.pack(f(...)) }
+                end
+                call("fire", Events.fire, "on_spell_played", { player_key = "player1", card_name = "Warana" }, 7)
+                call("resolve", State.resolve_decision, "decline", 8)
+                call("free", Actions._resolve_free_attack, "u1", "u2", "melee", {}, nil, 9)
+                call("reactions", Spells.spell_played_reactions, { player_key = "player1" }, nil, 10)
+                call("stones", Legacies.stones_dominance_check, "player1", {}, 11)
+                call("deploy", ConvokeFallen.deploy_in_place, { pk = "player1", source = "hand" }, 12)
+            end
+        end)
+        Game.Usage.uninstall()
+        ConvokeFallen.deploy_in_place = saved_deploy
+        assert(ok, err)
+        -- each inner ran exactly once per call, with every argument (the trailing extra included)
+        assert.are.equal(12, #calls)
+        assert.are.equal(12, #got)
+        for _, g in ipairs(got) do
+            local tag, out = g[1], g[2]
+            assert.are.equal(3, out.n, tag)
+            assert.are.equal(tag .. "-1", out[1], tag)
+            assert.is_nil(out[2], tag)
+            assert.are.equal(tag .. "-3", out[3], tag)
+        end
+        assert.are.same({ "fire", 3, "on_spell_played" }, { calls[1][1], calls[1][2], calls[1][3] })
+        assert.are.equal(7, calls[1][5])
+        assert.are.equal(9, calls[3][8])
+        assert.are.equal(12, calls[6][4])
+    end)
+
+    it(
+        "G3. each entry point is wrapped once, however often usage.lua is loaded; a re-loaded module is wrapped again",
+        function()
+            local res = { player1 = {}, player2 = {} }
+            -- a second load of the file (game.lua is loaded by many specs in one process) installs over the first
+            local U2 = dofile("scripts/bot_match/usage.lua")
+            local ok, err = pcall(function()
+                U2.install()
+                Game.Usage.install()
+                U2.install()
+                assert.is_true(Game.Usage.installed())
+                -- both loads counting into one table: a second layer of wrappers would count twice
+                U2.res = res
+                Game.Usage.res = res
+                Events.fire("on_spell_played", { player_key = "player1", card_name = "Warana" })
+                assert.are.same({ ["spell:Warana"] = 1 }, res.player1)
+                -- a fresh, unwrapped function (a spec re-loaded the module): the next install() wraps it
+                Events.fire = function() end
+                assert.is_false(U2.installed())
+                U2.install()
+                Events.fire("on_spell_played", { player_key = "player1", card_name = "Warana" })
+                assert.are.same({ ["spell:Warana"] = 2 }, res.player1)
+            end)
+            U2.res = nil
+            Game.Usage.install()
+            assert(ok, err)
+        end
+    )
+end)
+
+-- One seeded game (Nar'Tak against Polinore, 3 rounds) played with the counters, without them, and with them again.
+describe("S210 Nar'Tak deck: the use counters only watch a real game", function()
+    local O = {
+        seed = 11,
+        p1 = { seeker = "nartak", level = "normal" },
+        p2 = { seeker = "polinore", level = "normal" },
+        max_rounds = 3,
+    }
+    local runs = {}
+
+    local function fingerprint(r)
+        return table.concat({
+            tostring(r.outcome),
+            tostring(r.ticks),
+            tostring(r.round),
+            tostring(r.winner),
+            Game.json(r.mastery),
+            Game.json(r.answer_counts),
+        }, " | ")
+    end
+
+    setup(function()
+        Game.set_deterministic(true)
+        runs.on = Game.play_one(O)
+        local usage = Game.Usage
+        usage.uninstall()
+        Game.Usage = nil
+        local ok, r = pcall(Game.play_one, O)
+        Game.Usage = usage
+        runs.off = ok and r or { outcome = "error", reason = tostring(r) }
+        -- play_one installs the counters again by itself
+        runs.again = Game.play_one(O)
+        Game.set_deterministic(false)
+    end)
+
+    it("G4. play_one counts what the seats did: Nar'Tak's spell, grant and free attack, Polinore's spells", function()
+        local u = runs.on.usage
+        assert.is_table(u)
+        assert.are.equal(1, u.player1["spell:For Hate's Sake"])
+        assert.are.equal(1, u.player1["grant:For Hate's Sake:attack"])
+        assert.are.equal(1, u.player1["free_attack:granted:For Hate's Sake"])
+        assert.is_true((u.player2["spell:Twin Flames"] or 0) > 0)
+        assert.are.same(runs.on.usage, runs.again.usage)
+        assert.is_nil(Game.Usage.res, "counting stops with the game")
+    end)
+
+    it("G5. the same game with the counters off: the same outcome, ticks, rounds and answers", function()
+        assert.are_not.equal("error", runs.off.outcome, tostring(runs.off.reason))
+        assert.are.equal(fingerprint(runs.on), fingerprint(runs.off))
+        assert.are.equal(fingerprint(runs.on), fingerprint(runs.again))
+        assert.are.same({ player1 = {}, player2 = {} }, runs.off.usage)
+    end)
+
+    it("G6. a seat that counted nothing is written {} in the result's JSON", function()
+        assert.are.equal('{"player1":{},"player2":{}}', Game.json(runs.off.usage))
+        assert.are.equal("[]", Game.json({}))
     end)
 end)
 

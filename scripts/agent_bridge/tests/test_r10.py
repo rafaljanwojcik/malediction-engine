@@ -341,13 +341,13 @@ class TestReactionAndView(unittest.TestCase):
             "type": "unit",
             "cost": 8,
             "rank": "unique",
-            "stats": "spd 9 rng 0 def 12 acc 4 pow 5/3 hp 15",
+            "stats": "spd 8 rng 0 def 12 acc 4 pow 5/3 hp 15",
             "text": "[skills: Energy Drain 3, Flying, Phasing]",
         }
         out = Core(ad).rules("Thrice Murdered")
         self.assertEqual(
             out,
-            "Thrice Murdered (unit, unique, cost 8) [printed stats: spd 9 rng 0 def 12 acc 4 pow 5/3 hp 15]: [skills: "
+            "Thrice Murdered (unit, unique, cost 8) [printed stats: spd 8 rng 0 def 12 acc 4 pow 5/3 hp 15]: [skills: "
             "Energy Drain 3, Flying, Phasing]",
         )
 

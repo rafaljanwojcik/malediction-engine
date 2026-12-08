@@ -103,9 +103,32 @@ class TestTerrainMerge(unittest.TestCase):
         self.assertEqual(5, sum(1 for ln in after["zz_new"] if ln.strip().startswith('key = "terrain_')))
         self.assertIn("probe_rotation_y = -0.5,", "\n".join(after["zz_new"]))
 
+    def header(self) -> str:
+        text = self.out.read_text(encoding="utf-8")
+        return text[: text.index("return {")]
+
+    def test_keep_existing_keeps_the_seekers_sorted(self):
+        self.run_gen([piece("aa_new", i) for i in range(1, 6)], "--keep-existing")
+        keys = list(gen_terrain_fixture.existing_blocks(self.out))
+        self.assertEqual("aa_new", keys[0])
+        self.assertEqual(sorted(keys), keys)
+        self.run_gen([piece("zz_new", i) for i in range(1, 6)], "--keep-existing")
+        keys = list(gen_terrain_fixture.existing_blocks(self.out))
+        self.assertEqual(["aa_new", "zz_new"], [keys[0], keys[-1]])
+        self.assertEqual(sorted(keys), keys)
+
+    def test_keep_existing_header_names_what_came_from_where(self):
+        self.run_gen([piece("zz_new", i) for i in range(1, 6)], "--keep-existing")
+        head = self.header()
+        self.assertNotIn("Source: a LIVE TTS capture (capture.json)", head)
+        self.assertIn("zz_new from capture.json", head)
+        self.assertIn("kept word for word", head)
+        self.assertTrue(all(ln.startswith("--") for ln in head.splitlines()), head)
+
     def test_without_keep_existing_the_source_is_the_whole_file(self):
         self.run_gen([piece("zz_new", i) for i in range(1, 6)])
         self.assertEqual(["zz_new"], list(gen_terrain_fixture.existing_blocks(self.out)))
+        self.assertIn("Source: a LIVE TTS capture (capture.json)", self.header())
 
     def test_two_captures_of_one_seeker_are_refused(self):
         recs = [piece("zz_new", i) for i in range(1, 6)] * 2

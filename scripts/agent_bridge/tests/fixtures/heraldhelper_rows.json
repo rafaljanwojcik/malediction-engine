@@ -1,0 +1,204 @@
+[
+ {
+  "id": "striga-hunter",
+  "name": "Striga Hunter",
+  "cardType": "Unit",
+  "cost": 6,
+  "stats": {
+   "move": 4,
+   "damage": "4/2",
+   "range": 8,
+   "engagement": 5,
+   "defense": 13,
+   "health": 12
+  },
+  "rulesText": "Deadly Shot 1: This unit gets +1 Power on ranged attacks within half range. Spellbreaker 1: Whenever an opponent plays a spell during the activation of an enemy nearby or within range, you may exhaust this unit. If you do, it performs an attack with +1 Power against that enemy. On a hit, cancel that spell."
+ },
+ {
+  "id": "thrice-murdered",
+  "name": "Thrice Murdered",
+  "cardType": "Unit",
+  "cost": 8,
+  "stats": {
+   "move": 4,
+   "damage": "5/3",
+   "range": 0,
+   "engagement": 8,
+   "defense": 12,
+   "health": 15
+  },
+  "rulesText": "Energy Drain 3: Whenever this unit scores a hit that deals damage, it recovers 3 health. Phasing: Whenever a graze is scored against this unit, it prevents the damage. Flying: While moving, this unit can pass over any obstacle."
+ },
+ {
+  "id": "disgraced-kinship",
+  "name": "Disgraced Kinship",
+  "cardType": "Unit",
+  "cost": 3,
+  "stats": {
+   "move": 2,
+   "damage": "3/2",
+   "range": 0,
+   "engagement": 6,
+   "defense": 11,
+   "health": 10
+  },
+  "rulesText": "Onslaught (2AP): This unit performs up to three separate melee attacks."
+ },
+ {
+  "id": "rebounding-throw",
+  "name": "Rebounding Throw",
+  "cardType": "Spell",
+  "cost": 2,
+  "stats": null,
+  "rulesText": "An ally equipped with an item performs a ranged attack with +2% against an enemy within 6\". After resolving the attack, return the equipped item to its owner's hand."
+ },
+ {
+  "id": "nartak-bluebane",
+  "name": "Nar'Tak Bluebane",
+  "cardType": "Unit",
+  "cost": 10,
+  "stats": {
+   "move": 4,
+   "damage": "6/2",
+   "range": "-",
+   "engagement": 8,
+   "defense": 11,
+   "health": 16
+  },
+  "rulesText": "Rushdown (2AP): This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge resolves. Disruptor 4: During this unit's activation and the activation of enemies within 3\", spells your opponents play cost 4 extra echo. Nimble: This unit can move without provoking retaliation."
+ },
+ {
+  "id": "anush-vah-disciple",
+  "name": "Anush-Vah Disciple",
+  "cardType": "Unit",
+  "cost": 3,
+  "stats": {
+   "move": 1,
+   "damage": "3/1",
+   "range": 6,
+   "engagement": 6,
+   "defense": 11,
+   "health": 8
+  },
+  "rulesText": "Curse 3 (1AP): For each enemy within 6\", their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. Essence Binder 2: Whenever an enemy is defeated during this unit's activation, you gain 2 echo."
+ },
+ {
+  "id": "mugqtovor-bodybreaker",
+  "name": "Mugq’Tovor, Bodybreaker",
+  "cardType": "Unit",
+  "cost": 9,
+  "stats": {
+   "move": 4,
+   "damage": "5/3",
+   "range": 0,
+   "engagement": 6,
+   "defense": 12,
+   "health": 18
+  },
+  "rulesText": "Regeneration 3: Whenever you activate this unit, it recovers 3 health. Rend 5: Whenever this unit scores a second melee hit against the same enemy during an activation, it deals 5 extra damage."
+ },
+ {
+  "id": "amulet-of-vigor",
+  "name": "Amulet of Vigor",
+  "cardType": "Attachment",
+  "cost": 1,
+  "stats": null,
+  "rulesText": "This unit gains: +3 Max Health."
+ },
+ {
+  "id": "andravon",
+  "name": "Andravon",
+  "cardType": "Legacy",
+  "cost": null,
+  "stats": {
+   "startingEcho": 25
+  },
+  "rulesText": "Andravon’s Protection: Whenever a source would deal damage to an ally you own, you may discard a card to prevent up to 3 damage from that source. Divine Retribution: Whenever you fully prevent the damage that would be dealt by an enemy attack against an ally you own, that ally may perform an attack against that enemy."
+ },
+ {
+  "id": "chaotic-bargain",
+  "name": "Chaotic Bargain",
+  "cardType": "Spell",
+  "cost": 2,
+  "stats": null,
+  "rulesText": "Roll a die:\n♦ On an odd result, discard a card and draw a card.\n♦ On an even result, draw two cards."
+ },
+ {
+  "id": "convoke",
+  "name": "Convoke",
+  "cardType": "Spell",
+  "cost": 2,
+  "stats": null,
+  "rulesText": "Search your deck for a basic unit. Reveal it and add it to your hand. Shuffle your deck."
+ },
+ {
+  "id": "revalis-penitent",
+  "name": "Revalis Penitent",
+  "cardType": "Unit",
+  "cost": 5,
+  "stats": {
+   "move": "-",
+   "damage": "-",
+   "range": "-",
+   "engagement": 4,
+   "defense": 10,
+   "health": 9
+  },
+  "rulesText": "Decaying 2: Whenever you activate this unit, deal 2 damage to it.\nBestow Regeneration 2: Other allies within 6\" gain Regeneration 2. (Whenever you activate this unit, it recovers 2 health.)\nNoxius Fumes 2: Whenever an enemy within 6\" activates, deal 2 damage to it."
+ },
+ {
+  "id": "primal-totem",
+  "name": "Primal Totem",
+  "cardType": "Unit",
+  "cost": 2,
+  "stats": {
+   "move": "-",
+   "damage": "-",
+   "range": "-",
+   "engagement": "-",
+   "defense": 8,
+   "health": 8
+  },
+  "rulesText": "Pray 3 (1AP): For each other ally you own within 6\", gain 1 echo (up to 3 echo per activation). Provokes retaliation. Inspire 1: While other allies are within 6\", they get +1 Accuracy. Rally: While engaged, this unit can still call reinforcements. Clumsy: This unit cannot equip attachments."
+ },
+ {
+  "id": "fang-of-the-damned",
+  "name": "Fang of the Damned",
+  "cardType": "Attachment",
+  "cost": null,
+  "stats": null,
+  "rulesText": "This unit gains:\nOnce during this unit's activation, it may suffer 3 damage to perform a free attack. If this attack scores a hit, this unit recovers 5 health."
+ },
+ {
+  "id": "triumvirate-liturgy",
+  "name": "Triumvirate Liturgy",
+  "cardType": "Spell",
+  "cost": 5,
+  "stats": null,
+  "rulesText": "Choose two effects and resolve them. An opponent resolves the remaining effect. ◆ Draw 2 cards. ◆ Refresh an ally. ◆ Gain 5 echo."
+ },
+ {
+  "id": "curse-of-lethargy",
+  "name": "Curse of Lethargy",
+  "cardType": "Spell",
+  "cost": 3,
+  "stats": null,
+  "rulesText": "Choose an enemy that is being activated. That enemy loses 1AP."
+ },
+ {
+  "id": "corpse-explosion",
+  "name": "Corpse Explosion",
+  "cardType": "Spell",
+  "cost": 2,
+  "stats": null,
+  "rulesText": "Choose an ally you own. Deal 3 damage to all other units within 3\". That ally is defeated."
+ },
+ {
+  "id": "entrap-the-mind",
+  "name": "Entrap the Mind",
+  "cardType": "Spell",
+  "cost": 6,
+  "stats": null,
+  "rulesText": "Pause the current activation and choose a non-Seeker enemy to control. It can use up to 2AP to perform actions or use its abilities as if it were its own activation. Treat it as an ally while using its actions and abilities. To resume the current activation, return it to its owner’s control."
+ }
+]

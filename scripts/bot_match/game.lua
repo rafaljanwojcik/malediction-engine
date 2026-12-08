@@ -223,12 +223,12 @@ function Game.set_deterministic(on)
     end
 end
 
----TEMPORARY (Nar'Tak stage 15, 2026-12-08): a seeker whose terrain has not been captured live yet plays with
----another box's captured pieces. The Nar'Tak box's Terrain bag holds the same five Astarian Pathways tokens as
----Auric's (same texture URL and scale per token, measured in Mods/Workshop/3408533548.json), so Auric's capture is
----their footprint. Remove a row once `scripts/capture_terrain_fixture.py --seekers <key>` and
----`scripts/gen_terrain_fixture.py ... --keep-existing` have written that seeker into terrain_fixture.lua.
-Game.TERRAIN_STAND_INS = { nartak = "auric" }
+---A seeker whose terrain has not been captured live yet plays with another box's captured pieces, when its Terrain
+---bag holds the same tokens (same texture URL and scale per token, measured in the mod JSON): `{ <key> = <lender> }`.
+---Add a row for a new deck until `scripts/capture_terrain_fixture.py --seekers <key>` and
+---`scripts/gen_terrain_fixture.py ... --keep-existing` have written that seeker into terrain_fixture.lua, then
+---remove it. Empty since the Nar'Tak capture (2026-12-08; its stand-in was Auric). Mad Jonru's would be "vorendal".
+Game.TERRAIN_STAND_INS = {}
 
 ---A seeker box's five terrain pieces: its live capture, else its stand-in's.
 ---@param key string a SEEKER_LIST key
@@ -1887,8 +1887,11 @@ function Game.play_one(o)
         end
         Game._s185_res = res
         -- Nar'Tak stage 15: what each seat played and used this game (scripts/bot_match/usage.lua)
-        res.usage = { player1 = {}, player2 = {} }
+        -- (written {} for a seat that counted nothing; install() again here: a module a spec re-loaded since the
+        -- last game is wrapped afresh, and the wrappers count into this Game's Usage)
+        res.usage = { player1 = Game.json_object({}), player2 = Game.json_object({}) }
         if Game.Usage then
+            Game.Usage.install()
             Game.Usage.res = res.usage
         end
         -- The level-effect canary (agreed with the policy stage): Bot._level_hits
@@ -2431,6 +2434,16 @@ local function is_array(t)
     return true, n
 end
 
+-- A table marked as a JSON object: written {} when empty (an unmarked empty table is written []).
+local OBJECT_MT = {}
+
+---Mark `t` as a JSON object (Game.json writes it {} when it is empty).
+---@param t table
+---@return table t
+function Game.json_object(t)
+    return setmetatable(t, OBJECT_MT)
+end
+
 function Game.json(v, depth)
     depth = (depth or 0) + 1
     local t = type(v)
@@ -2478,7 +2491,7 @@ function Game.json(v, depth)
             table.insert(parts, '"' .. esc(k) .. '":' .. Game.json(val, depth))
         end
         if #parts == 0 then
-            return "[]"
+            return getmetatable(v) == OBJECT_MT and "{}" or "[]"
         end
         return "{" .. table.concat(parts, ",") .. "}"
     end

@@ -156,7 +156,8 @@ def generate() -> str:
 
 def main():
     lua_source = generate()
-    OUTPUT_PATH.write_text(lua_source, encoding="utf-8")
+    # LF on every platform (the checked-in file is LF; Windows would write CRLF)
+    OUTPUT_PATH.write_text(lua_source, encoding="utf-8", newline="\n")
     card_count = lua_source.count("CARD_DB[")
     skill_count = lua_source.count("SKILL_DB[")
     print(f"Generated {OUTPUT_PATH} ({card_count} cards, {skill_count} skills, {len(lua_source)} bytes)")

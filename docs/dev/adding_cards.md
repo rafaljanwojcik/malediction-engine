@@ -14,6 +14,15 @@ rules are wired: about twenty specs count or walk the tables and fail on a half-
 **Order of work** for a batch of cards: items, then unit skills, then legacies, then spells. Each new behaviour
 starts with a spec that fails (`CONTRIBUTING.md`), and ends with a live check in Tabletop Simulator.
 
+**Step 0: cross-check the card data** before building on it. `python scripts/crosscheck_cards.py fetch` saves
+Herald Helper's page (scripts/cache, untracked), then `python scripts/crosscheck_cards.py compare` (offline) lists
+every cost, stat, skill or text where `data/card_database.json` and their table disagree, and exits 1 if any is
+unsettled. Two sources, and each has been wrong: the official deck builder (where our data came from: Striga Hunter's
+Defense and Health swapped) and Herald Helper (Disgraced Kinship's graze). The printed card face, the mod's cached
+card image, is the tiebreaker. Fix our data when the face says so (`docs/decisions.md`, "the printed card wins"),
+or add the difference to the script's `SETTLED` table with the reason; a `SETTLED` entry that no longer differs is
+reported as stale.
+
 
 **Every card.** Remove its `unsupported` mark, regenerate `lua/cards.lua` (`scripts/gen_card_db.py`), and bump
 the counts the specs pin (`cards_spec`, `validation_spec`, `s35` rank counts, `test_harness.lua`). Edit the two
@@ -170,8 +179,11 @@ the card; an action drop says "Not a spell card"; an unknown seeker or legacy si
 ## Adding a Seeker deck
 
 (checked, Nar'Tak stage 15, 2026-12-08: every place a seeker key is read, found by searching the whole repo for
-`ingor` and `liena`.) Do this after every card in the bag is supported (no `unsupported` row left), because the bot's
-auto-pick draws from the menu. Mad Jonru's values are given where they are known.
+`ingor` and `liena`; amended in its fix round.) Do this after every card in the bag is supported (no `unsupported`
+row left), because the bot's auto-pick draws from the menu. Mad Jonru's values are given where they are known.
+
+0. **Cross-check the deck's cards** (step 0 above): `scripts/crosscheck_cards.py compare` with no unsettled row for
+   any card of the box. Nar'Tak's fix round found Striga Hunter's Defense and Health swapped this way.
 
 The engine (one row does most of it):
 1. **`SEEKER_LIST` in `lua/setup.lua`**: `{ key, name, faction, guid }`, inside its faction's group (the panel prints
@@ -191,9 +203,13 @@ The engine (one row does most of it):
    - the teardown's refusal set (the box is never destroyed by a new game).
 2. **The panel's height** (`seekerPanel` in `Setup.init_ui`): a row is 28 + 3 spacing, a faction heading 20 + 3.
    `spec/s210_nartak_deck_spec.lua` D2 computes the need from the XML: 612 for 11 seekers in five groups (the panel
-   is 615); a twelfth row needs 643.
+   is 615); a twelfth row needs 643. The seeker count is pinned in more places, all moved by a twelfth seeker: s210
+   D2 (12 rows = 11 seekers + Skip, 5 headings), s210 D4 (the auto-pick's pool, 10 = every seeker but the other
+   seat's, and the index it picks), `s87` (11 decks), and the docs below.
 3. **Every card in the box's Deck resolves** through `CARD_ID_MAP` to a `CARD_DB` row (`lua/card_id_map_overrides.lua`
-   for the bag's own sheets; Mad Jonru's need `scripts/fix_pack_card_ids.py` in the mod first). The Seeker card must
+   for the bag's own sheets). Mad Jonru's need `scripts/fix_pack_card_ids.py` to have patched the mod JSON BEFORE
+   `gen_seeker_decks.py` (step 7) reads it: his box ships the official ids 18000-18031, which collide with older
+   cards, and the patcher renumbers them 92800-92831 (`docs/dev/mod_patches.md`). The Seeker card must
    be `card_type = "seeker"` and the legacy `"legacy"` (`classify_seeker_deck_card`: anything else stays in the
    deck); the legacy's `echo_cost` is the starting echo (20 for both new decks) and its handlers are registered by
    the unpack itself (`EffectRegistry.register_legacy`).
@@ -209,17 +225,23 @@ The engine (one row does most of it):
 The headless harness (`scripts/bot_match/`):
 7. **`python scripts/gen_seeker_decks.py`** (reads `SEEKER_LIST` and the mod JSON, read only) rewrites
    `scripts/bot_match/seeker_decks.lua`: the box's 32 CardIDs in its own order and its standees' scales. Diff it:
-   only the new key should appear. `scripts/bot_match.py` takes its seeker list from that file.
+   only the new key should appear. `scripts/bot_match.py` takes its seeker list from that file, so a new seeker
+   changes its seeded pairing draws (`rng.choice` over the list): a run made before it is not comparable seed for
+   seed with one made after. Pass the old list with `--seekers` to reproduce an earlier baseline.
 8. **Terrain**: `scripts/capture_terrain_fixture.py` needs a `PAIRS` entry holding the key (with eleven seekers the
    new one pairs with one already captured; `plan()` keeps each seeker once). The capture is LIVE (the session
    owner's): `python scripts/capture_terrain_fixture.py --seekers <key> --out scripts/cache/terrain_fixture_<key>.json`,
    then `python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture_<key>.json --keep-existing` (the other
-   seekers' blocks are kept word for word). Until then a box whose tokens equal another box's can borrow its pieces:
-   `Game.TERRAIN_STAND_INS` in `scripts/bot_match/game.lua` (`nartak = "auric"`; Mad Jonru would be
-   `"vorendal"`), read through `Game.terrain_of` by the harness and the connector's mirror world; remove the row once
-   the capture is in.
+   seekers' blocks are kept word for word, and the file's header then names which seekers came from which capture).
+   Until then a box whose tokens equal another box's can borrow its pieces: `Game.TERRAIN_STAND_INS` in
+   `scripts/bot_match/game.lua` (Nar'Tak borrowed Auric's until his capture of 2026-12-08; the table is empty now;
+   Mad Jonru would be `"vorendal"`), read through `Game.terrain_of` by the harness and the connector's mirror world;
+   remove the row once the capture is in (`s87` checks that every deck has its own capture and the table is empty).
 9. **Do not add the key to `V.SEEKERS` in `scripts/bot_match/value.lua`**: those are the learned value model's
-   one-hot inputs, trained on the first ten; a new seeker reads as all zeros.
+   one-hot inputs, trained on the first ten; a new seeker reads as all zeros there. Its deck-profile inputs `p_own_*`
+   / `p_opp_*` are worse: the model's `profiles.lua` has no row for it, so for the look-ahead seat they are absent,
+   which the model reads as missing (NaN), not as zeros. Expect that seat to judge a game with the new seeker
+   poorly until a model is trained with it.
 
 The connector (`scripts/agent_bridge/`):
 10. `SEEKERS` in `session.py` (the CLI's `--*-seeker` choices and the MCP tool's enum read it).
@@ -230,12 +252,15 @@ The connector (`scripts/agent_bridge/`):
     to rewrite `DECKS.md`; `test_r16` caps the file's size (raise it by the new guide's bytes).
 
 Specs and tests:
-13. `spec/s87_bot_match_smoke_spec.lua` pins the deck count (11) and that only listed stand-ins borrow terrain;
+13. `spec/s87_bot_match_smoke_spec.lua` pins the deck count (11) and that no deck borrows terrain (add the new key to
+    that test while it does);
     `spec/s210_nartak_deck_spec.lua` is the pattern for the new deck's own spec (menu row, handlers, auto-pick pool,
     the confirm's GUID, the bag's counts, the real unpack's legacy / echo / Seeker); `scripts/agent_bridge/tests/
     test_seeker_deck_tools.py` checks that the menu, the harness, `session.SEEKERS` and the tags' `decks` name the
     same seekers.
-14. Docs: the key lists in `docs/dev/driving_the_game.md` (Step 0 and the seeker table) and `docs/TODO.md`.
+14. Docs: the key lists in `docs/dev/driving_the_game.md` (Step 0 and the seeker table) and `docs/TODO.md`; the
+    seekers line of `docs/release/workshop_description.md` ("Seekers: the ten before Fury and Dread, and Nar'Tak
+    Bluebane"); the seeker count in `docs/architecture/game_sequence.md` (step 3, "11 seekers").
 
 Live (the session owner's): start a game the way a player does with the new seeker on a seat, check the panel row,
 the unpack (the deck count, the Seeker and legacy slots, the starting echo, the standees on the tray, the terrain on
