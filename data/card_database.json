@@ -9147,8 +9147,7 @@
         "Human"
       ],
       "echo_cost": 8,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Chimer Improvement",
@@ -9402,8 +9401,7 @@
         "Horror"
       ],
       "echo_cost": 7,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Body Harvest",
@@ -9491,8 +9489,7 @@
         "Horror"
       ],
       "echo_cost": 3,
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Hunter's Scenthound",

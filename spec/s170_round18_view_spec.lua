@@ -125,6 +125,21 @@ local CAST_STARTS = {
         lead_played = "Spell Plunder",
     },
     {
+        id = "reclaim_spell",
+        where = "spells.lua Spells.cast_from_discard (Reclaim Spell: a spell from the enemy's discard, S215)",
+        card = "Twin Flames",
+        lead = {
+            {
+                type = "ability_choice",
+                context = {
+                    source = "Reclaim Spell",
+                    options = { { key = "Twin Flames", label = "Twin Flames" }, { key = "decline", decline = true } },
+                },
+                value = "Twin Flames",
+            },
+        },
+    },
+    {
         id = "mystic_reverberation",
         where = "mystic_reverberation.lua the rewalk (a replay: no on_spell_played; Arcane Mirroring's mirror too)",
         card = "Twin Flames",
@@ -138,7 +153,7 @@ local CAST_STARTS = {
 local DOORS = {
     ["lua/phases.lua"] = { walk = 4, prompt = 5, recall = 2, play = 1, fire = 0 },
     ["lua/effects/legacies.lua"] = { walk = 2, prompt = 2, recall = 0, play = 2, fire = 0 },
-    ["lua/effects/spells.lua"] = { walk = 2, prompt = 3, recall = 0, play = 2, fire = 1 },
+    ["lua/effects/spells.lua"] = { walk = 3, prompt = 4, recall = 0, play = 2, fire = 1 }, -- S215: + cast_from_discard
     ["lua/effects/spells_swift.lua"] = { walk = 3, prompt = 3, recall = 0, play = 2, fire = 2 },
     ["lua/effects/skills.lua"] = { walk = 0, prompt = 0, recall = 0, play = 0, fire = 1 },
     ["lua/effects/mystic_reverberation.lua"] = { walk = 1, prompt = 0, recall = 0, play = 0, fire = 0 },

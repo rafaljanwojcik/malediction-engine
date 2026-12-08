@@ -3335,6 +3335,14 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         if Bridge and Bridge.move_card_from_discard_to_banish then
             Bridge.move_card_from_discard_to_banish(from_player, spell_name)
         end
+        -- S213: the banish seam.
+        if Spells and Spells.note_banished then
+            Spells.note_banished(
+                caster_pk,
+                spell_name,
+                { owner = from_player, from = "discard", source = "Spell Recall" }
+            )
+        end
 
         -- S24 Stage 9 -- MOLECH'S AUGURY REACHABILITY.
         -- `on_spell_played_from_discard` used to have exactly ONE emitter,

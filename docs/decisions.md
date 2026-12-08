@@ -773,6 +773,40 @@ Invigorated), `lua/effects/templates.lua` (Aura of Fear, Unnerve, Mind Drain, `T
   bearer in the enemies' reach), Invigorated tags its unit "brawler" (the Hybrid's stats give it no job), Mind
   Drain "tarpit" (as Dire), Drained "none". These are judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 3-5 (the banish seam and Echoing, Jonru's Collector;
+Transmuter, Experiment 2, Alekia; Reclaim Spell and Death's Whisper, Epitaph Librarian; the owner may overturn). The
+plan's rulings 7, 8, 14 and 17 are built as written. Code: `Spells.note_banished`, `Spells.channel_limit_reached`,
+`Spells.transmuter_extra_holds`, `Spells.cast_from_discard`, `Spells.reclaim_spell_offer` (`lua/effects/spells.lua`),
+`Templates.echoing_*`, `Templates.transmuter_offer` and the `reclaim_spell` handler (`lua/effects/templates.lua`),
+`Legacies.register_deaths_whisper_net` (`lua/effects/legacies.lua`). Guarded by `spec/s213_jonru_banish_seam_spec.lua`,
+`spec/s214_jonru_alekia_spec.lua` and `spec/s215_jonru_librarian_spec.lua`.
+- **Echoing pays the card's owner** (the seat that owns the banished or defeated card), not the seat that banished
+  it. A reload's settle of a lost banish never pays: the live terminal may already have paid.
+- **Echoing's banish half reads the printed skills** (`CARD_DB`), so a Collector banished from a pile (where it is no
+  unit) pays as one on the table does. Defeat plus banish in one event pays once (ruling 14).
+- **A declined Transmuter draw does not use up "once per activation"**: a later kill in the same activation offers
+  it again. Only a draw spends it.
+- **Transmuter's extra channel is for an activation of a unit the seat controls** (ruling 8). A kill in an enemy's
+  activation (a retaliation) still offers the draw, without the extra channel, and the prompt says so.
+- **The extra channel is spent only by a channel that needs it**: the first channel of the activation does not spend
+  it, nor Dual Spell's second channel from the hand; the next channel over the limit does.
+- **Reclaim Spell lists each spell its seat could play right now** (paid at the current price, the one-channel limit
+  ignored, a spell ban respected). A spell its seat cannot pay for, a unique or legendary spell, a reaction-only
+  swift and a spell the engine has not implemented are not listed; with nothing to list there is no prompt.
+- **A Reclaim Spell cast that is refused or whose target pick is cancelled** spends nothing and leaves the card in its
+  owner's discard. A countered one stays in the discard with its echo spent (ruling 17). A resolved one is banished
+  into its owner's banish pile and reported to the banish seam (Echoing, Salvage read it).
+- **Reclaim Spell does not count toward the one-channel limit, and the activation's channel count is unchanged after
+  it.** A reload inside its cast before payment sends the card home to its owner's discard; after payment the card
+  is banished, as a live resolve would.
+- **Death's Whisper is live for every unit that prints it** (plan finding 2). It was registered only through a
+  legacy's skills, and no legacy prints it, so In'Gor's and the Librarian's did nothing in a real game. It is now
+  registered for both seats by the engine (as Necrophage). It still fires once per seat per defeat when two of a
+  seat's units hold it (the existing listener's behaviour, unchanged).
+- **The bot**: Echoing tags its unit "screen", Transmuter and Reclaim Spell "finisher". The bot always takes the
+  Transmuter draw and then offers its extra channel; it takes a Reclaim Spell only for a spell it would cast anyway
+  within its echo reserve, the best value tier first, then the costliest. These are judgment calls, not rules.
+
 ## Design calls
 
 At the table:

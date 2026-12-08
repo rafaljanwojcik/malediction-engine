@@ -445,6 +445,24 @@ Real-mouse notes (top-down camera `lookAt({position={0,0,0}, pitch=89, yaw=0, di
 - `screenshot_tts.ps1` without `-NoActivate` can hang the game window when the game already has focus. Prefer
   `-NoActivate` and put a `timeout` on the call.
 
+## Banishing a card
+
+(checked, Mad Jonru stage 3) Every production banish reports through one seam, `Spells.note_banished(by, cards, opts)`
+(`lua/effects/spells.lua`), called right after the card lands in the banish pile. It fires `on_cards_banished` with
+`{ by, owner, cards, from, source, phase, defeated, settle, unit_id }`: `by` is the seat whose effect banished,
+`owner` the seat whose banish pile took the card, `from` the zone (`"discard"`, `"deck"`, `"table"`, `"hand"`),
+`source` the effect's name, `defeated` for a unit banished as it is defeated (Reaper's Edge), and `settle` for a
+reload's settle of a lost terminal (readers that pay should skip it). Echoing (`Templates.echoing_on_banished`) and the
+harness counter (`banished:<source>`) read it. A new banish site calls the seam; `spec/s213_jonru_banish_seam_spec.lua`
+BS11 walks every engine file and fails on a `table.insert(<...banish...>, ...)` whose function does not. The bid
+(`lua/bidding.lua`) is exempt: its banish is a cost, reported per card on the older `on_card_banished`.
+
+To play a spell out of a discard pile (Reclaim Spell; Expropriate later), use `Spells.cast_from_discard(pk, owner,
+name, opts, on_done)`: it stages the card in the caster's hand, raises its own target picker, plays it through
+`Spells.play_spell` (paid unless `opts.free`), ignores the one-channel limit with `opts.extra_channel`, and banishes the
+card to its owner's banish pile after it resolves (unless `opts.banish_after == false`). Its nested record settles a
+reload.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

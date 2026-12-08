@@ -6353,6 +6353,16 @@ do
                 and EffectRegistry.has_skill
                 and EffectRegistry.has_skill(uid, "Dual Spell")
                 and true
+            -- S214: Transmuter's extra channel (Spells.transmuter_extra_holds) opens one more channel, as Dual
+            -- Spell's second does: channels only (Normal and Hard; Easy keeps its one spell)
+            if
+                not dual
+                and not Bot.is_easy(pk)
+                and Spells.transmuter_extra_holds
+                and Spells.transmuter_extra_holds(pk)
+            then
+                dual = true
+            end
             if not dual then
                 return out
             end
@@ -20406,14 +20416,22 @@ do
             local owner, card = Necrophage.parse_key(key)
             if owner and card then
                 local sk, v = M5.best_copy(uid, card)
-                if sk and v > 0 then
-                    table.insert(rows, { key = key, v = v, theirs = owner ~= pk })
+                -- S213: a banished Echoing card pays its OWNER (Templates.echoing_on_banished): worth taking from
+                -- our own discard even when nothing in it is worth copying, and a gift to the opponent otherwise.
+                local lvl = (Templates and Templates.card_skill_level and Templates.card_skill_level(card, "Echoing"))
+                    or 0
+                local echo = (State.current_phase == "action") and ((owner == pk) and lvl or -lvl) or 0
+                if (sk and v > 0) or echo > 0 then
+                    table.insert(rows, { key = key, v = (sk and v) or 0, theirs = owner ~= pk, echo = echo })
                 end
             end
         end
         table.sort(rows, function(a, b)
             if a.v ~= b.v then
                 return a.v > b.v
+            end
+            if a.echo ~= b.echo then
+                return a.echo > b.echo
             end
             if a.theirs ~= b.theirs then
                 return a.theirs
@@ -20612,7 +20630,36 @@ do
             return M5.spellbreaker(d)
         end
         local first = nil
-        if ctx.source == "Bloodboil" then
+        local plan = nil
+        if ctx.source == "Reclaim Spell" then
+            -- S215: the spell it would cast anyway (M5.free_cast_ok: a castable shape, a live first slot), paid within
+            -- the echo reserve; the best value tier, then the costliest (Liastrum Transmuter's pick). Its target
+            -- plan rides the answer (arm_plan), as Chaotic Impulse's does.
+            local pk = d.player_key
+            local echo = tonumber((State.players[pk] or {}).echo) or 0
+            local reserve = Bot.echo_reserve(pk)
+            local best, best_tier, best_cost = nil, nil, nil
+            for _, o in ipairs(opts) do
+                local n = type(o) == "table" and o.key or nil
+                local def = n and Spells.DEFINITIONS[n]
+                if def and n ~= "decline" then
+                    local okc, cost = pcall(Spells.get_echo_cost, pk, n)
+                    cost = (okc and tonumber(cost)) or M5.cost(n)
+                    if echo - cost >= reserve and M5.free_cast_ok(pk, n) then
+                        local tier = _spell_tier(def)
+                        if
+                            best == nil
+                            or tier < best_tier
+                            or (tier == best_tier and (cost > best_cost or (cost == best_cost and n < best)))
+                        then
+                            best, best_tier, best_cost = n, tier, cost
+                        end
+                    end
+                end
+            end
+            first = best or "decline"
+            plan = best and Bot.recipe("arm_plan", pk, best) or nil
+        elseif ctx.source == "Bloodboil" then
             -- S207: the ally with the best attack on the active enemy
             local data = type(ctx.data) == "table" and ctx.data or {}
             local facts = {}
@@ -20621,8 +20668,9 @@ do
             end
             local best = M5.bloodboil_allies({ allies = facts }, data.target_id)[1]
             first = best and best.uid
-        elseif ctx.source == "Stone's Dominance" then
-            -- S207: the free draw is always taken (Hammerhaft's Heritage's rule)
+        elseif ctx.source == "Stone's Dominance" or ctx.source == "Transmuter" then
+            -- S207: the free draw is always taken (Hammerhaft's Heritage's rule); S214: Transmuter's draw too (it
+            -- also opens an extra channel, which Bot.castable_spells then offers)
             first = "draw"
         elseif ctx.source == "Stance" and Templates and Templates.stance_default_pick then
             local uid = ctx.unit_id or d.unit_id
@@ -20635,7 +20683,9 @@ do
         local out = {}
         for _, o in ipairs(opts) do
             if type(o) == "table" and o.key ~= nil and o.key == first then
-                table.insert(out, M5.a(o.key, tostring(ctx.source) .. ": " .. tostring(o.label), "ability_choice"))
+                local a = M5.a(o.key, tostring(ctx.source) .. ": " .. tostring(o.label), "ability_choice")
+                a.before = plan
+                table.insert(out, a)
             end
         end
         for _, o in ipairs(opts) do
@@ -23692,6 +23742,8 @@ do
         ["Draining Presence"] = "tarpit",
         ["Drained"] = "none", -- S212 (Preserved Atrocity): deployed exhausted
         ["Dual Spell"] = "caster",
+        -- S213 (Jonru's Collector): its defeat pays its owner 2 echo, so it is the body to put in the way
+        ["Echoing"] = "screen",
         ["Empower Spell"] = "caster",
         ["Energy Drain"] = "front",
         ["Essence Binder"] = "finisher",
@@ -23768,6 +23820,8 @@ do
         ["Syphon"] = "caster",
         -- S202 (Anga Pummeler): damage and a push to every unit around it -- it wants to stand among enemies.
         ["Tremor"] = "brawler",
+        ["Transmuter"] = "finisher", -- S214 (Alekia): a kill draws a card and opens an extra channel
+        ["Reclaim Spell"] = "finisher", -- S215 (Epitaph Librarian): a kill plays a spell from the enemy's discard
         ["Triumphant"] = "finisher",
         ["Undertaker"] = "none",
         ["Unleash"] = "hold",

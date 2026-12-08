@@ -315,7 +315,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             -- S212: + Abyssal Hybrid (Invigorated)
             brawler = 14,
             cannot_claim = 9, -- S203: + Hunter's Scenthound (Clumsy)
-            caster = 11, -- S204: + Ka'Raa, Eyes of Avakra (Syphon)
+            caster = 12, -- S204: + Ka'Raa, Eyes of Avakra (Syphon); S214: + Alekia (Arcane Precision)
             claimer = 7, -- S200: + Knight of the Takras
             commander = 4,
             compelled = 4,
@@ -323,24 +323,26 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             death_effect = 4,
             early = 3,
             economy = 3,
-            finisher = 12,
+            finisher = 14, -- S214: + Alekia (Transmuter); S215: + Epitaph Librarian (Reclaim Spell)
             flanker = 11, -- S200: + Anga Ravager; S203: + Hunter's Scenthound
             -- S201: + Nar'Tak Bluebane (its stats); S205: + Helena (its stats); S212: + Preserved Atrocity (its stats)
             front = 26,
-            glass_cannon = 4,
+            glass_cannon = 5, -- S214: + Experiment 2, Alekia (its stats)
             healer = 4,
             hold = 9, -- S206: + Striga Hunter (Spellbreaker)
             hostile_aura = 6,
             king = 11, -- S201: + Nar'Tak Bluebane (a Seeker)
             -- S200: + Anga Ravager (SPD 8); S201: + Nar'Tak Bluebane (SPD 8, Nimble);
-            -- S203: + Hunter's Scenthound (SPD 8)
-            mobile = 23,
+            -- S203: + Hunter's Scenthound (SPD 8); S214: + Experiment 2, Alekia (Flying)
+            mobile = 24,
             non_combatant = 3,
-            screen = 16, -- S203: + Hunter's Scenthound; S212: + Corpseleech (2 echo)
-            shooter = 8, -- S204: + Ka'Raa, Eyes of Avakra (its stats); S206: + Striga Hunter (Deadly Shot)
-            shooter_long = 8,
+            -- S203: + Hunter's Scenthound; S212: + Corpseleech (2 echo); S213: + Jonru's Collector (Echoing)
+            screen = 17,
+            -- S204: + Ka'Raa, Eyes of Avakra (its stats); S206: + Striga Hunter (Deadly Shot); S215: + the Librarian
+            shooter = 9,
+            shooter_long = 9, -- S214: + Experiment 2, Alekia (RNG 10)
             shooter_short = 7,
-            slow = 4,
+            slow = 5, -- S215: + Epitaph Librarian (SPD 4)
             stationary = 2,
             -- S200: + Anga Ravager; S201: + Nar'Tak Bluebane; S205: + Helena; S212: + Preserved Atrocity
             striker = 24,

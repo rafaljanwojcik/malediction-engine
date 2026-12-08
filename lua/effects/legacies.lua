@@ -1925,6 +1925,10 @@ Legacies._handlers["Liastrum Transmuter"] = Legacies._register_liastrum_transmut
 --    still present (combat.lua's own payload never sets it today; specs and
 --    any future caller may).
 function Legacies._register_deaths_whisper(player_key)
+    -- S215: idempotent -- Events.on does not dedupe by source_id, and the engine
+    -- now registers this per seat itself (Legacies.register_deaths_whisper_net);
+    -- a second registration (a legacy, a spec, a reload) replaces the first.
+    Events.off("legacy:deaths_whisper:" .. player_key)
     Events.on("on_unit_defeated", function(data)
         local defeated = State.units[data.unit_id]
 
@@ -2048,6 +2052,21 @@ function Legacies._register_deaths_whisper(player_key)
     })
 end
 Legacies._handlers["Death's Whisper"] = Legacies._register_deaths_whisper
+
+---S215 (Mad Jonru stage 5, plan finding 2): Death's Whisper is a UNIT skill (In'Gor, Epitaph Librarian), but it was
+---reached only through `Legacies.register` over a LEGACY card's skills, and no legacy prints it: in a real game it
+---never fired. The per-seat listener reads every unit the seat controls with the skill (`has_skill`), so it is
+---registered for both seats unconditionally, here at load and by EffectRegistry.reset / rehydrate_after_load (a
+---wiped bus, a reload), the way Necrophage's and Convoke Fallen's listeners are. Idempotent.
+function Legacies.register_deaths_whisper_net()
+    if not (Events and Events.on and Events.off) then
+        return
+    end
+    for _, pk in ipairs({ "player1", "player2" }) do
+        Legacies._register_deaths_whisper(pk)
+    end
+end
+Legacies.register_deaths_whisper_net()
 
 ---S135: Death's Whisper's own prompt, split out of its continuation so it can
 ---be raised AFTER Ark's Vision's reveal (Legacies.fire_cards_peeked).
@@ -5371,6 +5390,12 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
         if Bridge and Bridge.move_card_from_discard_to_banish then
             pcall(Bridge.move_card_from_discard_to_banish, player_key, card_name)
         end
+        -- S213: the banish seam.
+        Spells.note_banished(
+            player_key,
+            card_name,
+            { owner = player_key, from = "discard", source = "Runefold Acquisition" }
+        )
         return true
     end
 

@@ -10921,7 +10921,16 @@ do
                 unnerve = tonumber(lv) or 2
             end
         end
-        if #fh == 0 and #sk == 0 and not unnerve then
+        -- S213 (Jonru's Collector): Echoing N on the target -- its defeat in the action phase gives its owner N echo
+        -- (templates.lua `effect = "gain_echo"`); a fact for the attacker, like Unnerve
+        local echoing = nil
+        if tu.owner ~= u.owner and State.current_phase == "action" and EffectRegistry and EffectRegistry.has_skill then
+            local oke, lv = pcall(EffectRegistry.has_skill, t, "Echoing")
+            if oke and lv then
+                echoing = tonumber(lv) or 2
+            end
+        end
+        if #fh == 0 and #sk == 0 and not unnerve and not echoing then
             return nil
         end
         local total = 0
@@ -10957,12 +10966,21 @@ do
                 unnerve
             )
         end
+        if echoing then
+            parts[#parts + 1] = string.format(
+                "%s has Echoing %d (if it is defeated, its owner gains %d echo)",
+                AB.code(t),
+                echoing,
+                echoing
+            )
+        end
         local hp = tonumber(u.health) or 0
         local lethal = total >= hp and hp > 0
         return {
             free_hits = (#codes > 0) and codes or nil,
             skills = (#sk > 0) and sk or nil,
             unnerve = unnerve,
+            echoing = echoing,
             lethal = lethal or nil,
             text = table.concat(parts, "; ")
                 .. (lethal and string.format(" (%s hp %d: LETHAL if all land as hits)", AB.code(a), hp) or ""),

@@ -617,6 +617,24 @@ CARD_SPAWN_DB["Epher, the Setting Sun"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Epitaph Librarian"] = {
+    card_id = 92831,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Experiment 2, Alekia"] = {
+    card_id = 92812,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Expiatrine Scourge"] = {
     card_id = 90600,
     sheet_id = 906,
@@ -823,6 +841,15 @@ CARD_SPAWN_DB["Irynia and Aratan"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 1,
     num_height = 1,
+}
+CARD_SPAWN_DB["Jonru's Collector"] = {
+    card_id = 92807,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
 }
 CARD_SPAWN_DB["Ka'Raa, Eyes of Avakra"] = {
     card_id = 19300,

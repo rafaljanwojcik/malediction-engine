@@ -1215,6 +1215,7 @@ function EffectRegistry.rehydrate_after_load()
     EffectRegistry._register_necrophage()
     EffectRegistry._register_convoke_fallen()
     EffectRegistry._register_spirit_master_net()
+    EffectRegistry._register_deaths_whisper_net()
 end
 
 -- =========================================================
@@ -3228,6 +3229,7 @@ function EffectRegistry.reset()
     EffectRegistry._register_necrophage()
     EffectRegistry._register_convoke_fallen()
     EffectRegistry._register_spirit_master_net()
+    EffectRegistry._register_deaths_whisper_net()
 end
 
 ---S73: Mystic Reverberation's ONE engine-wide on_spell_resolved listener
@@ -3248,6 +3250,15 @@ end
 function EffectRegistry._register_necrophage()
     if Necrophage and Necrophage.register then
         Necrophage.register()
+    end
+end
+
+---S215: Death's Whisper's two per-seat on_unit_defeated listeners
+---(Legacies.register_deaths_whisper_net), re-armed with the ones below, for the
+---same two callers. Nil-safe (legacies.lua loads after this one) and idempotent.
+function EffectRegistry._register_deaths_whisper_net()
+    if Legacies and Legacies.register_deaths_whisper_net then
+        Legacies.register_deaths_whisper_net()
     end
 end
 
