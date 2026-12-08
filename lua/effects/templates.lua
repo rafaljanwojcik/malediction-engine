@@ -272,6 +272,13 @@ Templates.DEFINITIONS = {
     ["Overwatch"] = {
         type = "interactive_overwatch",
     },
+    -- S206 (Nar'Tak stage 9): installs nothing. It is asked by the spell-played
+    -- reaction seam (Spells.spell_played_reactions -> Templates.spellbreaker_offer),
+    -- which finds its bearers through EffectRegistry.has_skill, as Spell Immunity.
+    -- The band is Overwatch's (nearby or within RNG); the +N POW is the level.
+    ["Spellbreaker"] = {
+        type = "spellbreaker",
+    },
     -- S103: "this unit or a NEARBY ally" -- 1", rim to rim. The handler used
     -- to measure a literal 6 and ignore this field; it now reads it.
     ["Distract"] = {
@@ -3578,6 +3585,351 @@ local function _create_overwatch_handler(effect)
     end
 end
 
+-- =========================================================
+-- S206 (Nar'Tak stage 9): Spellbreaker
+-- =========================================================
+--
+-- "Whenever an opponent plays a spell during the activation of an enemy nearby
+-- or within RNG, you may exhaust this unit. If you do, it performs an attack
+-- with +N POW against that enemy. On a hit, cancel that spell." Asked by the
+-- spell-played reaction seam (Spells.spell_played_reactions), once the spell is
+-- played and paid and before its counter window. Builder's rulings
+-- (docs/decisions.md, Nar'Tak stage 9): "that enemy" is the ACTIVE unit; the
+-- band is Overwatch's (`_overwatch_in_band`); the Hunter must be refreshed and
+-- have a legal attack on it now (melee if it validates, else ranged: Overwatch's
+-- order) -- else no offer and no exhaust; one `ability_choice` lists every
+-- eligible Hunter of the owner (the owner orders them) and a decline; a Hunter
+-- that tried and did not hit leaves the others to try; a decline or a cancel
+-- ends the offers; the attack is Overwatch's (undeclared, a ranged shot by an
+-- engaged Hunter gives free hits first); a hit or a critical hit cancels.
+
+---The attack `hid` would make on `tid` now: "melee" when a melee attack
+---validates, else "ranged" when a ranged one does, else nil (Overwatch's order).
+---@param hid string
+---@param tid string
+---@return string|nil
+function Templates.spellbreaker_attack_type(hid, tid)
+    local ok_m, melee = pcall(Combat.validate_melee_attack, hid, tid)
+    if ok_m and type(melee) == "table" and melee.valid then
+        return "melee"
+    end
+    local ok_r, ranged = pcall(Combat.validate_ranged_attack, hid, tid)
+    if ok_r and type(ranged) == "table" and ranged.valid then
+        return "ranged"
+    end
+    return nil
+end
+
+---The Spellbreaker bearers that may answer a spell `caster_pk` plays now, in
+---unit-id order, and the active unit they would attack: every refreshed unit
+---with the skill, owned by the caster's opponent, whose enemy is the active
+---unit, nearby or within its RNG, with a legal attack on it. `skip` (a set of
+---unit ids) leaves out the Hunters that already tried this spell.
+---@param caster_pk string
+---@param skip table|nil
+---@return string[] hunters, string|nil active_id
+function Templates.spellbreaker_hunters(caster_pk, skip)
+    local act = State.current_activation
+    local aid = act and act.unit_id
+    local active = aid and State.units[aid]
+    if not active then
+        return {}, nil
+    end
+    local out = {}
+    for uid, u in pairs(State.units) do
+        if
+            not (skip and skip[uid])
+            and u.owner ~= caster_pk
+            and u.owner ~= active.owner
+            and not u.exhausted
+            and not u._defeating
+            and EffectRegistry.has_skill(uid, "Spellbreaker")
+            and _overwatch_in_band(uid, aid)
+            and Templates.spellbreaker_attack_type(uid, aid) ~= nil
+        then
+            out[#out + 1] = uid
+        end
+    end
+    table.sort(out)
+    return out, aid
+end
+
+---One Hunter's facts for the offer (a plain table: it rides in the prompt's
+---context, which the agent view, the bot and a reload record read).
+---@param hid string
+---@param aid string
+---@return table
+local function _spellbreaker_facts(hid, aid)
+    local atype = Templates.spellbreaker_attack_type(hid, aid)
+    local fh = {}
+    if atype == "ranged" and Engagement and Engagement.check_retaliation then
+        local ok_e, ret = pcall(Engagement.check_retaliation, hid, "ranged_attack")
+        if ok_e and type(ret) == "table" then
+            for _, rid in ipairs(ret.retaliators or {}) do
+                fh[#fh + 1] = rid
+            end
+        end
+    end
+    return {
+        unit_id = hid,
+        level = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1,
+        attack_type = atype,
+        free_hits_first = fh,
+    }
+end
+
+---Spellbreaker's printed text at `level` (SKILL_DB's row, else level 1's with the
+---number replaced: no card prints another level yet).
+---@param level number
+---@return string|nil
+function Templates.spellbreaker_text(level)
+    local rows = SKILL_DB and SKILL_DB["Spellbreaker"] and SKILL_DB["Spellbreaker"].levels
+    if type(rows) ~= "table" then
+        return nil
+    end
+    local n = tonumber(level) or 1
+    if rows[n] then
+        return rows[n]
+    end
+    if type(rows[1]) ~= "string" then
+        return nil
+    end
+    local t = rows[1]:gsub("%+1 POW", "+" .. n .. " POW")
+    return t
+end
+
+---The seam provider (Spells.SPELL_PLAYED_REACTIONS[1]). Calls `done` exactly
+---once: nil when no Hunter answers or none hits, `{ cancelled = true, by = hid }`
+---on a hit or a critical hit.
+---@param ctx table the seam's context { player_key, card_name, cost, ... }
+---@param done fun(result: table|nil)
+function Templates.spellbreaker_offer(ctx, done)
+    -- One-shot that passes its result on (`_once` drops its argument). An
+    -- answer given inside one of this provider's own pcalls is held until the
+    -- pcall returns, so the cast's continuation (resolution, counter window)
+    -- never runs under them: a throw there reaches the door's own catch.
+    local finished = false
+    local depth = 0
+    local held = nil
+    local function fin(res)
+        if finished then
+            return
+        end
+        finished = true
+        if depth > 0 then
+            held = { res = res }
+            return
+        end
+        done(res)
+    end
+    local function guarded(fn)
+        depth = depth + 1
+        local ok, err = pcall(fn)
+        depth = depth - 1
+        return ok, err
+    end
+    local function flush()
+        if depth == 0 and held then
+            local h = held
+            held = nil
+            done(h.res)
+        end
+    end
+    local caster = ctx and ctx.player_key
+    local card_name = ctx and ctx.card_name
+    local act = State.current_activation
+    if not caster or not act then
+        fin(nil)
+        return
+    end
+    local tried = {}
+    local offer
+    local function name_of(uid)
+        local u = State.units[uid]
+        return tostring((u and u.card_name) or uid)
+    end
+
+    ---One Hunter's attack on the active unit; `next_step()` offers the rest on
+    ---any result that does not cancel.
+    local function shoot(hid, aid)
+        tried[hid] = true
+        local pow_source = "spellbreaker_pow:" .. hid
+        local ok, err = guarded(function()
+            local h = State.units[hid]
+            if
+                not h
+                or h.exhausted
+                or not State.units[aid]
+                or State.current_activation ~= act
+                or not _overwatch_in_band(hid, aid)
+            then
+                offer()
+                return
+            end
+            -- Validate BEFORE the exhaust (the price): Overwatch's rule.
+            local atype = Templates.spellbreaker_attack_type(hid, aid)
+            if not atype then
+                if printToAll then
+                    printToAll(
+                        "Spellbreaker: no legal attack -- " .. name_of(hid) .. " is not spent.",
+                        { r = 1, g = 0.8, b = 0.4 }
+                    )
+                end
+                offer()
+                return
+            end
+            local level = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1
+            h.exhausted = true
+            local obj = getObjectFromGUID and h.guid and getObjectFromGUID(h.guid)
+            if obj and HudCompat and HudCompat.set_activated then
+                HudCompat.set_activated(obj, true)
+            end
+            local function after(result)
+                Events.off(pow_source)
+                local ok_a, err_a = guarded(function()
+                    local rt = type(result) == "table" and result.result_type or nil
+                    local hit = type(result) == "table"
+                        and result.valid ~= false
+                        and not result.cancelled
+                        and (rt == "hit" or rt == "crit_hit")
+                    if hit then
+                        if printToAll then
+                            printToAll(
+                                "Spellbreaker: "
+                                    .. name_of(hid)
+                                    .. " hits -- "
+                                    .. tostring(card_name)
+                                    .. " is cancelled.",
+                                { r = 1, g = 0.8, b = 0.4 }
+                            )
+                        end
+                        fin({ cancelled = true, by = hid })
+                        return
+                    end
+                    if printToAll then
+                        printToAll(
+                            "Spellbreaker: "
+                                .. name_of(hid)
+                                .. " does not hit -- "
+                                .. tostring(card_name)
+                                .. " goes on.",
+                            { r = 1, g = 0.8, b = 0.4 }
+                        )
+                    end
+                    offer()
+                end)
+                if not ok_a then
+                    if printToAll then
+                        printToAll("[Spellbreaker] failed: " .. tostring(err_a), { r = 1, g = 0.4, b = 0.4 })
+                    end
+                    fin(nil)
+                end
+                flush()
+            end
+            local function fire()
+                -- +N POW as pow_mod, dropped in `after` on every path (Overwatch's shape).
+                Events.on_recipe(
+                    "on_compute_stat",
+                    "stat_add",
+                    { hid, "pow_mod", level },
+                    { source_id = pow_source, priority = 3 }
+                )
+                Actions._resolve_free_attack(
+                    hid,
+                    aid,
+                    atype,
+                    { roll = { reason = "spellbreaker" }, undeclared = true },
+                    after
+                )
+            end
+            -- A ranged attack by an engaged Hunter gives its engaged enemies a free
+            -- hit first (FAQ on Overwatch, followed exactly); one that falls does
+            -- not shoot, and the exhaust stays paid.
+            if atype == "ranged" and Actions.ranged_free_hits_then then
+                Actions.ranged_free_hits_then(
+                    hid,
+                    "ranged",
+                    aid,
+                    fire,
+                    after,
+                    "Spellbreaker unit defeated by a free hit"
+                )
+            else
+                fire()
+            end
+        end)
+        if not ok then
+            Events.off(pow_source)
+            if printToAll then
+                printToAll("[Spellbreaker] failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+            end
+            fin(nil)
+        end
+        flush()
+    end
+
+    offer = function()
+        if State.current_activation ~= act then
+            fin(nil)
+            return
+        end
+        local hunters, aid = Templates.spellbreaker_hunters(caster, tried)
+        if #hunters == 0 or not aid then
+            fin(nil)
+            return
+        end
+        local owner = State.units[hunters[1]].owner
+        -- The HUD paints at most four slots: three Hunters and the decline.
+        local listed, facts, options = {}, {}, {}
+        for i = 1, math.min(#hunters, 3) do
+            local hid = hunters[i]
+            local f = _spellbreaker_facts(hid, aid)
+            listed[#listed + 1] = hid
+            facts[#facts + 1] = f
+            options[#options + 1] = {
+                key = hid,
+                label = "Exhaust " .. name_of(hid) .. ": attack " .. name_of(aid),
+                tooltip = "+"
+                    .. f.level
+                    .. " POW "
+                    .. tostring(f.attack_type)
+                    .. " attack; a hit cancels "
+                    .. tostring(card_name),
+            }
+        end
+        options[#options + 1] = { key = "decline", label = "Decline", decline = true }
+        local first_level = facts[1] and facts[1].level or 1
+        Templates.ability_choice({
+            player_key = owner,
+            unit_id = listed[1],
+            source = "Spellbreaker",
+            card_name = State.units[listed[1]].card_name,
+            title = "Spellbreaker: answer " .. tostring(card_name) .. " (" .. name_of(aid) .. ")",
+            text = Templates.spellbreaker_text(first_level),
+            options = options,
+            data = {
+                spell = card_name,
+                caster = caster,
+                cost = tonumber(ctx.cost),
+                target_id = aid,
+                hunters = facts,
+            },
+            live = function()
+                return State.current_activation == act and State.units[aid] ~= nil
+            end,
+            on_choice = function(key)
+                if key == nil or key == "decline" or not State.units[key] then
+                    fin(nil)
+                    return
+                end
+                shoot(key, aid)
+            end,
+        })
+    end
+
+    offer()
+end
+
 ---Pop a Pull prompt and run the pull (if accepted). Calls on_done when done.
 ---Used by the Pull handler via either the data.continuations path (real
 ---attack flow, defers past the next-action set_pending_decision clobber)
@@ -4266,6 +4618,10 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 3,
         })
+    elseif def.type == "spellbreaker" then
+        -- S206: installs nothing -- the spell-played seam asks it
+        -- (Templates.spellbreaker_offer), as Spell Immunity's resolution gate.
+        return
     elseif def.type == "clean_strike" then
         -- S75: installs nothing -- Combat.resolve_attack reads the skill at
         -- classification (Combat.has_clean_strike). The branch exists so the

@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core import PROMPT_HELP, Core, Orders  # noqa: E402
+from core import NEVER_AUTO, PROMPT_HELP, Core, Orders  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 from test_r13 import view  # noqa: E402
 
@@ -731,6 +731,51 @@ class TestLuaRound15Fields(unittest.TestCase):
         a = "DECK END (R13 Refresh): held then scores nothing: 25 echo | kill plans this round: E6 6: no kill"
         self.assertEqual(c._deck_end_delta(a), a)
         self.assertIsNone(c._deck_end_delta(a.replace("25 echo", "22 echo")))  # the key says nothing changed
+
+
+SB_OPTS = [
+    {"code": "1", "label": "Exhaust Striga Hunter: attack Boneclaw Raider"},
+    {"code": "2", "label": "Decline", "kind": "decline"},
+]
+
+
+def spellbreaker(i, **kw):
+    """Spellbreaker's offer as the view sends it: the generic ability_choice with the `spellbreaker` mark."""
+    return dict(prompt(i, "ability_choice", SB_OPTS), spellbreaker=True, unit="M1", **kw)
+
+
+class TestS206Spellbreaker(unittest.TestCase):
+    """S206 (Nar'Tak stage 9): the Spellbreaker offer is keyed apart from other ability choices and helped; like
+    Overwatch (declining is free) it is not NEVER_AUTO: 'end all' stops at it, and 'end all' sent at it declines."""
+
+    def test_the_key_and_help(self):
+        self.assertEqual(Core.prompt_key(spellbreaker(1)), "spellbreaker")
+        self.assertEqual(Core.prompt_key(prompt(1, "ability_choice", SB_OPTS)), "ability_choice")
+        self.assertIn("SPELLBREAKER", PROMPT_HELP["spellbreaker"])
+        self.assertIn("cancel", PROMPT_HELP["spellbreaker"])
+        self.assertNotIn("spellbreaker", NEVER_AUTO)
+
+    def test_end_all_bang_stops_at_it_and_names_it(self):
+        sel = [{"code": "1", "label": "activate M2 (Shade)"}]
+        q = [
+            dict(menu(1), round=3),
+            dict(prompt(2, "action_select_unit", sel), round=3),
+            spellbreaker(3, round=3),
+            dict(menu(4, unit="M2"), round=3),
+        ]
+        ad = Fake(q)
+        c = Core(ad)
+        c.wait_for_turn(1)
+        out = c.act(["end all!"])
+        self.assertEqual([a[1] for a in ad.answers], ["4", "1"], out)
+        self.assertIn("spellbreaker", out)
+
+    def test_end_all_sent_at_it_declines(self):
+        ad = Fake([spellbreaker(1, round=3), dict(menu(2), round=3)])
+        c = Core(ad)
+        c.wait_for_turn(1)
+        c.act(["end all"])
+        self.assertEqual(ad.answers[0][1], "2")
 
 
 if __name__ == "__main__":

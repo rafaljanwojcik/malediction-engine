@@ -185,6 +185,19 @@ within RNG", validate before exhausting, a temporary `pow_mod`, then `Actions._r
 Spellbreaker reads its level. Bloodboil: once per enemy activation, a discard, an ally pick among those with a
 valid melee attack on the active unit, then the same free attack (Dreadful Command is the legacy precedent).
 
+*As built (stage 9, 2026-12-08), corrections to the paragraph above:* the seam is
+`Spells.spell_played_reactions(ctx, on_done)` over the ordered list `Spells.SPELL_PLAYED_REACTIONS` (Spellbreaker
+first; Bloodboil plugs in at stage 10). Each door passes `{ player_key, card_name, card_type, targets, door, cost,
+async }`; a provider calls `done(nil)` or `done({ cancelled = true, by = ... })` exactly once (a second call is
+ignored, a throw is reported and read as nil); the first cancel stops the walk and the door skips its counter window.
+A sync caller (no callback) asks nothing: no production caller is sync. Spell Recall is NOT a door (its own
+`on_spell_played`, no counter window). Spellbreaker installs nothing (`Templates.DEFINITIONS` type `spellbreaker`,
+found by `EffectRegistry.has_skill`); `Templates.spellbreaker_offer` raises ONE `ability_choice` listing up to three
+eligible Hunters and a decline, and re-offers the rest after a shot that does not hit. The roll is labelled
+"Spellbreaker attack". Reload: class B, the cast in flight is lost (the spell-play window's precedent; a Flow notice
+names it). Plan wrongs: `_once` in templates.lua drops its argument (a local one-shot is used); `_overwatch_in_band`
+is a file local, so the provider sits in templates.lua below it. Rulings in `docs/decisions.md`.
+
 **For Hate's Sake (M)**. New quicken condition `opponent_channel_played`; record channels played per seat in
 `_cast_after_payment`. Base effect is Valorous Command's `grant_attack`. The quickened mode needs a granted entry
 limited to the active enemy with `allow_charge`; a fixed-target field on a granted entry is new
@@ -449,7 +462,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 6 | Spotter (DONE 2026-12-08) | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
 | 7 | Cost reducers and Discharge (DONE 2026-12-08) | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
 | 8 | Demand Spell and Heavy (DONE 2026-12-08) | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
-| 9 | Spell-played reactions | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua` | the seam at the three doors; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
+| 9 | Spell-played reactions (DONE 2026-12-08) | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua`; `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | the seam at the three doors; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
 | 10 | Legacy | Guise of the Videre | `legacies.lua` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
 | 11 | Simple spells | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
 | 12 | Speak no Evil | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |

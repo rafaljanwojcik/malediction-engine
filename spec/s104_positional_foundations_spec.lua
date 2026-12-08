@@ -327,7 +327,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             front = 25, -- S201: + Nar'Tak Bluebane (its stats); S205: + Helena (its stats)
             glass_cannon = 4,
             healer = 4,
-            hold = 8,
+            hold = 9, -- S206: + Striga Hunter (Spellbreaker)
             hostile_aura = 6,
             king = 11, -- S201: + Nar'Tak Bluebane (a Seeker)
             -- S200: + Anga Ravager (SPD 8); S201: + Nar'Tak Bluebane (SPD 8, Nimble);
@@ -335,7 +335,7 @@ describe("S104 R: PP.card_roles ports unit_roles.md's derivation", function()
             mobile = 23,
             non_combatant = 3,
             screen = 15, -- S203: + Hunter's Scenthound
-            shooter = 7, -- S204: + Ka'Raa, Eyes of Avakra (its stats)
+            shooter = 8, -- S204: + Ka'Raa, Eyes of Avakra (its stats); S206: + Striga Hunter (Deadly Shot)
             shooter_long = 8,
             shooter_short = 7,
             slow = 4,

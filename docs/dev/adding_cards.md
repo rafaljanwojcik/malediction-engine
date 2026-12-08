@@ -194,6 +194,29 @@ its controller**:
   (`Movement.heavy_ignores(uid, seat)`), as `S3.forced_choice`, `P.plan_telekinesis`, `PP.deny_options` and the
   agent's area facts do.
 
+## Reactions to a spell being played
+
+(checked, stage 9, 2026-12-08) A reaction that may **stop** a spell after it is played and paid (Spellbreaker; Bloodboil
+next) is a provider on the seam, not an `on_spell_played` handler (`Events.fire` cannot wait for an answer):
+- Add `{ name = "...", offer = function(ctx, done) ... end }` to `Spells.SPELL_PLAYED_REACTIONS`
+  (`lua/effects/spells.lua`). The list is walked in order; the first `{ cancelled = true }` stops it.
+- `ctx` is `{ player_key (the caster), card_name, card_type, targets, door ("channel" | "proactive" | "reactive"),
+  cost (the echo paid), async, trigger_context (reactive only) }`. The active unit is `State.current_activation`.
+- Call `done(nil)` (no effect) or `done({ cancelled = true, by = <unit or source> })` exactly ONCE on every path: a
+  decline, a refused or clobbered prompt, a throw. The seam ignores a second call and reads a throw as nil, but a
+  provider that never calls `done` stalls the cast.
+- **Never call `done` from inside your own `pcall`**: the cast's continuation (resolution, the counter window) runs
+  inside `done`, and a pcall around it swallows a throw that S138's stranded-card returns need to see. The seam
+  holds a `done` given while the provider is still running; Spellbreaker's `guarded` / `flush` hold one given
+  inside its own guards (`spec/s206_spellbreaker_spec.lua` SB6d, `spec/s138_owner_rulings_spec.lua`).
+- A prompt is an ordinary decision (`Templates.ability_choice` serves for a pick of units or a yes/no). Its reload is
+  class B and loses the cast in flight; give it a line in `Flow._settle_record` (Spellbreaker's is the pattern).
+- The three doors (channel, proactive swift, reactive swift) call the seam; Runefold and Liastrum Transmuter go
+  through the channel door. Spell Recall does not (its own `on_spell_played`, no counter window); neither do Mystic
+  Reverberation's copies. `spec/s206_spell_reactions_seam_spec.lua` checks each door's order and exactly-once.
+- Readers to update: the bot's `M5.ability_choice` (or the prompt's own `Bot.SPECIFIC` entry), the agent view's
+  `CHOICE_INFO` facts and a mark for core.py's `prompt_key`, and `UI_Decision.waiting_text` for the caster's seat.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

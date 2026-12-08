@@ -2500,6 +2500,8 @@ function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, cal
         local roll_kind = "free attack"
         if roll_opts.reason == "overwatch" then
             roll_kind = "Overwatch attack"
+        elseif roll_opts.reason == "spellbreaker" then
+            roll_kind = "Spellbreaker attack"
         elseif roll_opts.reason == "charge" then
             roll_kind = "charge attack"
         end

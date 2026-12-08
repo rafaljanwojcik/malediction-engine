@@ -3338,10 +3338,17 @@ function UI_Decision.waiting_text(owner_pk)
         -- start) reads like its action prompts; any other seat's choice is a
         -- reaction and reads the generic line.
         local name = UI_Decision._activating_unit_name(owner_pk)
-        if not name then
+        local actx = type(d.context) == "table" and d.context or {}
+        local adata = type(actx.data) == "table" and actx.data or {}
+        if actx.source == "Spellbreaker" and type(adata.spell) == "string" then
+            -- S206: the caster waits on a public reaction (the Hunter is on the
+            -- board, the spell was just played): name both.
+            doing = "deciding whether to answer " .. adata.spell .. " with Spellbreaker"
+        elseif not name then
             return UI_Decision.WAITING_GENERIC_TEXT
+        else
+            doing = "activating " .. name
         end
-        doing = "activating " .. name
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then

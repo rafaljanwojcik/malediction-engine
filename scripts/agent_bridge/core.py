@@ -540,6 +540,10 @@ def prompt_key(d: dict) -> str:
     ty = str(d.get("type") or "")
     if ty == "optional_discard" and d.get("demand"):
         return "demand_spell"
+    # S206: Spellbreaker's offer rides the generic `ability_choice` (the view marks it `spellbreaker`); keyed apart so
+    # it is helped and stopped on by name. Like Overwatch (declining is free) it is not NEVER_AUTO
+    if ty == "ability_choice" and d.get("spellbreaker"):
+        return "spellbreaker"
     return ty
 
 
@@ -700,6 +704,10 @@ PROMPT_HELP = {
     "before its damage you may discard a SPELL from your hand: then it deals its damage, else that damage plus its "
     "extra damage (both totals are below). Send a listed spell, or decline (no order or 'end all' answers this for "
     "you)",
+    "spellbreaker": "SPELLBREAKER: the enemy played a spell during the activation of its unit within reach of your "
+    "Striga Hunter(s), and paid for it. You may exhaust one listed Hunter: it attacks that unit with +N POW; a hit or "
+    "a critical hit cancels the spell (it does not resolve; its echo stays spent, the card is discarded), a graze "
+    "does not and the Hunter stays exhausted. Each Hunter's odds are below. Send a Hunter, or decline (free)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }
