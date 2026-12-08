@@ -20,6 +20,7 @@ rulebook (through `docs/reference/game_rules.md`), the owner's past rulings, jud
 3. **Undertaker is built but the bot ignores its discount** (`lua/bridge.lua` `_effective_unit_cost`; the bot's
    deploy planner uses printed costs).
 4. **Aura of Fear ignores its level** (`templates.lua` has `value = -2`; level 3 sits under `levels_unsupported`).
+   Fixed in stage 1 (S211): `per_level = true, negate = true`; the agent view's `AB.stat_auras` reads it too.
 5. **The activation-start swift step does not ask bots** (`SpellsSwift.offer_activation_start_swifts`); Lobotomy
    needs it.
 6. **Single Minded has never been on an item** (only on the unit Uncaged Experiment).
@@ -91,11 +92,14 @@ from, source, phase }`, called at every banish write: `combat.lua` (Reaper's Edg
 never in the action phase). Guard with a source census like `s198`: every `table.insert(<...>.banish` in `lua/**`
 has a `note_banished` in the same function or is on an exempt list.
 
-**Mill helper (stage 1).** `Templates.mill(pk, n, source, on_done)`: takes `min(n, #deck)` through
-`Phases.mirror_deck_takes_no_shuffle` to the discard, fires `on_card_discarded` per card, returns the names.
+**Mill helper (stage 1, built).** `Templates.mill(pk, n, source, on_done)`: takes `min(n, #deck)` through
+`Phases.mirror_deck_takes_no_shuffle` to the discard, fires `on_card_discarded` per card; `on_done(names)` gets the
+cards that left (once); it returns the cards taken off the deck at once (the physical mirror may finish later).
 
-**Drained.** `Spells.deploys_exhausted(card_name)` reads `CARD_DB` skills (no unit exists yet), ORed into each
-constructor, with the physical exhaust and HUD as `Spells._deploy_unit`'s exhausted arm.
+**Drained (stage 2, built).** `Bridge.deploys_exhausted(card_name)` (in bridge.lua, not spells.lua: every
+constructor already calls `Bridge._map_card_stats`, so no load-order guard is needed) reads `CARD_DB` skills, ORed
+into each constructor. `Bridge.place_unit` marks the model; the summon paths' standee claim syncs the mark from the
+flag. `ConvokeFallen.deploy_in_place` goes through `Spells._deploy_unit`, so it needs no edit of its own.
 
 **Graft (stage 6).** Four slots: pile (hand / discard, only when it holds a unit card); the unit card; what to use
 (a printed AP ability of at most 1 AP that `APSkills.grant_refusal` accepts, any passive, or a stat: ACC, POW, RNG,
@@ -169,6 +173,7 @@ door before 11.
 | 10 | Drained | Every deploy, spell deploys included | text | yes |
 | 11 | Mind Drain | Each Corpseleech triggers; a short deck discards what it has; one or more spells lose 2 echo once | FAQ Dire, Noxious Fumes | fairly |
 | 12 | Unnerve | Graze only, not a critical graze; a prevented graze counts | owner's Riposte ruling 2026-11-17 | fairly |
+| 12b | Unnerve | A graze that defeats the bearer still discards (once) | **owner's ruling 2026-12-08**: no "after the damage resolves" clause (Riposte has one) | yes |
 | 13 | Aura of Fear 3 | With Vorendal's 2 the highest applies once (-3) | same ability twice | yes |
 | 14 | Echoing | A banish from any zone in the action phase counts, for the card's owner; defeat plus banish gives 2 once | the deck calls a card in a pile "a unit" | **least sure** |
 | 15 | Salvage the Flesh | The seat whose effect banishes; one heal per event; any owned ally; bids never count | text | fairly |

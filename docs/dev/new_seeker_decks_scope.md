@@ -69,8 +69,9 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 See [adding_cards.md](adding_cards.md) for what must be touched per kind of card and which specs guard it.
 
 **Risks seen for these two decks**
-- Arcane Precision is +RNG in the engine and on its two older cards (checked); Experiment 2, Alekia prints
-  +Accuracy. To settle against the older cards' faces before Alekia is built.
+- Arcane Precision is +X Accuracy on all three cards (settled 2026-12-08: Thaumite Mercenary's face shows the
+  Accuracy icon; this note used to say the older faces print Range, which was wrong). The engine gave +RNG until
+  S211 (Mad Jonru stage 0) fixed it.
 - Fervor's echo limit is hard-coded to 2 (checked); Knight of the Takras has Fervor 1.
 - Harvest (Warana) and Quicken (For Hate's Sake) are spell keywords the generator does not carry; they must live
   in the spell definitions.

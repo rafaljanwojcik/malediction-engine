@@ -4,7 +4,7 @@
 -- Combat.resolve_attack / Combat.ranged_eligibility on REAL CARD_DB carriers.
 --
 -- Carriers (lua/cards.lua):
---   Arcane Precision 1 -- Thaumite Mercenary (unit, printed RNG 0) and the
+--   Arcane Precision 1 -- Thaumite Mercenary (unit, printed ACC 3, RNG 0) and the
 --                         attachment Myrkosian Magnifier (+ Clean Strike 1).
 --   Expertise 1        -- Thaumite Mercenary.
 --   Aura of Swarm 1    -- Irynia and Aratan (unit, Primal Blood).
@@ -110,63 +110,79 @@ describe("S75 P1 -- CARD_DB carriers are what the spec assumes", function()
 end)
 
 -- =========================================================================
-describe("S75 P1 -- Arcane Precision (+X RNG, X = spells in your discard)", function()
+describe("S75 P1 / S211 -- Arcane Precision (+X ACC, X = spells in your discard)", function()
+    -- S211 (Mad Jonru stage 0, ruling 1): the card face prints the Accuracy icon
+    -- ("This unit gets +X Accuracy, where X is the number of spells in your discard
+    -- pile"); until S211 the engine gave +X RNG.
     before_each(reset_world)
 
-    it("AP1. Thaumite Mercenary: an empty discard reads its printed 0", function()
+    it("AP1. Thaumite Mercenary: an empty discard reads its printed ACC 3 and RNG 0", function()
         card_unit("tm", THAUMITE, "player1")
+        assert.are.equal(3, Combat.effective_stat("tm", "acc"))
         assert.are.equal(0, Combat.effective_stat("tm", "rng"))
     end)
 
     it("AP2. counts channel AND swift cards in the owner's discard, nothing else", function()
         card_unit("tm", THAUMITE, "player1")
         State.players.player1.discard = { CHANNEL, SWIFT, CHANNEL, TAROK, ITEM, RELIC, "Not A Card" }
-        assert.are.equal(3, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(3 + 3, Combat.effective_stat("tm", "acc"))
     end)
 
     it("AP3. the OPPONENT's discard does not count ('your discard pile')", function()
         card_unit("tm", THAUMITE, "player1")
         State.players.player2.discard = { CHANNEL, SWIFT, CHANNEL }
-        assert.are.equal(0, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(3, Combat.effective_stat("tm", "acc"))
         State.players.player1.discard = { SWIFT }
-        assert.are.equal(1, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(4, Combat.effective_stat("tm", "acc"))
     end)
 
-    it("AP4. a player2 Thaumite reads player2's discard", function()
+    it("AP4. a player2 Thaumite reads player2's discard (the controller's)", function()
         card_unit("tm", THAUMITE, "player2")
         State.players.player1.discard = { CHANNEL, CHANNEL }
         State.players.player2.discard = { SWIFT }
-        assert.are.equal(1, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(4, Combat.effective_stat("tm", "acc"))
     end)
 
     it("AP5. it is live: the value follows the discard as it changes", function()
         card_unit("tm", THAUMITE, "player1")
         State.players.player1.discard = { CHANNEL }
-        assert.are.equal(1, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(4, Combat.effective_stat("tm", "acc"))
         table.insert(State.players.player1.discard, SWIFT)
-        assert.are.equal(2, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(5, Combat.effective_stat("tm", "acc"))
         State.players.player1.discard = {}
-        assert.are.equal(0, Combat.effective_stat("tm", "rng"))
+        assert.are.equal(3, Combat.effective_stat("tm", "acc"))
     end)
 
-    it("AP6. a printed-0 melee unit gains ranged capability at X (the Range-on-printed-0 precedent)", function()
+    it("AP6. a printed-0 RNG unit stays melee-only however many spells are discarded", function()
         card_unit("tm", THAUMITE, "player1")
-        local before = Combat.ranged_eligibility("tm")
-        assert.is_false(before.valid)
-        assert.are.equal("no ranged capability", before.reason)
         State.players.player1.discard = { CHANNEL, SWIFT }
-        local after = Combat.ranged_eligibility("tm")
-        assert.is_true(after.valid, tostring(after.reason))
-        assert.are.equal(2, after.rng)
+        assert.are.equal(0, Combat.effective_stat("tm", "rng"))
+        local elig = Combat.ranged_eligibility("tm")
+        assert.is_false(elig.valid)
+        assert.are.equal("no ranged capability", elig.reason)
     end)
 
-    it("AP7. only rng moves: acc / def / spd / pow_mod are untouched", function()
+    it("AP7. only acc moves: rng / def / spd / pow_mod are untouched", function()
         card_unit("tm", THAUMITE, "player1")
         State.players.player1.discard = { CHANNEL, SWIFT, CHANNEL }
-        assert.are.equal(3, Combat.effective_stat("tm", "acc"))
+        assert.are.equal(6, Combat.effective_stat("tm", "acc"))
+        assert.are.equal(0, Combat.effective_stat("tm", "rng"))
         assert.are.equal(12, Combat.effective_stat("tm", "def"))
         assert.are.equal(6, Combat.effective_stat("tm", "spd"))
         assert.are.equal(0, Combat.effective_stat("tm", "pow_mod"))
+    end)
+
+    it("AP7b. the +X reaches an attack roll (die 10 + ACC 3 + 2 hits DEF 15 only with the bonus)", function()
+        card_unit("tm", THAUMITE, "player1")
+        card_unit("en", BONECLAW, "player2", { 0.5, 1, 0 })
+        local def = Combat.effective_stat("en", "def")
+        -- the die that misses by exactly the bonus without it
+        local die = def - 3 - 1
+        assert.is_true(die >= 2 and die <= 19, "die " .. die)
+        local without = Combat.resolve_attack("tm", "en", "melee", die)
+        State.players.player1.discard = { CHANNEL }
+        local with = Combat.resolve_attack("tm", "en", "melee", die)
+        assert.are_not.equal(without.result_type, with.result_type)
     end)
 
     describe("on the attachment Myrkosian Magnifier", function()
@@ -181,21 +197,25 @@ describe("S75 P1 -- Arcane Precision (+X RNG, X = spells in your discard)", func
             EffectRegistry.UNIMPLEMENTED_SKILLS["Arcane Precision"] = saved
         end)
 
-        it("AP8. a printed-RNG-4 bearer reads 4 + X; unequipping drops it back to 4", function()
+        it("AP8. the bearer's ACC rises by X and its RNG stays 4; unequipping drops ACC back", function()
             card_unit("ws", SHAMAN, "player1")
+            local acc = CARD_DB[SHAMAN].stats.accuracy
             State.players.player1.discard = { CHANNEL, SWIFT }
-            assert.are.equal(4, Combat.effective_stat("ws", "rng"), "before the equip")
+            assert.are.equal(acc, Combat.effective_stat("ws", "acc"), "before the equip")
             assert.is_true((EffectRegistry.equip_attachment("ws", MAGNIFIER)))
             assert.are.equal(1, EffectRegistry.has_skill("ws", "Arcane Precision"))
-            assert.are.equal(6, Combat.effective_stat("ws", "rng"))
-            EffectRegistry.unequip_attachment("ws", MAGNIFIER)
+            assert.are.equal(acc + 2, Combat.effective_stat("ws", "acc"))
             assert.are.equal(4, Combat.effective_stat("ws", "rng"))
+            EffectRegistry.unequip_attachment("ws", MAGNIFIER)
+            assert.are.equal(acc, Combat.effective_stat("ws", "acc"))
         end)
 
-        it("AP9. a printed-NULL RNG bearer (Paxos Gorehorn) stays 0 -- a null stat is never raised", function()
+        it("AP9. a printed-NULL RNG bearer (Paxos Gorehorn) gains ACC and stays at RNG 0", function()
             card_unit("pg", GOREHORN, "player1")
+            local acc = CARD_DB[GOREHORN].stats.accuracy
             State.players.player1.discard = { CHANNEL, SWIFT, CHANNEL }
             assert.is_true((EffectRegistry.equip_attachment("pg", MAGNIFIER)))
+            assert.are.equal(acc + 3, Combat.effective_stat("pg", "acc"))
             assert.are.equal(0, Combat.effective_stat("pg", "rng"))
         end)
 
@@ -203,7 +223,7 @@ describe("S75 P1 -- Arcane Precision (+X RNG, X = spells in your discard)", func
             card_unit("tm", THAUMITE, "player1")
             State.players.player1.discard = { CHANNEL, SWIFT }
             assert.is_true((EffectRegistry.equip_attachment("tm", MAGNIFIER)))
-            assert.are.equal(2, Combat.effective_stat("tm", "rng"))
+            assert.are.equal(3 + 2, Combat.effective_stat("tm", "acc"))
         end)
     end)
 end)

@@ -335,7 +335,8 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
     end)
 
     it("Mad Jonru's bag's unknown legacy (Malwat Cauldron): Red is told it starts with 0 echo", function()
-        local red = bag({ 92825, 92826 })
+        -- S212: Corpseleech (92826) is supported now; the second card is Lobotomy (92800), still unsupported.
+        local red = bag({ 92825, 92800 })
         _G.getAllObjects = function()
             return { red }
         end

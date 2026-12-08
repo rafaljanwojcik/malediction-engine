@@ -5,6 +5,15 @@
 
 CARD_SPAWN_DB = CARD_SPAWN_DB or {}
 
+CARD_SPAWN_DB["Abyssal Hybrid"] = {
+    card_id = 92823,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Adrenaline Rush"] = {
     card_id = 17502,
     sheet_id = 175,
@@ -38,6 +47,33 @@ CARD_SPAWN_DB["Amulet of Vigor"] = {
     sheet_key = "34",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/61457201436620371/21129374DC68C3EB5DE9119D54E452071FC48AFC/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/61457201436463003/F51A6CDACA94BF92E07F85EF8C8628C32A4D5FF6/",
+    num_width = 1,
+    num_height = 1,
+}
+CARD_SPAWN_DB["Anga Pummeler"] = {
+    card_id = 19100,
+    sheet_id = 191,
+    sheet_key = "191",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11689720315555712657/BC4DD5AF0061D0D948D77919BB6089F6857B79B4/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
+CARD_SPAWN_DB["Anga Ravager"] = {
+    card_id = 19200,
+    sheet_id = 192,
+    sheet_key = "192",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11648377359515593458/F009BA7EC45BAD967A417C963704D3F0953013DD/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
+CARD_SPAWN_DB["Anga-Kith Fangs"] = {
+    card_id = 18200,
+    sheet_id = 182,
+    sheet_key = "182",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/15146011864553124334/A9ED52AABD42F92E7F75393DC506A476105CC15C/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 1,
     num_height = 1,
 }
@@ -166,6 +202,15 @@ CARD_SPAWN_DB["Boneclaw Raider"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Break the Striga"] = {
+    card_id = 18600,
+    sheet_id = 186,
+    sheet_key = "186",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/16599469539735506629/087D1190BC09C98B1B1BFC0FB9EC6AF573FB95AE/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Brewing Fate"] = {
     card_id = 2200,
@@ -307,6 +352,15 @@ CARD_SPAWN_DB["Corpse Explosion"] = {
     sheet_id = 176,
     sheet_key = "176",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/12590362932319609568/B9B834AEBE87E150F432DCE6E18C5FCA38B01121/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Corpseleech"] = {
+    card_id = 92828,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
@@ -599,6 +653,15 @@ CARD_SPAWN_DB["Fleshripper"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["For Hate's Sake"] = {
+    card_id = 18800,
+    sheet_id = 188,
+    sheet_key = "188",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11726405122770542586/31B223BECD3DCEA663092C26ADEDDB1E23158265/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
 CARD_SPAWN_DB["Forced March"] = {
     card_id = 17613,
     sheet_id = 176,
@@ -680,6 +743,15 @@ CARD_SPAWN_DB["Heartstab Blast"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Helena, Bane of the Striga"] = {
+    card_id = 18500,
+    sheet_id = 185,
+    sheet_key = "185",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/10797066214217809764/71F7AA18C29E32C8295B943711589DE1B646F3C5/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
 CARD_SPAWN_DB["Herald of Salvation"] = {
     card_id = 17008,
     sheet_id = 170,
@@ -716,6 +788,15 @@ CARD_SPAWN_DB["Hunter's Bow"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Hunter's Scenthound"] = {
+    card_id = 18300,
+    sheet_id = 183,
+    sheet_key = "183",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11529073284247187459/0341C93A2CA721C681E93AF452E49A09C213F9B5/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
 CARD_SPAWN_DB["Hunter's Sense"] = {
     card_id = 17512,
     sheet_id = 175,
@@ -725,11 +806,29 @@ CARD_SPAWN_DB["Hunter's Sense"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Intemerate Charm"] = {
+    card_id = 18100,
+    sheet_id = 181,
+    sheet_key = "181",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/10501447970282311439/F00D060AD7FBB72EA25E42D7DC29B05292E02197/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
 CARD_SPAWN_DB["Irynia and Aratan"] = {
     card_id = 92400,
     sheet_id = 924,
     sheet_key = "924",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/16762856364986660427/20052EBDA78162CEDEAF8F7538CA44A5EF817BF8/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
+CARD_SPAWN_DB["Ka'Raa, Eyes of Avakra"] = {
+    card_id = 19300,
+    sheet_id = 193,
+    sheet_key = "193",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/17303652449319051547/84DCEB46A3766177DDEBC784106C33B93A345E8F/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 1,
     num_height = 1,
@@ -742,6 +841,15 @@ CARD_SPAWN_DB["Knight of Astaris"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Knight of the Takras"] = {
+    card_id = 19700,
+    sheet_id = 197,
+    sheet_key = "197",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11549041881775553033/FD9173D392913ED3FC5E416ACB9606688A05E438/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Landshift"] = {
     card_id = 92600,
@@ -775,6 +883,15 @@ CARD_SPAWN_DB["Liastrum Discharge"] = {
     sheet_id = 174,
     sheet_key = "174",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/10534120854746937127/B5CA4F6F877DD53C0589ECCB29EAA8E25481065C/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Liastrum Mindcage"] = {
+    card_id = 92804,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
@@ -910,6 +1027,15 @@ CARD_SPAWN_DB["Paxos Gorehorn"] = {
     sheet_id = 178,
     sheet_key = "178",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/9916076458418319463/887A182C42A31B183D684D5BEA835A25F40E72BA/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Preserved Atrocity"] = {
+    card_id = 92830,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
@@ -1057,6 +1183,15 @@ CARD_SPAWN_DB["Rites of Might"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Ritual of the Bloodfruit"] = {
+    card_id = 19500,
+    sheet_id = 195,
+    sheet_key = "195",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/14739157159286530733/FC7763AE480BE4472EE1BFA6166A1314E7ED2EAB/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Rogarth, the Breaker"] = {
     card_id = 17223,
@@ -1238,6 +1373,15 @@ CARD_SPAWN_DB["Soulwhisperer"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Speak no Evil"] = {
+    card_id = 18700,
+    sheet_id = 187,
+    sheet_key = "187",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/15050785450204924709/9CC13021F24BA412EF7B8B2E981AE17F89803446/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
+}
 CARD_SPAWN_DB["Spell Plunder"] = {
     card_id = 17704,
     sheet_id = 177,
@@ -1291,6 +1435,15 @@ CARD_SPAWN_DB["Stitched Corpse"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Striga Hunter"] = {
+    card_id = 18400,
+    sheet_id = 184,
+    sheet_key = "184",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/16570613186238886145/20B90E594D9AD58A3E0877DF67CA7ABF1118170F/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Tarok Beast"] = {
     card_id = 17528,
@@ -1346,6 +1499,15 @@ CARD_SPAWN_DB["Thunderous Devastation"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Tormented Head"] = {
+    card_id = 92822,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Tragedy of Greed"] = {
     card_id = 17923,
     sheet_id = 179,
@@ -1381,6 +1543,15 @@ CARD_SPAWN_DB["Trial of Stone"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Triumph Over Weakness"] = {
+    card_id = 19600,
+    sheet_id = 196,
+    sheet_key = "196",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/11736143739036713457/27BEEEC3584BC47E559D6497EB88C6356F8190F9/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Triumvirate Liturgy"] = {
     card_id = 92100,
@@ -1498,6 +1669,15 @@ CARD_SPAWN_DB["Virtahn Battlecaster"] = {
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,
+}
+CARD_SPAWN_DB["Warana"] = {
+    card_id = 19400,
+    sheet_id = 194,
+    sheet_key = "194",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/9501396498043898592/E03BBD25223470490A194B6E529D532D80C5303A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 1,
+    num_height = 1,
 }
 CARD_SPAWN_DB["Ward of Valcaris"] = {
     card_id = 17002,

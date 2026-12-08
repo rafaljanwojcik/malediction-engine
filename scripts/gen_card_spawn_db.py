@@ -16,8 +16,13 @@ Approach:
   1. Reuse collect_card_infos() from scripts/build_card_id_map.py to walk
      Mods/Workshop/3408533548.json. Re-walk locally to also capture BackURL
      (collect_card_infos only keeps FaceURL).
-  2. Load lua/card_id_map.lua + data/card_database.json to map CardID → name
-     and filter by card_type.
+  2. Load lua/card_id_map.lua, then lua/card_id_map_overrides.lua on top of
+     it (the order the build loads them: an override wins), + data/card_database.json
+     to map CardID → name and filter by card_type. The Seeker decks of November
+     2026 (Nar'Tak, Mad Jonru) are named ONLY in the overrides file: their bags
+     ship their own sheets, which build_card_id_map.py does not map. A card still
+     marked "unsupported" in card_database.json is left out (the engine does not
+     know it, so a spawned copy would only be refused at the drop).
   3. When multiple CardIDs map to the same name (art variants), prefer the
      highest CardID (newer art bias).
   4. Emit lua/data/card_spawn_db.lua sorted by name.
@@ -42,6 +47,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MOD_JSON = PROJECT_ROOT / "Mods" / "Workshop" / "3408533548.json"
 CARD_DB_JSON = PROJECT_ROOT / "data" / "card_database.json"
 CARD_ID_MAP_LUA = PROJECT_ROOT / "lua" / "card_id_map.lua"
+CARD_ID_MAP_OVERRIDES_LUA = PROJECT_ROOT / "lua" / "card_id_map_overrides.lua"
 OUT_LUA = PROJECT_ROOT / "lua" / "data" / "card_spawn_db.lua"
 
 SCOPE_TYPES = {"attachment", "channel", "swift", "unit"}
@@ -65,9 +71,20 @@ def load_card_id_map(path: Path) -> dict[int, str]:
 
 
 def load_card_types(path: Path) -> dict[str, str]:
-    """Return {card_name: card_type} from data/card_database.json."""
+    """Return {card_name: card_type} from data/card_database.json, supported cards only (a row marked
+    "unsupported" is not in CARD_DB, docs/dev/adding_cards.md)."""
     db = json.loads(path.read_text(encoding="utf-8"))
-    return {c["name"]: c.get("card_type", "") for c in db.get("cards", []) if c.get("name")}
+    return {
+        c["name"]: c.get("card_type", "") for c in db.get("cards", []) if c.get("name") and not c.get("unsupported")
+    }
+
+
+def load_id_to_name() -> dict[int, str]:
+    """CardID -> name as the engine sees it: lua/card_id_map.lua, then the overrides file on top."""
+    id_to_name = load_card_id_map(CARD_ID_MAP_LUA)
+    if CARD_ID_MAP_OVERRIDES_LUA.exists():
+        id_to_name.update(load_card_id_map(CARD_ID_MAP_OVERRIDES_LUA))
+    return id_to_name
 
 
 def collect_back_urls(mod_json_path: Path) -> dict[int, str]:
@@ -107,7 +124,7 @@ def build_entries(
     """
     infos = collect_card_infos(MOD_JSON)
     backs = collect_back_urls(MOD_JSON)
-    id_to_name = load_card_id_map(CARD_ID_MAP_LUA)
+    id_to_name = load_id_to_name()
     name_to_type = load_card_types(CARD_DB_JSON)
 
     # Group candidates by name, then pick highest CardID per name.
@@ -181,7 +198,8 @@ def write_lua(entries: list[dict], out_path: Path) -> None:
         lines.append("}")
     lines.append("")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    # LF on every platform (Path.write_text would write CRLF on Windows).
+    out_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def main() -> int:

@@ -1491,6 +1491,9 @@ EffectRegistry.BUILTIN_SKILLS = {
     -- (Spells.offer_cost_reducers / Spells.discard_reduction, effects/spells.lua)
     -- (Ka'Raa, Eyes of Avakra).
     ["Syphon"] = true,
+    -- S212 (Mad Jonru stage 2): read by every unit constructor through
+    -- Bridge.deploys_exhausted (Preserved Atrocity).
+    ["Drained"] = true,
 }
 
 ---Does the engine have CODE behind this printed skill name? -- the code-truth

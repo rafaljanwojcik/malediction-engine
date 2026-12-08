@@ -3094,7 +3094,7 @@ and Step 0 runs again. What the test driver papers over and a bot would need:
 
 ### 7.aw — The pack passives, batch 1 (S75, contract G41)
 
-- **Arcane Precision makes Thaumite Mercenary ranged.** A bot must recompute its RNG from its OWN discard (channel and swift cards) every time it forecasts. The menu dedupes a target that is both melee and ranged to melee, so a bot that wants the ranged shot must stand outside engagement.
+- **Arcane Precision is +X Accuracy** (S211, Mad Jonru stage 0; S75 to S210 gave +X RNG, which made Thaumite Mercenary a shooter it is not). A bot must recompute the bearer's ACC from its OWN discard (channel and swift cards) every time it forecasts a roll; RNG is untouched, so a printed-0 Thaumite stays melee only.
 - **Expertise:** +1 POW per equipped attachment, relics included, on `pow_mod`.
 - **Aura of Swarm:** `has_skill(ally, "Swarm")` does NOT report the aura's Swarm. Forecast it from `StatMods` or from position: within 6" of Irynia and Aratan.
 - **Clean Strike removes the natural-1 penalty.** It also makes Thunderous Devastation upgrade a natural 1.

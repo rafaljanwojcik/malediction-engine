@@ -735,6 +735,44 @@ Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`
   hand, and that the defeat is certain and pays the opponent mastery (`AB.last_spells_notes`). The opponent never sees
   the candidates.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 0-2 (Arcane Precision; Liastrum Mindcage, Tormented Head;
+Corpseleech, Abyssal Hybrid, Preserved Atrocity; the owner may overturn). The plan's rulings 1, 9-13
+(`docs/dev/jonru_deck_plan.md`) are built as written. Code: `lua/effects/stat_mods.lua` (Arcane Precision,
+Invigorated), `lua/effects/templates.lua` (Aura of Fear, Unnerve, Mind Drain, `Templates.mill`), `lua/bridge.lua`
+(`Bridge.deploys_exhausted`, Drained). Guarded by `spec/s75_p1_spec.lua`, `spec/s211_jonru_items_spec.lua` and
+`spec/s212_jonru_simple_units_spec.lua`.
+- **Arcane Precision is +X Accuracy** (plan ruling 1, card face and Herald Helper). RNG is untouched, so Thaumite
+  Mercenary (RNG 0) stays melee only and a printed-null RNG bearer of the Magnifier gains the ACC too.
+- **Unnerve answers every attack resolution that scores a graze against the bearer**: an enemy's own attack, a
+  retaliation, and the card attacks that fire `on_attack_outcome` (Trial of Stone, Rebounding Throw, Divine
+  Retribution, Tempest Scepter). "Whenever a graze is scored against this unit" names no kind of attack. A graze
+  Clean Strike made of a critical graze is a graze; a hit Distract turned into a critical graze is not.
+- **Unnerve fires when the graze defeats the bearer** (session owner's ruling, 2026-12-08). The card says "Whenever a
+  graze is scored against this unit" with no "after the damage resolves" clause; Riposte has that clause, and its FAQ
+  "No" rests on it. Every attack path fires `on_attack_outcome` after the damage and the defeat, and the defeat's
+  removal deregisters the bearer's handlers, so Unnerve also listens on `on_unit_defeated` (fired while the bearer is
+  still in play) and reads the attack from the lethal damage context (`source_context.attack`, or `dealt_for` on
+  Trial of Stone's swings). The attacker's controller discards once per graze (a mark on the attack's result); a
+  lethal hit discards nothing; nothing lingers once the bearer has left play.
+- **A card with no `CARD_DB` row** (an unsupported card in an imported deck, which the deck scan names at the start,
+  S197) is not a spell for Mind Drain or Arcane Precision: it is discarded like any card but costs no echo and adds
+  no Accuracy. This is the engine's convention for an unknown card in a type test (`CARD_DB[name]` nil fails it, as
+  in `Legacies.arks_vision_is_spell`); no behaviour changed.
+- **"The attacker's owner"** (Unnerve) and **"its owner"** (Mind Drain) are the unit's controller when the effect
+  happens (`unit.owner`), as Arcane Precision's "your" (S75 F2).
+- **A deck shorter than N discards what it has** (Unnerve and Mind Drain, through `Templates.mill`); an empty deck
+  discards nothing and is not a loss: a discard is not a draw (Salvage's SV-a).
+- **Mind Drain's "spell"** is a channel or swift card (Arcane Precision's reading). The echo loss is per trigger and
+  floored at 0, so two Corpseleeches engaged with the activating enemy discard four cards and may cost 4 echo.
+- **Drained applies to every deploy**, the deploy phase's included: an Atrocity deployed in the deploy phase is
+  exhausted, does not activate that round, and its model wears the exhausted mark.
+- **Invigorated under Spirit Master** reads the Spirit that attacks, as Berserk does (FAQ p32, Berserk; the
+  complement of the same condition, `StatMods.half_hp_state`).
+- **A second Single Minded** (Liastrum Mindcage on a unit that prints it) is the same ability: one instance.
+- **The bot**: Liastrum Mindcage is an "attack" item (Single Minded's free action), Tormented Head a "guard" item (a
+  bearer in the enemies' reach), Invigorated tags its unit "brawler" (the Hybrid's stats give it no job), Mind
+  Drain "tarpit" (as Dire), Drained "none". These are judgment calls, not rules.
+
 ## Design calls
 
 At the table:

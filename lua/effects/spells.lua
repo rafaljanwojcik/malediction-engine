@@ -10857,7 +10857,8 @@ function Spells._deploy_unit(player_key, card_name, position, opts)
         -- Units enter play refreshed." Only a card whose own text says
         -- "exhausted" passes `exhausted = true` (Mind Harvest: "your opponent
         -- must deploy it exhausted"; Convoke Fallen: "play it exhausted").
-        exhausted = (opts.exhausted == true),
+        -- S212: or Drained ("This unit is deployed exhausted.").
+        exhausted = (opts.exhausted == true) or Bridge.deploys_exhausted(card_name),
         health = max_health,
         max_health = max_health,
         conditions = {},

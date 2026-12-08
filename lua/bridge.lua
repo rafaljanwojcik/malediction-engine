@@ -9426,6 +9426,27 @@ function Bridge.get_deployable_cards(player_key)
     return result
 end
 
+---S212 (Mad Jonru stage 2): does `card_name` enter play exhausted? Drained
+---("This unit is deployed exhausted."), read from the CARD's printed skills
+---because no unit exists yet. Every unit constructor ORs it into its
+---`exhausted` field (Bridge.place_unit, Bridge.deploy_unit,
+---Spells._deploy_unit, skills.lua's summon; spec/s212 DR6 is the census).
+---@param card_name string
+---@return boolean
+function Bridge.deploys_exhausted(card_name)
+    local card = CARD_DB and CARD_DB[card_name]
+    if type(card) ~= "table" or type(card.skills) ~= "table" then
+        return false
+    end
+    for _, s in ipairs(card.skills) do
+        local name = type(s) == "table" and s.name or s
+        if name == "Drained" then
+            return true
+        end
+    end
+    return false
+end
+
 ---Stage a single unit during the deploy phase: validate, remove from hand,
 ---deduct echo, and queue the entry on State.deploy_state.staged[pk]. The
 ---standee is NOT placed yet — that happens in the placing sub-phase via
@@ -10696,7 +10717,7 @@ function Bridge.place_unit(player_key, staged_idx, position, standee_obj)
         card_name = card_name,
         owner = player_key,
         position = position or { 0, 1, 0 },
-        exhausted = false,
+        exhausted = Bridge.deploys_exhausted(card_name), -- S212: Drained
         health = max_health,
         max_health = max_health,
         conditions = {},
@@ -10743,6 +10764,11 @@ function Bridge.place_unit(player_key, staged_idx, position, standee_obj)
     -- S193 (6.4): the tooltip reads the unit, not "RSS_Model".
     if standee_obj and standee_guid then
         Bridge.label_standee(standee_obj, card_name, player_key)
+    end
+    -- S212: a Drained unit lands exhausted; its model wears the mark as every
+    -- other exhaust path pairs it (HudCompat.set_activated), pcall'd.
+    if standee_obj and standee_guid and State.units[uid].exhausted and HudCompat and HudCompat.set_activated then
+        pcall(HudCompat.set_activated, standee_obj, true)
     end
 
     table.remove(staged_list, staged_idx)
@@ -10842,7 +10868,7 @@ function Bridge.deploy_unit(player_key, card_name, position, card_obj)
         card_name = card_name,
         owner = player_key,
         position = position or { 0, 1, 0 },
-        exhausted = false,
+        exhausted = Bridge.deploys_exhausted(card_name), -- S212: Drained
         health = max_health,
         max_health = max_health,
         conditions = {},

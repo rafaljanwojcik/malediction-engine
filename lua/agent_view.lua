@@ -6516,6 +6516,10 @@ do
         local no_attack = AB.prints_no_attack(CARD_DB[u0.card_name] or {})
             and (tonumber(stat(uid, "pow_hit", nil)) or 0) == 0
             and (tonumber(stat(uid, "pow_graze", nil)) or 0) == 0
+        -- S211 fix round: the same aura from two sources applies ONCE, the strongest (StatMods.contribute, by name):
+        -- one line per aura name for the source that applies, the others named as not stacking, so "-3" beside "-2"
+        -- never reads as -5
+        local by_name, order = {}, {}
         for _, src in ipairs(srcs) do
             for _, name in ipairs(names) do
                 local def = defs[name]
@@ -6531,18 +6535,48 @@ do
                     end
                     if okw and w then
                         local mod = def.per_level and (tonumber(lv) or 1) or (def.value or 0)
-                        out[#out + 1] = string.format(
-                            '%s %s%s: %s of %s (within %s")',
-                            tostring(def.stat),
-                            (mod > 0) and "+" or "",
-                            tostring(mod),
-                            name,
-                            AB.code(src),
-                            tostring(def.range)
-                        )
+                        if def.negate then
+                            mod = -mod -- S211: Aura of Fear's level is its penalty
+                        end
+                        local g = by_name[name]
+                        if not g then
+                            g = { def = def, list = {} }
+                            by_name[name] = g
+                            order[#order + 1] = name
+                        end
+                        g.list[#g.list + 1] = { src = src, mod = mod }
                     end
                 end
             end
+        end
+        local function sgn(m)
+            return ((m > 0) and "+" or "") .. tostring(m)
+        end
+        for _, name in ipairs(order) do
+            local g = by_name[name]
+            local best = 1
+            for k, e in ipairs(g.list) do
+                if math.abs(e.mod) > math.abs(g.list[best].mod) then
+                    best = k
+                end
+            end
+            local b = g.list[best]
+            local rest = {}
+            for k, e in ipairs(g.list) do
+                if k ~= best then
+                    rest[#rest + 1] = string.format("%s of %s", sgn(e.mod), AB.code(e.src))
+                end
+            end
+            out[#out + 1] = string.format(
+                '%s %s: %s of %s (within %s")%s',
+                tostring(g.def.stat),
+                sgn(b.mod),
+                name,
+                AB.code(b.src),
+                tostring(g.def.range),
+                (#rest > 0) and ("; " .. table.concat(rest, ", ") .. " does not stack (the same ability applies once)")
+                    or ""
+            )
         end
         return out
     end
@@ -10878,7 +10912,16 @@ do
                 end
             end
         end
-        if #fh == 0 and #sk == 0 then
+        -- S211 (Tormented Head): Unnerve N on the target -- a graze against it makes the attacker's owner discard
+        -- the top N cards of their deck (templates.lua `type = "unnerve"`); a fact, not an answer that deals damage
+        local unnerve = nil
+        if tu.owner ~= u.owner and EffectRegistry and EffectRegistry.has_skill then
+            local oku, lv = pcall(EffectRegistry.has_skill, t, "Unnerve")
+            if oku and lv then
+                unnerve = tonumber(lv) or 2
+            end
+        end
+        if #fh == 0 and #sk == 0 and not unnerve then
             return nil
         end
         local total = 0
@@ -10906,11 +10949,20 @@ do
         if #sk > 0 then
             total = total + hit_dmg(t)
         end
+        if unnerve then
+            parts[#parts + 1] = string.format(
+                "%s has Unnerve %d (a graze against it: you discard the top %d cards of your deck)",
+                AB.code(t),
+                unnerve,
+                unnerve
+            )
+        end
         local hp = tonumber(u.health) or 0
         local lethal = total >= hp and hp > 0
         return {
             free_hits = (#codes > 0) and codes or nil,
             skills = (#sk > 0) and sk or nil,
+            unnerve = unnerve,
             lethal = lethal or nil,
             text = table.concat(parts, "; ")
                 .. (lethal and string.format(" (%s hp %d: LETHAL if all land as hits)", AB.code(a), hp) or ""),

@@ -21,6 +21,18 @@
   "retaliation_trait"
  ],
  "cards": {
+  "Abyssal Hybrid": {
+   "type": "unit",
+   "cost": 4,
+   "tags": [
+    "attack_buff",
+    "heal"
+   ],
+   "why": {
+    "attack_buff": "While this unit's health is greater than half its HP, it gets +1 POW",
+    "heal": "Whenever this unit scores a hit that deals damage, it recovers 2 health"
+   }
+  },
   "Adrenaline Rush": {
    "type": "channel",
    "cost": 3,
@@ -387,6 +399,18 @@
    "why": {
     "damage_direct": "Deal 3 damage",
     "damage_area": "all other units within 3 inches"
+   }
+  },
+  "Corpseleech": {
+   "type": "unit",
+   "cost": 2,
+   "tags": [
+    "hex_debuff",
+    "echo_advantage"
+   ],
+   "why": {
+    "hex_debuff": "Whenever an enemy engaged with this unit activates, its owner discards the top two cards of their deck",
+    "echo_advantage": "If a spell was discarded this way, they lose 2 echo"
    }
   },
   "Countess Morrida Umberland": {
@@ -983,6 +1007,16 @@
     "damage_direct": "Deal 2 damage to an enemy"
    }
   },
+  "Liastrum Mindcage": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "free_action"
+   ],
+   "why": {
+    "free_action": "It may perform a free action of that kind"
+   }
+  },
   "Liastrum Stride": {
    "type": "channel",
    "cost": 1,
@@ -1116,6 +1150,12 @@
     "free_action": "you may play a second one from your hand",
     "ranged_trait": "stats: range 12"
    }
+  },
+  "Preserved Atrocity": {
+   "type": "unit",
+   "cost": 6,
+   "tags": [],
+   "why": {}
   },
   "Price of Devotion": {
    "type": "swift",
@@ -1627,6 +1667,16 @@
    "why": {
     "attack_buff": "This unit deals 3 extra damage on critical hits",
     "free_action": "it may perform a free melee attack"
+   }
+  },
+  "Tormented Head": {
+   "type": "attachment",
+   "cost": 2,
+   "tags": [
+    "hex_debuff"
+   ],
+   "why": {
+    "hex_debuff": "While enemies are within 6\", they get -3 Accuracy"
    }
   },
   "Tragedy of Greed": {
@@ -2255,6 +2305,21 @@
    "card": "Spotter (Hunter's Scenthound)",
    "text": "Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks",
    "decision": "tagged attack_buff (it opens attacks for allies); not mobility_trait, which is the unit's own movement"
+  },
+  {
+   "card": "Unnerve (Tormented Head)",
+   "text": "Whenever a graze is scored against this unit, the attacker's owner discards the top two cards from their deck.",
+   "decision": "no tag: discarding the enemy's deck is not in the vocabulary (not card_advantage, which is your own cards); the Head is tagged hex_debuff for its Aura of Fear only"
+  },
+  {
+   "card": "Mind Drain (Corpseleech)",
+   "text": "its owner discards the top two cards of their deck. If a spell was discarded this way, they lose 2 echo.",
+   "decision": "tagged hex_debuff for the discard (a cost put on the engaged enemy) and echo_advantage for the echo the enemy loses"
+  },
+  {
+   "card": "Preserved Atrocity",
+   "text": "Drained: This unit is deployed exhausted.",
+   "decision": "no tags: Drained is a drawback; the card is a stat body"
   }
  ]
 }
