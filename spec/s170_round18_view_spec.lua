@@ -152,8 +152,9 @@ local CAST_STARTS = {
 -- the engine's walk doors, counted per file (comment lines and definitions left out): a new door fails this list
 local DOORS = {
     ["lua/phases.lua"] = { walk = 4, prompt = 5, recall = 2, play = 1, fire = 0 },
-    ["lua/effects/legacies.lua"] = { walk = 2, prompt = 2, recall = 0, play = 2, fire = 0 },
-    ["lua/effects/spells.lua"] = { walk = 3, prompt = 4, recall = 0, play = 2, fire = 1 }, -- S215: + cast_from_discard
+    -- S215 B4: play counts `pcall(Spells.play_spell, ...)` too (legacies: Runefold; spells: cast_from_discard)
+    ["lua/effects/legacies.lua"] = { walk = 2, prompt = 2, recall = 0, play = 3, fire = 0 },
+    ["lua/effects/spells.lua"] = { walk = 3, prompt = 4, recall = 0, play = 3, fire = 1 },
     ["lua/effects/spells_swift.lua"] = { walk = 3, prompt = 3, recall = 0, play = 2, fire = 2 },
     ["lua/effects/skills.lua"] = { walk = 0, prompt = 0, recall = 0, play = 0, fire = 1 },
     ["lua/effects/mystic_reverberation.lua"] = { walk = 1, prompt = 0, recall = 0, play = 0, fire = 0 },
@@ -162,9 +163,22 @@ local PATTERNS = {
     walk = "Phases%._walk_target_slots%(",
     prompt = "Phases%._prompt_spell_target%(",
     recall = "Phases%._prompt_recall_spell_target%(",
-    play = "Spells%.play_spell%(",
+    -- S215 fix round (review B4): a door may hand play_spell to a pcall (Runefold's, Reclaim's), not only call it
+    play = { "Spells%.play_spell%(", "pcall%(%s*Spells%.play_spell%s*," },
     fire = 'Events%.fire%("on_spell_played"',
 }
+
+local function line_hits(line, pat)
+    if type(pat) == "table" then
+        for _, p in ipairs(pat) do
+            if line:find(p) then
+                return true
+            end
+        end
+        return false
+    end
+    return line:find(pat) ~= nil
+end
 
 describe("S170 agent bridge round 18 (Lua)", function()
     local saved = {}
@@ -546,7 +560,7 @@ describe("S170 agent bridge round 18 (Lua)", function()
             for line in f:lines() do
                 if not line:find("^%s*%-%-") and not line:find("function ", 1, true) then
                     for k, pat in pairs(PATTERNS) do
-                        if line:find(pat) then
+                        if line_hits(line, pat) then
                             got[k] = got[k] + 1
                         end
                     end
@@ -565,7 +579,7 @@ describe("S170 agent bridge round 18 (Lua)", function()
                 for k, pat in pairs(PATTERNS) do
                     if k ~= "play" or not text:find("can_play_spell", 1, true) then
                         for line in text:gmatch("[^\n]+") do
-                            if not line:find("^%s*%-%-") and line:find(pat) then
+                            if not line:find("^%s*%-%-") and line_hits(line, pat) then
                                 error(file .. " opens a spell walk (" .. k .. "): " .. line)
                             end
                         end

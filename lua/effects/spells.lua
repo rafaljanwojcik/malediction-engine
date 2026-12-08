@@ -3217,7 +3217,9 @@ end
 ---(StatMods condition `spell_played_this_activation`), so the opponent's
 ---Ward no longer buffs the active attacker, a non-active bearer whose owner
 ---cast keeps its +1, and the active player's cast does not buff the other
----seat's bearer. (`act.spell_played` stays, owner-scoped, with no reader.)
+---seat's bearer. (`act.spell_played` stays, owner-scoped, with no RULE reader: only the bot's one-spell budget and
+---its Spell Focus / Runefold gates read it; a cast that does not count toward the limit -- Reclaim Spell through
+---Spells.cast_from_discard -- puts it back, S215 fix round.)
 ---@param player_key string|nil
 function Spells.mark_spell_played(player_key)
     local act = State.current_activation
@@ -6949,8 +6951,7 @@ _resolvers["consume_carcass"] = function(_def, targets, player_key)
     if not removed then
         return
     end
-    table.insert(State.players[discard_owner].banish, card_name)
-    Spells.note_banished(player_key, card_name, { owner = discard_owner, from = "discard", source = "Consume Carcass" })
+    State.banish_cards(player_key, discard_owner, card_name, { from = "discard", source = "Consume Carcass" })
     -- S74: the physical card follows (the Runefold mirror), from and to the
     -- pile OWNER's slots, after the logical insert (the Bridge stacks by
     -- #banish). Physical only: a miss or a throw warns and the logical banish
@@ -7221,7 +7222,9 @@ function Spells._choice_of_brutality_apply(player_key, top2, keep_card, enemy_id
             kept = true
         else
             banished_card = c
-            table.insert(State.players[player_key].banish, c)
+            -- S213: added unreported; the banish is reported below once the physical take confirms it (a banish the
+            -- mirror pulls back reports nothing). One of the two `report = false` sites BS11 names.
+            State.banish_cards(player_key, player_key, c, { report = false })
         end
     end
 
@@ -7269,7 +7272,7 @@ function Spells._choice_of_brutality_apply(player_key, top2, keep_card, enemy_id
         -- banish there is no damage clause left for a wrong-sided target to be
         -- refused FROM, and printing "is not an enemy" as well would blame the
         -- seat for an engine fault.
-        if not res.banish then
+        if not res.banish then -- banish-census: not a pile (the mirror's answer)
             printToAll(
                 "[Choice of Brutality] the banish could not be completed -- '"
                     .. tostring(banished_card)
@@ -8457,14 +8460,14 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
     EffectRegistry.deregister_unit(ally_id)
     -- Logical banish first, then both physicals — Bridge.move_card_to_banish
     -- stacks the card by the length of the banish list it is being added to.
-    table.insert(State.players[ally.owner].banish, ally.card_name)
-    Spells._release_unit_model(ally, "banish")
-    -- S213: a banish from the table, not a defeat (Echoing's banish half pays it).
-    Spells.note_banished(
+    -- S213: a banish from the table, not a defeat (Echoing's banish half pays it); the one banish writer reports it.
+    State.banish_cards(
         player_key,
+        ally.owner,
         ally.card_name,
-        { owner = ally.owner, from = "table", source = "Deadly Bargain", unit_id = ally_id }
+        { from = "table", source = "Deadly Bargain", unit_id = ally_id }
     )
+    Spells._release_unit_model(ally, "banish")
     -- 🔴 S44 FIX ROUND 3, FOUND LIVE ON THE FINAL BUILD: "Choose a basic or
     -- elite ally" admits the ACTIVE unit, and a seat that banishes the unit it
     -- is activating froze the table exactly as Gift of Flesh did in round 1 --
@@ -8676,15 +8679,17 @@ end
 -- S213 (Mad Jonru stage 3): the banish seam
 -- =========================================================
 
----Report a banish: call it at EVERY production write of a card into a banish
----pile, after the logical insert (docs/dev/adding_cards.md, "Banishing a
----card"; spec/s213_jonru_banish_seam_spec.lua BS11 is the census). It pays
----Echoing's banish half (Templates.echoing_on_banished, called directly so no
----listener can be lost on a reload) and fires
+---Report a banish. The engine's banishes do not call it themselves: they go through
+---State.banish_cards (state.lua), the ONE writer of a banish pile, which adds the cards
+---and calls this (docs/dev/adding_cards.md, "Banishing a card";
+---spec/s213_jonru_banish_seam_spec.lua BS11 is the census of the writers). It fires
 ---`on_cards_banished { by, owner, cards, from, source, phase, defeated,
----settle, unit_id }` for the abilities that read banishes (Salvage the Flesh,
----Graft and Necrophage's users). Bids are exempt (Bidding._banish_card: never
----in the action phase; its own per-card `on_card_banished` stays).
+---settle, unit_id }` for the readers of banishes (Salvage the Flesh, Graft and
+---Necrophage's users, the game log, the agent view, the harness counters), then
+---pays Echoing's banish half (Templates.echoing_on_banished, called directly so no
+---listener can be lost on a reload; after the event so the game log names the
+---banish before the echo it pays). Bids are not reported (Bidding._banish_card:
+---never in the action phase; its own per-card `on_card_banished` stays).
 ---@param by string|nil the seat whose effect banished (nil: unknown)
 ---@param cards string|string[] the card(s) banished, one event for all
 ---@param opts table|nil `{ owner = the pile's seat (default `by`), from =
@@ -8719,15 +8724,15 @@ function Spells.note_banished(by, cards, opts)
         unit_id = opts.unit_id,
     }
     -- A throw here must not strand the banishing tail that called the seam.
+    local ok_f, err_f = pcall(Events.fire, "on_cards_banished", ev)
+    if not ok_f and printToAll then
+        printToAll("[Engine] on_cards_banished handler failed: " .. tostring(err_f), { r = 1, g = 0.3, b = 0.3 })
+    end
     if Templates and Templates.echoing_on_banished then
         local ok, err = pcall(Templates.echoing_on_banished, ev)
         if not ok and printToAll then
             printToAll("[Echoing] failed: " .. tostring(err), { r = 1, g = 0.3, b = 0.3 })
         end
-    end
-    local ok_f, err_f = pcall(Events.fire, "on_cards_banished", ev)
-    if not ok_f and printToAll then
-        printToAll("[Engine] on_cards_banished handler failed: " .. tostring(err_f), { r = 1, g = 0.3, b = 0.3 })
     end
     return ev
 end
@@ -8743,9 +8748,8 @@ end
 ---@param spell_name string
 ---@param resting_pile string|nil "discard" if the nested cast completed;
 ---       "hand" (the default) for every abort exit
----@param dest table the pile the card is inserted into
----@return boolean moved
-local function _take_plundered_back(player_key, spell_name, resting_pile, dest)
+---@return boolean removed
+local function _take_plundered_out(player_key, spell_name, resting_pile)
     local caster = State.players[player_key]
     local piles
     if resting_pile == "discard" then
@@ -8757,10 +8761,24 @@ local function _take_plundered_back(player_key, spell_name, resting_pile, dest)
         for i, c in ipairs(pile) do
             if c == spell_name then
                 table.remove(pile, i)
-                table.insert(dest, spell_name)
                 return true
             end
         end
+    end
+    return false
+end
+
+---`_take_plundered_out`, then the card into `dest` (a DISCARD pile: a banish goes through State.banish_cards, the
+---one banish writer -- `_banish_plundered`).
+---@param player_key string the caster
+---@param spell_name string
+---@param resting_pile string|nil
+---@param dest table the discard pile the card is inserted into
+---@return boolean moved
+local function _take_plundered_back(player_key, spell_name, resting_pile, dest)
+    if _take_plundered_out(player_key, spell_name, resting_pile) then
+        table.insert(dest, spell_name)
+        return true
     end
     return false
 end
@@ -8804,13 +8822,9 @@ end
 ---       "hand" (the default) for every abort exit
 ---@return boolean moved
 local function _banish_plundered(player_key, opponent, spell_name, resting_pile, source)
-    local moved = _take_plundered_back(player_key, spell_name, resting_pile, State.players[opponent].banish)
+    local moved = _take_plundered_out(player_key, spell_name, resting_pile)
     if moved then
-        Spells.note_banished(
-            player_key,
-            spell_name,
-            { owner = opponent, from = "discard", source = source or "Spell Plunder" }
-        )
+        State.banish_cards(player_key, opponent, spell_name, { from = "discard", source = source or "Spell Plunder" })
     end
     return moved
 end
@@ -9307,10 +9321,16 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         end
     end
     table.insert(pdata.hand, name)
+    -- S215 fix round: `spell_played` is saved and put back with the channel flags. It is the activation owner's
+    -- "a spell that counts was played" (the bot's one-spell budget, Bot.castable_spells; Spell Focus's
+    -- "before the activation's spell"); a cast that does not count toward the limit must not spend it. The rule
+    -- readers of "you played a spell this activation" (Spell Strike, For Hate's Sake's quicken) read the per-seat
+    -- `spells_played_by` / `channels_played_by`, which the cast keeps.
     local saved = {
         _free_next_spell = act._free_next_spell,
         channel_played = act.channel_played,
         channels_played_from_hand = act.channels_played_from_hand,
+        spell_played = act.spell_played,
     }
     if opts.free then
         act._free_next_spell = pk
@@ -9323,7 +9343,12 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
         opponent = owner_pk,
         card_name = name,
         uncast_home = true,
-    }, opts.extra_channel and { "_free_next_spell", "channel_played", "channels_played_from_hand" } or {
+    }, opts.extra_channel and {
+        "_free_next_spell",
+        "channel_played",
+        "channels_played_from_hand",
+        "spell_played",
+    } or {
         "_free_next_spell",
     })
     -- S194: a card in a discard pile is public.
@@ -9345,6 +9370,7 @@ function Spells.cast_from_discard(pk, owner_pk, name, opts, on_done)
             if opts.extra_channel then
                 act.channel_played = saved.channel_played
                 act.channels_played_from_hand = saved.channels_played_from_hand
+                act.spell_played = saved.spell_played
             end
         end
         if outcome == "refused" then
@@ -9440,12 +9466,49 @@ function Spells.reclaim_candidates(pk, owner_pk)
     for _, name in ipairs((odata and odata.discard) or {}) do
         if type(name) == "string" and not seen[name] then
             seen[name] = true
-            if Spells.cast_from_discard_refusal(pk, owner_pk, name, { extra_channel = true }) == nil then
+            if
+                Spells.cast_from_discard_refusal(pk, owner_pk, name, { extra_channel = true }) == nil
+                and Spells.spell_target_live(pk, name)
+            then
                 out[#out + 1] = name
             end
         end
     end
     return out
+end
+
+---S215 fix round: can `pk` aim spell `name` at anything right now? The engine's own target probe, as the reaction
+---offer uses it (SpellsSwift.is_reaction_live): a slot list asks its FIRST slot (Phases._slot_has_candidates: an
+---optional or `skip` slot is always answerable), the one-slot sugar asks Phases._get_valid_spell_targets, a spell
+---with no target is live. A probe that throws falls open (true), as there. Reclaim Spell's list reads it ("each
+---spell its seat could play right now": Dark Bindings with no basic enemy is not one).
+---@param pk string
+---@param name string
+---@return boolean
+function Spells.spell_target_live(pk, name)
+    local def = Spells.DEFINITIONS and Spells.DEFINITIONS[name]
+    if type(def) ~= "table" or not Phases then
+        return true
+    end
+    if type(def.target_slots) == "table" then
+        local slot = def.target_slots[1]
+        if slot == nil or not Phases._slot_has_candidates then
+            return true
+        end
+        local ok, answerable = pcall(Phases._slot_has_candidates, pk, def, slot, nil)
+        if not ok then
+            return true
+        end
+        return answerable and true or false
+    end
+    if def.target_filter and Phases._get_valid_spell_targets then
+        local ok, list = pcall(Phases._get_valid_spell_targets, pk, def)
+        if not ok or type(list) ~= "table" then
+            return true
+        end
+        return #list > 0
+    end
+    return true
 end
 
 ---S215 Reclaim Spell: the offer, raised from the defeat's drain of an enemy defeated during the bearer `bid`'s
@@ -11954,7 +12017,8 @@ local function _restore_nested_flags(e)
             -- Only the three flags a door scopes, whatever the record says --
             -- plus S125's one-cast extra-channel grant (Chaotic Impulse's door
             -- restores it, so a reload mid-cast cannot leave it standing).
-            if key == "_extra_channel_for" then
+            -- S215 fix round: and Reclaim Spell's `spell_played` (Spells.cast_from_discard with `extra_channel`).
+            if key == "_extra_channel_for" or key == "spell_played" then
                 act[key] = saved[key]
             end
             for _, allowed in ipairs(NESTED_FLAG_KEYS) do
@@ -12084,10 +12148,33 @@ function Spells.open_nested_cast(activation, player_key, saved, card, keys)
         saved = values,
         plunder_opponent = type(card) == "table" and card.opponent or nil,
         plunder_card = type(card) == "table" and card.card_name or nil,
-        banish_own = type(card) == "table" and card.banish == true or nil,
+        banish_own = type(card) == "table" and card.banish == true or nil, -- banish-census: not a pile
         -- S215 (Spells.cast_from_discard): a card still in the caster's hand goes back to its owner's DISCARD
         uncast_home = type(card) == "table" and card.uncast_home == true or nil,
     })
+end
+
+---The seat that OWNS the card `player_key` is casting as `card_name` right now: the other seat when the cast is the
+---nested cast of a door that plays another seat's card (Spell Plunder; Reclaim Spell through
+---Spells.cast_from_discard -- the open nested record names the card and its owner), else the caster.
+---Reversion's "return it to its OWNER's hand" reads it (spells_swift.lua, the spell_play window's targets).
+---@param player_key string|nil the caster
+---@param card_name string|nil
+---@return string|nil owner
+function Spells.cast_card_owner(player_key, card_name)
+    for i = #Spells._open_tails, 1, -1 do
+        local e = Spells._open_tails[i]
+        if
+            type(e) == "table"
+            and e.kind == "nested"
+            and e.player_key == player_key
+            and e.plunder_card == card_name
+            and type(e.plunder_opponent) == "string"
+        then
+            return e.plunder_opponent
+        end
+    end
+    return player_key
 end
 
 ---Plain copies of the open tails, for Flow's record; nil when none is open.
@@ -12154,10 +12241,9 @@ local function _settle_nested(e, resting)
         -- back in its owner's discard pile (it never physically left it).
         _take_plundered_back(pk, name, resting, State.players[opp].discard)
     elseif opp and State.players[opp] then
-        if _take_plundered_back(pk, name, resting, State.players[opp].banish) then
+        if _take_plundered_out(pk, name, resting) then
             -- S213: the live terminal's banish, reported (flagged as a settle).
-            Spells.note_banished(pk, name, {
-                owner = opp,
+            State.banish_cards(pk, opp, name, {
                 from = "discard",
                 source = e.uncast_home and "Reclaim Spell" or "Spell Plunder",
                 settle = true,
@@ -12175,16 +12261,14 @@ local function _settle_nested(e, resting)
         for i = #pdata.discard, 1, -1 do
             if pdata.discard[i] == name then
                 table.remove(pdata.discard, i)
-                table.insert(pdata.banish, name)
-                if Bridge and Bridge.move_card_from_discard_to_banish then
-                    pcall(Bridge.move_card_from_discard_to_banish, pk, name)
-                end
-                Spells.note_banished(pk, name, {
-                    owner = pk,
+                State.banish_cards(pk, pk, name, {
                     from = "discard",
                     source = "Runefold Acquisition",
                     settle = true,
                 })
+                if Bridge and Bridge.move_card_from_discard_to_banish then
+                    pcall(Bridge.move_card_from_discard_to_banish, pk, name)
+                end
                 break
             end
         end
@@ -12253,22 +12337,18 @@ function Spells._settle_card_tail(e, discarded)
             return
         end
     end
-    table.insert(odata[e.pile], name)
-    if e.from_hand and e.pile == "discard" and type(discarded) == "table" then
-        discarded[pk .. "|" .. name] = true
-    end
     if e.pile == "discard" then
+        table.insert(odata.discard, name)
+        if e.from_hand and type(discarded) == "table" then
+            discarded[pk .. "|" .. name] = true
+        end
         Events.fire("on_card_discarded", { player_key = pk, card_name = name, source = e.source })
     else
+        -- S213: a recall's banish, through the one banish writer (reported, flagged as a settle).
+        State.banish_cards(pk, owner, name, { from = "discard", source = e.source or "Spell Recall", settle = true })
         if Bridge and Bridge.move_card_from_discard_to_banish then
             pcall(Bridge.move_card_from_discard_to_banish, owner, name)
         end
-        -- S213: a recall's banish, reported (flagged as a settle).
-        Spells.note_banished(
-            pk,
-            name,
-            { owner = owner, from = "discard", source = e.source or "Spell Recall", settle = true }
-        )
     end
 end
 

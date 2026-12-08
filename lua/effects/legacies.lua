@@ -1932,7 +1932,10 @@ function Legacies._register_deaths_whisper(player_key)
     Events.on("on_unit_defeated", function(data)
         local defeated = State.units[data.unit_id]
 
-        local bearer_id = nil
+        -- S215 fix round: ONE look per bearer in range (the card text is per unit, and the FAQ on Noxious Fumes:
+        -- each instance triggers). Collected in id order (pairs is unordered); the looks are identical, so their
+        -- order among themselves is no choice, and they ride this seat's one trigger as several items.
+        local bearers = {}
         for uid, u in pairs(State.units) do
             if u.owner == player_key and EffectRegistry.has_skill(uid, "Death's Whisper") then
                 local in_range
@@ -1974,14 +1977,14 @@ function Legacies._register_deaths_whisper(player_key)
                     in_range = false
                 end
                 if in_range then
-                    bearer_id = uid
-                    break
+                    bearers[#bearers + 1] = uid
                 end
             end
         end
-        if not bearer_id then
+        if #bearers == 0 then
             return
         end
+        table.sort(bearers)
 
         -- G2 shape (docs/superpowers/plans/2026-08-04-phase-c-reactive-prompts.md
         -- Global Constraint G2): the whole peek/prompt is deferred into
@@ -2038,11 +2041,21 @@ function Legacies._register_deaths_whisper(player_key)
         end
 
         if data.continuations then
-            table.insert(data.continuations, run)
+            for _ = 1, #bearers do
+                table.insert(data.continuations, run)
+            end
         else
             -- Bare-fire fallback (e.g. legacy spec harnesses that fire
-            -- on_unit_defeated without continuations).
-            run(function() end)
+            -- on_unit_defeated without continuations): one look after the
+            -- other, each started when the previous one is answered.
+            local n = 0
+            local function next_look()
+                n = n + 1
+                if n <= #bearers then
+                    run(next_look)
+                end
+            end
+            next_look()
         end
     end, {
         source_id = "legacy:deaths_whisper:" .. player_key,
@@ -5384,18 +5397,13 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
         if not removed then
             return false
         end
-        table.insert(player.banish, card_name)
+        -- S213: the one banish writer, which reports to the banish seam.
+        State.banish_cards(player_key, player_key, card_name, { from = "discard", source = "Runefold Acquisition" })
         -- After the logical insert: the Bridge derives the banish stack height
         -- from #banish (see Bridge.move_card_from_discard_to_banish).
         if Bridge and Bridge.move_card_from_discard_to_banish then
             pcall(Bridge.move_card_from_discard_to_banish, player_key, card_name)
         end
-        -- S213: the banish seam.
-        Spells.note_banished(
-            player_key,
-            card_name,
-            { owner = player_key, from = "discard", source = "Runefold Acquisition" }
-        )
         return true
     end
 

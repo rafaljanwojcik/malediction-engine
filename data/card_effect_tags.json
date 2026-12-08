@@ -984,7 +984,7 @@
     "echo_advantage"
    ],
    "why": {
-    "echo_advantage": "Echoing 2: whenever this card is defeated or banished during the action phase, its owner gains 2 echo"
+    "echo_advantage": "Echoing 2: during the action phase, whenever this unit is defeated or banished, you gain 2 echo"
    }
   },
   "Ka'Raa, Eyes of Avakra": {

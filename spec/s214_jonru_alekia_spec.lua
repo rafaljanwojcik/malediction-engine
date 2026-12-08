@@ -375,3 +375,75 @@ describe("S214 BOT -- the bot", function()
         assert.is_not_nil(Bot._PP.SKILL_TAGS["Transmuter"])
     end)
 end)
+
+-- =========================================================================
+-- Fix round (2026-12-08, two reviews of stages 3-5)
+-- =========================================================================
+describe("S214 FX -- fix round", function()
+    it("FX1. an empty deck: the offer's own gate says so, and nothing is raised", function()
+        local offers = answer_transmuter("draw")
+        State.players.player1.deck = {}
+        board()
+        kill_by_attack("al", "t")
+        assert.are.equal(0, #offers)
+        assert.truthy(chat():find("deck is empty -- no card to draw", 1, true), chat())
+    end)
+
+    it("FX2. a stopped bot seat (on the roster, the loop not driving) is not offered the draw", function()
+        local offers = answer_transmuter("draw")
+        State.bot_players = { player1 = true }
+        State.set_bot_driving(false)
+        board()
+        kill_by_attack("al", "t")
+        assert.are.equal(0, #offers, chat())
+        assert.are.equal(0, #State.players.player1.hand)
+        assert.is_false(Spells.transmuter_extra_holds("player1"))
+    end)
+
+    local TWIN = "Twin Flames" -- channel, basic, 2: 2 damage to up to two enemies
+
+    local function sums_board()
+        answer_transmuter("draw")
+        board()
+        State.units.ally.exhausted = true -- no other own unit has a channel to give
+        State.players.player1.hand = { HEAL }
+        Spells.play_spell("player1", HEAL, { "ally" }, function() end)
+        assert.is_true(State.current_activation.channel_played)
+    end
+
+    local function ids()
+        local out = {}
+        for uid in pairs(State.units) do
+            out[#out + 1] = uid
+        end
+        table.sort(out)
+        return out
+    end
+
+    it("FX3. the agent view counts Transmuter's extra channel: a second channel can finish an enemy", function()
+        sums_board()
+        dofile("lua/agent_view.lua")
+        local AV = AgentView
+        State.players.player1.hand = { TWIN }
+        assert.are.equal(0, #AV.spell_sums("player1", ids(), { me = { need = 40 } }), "control: no channel left")
+        kill_by_attack("al", "t")
+        assert.is_true(Spells.transmuter_extra_holds("player1"), chat())
+        State.players.player1.hand = { TWIN }
+        local rows = AV.spell_sums("player1", ids(), { me = { need = 40 } })
+        assert.are.equal(1, #rows, AV.json and AV.json(rows) or "")
+        assert.are.equal(AV.code("t2"), rows[1].target)
+        assert.are.equal(1, rows[1].channels)
+    end)
+
+    it("FX3b. the view's cache key moves with the extra channel", function()
+        sums_board()
+        dofile("lua/agent_view.lua")
+        local AV = AgentView
+        State.players.player1.hand = { TWIN }
+        assert.are.equal(0, #(AV.spell_sums_view("player1", ids(), { me = { need = 40 } }) or {}))
+        -- the grant alone (hand, echo, board unchanged)
+        State.current_activation.transmuter_channel_for = "player1"
+        local rows = AV.spell_sums_view("player1", ids(), { me = { need = 40 } }) or {}
+        assert.is_true(#rows > 0, "a fresh answer, not the cached empty one")
+    end)
+end)

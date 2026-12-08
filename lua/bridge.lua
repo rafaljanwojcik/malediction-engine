@@ -5110,7 +5110,7 @@ end
 function Bridge.take_deck_card_to_banish(player_key, card_name, callback)
     _take_deck_card(player_key, card_name, function(card_obj)
         return _place_card_obj_in_banish(player_key, card_obj)
-    end, callback, PLACE_LABELS.banish)
+    end, callback, PLACE_LABELS.banish) -- banish-census: not a pile (a label)
 end
 
 ---Pull a single named card out of a player's deck straight onto their DISCARD

@@ -575,6 +575,57 @@ function State.bot_undriven(player_key)
     return State.bot_picks(player_key) and State._bot_driving ~= true
 end
 
+---S215 fix round (Mad Jonru stages 3-5, review B1): THE ONE WRITER that adds cards to a banish pile. It puts each
+---card on `owner`'s banish pile and reports the banish through the seam (Spells.note_banished: Echoing, Salvage the
+---Flesh, the game log, the harness counters), one event for all the cards. Every engine banish goes through here;
+---spec/s213_jonru_banish_seam_spec.lua BS11 fails on any other write to a banish pile (docs/dev/adding_cards.md,
+---"Banishing a card"). `opts.report = false` adds the cards without a report, for the two sites BS11 names: the
+---bid (a cost, never in the action phase; it fires its own `on_card_banished`) and Choice of Brutality (reported
+---only once the physical take confirms the banish). The physical move stays the caller's (after this call: the
+---Bridge stacks the card by `#banish`).
+---@param by string|nil the seat whose effect banished
+---@param owner string the seat whose banish pile takes the cards
+---@param cards string|string[]
+---@param opts table|nil `{ from, source, defeated, settle, unit_id, report }` (see Spells.note_banished)
+---@return table|nil ev the seam's event (nil: nothing banished, or no report)
+function State.banish_cards(by, owner, cards, opts)
+    opts = type(opts) == "table" and opts or {}
+    local pdata = owner and State.players and State.players[owner]
+    if type(pdata) ~= "table" then
+        return nil
+    end
+    local list = {}
+    if type(cards) == "string" then
+        list[1] = cards
+    elseif type(cards) == "table" then
+        for _, c in ipairs(cards) do
+            if type(c) == "string" then
+                list[#list + 1] = c
+            end
+        end
+    end
+    if #list == 0 then
+        return nil
+    end
+    if type(pdata.banish) ~= "table" then
+        pdata.banish = {}
+    end
+    for _, c in ipairs(list) do
+        table.insert(pdata.banish, c)
+    end
+    if opts.report == false or not (Spells and Spells.note_banished) then
+        return nil
+    end
+    return Spells.note_banished(by, list, {
+        owner = owner,
+        from = opts.from,
+        source = opts.source,
+        defeated = opts.defeated,
+        settle = opts.settle,
+        unit_id = opts.unit_id,
+    })
+end
+
 ---Does this seat want to be asked about reactive swifts? (S32 Stage C.)
 ---
 ---🔴 `~= false`, NOT `== true`, AND THAT IS THE WHOLE POINT OF THE ACCESSOR.

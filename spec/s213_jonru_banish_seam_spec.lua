@@ -152,6 +152,155 @@ local function defeat(uid, killer)
 end
 
 -- =========================================================================
+-- =========================================================================
+-- S215 fix round (review B1): the census of banish-pile writers. State.banish_cards (state.lua) is the ONE writer;
+-- every other mention of a banish pile must be a read (`#...banish`, `ipairs(...banish)`), and no player record may
+-- be indexed by a computed key (`State.players[pk][k]`, or `odata[e.pile]` on a local alias of a record) except at
+-- the sites ALLOW names, each with its reason. It is a text scan: it sees a write however it is spelled (insert, `b[#b
+-- + 1] =`, an alias of the pile), and it does not care how many note_banished calls share the function.
+
+-- Computed keys on a player record that are not banish writes (file, function, the key's text, why).
+local ALLOW = {
+    { "lua/phases.lua", "Phases._card_name_pile", "source", "a read: the pile a card is named in" },
+    { "lua/phases.lua", "repair", "list_name", "the no-shuffle mirror's repair: REMOVES a card a failed take added" },
+    { "lua/effects/legacies.lua", "repair_takes", "take.dest", "the same repair (Runefold's mirror): a removal" },
+    { "lua/setup.lua", "_record_asset_card", "field", "legacy_card / seeker_card, never a pile" },
+}
+
+-- The two writes BS11 allows to skip the report (`report = false`): the bid (a cost; its own on_card_banished) and
+-- Choice of Brutality (reported after the physical take confirms it).
+local REPORT_FALSE_SITES = {
+    "lua/bidding.lua:Bidding._banish_card",
+    "lua/effects/spells.lua:Spells._choice_of_brutality_apply",
+}
+
+local function strip_comment(line)
+    local i = 1
+    local q = nil
+    while i <= #line do
+        local ch = line:sub(i, i)
+        if q then
+            if ch == "\\" then
+                i = i + 1
+            elseif ch == q then
+                q = nil
+            end
+        elseif ch == '"' or ch == "'" then
+            q = ch
+        elseif line:sub(i, i + 1) == "--" then
+            return line:sub(1, i - 1)
+        end
+        i = i + 1
+    end
+    return line
+end
+
+local function banish_census(files)
+    local res = { violations = {}, stale_allow = {}, report_false = {}, writer_found = false }
+    local used = {}
+    local function allowed(path, fn, key)
+        for i, a in ipairs(ALLOW) do
+            if a[1] == path and (a[2] == nil or a[2] == fn) and (a[3] == nil or a[3] == key) then
+                used[i] = true
+                return true
+            end
+        end
+        return false
+    end
+    for _, f in ipairs(files) do
+        if f.path ~= "lua/test_harness.lua" then
+            local fn, in_writer, aliases = "?", false, {}
+            local n = 0
+            for raw in (f.src .. "\n"):gmatch("([^\n]*)\n") do
+                n = n + 1
+                local named = raw:match("^%s*local%s+function%s+([%w_%.:]+)%s*%(")
+                    or raw:match("^%s*function%s+([%w_%.:]+)%s*%(")
+                if named then
+                    fn, aliases = named, {}
+                    in_writer = f.path == "lua/state.lua" and named == "State.banish_cards"
+                    if in_writer then
+                        res.writer_found = true
+                    end
+                elseif in_writer and raw:match("^end") then
+                    in_writer = false
+                end
+                local where = f.path .. ":" .. n .. " (" .. fn .. "): " .. raw:match("^%s*(.-)%s*$")
+                if raw:find("State%.banish_cards%(.-report%s*=%s*false") then
+                    res.report_false[#res.report_false + 1] = f.path .. ":" .. fn
+                end
+                local line = strip_comment(raw)
+                local marked = raw:find("banish-census: not a pile", 1, true) ~= nil
+                if not in_writer and not marked then
+                    -- R1: a banish pile named anywhere but in a read
+                    local pos = 1
+                    while true do
+                        local s, e = line:find("%.banish%f[^%w_]", pos)
+                        if not s then
+                            s, e = line:find("%[%s*[\"']banish[\"']%s*%]", pos)
+                        end
+                        if not s then
+                            break
+                        end
+                        local c = s
+                        while c > 1 and line:sub(c - 1, c - 1):match("[%w_%.%[%]\"':]") do
+                            c = c - 1
+                        end
+                        local before = line:sub(1, c - 1)
+                        local read = before:match("#%s*$") or before:match("#%(%s*$") or before:match("ipairs%(%s*$")
+                        if not read then
+                            res.violations[#res.violations + 1] = where
+                        end
+                        pos = e + 1
+                    end
+                    -- R2: a record indexed by a computed key
+                    -- (an alias: a local whose value IS a record -- `State.players[pk]`, `State.players and
+                    -- State.players[pk]`, `... or {}` -- not a field of one)
+                    local local_name, rhs = line:match("^%s*local%s+([%a_][%w_]*)%s*=%s*(.*)$")
+                    if local_name then
+                        local tail = rhs:gsub("%s*or%s*{%s*}%s*$", ""):gsub("[%s%)]*$", "")
+                        if tail:find("State%.players%[[^%]]+%]$") then
+                            aliases[local_name] = true
+                        end
+                    end
+                    -- a computed key, unless it is read by an ipairs
+                    local function scan(pat)
+                        local at = 1
+                        while true do
+                            local s, e, key = line:find(pat, at)
+                            if not s then
+                                return
+                            end
+                            key = key:match("^%s*(.-)%s*$")
+                            local dynamic = not key:match("^[\"']") and not key:match("^%d+$")
+                            local read = line:sub(1, s - 1):match("ipairs%(%s*$")
+                            if dynamic and not read and not allowed(f.path, fn, key) then
+                                res.violations[#res.violations + 1] = where
+                            end
+                            at = e + 1
+                        end
+                    end
+                    scan("State%.players%[[^%]]+%]%[([^%]]+)%]")
+                    for name in pairs(aliases) do
+                        scan("%f[%w_]" .. name .. "%[([^%]]+)%]")
+                    end
+                end
+            end
+        end
+    end
+    for i, a in ipairs(ALLOW) do
+        local matched = false
+        for _, f in ipairs(files) do
+            if f.path == a[1] then
+                matched = true
+            end
+        end
+        if matched and not used[i] then
+            res.stale_allow[#res.stale_allow + 1] = a[1] .. " " .. tostring(a[2]) .. " " .. tostring(a[3])
+        end
+    end
+    return res
+end
+
 describe("S213 C0 -- the card", function()
     it("C0a. Jonru's Collector is supported with its printed stats and skills; Echoing is in SKILL_DB", function()
         local c = CARD_DB[COLLECTOR]
@@ -360,12 +509,14 @@ describe("S213 BS -- every banish site reports through the seam, once, with who 
         assert.are.equal(1, #seen)
         assert.is_true(seen[1].settle)
         assert.are.equal("player2", seen[1].owner)
+        assert.are.equal("Spell Plunder", seen[1].source, "S215 B2: a plunder's settle is labelled Spell Plunder")
         -- a recall's card tail (pile = banish)
         Spells.settle_cast_tails({
             { player_key = "player1", card_name = HEAL, from_hand = false, pile = "banish", pile_owner = "player2" },
         })
         assert.are.equal(2, #seen)
         assert.is_true(seen[2].settle)
+        assert.are.equal("discard", seen[2].from, "S215 B2: a recall banishes from the discard pile")
         -- Runefold's own banish (banish_own) once its card is in the discard
         State.players.player1.discard = { HEAL }
         -- (settled innermost first: the list's last entry, the nested cast's own card tail, then the door's record)
@@ -375,9 +526,31 @@ describe("S213 BS -- every banish site reports through the seam, once, with who 
         })
         assert.are.equal(3, #seen)
         assert.are.equal("player1", seen[3].owner)
+        assert.is_true(seen[3].settle, "S215 B2: Runefold's settle is flagged")
+        assert.are.equal("Runefold Acquisition", seen[3].source)
+        -- S215 B2: a Reclaim's settle (uncast_home) whose card resolved: labelled Reclaim Spell
+        State.players.player1.hand = { HEAL }
+        State.players.player1.discard = {}
+        Spells.settle_cast_tails({
+            {
+                kind = "nested",
+                player_key = "player1",
+                plunder_card = HEAL,
+                plunder_opponent = "player2",
+                uncast_home = true,
+                keys = {},
+            },
+            { player_key = "player1", card_name = HEAL, from_hand = true, held = true, pile = "discard" },
+        })
+        assert.are.equal(4, #seen, chat())
+        assert.are.equal("Reclaim Spell", seen[4].source)
+        assert.is_true(seen[4].settle)
+        assert.are.equal("player2", seen[4].owner)
     end)
 
-    it("BS9b. a reload settle that banishes a Collector pays no Echoing (the live terminal may have paid)", function()
+    -- S215 fix round (A8): a settle runs only for a terminal the save caught BEFORE it ran (a terminal that ran
+    -- closed its record), so nothing was paid for this banish: the settle pays Echoing like a live banish.
+    it("BS9b. a reload settle that banishes a Collector pays its owner's Echoing (nothing paid it before)", function()
         State.current_phase = "action"
         State.players.player1.hand = { COLLECTOR }
         Spells.settle_cast_tails({
@@ -390,11 +563,8 @@ describe("S213 BS -- every banish site reports through the seam, once, with who 
             },
         })
         assert.are.equal(1, count(State.players.player2.banish, COLLECTOR))
-        assert.are.equal(5, State.players.player2.echo, chat())
+        assert.are.equal(7, State.players.player2.echo, chat())
         assert.are.equal(5, State.players.player1.echo)
-        -- control: the same banish, live, pays its owner
-        Spells.note_banished("player1", COLLECTOR, { owner = "player2", from = "discard", source = "test" })
-        assert.are.equal(7, State.players.player2.echo)
     end)
 
     it("BS10. bids do not count: a bid's banish fires no on_cards_banished", function()
@@ -406,70 +576,75 @@ describe("S213 BS -- every banish site reports through the seam, once, with who 
         assert.are.equal(5, State.players.player1.echo, "a banished bid gives no Echoing echo")
     end)
 
-    it("BS11. census: every logical banish insert in lua/ reports through the seam in the same function", function()
-        -- The scan: each `table.insert(<...banish...>, ...)` and each `_take_plundered_back(...banish...)` call; its
-        -- enclosing top-level function (from the last column-0 `function` / `local function` / `<x> = function`
-        -- line before it to the first column-0 `end` after it) must call `note_banished`. Exempt: the bid (never in
-        -- the action phase; plan) and the in-TTS test harness.
-        local EXEMPT = { ["lua/test_harness.lua"] = true, ["lua/bidding.lua"] = true }
+    it("BS11. census: no engine file writes a banish pile but the one writer, State.banish_cards", function()
         local files = {}
         local bo = io.open("lua/_build_order.txt", "r")
         for rel in bo:read("*a"):gmatch("[^\r\n]+") do
             rel = rel:match("^%s*(.-)%s*$")
             if rel ~= "" and rel:sub(1, 1) ~= "#" then
-                files[#files + 1] = "lua/" .. rel
+                local path = "lua/" .. rel
+                local fh = io.open(path, "r")
+                files[#files + 1] = { path = path, src = fh and fh:read("*a") or "" }
+                if fh then
+                    fh:close()
+                end
             end
         end
         bo:close()
-        local found, missing = 0, {}
-        for _, f in ipairs(files) do
-            local fh = io.open(f, "r")
-            local src = fh and fh:read("*a") or ""
-            if fh then
-                fh:close()
-            end
-            if not EXEMPT[f] then
-                local lines = {}
-                for line in (src .. "\n"):gmatch("([^\n]*)\n") do
-                    lines[#lines + 1] = line
-                end
-                for i, line in ipairs(lines) do
-                    local code = line:gsub("%-%-.*$", "")
-                    local hit = code:match("table%.insert%(([^,]*),")
-                        and code:match("table%.insert%(([^,]*),"):find("banish")
-                    hit = hit
-                        or (
-                            code:find("_take_plundered_back(", 1, true)
-                            and code:find("banish", 1, true)
-                            and not code:find("function", 1, true)
-                        )
-                    if hit then
-                        found = found + 1
-                        local s = i
-                        while
-                            s > 1
-                            and not (
-                                lines[s]:match("^function ")
-                                or lines[s]:match("^local function ")
-                                or lines[s]:match('^[%w_%.%[%]"]+%s*=%s*function')
-                            )
-                        do
-                            s = s - 1
-                        end
-                        local e = i
-                        while e < #lines and not lines[e]:match("^end") do
-                            e = e + 1
-                        end
-                        local body = table.concat(lines, "\n", s, e)
-                        if not body:find("note_banished", 1, true) then
-                            missing[#missing + 1] = f .. ":" .. i
-                        end
-                    end
-                end
-            end
+        assert.is_true(#files >= 40, "the build order lists the engine's files: " .. #files)
+        local res = banish_census(files)
+        assert.are.same({}, res.violations)
+        assert.are.same({}, res.stale_allow, "an allow-list row that matches nothing: drop it")
+        assert.are.same(REPORT_FALSE_SITES, res.report_false)
+        assert.is_true(res.writer_found, "State.banish_cards is in lua/state.lua")
+    end)
+
+    it("BS11b. the census catches the three shapes the review found, and passes a read", function()
+        local function src(lines)
+            return table.concat(lines, "\n") .. "\n"
         end
-        assert.is_true(found >= 10, "banish sites found: " .. found)
-        assert.are.same({}, missing)
+        local function hits(lines)
+            return #banish_census({ { path = "lua/x.lua", src = src(lines) } }).violations
+        end
+        -- 1. a write through an alias of the pile, with no table.insert
+        assert.is_true(hits({
+            "function X.f(pk, c)",
+            "    local b = State.players[pk].banish",
+            "    b[#b + 1] = c",
+            "    Spells.note_banished(pk, c)",
+            "end",
+        }) >= 1, "an alias write")
+        -- 2. a write through a dynamic pile key on a player record (an alias of it, or the record itself)
+        assert.is_true(hits({
+            "function X.g(e, name)",
+            "    local odata = State.players and State.players[e.owner]",
+            "    table.insert(odata[e.pile], name)",
+            "end",
+        }) >= 1, "a dynamic pile key on an alias")
+        assert.is_true(
+            hits({ "function X.g(pk, k, c)", "    table.insert(State.players[pk][k], c)", "end" }) >= 1,
+            "a dynamic pile key on the record"
+        )
+        -- 3. a raw insert, however many note_banished calls share its function
+        assert.is_true(hits({
+            "function X.h(pk, c)",
+            "    Spells.note_banished(pk, c)",
+            "    table.insert(State.players[pk].banish, c)",
+            "    Spells.note_banished(pk, c)",
+            "end",
+        }) >= 1, "a raw insert beside note_banished")
+        -- reads pass: the length, an ipairs
+        assert.are.equal(0, hits({ "function X.r(pk)", "    return #State.players[pk].banish", "end" }))
+        assert.are.equal(0, hits({ "function X.r(pl)", "    return #(pl.banish or {})", "end" }))
+        assert.are.equal(0, hits({ "function X.r(p)", "    for _, c in ipairs(p.banish) do", "    end", "end" }))
+        -- the one writer's own body is not a violation; the same text anywhere else is
+        local writer = {
+            "function State.banish_cards(by, owner, cards)",
+            "    table.insert(State.players[owner].banish, cards)",
+            "end",
+        }
+        assert.are.equal(0, #banish_census({ { path = "lua/state.lua", src = src(writer) } }).violations)
+        assert.are.equal(1, #banish_census({ { path = "lua/combat.lua", src = src(writer) } }).violations)
     end)
 end)
 
@@ -586,6 +761,30 @@ describe("S213 USE -- the harness counts banishes and Echoing", function()
             assert.are.equal(1, res.player1["echoing:defeated"])
         end
     )
+
+    it("U2. a reload settle's banish is not counted (S215 B2: the load restores a state, nobody acted)", function()
+        local U = dofile("scripts/bot_match/usage.lua")
+        U.res = { player1 = {}, player2 = {} }
+        U.install()
+        local ok, err = pcall(function()
+            State.players.player1.hand = { HEAL }
+            Spells.settle_cast_tails({
+                {
+                    kind = "nested",
+                    player_key = "player1",
+                    plunder_card = HEAL,
+                    plunder_opponent = "player2",
+                    keys = {},
+                },
+            })
+        end)
+        U.uninstall()
+        local res = U.res
+        U.res = nil
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(1, count(State.players.player2.banish, HEAL), "PRECONDITION: the settle banished")
+        assert.is_nil(res.player1["banished:Spell Plunder"])
+    end)
 end)
 
 -- =========================================================================
@@ -619,5 +818,113 @@ describe("S213 BOT -- the bot's tables and its Necrophage pick", function()
         local list = Bot.SPECIFIC.necrophage(d)
         local first = list[1].value or list[1][1] or list[1]
         assert.are.equal(Necrophage.key("player1", COLLECTOR), first.card_name)
+    end)
+end)
+
+-- =========================================================================
+-- S215 fix round (review A6): the game log and the agent view name each banish (the banish pile is face up) and
+-- Echoing's echo; a reload's settle and a defeat that banishes make no banish line; a bid is named once.
+describe("S215 LOG -- the banish and Echoing lines", function()
+    local function log_lines_with(needle)
+        local out = {}
+        for _, l in ipairs(GameLog.lines()) do
+            if l:find(needle, 1, true) then
+                out[#out + 1] = l
+            end
+        end
+        return out
+    end
+
+    it("L1. a banish is one game-log line (who, card, whose pile, effect); Echoing's echo is the next", function()
+        GameLog.reset()
+        State.players.player2.discard = { COLLECTOR }
+        Necrophage._banish_from_discard("player2", COLLECTOR, "player1")
+        local want = "Necrophage: "
+            .. GameLog.seat("player1")
+            .. " banishes "
+            .. COLLECTOR
+            .. " from "
+            .. GameLog.seat("player2")
+            .. "'s discard pile"
+        local got = log_lines_with(" banishes ")
+        assert.are.equal(1, #got, GameLog.text())
+        assert.truthy(got[1]:find(want, 1, true), got[1])
+        local echo = log_lines_with("Echoing: ")
+        assert.are.equal(1, #echo, GameLog.text())
+        assert.truthy(
+            echo[1]:find(COLLECTOR .. " was banished -- " .. GameLog.seat("player2") .. " gains 2 Echo", 1, true),
+            echo[1]
+        )
+        local text = GameLog.text()
+        assert.is_true(text:find(want, 1, true) < text:find("Echoing: ", 1, true), "the banish, then its echo")
+    end)
+
+    it("L2. a reload settle's banish makes no banish line (its Echoing echo is still told)", function()
+        GameLog.reset()
+        State.players.player1.hand = { COLLECTOR }
+        Spells.settle_cast_tails({
+            {
+                kind = "nested",
+                player_key = "player1",
+                plunder_card = COLLECTOR,
+                plunder_opponent = "player2",
+                keys = {},
+            },
+        })
+        assert.are.equal(1, count(State.players.player2.banish, COLLECTOR), "PRECONDITION: the settle banished")
+        assert.are.equal(0, #log_lines_with(" banishes "), GameLog.text())
+        assert.are.equal(1, #log_lines_with("Echoing: "), GameLog.text())
+    end)
+
+    it("L3. a defeat that banishes makes no second line; a bid is named once (its own reveal line)", function()
+        GameLog.reset()
+        State.banish_cards("player1", "player2", RAIDER, { from = "table", source = "Reaper's Edge", defeated = true })
+        assert.are.equal(1, count(State.players.player2.banish, RAIDER))
+        assert.are.equal(0, #log_lines_with(" banishes "), GameLog.text())
+        State.current_phase = "refresh"
+        State.players.player1.hand = { HEAL }
+        assert.is_true(Bidding._banish_card("player1", HEAL))
+        assert.are.equal(1, #log_lines_with(HEAL), GameLog.text())
+    end)
+
+    it("L4. the agent view: the console line and the journal line, not for a settle", function()
+        dofile("lua/agent_view.lua")
+        local AV = AgentView
+        AV.C.log = {}
+        AV.install_claim_log()
+        AV.journal_reset()
+        AV.journal_register()
+        State.players.player2.discard = { COLLECTOR }
+        Necrophage._banish_from_discard("player2", COLLECTOR, "player1")
+        local want = "[banished] Necrophage: "
+            .. Bridge.seat_word("player1")
+            .. " banishes "
+            .. COLLECTOR
+            .. " from "
+            .. Bridge.seat_word("player2")
+            .. "'s discard pile"
+        local hits = 0
+        for _, l in ipairs(AV.C.log) do
+            if l == want then
+                hits = hits + 1
+            end
+        end
+        assert.are.equal(1, hits, table.concat(AV.C.log, " | "))
+        local j = AV.J.lines[#AV.J.lines]
+        assert.truthy(j and j.text == want, AV.json(AV.J.lines))
+        assert.are.equal("player1", j.actor)
+        -- a settle: neither
+        local n_log, n_j = #AV.C.log, #AV.J.lines
+        State.players.player1.hand = { HEAL }
+        Spells.settle_cast_tails({
+            { kind = "nested", player_key = "player1", plunder_card = HEAL, plunder_opponent = "player2", keys = {} },
+        })
+        assert.are.equal(1, count(State.players.player2.banish, HEAL), "PRECONDITION: the settle banished")
+        for k = n_log + 1, #AV.C.log do
+            assert.is_nil(AV.C.log[k]:find("[banished]", 1, true), AV.C.log[k])
+        end
+        for k = n_j + 1, #AV.J.lines do
+            assert.is_nil(AV.J.lines[k].text:find("[banished]", 1, true), AV.J.lines[k].text)
+        end
     end)
 end)

@@ -1111,6 +1111,13 @@ function Templates.echoing_gain(pk, n, card, how)
     if printToAll then
         printToAll(line, { r = 0.6, g = 0.8, b = 1 })
     end
+    -- S215 fix round: the game log's line (the Echo change itself is the log's own next line)
+    if GameLog and GameLog.note then
+        local seat = (GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+        GameLog.note(
+            "Echoing: " .. tostring(card) .. " was " .. tostring(how) .. " -- " .. seat .. " gains " .. n .. " Echo"
+        )
+    end
     if UI_Engine and UI_Engine.update then
         UI_Engine.update()
     end
@@ -1133,11 +1140,12 @@ end
 
 ---S213 Echoing: the banish half, called by the banish seam (Spells.note_banished) for every banish event. A card
 ---whose printed skills include Echoing N, banished in the action phase from any zone, gives its owner (the pile's
----seat) N echo. Not for a defeat that banishes (Reaper's Edge: the defeat half paid; ruling 14, 2 once) nor for a
----reload settle (no unit card is ever settled).
+---seat) N echo. Not for a defeat that banishes (Reaper's Edge: the defeat half paid; ruling 14, 2 once). A reload's
+---settle pays like a live banish (S215 fix round): a settle runs only for a terminal the save caught before it ran,
+---so the banish it completes was never reported and nothing was paid (today only spell cards are ever settled).
 ---@param ev table the seam's event
 function Templates.echoing_on_banished(ev)
-    if type(ev) ~= "table" or ev.phase ~= "action" or ev.defeated or ev.settle then
+    if type(ev) ~= "table" or ev.phase ~= "action" or ev.defeated then
         return
     end
     for _, card in ipairs(ev.cards or {}) do

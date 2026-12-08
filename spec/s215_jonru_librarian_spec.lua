@@ -538,3 +538,305 @@ describe("S215 BOT -- the bot", function()
         assert.is_not_nil(Bot._PP.SKILL_TAGS["Reclaim Spell"])
     end)
 end)
+
+-- =========================================================================
+-- Fix round (2026-12-08, two reviews of stages 3-5)
+-- =========================================================================
+local REVERSION = "Reversion" -- swift, elite, 3: cancel; the card returns to its OWNER's hand at the activation's end
+local BINDINGS = "Dark Bindings" -- channel, elite, 2: exhaust a BASIC enemy
+local DISCHARGE = "Liastrum Discharge" -- channel, basic, 3: 2 damage to an enemy (4 after a hit)
+
+---The answers `answers` gives, plus: Blue answers the spell_play window with Reversion when it is offered.
+local function answers_with_reversion(key, target)
+    local offers, whispers = answers(key, target)
+    local inner = State._decision_auto_resolver
+    State._decision_auto_resolver = function(d)
+        if d.type == "swift_reaction" then
+            if d.player_key == "player2" then
+                return { card_name = REVERSION }
+            end
+            return nil
+        end
+        return inner(d)
+    end
+    return offers, whispers
+end
+
+describe("S215 FX -- fix round", function()
+    it(
+        "FX1. Reversion against a reclaimed spell returns it to its OWNER's hand; the caster's own copy stays",
+        function()
+            local seen = {}
+            Events.on("on_cards_banished", function(ev)
+                seen[#seen + 1] = ev
+            end, { source_id = "s215_watch" })
+            answers_with_reversion(HEAL, "ally")
+            State.players.player2.discard = { HEAL }
+            State.players.player2.hand = { REVERSION }
+            State.players.player1.discard = { HEAL } -- Red's own copy of the same name
+            board()
+            kill_by_attack("lib", "t")
+            assert.are.equal(3, State.units.ally.health, "Reversion cancelled it: " .. chat())
+            assert.are.equal(1, count(State.players.player2.discard, REVERSION), "Reversion was played: " .. chat())
+            Actions.end_activation()
+            assert.are.equal(1, count(State.players.player2.hand, HEAL), "back in its OWNER's hand: " .. chat())
+            assert.are.equal(0, count(State.players.player2.discard, HEAL))
+            assert.are.equal(0, count(State.players.player2.banish, HEAL), "a cancelled cast is not banished")
+            assert.are.equal(1, count(State.players.player1.discard, HEAL), "Red's own copy did not move")
+            assert.are.equal(0, count(State.players.player1.hand, HEAL))
+            assert.are.equal(0, #seen, "no banish was reported")
+        end
+    )
+
+    it("FX1b. Reversion against Spell Plunder's nested cast: the plundered card goes to its OWNER's hand", function()
+        answers_with_reversion(nil, nil)
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 3, 1, 0 }, RAIDER, 4)
+        State.players.player2.discard = { HEAL }
+        State.players.player2.hand = { REVERSION }
+        State.players.player1.discard = { HEAL }
+        activate("a")
+        Spells._resolvers["spell_plunder"](
+            Spells.DEFINITIONS["Spell Plunder"],
+            { HEAL, "b" },
+            "player1",
+            function() end
+        )
+        assert.are.equal(4, State.units.b.health, "cancelled: " .. chat())
+        Actions.end_activation()
+        assert.are.equal(1, count(State.players.player2.hand, HEAL), chat())
+        assert.are.equal(1, count(State.players.player1.discard, HEAL), "Red's own copy did not move")
+        assert.are.equal(0, count(State.players.player1.hand, HEAL))
+        assert.are.equal(0, count(State.players.player2.banish, HEAL))
+    end)
+
+    it("FX1c. Reversion against the caster's OWN spell still returns it to the caster's hand", function()
+        answers_with_reversion(nil, nil)
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 3, 1, 0 }, RAIDER, 4)
+        State.players.player2.hand = { REVERSION }
+        State.players.player1.hand = { HEAL }
+        activate("a")
+        Spells.play_spell("player1", HEAL, { "b" }, function() end)
+        Actions.end_activation()
+        assert.are.equal(1, count(State.players.player1.hand, HEAL), chat())
+        assert.are.equal(0, count(State.players.player2.hand, HEAL))
+    end)
+
+    it("FX2. after a Reclaim cast the bot still offers its own spells this activation", function()
+        answers(HEAL, "ally")
+        State.players.player2.discard = { HEAL }
+        board()
+        State.players.player1.hand = { HEAL }
+        local names = function()
+            local out = {}
+            for _, s in ipairs(Bot.castable_spells("player1", "lib")) do
+                out[#out + 1] = s.card_name
+            end
+            return out
+        end
+        assert.are.same({ HEAL }, names(), "control: castable before the kill")
+        kill_by_attack("lib", "t")
+        assert.are.equal(1, count(State.players.player2.banish, HEAL), "the Reclaim cast resolved: " .. chat())
+        assert.is_true(Spells.can_play_spell("player1", HEAL).valid, "the engine lets the seat cast")
+        assert.are.same({ HEAL }, names(), "the bot's list agrees with the engine")
+        -- a rules reader of "you played a spell this activation" (Spell Strike) still sees the Reclaim cast
+        assert.is_true(State.current_activation.spells_played_by.player1 == true)
+    end)
+
+    it("FX2b. a spell played from the hand still ends the bot's one-spell budget (control)", function()
+        answers(HEAL, "ally")
+        board()
+        State.players.player1.hand = { HEAL, HEAL }
+        Spells.play_spell("player1", HEAL, { "ally" }, function() end)
+        assert.are.equal(0, #Bot.castable_spells("player1", "lib"))
+    end)
+
+    it(
+        "FX3. Reclaim lists only spells with a legal target now: Dark Bindings with no basic enemy (Raiders are elite)",
+        function()
+            local offers = answers("decline")
+            State.players.player2.discard = { BINDINGS, HEAL }
+            board()
+            kill_by_attack("lib", "t")
+            assert.are.equal(1, #offers, chat())
+            assert.are.same({ HEAL, "decline" }, offered(offers[1]))
+        end
+    )
+
+    it("FX3b. nothing with a target: no prompt at all", function()
+        local offers = answers("decline")
+        State.players.player2.discard = { BINDINGS }
+        board()
+        kill_by_attack("lib", "t")
+        assert.are.equal(0, #offers, chat())
+    end)
+
+    it("FX3c. control: with a basic enemy on the table Dark Bindings is listed", function()
+        local offers = answers("decline")
+        State.players.player2.discard = { BINDINGS }
+        card_unit("e2", "player2", { 20, 1, 0 }, "Corpseleech") -- basic
+        board()
+        kill_by_attack("lib", "t")
+        assert.are.equal(1, #offers, chat())
+        assert.are.same({ BINDINGS, "decline" }, offered(offers[1]))
+    end)
+
+    it("FX4. Death's Whisper fires once per bearer: two of a seat's units in range, two looks", function()
+        local _, whispers = answers("decline")
+        card_unit("ig", "player1", { 0, 1, 0 }, INGOR)
+        card_unit("lb", "player1", { 6, 1, 0 }, LIB)
+        card_unit("v", "player2", { 3, 1, 0 }, RAIDER, 1)
+        State.units.v.health = 0
+        Combat.process_defeat("v", nil, function() end)
+        assert.are.equal(2, #whispers, chat())
+        assert.are.equal("player1", whispers[1].player_key)
+        assert.are.equal("player1", whispers[2].player_key)
+    end)
+
+    it("FX4b. only the bearers in range count: one in, one out, one look", function()
+        local _, whispers = answers("decline")
+        card_unit("ig", "player1", { 0, 1, 0 }, INGOR)
+        card_unit("lb", "player1", { 30, 1, 0 }, LIB)
+        card_unit("v", "player2", { 3, 1, 0 }, RAIDER, 1)
+        State.units.v.health = 0
+        Combat.process_defeat("v", nil, function() end)
+        assert.are.equal(1, #whispers, chat())
+    end)
+
+    it("FX4c. the second look sees the deck the first left: a card put on the bottom is not shown again", function()
+        local shown = {}
+        answers("decline")
+        local inner = State._decision_auto_resolver
+        State._decision_auto_resolver = function(d)
+            if d.type == "deaths_whisper" then
+                shown[#shown + 1] = d.context.card
+                return { place = "bottom" }
+            end
+            return inner(d)
+        end
+        State.players.player1.deck = { "A", "B", "C" }
+        local real = Bridge.move_deck_top_to_bottom
+        Bridge.move_deck_top_to_bottom = function()
+            return true
+        end
+        card_unit("ig", "player1", { 0, 1, 0 }, INGOR)
+        card_unit("lb", "player1", { 6, 1, 0 }, LIB)
+        card_unit("v", "player2", { 3, 1, 0 }, RAIDER, 1)
+        State.units.v.health = 0
+        local ok, err = pcall(Combat.process_defeat, "v", nil, function() end)
+        Bridge.move_deck_top_to_bottom = real
+        assert.is_true(ok, tostring(err))
+        assert.are.same({ "A", "B" }, shown)
+        assert.are.same({ "C", "A", "B" }, State.players.player1.deck)
+    end)
+
+    it("FX7. Molech's Augury does not fire for a Reclaim from the ENEMY's discard (\"your discard pile\")", function()
+        answers(HEAL, "ally")
+        local fired = {}
+        Events.on("on_spell_played_from_discard", function(data)
+            fired[#fired + 1] = data
+        end, { source_id = "s215_watch_molech" })
+        State.players.player2.discard = { HEAL }
+        board()
+        kill_by_attack("lib", "t")
+        assert.are.equal(1, count(State.players.player2.banish, HEAL), chat())
+        assert.are.equal(0, #fired)
+    end)
+end)
+
+describe("S215 FX -- Death's Whisper is armed at module load", function()
+    it(
+        "FX8. the listener is on the bus as the engine loads (a fresh game, the headless harness, the console)",
+        function()
+            local found = {}
+            for _, h in ipairs(PRISTINE_EVENTS.handlers.on_unit_defeated or {}) do
+                if type(h) == "table" and type(h.source_id) == "string" then
+                    found[h.source_id] = true
+                end
+            end
+            assert.is_true(found["legacy:deaths_whisper:player1"] == true, "player1's listener at load")
+            assert.is_true(found["legacy:deaths_whisper:player2"] == true, "player2's listener at load")
+        end
+    )
+end)
+
+describe("S215 FX -- the offer's gates (review B3)", function()
+    it("FX9. the offer's price label: '<spell> (<price> echo)', the engine's price", function()
+        local offers = answers("decline")
+        State.players.player2.discard = { HEAL, DISCHARGE }
+        card_unit("e2", "player2", { 20, 1, 0 }, RAIDER) -- an enemy left for Liastrum Discharge
+        board()
+        kill_by_attack("lib", "t")
+        assert.are.equal(1, #offers, chat())
+        local labels = {}
+        for _, o in ipairs(offers[1].context.options) do
+            labels[#labels + 1] = o.label
+        end
+        assert.are.same({ "Healing Light (2 echo)", "Liastrum Discharge (3 echo)", "Decline" }, labels)
+    end)
+
+    it("FX10. a stopped bot seat (on the roster, the loop not driving) is not offered Reclaim Spell", function()
+        local offers = answers(HEAL, "ally")
+        State.players.player2.discard = { HEAL }
+        State.bot_players = { player1 = true }
+        State.set_bot_driving(false)
+        board()
+        kill_by_attack("lib", "t")
+        assert.are.equal(0, #offers, chat())
+        assert.are.equal(1, count(State.players.player2.discard, HEAL))
+        assert.are.equal(20, State.players.player1.echo)
+    end)
+
+    it("FX11. the offer is live only in its own activation, with the Librarian on the table", function()
+        answers("decline")
+        local captured = nil
+        local real = Templates.ability_choice
+        Templates.ability_choice = function(o)
+            if o.source == "Reclaim Spell" then
+                captured = o
+            end
+            return real(o)
+        end
+        State.players.player2.discard = { HEAL }
+        board()
+        local ok, err = pcall(kill_by_attack, "lib", "t")
+        Templates.ability_choice = real
+        assert.is_true(ok, tostring(err))
+        assert.is_table(captured, chat())
+        assert.is_true(captured.live(), "live while its activation runs")
+        local act = State.current_activation
+        local copy = {}
+        for k, v in pairs(act) do
+            copy[k] = v
+        end
+        State.current_activation = copy
+        assert.is_false(captured.live(), "another activation record: the moment has passed")
+        State.current_activation = act
+        local lib = State.units.lib
+        State.units.lib = nil
+        assert.is_false(captured.live(), "the Librarian gone: the moment has passed")
+        State.units.lib = lib
+    end)
+end)
+
+describe("S215 BOT -- the tie-break (review B3)", function()
+    it("B5. two spells of one value tier: the costlier one (Liastrum Discharge 3 over Healing Light 2)", function()
+        board()
+        local opts = {
+            { key = HEAL, label = HEAL },
+            { key = DISCHARGE, label = DISCHARGE },
+            { key = "decline", label = "Decline", decline = true },
+        }
+        local d = {
+            type = "ability_choice",
+            player_key = "player1",
+            context = { source = "Reclaim Spell", options = opts, default = "decline", data = { owner = "player2" } },
+        }
+        local list = Bot.SPECIFIC.ability_choice(d)
+        assert.are.equal(DISCHARGE, list[1].value)
+        -- and the other order of the options gives the same answer
+        d.context.options = { opts[2], opts[1], opts[3] }
+        assert.are.equal(DISCHARGE, Bot.SPECIFIC.ability_choice(d)[1].value)
+    end)
+end)

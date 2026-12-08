@@ -182,11 +182,7 @@ local function _banish_from_discard(owner, card_name, by)
     if not removed then
         return false
     end
-    p.banish = p.banish or {}
-    table.insert(p.banish, card_name)
-    if Spells and Spells.note_banished then
-        Spells.note_banished(by, card_name, { owner = owner, from = "discard", source = Necrophage.SKILL })
-    end
+    State.banish_cards(by, owner, card_name, { from = "discard", source = Necrophage.SKILL })
     -- S92 (RP-10, fix round): the same handling as Consume Carcass's mirror,
     -- which does the same move. A miss OR a throw is retried (retrying
     -- `move_card_from_discard_to_banish` is safe: it re-scans the pile and
