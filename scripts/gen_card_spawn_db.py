@@ -75,9 +75,7 @@ def load_card_types(path: Path) -> dict[str, str]:
     "unsupported" is not in CARD_DB, docs/dev/adding_cards.md)."""
     db = json.loads(path.read_text(encoding="utf-8"))
     return {
-        c["name"]: c.get("card_type", "")
-        for c in db.get("cards", [])
-        if c.get("name") and not c.get("unsupported")
+        c["name"]: c.get("card_type", "") for c in db.get("cards", []) if c.get("name") and not c.get("unsupported")
     }
 
 
