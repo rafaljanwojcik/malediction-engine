@@ -92,7 +92,8 @@ Start a game the way a player does (game mode, seekers, confirm, start): the ste
 `docs/dev/driving_the_game.md` has the programmatic driver for each step and the traps.
 
 Adding a card, a skill or a Seeker deck: `docs/dev/adding_cards.md` lists what must be touched and which specs
-guard it.
+guard it. Its section "The live check of a card" is the default way to check one in the
+game: a short set-up scenario on top of a real game, not a whole game by hand.
 
 A few maintainer tools read the game's own files and expect this checkout to sit inside Tabletop Simulator's data
 folder (`Documents/My Games/Tabletop Simulator`): `gen_card_spawn_db.py`, `build_card_id_map.py`,
