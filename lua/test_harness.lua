@@ -630,7 +630,7 @@ if CARD_DB then
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        ctx.assert_eq(count, 222, "CARD_DB has 222 cards (184 base + 28 pack + 10 Nar'Tak)")
+        ctx.assert_eq(count, 223, "CARD_DB has 223 cards (184 base + 28 pack + 11 Nar'Tak)")
         local tarok = CARD_DB["Tarok Beast"]
         ctx.assert_true(tarok ~= nil, "Tarok Beast exists")
         ctx.assert_eq(tarok.stats.accuracy, 2, "Tarok Beast accuracy is 2")

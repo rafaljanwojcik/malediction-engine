@@ -200,6 +200,17 @@ eligible Hunters and a decline, and re-offers the rest after a shot that does no
 names it). Plan wrongs: `_once` in templates.lua drops its argument (a local one-shot is used); `_overwatch_in_band`
 is a file local, so the provider sits in templates.lua below it. Rulings in `docs/decisions.md`.
 
+*As built (stage 10, 2026-12-08), corrections to the paragraphs above:* Bloodboil is `Legacies.bloodboil_offer`, the
+seam's second entry. Its `Legacies._handlers` entry registers nothing: the provider reads `State._legacy_effects`
+(serialized). Stage 9's walk stopped on the first cancel, which would have hidden Bloodboil after a Spellbreaker hit
+(builder's ruling: a cancelled spell still offers it), so an entry is now flagged `cancels` (Spellbreaker): after a
+cancel the flagged entries are skipped and the others asked with `ctx.cancelled = true`; the result stays the first
+cancel. The discard is the generic `optional_discard` (source "Bloodboil", marked `bloodboil`), not
+`Phases._prompt_spell_target`; the ally pick (only with two or more allies) is an `ability_choice`. The attack is
+`Actions._resolve_free_attack(..., "melee", { roll = { reason = "bloodboil" }, undeclared = true })`, labelled
+"Bloodboil attack". Once per enemy activation is `current_activation.bloodboil_used[seat]`, set only by a discard.
+Rulings in `docs/decisions.md`.
+
 **For Hate's Sake (M)**. New quicken condition `opponent_channel_played`; record channels played per seat in
 `_cast_after_payment`. Base effect is Valorous Command's `grant_attack`. The quickened mode needs a granted entry
 limited to the active enemy with `allow_charge`; a fixed-target field on a granted entry is new
@@ -410,6 +421,19 @@ and requires a real `by` field that is not `nil` (`docs/dev/adding_cards.md`).
 once-per-activation flags per seat. The engine has no "damage this attack dealt" figure on the event
 (`context.tally` exists only for Trial of Stone): the stage adds one.
 
+*As built (stage 10, 2026-12-08), corrections to the paragraph above:* `Combat.apply_damage`'s tally step also books
+the same figure (landed plus absorbed, overkill included) onto the attack's result table
+(`Combat.note_attack_dealt`, `result.dealt_to[unit]`), for every apply whose context names the attack
+(`source_context.attack`) or carries `dealt_for` (added to Rend's and Devastate's extra damage and to each Trial of
+Stone swing, which name no attack); `Combat.attack_dealt(result)` reads the highest single figure. The handler runs at
+priority 4 as a queued continuation, after the priority-3 continuations (Rend's extra damage lands after a
+priority-3 reader would have run), and inline on a plain outcome fire (a retaliation). The latches are
+`current_activation.stones_dominance[seat] = { echo, draw }`; an attack outside any activation (an
+end-of-activation granted move's free hit or Overwatch shot) uses `players[seat].stones_dominance_idle`, cleared at
+the next activation start. The draw is an `ability_choice` (Hammerhaft's Heritage asks too); a decline does not use
+the half up. `Events.on` does not dedupe by source id, so the registration calls `Events.off` first. The draw goes
+through `Legacies._draw`, the file's one `Phases.draw_card` (the s37 fence).
+
 **The rest**
 - Fervor 1: make `echo_max` per level (engine three places, bot two); move the level text. S. (Done in stage 3.)
 - Rend 4, Accuracy 1: read by level already; move the level texts. S. (Rend 4 done in stage 3.)
@@ -465,7 +489,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 7 | Cost reducers and Discharge (DONE 2026-12-08) | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |
 | 8 | Demand Spell and Heavy (DONE 2026-12-08) | Helena | `skills.lua`, `movement.lua`, `registry.lua`, `templates.lua`, `spells.lua` | the defender's prompt and bonus; hidden-information cases; each forced-move site |
 | 9 | Spell-played reactions (DONE 2026-12-08) | Striga Hunter | `spells.lua`, `spells_swift.lua`, `templates.lua`; `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | the seam at the three cast doors and Spell Recall; cancel on a hit only; exhaust paid only with a legal attack; reload at the prompt |
-| 10 | Legacy | Guise of the Videre | `legacies.lua` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
+| 10 | Legacy (DONE 2026-12-08) | Guise of the Videre | `legacies.lua`; `combat.lua`, `spells.lua`, `templates.lua`, `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
 | 11 | Simple spells | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
 | 12 | Speak no Evil | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
 | 13 | For Hate's Sake | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `phases.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |

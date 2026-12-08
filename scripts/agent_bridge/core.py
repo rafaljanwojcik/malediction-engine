@@ -544,6 +544,10 @@ def prompt_key(d: dict) -> str:
     # it is helped and stopped on by name. Like Overwatch (declining is free) it is not NEVER_AUTO
     if ty == "ability_choice" and d.get("spellbreaker"):
         return "spellbreaker"
+    # S207: Bloodboil's offer rides the generic `optional_discard` (the view marks it `bloodboil`); keyed apart so a
+    # standing 'decline optional_discard' (meant for cast costs) never answers it. Declining is free: not NEVER_AUTO
+    if ty == "optional_discard" and d.get("bloodboil"):
+        return "bloodboil"
     return ty
 
 
@@ -708,6 +712,11 @@ PROMPT_HELP = {
     "Striga Hunter(s), and paid for it. You may exhaust one listed Hunter: it attacks that unit with +N POW; a hit or "
     "a critical hit cancels the spell (it does not resolve; its echo stays spent, the card is discarded), a graze "
     "does not and the Hunter stays exhausted. Each Hunter's odds are below. Send a Hunter, or decline (free)",
+    # S207: Bloodboil's offer, keyed apart (prompt_key)
+    "bloodboil": "BLOODBOIL (your Legacy): the enemy played a spell during the activation of its unit (named below). "
+    "You may discard any card from your hand (public): then one of your listed allies makes a free melee attack on "
+    "that unit (no POW bonus; the ally is not exhausted; the spell is not cancelled). Once per enemy activation, used "
+    "only by a discard. Send a listed card, or decline (free; 'end all!' declines it)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
     "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
 }
@@ -1618,6 +1627,9 @@ class Orders:
                 return o["code"], o["label"]
         about = str(d.get("about") or "").lower().replace(" ", "_").replace("'", "")
         name = ty if ty in self.prompts else next((n for n in self.prompts if n and (n in ty or n in about)), None)
+        if prompt_key(d) == "bloodboil":
+            # S207: keyed apart -- only its own order answers it, never one for the cast-cost optional_discard
+            name = "bloodboil" if "bloodboil" in self.prompts else None
         mode = self.prompts.get(name) if name else None
         if mode:
             opts = d.get("options") or []
@@ -7377,6 +7389,8 @@ class Core:
         "call_the_fallen",
         "catalyst",
         "optional_discard",
+        # S207: declining Bloodboil is free
+        "bloodboil",
     )
 
     @staticmethod

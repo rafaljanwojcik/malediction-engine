@@ -1432,7 +1432,9 @@ local function _create_on_attack_resolved_handler(effect, def)
             -- damage"), so it carries the bearer as its source (Relentless reads it). No `source`:
             -- the attack-only readers (Caldera's Fist, the damage_suffered window, Divine
             -- Retribution) keep seeing this apply exactly as before.
-            local bonus_ctx = { source_unit_id = killer }
+            -- S207: `dealt_for` books this extra damage to the attack it rides
+            -- (Stone's Dominance reads the attack's dealt total, Combat.attack_dealt).
+            local bonus_ctx = { source_unit_id = killer, dealt_for = data.result }
             if absorber and tid and State.units[tid] then
                 -- S126: July 2026 FAQ p22, RUSH OF SALVATION: "can the unit
                 -- absorb more damage than its health? A: Yes." -- the whole extra
@@ -1443,6 +1445,7 @@ local function _create_on_attack_resolved_handler(effect, def)
                     source = "attack",
                     source_unit_id = killer,
                     source_context = { absorbed = true, absorbed_for = tid },
+                    dealt_for = data.result,
                 }
                 local function on_defender(done)
                     if overflow > 0 and State.units[tid] then
@@ -2319,7 +2322,8 @@ Templates.ABILITY_CHOICE_MAX_REFUSALS = 3
 ---@param o table { player_key, unit_id, source, card_name?, title?, text?,
 ---  options = { {key, label, tooltip?, decline?} }, default? = key,
 ---  mandatory? = bool, data? = plain table (rides in the context, e.g. a
----  level), live? = fn() -> bool, on_choice = fn(key|nil) }
+---  level), live? = fn() -> bool, rescue_on_clobber? = bool (S207),
+---  on_choice = fn(key|nil) }
 function Templates.ability_choice(o)
     local called = false
     local function finish(key)
@@ -2394,6 +2398,9 @@ function Templates.ability_choice(o)
             mandatory = (o.mandatory == true) or nil,
             data = o.data,
         },
+        -- S207: a prompt raised where the next step may clobber the slot (Stone's
+        -- Dominance's draw, raised from an attack's outcome) asks to be rescued.
+        rescue_on_clobber = (o.rescue_on_clobber == true) or nil,
         revalidate = function()
             if o.live and not o.live() then
                 finish(nil)

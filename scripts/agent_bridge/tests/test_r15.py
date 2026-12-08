@@ -778,5 +778,60 @@ class TestS206Spellbreaker(unittest.TestCase):
         self.assertEqual(ad.answers[0][1], "2")
 
 
+BB_OPTS = [
+    {"code": "1", "label": "discard Healing Light", "card": "Healing Light"},
+    {"code": "2", "label": "Decline", "kind": "decline"},
+]
+
+
+def bloodboil(i, **kw):
+    """Bloodboil's offer as the view sends it: the generic optional_discard with the `bloodboil` mark."""
+    return dict(prompt(i, "optional_discard", BB_OPTS), bloodboil=True, unit="M1", **kw)
+
+
+class TestS207Bloodboil(unittest.TestCase):
+    """S207 (Nar'Tak stage 10): the Bloodboil offer is keyed apart from the cast-cost offer and helped; 'end all!'
+    may decline it (free) but a standing 'decline optional_discard' (meant for cast costs) never answers it."""
+
+    def test_the_key_and_help(self):
+        self.assertEqual(Core.prompt_key(bloodboil(1)), "bloodboil")
+        self.assertEqual(Core.prompt_key(cast_cost(1)), "optional_discard")
+        self.assertIn("BLOODBOIL", PROMPT_HELP["bloodboil"])
+        self.assertIn("melee attack", PROMPT_HELP["bloodboil"])
+        self.assertNotIn("bloodboil", NEVER_AUTO)
+
+    def test_a_standing_decline_for_cast_costs_does_not_answer_it(self):
+        o = Orders()
+        o.set("decline optional_discard always")
+        self.assertIsNone(o.apply(bloodboil(1)))
+        self.assertEqual(o.apply(cast_cost(1))[0], "2", "control: the cast-cost offer is declined")
+        o2 = Orders()
+        o2.set("decline bloodboil always")
+        self.assertEqual(o2.apply(bloodboil(1))[0], "2", "its own order answers it")
+
+    def test_end_all_bang_declines_it_and_goes_on(self):
+        sel = [{"code": "1", "label": "activate M2 (Shade)"}]
+        q = [
+            dict(menu(1), round=3),
+            dict(prompt(2, "action_select_unit", sel), round=3),
+            bloodboil(3, round=3),
+            dict(menu(4, unit="M2"), round=3),
+            dict(menu(5), round=4),
+        ]
+        ad = Fake(q)
+        c = Core(ad)
+        c.wait_for_turn(1)
+        out = c.act(["end all!"])
+        self.assertEqual([a[1] for a in ad.answers], ["4", "1", "2", "4"], out)
+        self.assertIn("declined bloodboil", out)
+
+    def test_end_all_sent_at_it_declines(self):
+        ad = Fake([bloodboil(1, round=3), dict(menu(2), round=3)])
+        c = Core(ad)
+        c.wait_for_turn(1)
+        c.act(["end all"])
+        self.assertEqual(ad.answers[0][1], "2")
+
+
 if __name__ == "__main__":
     unittest.main()

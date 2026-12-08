@@ -1251,6 +1251,45 @@ local function _settle_record(rec)
                     .. " is lost (no damage dealt; the AP stays spent).",
                 SETTLE_AMBER
             )
+        elseif
+            (
+                (p.type == "optional_discard" and ctx.bloodboil == true)
+                or (p.type == "ability_choice" and ctx.source == "Bloodboil")
+            ) and printToAll
+        then
+            -- S207: Bloodboil's offer (and its ally pick) sits inside a cast that
+            -- is played and paid: the cast in flight is lost as at Spellbreaker's
+            -- offer. Says whether a card was discarded and whether the attack was made.
+            local pdata = p.player_key and State.players and State.players[p.player_key]
+            local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+            local pick = p.type == "ability_choice"
+            local data = pick and (type(ctx.data) == "table" and ctx.data or {}) or ctx
+            local recall = data.door == "recall"
+            local spell = tostring(data.spell or "the spell")
+            local what = "no card was discarded and no attack was made"
+            if pick then
+                what = "a card was discarded, but no attack was made"
+            end
+            local fate
+            if data.cancelled then
+                fate = spell .. " was already cancelled"
+            else
+                fate = spell
+                    .. " was caught mid-cast by the reload and does not resolve ("
+                    .. (recall and "the card is banished (Spell Recall)" or "the card is in the discard")
+                    .. ")"
+            end
+            printToAll(
+                "Reloaded: "
+                    .. who
+                    .. (pick and "Bloodboil ally pick" or "Bloodboil offer")
+                    .. " was abandoned: "
+                    .. what
+                    .. "; "
+                    .. fate
+                    .. ".",
+                SETTLE_AMBER
+            )
         else
             _announce_abandoned(p)
         end

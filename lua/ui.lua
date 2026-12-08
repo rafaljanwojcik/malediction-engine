@@ -3344,6 +3344,11 @@ function UI_Decision.waiting_text(owner_pk)
             -- S206: the caster waits on a public reaction (the Hunter is on the
             -- board, the spell was just played): name both.
             doing = "deciding whether to answer " .. adata.spell .. " with Spellbreaker"
+        elseif actx.source == "Bloodboil" then
+            -- S207: the card is already discarded (public): which ally attacks.
+            doing = "choosing which ally attacks with Bloodboil"
+        elseif actx.source == "Stone's Dominance" then
+            doing = "deciding whether to draw a card (Stone's Dominance)"
         elseif not name then
             return UI_Decision.WAITING_GENERIC_TEXT
         else
@@ -7408,6 +7413,16 @@ function UI_Decision._show_optional_discard(d)
             .. ")."
         empty_text = text
         decline = tostring(ctx.decline_label or "Decline")
+    elseif ctx.bloodboil == true then
+        -- S207 Bloodboil: the opponent played a spell during its activation.
+        text = source
+            .. " — "
+            .. tostring(ctx.spell or "a spell")
+            .. " was played"
+            .. (ctx.cancelled and " (cancelled)" or "")
+            .. ". You may discard a card: if you do, an ally of yours makes a melee attack against "
+            .. tostring(ctx.active_card or "the active enemy")
+            .. "."
     elseif ctx.cast_cost == true or ctx.cost ~= nil then
         text = source
             .. " — discard a card to reduce "

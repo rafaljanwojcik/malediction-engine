@@ -19560,6 +19560,10 @@ do
     ---to hit times the spell's echo cost reaches this (a 5-echo spell at 65%,
     ---not a 2-echo one), unless it kills or the Hunter is idle (M5.spellbreaker).
     Bot.SPELLBREAKER_DENY_ECHO = 3
+    ---S207 Bloodboil: the expected damage (landed, over the 20 faces) an ally's
+    ---melee attack must reach for a discard to pay for it, when the card is worth
+    ---more than that (M5.bloodboil); a card's echo cost above it raises the bar.
+    Bot.BLOODBOIL_DAMAGE = 4
     ---M5-ctl-4: percent chance an Easy seat REMEMBERS a "may" (else it
     ---forgets: the generic decline answers).
     Bot.EASY.MAY_P = 50
@@ -19681,6 +19685,87 @@ do
             end
         end
         return kills / 20
+    end
+
+    ---Expected damage `aid`'s attack on `tid` lands, over the 20 faces
+    ---(M5.kill_p's reading: preview_attack, then the static mitigation).
+    function M5.expected_damage(aid, tid, atype)
+        local t = tid and State.units[tid]
+        if not (aid and State.units[aid] and t and Combat and Combat.preview_attack) then
+            return 0
+        end
+        local okd, def = pcall(_defence, tid, aid)
+        if not okd or type(def) ~= "table" then
+            def = { reduce = 0, phasing = false, prevent = 0, frailty = 0, floor = nil }
+        end
+        if def.floor and def.floor > 0 then
+            return 0
+        end
+        local sum = 0
+        for face = 1, 20 do
+            local ok, r = pcall(Combat.preview_attack, aid, tid, atype or "melee", face)
+            if ok and type(r) == "table" then
+                sum = sum + _mitigate(tonumber(r.damage) or 0, r.result_type, def, def.prevent)
+            end
+        end
+        return sum / 20
+    end
+
+    ---S207 Bloodboil: the allies offered (context.allies), best first: the
+    ---likeliest kill on the active enemy, then the most expected damage.
+    ---@return table[] { uid, kill, dmg }
+    function M5.bloodboil_allies(ctx, aid)
+        local out = {}
+        for _, f in ipairs(type(ctx.allies) == "table" and ctx.allies or {}) do
+            local uid = type(f) == "table" and f.unit_id or f
+            if uid and State.units[uid] and aid and State.units[aid] then
+                out[#out + 1] = {
+                    uid = uid,
+                    kill = M5.kill_p(uid, aid, "melee"),
+                    dmg = M5.expected_damage(uid, aid, "melee"),
+                }
+            end
+        end
+        table.sort(out, function(a, b)
+            if a.kill ~= b.kill then
+                return a.kill > b.kill
+            end
+            if a.dmg ~= b.dmg then
+                return a.dmg > b.dmg
+            end
+            return tostring(a.uid) < tostring(b.uid)
+        end)
+        return out
+    end
+
+    ---S207 Bloodboil (plan ruling 12): discard the least valuable card when the
+    ---best ally's attack is worth it -- a likely kill on the active enemy, a dead
+    ---or unaffordable card for any damage, or expected damage of at least
+    ---Bot.BLOODBOIL_DAMAGE and the card's echo cost.
+    function M5.bloodboil(d, names)
+        local ctx = d.context or {}
+        local pk = d.player_key
+        local S3 = Bot._M6S3
+        local aid = ctx.active_id
+        local best = M5.bloodboil_allies(ctx, aid)[1]
+        if not best or #names == 0 then
+            return {}
+        end
+        local first = S3.discard_order(pk, names)[1]
+        local echo = (State.players[pk] or {}).echo or 0
+        local rank = S3.card_rank(first, echo, true, pk)
+        local cost = tonumber(CARD_DB and CARD_DB[first] and CARD_DB[first].echo_cost) or 0
+        local worth = best.kill >= Bot.MAY_KILL_P
+            or (rank <= 1 and best.dmg > 0)
+            or best.dmg >= math.max(Bot.BLOODBOIL_DAMAGE, cost)
+        if not worth then
+            return {}
+        end
+        return M5.easy(
+            d,
+            "bloodboil",
+            { M5.a({ card_name = first }, "Bloodboil: discard " .. tostring(first), "bloodboil") }
+        )
     end
 
     ---A reactive charge's POW: Brutal Charge's +2 when the seat holds it.
@@ -19843,6 +19928,9 @@ do
         local S3 = Bot._M6S3
         if #names == 0 or not (S3 and S3.discard_order and S3.card_rank) then
             return {}
+        end
+        if ctx.bloodboil then
+            return M5.bloodboil(d, names)
         end
         local first = S3.discard_order(pk, names)[1]
         local yes = M5.a({ card_name = first }, "discard " .. tostring(first), "optional_discard")
@@ -20425,7 +20513,19 @@ do
             return M5.spellbreaker(d)
         end
         local first = nil
-        if ctx.source == "Stance" and Templates and Templates.stance_default_pick then
+        if ctx.source == "Bloodboil" then
+            -- S207: the ally with the best attack on the active enemy
+            local data = type(ctx.data) == "table" and ctx.data or {}
+            local facts = {}
+            for _, o in ipairs(opts) do
+                facts[#facts + 1] = { unit_id = o.key }
+            end
+            local best = M5.bloodboil_allies({ allies = facts }, data.target_id)[1]
+            first = best and best.uid
+        elseif ctx.source == "Stone's Dominance" then
+            -- S207: the free draw is always taken (Hammerhaft's Heritage's rule)
+            first = "draw"
+        elseif ctx.source == "Stance" and Templates and Templates.stance_default_pick then
             local uid = ctx.unit_id or d.unit_id
             local lvl = type(ctx.data) == "table" and tonumber(ctx.data.level) or nil
             lvl = lvl or (uid and tonumber(EffectRegistry.has_skill(uid, "Stance")))
