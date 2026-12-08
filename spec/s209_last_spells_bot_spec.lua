@@ -299,6 +299,55 @@ describe("S209 LB2 -- Triumph Over Weakness", function()
         assert.is_nil(castable("player1", "a", TRIUMPH), "the Seeker at 1 health is never traded")
     end)
 
+    it("S224 fix round: the engine allows the Seeker; the bot's explicit fence alone keeps it out", function()
+        -- The cost read is stubbed to 2 for the Seeker only (CHEAP, and the Shaman / Knight cost strictly more and
+        -- fit), so only the fence (PP.is_seeker_unit) stops the plan. Control: a Mashr (2) in the same spot is taken.
+        board({ m_card = VORENDAL, m_health = 1 })
+        assert.is_nil(NartakSpells.triumph_ally_refusal("m", "player1"), "the engine allows the Seeker")
+        local real_cost = Config.printed_echo_cost
+        Config.printed_echo_cost = function(x)
+            local nm = type(x) == "table" and x.name or x
+            if nm == VORENDAL then
+                return 2
+            end
+            return real_cost(x)
+        end
+        local ok, err = pcall(function()
+            for _, level in ipairs({ "normal", "hard" }) do
+                seat("player1", level)
+                local s = castable("player1", "a", TRIUMPH)
+                assert.is_true(s == nil or s.seeker_plan.picks[1] ~= "m", level)
+            end
+        end)
+        Config.printed_echo_cost = real_cost
+        assert(ok, err)
+        State.units.m = nil
+        card_unit("m2", "player1", { 10, 1, 10 }, MASHR)
+        seat("player1", "normal")
+        local s = castable("player1", "a", TRIUMPH)
+        assert.are.equal("m2", s and s.seeker_plan.picks[1])
+    end)
+
+    it("S224 fix round (F2): the bot's own Triumph row is valid for the agent seat", function()
+        dofile("lua/agent_view.lua")
+        dofile("lua/agent_snapshot.lua")
+        board()
+        seat("player1", "normal")
+        local s = castable("player1", "a", TRIUMPH)
+        assert.is_table(s)
+        local r =
+            Bot.recipe_of(Bot.recipe("spell_before", "player1", { card_name = TRIUMPH, seeker_plan = s.seeker_plan }))
+        local tag = setmetatable({ name = r.name, args = r.args }, AgentSnapshot.RECIPE_MT)
+        local ok, err = pcall(AgentView.row_from_data, {
+            pk = "player1",
+            decision = { type = "action_choose_action", player_key = "player1" },
+        }, {
+            o = { label = "cast " .. TRIUMPH, i = 1 },
+            a = { label = "cast " .. TRIUMPH, value = { action = "spell", card_name = TRIUMPH }, before = tag },
+        }, "player1")
+        assert.is_true(ok, tostring(err))
+    end)
+
     it("never an Entrapped enemy, never an ally being defeated: the engine's refusal (control: owned, cast)", function()
         board()
         seat("player1", "normal")
@@ -421,6 +470,15 @@ describe("S209 LB3 -- the agent view", function()
         -- the Raider (6) is over Mashr's cap: it is listed only under the Raider ally (6 + 3)
         local mline = n:match(AgentView.code("m") .. "[^;]*")
         assert.is_nil(mline:find(RAIDER, 1, true), mline)
+        assert.is_nil(n:find("Seeker zone", 1, true), "no Seeker on the board: no Seeker clause")
+        -- S224 fix round (S2): with the seat's Seeker on the board, the note says what it costs
+        card_unit("sk", "player1", { -10, 1, -10 }, VORENDAL)
+        n = AgentView.last_spells_notes("player1")[TRIUMPH]
+        local want = "your Seeker returns to your Seeker zone and the opponent gains its cost ("
+            .. Combat.defeat_mastery(VORENDAL)
+            .. ")"
+        assert.is_truthy(n:find(want, 1, true), n)
+        State.units.sk = nil
         -- hidden information: Blue's view carries no note naming Red's hand
         view("player2")
         assert.is_nil(AgentView.last_spells_notes("player2"))

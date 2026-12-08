@@ -252,7 +252,7 @@ describe("S224 M0 -- the card", function()
         assert.are.equal("channel", d.spell_type)
         assert.are.equal(3, d.echo_cost)
         assert.are.equal(4, #d.target_slots)
-        assert.are.equal("seeker", d.target_slots[1].card_type_exclude)
+        assert.is_nil(d.target_slots[1].card_type_exclude, "S224 fix round: the Seeker may be the first ally")
         assert.are.equal("deck", d.target_slots[4].source)
         assert.is_true(Spells.ANCHOR_TARGET_EFFECTS.jonru_mastercraft)
         assert.is_table(CARD_SPAWN_DB[MC])
@@ -266,7 +266,7 @@ describe("S224 M1 -- choose, defeat, search, deploy", function()
         function()
             board()
             Phases._action_spell("player1", MC, nil)
-            assert.are.same({ "a", "c1", "c2", "far" }, offered(), "owned allies, not the Seeker, not the enemy")
+            assert.are.same({ "a", "c1", "c2", "far" }, offered(), "owned allies, not the enemy")
             State.resolve_decision({ target_id = "c1" })
             assert.are.equal("action_select_spell_slot_mode", ptype(), chat())
             State.resolve_decision({ card_name = "more" })
@@ -326,11 +326,11 @@ describe("S224 M1 -- choose, defeat, search, deploy", function()
         assert.is_true(shuffles >= 1, "always shuffled")
     end)
 
-    it("M1e. the Seeker cannot be the first ally, but may be one of the others (the printed text)", function()
+    it("M1e. the Seeker may be the first ally and one of the others (the printed text; S224 fix round)", function()
         board({ seeker = true })
         Phases._action_spell("player1", MC, nil)
         local first = offered()
-        assert.are.equal(0, count(first, "j"), "not the first")
+        assert.are.equal(1, count(first, "j"), "the first ally may be the Seeker")
         State.resolve_decision({ target_id = "c1" })
         State.resolve_decision({ card_name = "more" })
         assert.are.same({ "c2", "j" }, offered())
@@ -466,13 +466,20 @@ describe("S224 M3 -- the active unit, and reload", function()
         assert.are.equal(1, #units_named("player1", LEECH), "nothing deployed (only 'far')")
         assert.are.equal(1, count(State.players.player1.deck, LEECH))
         assert.is_truthy(chat():find("Mastercraft was caught mid-defeat", 1, true), chat())
-        assert.is_truthy(chat():find(LEECH .. " is not deployed and stays in the deck", 1, true), chat())
+        assert.is_truthy(chat():find("the unit found is not deployed and stays in the deck", 1, true), chat())
+        assert.is_nil(chat():find(LEECH, 1, true), "the deck pick is never named (F3): " .. chat())
     end)
 
-    it("M3b. the reload notice for a defeat caught mid-way names the unit left in the deck", function()
+    it("M3b. the reload notice names the seat and the ally, never the unit found in the deck (F3)", function()
         local u = { card_name = COLLECTOR, _mastercraft_in_flight = { by = "player1", replacement = ATROCITY } }
         JonruSpells.reload_settle_notice(u)
-        assert.is_truthy(chat():find(ATROCITY .. " is not deployed and stays in the deck", 1, true), chat())
+        local want = "Reloaded: " .. GameLog.seat("player1") .. "'s Jonru's Mastercraft was caught mid-defeat"
+        assert.is_truthy(chat():find(want, 1, true), chat())
+        assert.is_truthy(chat():find(COLLECTOR .. " is defeated, but the unit found is not deployed", 1, true), chat())
+        assert.is_nil(chat():find(ATROCITY, 1, true), chat())
+        said = {}
+        JonruSpells.reload_settle_notice({ card_name = COLLECTOR, _mastercraft_in_flight = { by = "player2" } })
+        assert.is_truthy(chat():find("Reloaded: " .. GameLog.seat("player2") .. "'s", 1, true), chat())
     end)
     it("M3c. a reload at the deck pick: nothing defeated, nothing paid, the card back in the hand", function()
         local store, n = {}, 0
@@ -630,7 +637,372 @@ describe("S224 M5 -- the agent view", function()
         assert.is_truthy(n:find("mastery", 1, true), n)
         assert.is_truthy(n:find(AB.code("c1") .. " (" .. COLLECTOR .. ", cost 3) with allies", 1, true), n)
         assert.is_truthy(n:find("(all: up to " .. (3 + 3 + 10) .. ")", 1, true), n)
-        assert.is_nil(n:find(AB.code("j") .. " (" .. JONRU, 1, true), "the Seeker is never the first ally")
-        assert.are.equal("public", AB.choice_class("action_select_spell_slot_card_name", { card_name = MC }))
+        assert.is_truthy(n:find(AB.code("j") .. " (" .. JONRU, 1, true), "the Seeker may be the first ally: " .. n)
+        local sm = Combat.defeat_mastery(JONRU)
+        assert.is_truthy(
+            n:find("your Seeker returns to your Seeker zone and the opponent gains its cost (" .. sm .. ")", 1, true),
+            n
+        )
+        -- F3: the deck pick is the caster's private information; the mode is said aloud
+        local cls = AB.choice_class("action_select_spell_slot_card_name", { card_name = MC })
+        assert.is_function(cls)
+        assert.are.equal("searches its deck", cls({ card_name = MC }, { card_name = ATROCITY }))
+        assert.are.equal("searches its deck", cls({ card_name = MC }, { card_name = "" }))
+        assert.is_truthy(cls({ card_name = MC }, { card_name = "more" }):find("other allies", 1, true))
+    end)
+end)
+
+-- =========================================================================
+-- S224 fix round (independent review of stages 11-12): the Seeker ruling (S1), the deck pick kept secret (F3), the
+-- agent seat's rows (F2) and the review's test gaps (m04, m06, m07, m15-m21, m27).
+describe("S224 FX -- the fix round", function()
+    local function seat(pk, level)
+        State.bot_players = { [pk] = true }
+        State.set_bot_driving(true)
+        Bot.set_level(pk, level)
+    end
+
+    local function castable(pk, uid, name)
+        for _, s in ipairs(Bot.castable_spells(pk, uid)) do
+            if s.card_name == name then
+                return s
+            end
+        end
+        return nil
+    end
+
+    it("FX1. the Seeker as the first ally: back to the Seeker zone, its cost as mastery, its kit moves (S1)", function()
+        board({ seeker = true, deck = { ATROCITY, GRAFTER, LEECH } })
+        assert(EffectRegistry.equip_attachment("j", AMULET, "g_amulet", { reason = "play" }), "fixture: equip")
+        State.players.player1.seeker_zone = {}
+        Phases._action_spell("player1", MC, nil)
+        State.resolve_decision({ target_id = "j" })
+        if ptype() == "action_select_spell_slot_mode" then
+            State.resolve_decision({ card_name = "alone" })
+        end
+        assert.are.equal("action_select_spell_slot_card_name", ptype(), chat())
+        State.resolve_decision({ card_name = ATROCITY })
+        if ptype() == "swift_reaction" then
+            State.resolve_decision("decline")
+        end
+        assert.is_nil(State.units.j, chat())
+        assert.are.equal(1, count(State.players.player1.seeker_zone, JONRU), "the Seeker card to its Seeker zone")
+        assert.are.equal(0, count(State.players.player1.discard, JONRU))
+        assert.are.equal(Combat.defeat_mastery(JONRU), State.players.player2.mastery, "the opponent gains its cost")
+        local atro = units_named("player1", ATROCITY)
+        assert.are.equal(1, #atro, chat())
+        assert.are.equal(1, count(State.units[atro[1]].attachments or {}, AMULET), "the Seeker's kit moves")
+    end)
+
+    it("FX2. F3: the deck pick is named only when the unit is deployed", function()
+        board()
+        cast("c1", { "c2" }, ATROCITY)
+        local first = chat():match("%[Jonru's Mastercraft%][^\n]*defeats[^\n]*")
+        assert.is_truthy(first, chat())
+        assert.is_truthy(first:find("defeats " .. COLLECTOR .. ", " .. COLLECTOR .. " and searches the deck.", 1, true))
+        assert.is_nil(first:find(ATROCITY, 1, true), "not named before it is deployed: " .. first)
+        assert.is_truthy(chat():find("is replaced by " .. ATROCITY, 1, true), "named once deployed")
+        local log = table.concat(GameLog.lines(), " | ")
+        assert.is_truthy(log:find("and searches the deck.", 1, true), log)
+        assert.is_nil(log:find("searches the deck for", 1, true), log)
+    end)
+
+    it("FX3. F3: a pick that is not deployed (no room) is never named", function()
+        board()
+        local real_pp = ConvokeFallen.place_point
+        ConvokeFallen.place_point = function()
+            return nil
+        end
+        cast("c1", { "c2" }, ATROCITY)
+        ConvokeFallen.place_point = real_pp
+        assert.are.equal(1, count(State.players.player1.deck, ATROCITY))
+        assert.is_nil(chat():find(ATROCITY, 1, true), chat())
+        assert.is_truthy(chat():find("the unit found is not deployed and stays in the deck", 1, true), chat())
+    end)
+
+    it("FX4. m18: the first ally gone before its defeat: nothing deployed, the deck still shuffled", function()
+        board()
+        Events.on("on_unit_defeated", function(p)
+            if p.unit_id == "c2" then
+                State.units.c1 = nil
+            end
+        end, { source_id = "spec:s224:take_c1" })
+        cast("c1", { "c2" }, ATROCITY)
+        assert.is_truthy(chat():find(COLLECTOR .. " is gone -- nothing takes its place", 1, true), chat())
+        assert.are.equal(0, #units_named("player1", ATROCITY))
+        assert.are.equal(1, shuffles, "shuffled once")
+    end)
+
+    it("FX5. m19: the pick left the deck before the deploy: nothing deployed, the deck still shuffled", function()
+        board()
+        Events.on("on_unit_defeated", function(p)
+            if p.unit_id == "c1" then
+                local deck = State.players.player1.deck
+                for i = #deck, 1, -1 do
+                    if deck[i] == ATROCITY then
+                        table.remove(deck, i)
+                    end
+                end
+            end
+        end, { source_id = "spec:s224:take_pick" })
+        cast("c1", { "c2" }, ATROCITY)
+        assert.is_truthy(chat():find("the unit found is no longer in the deck -- nothing is deployed", 1, true), chat())
+        assert.are.equal(0, #units_named("player1", ATROCITY))
+        assert.are.equal(1, shuffles, "shuffled once")
+    end)
+
+    it("FX6. m20: an other ally that survives its defeat does not count toward the cap", function()
+        board()
+        local real_pd = Combat.process_defeat
+        Combat.process_defeat = function(uid, killer, done, opts)
+            if uid == "c2" then
+                -- the seam stubbed: c2 survives (as a defeat replaced by another effect would leave it)
+                if done then
+                    done()
+                end
+                return
+            end
+            return real_pd(uid, killer, done, opts)
+        end
+        local ok, err = pcall(cast, "c1", { "c2" }, ATROCITY)
+        Combat.process_defeat = real_pd
+        assert(ok, err)
+        assert.is_table(State.units.c2)
+        assert.are.equal(0, #units_named("player1", ATROCITY), "6 does not fit the 3 actually defeated")
+        assert.is_truthy(chat():find("cost 3 in total", 1, true), chat())
+    end)
+
+    it("FX7. m21: a reload mid-defeat of an OTHER ally says so; the first ally is left standing", function()
+        local store, n = {}, 0
+        _G.JSON = _G.JSON or {}
+        local real_enc, real_dec = _G.JSON.encode, _G.JSON.decode
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local o = {}
+            for k, x in pairs(v) do
+                o[k] = deep(x)
+            end
+            return o
+        end
+        _G.JSON.encode = function(v)
+            n = n + 1
+            store["k" .. n] = deep(v)
+            return "k" .. n
+        end
+        _G.JSON.decode = function(x)
+            return deep(store[x])
+        end
+        board()
+        State.players.player1.color = "Red"
+        card_unit("ig", "player1", { 4, 1, 3 }, "In'Gor, the Spiritbound")
+        Legacies.register("player1", "Death's Whisper")
+        cast("c1", { "c2" }, ATROCITY)
+        assert.is_truthy(ptype(), chat())
+        assert.is_truthy(State.units.c2 and State.units.c2._defeating, "c2 mid-defeat: " .. chat())
+        assert.is_table(State.units.c1)
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        said = {}
+        onLoad(saved)
+        _G.JSON.encode, _G.JSON.decode = real_enc, real_dec
+        assert.is_nil(State.units.c2)
+        assert.is_table(State.units.c1, "the first ally was never reached")
+        assert.is_truthy(
+            chat():find("Jonru's Mastercraft was caught mid-defeat by the reload: " .. COLLECTOR, 1, true),
+            chat()
+        )
+    end)
+
+    it(
+        "FX8. m15 / m16 / m17: an ally mid-defeat, a controlled-not-owned ally, no line of effect: not another",
+        function()
+            board()
+            card_unit("ent", "player1", { 0, 1, 2.5 }, LEECH)
+            State.units.ent._entrapped_true_owner = "player2"
+            assert.are.same(
+                { "c2" },
+                JonruSpells.mastercraft_others("c1", "player1"),
+                "the borrowed Corpseleech is out"
+            )
+            State.units.c2._defeating = true
+            assert.are.same({}, JonruSpells.mastercraft_others("c1", "player1"), "mid-defeat")
+            State.units.c2._defeating = nil
+            local real_loe = Movement.units_in_loe
+            Movement.units_in_loe = function()
+                return false
+            end
+            local others = JonruSpells.mastercraft_others("c1", "player1")
+            Movement.units_in_loe = real_loe
+            assert.are.same({}, others, "within 3 inches but no line of effect")
+            assert.are.same({ "c2" }, JonruSpells.mastercraft_others("c1", "player1"), "control")
+        end
+    )
+
+    it("FX9. bots never trade their own Seeker, first or other (a fixture where only that fence stops it)", function()
+        -- The Seeker's real cost (10) already fails the waste rule, which shadows the fence. The cost read is stubbed
+        -- to 2 for the Seeker only, so a damaged Seeker is CHEAP and c1 (3) + it (2) = 5 fits the Grafter (5): only
+        -- the explicit fence keeps it out. Control: a damaged Corpseleech (2) in the same spot is taken.
+        board({ seeker = true, deck = { GRAFTER } })
+        State.units.c1.health = 1
+        State.units.j.health = 1
+        State.units.c2.position = { 40, 1, 40 }
+        local real_cost = Config.printed_echo_cost
+        Config.printed_echo_cost = function(x)
+            local nm = type(x) == "table" and x.name or x
+            if nm == JONRU then
+                return 2
+            end
+            return real_cost(x)
+        end
+        local ok, err = pcall(function()
+            for _, level in ipairs({ "normal", "hard" }) do
+                seat("player1", level)
+                local plan = Bot.mastercraft_plan("player1")
+                assert.is_true(plan == nil or (plan.picks[1] ~= "j" and plan.picks[3] ~= "j"), level)
+            end
+            assert.is_nil(JonruSpells.mastercraft_first_refusal("j", "player1"), "the engine allows it (S1)")
+        end)
+        Config.printed_echo_cost = real_cost
+        assert(ok, err)
+        -- control: the same spot held by a damaged Corpseleech (2): the plan takes it
+        State.units.j = nil
+        card_unit("l2", "player1", { 0, 1, 2.5 }, LEECH, 1)
+        seat("player1", "normal")
+        local plan = Bot.mastercraft_plan("player1")
+        assert.is_table(plan)
+        assert.is_true(plan.picks[1] == "l2" or plan.picks[3] == "l2")
+    end)
+
+    it("FX10. m06: never when the defeats' mastery would win the game for the opponent (control: one less)", function()
+        board()
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        State.players.player2.mastery = Config.MASTERY_TO_WIN - 6
+        assert.is_nil(Bot.mastercraft_plan("player1"), "3 + 3 would reach the winning total")
+        State.players.player2.mastery = Config.MASTERY_TO_WIN - 7
+        assert.is_table(Bot.mastercraft_plan("player1"))
+    end)
+
+    it("FX11. m07: never the active unit while it has AP left (control: spent)", function()
+        board({ active = "c1" })
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        State.current_activation.ap = 2
+        local p = Bot.mastercraft_plan("player1")
+        assert.is_true(p == nil or (p.picks[1] ~= "c1" and p.picks[3] ~= "c1"), "c1 has AP left")
+        State.current_activation.ap = 0
+        p = Bot.mastercraft_plan("player1")
+        assert.is_table(p)
+    end)
+
+    it("FX12. F2: the bot's own Mastercraft row is valid for the agent seat (mode words, the why)", function()
+        dofile("lua/agent_view.lua")
+        dofile("lua/agent_snapshot.lua")
+        board()
+        State.units.c1.health = 1
+        State.units.c2.health = 1
+        seat("player1", "normal")
+        local s = castable("player1", "a", MC)
+        assert.is_table(s)
+        local fn = Bot.recipe("spell_before", "player1", { card_name = MC, seeker_plan = s.seeker_plan })
+        local r = Bot.recipe_of(fn)
+        local tag = setmetatable({ name = r.name, args = r.args }, AgentSnapshot.RECIPE_MT)
+        local item = { pk = "player1", decision = { type = "action_choose_action", player_key = "player1" } }
+        local ok, err = pcall(AgentView.row_from_data, item, {
+            o = { label = "cast " .. MC, i = 1 },
+            a = { label = "cast " .. MC, value = { action = "spell", card_name = MC }, before = tag },
+        }, "player1")
+        assert.is_true(ok, tostring(err))
+        -- a mode word in a slot that is not a mode is refused; free text in the why is refused
+        local bad = Bot.recipe_args_fit("spell_before", {
+            n = 2,
+            "player1",
+            { card_name = MC, seeker_plan = { picks = { [1] = "c1" }, cards = { [4] = "a free text" } } },
+        }, "player1")
+        assert.is_false(bad)
+        bad = Bot.recipe_args_fit("spell_before", {
+            n = 2,
+            "player1",
+            { card_name = MC, seeker_plan = { picks = { [1] = "c1" }, why = "mastercraft: anything at all" } },
+        }, "player1")
+        assert.is_false(bad)
+    end)
+
+    it(
+        "FX14. F5: the view marks the real mode prompt for core.py (mastercraft_mode); the deck pick is not marked",
+        function()
+            board()
+            Phases._action_spell("player1", MC, nil)
+            State.resolve_decision({ target_id = "c1" })
+            assert.are.equal("action_select_spell_slot_mode", ptype(), chat())
+            dofile("lua/agent_view.lua")
+            AgentView.C.me = "player1"
+            local item = { pk = "player1", kind = "decision", decision = State.pending_decision }
+            AgentView.options(item)
+            assert.is_true(AgentView._l.describe(item).mastercraft_mode)
+            State.resolve_decision({ card_name = "more" })
+            State.resolve_decision({ targets = { "c2" } })
+            assert.are.equal("action_select_spell_slot_card_name", ptype(), chat())
+            item = { pk = "player1", kind = "decision", decision = State.pending_decision }
+            AgentView.options(item)
+            assert.is_nil(AgentView._l.describe(item).mastercraft_mode)
+            State.pending_decision = nil
+            State._decision_queue = {}
+        end
+    )
+
+    it("FX13. F2: the other deck plans' shapes (Chimer Improvement, Whispers, Body Harvest) fit too", function()
+        -- The why formats as the planners write them (PP.chimer_plan, PP.chimer_quiet_plan, PP.whispers_plan,
+        -- PP.harvest_plan), with real ids and cards; free text is refused.
+        board()
+        local function fits(name, plan)
+            return (
+                Bot.recipe_args_fit(
+                    "spell_before",
+                    { n = 2, "player1", { card_name = name, seeker_plan = plan } },
+                    "player1"
+                )
+            )
+        end
+        assert.is_true(fits("Chimer Improvement", {
+            picks = { [1] = "c1" },
+            cards = { [2] = "Berserk" },
+            why = "chimer: berserk 2 before attacking",
+        }))
+        assert.is_true(fits("Chimer Improvement", {
+            picks = { [1] = "c1" },
+            cards = { [2] = "Resistance" },
+            why = "chimer: resistance 2 on c1 (p_kill 0.40)",
+        }))
+        assert.is_true(
+            fits("Whispers from the Epitaph", { cards = { [1] = "look" }, why = "whispers: look at the top 4" })
+        )
+        assert.is_true(fits("Whispers from the Epitaph", {
+            cards = { [1] = "reveal" },
+            why = "whispers: the opponent reveals 3 of 5",
+        }))
+        assert.is_true(fits("Body Harvest", {
+            cards = { [1] = COLLECTOR, [2] = ATROCITY },
+            why = "body harvest: " .. COLLECTOR .. " for " .. ATROCITY,
+        }))
+        assert.is_true(
+            fits(
+                "Triumph Over Weakness",
+                { picks = { "c1" }, cards = { [2] = GRAFTER }, why = "triumph: c1 -> " .. GRAFTER }
+            )
+        )
+        assert.is_false(
+            fits("Chimer Improvement", { picks = { [1] = "c1" }, why = "chimer: resistance 2 on nobody (p_kill 0.40)" })
+        )
+        assert.is_false(fits("Body Harvest", { why = "body harvest: anything for " .. ATROCITY }))
+        assert.is_false(fits("Whispers from the Epitaph", { why = "whispers: look at the top lots" }))
+        assert.is_false(fits("Chimer Improvement", { cards = { [2] = "Frenzy" } }), "not a mode word")
     end)
 end)

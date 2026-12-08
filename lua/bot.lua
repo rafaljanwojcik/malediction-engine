@@ -207,6 +207,70 @@ do
         return State.current_activation == nil or Bot._own_act(seat)
     end
 
+    ---S224 fix round (F2): the `why` of the Nar'Tak and Mad Jonru cast plans (PP.triumph_plan, PP.mastercraft_plan,
+    ---Chimer Improvement's, Body Harvest's, Whispers from the Epitaph's), checked by FORMAT: each is a fixed prefix,
+    ---then only unit ids of the board, card names of CARD_DB and numbers -- never free text (REVIEW6A I-B). The agent
+    ---seat takes the bot's own rows with these plans.
+    ---@param x any
+    ---@return boolean
+    function Bot.deck_plan_why(x)
+        if type(x) ~= "string" or #x > 200 then
+            return false
+        end
+        local function unit(s0)
+            return _arg_unit(s0) == true
+        end
+        local function card(s0)
+            return _arg_card(s0) == true
+        end
+        local function num(s0)
+            return type(s0) == "string" and (s0:match("^%d+$") ~= nil or s0:match("^%d+%.0$") ~= nil)
+        end
+        if x == "chimer: berserk 2 before attacking" then
+            return true
+        end
+        local u, p = x:match("^chimer: resistance 2 on (.-) %(p_kill (%d%.%d%d)%)$")
+        if u then
+            return unit(u) and p ~= nil
+        end
+        local n = x:match("^whispers: look at the top (.+)$")
+        if n then
+            return num(n)
+        end
+        local a, b = x:match("^whispers: the opponent reveals (.-) of (.+)$")
+        if a then
+            return num(a) and num(b)
+        end
+        local rest = x:match("^body harvest: (.+)$")
+        if rest then
+            -- "<fallen> for <find>": card names may hold " for " (Back for More), so every split is tried
+            local i = 1
+            while true do
+                local s1, e1 = rest:find(" for ", i, true)
+                if not s1 then
+                    return false
+                end
+                if card(rest:sub(1, s1 - 1)) and card(rest:sub(e1 + 1)) then
+                    return true
+                end
+                i = s1 + 1
+            end
+        end
+        local who, repl = x:match("^triumph: (.-) %-> (.+)$")
+        if who then
+            return unit(who) and card(repl)
+        end
+        who, repl = x:match("^mastercraft: (.-) %-> (.+)$")
+        if who then
+            local f, o = who:match("^(.-) %+ (.+)$")
+            if f then
+                return unit(f) and unit(o) and card(repl)
+            end
+            return unit(who) and card(repl)
+        end
+        return false
+    end
+
     -- (REVIEW4A E-A) every recipe's arguments by DECLARED SHAPE, keys included: Bot.RECIPE_ARGS[name] = { [i] = the
     -- shape of argument i }. A table argument names its exact keys (an unknown key refuses); identity fields (the
     -- seat, the plan's owner) are never taken from an argument: each body sets them itself, after any copy. A recipe
@@ -371,7 +435,7 @@ do
                     return uid_pair(x:sub(#pre + 1))
                 end
             end
-            return false
+            return Bot.deck_plan_why(x)
         end
         ---the pact key: two unit ids joined (aid .. eid)
         local function two_units(x)
@@ -398,13 +462,23 @@ do
         -- (the Hard cast plans, M7.CAST_PLANS: picks may be sparse -- Call to Arms fills only slot 2; (round 6,
         -- REVIEW6A I-B / J-A) Thunderous Devastation's pick is slot 0, Deadly Bargain's cards slots 2 and 3, false
         -- for none)
+        -- S224 fix round (F2): a card slot of a cast plan may hold a MODE word the planners write (Mastercraft's
+        -- "alone" / "more", Chimer Improvement's ability, Whispers from the Epitaph's mode): an enum, never free text
+        local PLAN_MODE = one_of({
+            alone = true,
+            more = true,
+            Berserk = true,
+            Resistance = true,
+            look = true,
+            reveal = true,
+        })
         local SEEKER_PLAN = rec({
             picks = opt(map(int(0, 8), SH.scalar, 8)),
             amount = opt(SH.num),
             why = opt(seeker_why),
             k = opt(two_units),
             cards = opt(map(int(1, 16), function(x)
-                return x == false or SH.card(x)
+                return x == false or SH.card(x) or PLAN_MODE(x)
             end, 16)),
             value = opt(SH.num),
         })
@@ -519,7 +593,10 @@ do
             ),
             point_before = _set("action_select_spell_slot_position", "action_select_skill_position"),
             tether_plan = _set("soul_tethering"),
+            -- S224 fix round (F2): Reclaim Spell's and Expropriate's offers (ability_choice) arm the replayed spell's
+            -- plan too (RECIPE_CHECK.arm_plan names those two sources only)
             arm_plan = _set(
+                "ability_choice",
                 "action_select_skill_discard_spell",
                 "chaotic_impulse",
                 "liastrum_transmuter",
@@ -20698,7 +20775,35 @@ do
             and pd.player_key == seat
             and type(pd.context) == "table"
             and pd.context.card_name == A[2]
-        if not (impulse or reverb or Bot._no_other_act(seat)) then
+        -- S224 fix round (F2): an offer to play a card again (ability_choice): Expropriate's replay, answered inside
+        -- the OTHER seat's activation (the spell it cancelled was played there), for exactly the offered card; Reclaim
+        -- Spell's, for one of the cards it offers. No other ability_choice arms a plan.
+        local offer = false
+        if type(pd) == "table" and pd.type == "ability_choice" then
+            local ctx = type(pd.context) == "table" and pd.context or {}
+            if pd.player_key ~= seat then
+                return false, "another seat's offer"
+            end
+            if ctx.source == "Expropriate" then
+                if not (type(ctx.data) == "table" and ctx.data.spell == A[2]) then
+                    return false, "a plan for a card the offer does not name"
+                end
+                offer = true
+            elseif ctx.source == "Reclaim Spell" then
+                local named = false
+                for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+                    if type(o) == "table" and o.key == A[2] then
+                        named = true
+                    end
+                end
+                if not named then
+                    return false, "a plan for a card the offer does not name"
+                end
+            else
+                return false, "a plan at an offer that plays no card"
+            end
+        end
+        if not (impulse or reverb or offer or Bot._no_other_act(seat)) then
             return false, "a plan inside the other seat's activation"
         end
         if not Bot._arg_card(A[2]) then
@@ -32699,6 +32804,18 @@ do
         return ok and type(plan) == "table" and plan or nil
     end
 
+    ---S224 fix round (S1 / S2): is `uid` a Seeker? Triumph Over Weakness and Jonru's Mastercraft may defeat the
+    ---caster's own Seeker (the owner's ruling: it returns to its Seeker zone, the opponent gains its cost); the bot
+    ---never chooses its own Seeker for either -- an explicit fence, not left to the value rules (a Seeker's cost
+    ---already fails them, which would shadow a missing fence).
+    ---@param uid string|nil
+    ---@return boolean
+    function PP.is_seeker_unit(uid)
+        local u = type(uid) == "string" and State.units[uid] or nil
+        local card = u and CARD_DB and CARD_DB[u.card_name]
+        return type(card) == "table" and card.card_type == "seeker"
+    end
+
     ---S209 Triumph Over Weakness: an ally at or under this share of its max health is DAMAGED (worth trading).
     Bot.TRIUMPH_DAMAGED = 1 / 3
     ---S209: an ally whose printed cost is at most this is CHEAP (worth trading).
@@ -32740,7 +32857,8 @@ do
     ---deploy another unit that costs up to its cost plus 3 in its place ..." The defeat is certain and pays the
     ---opponent the ally's cost in mastery, so the ally is one the bot loses little by: DAMAGED (health <=
     ---Bot.TRIUMPH_DAMAGED of its max) or CHEAP (printed cost <= Bot.TRIUMPH_CHEAP); never an ally the engine refuses
-    ---(NartakSpells.triumph_ally_refusal: the Seeker, a borrowed unit, one being defeated); never when that mastery
+    ---(NartakSpells.triumph_ally_refusal: a borrowed unit, one being defeated); never the bot's own Seeker, which the
+    ---engine allows since the S224 fix round (PP.is_seeker_unit, the explicit fence); never when that mastery
     ---would reach Config.MASTERY_TO_WIN. The replacement is the costliest unit card in hand that fits
     ---(NartakSpells.triumph_fits) and costs STRICTLY more than the ally; none -> no plan.
     ---S209 review fix (F5): never a relic carrier unless the replacement can equip the relic (PP.triumph_kit_fit: a
@@ -32779,6 +32897,7 @@ do
             local active = aid == active_id
             if
                 (damaged or cost <= Bot.TRIUMPH_CHEAP)
+                and not PP.is_seeker_unit(aid)
                 and NartakSpells.triumph_ally_refusal(aid, pk) == nil
                 and theirs + cost < (Config.MASTERY_TO_WIN or math.huge)
                 and not (active and (tonumber(act.ap) or 0) > 0)
@@ -32858,7 +32977,8 @@ do
     ---number of other allies you own within 3 inches of it. Defeat those allies and search your deck for a unit that
     ---costs up to the total cost of the allies defeated this way ..." The trade pays the opponent the allies' costs in
     ---mastery and never gains cost, so it consolidates allies the bot loses little by (Triumph's test: DAMAGED or
-    ---CHEAP, never one the engine refuses, never the active unit with AP left, never the Seeker as another ally) into
+    ---CHEAP, never one the engine refuses, never the active unit with AP left, never the bot's own Seeker as the first
+    ---or another ally -- PP.is_seeker_unit, the explicit fence) into
     ---one fresh unit: the first ally and at most ONE other within 3" (JonruSpells.mastercraft_other_ok), the costliest
     ---unit card in the bot's own deck that fits the total and costs at least Bot.MASTERCRAFT_MIN_REPLACEMENT and at
     ---least the total minus 1 (little cost wasted); never a relic carrier first unless the unit can equip the relic;
@@ -32875,8 +32995,7 @@ do
         local active_id = act and act.unit_id
         local function tradeable(uid)
             local a = State.units[uid]
-            local card = a and CARD_DB[a.card_name]
-            if not a or (card and card.card_type == "seeker") then
+            if not a or PP.is_seeker_unit(uid) then
                 return false
             end
             if uid == active_id and (tonumber(act.ap) or 0) > 0 then

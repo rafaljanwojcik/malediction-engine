@@ -189,7 +189,8 @@ COMBOS = {
         "(swift: +1 POW, +2 SPD, +3 ACC).",
         "Speak no Evil (3, swift): as an enemy activates, it cannot use action abilities and no spell can be played in "
         "that activation, yours included: on the enemy Seeker or a unit whose AP skill is its threat.",
-        "Triumph Over Weakness (3): defeat an ally you own (not your Seeker; the opponent gains its cost as mastery) and "
+        "Triumph Over Weakness (3): defeat an ally you own (your Seeker too: it returns to its Seeker zone; the opponent gains its cost as "
+        "mastery) and "
         "deploy a unit from your hand costing up to its cost + 3 in its place, free and refreshed; it takes the "
         "attachments it had that it is able to equip (Anga-Kith Fangs, Intemerate Charm, a relic).",
         "For Hate's Sake (3): an ally attacks; after an opponent played a channel this activation it is Quicken "

@@ -36,8 +36,9 @@
 --   Triumph Over Weakness (channel, unique, 3; S209, stage 14): "Defeat an ally
 --     you own. You may deploy another unit that costs up to its cost plus 3 in
 --     its place without spending echo. The deployed unit equips any attachments
---     the defeated unit had." Decree of Valcaris' two slots (an owned non-Seeker
---     ally; an optional card from the hand); the defeat is Combat.process_defeat's
+--     the defeated unit had." Decree of Valcaris' two slots (an owned ally, the
+--     Seeker included -- S224 fix round; an optional card from the hand); the
+--     defeat is Combat.process_defeat's
 --     async arm with the replacement as its first successor (opts.successor),
 --     deployed through ConvokeFallen.deploy_in_place (Convoke Fallen's point and
 --     kit rules), refreshed.
@@ -430,7 +431,9 @@ function NartakSpells.triumph_fits(name, ally_id)
 end
 
 ---The ally Triumph may defeat for `player_key`: an ally the caster OWNS (never one it only controls through Entrap
----the Mind), never a Seeker, not already being defeated. Returns nil when allowed, else why.
+---the Mind), not already being defeated. The Seeker may be chosen (S224 fix round, owner's ruling: a defeated Seeker
+---returns to its owner's Seeker zone and the opponent gains its cost -- game_rules.md; it does not end the game).
+---Returns nil when allowed, else why.
 ---@return string|nil
 function NartakSpells.triumph_ally_refusal(ally_id, player_key)
     local u = type(ally_id) == "string" and State.units[ally_id] or nil
@@ -439,10 +442,6 @@ function NartakSpells.triumph_ally_refusal(ally_id, player_key)
     end
     if u.owner ~= player_key or (u._entrapped_true_owner ~= nil and u._entrapped_true_owner ~= player_key) then
         return "is not an ally you own"
-    end
-    local card = CARD_DB and CARD_DB[u.card_name]
-    if card and card.card_type == "seeker" then
-        return "is your Seeker"
     end
     if u._defeating then
         return "is already being defeated"
@@ -469,7 +468,6 @@ Spells.DEFINITIONS[NartakSpells.TRIUMPH] = {
         {
             kind = "unit",
             filter = "owned_allies",
-            card_type_exclude = "seeker",
             prompt = "Triumph Over Weakness -- defeat which ally you own?",
         },
         {

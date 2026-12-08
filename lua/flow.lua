@@ -544,6 +544,12 @@ local function _build_record()
     if type(tails) == "table" then
         m.open_spell_tails = tails
     end
+    -- S224 fix round (F4): the after-cancel steps still queued (Expropriate's replay offer, waiting behind a prompt
+    -- such as Warding Insight's): closures cannot ride the save, so the reload says each is lost.
+    local steps = Spells and Spells.after_cancel_record and Spells.after_cancel_record()
+    if type(steps) == "table" then
+        m.after_cancel = steps
+    end
     -- Templates' file-local `_overwatch_queue`, through its read accessor
     -- (templates.lua Templates.get_overwatch_queue). Policy "record, then
     -- drop": a fresh VM starts with an empty queue and nothing reads this
@@ -1250,6 +1256,22 @@ local function _settle_record(rec)
     end
     if Bridge then
         _release_spell_drop(m)
+    end
+    -- S224 fix round (F4): an Expropriate replay offer queued but not yet raised is lost with the VM; say so (the spell
+    -- stays cancelled in its owner's discard pile).
+    for _, e in ipairs(type(m.after_cancel) == "table" and m.after_cancel or {}) do
+        if type(e) == "table" and e.kind == "expropriate" and printToAll then
+            local pdata = type(e.by) == "string" and State.players and State.players[e.by]
+            local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+            printToAll(
+                "Reloaded: "
+                    .. who
+                    .. "Expropriate replay of "
+                    .. tostring(e.card or "the spell")
+                    .. " was lost: it stays cancelled in its owner's discard pile and is not played again.",
+                SETTLE_AMBER
+            )
+        end
     end
     -- S219 (R7): a MANDATORY ability_choice still waiting in the queue at the save (Salvage the Flesh behind another
     -- prompt) is made the same way as a pending one (the queue is never re-raised, so it used to be dropped). Each

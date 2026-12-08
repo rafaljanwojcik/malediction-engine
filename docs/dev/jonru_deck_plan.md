@@ -212,7 +212,7 @@ door before 11.
 | 22 | Expropriate | Only an opponent's spell; replay optional, free, by the Expropriate seat with its own targets; card returns to its owner's discard; a reaction-only swift is cancelled but not replayed; any rank replayed (built S223; the rest in docs/decisions.md "Mad Jonru deck stages 11-12") | stage 9 cancel ruling; Spell Plunder | **least sure** |
 | 23 | Whispers | X at resolution, itself not counted; the opponent chooses what to reveal; revealed cards are public | FAQ Enforce Balance | fairly |
 | 24 | Body Harvest | Your own unit cards defeated this activation; same rank or a shared printed ability name; a search always shuffles | Death Undone | fairly |
-| 25 | Mastercraft | First ally not the Seeker (the others may include it: the text excludes nobody); others within 3" with line of effect; real defeats; cap = sum of printed costs; first ally's kit moves (built S224) | Triumph ruling; FAQ Corpse Explosion | fairly |
+| 25 | Mastercraft | Any owned ally, the Seeker included, first or other (fix round: the text excludes nobody; a defeated Seeker goes to its Seeker zone and the opponent gains its cost); others within 3" with line of effect; real defeats; cap = sum of printed costs; first ally's kit moves (built S224) | Triumph ruling; FAQ Corpse Explosion | fairly |
 
 ## Risks
 

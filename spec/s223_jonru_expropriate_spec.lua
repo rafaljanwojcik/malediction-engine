@@ -745,3 +745,358 @@ describe("S223 E6 -- the agent view", function()
         assert.are.equal("public", AB.choice_class("action_select_spell_slot_card_name", { card_name = EXP }))
     end)
 end)
+
+-- =========================================================================
+-- S223 fix round (independent review of stages 11-12): Warding Insight (F1), the agent seat's rows (F2), the reload
+-- between the cancel and the offer (F4), the wording (F5) and the review's test gaps (m01-m03, m05, m10, m11, m14, m22,
+-- m24, m28).
+describe("S223 FX -- the fix round", function()
+    local function seat(pk, level)
+        State.bot_players = { [pk] = true }
+        State.set_bot_driving(true)
+        Bot.set_level(pk, level)
+    end
+
+    local function json_store()
+        local store, n = {}, 0
+        _G.JSON = _G.JSON or {}
+        local real_enc, real_dec = _G.JSON.encode, _G.JSON.decode
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local o = {}
+            for k, x in pairs(v) do
+                o[k] = deep(x)
+            end
+            return o
+        end
+        _G.JSON.encode = function(t)
+            n = n + 1
+            store["k" .. n] = deep(t)
+            return "k" .. n
+        end
+        _G.JSON.decode = function(x)
+            return deep(store[x])
+        end
+        return function()
+            _G.JSON.encode, _G.JSON.decode = real_enc, real_dec
+        end
+    end
+
+    local function reload()
+        local saved = onSave()
+        Flow._record = nil
+        Events.restore(PRISTINE_EVENTS)
+        EffectRegistry.reset()
+        State.init()
+        said = {}
+        onLoad(saved)
+    end
+
+    ---Blue holds Warding Insight (Ark of Lamentation's legacy) and a deck; counts its prompts.
+    local function warding(prompts)
+        State.players.player2.deck = { LEECH, HEAL }
+        Legacies.register("player2", "Warding Insight")
+        State._on_pending_decision = function(d)
+            if d and d.type == "warding_insight" then
+                prompts[#prompts + 1] = d.player_key
+            end
+        end
+    end
+
+    it("FX1. F1: Warding Insight triggers once on an Expropriate cancel (declined replay)", function()
+        board()
+        local prompts = {}
+        warding(prompts)
+        red_heals_blue_expropriates()
+        assert.are.equal("warding_insight", ptype(), chat())
+        State.resolve_decision({ place = "top" })
+        assert.are.equal("ability_choice", ptype(), "then the replay offer: " .. chat())
+        State.resolve_decision("decline")
+        assert.is_nil(State.pending_decision, chat())
+        assert.are.same({ "player2" }, prompts, "exactly once")
+        assert.are.equal(4, State.units.a.health, "Healing Light stays cancelled")
+    end)
+
+    it("FX2. F1: with the replay too, exactly once (the replayed Healing Light prevents nothing)", function()
+        board()
+        local prompts = {}
+        warding(prompts)
+        red_heals_blue_expropriates()
+        State.resolve_decision({ place = "bottom" })
+        assert.are.equal("ability_choice", ptype(), chat())
+        State.resolve_decision("replay")
+        State.resolve_decision({ target_id = "k" })
+        if ptype() == "swift_reaction" then
+            State.resolve_decision("decline")
+        end
+        assert.is_nil(State.pending_decision, chat())
+        assert.are.equal(9, State.units.k.health)
+        assert.are.same({ "player2" }, prompts, "exactly once")
+    end)
+
+    it("FX3. F1 / m14: an Expropriate that banishes nothing cancels nothing and triggers no Warding Insight", function()
+        board()
+        local prompts = {}
+        warding(prompts)
+        local real_can = State.can_banish_to
+        State.can_banish_to = function()
+            return false
+        end
+        local ok, err = pcall(red_heals_blue_expropriates)
+        State.can_banish_to = real_can
+        assert(ok, err)
+        assert.are.equal(1, count(State.players.player2.discard, LEECH), "the card stays in the discard pile")
+        assert.are.equal(0, count(State.players.player2.banish, LEECH))
+        assert.are.equal(9, State.units.a.health, "Healing Light resolves")
+        assert.are.same({}, prompts)
+        assert.is_truthy(chat():find("Healing Light is not cancelled", 1, true), chat())
+    end)
+
+    it(
+        "FX4. F4: a reload between the cancel and the offer (Warding Insight's prompt) says the offer is lost",
+        function()
+            local restore = json_store()
+            board()
+            State.players.player2.color = "Blue"
+            local prompts = {}
+            warding(prompts)
+            red_heals_blue_expropriates()
+            assert.are.equal("warding_insight", ptype(), chat())
+            State._on_pending_decision = nil
+            reload()
+            restore()
+            local want = "Reloaded: Blue's Expropriate replay of " .. HEAL .. " was lost"
+            assert.is_truthy(chat():find(want, 1, true), chat())
+            assert.are.equal(1, count(State.players.player1.discard, HEAL), "in its owner's pile")
+            assert.are.equal(1, count(State.players.player2.banish, LEECH))
+        end
+    )
+
+    it("FX5. m03: the reload notice at the offer names the Expropriate seat and the spell", function()
+        local restore = json_store()
+        board()
+        State.players.player1.color = "Red"
+        State.players.player2.color = "Blue"
+        red_heals_blue_expropriates()
+        assert.are.equal("ability_choice", ptype(), chat())
+        reload()
+        restore()
+        local want = "Reloaded: Blue's Expropriate offer was abandoned: " .. HEAL .. " stays cancelled"
+        assert.is_truthy(chat():find(want, 1, true), chat())
+    end)
+
+    it("FX6. m01 / m02: the banished card moves physically from the Expropriate seat's own pile", function()
+        board()
+        local moves = {}
+        local real_mv = Bridge.move_card_from_discard_to_banish
+        Bridge.move_card_from_discard_to_banish = function(pk, name)
+            moves[#moves + 1] = { pk, name }
+        end
+        local ok, err = pcall(red_heals_blue_expropriates)
+        Bridge.move_card_from_discard_to_banish = real_mv
+        assert(ok, err)
+        assert.are.same({ { "player2", LEECH } }, moves)
+    end)
+
+    it("FX7. m10 / m24 / m28: the offer's default, the chat's seat, the game log's source", function()
+        board()
+        red_heals_blue_expropriates()
+        assert.are.equal("decline", State.pending_decision.context.default)
+        local log = table.concat(GameLog.lines(), " | ")
+        assert.is_truthy(log:find(EXP .. ": " .. GameLog.seat("player2") .. " banishes " .. LEECH, 1, true), log)
+        State.resolve_decision("replay")
+        State.resolve_decision({ target_id = "k" })
+        local want = "[Expropriate] " .. GameLog.seat("player2") .. " plays " .. HEAL .. " without spending echo."
+        assert.is_truthy(chat():find(want, 1, true), chat())
+    end)
+
+    it("FX8. m11: an undriven bot seat is not offered the replay (it declines silently)", function()
+        board()
+        State.players.player1.discard = { HEAL }
+        State.bot_players = { player2 = true }
+        State.set_bot_driving(false)
+        local conts = 0
+        JonruSpells.expropriate_replay(
+            { caster = "player1", card = HEAL, by = "player2", owner = "player1" },
+            function()
+                conts = conts + 1
+            end
+        )
+        assert.is_nil(State.pending_decision)
+        assert.are.equal(1, conts)
+        -- control: a driven seat is offered
+        State.set_bot_driving(true)
+        JonruSpells.expropriate_replay(
+            { caster = "player1", card = HEAL, by = "player2", owner = "player1" },
+            function()
+                conts = conts + 1
+            end
+        )
+        assert.are.equal("ability_choice", ptype())
+    end)
+
+    it("FX9. m05: holding a plain counter too, the bot counters first and keeps Expropriate", function()
+        local CRACKLE = "Crackling Trap"
+        for _, both in ipairs({ true, false }) do
+            reset_all()
+            said = {}
+            card_unit("a", "player1", { 0, 1, 0 }, RAIDER, 4)
+            card_unit("k", "player2", { 3, 1, 3 }, KNIGHT, 4)
+            State.players.player1.hand = { CRACKLE }
+            State.players.player2.hand = both and { EXP, NEUTRAL } or { EXP }
+            State.players.player2.discard = { ATROCITY, PLUNDER }
+            State.players.player2.echo = 15
+            activate("a")
+            seat("player2", "normal")
+            Bot._running = true
+            local real = { PackSpellsA.active_husks, PackSpellsA.ct_in_range, PackSpellsA.ct_victims }
+            PackSpellsA.active_husks = function()
+                return { "h1" }
+            end
+            PackSpellsA.ct_in_range = function(uid)
+                return uid == "k"
+            end
+            PackSpellsA.ct_victims = function()
+                return { "k" }
+            end
+            State._decision_auto_resolver = function(dd)
+                if dd.player_key ~= "player2" then
+                    if dd.type == "action_select_spell_slot_mode" then
+                        return { card_name = "h1" }
+                    elseif dd.type == "action_select_spell_target" then
+                        return { targets = { "k" } }
+                    end
+                    return "decline"
+                end
+                local a = Bot.decision_answers(dd)[1]
+                if not a then
+                    return nil
+                end
+                if a.before then
+                    a.before()
+                end
+                return a.value
+            end
+            local ok, err = pcall(Phases._action_spell, "player1", CRACKLE, nil)
+            PackSpellsA.active_husks, PackSpellsA.ct_in_range, PackSpellsA.ct_victims = real[1], real[2], real[3]
+            Bot._running = false
+            State._decision_auto_resolver = nil
+            assert(ok, err)
+            if both then
+                assert.are.equal(
+                    1,
+                    count(State.players.player2.discard, NEUTRAL),
+                    "the plain counter first: " .. chat()
+                )
+                assert.are.equal(1, count(State.players.player2.hand, EXP), "Expropriate kept")
+                assert.are.equal(0, count(State.players.player2.banish, PLUNDER))
+            else
+                assert.are.equal(1, count(State.players.player2.banish, PLUNDER), "control: Expropriate alone")
+            end
+        end
+    end)
+
+    it("FX10. F5: a cancelled FREE replay does not say its echo was spent", function()
+        board()
+        State.players.player1.hand = { HEAL, NEUTRAL }
+        red_heals_blue_expropriates()
+        State.resolve_decision("replay")
+        State.resolve_decision({ target_id = "k" })
+        assert.are.equal("swift_reaction", ptype(), chat())
+        said = {}
+        State.resolve_decision({ card_name = NEUTRAL })
+        assert.is_truthy(chat():find(HEAL .. " is cancelled -- it does not resolve", 1, true), chat())
+        assert.is_nil(chat():find("its echo are spent", 1, true), chat())
+        assert.is_truthy(chat():find("played without spending echo", 1, true), chat())
+    end)
+
+    it("FX11. F5: a ping-pong says '... goes back to its owner's discard pile' once", function()
+        board()
+        State.players.player1.hand = { HEAL, EXP }
+        State.players.player1.discard = { LEECH }
+        State.players.player1.echo = 15
+        red_heals_blue_expropriates()
+        State.resolve_decision("replay")
+        State.resolve_decision({ target_id = "k" })
+        assert.are.equal("swift_reaction", ptype(), chat())
+        assert.are.equal("player1", select(2, ptype()))
+        State.resolve_decision({ card_name = EXP })
+        State.resolve_decision({ card_name = LEECH })
+        assert.are.equal("ability_choice", ptype(), chat())
+        State.resolve_decision("replay")
+        State.resolve_decision({ target_id = "a" })
+        if ptype() == "swift_reaction" then
+            State.resolve_decision("decline")
+        end
+        assert.are.equal(9, State.units.a.health, chat())
+        local n = 0
+        for _ in chat():gmatch("goes back to its owner's discard pile") do
+            n = n + 1
+        end
+        assert.are.equal(1, n, chat())
+        assert.are.equal(1, count(State.players.player1.discard, HEAL))
+    end)
+
+    it(
+        "FX12. F2: the bot's own replay row (arm_plan at the offer, in Red's activation) is valid for the agent",
+        function()
+            dofile("lua/agent_view.lua")
+            dofile("lua/agent_snapshot.lua")
+            board()
+            red_heals_blue_expropriates()
+            seat("player2", "normal")
+            local d = State.pending_decision
+            local ans = Bot.decision_answers(d)[1]
+            assert.are.equal("replay", ans.value)
+            local r = Bot.recipe_of(ans.before)
+            assert.are.equal("arm_plan", r.name)
+            local function row(args)
+                local tag = setmetatable({ name = "arm_plan", args = args }, AgentSnapshot.RECIPE_MT)
+                return pcall(AgentView.row_from_data, { pk = "player2", decision = d }, {
+                    o = { label = ans.label, i = 1 },
+                    a = { label = ans.label, value = ans.value, before = tag },
+                }, "player2")
+            end
+            local ok, err = row(r.args)
+            assert.is_true(ok, tostring(err))
+            -- refused: a plan for another card than the offered one
+            assert.is_false((row({ n = 2, "player2", TWIN })))
+            -- Reclaim Spell's offer (raised in the seat's own activation: here none): one of the cards it offers
+            -- (control: one it does not)
+            State.current_activation = nil
+            State.pending_decision = {
+                type = "ability_choice",
+                player_key = "player2",
+                context = { source = "Reclaim Spell", options = { { key = HEAL }, { key = "decline" } } },
+            }
+            d = State.pending_decision
+            assert.is_true((row({ n = 2, "player2", HEAL })))
+            assert.is_false((row({ n = 2, "player2", TWIN })))
+            -- any other ability_choice: never
+            d.context.source = "Stance"
+            assert.is_false((row({ n = 2, "player2", HEAL })))
+            State.pending_decision = nil
+        end
+    )
+
+    it("FX14. F5: the view marks the real replay offer for core.py (expropriate)", function()
+        board()
+        red_heals_blue_expropriates()
+        assert.are.equal("ability_choice", ptype(), chat())
+        dofile("lua/agent_view.lua")
+        AgentView.C.me = "player2"
+        local item = { pk = "player2", kind = "decision", decision = State.pending_decision }
+        AgentView.options(item)
+        assert.is_true(AgentView._l.describe(item).expropriate)
+        assert.is_nil(AgentView._l.describe(item).spellbreaker)
+    end)
+
+    it("FX13. m22: the offer's text says the replay is free", function()
+        dofile("lua/agent_view.lua")
+        local ctx = { source = EXP, data = { spell = HEAL, owner = "player1" }, options = { { key = "replay" } } }
+        local t = AgentView.CHOICE_INFO.ability_choice(nil, nil, ctx)
+        assert.is_truthy(t:find("is cancelled. You may play it now without spending echo", 1, true), t)
+    end)
+end)

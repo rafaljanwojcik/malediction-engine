@@ -555,6 +555,12 @@ def prompt_key(d: dict) -> str:
         return "whispers_" + str(d.get("whispers"))
     if ty == "swift_reaction" and isinstance(d.get("activating"), dict) and d["activating"].get("own"):
         return "own_activation_swift"
+    # S224 fix round (F5): Expropriate's replay offer (a generic `ability_choice`) and Jonru's Mastercraft's "only that
+    # ally / also others" question (a generic spell mode slot): the view marks each; each has its own ASKED line
+    if ty == "ability_choice" and d.get("expropriate"):
+        return "expropriate_replay"
+    if ty == "action_select_spell_slot_mode" and d.get("mastercraft_mode"):
+        return "mastercraft_mode"
     return ty
 
 
@@ -710,6 +716,14 @@ PROMPT_HELP = {
     "until X are revealed (they become public); the enemy may then make you discard one of them",
     "whispers_discard": "WHISPERS FROM THE EPITAPH (your spell): the enemy revealed the listed cards; you may choose "
     "one for them to discard, or none",
+    # S224 fix round (F5): Expropriate's replay offer and Jonru's Mastercraft's mode question (prompt_key)
+    "expropriate_replay": "EXPROPRIATE (your swift): the spell named below is cancelled and back in its owner's "
+    "discard pile; you may play it now without spending echo, with your own targets and choices (a channel does not "
+    "count toward your channel limit; the enemy may answer it); it then goes back to its owner's discard pile. Send "
+    "replay or decline",
+    "mastercraft_mode": "JONRU'S MASTERCRAFT (your spell): the first ally is chosen; defeat only that ally, or also "
+    'other allies you own within 3" of it (you pick them next; every ally defeated pays the enemy its cost in '
+    "mastery and adds its cost to the unit you may then take from your deck)",
     "own_activation_swift": "YOUR OWN unit is being activated: a swift castable as any player's unit activates "
     "(Lobotomy: a non-Seeker ENEMY of your choice loses all its abilities until this activation ends) -- cast it or "
     "decline; your standing 'when ... activates' orders are about enemy activations and do not answer it",

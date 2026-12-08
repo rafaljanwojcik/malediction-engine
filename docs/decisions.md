@@ -718,8 +718,11 @@ unit equips any attachments the defeated unit had." Code: the definition and res
 `lua/effects/nartak_spells.lua`; the deploy in place `ConvokeFallen.deploy_in_place` (`lua/effects/convoke.lua`,
 shared with Convoke Fallen); the successor seed `opts.successor` of `Combat.process_defeat` (`lua/combat.lua`).
 Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`.
-- **The ally** is one the caster OWNS (an enemy controlled through Entrap the Mind is not), never the caster's Seeker
-  (this overrides the plan's ruling 19, "a Seeker may be chosen"), never a unit already being defeated.
+- **The ally** is one the caster OWNS (an enemy controlled through Entrap the Mind is not), never a unit already being
+  defeated. The caster's Seeker may be chosen (owner's ruling, Mad Jonru stages 11-12 fix round, restoring the plan's
+  ruling 19). Stage 14 had excluded it, but that limit rested on a wrong premise: that defeating your own Seeker ends
+  the game. It does not. A defeated Seeker returns to its Seeker zone, the opponent gains its cost in mastery, and the
+  game goes on. The replacement takes its place and its kit as for any ally.
 - **The defeat is a real defeat**: `Combat.process_defeat`'s async arm, so on_unit_defeated triggers fire and the
   opponent gains mastery equal to the ally's cost. If the spell is cancelled (Spellbreaker), nothing is defeated.
 - **The replacement** is a UNIT card from the caster's HAND (never a Seeker, never a spell) with printed cost at most
@@ -753,7 +756,9 @@ Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`
   (In'Gor's deck) gains 2 echo through Cursed Resolve when the defeat triggers Chaotic Impulse and the revealed card
   is not a spell ("Otherwise, discard it" is an effect's discard): 10 echo, Triumph paid, ends at 9. Correct play.
 - **The bot** (Normal and Hard, key `plan_gaps`; never Easy) casts it only for a DAMAGED (health at most a third of its
-  max) or CHEAP (cost at most 2) ally, never the Seeker or a borrowed unit, never when the mastery paid would reach the
+  max) or CHEAP (cost at most 2) ally, never its own Seeker (an explicit fence, `PP.is_seeker_unit`, since the engine
+  allows it; the agent view says what a Seeker costs: the mastery the opponent gains), never a borrowed unit, never
+  when the mastery paid would reach the
   winning total, and only with a hand unit that fits and costs strictly more (the costliest such; `PP.triumph_plan`).
   Review fix F5: never a relic carrier unless the replacement can equip the relic (a Clumsy unit cannot); a
   replacement that keeps the whole kit is preferred to a costlier one that drops an item, and so is an ally whose kit
@@ -986,7 +991,7 @@ overturn). The brief's rulings are built as given: only an opponent's spell is a
 banished, then the spell is cancelled and its caster's echo stays spent; the replay is optional, free, made by the
 Expropriate seat with its own choices; a channel replay is allowed in the enemy's activation and does not use the
 channel limit; a reaction-only spell is cancelled but not replayed; the replay can be answered like any played spell.
-Mastercraft: the first ally is never the Seeker; the others are within 3" with line of effect; the defeats are real
+Mastercraft: any owned ally may be the first (the Seeker too, fix round); the others are within 3" with line of effect; the defeats are real
 (mastery for each, defeat abilities fire); a cancelled Mastercraft defeats nothing; the cap is the sum of the defeated
 allies' printed costs; the unit comes from the deck and the deck is always shuffled; the first ally's attachments move
 to it where it can carry them; a Drained unit arrives exhausted. Code: `lua/effects/jonru_spells.lua`, the
@@ -1022,9 +1027,25 @@ home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s
   is out of every pile then, so it never counts itself (stage 9 ruling 9a).
 - **The offer defaults to "decline"**; an undriven bot seat declines with no prompt. A reload at the offer abandons it
   with a notice (the spell stays cancelled in its owner's discard pile). A reload between the cancel and the offer
-  loses the offer the same way (the step is not saved). A reload inside the replay sends the card home. Judgment.
-- **Mastercraft's other allies may include the Seeker**: the card excludes nobody; the brief excludes only the first
-  ally. Card text. (The bot never picks it.)
+  (another prompt raised first, such as Warding Insight's) loses the offer too: the queued step is a closure and cannot
+  be restored, but its plain data rides the save (Flow's record, `after_cancel`), so the reload says so ("Reloaded:
+  Blue's Expropriate replay of Healing Light was lost: ..."). Fix round F4: the earlier text claimed the same notice
+  as the offer, which no code printed. A reload inside the replay sends the card home. Judgment.
+- **Expropriate counts as a prevention for Warding Insight** (fix round F1): it cancels a spell, so the legacy is
+  offered once when Expropriate cancels (with or without a replay), and never when it banished nothing (no cancel).
+- **Your own spell cannot be answered** (fix round F6, a known limit kept as built): the counters' window is opened
+  only for the caster's opponent. Expropriating your own spell would only cost 5 echo and a card for a free replay of
+  a spell you had already paid for, so nothing is lost by leaving it out.
+- **The Seeker may be any of Mastercraft's allies, the first included** (fix round S1, owner's ruling): the card
+  excludes nobody. The earlier "the first ally is never the Seeker" followed Triumph's stage 14 limit, which rested on
+  a wrong premise (that defeating your own Seeker ends the game). A defeated Seeker returns to its Seeker zone, the
+  opponent gains its cost in mastery and the game goes on. As the first ally, its attachments move to the new unit (a
+  relic it carries follows the kit rule). The bot never chooses its own Seeker for Mastercraft or Triumph, first or
+  other ally: an explicit fence (`PP.is_seeker_unit`), tested with a stubbed cost so that only the fence stops it. The
+  agent view note for both cards states the mastery the opponent gains for a Seeker.
+- **The deck pick is the caster's private choice** (fix round F3): until the unit is deployed, chat, the game log and
+  the opponent's view say only that the deck is searched ("... defeats X, Y and searches the deck."); a unit that is
+  not deployed (no room, over the cap, gone, a reload mid-defeat) is never named. A deployed unit is public.
 - **The 3" is rim to rim with line of effect** (`Movement.is_within`). Rulebook p11 ("Every measurement also requires
   LoE"); the card says only "within 3 inches".
 - **"Any number" of other allies is asked in two steps**: "only that ally" or "also other allies", then the multi

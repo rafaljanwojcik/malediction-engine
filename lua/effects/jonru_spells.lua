@@ -1162,8 +1162,12 @@ function JonruSpells.expropriate_replay(e, cont)
                 return
             end
             _say("[Expropriate] " .. seat .. " plays " .. tostring(name) .. " without spending echo.")
+            -- S224 fix round (F5): a replay cancelled by another Expropriate is replayed in turn (a ping-pong); the
+            -- innermost replay says where the card goes, the outer ones stay quiet (one line per card)
+            local said_before = JonruSpells._home_lines
             Spells.cast_from_discard(by, owner, name, JonruSpells.REPLAY_OPTS, function(r)
-                if type(r) == "table" and r.valid ~= false then
+                if type(r) == "table" and r.valid ~= false and JonruSpells._home_lines == said_before then
+                    JonruSpells._home_lines = JonruSpells._home_lines + 1
                     _say("[Expropriate] " .. tostring(name) .. " goes back to its owner's discard pile.")
                 end
                 cont()
@@ -1171,6 +1175,10 @@ function JonruSpells.expropriate_replay(e, cont)
         end,
     })
 end
+
+---S224 fix round (F5): how many "goes back to its owner's discard pile" lines were said (a counter, never reset: only
+---its change across one replay is read).
+JonruSpells._home_lines = JonruSpells._home_lines or 0
 
 Spells.AFTER_CANCEL["expropriate"] = JonruSpells.expropriate_replay
 
@@ -1181,7 +1189,8 @@ Spells.AFTER_CANCEL["expropriate"] = JonruSpells.expropriate_replay
 -- "Choose an ally you own and any number of other allies you own within 3 inches of it. Defeat those allies and
 -- search your deck for a unit that costs up to the total cost of the allies defeated this way. If you do, play it
 -- without spending echo and deploy it in the first chosen unit's place equipped with any attachments that unit had.
--- Shuffle your deck." Slots: [1] the first ally (Triumph Over Weakness's: owned, not the Seeker, not mid-defeat);
+-- Shuffle your deck." Slots: [1] the first ally (Triumph Over Weakness's: owned, not mid-defeat; the Seeker allowed --
+-- S224 fix round: a defeated Seeker returns to its Seeker zone, the opponent gains its cost);
 -- [2] "alone" / "more" (skipped as "alone" when no other ally qualifies -- the seat's multi-pick needs a click);
 -- [3] the other allies (owned, within 3" with line of effect of the first: Movement.is_within; the Seeker allowed --
 -- ruling 25b); [4] the deck pick (optional; "" = none), a unit costing up to the chosen allies' printed costs. The
@@ -1276,7 +1285,6 @@ Spells.DEFINITIONS[JonruSpells.MASTERCRAFT] = {
         {
             kind = "unit",
             filter = "owned_allies",
-            card_type_exclude = "seeker",
             candidate_filter = function(uid, _answers, _per_slot, pk)
                 return JonruSpells.mastercraft_first_refusal(uid, pk or State.active_player) == nil
             end,
@@ -1388,13 +1396,15 @@ Spells._resolvers["jonru_mastercraft"] = function(_def, targets, player_key, res
     for _, id in ipairs(list) do
         names[#names + 1] = tostring(State.units[id].card_name)
     end
+    -- S224 fix round (F3): the deck pick is the caster's private choice until the unit is deployed (a played unit is
+    -- public); before that every line says only that the deck is searched, so a pick that is never deployed stays
+    -- unknown to the opponent.
     _say(
         "[Jonru's Mastercraft] "
             .. _seat_name(player_key)
             .. " defeats "
             .. table.concat(names, ", ")
-            .. ((type(pick) == "string" and pick ~= "") and (" and searches the deck for " .. pick) or "")
-            .. "."
+            .. " and searches the deck."
     )
     local defeated_cost = 0
     local function cost_if_gone(id, name)
@@ -1423,17 +1433,15 @@ Spells._resolvers["jonru_mastercraft"] = function(_def, targets, player_key, res
             end
             function successor.run(dead_id, dead_unit)
                 if not _in_deck(player_key, pick) then
-                    _say("[Jonru's Mastercraft] " .. pick .. " is no longer in the deck -- nothing is deployed.")
+                    _say("[Jonru's Mastercraft] the unit found is no longer in the deck -- nothing is deployed.")
                     _shuffle(player_key)
                     return nil
                 end
                 if not JonruSpells.mastercraft_fits(pick, cap()) then
                     _say(
-                        "[Jonru's Mastercraft] "
-                            .. pick
-                            .. " is not deployed: the allies defeated cost "
+                        "[Jonru's Mastercraft] the unit found costs more than the allies defeated, which cost "
                             .. tostring(cap())
-                            .. " in total."
+                            .. " in total -- it is not deployed and stays in the deck."
                     )
                     _shuffle(player_key)
                     return nil
@@ -1454,17 +1462,15 @@ Spells._resolvers["jonru_mastercraft"] = function(_def, targets, player_key, res
                 })
                 if fail == "no_room" then
                     _say(
-                        "[Jonru's Mastercraft] there is no room for "
-                            .. pick
-                            .. ' within 1" of '
+                        "[Jonru's Mastercraft] there is no room within 1\" of "
                             .. first_name
-                            .. "'s position -- it is not deployed and stays in the deck."
+                            .. "'s position -- the unit found is not deployed and stays in the deck."
                     )
                     _shuffle(player_key)
                     return nil
                 end
                 if not new_id then
-                    _say("[Jonru's Mastercraft] " .. pick .. " is not deployed (" .. tostring(fail) .. ").")
+                    _say("[Jonru's Mastercraft] the unit found is not deployed (" .. tostring(fail) .. ").")
                     _shuffle(player_key)
                     return nil
                 end
@@ -1516,7 +1522,8 @@ Spells._resolvers["jonru_mastercraft"] = function(_def, targets, player_key, res
 end
 
 ---The reload notice for a Mastercraft defeat caught mid-way (Flow's defeat sweep finishes it with no successor): the
----unit is not deployed and stays in the deck; the spell does not finish. Prints nothing for a unit without the mark.
+---unit is not deployed and stays in the deck (never named: F3); the spell does not finish. Prints nothing for a unit
+---without the mark.
 ---@param unit table
 function JonruSpells.reload_settle_notice(unit)
     local mark = type(unit) == "table" and unit._mastercraft_in_flight or nil
@@ -1526,7 +1533,7 @@ function JonruSpells.reload_settle_notice(unit)
     local dead = tostring(unit.card_name or "the ally")
     local what = dead .. " is defeated"
     if type(mark.replacement) == "string" then
-        what = what .. ", but " .. mark.replacement .. " is not deployed and stays in the deck"
+        what = what .. ", but the unit found is not deployed and stays in the deck"
     end
     printToAll(
         "Reloaded: "

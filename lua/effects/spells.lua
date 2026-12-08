@@ -12264,7 +12264,8 @@ end
 -- reached its pile and before the door hands its result on, runs the step (Spells.run_after_cancel): the channel door
 -- and the proactive swift door when the caster owns the card (Spells.after_cancel_here), else the nested door that
 -- played another seat's card (Spells.cast_from_discard, Spell Plunder) after sending the card home. The queue is
--- transient: a reload between the cancel and the step loses the step (the card stays in its pile).
+-- transient (a reload between the cancel and the step loses the step: the card stays in its pile), but it rides the
+-- save as plain data (Flow's record, module.after_cancel) so the reload can say so (S224 fix round, F4).
 
 Spells._after_cancel = Spells._after_cancel or {}
 
@@ -12330,6 +12331,21 @@ function Spells.run_after_cancel(caster, card_name, owner, cont)
         end
     end
     go()
+end
+
+---S224 fix round (F4): plain copies of the queued after-cancel steps, for Flow's record (the reload says each is
+---lost); nil when none is queued.
+---@return table[]|nil
+function Spells.after_cancel_record()
+    local list = Spells._after_cancel or {}
+    if #list == 0 then
+        return nil
+    end
+    local out = {}
+    for _, e in ipairs(list) do
+        out[#out + 1] = { kind = tostring(e.kind), caster = tostring(e.caster), card = tostring(e.card), by = e.by }
+    end
+    return out
 end
 
 ---Plain copies of the open tails, for Flow's record; nil when none is open.
@@ -14207,8 +14223,11 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         if spell_cancelled then
             -- S113: the cast is spent and does nothing -- say so.
             if printToAll then
+                -- S224 fix round (F5): a free cast (Expropriate's replay) spent no echo
+                local spent = ((tonumber(cost) or 0) > 0) and "the card and its echo are spent"
+                    or "the card is spent; it was played without spending echo"
                 printToAll(
-                    tostring(card_name) .. " is cancelled -- it does not resolve (the card and its echo are spent).",
+                    tostring(card_name) .. " is cancelled -- it does not resolve (" .. spent .. ").",
                     { r = 1, g = 0.8, b = 0.4 }
                 )
             end
