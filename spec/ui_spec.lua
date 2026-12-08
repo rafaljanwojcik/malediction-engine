@@ -3424,6 +3424,39 @@ describe("UI_Decision", function()
         end)
     end)
 
+    describe("the drag-charge pick prompt (S201 fix round)", function()
+        local function last_text()
+            local found = nil
+            for _, c in ipairs(ui_calls) do
+                if c.id == "enginePromptText" and c.attr == "text" then
+                    found = c.val
+                end
+            end
+            return found or ""
+        end
+
+        it("a plain charge says CHARGE", function()
+            ui_calls = {}
+            UI_Decision._show_action_charge_pick_target({
+                type = "action_charge_pick_target",
+                player_key = "player1",
+                context = { unit_id = "u1", candidates = { "e1", "e2" } },
+            })
+            assert.truthy(last_text():find("CHARGE — pick target (2 in reach)", 1, true), last_text())
+        end)
+
+        it("a charge skill's pick names the skill (RUSHDOWN)", function()
+            ui_calls = {}
+            UI_Decision._show_action_charge_pick_target({
+                type = "action_charge_pick_target",
+                player_key = "player1",
+                context = { unit_id = "u1", candidates = { "e1", "e2" }, skill_name = "Rushdown" },
+            })
+            assert.truthy(last_text():find("RUSHDOWN — pick target (2 in reach)", 1, true), last_text())
+            assert.is_nil(last_text():find("CHARGE", 1, true), last_text())
+        end)
+    end)
+
     describe("_show_hud_prompt default-hide list (Task B3 piece 2)", function()
         local function find_last_call(id, attr)
             local found = nil

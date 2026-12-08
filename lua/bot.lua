@@ -7013,6 +7013,13 @@ do
         ["Teleport"] = "point",
         ["Overrun"] = "point",
         ["Relocate"] = "point",
+        -- S201 (Nar'Tak stage 4): a skill that IS a charge. Never a skill-menu
+        -- entry of its own (_skill_entries skips the kind): every menu charge of
+        -- a unit that can use it names it instead (add_charges, `skill_name`),
+        -- the same 2 AP and charge with one more melee attack on a hit -- so the
+        -- bot always prefers it over the plain charge. The extra attack is the
+        -- cleave_attack prompt (Bot.SPECIFIC.cleave_attack: the best target).
+        ["Rushdown"] = "charge",
     }
 
     ---Skills whose unit slot is the PRICE: the healthiest own unit is picked,
@@ -7227,7 +7234,8 @@ do
                     if plan then
                         table.insert(out, { name = name, kind = kind, points = plan.points, why = plan.why })
                     end
-                elseif (targets == nil or #targets > 0) and _utility_ok(uid, pk, def) then
+                elseif kind ~= "charge" and (targets == nil or #targets > 0) and _utility_ok(uid, pk, def) then
+                    -- (S201: kind "charge", Rushdown, is offered on the menu's charges -- add_charges -- never here)
                     table.insert(out, { name = name, kind = kind })
                 end
             end
@@ -9309,11 +9317,15 @@ do
             moves = Bot._PP.reposition_moves(uid)
         end
         local out = {}
+        -- S201: a charge skill the unit can use now (Rushdown) rides on every
+        -- charge it is offered (Phases.usable_charge_skill; the engine's charge
+        -- door reads `skill_name`).
+        local charge_skill = uid and Phases.usable_charge_skill and Phases.usable_charge_skill(uid) or nil
         local function add_charges()
             for _, c in ipairs(charges) do
                 local tid = c.target_id
                 table.insert(out, {
-                    value = { action = "charge", destination = c.destination },
+                    value = { action = "charge", destination = c.destination, skill_name = charge_skill },
                     label = "charge " .. tostring(tid),
                     -- S178 phase II: a recipe (the unit and its target)
                     before = Bot.recipe("charge_before", uid, tid),
@@ -19398,6 +19410,8 @@ do
         ["Relentless"] = "buff",
         -- No "Stance" row: a copy lands mid-activation, and a unit that gains Stance then is not
         -- asked (Stance's on_activation_start fire is over) -- worth nothing this activation.
+        -- No "Rushdown" row (S201): a copied Rushdown is used (Phases.usable_charge_skill puts it on the
+        -- copier's charges), but it needs the 2 AP a copy usually leaves the copier without; not valued.
         ["Persist"] = "guard",
         ["Resistance"] = "guard",
         ["Phasing"] = "guard",
@@ -23155,6 +23169,8 @@ do
         ["Decaying"] = "compelled",
         ["Devastate"] = "none",
         ["Dire"] = "tarpit",
+        -- S201 (Nar'Tak Bluebane): a spell tax around the bearer, no place it must stand.
+        ["Disruptor"] = "none",
         ["Distract"] = "bodyguard,hold",
         ["Draining Presence"] = "tarpit",
         ["Dual Spell"] = "caster",
@@ -23207,6 +23223,8 @@ do
         ["Repelled"] = "shooter",
         ["Resistance"] = "front",
         ["Riposte"] = "front",
+        -- S201 (Nar'Tak Bluebane): a charge that earns a second melee attack.
+        ["Rushdown"] = "brawler",
         ["Sentinel"] = "hold",
         ["Shield Wall"] = "bodyguard,aura",
         ["Shielded"] = "front,hold",

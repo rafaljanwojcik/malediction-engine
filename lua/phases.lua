@@ -2039,6 +2039,9 @@ function Phases._prompt_action(opts)
         card_name = unit.card_name,
         targets = targets,
         mode = Phases._action_mode,
+        -- S201: the charge skill armed for the next charge drag (Rushdown), for
+        -- the HUD's mode line.
+        charge_skill = Phases.armed_charge_skill(uid),
         available_skills = available_skills,
         available_active_relics = available_active_relics,
         available_legacies = available_legacies,
@@ -2381,7 +2384,14 @@ function Phases._action_execute(choice)
     -- The Frenzied compulsion and the Single Minded lock: ONE predicate,
     -- Phases.action_gate_refusal (S97), which the live move preview reads too.
     -- This door keeps its own side effects per kind, exactly as before.
-    local gate_reason, gate_kind = Phases.action_gate_refusal(act.unit_id, action)
+    -- S201: a skill that performs a charge (Rushdown) is gated as the charge it
+    -- is -- Frenzied's "must charge" lets it through (and it discharges the
+    -- duty), Single Minded forbids it as it forbids a charge.
+    local gate_action = action
+    if action == "skill" and Phases._is_charge_skill(choice.skill_name) then
+        gate_action = "charge"
+    end
+    local gate_reason, gate_kind = Phases.action_gate_refusal(act.unit_id, gate_action)
     if gate_kind == "frenzied" then
         if printToAll then
             printToAll(gate_reason, { r = 1, g = 0.4, b = 0.4 })
@@ -2457,7 +2467,29 @@ function Phases._action_execute(choice)
         Phases._action_attack(act.unit_id, choice.target_id, choice.attack_type or "melee")
     elseif action == "charge" then
         if choice.destination then
-            Phases._action_charge_drag(act.unit_id, choice.destination)
+            -- S201: a charge skill rides on the charge verb -- named by the
+            -- answer (the bot, the agent: `skill_name`), or armed by the
+            -- skills panel's button (Phases._action_charge_skill), whose drag
+            -- main.lua resolves as a plain `{ action = "charge", destination }`.
+            local skill = choice.skill_name
+            if skill == nil then
+                skill = Phases.armed_charge_skill(act.unit_id)
+            end
+            if skill ~= nil then
+                local why = Phases._charge_skill_refusal(act.unit_id, skill)
+                if why then
+                    if printToAll then
+                        printToAll(tostring(skill) .. ": " .. why, { r = 1, g = 0.4, b = 0.4 })
+                    end
+                    local unit = State.units[act.unit_id]
+                    if unit and unit.guid and unit.position and getObjectFromGUID then
+                        Phases._snap_standee_to(getObjectFromGUID(unit.guid), unit.position)
+                    end
+                    Phases._prompt_action()
+                    return
+                end
+            end
+            Phases._action_charge_drag(act.unit_id, choice.destination, skill and { skill_name = skill } or nil)
         else
             -- A RECOGNISED verb whose payload is one field short. Every sibling
             -- guards this — _action_move opens with `if not dest then
@@ -2484,7 +2516,13 @@ function Phases._action_execute(choice)
         -- always opens its picker (unit, position, discard, reforge,
         -- necromancy, call_spellbound) -- which is where the answer is
         -- checked (V12). A composed `targets` used to heal an enemy 30in away.
-        Phases._action_skill(act.unit_id, choice.skill_name)
+        -- S201: a charge skill (Rushdown) goes to the charge door instead; a
+        -- `destination` on the answer is the drop (judged by that door).
+        if Phases._is_charge_skill(choice.skill_name) then
+            Phases._action_charge_skill(act.unit_id, choice.skill_name, choice.destination)
+        else
+            Phases._action_skill(act.unit_id, choice.skill_name)
+        end
     elseif action == "undo" then
         local result = Actions.undo_last_action()
         -- S50 R2: the player just USED Undo (or was told why it was refused), so
@@ -3186,6 +3224,119 @@ function Phases._action_attack(uid, target_id, attack_type)
     end, { free = free })
 end
 
+-- =========================================================
+-- S201: skills that perform a charge (Rushdown, Nar'Tak Bluebane)
+-- =========================================================
+
+---The charge skill the skills panel's button armed: { unit_id, skill_name },
+---or nil. Module state like `Phases._action_mode` (not serialized: a reload
+---drops an armed, not yet dragged Rushdown; nothing was spent). Read only
+---while `_action_mode == "charge"` (Phases.armed_charge_skill), cleared when a
+---charge commits (Phases._action_charge_execute) and by the Charge toggle
+---(main.lua onToggleChargeMode), which therefore always means the plain Charge.
+Phases._charge_skill_armed = nil
+
+---Is `skill_name` an AP skill performed through the charge door (`def.charge`)?
+---@param skill_name any
+---@return boolean
+function Phases._is_charge_skill(skill_name)
+    local def = type(skill_name) == "string" and APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[skill_name]
+    return (def and def.charge == true) or false
+end
+
+---The charge skill `uid` can use now (APSkills.can_use_skill), first by name,
+---or nil: what the bot and the agent view put on a charge answer
+---(`skill_name`), since such a skill is that same charge with more.
+---@param uid string
+---@return string|nil
+function Phases.usable_charge_skill(uid)
+    local names = {}
+    for name, def in pairs(APSkills and APSkills.DEFINITIONS or {}) do
+        if type(def) == "table" and def.charge == true then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local ok, check = pcall(APSkills.can_use_skill, uid, name)
+        if ok and type(check) == "table" and check.valid then
+            return name
+        end
+    end
+    return nil
+end
+
+---The charge skill armed for `uid`'s next charge drag, or nil.
+---@param uid string
+---@return string|nil
+function Phases.armed_charge_skill(uid)
+    local armed = Phases._charge_skill_armed
+    if Phases._action_mode ~= "charge" or type(armed) ~= "table" or armed.unit_id ~= uid then
+        return nil
+    end
+    return armed.skill_name
+end
+
+---Why `uid` may not perform the charge skill `skill_name` now, or nil. The
+---skill's own check (APSkills.can_use_skill: the activation, the skill, 2 AP,
+---a unit that can melee); the per-target and landing checks are the charge
+---door's.
+---@param uid string
+---@param skill_name string
+---@return string|nil
+function Phases._charge_skill_refusal(uid, skill_name)
+    if not Phases._is_charge_skill(skill_name) then
+        return "not a charge ability"
+    end
+    local check = APSkills.can_use_skill(uid, skill_name)
+    if not check.valid then
+        return tostring(check.reason or "cannot be used now")
+    end
+    return nil
+end
+
+---The skills panel's door for a charge skill (Rushdown). With a `dest` (an
+---answer that names the drop) the charge is made at once through the charge
+---door. Without one -- the HUD button -- the skill is ARMED: the menu comes
+---back in charge mode (the 2xSPD circle, the "Charge" toggle lit, a line saying
+---what to do), and the drag of the active unit's standee is the charge
+---(main.lua resolves it as `{ action = "charge", destination }`, and
+---Phases._action_execute reads the arm). Refused with a line and the menu when
+---the skill cannot be used: nothing is spent.
+---@param uid string
+---@param skill_name string
+---@param dest table|nil
+function Phases._action_charge_skill(uid, skill_name, dest)
+    local why = Phases._charge_skill_refusal(uid, skill_name)
+    if why then
+        if printToAll then
+            printToAll(tostring(skill_name) .. ": " .. why, { r = 1, g = 0.4, b = 0.4 })
+        end
+        Phases._prompt_action()
+        return
+    end
+    if type(dest) == "table" then
+        Phases._action_charge_drag(uid, dest, { skill_name = skill_name })
+        return
+    end
+    Phases._action_mode = "charge"
+    Phases._charge_skill_armed = { unit_id = uid, skill_name = skill_name }
+    if printToAll then
+        local unit = State.units[uid]
+        printToAll(
+            tostring(skill_name)
+                .. ": drag "
+                .. tostring(unit and unit.card_name or uid)
+                .. " into melee reach of an enemy to charge it (click Charge to cancel).",
+            { r = 0.7, g = 0.9, b = 1 }
+        )
+    end
+    if Bridge and Bridge._render_overlays then
+        pcall(Bridge._render_overlays)
+    end
+    Phases._prompt_action()
+end
+
 ---Drag-based charge: standee dropped within 2xSPD while charge mode is
 ---active. Target is resolved by adjacency to the drop point.
 ---  * 0 candidates: reject + snap standee back.
@@ -3194,9 +3345,12 @@ end
 ---  * 2+ candidates: prompt a pick.
 ---Small 2xSPD overshoots are clamped onto the 2xSPD circle using the
 ---same tolerance Movement.clamp_to_speed uses for move / shift.
+---S201: `opts.skill_name` -- the charge is that skill's (Rushdown), carried
+---through the pick to Phases._action_charge_execute.
 ---@param uid string
 ---@param dest table Drop position {x,y,z}
-function Phases._action_charge_drag(uid, dest)
+---@param opts table|nil { skill_name = string }
+function Phases._action_charge_drag(uid, dest, opts)
     if not dest then
         Phases._prompt_action()
         return
@@ -3285,7 +3439,7 @@ function Phases._action_charge_drag(uid, dest)
     end
 
     if #candidates == 1 then
-        Phases._action_charge_execute(uid, candidates[1], dest)
+        Phases._action_charge_execute(uid, candidates[1], dest, opts)
         return
     end
 
@@ -3297,11 +3451,13 @@ function Phases._action_charge_drag(uid, dest)
             unit_id = uid,
             destination = dest,
             candidates = candidates,
+            -- S201: the charge skill this pick is for (Rushdown), for the HUD.
+            skill_name = opts and opts.skill_name or nil,
         },
         callback = function(choice)
             local picked = (type(choice) == "table") and choice.target_id or nil
             if picked then
-                Phases._action_charge_execute(uid, picked, dest)
+                Phases._action_charge_execute(uid, picked, dest, opts)
             else
                 _snap_back()
                 Phases._prompt_action()
@@ -3476,8 +3632,14 @@ end
 ---`dest`, then run the free melee attack against `target_id`.
 ---@param uid string
 ---@param target_id string
+---S201: `opts.skill_name` names a charge skill (Rushdown): the same charge,
+---announced and logged as that skill, and an attack that scores a hit banks the
+---skill's one extra melee attack (APSkills.charge_skill_hit), offered through
+---Cleave's drain once the whole charge attack has resolved.
 ---@param dest table Destination position {x,y,z} — the drag-drop point.
-function Phases._action_charge_execute(uid, target_id, dest)
+---@param opts table|nil { skill_name = string }
+function Phases._action_charge_execute(uid, target_id, dest, opts)
+    local charge_skill = opts and opts.skill_name or nil
     local land = Phases._charge_landing(uid, target_id, dest)
     if not land.valid then
         if printToAll then
@@ -3526,6 +3688,30 @@ function Phases._action_charge_execute(uid, target_id, dest)
         if State.current_activation.single_minded then
             State.current_activation.sm_choice = "attack"
         end
+    end
+
+    -- S201: the charge skill is used now (its AP is the charge's, spent
+    -- above): the arm is spent, and the line and the game log name it.
+    if charge_skill then
+        Phases._charge_skill_armed = nil
+        local charger = State.units[uid]
+        local target = State.units[target_id]
+        if printToAll then
+            printToAll(
+                tostring(charger and charger.card_name or uid)
+                    .. " uses "
+                    .. charge_skill
+                    .. ": a charge on "
+                    .. tostring(target and target.card_name or target_id),
+                { r = 0.7, g = 0.9, b = 1 }
+            )
+        end
+        Events.fire("on_skill_used", {
+            unit_id = uid,
+            skill_name = charge_skill,
+            level = EffectRegistry and EffectRegistry.has_skill(uid, charge_skill) or 1,
+            targets = { target_id },
+        })
     end
 
     Phases._charge_run(uid, target_id, dest, {
@@ -3611,6 +3797,33 @@ function Phases._action_charge_execute(uid, target_id, dest)
             -- not have fired) and `_drain_cleave_attacks` resolves its own
             -- prompts before its continuation -- so the only thing that can be
             -- live is an entry promoted inline by an effect owing no chain-back.
+            --
+            -- S201: Rushdown's "if it scores a hit, it may perform a melee
+            -- attack after the charge resolves" -- banked HERE, after the whole
+            -- charge attack (damage, defeats, retaliation, the on_attack_resolved
+            -- drain and any Cleave it raised) has resolved, and only while the
+            -- charger is still the live activation's unit. Banked on the
+            -- activation (serialized), so a reload at the offer raises it again
+            -- (Flow.reenter_from_state, class A). The drain offers any enemy in
+            -- melee reach, or says none is and drops it.
+            -- The flag is the one boolean Cleave uses too: were an unlabelled
+            -- Cleave flag still set here (the Cleave template's plain-fire
+            -- branch, templates.lua, unreachable for a charge attack), this
+            -- bank would relabel it and one attack would be offered, not two.
+            -- Every reachable Cleave is drained inside the attack above.
+            local live = State.current_activation
+            if
+                charge_skill
+                and live
+                and live.unit_id == uid
+                and State.units[uid]
+                and APSkills
+                and APSkills.charge_skill_hit
+                and APSkills.charge_skill_hit(result)
+            then
+                live.free_melee_attack = true
+                live.free_melee_source = charge_skill
+            end
             if State.current_activation then
                 Phases._drain_cleave_attacks(uid, function()
                     Phases._prompt_action({ queue = true })
@@ -4691,6 +4904,12 @@ function Phases._action_skill(uid, skill_name, targets)
             printToAll("Unknown skill: " .. tostring(skill_name), { r = 1, g = 0.4, b = 0.4 })
         end
         Phases._prompt_action()
+        return
+    end
+    -- S201: a skill that performs a charge has no resolver; the charge door
+    -- performs it (Phases._action_charge_skill).
+    if def.charge then
+        Phases._action_charge_skill(uid, skill_name)
         return
     end
 
@@ -10635,6 +10854,11 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
         after_fn()
         return
     end
+    -- S201: the grant's label. Cleave's grant carries none; Rushdown's extra
+    -- attack is banked with `free_melee_source = "Rushdown"`, so its lines and
+    -- its prompt (context.source) name Rushdown. Read before the grant is spent.
+    local source = State.current_activation and State.current_activation.free_melee_source or nil
+    local label = source or "Cleave"
     -- 2026-08-06 hardening sweep: _get_cleave_targets goes through
     -- _get_valid_attack_targets, which walks State.units via Combat's LoS /
     -- standee reads. Bare, a fault there aborted this function outright and
@@ -10653,7 +10877,11 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
         -- attack is lost rather than banked for a later action.
         Actions.use_free_melee_attack()
         if printToAll then
-            printToAll("Cleave: no enemy in melee range — free attack lost.", { r = 1, g = 0.8, b = 0.4 })
+            if source then
+                printToAll(label .. ": no enemy in melee reach — no extra attack.", { r = 1, g = 0.8, b = 0.4 })
+            else
+                printToAll("Cleave: no enemy in melee range — free attack lost.", { r = 1, g = 0.8, b = 0.4 })
+            end
         end
         after_fn()
         return
@@ -10675,6 +10903,8 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
             unit_id = uid,
             card_name = unit.card_name,
             targets = targets,
+            -- S201: "Rushdown" for Rushdown's extra attack; nil is Cleave.
+            source = source,
         },
         -- G1: after_fn is reachable ONLY from inside this decision, so a
         -- render failure with no on_refused strands the activation's re-prompt
@@ -10705,19 +10935,30 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
                 -- attack still set, and the re-drain asked again: unbounded.
                 local why = Phases._granted_attack_refusal(targets, choice)
                 if why then
-                    if _bounded_reraise("cleave_attack", choice, "Cleave: " .. why) then
+                    if _bounded_reraise("cleave_attack", choice, label .. ": " .. why) then
                         Phases._drain_cleave_attacks(uid, after_fn, opts)
                         return
                     end
                     -- Give-up: the Decline branch below -- the grant is
                     -- dropped and control hands back exactly once.
                     if printToAll then
-                        printToAll(
-                            "[decision] cleave_attack: still not a valid target after "
-                                .. tostring(MAX_UNRECOGNISED_REPROMPTS)
-                                .. " re-prompts — the free attack is lost.",
-                            { r = 1, g = 0.3, b = 0.3 }
-                        )
+                        if source then
+                            printToAll(
+                                "[decision] "
+                                    .. label
+                                    .. ": still not a valid target after "
+                                    .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                                    .. " re-prompts — no extra attack.",
+                                { r = 1, g = 0.3, b = 0.3 }
+                            )
+                        else
+                            printToAll(
+                                "[decision] cleave_attack: still not a valid target after "
+                                    .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                                    .. " re-prompts — the free attack is lost.",
+                                { r = 1, g = 0.3, b = 0.3 }
+                            )
+                        end
                     end
                     Actions.use_free_melee_attack()
                     after_fn()
@@ -10730,7 +10971,7 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
                     if type(result) == "table" and printToAll then
                         if not result.valid then
                             printToAll(
-                                "Cleave attack failed: " .. (result.reason or "unknown"),
+                                label .. " attack failed: " .. (result.reason or "unknown"),
                                 { r = 1, g = 0.4, b = 0.4 }
                             )
                         elseif result.cancelled then

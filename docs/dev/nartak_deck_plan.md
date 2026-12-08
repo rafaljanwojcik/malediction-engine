@@ -155,6 +155,46 @@ in the reactive scan in `spells_swift.lua` (which does not call `can_play_spell`
 `_action_charge_execute`, `_charge_run`) with a marker; on a hit bank one free melee attack and drain it through
 Cleave's path (`Phases._drain_cleave_attacks`, decision `cleave_attack`) with a label option for its chat lines.
 
+*As built (stage 4, 2026-12-08), corrections to the paragraph above:*
+- **The definition has no resolver.** `Rushdown = { ap_cost = 2, effect = "rushdown", charge = true }`. The
+  `charge` flag routes it to the charge door, so `APSkills.use_skill` refuses it before any AP is spent,
+  `APSkills.grant_refusal` keeps it out of granted actions, and `APSkills.can_use_skill` adds the Charge toggle's own
+  gate (`Combat.melee_eligibility`).
+- **Two routes into one door.** The seat clicks the skills-panel button. `{ action = "skill", skill_name }` reaches
+  `Phases._action_charge_skill`, which ARMS the next charge drag (`Phases._charge_skill_armed`, read only in charge
+  mode through `Phases.armed_charge_skill`). The drag, which main.lua resolves as a plain `{ action = "charge",
+  destination }`, then carries it. The bot and the agent send one answer instead: `{ action = "charge",
+  destination, skill_name = "Rushdown" }`. In both cases `_action_charge_drag` / `_action_charge_execute` take
+  `opts.skill_name`. After the AP spend, the arm is cleared, a line is printed and `on_skill_used` fires (the game
+  log's "uses Rushdown on").
+- **Gate.** In `_action_execute`, a skill verb naming a charge skill is gated as `"charge"`, so a Frenzied unit
+  may use it and it discharges the duty. The Charge toggle (`onToggleChargeMode`) clears the arm, so it always
+  means the plain Charge.
+- **The bank.** `after_attack` in `_action_charge_execute` banks `free_melee_attack = true` with
+  `free_melee_source = "Rushdown"`. It does so only on `APSkills.charge_skill_hit(result)`, on the same live
+  activation, with the charger still on the table. This runs after the on_attack_resolved drain, so a Cleave earned
+  by the charge attack is offered first. The drain reads the source for its lines and puts it on the prompt
+  (`context.source`). The label is cleared when the grant is spent, in `Actions.use_free_melee_attack` and in
+  `perform_attack`'s `cleave` consume.
+- **Reload and undo** needed no code. `free_melee_source` rides on the serialized activation, and
+  `Flow.reenter_from_state` re-drains a banked free attack (class A). A charge is never undoable.
+- **HUD.** The skills panel lists "Rushdown (2 AP)" from `available_skills`, with no new element. The menu line
+  reads "[RUSHDOWN — drag onto an enemy to charge] | " while the skill is armed (`context.charge_skill`). The extra
+  attack prompt reads "Rushdown: <unit> may attack again — click a target (n) or Decline". Charge stays lit
+  ("★ Charge"), and the existing target buttons and Decline (`DECISION_BTN_CHOICES.cleave_attack`) are reused.
+- **Bot.** `SKILL_KINDS.Rushdown = "charge"`, a kind `_skill_entries` skips. `add_charges` puts
+  `skill_name = Phases.usable_charge_skill(uid)` on every menu charge: the same 2 AP and charge, so Rushdown is
+  always preferred. `Bot.SPECIFIC.cleave_attack` answers the extra attack. There is no `SKILL_MODEL` row (not an
+  attack kind) and no `COPY_SKILLS` row. `PP.SKILL_TAGS` gained `Rushdown = "brawler"` and `Disruptor = "none"`. The
+  `s104` counts moved: brawler 10 to 11, front 23 to 24, king 10 to 11, mobile 21 to 22, striker 21 to 22.
+- **Agent.** The menu's charge rows of a unit that can use Rushdown carry " [Rushdown]", the skill text and
+  `skill_name` in the answer. There is no bare "skill Rushdown" row. A bot-kept charge and the engine's charge for
+  the same target are one row. `AB.CHOICE_INFO.cleave_attack` says what the extra-attack prompt is when its source
+  is Rushdown.
+- **The Seeker needed no Seeker table.** A loose Nar'Tak card (`CARD_ID_MAP[18900]`) is recorded as the seat's
+  Seeker by `Setup._record_asset_card`, and a defeated Nar'Tak goes to `seeker_zone`. Both are generic on
+  `card_type == "seeker"`. No `SEEKER_LIST` row was added (stage 15).
+
 **Demand Spell (M)**, `APSkills.DEFINITIONS` (`skill_attack`, melee, as Feign Opening). `_run_skill_attack` needs a
 hook between `Combat.resolve_attack` and `_apply_skill_attack_damage` that asks the defender's seat. Always ask,
 even when the defender holds no spell: skipping the prompt would reveal the hand.
@@ -291,7 +331,7 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 1 | Relentless (DONE 2026-12-07) | Anga-Kith Fangs | `combat.lua`, `templates.lua`, `legacies.lua`, `spells_swift.lua`, `actions.lua` | census over every mitigator; Rend bonus attribution; increases still apply; wards not spent |
 | 2 | Disruptor (DONE 2026-12-07) | Intemerate Charm | `spells.lua` | price at each of the three doors; a free cast stays free; reducers after the surcharge; the 3-inch and activation conditions |
 | 3 | Level units and Stance (DONE 2026-12-07) | Anga Ravager, Knight of the Takras | `skills.lua`, `templates.lua`; `flow.lua`, `ui.lua`, `agent_view.lua` for `ability_choice` | Fervor 1 caps at 1, Fervor 2 unchanged; Rend 4; Stance prompt, buff ends with the activation, reload |
-| 4 | Rushdown | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
+| 4 | Rushdown (DONE 2026-12-08) | Nar'Tak Bluebane | `phases.lua`, `skills.lua`, `actions.lua` | a charge hit gives the offer, a graze does not; undo and reload |
 | 5 | Tremor | Anga Pummeler | `skills.lua` | victim set, order, push stop, a defeated victim is not pushed |
 | 6 | Spotter | Hunter's Scenthound | `movement.lua`, `combat.lua` | ranged and charge line of sight through a unit only for a target within 6 inches; path through units but not husks or terrain; landing needs room |
 | 7 | Cost reducers and Discharge | Ka'Raa | `spells.lua`, `skills.lua`, `phases.lua`, `ui.lua`, `flow.lua`, `agent_view.lua` | Syphon offer at each door, commit only on payment, the cast card not discardable, affordability widened; Discharge slot walk |

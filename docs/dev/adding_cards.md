@@ -41,12 +41,29 @@ another level's text.
   stats or from a skill's tag, or `s104`'s completeness check fails.
 - `s104`'s TAG COUNTS move with every new unit. Its stats alone can add `mobile`, `striker`, `flanker` or
   `claimer`, so run the spec and update the counts it prints.
-- `Bot.SKILL_KINDS` (an AP skill) and `Bot.SKILL_MODEL` (an attack skill, `s88`).
+- `Bot.SKILL_KINDS` (an AP skill; `s82_bot_verifier` pins the whole table) and `Bot.SKILL_MODEL` (an attack
+  skill, `s88`).
 - `Bot.COPY_SKILLS`, when a copier (Soul Tethering, Necrophage) should value the skill.
 - `spec/cards_spec.lua` and `spec/effects/validation_spec.lua` (counts), and `s35` (rank counts).
 - `lua/card_id_map_overrides.lua`, when the deck bag's id is not in `CARD_ID_MAP` (Nar'Tak's were already there).
 
 `data/card_effect_tags.json` lists only deck cards; it needs an entry when the deck lands.
+
+**A new Seeker unit** (checked, stage 4, Nar'Tak Bluebane, 2026-12-08) needs nothing a unit does not, plus:
+- `s35`'s `legendary` count (every Seeker is rank `legendary`), and `s104`'s `king` count (a Seeker is a king).
+- Nothing keys a Seeker by name except the deck lists below. Recognition is generic on
+  `CARD_DB[name].card_type == "seeker"`. It covers the deck unpack and the Deck Importer's loose cards
+  (`Setup.populate_decks_from_table` -> `Setup._record_asset_card` records it as the seat's `seeker_card`), the
+  defeat (`Combat.process_defeat` sends it to `seeker_zone` and scores Seeker mastery), and the bot's and the
+  agent's reads.
+- `spec/s197_unknown_cards_warning_spec.lua` names unsupported Nar'Tak cards by id; when one becomes supported,
+  move that test to a card still unsupported.
+- Until its legacy is supported, an imported deck starts with no echo (the starting echo is the legacy's), and the
+  legacy card is shuffled into the deck and named by the "does not support yet" line.
+
+**A skill that performs a charge** (Rushdown) is an `APSkills.DEFINITIONS` row with `charge = true` and no resolver.
+`Phases._action_charge_skill` arms the seat's next charge drag, and the bot and the agent put `skill_name` on a
+charge answer. A hit is offered through Cleave's prompt, labelled by `current_activation.free_melee_source`.
 
 **A new prompt (decision type)** (checked, stage 3, `ability_choice`) needs about 11 edits in 6 files, and no
 tutorial lesson (`Tutorial.lesson_key` falls back to `"effect"`):

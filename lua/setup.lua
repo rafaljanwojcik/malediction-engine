@@ -2651,8 +2651,13 @@ function Setup.populate_decks_from_table()
     if CARD_DB then
         for _, seat in ipairs({ { "player1", "Red" }, { "player2", "Blue" } }) do
             local counts, order, unnamed, total = {}, {}, 0, 0
+            local known_legacy_in_deck = false
             for _, name in ipairs(State.players[seat[1]].deck) do
-                if not CARD_DB[name] then
+                local row = CARD_DB[name]
+                if row and row.card_type == "legacy" then
+                    known_legacy_in_deck = true
+                end
+                if not row then
                     total = total + 1
                     if name == "" then
                         unnamed = unnamed + 1
@@ -2674,6 +2679,19 @@ function Setup.populate_decks_from_table()
                     table.insert(parts, unnamed .. " with no name")
                 end
                 local noun = total == 1 and "1 card " or (total .. " cards ")
+                -- S201 fix round: the starting echo is the legacy's echo_cost
+                -- (_record_asset_card), so a seat whose legacy is unknown starts
+                -- with 0. An unknown card has no card type here (its row, if
+                -- any, is in data/, not CARD_DB), so which one was the legacy
+                -- cannot be told; say it when the seat has no legacy at all. A
+                -- known legacy left inside the deck has its own warning
+                -- (_warn_deck_contained_asset_card). Before the game the legacy
+                -- is the only writer of a seat's echo, so no legacy is 0 echo.
+                local pl = State.players[seat[1]]
+                local echo_note = ""
+                if not pl.legacy_card and not known_legacy_in_deck then
+                    echo_note = " " .. seat[2] .. " has no supported legacy, so " .. seat[2] .. " starts with 0 echo."
+                end
                 printToAll(
                     "[Setup] "
                         .. seat[2]
@@ -2681,7 +2699,8 @@ function Setup.populate_decks_from_table()
                         .. noun
                         .. "the rules engine does not support yet: "
                         .. table.concat(parts, ", ")
-                        .. ". The engine cannot apply their rules; to play with them, turn the Rules engine off.",
+                        .. ". The engine cannot apply their rules; to play with them, turn the Rules engine off."
+                        .. echo_note,
                     { 1, 0.6, 0.2 }
                 )
                 if broadcastToAll then

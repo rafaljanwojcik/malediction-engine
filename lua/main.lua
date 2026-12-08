@@ -3236,6 +3236,9 @@ function onToggleChargeMode(player)
     else
         Phases._action_mode = "charge"
     end
+    -- S201: the toggle is the plain Charge. Leaving charge mode cancels an
+    -- armed Rushdown (the skills panel's button); entering it never arms one.
+    Phases._charge_skill_armed = nil
     -- Refresh action prompt to show mode
     if
         State.current_activation
@@ -3243,6 +3246,7 @@ function onToggleChargeMode(player)
         and State.pending_decision.type == "action_choose_action"
     then
         State.pending_decision.context.mode = Phases._action_mode
+        State.pending_decision.context.charge_skill = nil
         UI_Decision.show(State.pending_decision)
     end
     -- Range circle doubles in charge mode; re-render so the visual matches

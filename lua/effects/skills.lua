@@ -219,7 +219,34 @@ APSkills.DEFINITIONS = {
         range = 6,
         max_damage = 3,
     },
+    ["Rushdown"] = {
+        -- S201 (Nar'Tak stage 4): "This unit performs a charge. If it scores a
+        -- hit, it may perform a melee attack after the charge resolves." No
+        -- resolver: `charge = true` routes the skill through the CHARGE door
+        -- (Phases._action_charge_skill -> _action_charge_drag ->
+        -- _action_charge_execute, the same validation, AP spend, free hits,
+        -- move and bundled attack as the Charge action). The charge's attack
+        -- scoring a hit (APSkills.charge_skill_hit) banks one free melee attack
+        -- that Phases._drain_cleave_attacks offers, labelled "Rushdown"
+        -- (`current_activation.free_melee_source`).
+        ap_cost = 2,
+        effect = "rushdown",
+        charge = true,
+    },
 }
+
+---S201: did a charge's attack `result` earn a charge skill's extra attack?
+---Rushdown: "If it scores a hit" -- a hit or a critical hit; a graze, a
+---critical graze (a Disembody-converted hit reads "graze"), a refused or a
+---cancelled attack do not.
+---@param result table|nil the bundled attack's perform_attack result
+---@return boolean
+function APSkills.charge_skill_hit(result)
+    if type(result) ~= "table" or result.valid ~= true or result.cancelled then
+        return false
+    end
+    return result.result_type == "hit" or result.result_type == "crit_hit"
+end
 
 -- target_filter values whose "target" is NOT a unit_id — a board position, a
 -- spell/item/unit CARD NAME — and which therefore drive a bespoke picker chain
@@ -273,6 +300,17 @@ function APSkills.can_use_skill(unit_id, skill_name)
         local p = unit and State.players[unit.owner]
         if ((p and p.echo) or 0) < def.echo_min then
             return { valid = false, reason = "not enough echo" }
+        end
+    end
+
+    -- S201: a skill that performs a charge (Rushdown) is usable when the
+    -- Charge action is: the HUD's Charge toggle is offered only to a unit that
+    -- can make a melee attack at all (ui.lua _show_action_choose_action), and
+    -- the per-target checks are the charge door's own.
+    if def.charge and Combat and Combat.melee_eligibility then
+        local melee = Combat.melee_eligibility(unit_id)
+        if not melee.valid then
+            return { valid = false, reason = melee.reason }
         end
     end
 
@@ -3935,6 +3973,14 @@ function APSkills.use_skill(unit_id, skill_name, targets, callback)
     local def = APSkills.DEFINITIONS[skill_name]
     local level = check.level
 
+    -- S201: a charge skill has no resolver of its own; it is performed by the
+    -- charge door (Phases._action_charge_skill). Refused here before any AP is
+    -- spent, so a direct call can never pay 2 AP for nothing.
+    if def.charge then
+        callback({ valid = false, reason = skill_name .. " is performed as a charge" })
+        return
+    end
+
     -- S50 CA-10 (ruling R-S50-1): a skill does NOT push an undo snapshot --
     -- only a move is undoable. A RESOLVED skill (any result but valid == false)
     -- drops a prior move's undo point in the refund wrapper below: a skill whose
@@ -4105,6 +4151,12 @@ function APSkills.grant_refusal(def, ap_budget, grant)
     -- bespoke picker too -- the granted picker is a unit picker only.
     if def.slots ~= nil then
         return "needs a picker, not available inside a granted action"
+    end
+    -- S201: a charge skill (Rushdown) runs through the active unit's charge
+    -- door (its drag, its AP and its extra attack banked on the activation);
+    -- the granted loop has its own charge and no such door.
+    if def.charge then
+        return "performs a charge, not available inside a granted action"
     end
     if def.effect ~= nil and _GRANT_EXCLUDE_EFFECT[def.effect] and not (last_wail and def.effect == "spell_focus") then
         return "excluded from grants"

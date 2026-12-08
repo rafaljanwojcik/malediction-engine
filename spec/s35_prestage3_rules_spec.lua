@@ -113,7 +113,7 @@ describe("S35 pre-Stage-3 rules repairs", function()
         assert.are.equal(59, seen.basic) -- S200: + Knight of the Takras
         assert.are.equal(73, seen.elite) -- S198: + Anga-Kith Fangs; S200: + Anga Ravager
         assert.are.equal(45, seen.unique) -- S199: + Intemerate Charm
-        assert.are.equal(24, seen.legendary)
+        assert.are.equal(25, seen.legendary) -- S201: + Nar'Tak Bluebane
     end)
 
     describe("Pact of Demise — 'enemy rank <= ally rank'", function()

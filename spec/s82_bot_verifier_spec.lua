@@ -623,6 +623,9 @@ describe("S82 verifier gaps -- BOT2-e skills", function()
             ["Teleport"] = "point",
             ["Overrun"] = "point",
             ["Relocate"] = "point",
+            -- S201 (Nar'Tak stage 4): a skill that is a charge, offered on the
+            -- menu's charges (spec/s201_rushdown_bot_spec.lua).
+            ["Rushdown"] = "charge",
         }, Bot.SKILL_KINDS)
     end)
 
