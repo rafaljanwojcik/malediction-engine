@@ -39,17 +39,17 @@ after_each(function()
 end)
 
 describe("CARD_DB", function()
-    it("has 227 entries", function()
+    it("has 229 entries", function()
         -- 184 base + 28 v14.2.2 Reinforcement Pack cards (S34) + Anga-Kith Fangs (S198) + Intemerate Charm (S199)
         -- + Anga Ravager and Knight of the Takras (S200) + Nar'Tak Bluebane (S201) + Anga Pummeler (S202)
         -- + Hunter's Scenthound (S203) + Ka'Raa, Eyes of Avakra (S204) + Helena, Bane of the Striga (S205)
         -- + Striga Hunter (S206) + Guise of the Videre (S207) + Warana, Ritual of the Bloodfruit, Break the Striga and
-        -- Speak no Evil (S208)
+        -- Speak no Evil (S208) + For Hate's Sake and Triumph Over Weakness (S209)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(227, count)
+        assert.are.equal(229, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -206,8 +206,8 @@ describe("CARD_DB", function()
             end
         end
         -- S199: + Intemerate Charm (Attachment, Item, Unique); S204: + Ka'Raa, Eyes of Avakra (Unit, Unique)
-        -- S205: + Helena, Bane of the Striga (Unit, Unique)
-        assert.are.equal(47, unique_ranked, "expected all 47 Unique cards to carry rank 'unique'")
+        -- S205: + Helena, Bane of the Striga (Unit, Unique); S209: + For Hate's Sake, Triumph Over Weakness (Spells)
+        assert.are.equal(49, unique_ranked, "expected all 49 Unique cards to carry rank 'unique'")
     end)
 
     it("covers all 8 card types", function()

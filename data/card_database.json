@@ -9656,8 +9656,7 @@
       "rank": "unique",
       "echo_cost": 3,
       "ability_text": "An ally performs an attack. If an opponent played a channel this activation, this spell gains Quicken and an ally may perform an attack or charge against the active enemy instead. (This spell may be played at any time you could play a swift.)",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Nar'Tak Bluebane",
@@ -9877,8 +9876,7 @@
       "rank": "unique",
       "echo_cost": 3,
       "ability_text": "Defeat an ally you own. You may deploy another unit that costs up to its cost plus 3 in its place without spending echo. The deployed unit equips any attachments the defeated unit had.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Knight of the Takras",

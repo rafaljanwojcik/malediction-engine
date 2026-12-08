@@ -264,6 +264,38 @@ hint for what is banned). A spell ban also binds skills that PLAY a spell for ev
 the definition (`plays_spell`, Spell Recall) so `can_use_skill` never lists it. The agent's note must reach the agent:
 a field the view sets is not shown until `scripts/agent_bridge/core.py` prints it.
 
+## A new Quicken condition
+
+(checked, stage 13, For Hate's Sake) A condition is a branch of `Spells.quicken_holds(pk, def)` named by
+`def.quicken.condition`, reading a record on the activation (it ends with the activation and rides a save). Record it
+at the door where the event happens, per seat when the text says whose (`channels_played_by`,
+`Spells.mark_channel_played`: the channel door `_cast_after_payment` and Spell Recall; no channel reaches the
+proactive swift door, `spec/s79_rulings_spec.lua` QK4'). Everything else inherits: the channel-limit skip and the
+owner's-activation skip in `can_play_spell`, the quiet-point list (`SpellsSwift.proactive_window_swifts`) and the
+agent's `AB.window_triggers` (add the field to its `castable_without` list so the window says why the card is
+castable). The bot's quiet-point policy (`Bot.proactive_swift_choice`) casts a quickened card only on a plan.
+
+## A granted action fixed on one target
+
+(checked, stage 13) An `ap_action` grant (one action, the door consumes it) can be narrowed by flags on the entry:
+`attack_or_charge` (attack or charge only: no move, no skill, no shift) and `charge_target_id` (the charge targets
+listed and accepted). Each flag is read in four places, all needed: `Phases._granted_charge_shift_offer` (the list),
+`Phases._run_granted_ap_action` (the prompt's context, the refused move and skill answers), the door
+`Actions.execute_granted_ap_action` (before the debit), and the readers of the prompt:
+`UI_Decision._show_action_granted_ap_choose` (no "move" verb), the bot's `_granted_ap_answers_normal` (no move rows;
+the charge at Normal) and the agent's `granted_options` / `AB.grant_check`. A grant cast outside the caster's own activation is
+driven at once through `Spells.drive_grant_if_out_of_turn`.
+
+## Deploying a unit in a defeated unit's place
+
+(checked, stage 14, Triumph Over Weakness) Use `ConvokeFallen.deploy_in_place` (`lua/effects/convoke.lua`): the point
+(the centre, else the nearest legal point within 1"), the card out of the deck or the hand, `Spells._deploy_unit`, the
+kit moved equip-first, and the physical dock once the card is bound. It must run inside `Combat.process_defeat`'s
+`_after_defeat_window` (after the mastery award, before the relic and discard sweep): a continuation registers a
+successor in `data.in_place`, or the defeat's own caller passes one as `opts.successor` (async arm only; it goes
+first). A spec of the physical mirror spies `Bridge.take_card_to_deployed_area`, `Bridge.move_card_to_attachment_slot`
+and `Bridge.attach_relic_to_unit`.
+
 ## Known traps
 
 - Fervor's echo limit is the level since stage 3 (`APSkills.echo_max`).

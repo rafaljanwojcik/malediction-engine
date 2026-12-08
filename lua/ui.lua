@@ -6551,6 +6551,10 @@ function UI_Decision._show_action_granted_ap_choose(d)
     else
         local u = ctx.unit_id and State.units and State.units[ctx.unit_id]
         local moves = not u or (u.stats and type(u.stats.spd) == "number" and u.stats.spd > 0)
+        -- S209 (For Hate's Sake): an attack, or a charge against the active enemy -- never a move.
+        if ctx.attack_or_charge then
+            moves = false
+        end
         local verbs = {}
         if count > 0 then
             table.insert(verbs, "attack")
@@ -6562,12 +6566,16 @@ function UI_Decision._show_action_granted_ap_choose(d)
             table.insert(verbs, "skill")
         end
         if n_charge > 0 then
-            table.insert(verbs, "charge")
+            table.insert(verbs, ctx.attack_or_charge and "charge the active enemy" or "charge")
         end
         if can_shift then
             table.insert(verbs, "shift")
         end
         local list = (#verbs == 0) and "nothing to do; End" or table.concat(verbs, ", ")
+        -- S209: a grant that names its source says so (For Hate's Sake).
+        if type(ctx.source) == "string" and ctx.source ~= "" then
+            card = "[" .. ctx.source .. "] " .. card
+        end
         -- Review U1: what the budget IS. Only a balance (Entrap the Mind)
         -- spends across actions; every other grant ends after one action.
         local budget_text

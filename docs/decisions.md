@@ -649,6 +649,66 @@ the resolver in `lua/effects/nartak_spells.lua`; the ban's readers `Spells.spell
   `Bot.SPEAK_MIN_HAND` (2) cards and `Bot.SPEAK_MIN_ECHO` (2) echo. The hand's count is public; its cards are never
   read.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 13 (For Hate's Sake; the owner may overturn). "An ally performs an
+attack. If an opponent played a channel this activation, this spell gains Quicken and an ally may perform an attack or
+charge against the active enemy instead. (This spell may be played at any time you could play a swift.)" Code: the
+definition and resolver in `lua/effects/nartak_spells.lua`; the Quicken condition `opponent_channel_played` in
+`Spells.quicken_holds` and its record `Spells.mark_channel_played` (`lua/effects/spells.lua`); the attack-or-charge
+grant's gates in `Phases._run_granted_ap_action` / `Phases._granted_charge_shift_offer` (`lua/phases.lua`) and
+`Actions.execute_granted_ap_action` (`lua/actions.lua`). Guarded by `spec/s209_for_hates_sake_spec.lua` and
+`spec/s209_last_spells_bot_spec.lua`.
+- **The base mode** is Valorous Command's granted attack: free (no AP), no exhaustion, an exhausted ally may attack, a
+  Decline is offered. The ally listed is one that can attack an enemy now.
+- **The Quicken condition**: an opponent of the caster played a channel during the current activation. Recorded per
+  seat on the activation (`channels_played_by`), so it ends with the activation and survives a reload. A channel counts
+  once played: a cancelled one counts, and so does one played through Spell Recall or a free cast (every channel takes
+  the channel door). A swift does not count; a Mystic Reverberation copy is not played, so it does not count either.
+- **Quickened**, the card is offered where Consume Carcass and Ravenous Swarm are (the non-active seat's quiet point)
+  and does not count against the channel limit. With an active ENEMY, the grant is ONE action out of both modes: an
+  attack on any enemy (the base mode), or an attack or a charge against the active enemy. No move, no skill, no shift;
+  a charge on another enemy is refused. No new decision type: the granted AP prompt (`action_granted_ap_choose`)
+  carries `attack_or_charge`, `charge_target_id` and `source`. Choosing the base mode or the second mode first and then
+  acting gives the same set of choices as this one prompt. With no active enemy (the caster's own activation) only the
+  base mode exists.
+- **Reactions**: For Hate's Sake is itself a spell played, so Spellbreaker and Bloodboil may answer it (both only in an
+  enemy's activation of their owner, so only a cast in the caster's own activation can be Spellbroken). The granted
+  attack counts for Stone's Dominance. Speak no Evil's ban blocks it.
+- **A granted attack or charge that defeats the active enemy** ends that activation, and the seat is handed off (the
+  grant drain's hand-off).
+- **The bot**: the base mode is valued as Valorous Command (an ally that can attack). Quickened (Normal and Hard, key
+  `plan_gaps`), it is cast at the quiet point of an enemy activation when an own ally can attack or charge the active
+  enemy with expected damage above 0 (`M7.hates_sake_plan`); the granted prompt's answers are the attack or the charge
+  (the charge at Normal too), never a move. Easy never casts at the quiet point.
+
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 14 (Triumph Over Weakness; the owner may overturn). "Defeat an ally
+you own. You may deploy another unit that costs up to its cost plus 3 in its place without spending echo. The deployed
+unit equips any attachments the defeated unit had." Code: the definition and resolver in
+`lua/effects/nartak_spells.lua`; the deploy in place `ConvokeFallen.deploy_in_place` (`lua/effects/convoke.lua`,
+shared with Convoke Fallen); the successor seed `opts.successor` of `Combat.process_defeat` (`lua/combat.lua`).
+Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`.
+- **The ally** is one the caster OWNS (an enemy controlled through Entrap the Mind is not), never the caster's Seeker
+  (this overrides the plan's ruling 19, "a Seeker may be chosen"), never a unit already being defeated.
+- **The defeat is a real defeat**: `Combat.process_defeat`'s async arm, so on_unit_defeated triggers fire and the
+  opponent gains mastery equal to the ally's cost. If the spell is cancelled (Spellbreaker), nothing is defeated.
+- **The replacement** is a UNIT card from the caster's HAND (never a Seeker, never a spell) with printed cost at most
+  the ally's printed cost + 3; another copy of the same name is allowed. The slot is optional (Cancel = none) and is
+  checked again at resolution: a card no longer in hand or over the cap is not deployed (the defeat still happens).
+- **Where**: on the defeated unit's centre, else the nearest legal point within 1" (Convoke Fallen's rule); with no
+  room it is not deployed and the card stays in hand. It arrives as `Spells._deploy_unit` deploys a unit: refreshed
+  (the text does not say exhausted). Deploy limits: the engine has no uniqueness or army-size check on a spell deploy
+  (`Spells._deploy_unit` checks neither), so none is applied.
+- **The kit**: every attachment moves to the new unit, a relic included (a relic that moved was never dropped, so no
+  husk and no relic-loss penalty). One the new unit cannot carry goes where a defeat sends it.
+- **A Mashr defeated by Triumph with a replacement**: its own Convoke Fallen is not offered (the place is taken). With
+  no replacement chosen, Convoke Fallen is offered as for any defeat.
+- **The active unit**: its activation ends and is handed off; the new unit does not inherit it.
+- **The bot** (Normal and Hard, key `plan_gaps`; never Easy) casts it only for a DAMAGED (health at most a third of its
+  max) or CHEAP (cost at most 2) ally, never the Seeker or a borrowed unit, never when the mastery paid would reach the
+  winning total, and only with a hand unit that fits and costs strictly more (the costliest such; `PP.triumph_plan`).
+- **The agent view** notes, for the seat's own cast step only: per ally, the cost cap and the legal replacements in
+  hand, and that the defeat is certain and pays the opponent mastery (`AB.last_spells_notes`). The opponent never sees
+  the candidates.
+
 ## Design calls
 
 At the table:

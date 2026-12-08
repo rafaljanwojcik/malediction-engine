@@ -215,12 +215,23 @@ Rulings in `docs/decisions.md`.
 `_cast_after_payment`. Base effect is Valorous Command's `grant_attack`. The quickened mode needs a granted entry
 limited to the active enemy with `allow_charge`; a fixed-target field on a granted entry is new
 (`Phases._prompt_granted_attack` filters by `attack_type` only).
+*As built (stage 13)*: the quickened mode is an `ap_action` entry (one action, 2 AP) flagged `attack_or_charge` with
+`charge_target_id` = the active enemy, so one granted prompt offers both modes (an attack on any enemy, or an attack or
+a charge on the active enemy) and no new decision type is needed. The record is `channels_played_by`
+(`Spells.mark_channel_played`), written in `_cast_after_payment` and by Spell Recall; the proactive swift door is not
+a channel door (s79 QK4': no channel reaches it), so it writes nothing. The grant is driven at once outside the
+caster's activation (`Spells.drive_grant_if_out_of_turn`).
 
 **Triumph Over Weakness (L)**. Target slots as Decree of Valcaris: a unit slot, then a `card_name` slot from the
 hand with a cost filter. Defeat-then-deploy-in-place with the kit follows Convoke Fallen
 (`lua/effects/convoke.lua`): deploy inside `Combat.process_defeat`'s after-defeat window, after mastery and
 before the relic and discard sweep; equip first, unequip only on success; `Spells._deploy_unit`,
 `Spells._snapshot_attachments`, `_reequip_snapshot`, `EffectRegistry.transfer_attachments`.
+*As built (stage 14)*: Convoke's point / take / deploy / kit steps are one shared helper,
+`ConvokeFallen.deploy_in_place` (source "deck" or "hand"); Triumph seeds its successor through
+`Combat.process_defeat`'s new `opts.successor` (first in `in_place`), and a Mashr so replaced is not offered its own
+Convoke Fallen. The replacement deploys refreshed. The ally may not be the caster's Seeker (the stage brief overrides
+ruling 19's "a Seeker may be chosen").
 
 **Speak no Evil (M)**. Swift, `timing = { window = "enemy_activation_start" }`, resolver mirrors
 `dreadheart_presence` (which sets `current_activation.cannot_attack`). Two new activation flags. "Cannot use
@@ -539,8 +550,8 @@ its last skill. End state: 229 cards (basic 63, elite 76, unique 49, legendary 2
 | 10 | Legacy (DONE 2026-12-08) | Guise of the Videre | `legacies.lua`; `combat.lua`, `spells.lua`, `templates.lua`, `actions.lua`, `flow.lua`, `ui.lua`, `bot.lua`, `agent_view.lua`, `core.py` | thresholds and once-per-activation resets; Bloodboil once per enemy activation; double registration |
 | 11 | Simple spells (DONE 2026-12-08) | Warana, Ritual of the Bloodfruit, Break the Striga | new `lua/effects/nartak_spells.lua`, `lua/_build_order.txt`, `.luacheckrc` | each resolver; Harvest with one and two copies; X read at the attack |
 | 12 | Speak no Evil (DONE 2026-12-08) | Speak no Evil | `nartak_spells.lua`, `spells.lua`, `spells_swift.lua`, `skills.lua`, `phases.lua` | both flags at every door |
-| 13 | For Hate's Sake | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `phases.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |
-| 14 | Triumph Over Weakness | Triumph Over Weakness | `nartak_spells.lua`, `combat.lua`, `convoke.lua` or a shared helper | cancelled means no defeat; mastery; kit transfer including a relic; no room |
+| 13 | For Hate's Sake (DONE 2026-12-08) | For Hate's Sake | `nartak_spells.lua`, `spells.lua`, `skills.lua`, `phases.lua`, `actions.lua`, `ui.lua`, `bot.lua`, `agent_view.lua` | condition per seat; offered in the proactive window; not counted against the channel limit |
+| 14 | Triumph Over Weakness (DONE 2026-12-08) | Triumph Over Weakness | `nartak_spells.lua`, `combat.lua`, `convoke.lua` (the shared `ConvokeFallen.deploy_in_place`), `bot.lua`, `agent_view.lua` | cancelled means no defeat; mastery; kit transfer including a relic; no room |
 | 15 | Deck | none | `setup.lua`, harness fixtures, agent files, docs | `s87` 11 decks; a full headless bot match on the deck |
 
 Then: playtest every card live, Normal bots on the deck, and games against Hard.
@@ -608,7 +619,8 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
     the player who played For Hate's Sake.
 19. **Triumph Over Weakness**: the replacement comes from the hand (no "search your deck", unlike Jonru's
     Mastercraft); "cost" is the printed cost; the deployed unit arrives as any deployed unit does; a Seeker may be
-    chosen (the text has no limit).
+    chosen (the text has no limit). *Overridden at stage 14: the defeated ally is never the caster's Seeker, and the
+    replacement is a unit card, never a Seeker card (`docs/decisions.md`, stage 14).*
 20. **Break the Striga**: X is read when the attack is made (the defender is unknown at cast).
 
 ## Risks

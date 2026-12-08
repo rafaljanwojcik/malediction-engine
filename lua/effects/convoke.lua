@@ -30,7 +30,9 @@
 --         defeated unit excluded -- it is leaving), else the nearest point
 --         within 1" (rings of 0.25"), else not deployed: the card stays in the
 --         deck (one chat line). The deploy is Duplicate's: Spells._deploy_unit
---         with card_source "deck" + Phases.shuffle_deck_after_take.
+--         with card_source "deck" + Phases.shuffle_deck_after_take. S209: the
+--         point, take, deploy and kit are ConvokeFallen.deploy_in_place, shared
+--         with Triumph Over Weakness (from the hand, refreshed).
 --   CF-d  every attachment the defeated unit had (relics included) moves onto
 --         the new unit through EffectRegistry.equip_attachment (reason
 --         `transfer`, so the G24 / G42 gates apply), EQUIP FIRST AND UNEQUIP
@@ -247,6 +249,111 @@ local function _dock(new_id, att)
     end
 end
 
+---S209: deploy `spec.card_name` for `spec.pk` in the defeated unit's place --
+---Convoke Fallen's rules (CF-c / CF-d), shared with Triumph Over Weakness
+---(effects/nartak_spells.lua): the point (ConvokeFallen.find_point, the
+---defeated unit excluded), the card out of `spec.source` ("deck" or "hand"),
+---Spells._deploy_unit (`spec.exhausted`; never echo), `spec.after_deploy(new_id)`
+---(the deck's shuffle), then the kit (`_move_kit`: equip first, unequip on
+---success) and its physical dock once the card is bound. Runs inside
+---Combat.process_defeat's `_after_defeat_window`, the defeated unit still in
+---State.units. Returns new_id, or nil and why: "no_room" (nothing taken),
+---"gone" (the card is not in that pile), "deploy_failed" (the card is put back:
+---the deck's bottom, or the hand); plus the moved kit and the refused names.
+---@param spec table { pk, card_name, source, dead_id, dead_unit, exhausted, after_deploy }
+---@return string|nil new_id
+---@return string|nil why
+---@return table[] moved { name, guid }
+---@return string[] refused
+function ConvokeFallen.deploy_in_place(spec)
+    local pk, card_name, dead_id, dead_unit = spec.pk, spec.card_name, spec.dead_id, spec.dead_unit
+    local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
+    local point = nil
+    if type(cx) == "number" and type(cz) == "number" then
+        point = ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
+    end
+    if not point then
+        return nil, "no_room", {}, {}
+    end
+    local from_hand = spec.source == "hand"
+    if from_hand then
+        local hand = State.players[pk] and State.players[pk].hand or {}
+        local found = nil
+        for i, c in ipairs(hand) do
+            if c == card_name then
+                found = i
+                break
+            end
+        end
+        if not found then
+            return nil, "gone", {}, {}
+        end
+        table.remove(hand, found)
+    elseif not Phases._remove_from_deck(pk, card_name) then
+        return nil, "gone", {}, {}
+    end
+
+    -- The physical dock waits for the card bind (a deck take lands a frame
+    -- late -- Back for More's S51 / CA-45 shape); the LOGICAL equip below
+    -- is synchronous.
+    local new_id = nil
+    local bind = { done = false }
+    local moved = {}
+    local function on_card_bound()
+        if bind.done then
+            return
+        end
+        bind.done = true
+        if new_id then
+            for _, att in ipairs(moved) do
+                _dock(new_id, att)
+            end
+        end
+    end
+    -- "without spending echo": Spells._deploy_unit never charges echo (the
+    -- caller does), so there is nothing to waive -- S77 F1 dropped a
+    -- `free = true` option here that it never read.
+    new_id = Spells._deploy_unit(pk, card_name, point, {
+        exhausted = spec.exhausted == true,
+        card_source = from_hand and "hand" or "deck",
+        on_card_bound = on_card_bound,
+    })
+    if not new_id then
+        if from_hand then
+            table.insert(State.players[pk].hand, card_name)
+        else
+            Phases._put_on_bottom(pk, { card_name })
+        end
+        return nil, "deploy_failed", {}, {}
+    end
+    if type(spec.after_deploy) == "function" then
+        spec.after_deploy(new_id)
+    end
+
+    local refused
+    moved, refused = _move_kit(dead_id, dead_unit, new_id)
+    if bind.done then
+        for _, att in ipairs(moved) do
+            _dock(new_id, att)
+        end
+    end
+    return new_id, nil, moved, refused
+end
+
+---"Mashr is replaced by X (exhausted, no echo), equipped with A; B could not be equipped." -- the kit part of the
+---replacement line, shared by the two callers of ConvokeFallen.deploy_in_place.
+---@param moved table[]
+---@param refused string[]
+---@return string
+function ConvokeFallen.kit_words(moved, refused)
+    local names = {}
+    for _, att in ipairs(moved or {}) do
+        table.insert(names, att.name)
+    end
+    return ((#names > 0) and (", equipped with " .. table.concat(names, ", ")) or "")
+        .. ((#(refused or {}) > 0) and ("; " .. table.concat(refused, ", ") .. " could not be equipped") or "")
+end
+
 ---The successor a pick registers on the defeat payload (`data.in_place`):
 ---Combat.process_defeat runs `run(dead_id, dead_unit)` inside
 ---`_after_defeat_window`, after the mastery award and before the relic /
@@ -273,12 +380,22 @@ function ConvokeFallen.successor(pk, card_name, rank)
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        local cx, cy, cz = Movement.xyz(dead_unit and dead_unit.position)
-        local point = nil
-        if type(cx) == "number" and type(cz) == "number" then
-            point = ConvokeFallen.find_point({ cx, cy, cz }, Spells._unclaimed_base_radius(), { [dead_id] = true })
-        end
-        if not point then
+        local new_id, why, moved, refused = ConvokeFallen.deploy_in_place({
+            pk = pk,
+            card_name = card_name,
+            source = "deck",
+            dead_id = dead_id,
+            dead_unit = dead_unit,
+            exhausted = true,
+            after_deploy = function()
+                Phases.shuffle_deck_after_take(
+                    pk,
+                    card_name,
+                    "[Convoke Fallen] " .. card_name .. " is on the battlefield"
+                )
+            end,
+        })
+        if why == "no_room" then
             _say(
                 "[Convoke Fallen] there is no room for "
                     .. card_name
@@ -290,52 +407,12 @@ function ConvokeFallen.successor(pk, card_name, rank)
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        if not Phases._remove_from_deck(pk, card_name) then
-            return nil
-        end
-
-        -- The physical dock waits for the card bind (a deck take lands a frame
-        -- late -- Back for More's S51 / CA-45 shape); the LOGICAL equip below
-        -- is synchronous.
-        local new_id = nil
-        local bind = { done = false }
-        local moved = {}
-        local function on_card_bound()
-            if bind.done then
-                return
-            end
-            bind.done = true
-            if new_id then
-                for _, att in ipairs(moved) do
-                    _dock(new_id, att)
-                end
-            end
-        end
-        -- "without spending echo": Spells._deploy_unit never charges echo (the
-        -- caller does), so there is nothing to waive -- S77 F1 dropped a
-        -- `free = true` option here that it never read.
-        new_id = Spells._deploy_unit(pk, card_name, point, {
-            exhausted = true,
-            card_source = "deck",
-            on_card_bound = on_card_bound,
-        })
-        if not new_id then
-            Phases._put_on_bottom(pk, { card_name })
+        if why == "deploy_failed" then
             Phases.shuffle_deck_if_synced(pk, "[Convoke Fallen] the deck was searched")
             return nil
         end
-        Phases.shuffle_deck_after_take(pk, card_name, "[Convoke Fallen] " .. card_name .. " is on the battlefield")
-
-        local refused
-        moved, refused = _move_kit(dead_id, dead_unit, new_id)
-        if bind.done then
-            for _, att in ipairs(moved) do
-                _dock(new_id, att)
-            end
-        end
-        local names = {}
-        for _, att in ipairs(moved) do
-            table.insert(names, att.name)
+        if not new_id then
+            return nil
         end
         _say(
             "[Convoke Fallen] "
@@ -343,8 +420,7 @@ function ConvokeFallen.successor(pk, card_name, rank)
                 .. " is replaced by "
                 .. card_name
                 .. " (exhausted, no echo)"
-                .. ((#names > 0) and (", equipped with " .. table.concat(names, ", ")) or "")
-                .. ((#refused > 0) and ("; " .. table.concat(refused, ", ") .. " could not be equipped") or "")
+                .. ConvokeFallen.kit_words(moved, refused)
                 .. "."
         )
         return new_id
@@ -393,6 +469,20 @@ function ConvokeFallen._on_unit_defeated(pk, data)
             "[Convoke Fallen] "
                 .. tostring(unit.card_name or uid)
                 .. " was defeated by an effect that resolves without pausing -- Convoke Fallen is not offered.",
+            AMBER
+        )
+        return
+    end
+    -- S209: a successor the defeat's own caller seeded (Triumph Over Weakness,
+    -- Combat.process_defeat's opts.successor) already takes this unit's place:
+    -- there is no place left to deploy into, so nothing is searched.
+    if #data.in_place > 0 then
+        _say(
+            "[Convoke Fallen] "
+                .. tostring(unit.card_name or uid)
+                .. "'s place is already taken by "
+                .. tostring(data.in_place[1].source or "another unit")
+                .. " -- Convoke Fallen is not offered.",
             AMBER
         )
         return

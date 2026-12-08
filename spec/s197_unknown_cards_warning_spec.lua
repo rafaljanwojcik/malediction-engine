@@ -165,16 +165,22 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
         -- S202: Anga Pummeler (19100) is supported now; the test names Warana (19400), still unsupported.
         -- S207: Guise of the Videre is supported now; the test names Mad Jonru's legacy, Malwat Cauldron (92825).
         -- S208: Warana is supported now; the test names For Hate's Sake (18800), still unsupported.
+        -- S209: For Hate's Sake is supported now (every Nar'Tak card is); the test names Mad Jonru's Lobotomy
+        -- (92800 / 92801), still unsupported.
         assert.is_table(CARD_DB["Warana"])
-        assert.is_nil(CARD_DB["For Hate's Sake"])
+        assert.is_table(CARD_DB["For Hate's Sake"])
+        assert.is_nil(CARD_DB["Lobotomy"])
         assert.is_nil(CARD_DB["Malwat Cauldron"])
         assert.are.equal("For Hate's Sake", CARD_ID_MAP[18800])
+        assert.are.equal("Lobotomy", CARD_ID_MAP[92800])
+        assert.are.equal("Lobotomy", CARD_ID_MAP[92801])
         assert.are.equal("Malwat Cauldron", CARD_ID_MAP[92825])
         assert.is_table(CARD_DB["Nar'Tak Bluebane"])
         assert.is_table(CARD_DB["Guise of the Videre"])
         local contained = {
-            { CardID = 18800, GUID = "b1", Nickname = "" },
-            { CardID = 18800, GUID = "b2", Nickname = "" },
+            { CardID = 92800, GUID = "b1", Nickname = "" },
+            { CardID = 92801, GUID = "b2", Nickname = "" },
+            { CardID = 18800, GUID = "b5", Nickname = "" },
             { CardID = 19400, GUID = "b4", Nickname = "" },
             { CardID = 92825, GUID = "b3", Nickname = "" },
         }
@@ -200,8 +206,9 @@ describe("Setup.populate_decks_from_table names cards the engine does not know",
 
         local hits = lines_with("does not support yet")
         assert.are.equal(1, #hits)
-        assert.is_truthy(hits[1]:find("For Hate's Sake x2", 1, true))
+        assert.is_truthy(hits[1]:find("Lobotomy x2", 1, true))
         assert.is_nil(hits[1]:find("Warana", 1, true), "a supported card is not named")
+        assert.is_nil(hits[1]:find("For Hate's Sake", 1, true), "a supported card is not named")
         assert.is_truthy(hits[1]:find("Malwat Cauldron", 1, true))
         assert.is_nil(hits[1]:find("with no name", 1, true))
     end)

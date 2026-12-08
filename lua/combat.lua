@@ -2604,6 +2604,10 @@ end
 ---  `_after_defeat_window` on (mastery, relic/husk, standee, discard, item
 ---  events, activation teardown, removal, on_complete) runs as normal. The
 ---  caller clears `unit._defeating` first; the guard below is untouched.
+---  `{ successor = { run = fun(unit_id, unit): string|nil } }` -- S209
+---  (Triumph Over Weakness): the caller's own successor, seeded FIRST into
+---  `in_place` (the async arm only), so it takes the unit's place before any a
+---  continuation registers (Convoke Fallen's).
 function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     local reload_settle = type(opts) == "table" and opts.reload_settle == true
     local unit = State.units[unit_id]
@@ -2710,6 +2714,10 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- Seeded only on the async arm (only a continuation can register one) and
     -- never on a reload settle (no on_unit_defeated fires there).
     local in_place = (async_ok and not reload_settle) and {} or nil
+    -- S209: the caller's successor goes first (opts.successor, above).
+    if in_place and type(opts) == "table" and type(opts.successor) == "table" then
+        table.insert(in_place, opts.successor)
+    end
     -- S132: see defeat_payload below.
     local lethal_context = Combat._lethal_ctx[unit_id]
     Combat._lethal_ctx[unit_id] = nil

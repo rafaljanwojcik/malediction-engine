@@ -3230,6 +3230,28 @@ function Spells.mark_spell_played(player_key)
     act.spells_played_by[player_key] = true
 end
 
+---S209 (Nar'Tak stage 13, For Hate's Sake): record that `player_key` played a
+---CHANNEL during the activation in progress -- per seat, on the serialized
+---activation (`channels_played_by`), so it ends with the activation and rides
+---a reload. Called once the channel is PLAYED (paid): the channel door
+---(`_cast_after_payment`, which every channel takes -- a quickened one cast at
+---the quiet point too: no channel reaches the proactive swift door, s79 QK4')
+---and Spell Recall (effects/skills.lua). A cancelled
+---channel was still played; a swift never counts; a Mystic Reverberation copy is
+---never played (it is a copy), so no door reaches here for it.
+---@param player_key string|nil
+---@param card_type string|nil the card's type (CARD_DB): only "channel" counts
+function Spells.mark_channel_played(player_key, card_type)
+    local act = State.current_activation
+    if not act or not player_key or card_type ~= "channel" then
+        return
+    end
+    if type(act.channels_played_by) ~= "table" then
+        act.channels_played_by = {}
+    end
+    act.channels_played_by[player_key] = true
+end
+
 ---R28-g (S79 F1): does this channel's Quicken hold for `player_key` right now?
 ---"If a unit card entered a discard pile during this activation" (Consume
 ---Carcass) is seat-independent; "If an ALLY was defeated during this
@@ -3250,6 +3272,14 @@ function Spells.quicken_holds(player_key, def)
     elseif cond == "ally_defeated" then
         for _, da in ipairs(act.defeated_allies or {}) do
             if type(da) == "table" and da.owner == player_key then
+                return true
+            end
+        end
+    elseif cond == "opponent_channel_played" then
+        -- S209 (For Hate's Sake): "If an opponent played a channel this
+        -- activation" -- any seat other than the caster's.
+        for pk, played in pairs(type(act.channels_played_by) == "table" and act.channels_played_by or {}) do
+            if played == true and pk ~= player_key then
                 return true
             end
         end
@@ -4566,6 +4596,8 @@ local function _drive_if_out_of_turn(entry, player_key, resolver_done)
     end
     return nil
 end
+-- S209: For Hate's Sake (effects/nartak_spells.lua) records its grant the same way.
+Spells.drive_grant_if_out_of_turn = _drive_if_out_of_turn
 
 -- Grant attack: grant ally a free attack
 _resolvers["grant_attack"] = function(_def, targets, player_key, resolver_done)
@@ -13222,6 +13254,9 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         end
         -- SS-a (S79 F1): per seat, unconditionally.
         Spells.mark_spell_played(player_key)
+        -- S209 (For Hate's Sake's Quicken): a channel played, per seat (after
+        -- the limit's own quicken read above).
+        Spells.mark_channel_played(player_key, card.card_type)
 
         -- Phase 2E: consume Spell Focus discount (S74: the one consumer all
         -- three cast doors share, after the payment settled)
@@ -14091,6 +14126,8 @@ Spells.ANCHOR_TARGET_EFFECTS = {
     -- raised -- ADJ-1). A scripted "" is tolerated exactly like an absent [2].
     choice_of_brutality = true, -- [1] kept card name (validated vs re-peek), [2] enemy (may be absent)
     decree_of_valcaris = true, -- [1] ally, [2] replacement card
+    -- S209: [2] is "" when the optional slot was declined (no deploy).
+    triumph_over_weakness = true, -- [1] ally defeated, [2] replacement card or ""
     -- S35 Stage C: "" at [2]/[3] is a SKIPPED optional slot's placeholder
     -- (decline_skips + skip_value = ""), which is what keeps [3] meaning the
     -- Spirit when [2] is declined. [3] must be a Spirit unit/seeker; the
