@@ -98,6 +98,8 @@ function State.init()
     State.terrain_pieces = {}
     -- S99: the encoded `terrain_pieces` of the last save, { pieces, json }
     -- (State.encode_save). Session memory: never serialized.
+    -- S222: the unit being taken off the table right now (State.end_activation_if_active).
+    State._leaving_unit_id = nil
     State._save_terrain_cache = nil
     State.current_activation = nil
     -- S35 Stage A Item 1: grants that must OUTLIVE the activation that
