@@ -13277,6 +13277,35 @@ function Bridge.settle_standee_walks()
     end
 end
 
+---How far (x / z, table units) a standee may sit from a position and still
+---count as THERE: the onLoad sweep below puts back a standee further off than
+---this, and the action-phase drop doors (main.lua) tell a click -- TTS fires a
+---pickup and a drop for a plain left-click, which lifts the model but leaves x
+---and z -- from a drag by it (review round 3b, 2026-12-08).
+Bridge.STANDEE_AT_TOLERANCE = 0.1
+
+---Is `obj` further than Bridge.STANDEE_AT_TOLERANCE from `pos` in x / z?
+---nil when either position cannot be read. Never throws.
+---@param obj userdata|table
+---@param pos table|nil {x, y, z} or { x =, y =, z = }
+---@return boolean|nil
+function Bridge.standee_off(obj, pos)
+    local ok, at = pcall(function()
+        return obj.getPosition()
+    end)
+    if not ok or type(at) ~= "table" or type(pos) ~= "table" then
+        return nil
+    end
+    local ax, az = at.x or at[1], at.z or at[3]
+    local px, pz = pos.x or pos[1], pos.z or pos[3]
+    if type(ax) ~= "number" or type(az) ~= "number" or type(px) ~= "number" or type(pz) ~= "number" then
+        return nil
+    end
+    local dx, dz = ax - px, az - pz
+    local tol = Bridge.STANDEE_AT_TOLERANCE
+    return dx * dx + dz * dz > tol * tol
+end
+
 ---S97 verifier N3: the onLoad sweep. Unlock every bound unit standee (MAJOR-2)
 ---and, when it is more than 0.1 inch from its unit's engine position (a save
 ---taken mid-glide brings it back mid-route, State at the end), put it there.
@@ -13307,7 +13336,8 @@ function Bridge.reconcile_unit_standees()
                     return
                 end
                 local dx, dz = ax - pos.x, az - pos.z
-                if dx * dx + dz * dz > 0.01 then
+                local tol = Bridge.STANDEE_AT_TOLERANCE
+                if dx * dx + dz * dz > tol * tol then
                     o.setPosition({ x = pos.x, y = Bridge._glide_y(pos.y), z = pos.z })
                 end
             end)
@@ -13883,30 +13913,116 @@ function Bridge._spread_button_z(obj, placed)
     return 0
 end
 
+-- =========================================================
+-- Owner fix 2026-12-08: the activation marker gives way to a click button
+-- =========================================================
+--
+-- HudCompat's marker ("ACTIVATING" / "ACTIVATED", a do-nothing click) floats
+-- at y = 2.9 over the same x and z as these unit buttons (y = 2), so from a
+-- top-down camera it covered them: a click on the middle of a Target hit the
+-- marker. Every unit-button painter below holds the marker off each standee it
+-- puts a button on (HudCompat.hide_label), and Bridge.clear_unit_buttons gives
+-- it back (HudCompat.show_label). A painter's own clear defers that give-back
+-- to the end of its paint, so a standee that keeps a button through a repaint
+-- is never touched.
+
+---Set by Bridge._clear_for_repaint around a painter's own clear: the standees
+---that clear took buttons off, to be given their marker back afterwards.
+Bridge._marker_repaint = nil
+
+---Hold the activation marker off a standee that now carries a click button.
+---@param obj userdata|table
+function Bridge._hold_marker(obj)
+    if HudCompat and HudCompat.hide_label then
+        HudCompat.hide_label(obj)
+    end
+end
+
+---Give the marker back to each released standee ({ guid, obj }) that is not
+---in `keep` (a set of guids that still carry a button). Never raises.
+---@param released table[]
+---@param keep table<string, boolean>|nil
+function Bridge._release_markers(released, keep)
+    if not (HudCompat and HudCompat.show_label) then
+        return
+    end
+    for _, r in ipairs(released or {}) do
+        if not (keep and keep[r.guid]) then
+            if r.obj then
+                HudCompat.show_label(r.obj)
+            elseif HudCompat.forget_label then
+                HudCompat.forget_label(r.guid)
+            end
+        end
+    end
+end
+
+---A painter's clear: Bridge.clear_unit_buttons (still THE clear -- stubs of
+---it keep working), with the marker give-back deferred to the caller's
+---Bridge._end_repaint.
+---@return table[] released
+function Bridge._clear_for_repaint()
+    Bridge._marker_repaint = {}
+    local ok, err = pcall(Bridge.clear_unit_buttons)
+    local released = Bridge._marker_repaint or {}
+    Bridge._marker_repaint = nil
+    if not ok then
+        error(err, 0)
+    end
+    return released
+end
+
+---The end of a painter: the standees its clear released that carry no button
+---now get their marker back. Review round 3b (2026-12-08): every painter runs
+---its loop under pcall and calls this whatever the loop did, so a fault
+---partway (a createButton on a stale standee) cannot leave the released
+---standees without their marker; the fault is then re-raised to the caller,
+---as Bridge._clear_for_repaint re-raises its clear's.
+---@param released table[]
+function Bridge._end_repaint(released)
+    local keep = {}
+    for _, e in ipairs(Bridge._unit_buttons) do
+        if e.guid then
+            keep[e.guid] = true
+        end
+    end
+    Bridge._release_markers(released, keep)
+end
+
 ---Show "Activate" buttons on each activatable unit's TTS model.
 ---@param pk string Player key
 ---@param list table[] Array of {unit_id, card_name, guid}
 function Bridge.show_activate_buttons(_pk, list)
-    Bridge.clear_unit_buttons()
-    local placed = {}
-    for _, entry in ipairs(list) do
-        local obj = getObjectFromGUID(entry.guid)
-        if obj then
-            obj.createButton({
-                click_function = "onUnitActivateClick",
-                function_owner = Global,
-                label = "Activate",
-                position = { 0, 2, Bridge._spread_button_z(obj, placed) },
-                rotation = Bridge.button_facing(obj, nil),
-                width = 800,
-                height = 300,
-                font_size = 150,
-                color = { 0.2, 0.6, 0.2, 0.9 },
-                font_color = { 1, 1, 1 },
-                tooltip = "Activate " .. (entry.card_name or entry.unit_id),
-            })
-            table.insert(Bridge._unit_buttons, { guid = entry.guid, unit_id = entry.unit_id, btn_type = "activate" })
+    local released = Bridge._clear_for_repaint()
+    local ok_paint, paint_err = pcall(function()
+        local placed = {}
+        for _, entry in ipairs(list) do
+            local obj = getObjectFromGUID(entry.guid)
+            if obj then
+                obj.createButton({
+                    click_function = "onUnitActivateClick",
+                    function_owner = Global,
+                    label = "Activate",
+                    position = { 0, 2, Bridge._spread_button_z(obj, placed) },
+                    rotation = Bridge.button_facing(obj, nil),
+                    width = 800,
+                    height = 300,
+                    font_size = 150,
+                    color = { 0.2, 0.6, 0.2, 0.9 },
+                    font_color = { 1, 1, 1 },
+                    tooltip = "Activate " .. (entry.card_name or entry.unit_id),
+                })
+                table.insert(
+                    Bridge._unit_buttons,
+                    { guid = entry.guid, unit_id = entry.unit_id, btn_type = "activate" }
+                )
+                Bridge._hold_marker(obj)
+            end
         end
+    end)
+    Bridge._end_repaint(released)
+    if not ok_paint then
+        error(paint_err, 0)
     end
 end
 
@@ -13920,78 +14036,85 @@ Bridge.SPLIT_BUTTON_Z = 0.8
 ---@param list table[] Array of {unit_id, card_name, attack_type}
 ---@param btn_type string "attack" or "charge"
 function Bridge.show_attack_target_buttons(list, btn_type)
-    Bridge.clear_unit_buttons()
-    local placed = {}
-    for _, entry in ipairs(list) do
-        local unit = State.units[entry.unit_id]
-        if unit then
-            local obj = getObjectFromGUID(unit.guid)
-            if obj then
-                local facing = Bridge.button_facing(obj, nil)
-                local name = entry.card_name or entry.unit_id
-                local function paint(label, fn, x, width, font, tip, color, z)
-                    obj.createButton({
-                        click_function = fn,
-                        function_owner = Global,
-                        label = label,
-                        position = { x, 2, z or 0 },
-                        rotation = facing,
-                        width = width,
-                        height = 300,
-                        font_size = font,
-                        color = color or { 0.7, 0.1, 0.1, 0.9 },
-                        font_color = { 1, 1, 1 },
-                        tooltip = tip,
+    local released = Bridge._clear_for_repaint()
+    local ok_paint, paint_err = pcall(function()
+        local placed = {}
+        for _, entry in ipairs(list) do
+            local unit = State.units[entry.unit_id]
+            if unit then
+                local obj = getObjectFromGUID(unit.guid)
+                if obj then
+                    local facing = Bridge.button_facing(obj, nil)
+                    local name = entry.card_name or entry.unit_id
+                    local function paint(label, fn, x, width, font, tip, color, z)
+                        obj.createButton({
+                            click_function = fn,
+                            function_owner = Global,
+                            label = label,
+                            position = { x, 2, z or 0 },
+                            rotation = facing,
+                            width = width,
+                            height = 300,
+                            font_size = font,
+                            color = color or { 0.7, 0.1, 0.1, 0.9 },
+                            font_color = { 1, 1, 1 },
+                            tooltip = tip,
+                        })
+                    end
+                    if entry.also_ranged then
+                        -- S139 (owner, 2026-11-16): "the button split in two
+                        -- halves, melee and ranged". Together the halves fill the
+                        -- single button's footprint (a button `width` w spans
+                        -- w / 500 of the standee's own units; measured live).
+                        -- Melee sits on the viewer's left: a button's position is
+                        -- in the standee's frame, so the side follows the label's
+                        -- turn (button_facing). Ranged is amber, to tell them apart.
+                        local side = (math.cos(math.rad(facing[2] or 0)) < 0) and 1 or -1
+                        local x = Bridge.SPLIT_BUTTON_X
+                        local z = -side * Bridge.SPLIT_BUTTON_Z
+                        paint("Melee", "onUnitTargetClick", side * x, 400, 95, "Melee attack " .. name, nil, z)
+                        paint(
+                            "Ranged",
+                            "onUnitTargetRangedClick",
+                            -side * x,
+                            400,
+                            95,
+                            "Ranged attack " .. name,
+                            { 0.75, 0.4, 0.05, 0.9 },
+                            z
+                        )
+                        -- 6.11: the pair is not moved; it still blocks its spot.
+                        pcall(function()
+                            local p = obj.getPosition()
+                            table.insert(placed, { x = p.x, z = p.z })
+                        end)
+                    else
+                        paint(
+                            "Target",
+                            "onUnitTargetClick",
+                            0,
+                            800,
+                            150,
+                            (btn_type or "Attack") .. " " .. name,
+                            nil,
+                            Bridge._spread_button_z(obj, placed)
+                        )
+                    end
+                    table.insert(Bridge._unit_buttons, {
+                        guid = unit.guid,
+                        unit_id = entry.unit_id,
+                        attack_type = entry.attack_type,
+                        also_ranged = entry.also_ranged or nil,
+                        btn_type = btn_type or "attack",
                     })
+                    Bridge._hold_marker(obj)
                 end
-                if entry.also_ranged then
-                    -- S139 (owner, 2026-11-16): "the button split in two
-                    -- halves, melee and ranged". Together the halves fill the
-                    -- single button's footprint (a button `width` w spans
-                    -- w / 500 of the standee's own units; measured live).
-                    -- Melee sits on the viewer's left: a button's position is
-                    -- in the standee's frame, so the side follows the label's
-                    -- turn (button_facing). Ranged is amber, to tell them apart.
-                    local side = (math.cos(math.rad(facing[2] or 0)) < 0) and 1 or -1
-                    local x = Bridge.SPLIT_BUTTON_X
-                    local z = -side * Bridge.SPLIT_BUTTON_Z
-                    paint("Melee", "onUnitTargetClick", side * x, 400, 95, "Melee attack " .. name, nil, z)
-                    paint(
-                        "Ranged",
-                        "onUnitTargetRangedClick",
-                        -side * x,
-                        400,
-                        95,
-                        "Ranged attack " .. name,
-                        { 0.75, 0.4, 0.05, 0.9 },
-                        z
-                    )
-                    -- 6.11: the pair is not moved; it still blocks its spot.
-                    pcall(function()
-                        local p = obj.getPosition()
-                        table.insert(placed, { x = p.x, z = p.z })
-                    end)
-                else
-                    paint(
-                        "Target",
-                        "onUnitTargetClick",
-                        0,
-                        800,
-                        150,
-                        (btn_type or "Attack") .. " " .. name,
-                        nil,
-                        Bridge._spread_button_z(obj, placed)
-                    )
-                end
-                table.insert(Bridge._unit_buttons, {
-                    guid = unit.guid,
-                    unit_id = entry.unit_id,
-                    attack_type = entry.attack_type,
-                    also_ranged = entry.also_ranged or nil,
-                    btn_type = btn_type or "attack",
-                })
             end
         end
+    end)
+    Bridge._end_repaint(released)
+    if not ok_paint then
+        error(paint_err, 0)
     end
 end
 
@@ -14010,35 +14133,42 @@ end
 ---@param list table[] Array of {unit_id, card_name}
 ---@return integer painted How many Target buttons were actually created
 function Bridge.show_spell_target_buttons(list)
-    Bridge.clear_unit_buttons()
+    local released = Bridge._clear_for_repaint()
     local painted = 0
-    local placed = {}
-    for _, entry in ipairs(list) do
-        local unit = State.units[entry.unit_id]
-        if unit then
-            local obj = getObjectFromGUID(unit.guid)
-            if obj then
-                painted = painted + 1
-                obj.createButton({
-                    click_function = "onSpellTargetClick",
-                    function_owner = Global,
-                    label = "Target",
-                    position = { 0, 2, Bridge._spread_button_z(obj, placed) },
-                    rotation = Bridge.button_facing(obj, nil),
-                    width = 800,
-                    height = 300,
-                    font_size = 150,
-                    color = { 0.5, 0.1, 0.6, 0.9 },
-                    font_color = { 1, 1, 1 },
-                    tooltip = "Target " .. (entry.card_name or entry.unit_id),
-                })
-                table.insert(Bridge._unit_buttons, {
-                    guid = unit.guid,
-                    unit_id = entry.unit_id,
-                    btn_type = "spell_target",
-                })
+    local ok_paint, paint_err = pcall(function()
+        local placed = {}
+        for _, entry in ipairs(list) do
+            local unit = State.units[entry.unit_id]
+            if unit then
+                local obj = getObjectFromGUID(unit.guid)
+                if obj then
+                    painted = painted + 1
+                    obj.createButton({
+                        click_function = "onSpellTargetClick",
+                        function_owner = Global,
+                        label = "Target",
+                        position = { 0, 2, Bridge._spread_button_z(obj, placed) },
+                        rotation = Bridge.button_facing(obj, nil),
+                        width = 800,
+                        height = 300,
+                        font_size = 150,
+                        color = { 0.5, 0.1, 0.6, 0.9 },
+                        font_color = { 1, 1, 1 },
+                        tooltip = "Target " .. (entry.card_name or entry.unit_id),
+                    })
+                    table.insert(Bridge._unit_buttons, {
+                        guid = unit.guid,
+                        unit_id = entry.unit_id,
+                        btn_type = "spell_target",
+                    })
+                    Bridge._hold_marker(obj)
+                end
             end
         end
+    end)
+    Bridge._end_repaint(released)
+    if not ok_paint then
+        error(paint_err, 0)
     end
     return painted
 end
@@ -14048,38 +14178,45 @@ end
 ---@param pk string Player key
 ---@param claimable table[] Array of {unit_id, husk_id}
 function Bridge.show_claim_buttons(pk, claimable)
-    Bridge.clear_unit_buttons()
-    -- Deduplicate by unit_id
-    local seen = {}
-    local placed = {}
-    for _, entry in ipairs(claimable) do
-        if not seen[entry.unit_id] then
-            seen[entry.unit_id] = true
-            local unit = State.units[entry.unit_id]
-            if unit and unit.owner == pk then
-                local obj = getObjectFromGUID(unit.guid)
-                if obj then
-                    obj.createButton({
-                        click_function = "onClaimUnitClick",
-                        function_owner = Global,
-                        label = "Claim",
-                        position = { 0, 2, Bridge._spread_button_z(obj, placed) },
-                        rotation = Bridge.button_facing(obj, pk),
-                        width = 800,
-                        height = 300,
-                        font_size = 150,
-                        color = { 0.8, 0.6, 0.1, 0.9 },
-                        font_color = { 1, 1, 1 },
-                        tooltip = "Claim relic with " .. (unit.card_name or entry.unit_id),
-                    })
-                    table.insert(Bridge._unit_buttons, {
-                        guid = unit.guid,
-                        unit_id = entry.unit_id,
-                        btn_type = "claim",
-                    })
+    local released = Bridge._clear_for_repaint()
+    local ok_paint, paint_err = pcall(function()
+        -- Deduplicate by unit_id
+        local seen = {}
+        local placed = {}
+        for _, entry in ipairs(claimable) do
+            if not seen[entry.unit_id] then
+                seen[entry.unit_id] = true
+                local unit = State.units[entry.unit_id]
+                if unit and unit.owner == pk then
+                    local obj = getObjectFromGUID(unit.guid)
+                    if obj then
+                        obj.createButton({
+                            click_function = "onClaimUnitClick",
+                            function_owner = Global,
+                            label = "Claim",
+                            position = { 0, 2, Bridge._spread_button_z(obj, placed) },
+                            rotation = Bridge.button_facing(obj, pk),
+                            width = 800,
+                            height = 300,
+                            font_size = 150,
+                            color = { 0.8, 0.6, 0.1, 0.9 },
+                            font_color = { 1, 1, 1 },
+                            tooltip = "Claim relic with " .. (unit.card_name or entry.unit_id),
+                        })
+                        table.insert(Bridge._unit_buttons, {
+                            guid = unit.guid,
+                            unit_id = entry.unit_id,
+                            btn_type = "claim",
+                        })
+                        Bridge._hold_marker(obj)
+                    end
                 end
             end
         end
+    end)
+    Bridge._end_repaint(released)
+    if not ok_paint then
+        error(paint_err, 0)
     end
 end
 
@@ -15106,8 +15243,14 @@ end
 
 ---Remove all engine-created unit buttons.
 function Bridge.clear_unit_buttons()
+    -- Owner fix 2026-12-08: the standees this clear takes buttons off get
+    -- their activation marker back (now, or at the end of a painter's paint).
+    local released = {}
     for _, entry in ipairs(Bridge._unit_buttons) do
         local obj = getObjectFromGUID(entry.guid)
+        if entry.guid then
+            table.insert(released, { guid = entry.guid, obj = obj or nil })
+        end
         -- S46 F3: `getButtons` pcall'd. The new-game reset now runs this BEFORE
         -- the teardown (so buttons come off LIVE standees), but a later call can
         -- still meet an object the teardown bagged this frame (m4: still
@@ -15138,6 +15281,13 @@ function Bridge.clear_unit_buttons()
         end
     end
     Bridge._unit_buttons = {}
+    if Bridge._marker_repaint then
+        for _, r in ipairs(released) do
+            table.insert(Bridge._marker_repaint, r)
+        end
+    else
+        Bridge._release_markers(released, nil)
+    end
 end
 
 ---Drop every per-GAME cache this module accumulates, so a second game started

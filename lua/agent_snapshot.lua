@@ -1354,6 +1354,8 @@ do
             _standee_flights = "public",
             _standee_walks = "public",
             _unit_buttons = "public",
+            -- (owner fix 2026-12-08) a painter's own clear: standee guids awaiting their activation marker
+            _marker_repaint = "public",
         },
         Placement = { _halos_visible = "public", _keepout_visible = "public", _terrain_count = "public" },
         Geometry = {
