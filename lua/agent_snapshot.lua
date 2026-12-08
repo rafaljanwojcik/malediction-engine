@@ -1288,6 +1288,9 @@ do
         Engagement = { _engaged_pairs = "public" },
         Phases = {
             _action_mode = "public",
+            -- S201: the Rushdown arm ({ unit_id, skill_name }) that turns the next
+            -- charge drag into the skill; the HUD shows it to both seats.
+            _charge_skill_armed = "public",
             _flow_serial = "public",
             _reactive_chargers = "public",
             _undo_note = "public",
