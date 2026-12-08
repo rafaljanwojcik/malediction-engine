@@ -650,6 +650,70 @@ describe("S207 BB6 -- exactly once on every path", function()
 end)
 
 -- =========================================================================
+describe("S207 BB9 -- review fixes", function()
+    it("BB9a (F6a). mirror of BB1i with RED casting in its own activation: Blue is asked, not the caster", function()
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("a", "player2", { 1.6, 1, 0 }, RAIDER)
+        card_unit("c", "player1", { 10, 1, 25 }, RAIDER, 4)
+        guise("player1")
+        guise("player2")
+        State.players.player1.echo = 10
+        State.players.player1.hand = { HEAL, FILLER2 }
+        State.players.player2.hand = { FILLER }
+        activate("x")
+        cast("player1", HEAL, { "c" })
+        local d = pending()
+        assert.is_true(is_offer(d), chat())
+        assert.are.equal("player2", d.player_key)
+        assert.are.equal("x", d.context.active_id)
+    end)
+
+    it("BB9b (F5). no ally can attack any more when the discard is answered: no discard, not spent, a line", function()
+        board()
+        local got = cast("player2", HEAL, { "b" })
+        assert.is_true(is_offer(pending()))
+        State.units.x.position = { 0, 1, 12 }
+        Engagement.update()
+        State.resolve_decision({ card_name = FILLER })
+        assert.are.same({ FILLER }, State.players.player1.hand, "the card is not discarded")
+        assert.are.equal(0, count(State.players.player1.discard, FILLER))
+        assert.is_falsy(State.current_activation.bloodboil_used, "the use is not spent")
+        assert.is_true(chat_has("Bloodboil: no ally can attack Boneclaw Raider -- no card discarded."), chat())
+        assert.are.equal(1, #got, "the cast goes on")
+        assert.are.equal(9, State.units.b.health)
+    end)
+
+    it(
+        "BB9c (F4). the ally pick waiting when the enemy activation ends: no attack, said; the discard stands",
+        function()
+            board()
+            card_unit("y", "player1", { 1.6, 1, 1.6 }, RAIDER)
+            cast("player2", HEAL, { "b" })
+            State.resolve_decision({ card_name = FILLER })
+            assert.is_true(is_pick(pending()), chat())
+            -- the enemy activation ends while the pick waits (a retaliation killed
+            -- the active unit while the pick sat behind another prompt)
+            Actions.end_activation()
+            assert.is_nil(State.current_activation)
+            local swung = {}
+            local real = Actions._resolve_free_attack
+            Actions._resolve_free_attack = function(u, t, at, o, cb)
+                swung[#swung + 1] = u
+                return real(u, t, at, o, cb)
+            end
+            if is_pick(pending()) then
+                State.resolve_decision("y")
+            end
+            Actions._resolve_free_attack = real
+            assert.are.same({}, swung, "no attack: the active enemy's activation is over")
+            assert.are.equal(12, State.units.a.health)
+            assert.are.equal(1, count(State.players.player1.discard, FILLER), "the discard stands")
+            assert.is_true(chat_has("Bloodboil: the moment passed -- no attack."), chat())
+        end
+    )
+end)
+
+-- =========================================================================
 describe("S207 BB7 -- reload", function()
     local store
     local function deep(v)
@@ -725,6 +789,42 @@ describe("S207 BB7 -- reload", function()
         assert.is_true(is_offer(pending()), chat())
         reload()
         assert.is_true(chat_has("the card is banished"), chat())
+    end)
+
+    -- Review fix F7: a reload at the attack's own die roll (one ally: no pick)
+    -- says what is lost and what stands.
+    it("BB7d. at the attack's die roll: the card stays discarded; the attack and the spell are lost", function()
+        board()
+        cast("player2", HEAL, { "b" })
+        State.resolve_decision({ card_name = FILLER })
+        local d = pending()
+        assert.are.equal("die_roll", d and d.type, chat())
+        assert.are.equal("bloodboil", d.context.reason)
+        reload()
+        assert.are.equal(1, count(State.players.player1.discard, FILLER), "the discard stands")
+        assert.are.equal(12, State.units.a.health, "no attack")
+        assert.are.equal(1, count(State.players.player2.discard, HEAL), chat())
+        assert.are.equal(4, State.units.b.health, "the spell did not resolve")
+        assert.is_true(chat_has("Reloaded: Red's Bloodboil attack was abandoned"), chat())
+        assert.is_true(chat_has("a card was discarded, but Boneclaw Raider does not attack Boneclaw Raider"), chat())
+        assert.is_true(chat_has(HEAL .. " was caught mid-cast by the reload and does not resolve"), chat())
+        assert.is_false(chat_has("die roll was abandoned"), "not the generic line: " .. chat())
+    end)
+
+    it("BB7e. at the attack's die roll after Spellbreaker cancelled the spell: the notice says so", function()
+        board()
+        card_unit("h", "player1", { 0, 1, -6 }, HUNTER)
+        cast("player2", HEAL, { "b" })
+        die(19)
+        State.resolve_decision("h")
+        assert.is_true(is_offer(pending()), chat())
+        Combat._die_override = nil
+        Combat._die_override_persist = false
+        State.resolve_decision({ card_name = FILLER })
+        assert.are.equal("die_roll", pending() and pending().type, chat())
+        reload()
+        assert.is_true(chat_has("Reloaded: Red's Bloodboil attack was abandoned"), chat())
+        assert.is_true(chat_has(HEAL .. " was already cancelled"), chat())
     end)
 end)
 

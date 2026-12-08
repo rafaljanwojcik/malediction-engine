@@ -3791,6 +3791,10 @@ function Templates.spellbreaker_offer(ctx, done)
             end
             local level = tonumber(EffectRegistry.has_skill(hid, "Spellbreaker")) or 1
             h.exhausted = true
+            local spent_before = {}
+            for i, n in ipairs(spent) do
+                spent_before[i] = n
+            end
             spent[#spent + 1] = name_of(hid)
             local obj = getObjectFromGUID and h.guid and getObjectFromGUID(h.guid)
             if obj and HudCompat and HudCompat.set_activated then
@@ -3846,13 +3850,11 @@ function Templates.spellbreaker_offer(ctx, done)
                     { hid, "pow_mod", level },
                     { source_id = pow_source, priority = 3 }
                 )
-                Actions._resolve_free_attack(
-                    hid,
-                    aid,
-                    atype,
-                    { roll = { reason = "spellbreaker" }, undeclared = true },
-                    after
-                )
+                Actions._resolve_free_attack(hid, aid, atype, {
+                    -- S207 review fix F7: the cast in flight, for a reload's notice
+                    roll = { reason = "spellbreaker", spell = card_name, door = ctx.door, spent = spent_before },
+                    undeclared = true,
+                }, after)
             end
             -- A ranged attack by an engaged Hunter gives its engaged enemies a free
             -- hit first (FAQ on Overwatch, followed exactly); one that falls does

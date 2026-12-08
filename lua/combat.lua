@@ -708,13 +708,20 @@ function Combat.note_attack_dealt(context, target_id, n)
     end
     atk.dealt_to = type(atk.dealt_to) == "table" and atk.dealt_to or {}
     atk.dealt_to[key] = (atk.dealt_to[key] or 0) + math.max(0, tonumber(n) or 0)
-    -- the dealing unit's seat, read while it is on the table (it may be gone by
-    -- the time the attack's outcome is read: a retaliation, its own Recoil)
+    -- the activation the attack was made in (false: none), stamped when its
+    -- damage is first booked: a retaliation drained before the attack's outcome
+    -- is read can kill the attacker and end that activation (review fix F1)
+    if atk.activation == nil then
+        atk.activation = State.current_activation or false
+    end
+    -- the dealing unit's seat and card, read while it is on the table (it may be
+    -- gone by the time the attack's outcome is read: a retaliation, its own Recoil)
     local src = context.source_unit_id or context.dealt_by
     local u = src and State.units[src]
     if atk.dealt_by_owner == nil and u then
         atk.dealt_by_owner = u.owner
         atk.dealt_by_true_owner = u._entrapped_true_owner
+        atk.dealt_by_card = u.card_name
     end
 end
 

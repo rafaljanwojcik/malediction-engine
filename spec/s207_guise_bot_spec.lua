@@ -214,17 +214,26 @@ end)
 
 -- =========================================================================
 describe("S207 GB2 -- the bot's other answers", function()
-    it("GB2a. the ally pick: the ally with the best attack on the active enemy", function()
-        board({ a_health = 6 })
-        card_unit("y", "player1", { 1.6, 1, 1.6 }, NARTAK)
-        cast()
-        die(19)
-        State.resolve_decision({ card_name = FILLER })
-        local d = pending()
-        assert.are.equal("Bloodboil", d and d.context.source, chat())
-        local a = Bot._M5.ability_choice(d)
-        assert.are.equal("y", a[1].value)
-    end)
+    -- Review fix F6b: the best ally placed LAST ("y") and FIRST ("w") by id, so
+    -- neither "pick the first option" nor "pick the last option" passes.
+    for _, best in ipairs({ "y", "w" }) do
+        it("GB2a. the ally pick: the ally with the best attack on the active enemy (best id " .. best .. ")", function()
+            board({ a_health = 6 })
+            card_unit(best, "player1", { 1.6, 1, 1.6 }, NARTAK)
+            cast()
+            die(19)
+            State.resolve_decision({ card_name = FILLER })
+            local d = pending()
+            assert.are.equal("Bloodboil", d and d.context.source, chat())
+            local keys = {}
+            for _, o in ipairs(d.context.options) do
+                keys[#keys + 1] = o.key
+            end
+            assert.are.equal(2, #keys, "fixture: two allies offered")
+            local a = Bot._M5.ability_choice(d)
+            assert.are.equal(best, a[1].value)
+        end)
+    end
 
     it("GB2b. Stone's Dominance: the draw is taken", function()
         card_unit("x", "player1", { 0, 1, 0 }, NARTAK)

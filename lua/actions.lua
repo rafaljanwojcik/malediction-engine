@@ -2727,6 +2727,13 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                 attack_type = roll_opts.attack_type or attack_type,
                 attacker_card = roll_opts.attacker_card or (unit and unit.card_name or unit_id),
                 target_card = roll_opts.target_card or (target_unit and target_unit.card_name or target_id),
+                -- S207 review fix F7: a free attack made inside a cast in flight
+                -- (Spellbreaker, Bloodboil) names the cast, so a reload at this die
+                -- says what is lost and what stands (flow.lua's class-B notice).
+                spell = roll_opts.spell,
+                door = roll_opts.door,
+                cancelled = roll_opts.cancelled,
+                spent = roll_opts.spent,
                 -- S24 Stage 2: `callback` is this helper's only terminal and lives
                 -- solely inside the die callback above, so a refusal here stranded
                 -- every caller. Two concrete freezes, both pinned in

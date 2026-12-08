@@ -523,17 +523,28 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   Bloodboil attack count). Each half has its own latch, once per activation, kept on the activation record (it
   survives a save and load). An attack made outside any activation (an end-of-activation granted move's free hit or
   Overwatch shot) uses a latch on the seat, cleared when the next activation starts. In a mirror match each seat has
-  its own latches.
+  its own latches. **The latch is the one of the activation the attack was made in** (review fix F1): the activation is
+  stamped on the attack's result when its damage is first booked (`Combat.note_attack_dealt`), so a retaliation that
+  kills the attacker (Counterattack, Riposte) or the active unit before the check runs does not open the idle latch
+  for a second echo in the same activation. **A sub-activation (Last Wail, Entrap the Mind) is its own activation**
+  for these latches: it is a fresh activation record, as for `skill_usage` and Protection's uses. The chat line names
+  the attacker's card even when the attacker is gone (stamped with the seat).
 - **The damage counted is what the attack dealt to its target**: after reductions and preventions, with an absorbed
   share (Protection, Martyr's Vexillum, a Rush of Salvation absorber) and overkill included: Trial of Stone's FAQ
-  reading, the same figure as the engine's damage tally. The attack's riders count (Rend's and Devastate's extra
-  damage, booked to the attack). Separate effects do not: a splash, Death Throes, Trapjaw, and Cleave's second attack
+  reading, the same figure as the engine's damage tally. **Damage taken by a Protection or Rush absorber counts as
+  dealt by the attack (what the absorber suffers, after its own Resistance); prevented damage does not** (a graze
+  Phasing prevents, a lethal blow Price of Devotion prevents: 0). **Overkill counts** (Trial of Stone's tally reads
+  the same way). The attack's riders count (Rend's and Devastate's extra damage, booked to the attack, also when a
+  Rush absorber takes it); each Trial of Stone swing counts for its own side (the defender's swing back for the
+  defender's owner). Separate effects do not: a splash, Death Throes, Trapjaw, and Cleave's second attack
   (an attack of its own). For an attack aimed at several units, the highest single amount counts.
 - **Thresholds**: 5 or more gains 1 echo (automatic); 8 or more offers the draw. One attack can trigger both halves.
   The draw is a "may": the generic `ability_choice` (`source = "Stone's Dominance"`, Draw or Decline), as Hammerhaft's
   Heritage asks for its draw. **A declined draw does not use the half up** (the next 8+ attack of the activation is
   offered again), as Dreadful Command gives its use back on a decline. With an empty deck there is no offer (a line
-  says so) and the half is not used up. An undriven bot seat is not asked (no draw); the echo still comes.
+  says so) and the half is not used up. An undriven bot seat is not asked (no draw); the echo still comes. An offer
+  displaced into the queue stays good after its activation ends (review fix F4): it is withdrawn only once that
+  activation's draw was taken, or the deck is empty.
 - **Order**: the check runs at priority 4 on `on_attack_outcome`, after the attack's own priority-3 triggers, so Rend's
   extra damage is counted. On a plain outcome fire (a retaliation, Trial of Stone) it runs inline.
 - **Bloodboil's trigger** is the spell-played seam and its doors (the channel door, both swift doors, Spell Recall),
@@ -542,7 +553,11 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   keeps it.
 - **The offer** is the generic `optional_discard` (`source = "Bloodboil"`, marked `bloodboil`) to the legacy's owner,
   listing the whole hand. No offer with an empty hand, or when no ally the owner owns can make a legal melee attack on
-  the active enemy now. An exhausted ally may attack (the attack is granted, not an activation). No move is granted.
+  the active enemy now. **A unit the seat only controls (Entrap the Mind) is not "an ally you own"**. An exhausted ally
+  may attack (the attack is granted, not an activation). No move is granted. The discarded card is named in chat (a
+  discard is public). The allies are checked again when the answer comes, BEFORE the discard (review fix F5): with
+  none left, nothing is discarded, the use is not spent and a line says so. Once the card is discarded, the attack is
+  made or a line says why not (the ally can no longer attack; the enemy activation ended while the pick waited).
 - **The attack**: one ally makes it (no pick prompt for one; with several, the owner picks through `ability_choice`,
   at most four listed, the first by default). It is a free melee attack (`Actions._resolve_free_attack`,
   `undeclared`, no attack_declared window), with no POW bonus. It does not cancel the spell and does not exhaust the
@@ -556,7 +571,9 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
 - **Reload**: at the offer, the cast in flight is lost (Flow class B, Spellbreaker's precedent) and the notice says no
   card was discarded and no attack was made; at the ally pick, it says a card was discarded but no attack was made
   (the use stays spent). A recalled spell's notice says the card is banished; a cancelled spell's says it was already
-  cancelled.
+  cancelled. At the attack's own die roll (review fix F7), the notice says the card was discarded but the ally does
+  not attack, and the spell is lost as above; at a Spellbreaker shot's die roll, it says the Hunter stays exhausted and
+  does not attack (and names the Hunters that already attacked), and the cast is lost.
 - **The bot** discards its least valuable card (`discard_order`) when the best ally's attack is a likely kill
   (`Bot.MAY_KILL_P`), when that card is dead or unaffordable and the attack does any damage, or when the expected
   damage reaches `Bot.BLOODBOIL_DAMAGE` (4) and the card's echo cost; it picks the ally with the best kill chance,

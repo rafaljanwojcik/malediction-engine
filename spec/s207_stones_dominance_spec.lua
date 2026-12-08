@@ -613,6 +613,228 @@ describe("S207 SD4 -- mirror match and seats", function()
 end)
 
 -- =========================================================================
+-- Review fix F1: the latch is the one of the activation the attack was MADE in
+-- (stamped on the attack's result when its damage is first booked), not the one
+-- current when the queued priority-4 check runs -- a retaliation (Counterattack)
+-- drained before the check can kill the attacker and end the activation.
+local HELENA = "Helena, Bane of the Striga" -- POW 5/2, HP 18 (Demand Spell, Heavy)
+local REVENANT = "Armored Revenant" -- Cleave, Counterattack; POW 4/2, HP 12
+
+describe("S207 SD6 -- the activation the attack was made in", function()
+    it("SD6a. a Counterattack that kills the attacker does not open a second echo in the same activation", function()
+        duel(HELENA, SIRO)
+        card_unit("r", "player2", { -1.6, 1, 0 }, REVENANT)
+        Engagement.update()
+        die(19)
+        attack("x", "t")
+        assert.are.equal(16 - 5, State.units.t.health, chat())
+        assert.are.equal(1, echo(), "the first 5+ attack")
+        State.units.x.health = 1
+        attack("x", "r")
+        -- Counterattack is a "may": answer it if asked
+        for _ = 1, 4 do
+            local d = pending()
+            if d and d.player_key == "player2" then
+                State.resolve_decision(d.type == "ability_choice" and "retaliate" or true)
+            end
+        end
+        assert.is_nil(State.units.x, "the Counterattack killed the attacker: " .. chat())
+        assert.are.equal(12 - 5, State.units.r.health, chat())
+        assert.are.equal(1, echo(), "the same activation: no second echo -- " .. chat())
+    end)
+
+    it("SD6b. in Blue's activation, Red's second retaliation kills the active unit: no second echo for Red", function()
+        card_unit("x", "player1", { 0, 1, 0 }, NARTAK)
+        card_unit("t", "player2", { 1.6, 1, 0 }, SIRO)
+        guise("player1")
+        activate("t")
+        local act = State.current_activation
+        die(19)
+        Combat.resolve_retaliation("x", "t", function() end, "retaliation")
+        assert.are.equal(16 - 6, State.units.t.health, chat())
+        assert.are.equal(1, echo(), chat())
+        State.units.t.health = 3
+        Combat.resolve_retaliation("x", "t", function() end, "retaliation")
+        assert.is_nil(State.units.t, "the active unit is defeated: " .. chat())
+        assert.are.equal(1, echo(), "Blue's activation already paid Red's echo -- " .. chat())
+        assert.is_true(act.stones_dominance.player1.echo == true, "booked to Blue's activation record")
+        assert.is_nil(State.players.player1.stones_dominance_idle, "not to the idle latch")
+    end)
+
+    it("SD6c. Red's retaliation in Blue's activation: the latch is that activation's even after it ended", function()
+        card_unit("x", "player1", { 0, 1, 0 }, NARTAK)
+        card_unit("t", "player2", { 1.6, 1, 0 }, HELENA)
+        guise("player1")
+        activate("t")
+        local act = State.current_activation
+        die(19)
+        -- Blue's attack: Red's Nar'Tak retaliates (6, counted in Blue's activation)
+        local r1 = {}
+        Combat.note_attack_dealt({ source_unit_id = "x", source_context = { attack = r1 } }, "t", 6)
+        assert.are.equal(act, r1.activation, "stamped with the activation current when the damage was booked")
+        Actions.end_activation()
+        assert.is_nil(State.current_activation)
+        Legacies.stones_dominance_check("player1", { attacker_id = "x", result = r1 })
+        assert.are.equal(1, echo(), chat())
+        assert.is_true(act.stones_dominance.player1.echo == true)
+        assert.is_nil(State.players.player1.stones_dominance_idle, "the ended activation's latch, not the idle one")
+        -- a second attack of that same (ended) activation: no second echo
+        local r2 = {}
+        Combat.note_attack_dealt({ source_unit_id = "x", source_context = { attack = r2 } }, "t", 6)
+        r2.activation = act
+        Legacies.stones_dominance_check("player1", { attacker_id = "x", result = r2 })
+        assert.are.equal(1, echo(), "the same activation's latch")
+        -- an attack stamped outside any activation uses the idle latch
+        local r3 = {}
+        Combat.note_attack_dealt({ source_unit_id = "x", source_context = { attack = r3 } }, "t", 6)
+        assert.is_false(r3.activation, "no activation: stamped false")
+        Legacies.stones_dominance_check("player1", { attacker_id = "x", result = r3 })
+        assert.are.equal(2, echo(), "the idle latch is its own window")
+    end)
+
+    it("SD6e. review fix F4: an offer waiting in the queue survives its activation ending, and is answered", function()
+        duel(NARTAK, SIRO)
+        die(20)
+        attack("x", "t")
+        assert.is_true(is_draw_offer(pending()))
+        local other = {}
+        State.set_pending_decision({
+            type = "die_roll",
+            player_key = "player2",
+            context = {},
+            callback = function(c)
+                other[#other + 1] = c
+            end,
+        })
+        assert.is_false(is_draw_offer(pending()), "displaced into the queue")
+        Actions.end_activation()
+        assert.is_nil(State.current_activation)
+        State.resolve_decision(5)
+        assert.are.equal(1, #other)
+        assert.is_true(is_draw_offer(pending()), "the earned draw is still offered: " .. chat())
+        State.resolve_decision("draw")
+        assert.are.equal(1, hand_n())
+    end)
+
+    it("SD6f. control: an offer whose draw was taken meanwhile is withdrawn", function()
+        duel(NARTAK, SIRO, 16)
+        card_unit("t2", "player2", { -1.6, 1, 0 }, SIRO)
+        Engagement.update()
+        die(20)
+        attack("x", "t")
+        attack("x", "t2")
+        Actions.end_activation()
+        State.resolve_decision("draw")
+        assert.is_false(is_draw_offer(pending()), chat())
+        assert.are.equal(1, hand_n())
+    end)
+
+    it("SD6d. the chat line names the attacker's card even when the attacker is gone", function()
+        card_unit("x", "player1", { 0, 1, 0 }, NARTAK)
+        guise("player1")
+        local r = {}
+        Combat.note_attack_dealt({ source_unit_id = "x", source_context = { attack = r } }, "t", 6)
+        State.units.x = nil
+        Legacies.stones_dominance_check("player1", { attacker_id = "x", result = r })
+        assert.are.equal(1, echo())
+        assert.is_truthy(chat():find(NARTAK .. "'s attack dealt 6", 1, true), chat())
+    end)
+end)
+
+-- =========================================================================
+-- Review fix F3: the ruling "absorbed damage counts, prevented damage does not;
+-- Rend's extra counts; Trial of Stone's swing back counts" through the real
+-- attack path.
+local SHIELDMAGE = "Akhenzan Shieldmage" -- Protection 1, Resistance 1; HP 12
+local THRICE = "Thrice Murdered" -- Phasing (a graze's damage is prevented); DEF 13?, HP 15
+local DEFILER = "Barrow Defiler" -- POW 6/3
+local MUQ = "Muq'Tovor, Bodybreaker" -- POW 5/3, Rend 5
+
+describe("S207 SD7 -- absorbed, prevented, riders, swing back", function()
+    it(
+        "SD7a. a Protection absorb counts: a critical 8 absorbed, 7 suffered after Resistance -> echo, no draw",
+        function()
+            duel(NARTAK, SIRO)
+            card_unit("s", "player2", { 1.6, 1, 1.6 }, SHIELDMAGE)
+            Engagement.update()
+            die(20)
+            attack("x", "t")
+            local d = pending()
+            assert.are.equal("damage_absorb", d and d.type, chat())
+            assert.are.equal("player2", d.player_key)
+            State.resolve_decision({ absorb = true })
+            assert.are.equal(16, State.units.t.health, "the target takes nothing: " .. chat())
+            assert.are.equal(12 - 7, State.units.s.health, "the absorber suffers 8 - 1")
+            assert.are.equal(1, echo(), "absorbed damage counts: " .. chat())
+            assert.is_false(is_draw_offer(pending()), "7 is not 8+")
+            assert.is_truthy(chat():find("attack dealt 7", 1, true), chat())
+        end
+    )
+
+    it("SD7b. a fully prevented 5+ hit (Phasing on a 5-damage graze) counts nothing", function()
+        duel(DEFILER, THRICE)
+        -- the thing under test: a 5-damage graze (POW graze 3 + 2)
+        Events.on_recipe("on_compute_stat", "stat_add", { "x", "pow_mod", 2 }, { source_id = "sd7b_pow", priority = 3 })
+        local hp = State.units.t.health
+        local graze = nil
+        for v = 1, 20 do
+            local r = Combat.resolve_attack("x", "t", "melee", v)
+            if r.result_type == "graze" then
+                graze = v
+                assert.are.equal(5, r.damage, "fixture: a 5-damage graze")
+                break
+            end
+        end
+        assert.is_not_nil(graze, "fixture: some die value grazes")
+        die(graze)
+        attack("x", "t")
+        Events.off("sd7b_pow")
+        assert.are.equal(hp, State.units.t.health, "Phasing prevented it: " .. chat())
+        assert.are.equal(0, echo(), "prevented damage does not count: " .. chat())
+    end)
+
+    it("SD7c. a Rush of Salvation absorber takes the hit and Rend's extra: both count (5 + 5 = 10)", function()
+        -- Muq'Tovor (POW 5/3, Rend 5; not Relentless, so Rush may answer it --
+        -- Anga Ravager prints Relentless)
+        duel(MUQ, SIRO)
+        card_unit("b", "player2", { 1.6, 1, 6 }, RAIDER)
+        Engagement.update()
+        die(19)
+        attack("x", "t")
+        assert.are.equal(16 - 5, State.units.t.health, chat())
+        assert.are.equal(1, echo(), "the first hit (5): the echo half")
+        assert.is_false(is_draw_offer(pending()))
+        State.players.player2.hand = { "Rush of Salvation" }
+        State.players.player2.echo = 20
+        attack("x", "t")
+        assert.is_table(pending(), "Rush offered: " .. chat())
+        assert.is_false(is_draw_offer(pending()), "the window, not the draw: " .. chat())
+        State.resolve_decision({ card_name = "Rush of Salvation" })
+        State.resolve_decision({ target_id = "b" })
+        State.resolve_decision({ destination = { 1.6, 1, 1.7 } })
+        assert.are.equal(16 - 5, State.units.t.health, "the defender takes nothing more: " .. chat())
+        assert.are.equal(12 - 10, State.units.b.health, "the absorber takes the hit and Rend's 5")
+        assert.is_true(is_draw_offer(pending()), "10 dealt (8+): " .. chat())
+    end)
+
+    it("SD7d. mirror Trial of Stone: the defender's swing back counts for the defender's own Guise", function()
+        card_unit("x", "player1", { 0, 1, 0 }, NARTAK)
+        card_unit("t", "player2", { 1.6, 1, 0 }, NARTAK)
+        guise("player1")
+        guise("player2")
+        activate("x")
+        State.players.player1.echo = 10
+        State.players.player1.hand = { "Trial of Stone" }
+        die(19)
+        Spells.play_spell("player1", "Trial of Stone", { "x", "t" }, function() end)
+        assert.are.equal(State.units.t.max_health - 6, State.units.t.health, chat())
+        assert.are.equal(State.units.x.max_health - 6, State.units.x.health, chat())
+        assert.is_truthy(chat():find("Red gains 1 Echo", 1, true), chat())
+        assert.are.equal(1, echo("player2"), "Blue's swing back (6) counts for Blue: " .. chat())
+    end)
+end)
+
+-- =========================================================================
 describe("S207 SD5 -- reload", function()
     local store
     local function deep(v)

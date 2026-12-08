@@ -148,7 +148,10 @@ needed only when none of its skills has one (Anga-Kith Fangs and Intemerate Char
 `EffectRegistry._dispatch_legacy_skill`; handlers must be safe to register twice (reload): `Events.on` does not
 dedupe by source id, so call `Events.off(source_id)` first (Stone's Dominance), or register nothing and read
 `State._legacy_effects` (serialized) where the effect runs (Bloodboil, `Legacies.seat_has_legacy_skill`). A
-once-per-activation latch belongs on `State.current_activation` (it is saved with it). A legacy "draw a card" goes
+once-per-activation latch belongs on `State.current_activation` (it is saved with it); a check that runs after the
+attack's retaliations (a priority-4 `on_attack_outcome` continuation) must use the activation the attack was made in,
+`result.activation` (stamped by `Combat.note_attack_dealt`; `false` for none), not the one current when it runs: a
+retaliation may have ended it (stage 10 review fix). A legacy "draw a card" goes
 through `Legacies._draw` (the s37 fence allows one `Phases.draw_card` in legacies.lua). To read how much damage one
 attack dealt, use `Combat.attack_dealt(result)` on `on_attack_outcome` at priority 4 (after Rend's extra damage);
 an apply that is part of an attack but names no attack context passes `dealt_for = result` (stage 10). Check

@@ -434,6 +434,21 @@ the next activation start. The draw is an `ability_choice` (Hammerhaft's Heritag
 the half up. `Events.on` does not dedupe by source id, so the registration calls `Events.off` first. The draw goes
 through `Legacies._draw`, the file's one `Phases.draw_card` (the s37 fence).
 
+*Stage 10 review fixes (2026-12-08):* the check used to pick the latch when the queued priority-4 continuation RAN,
+after the attack's retaliations and priority-3 continuations; a Counterattack or Riposte that killed the attacker (or
+a retaliation that killed the active unit) ended the activation first and the check fell to the idle latch, a second
+echo in one activation. `Combat.note_attack_dealt` now stamps `result.activation` (the activation record, `false`
+for none) and `result.dealt_by_card` when the attack's damage is first booked; `Legacies.stones_dominance_latch(pk,
+act)` takes that record, so a record that has since ended still holds its latch (the same table, as the second attack
+of an activation reads it). A sub-activation is a fresh record, so it is its own activation. The draw offer's `live()`
+no longer compares `State.current_activation` (an offer queued behind another prompt survived only until the
+activation ended, losing the earned draw with no line): it checks only that the draw was not taken, the seat exists
+and the deck is not empty. Bloodboil re-checks `Legacies.bloodboil_allies` before `Phases._discard_from_hand` (no
+ally: no discard, the use not spent, a line). A reload at a Bloodboil attack's or a Spellbreaker shot's die roll now
+gets its own notice (`flow.lua` `_settle_cast_attack_roll`: the die context carries `spell`, `door`, `cancelled`,
+`spent` from the roll options) instead of the generic "die roll was abandoned". `test_harness.lua`'s SKILL_DB count is
+143 (Stone's Dominance and Bloodboil).
+
 **The rest**
 - Fervor 1: make `echo_max` per level (engine three places, bot two); move the level text. S. (Done in stage 3.)
 - Rend 4, Accuracy 1: read by level already; move the level texts. S. (Rend 4 done in stage 3.)
@@ -547,7 +562,9 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
     and ranged attacks only; Obscuring terrain still applies; the 6 inches needs line of effect from the Scenthound
     to the target (rulebook measurement rule; corrected in review from "distance only").
 13. **Stone's Dominance**: damage is counted after reduction (FAQ, Trial of Stone); Rend's extra damage counts;
-    one attack can trigger both halves.
+    one attack can trigger both halves. Absorbed damage counts (what a Protection or Rush absorber suffers),
+    prevented damage does not; overkill counts; a declined draw does not use the draw up; each half is once per
+    activation of the activation the attack was made in (a sub-activation is its own).
 14. **Demand Spell**: the defender decides after seeing the roll ("Before resolving damage").
 15. **Discharge Spell**: not usable with no spell in hand (as Fervor's "if you do").
 16. **Rushdown**: the extra melee attack may target any enemy it can legally attack; a hit or a critical hit

@@ -1052,6 +1052,58 @@ local function _settle_attack_roll(ctx, what)
     State.clear_undo()
 end
 
+---S207 review fix F7: the die of a free attack made inside a cast in flight --
+---a Spellbreaker shot or a Bloodboil attack -- lost to a reload. The cast is
+---lost as at the offer that raised the attack (the open tail put the card in
+---the discard, the echo stays spent); what the attack's seat paid stands (the
+---Hunter's exhaust, Bloodboil's discard). Nothing is refunded: a free attack
+---spends nothing of the active unit's.
+---@param p table the record's pending entry
+---@param ctx table its sanitized context
+local function _settle_cast_attack_roll(p, ctx)
+    local pdata = p.player_key and State.players and State.players[p.player_key]
+    local who = (pdata and pdata.color) and (pdata.color .. "'s ") or "the "
+    local bloodboil = ctx.reason == "bloodboil"
+    local attacker = tostring(ctx.attacker_card or "the unit")
+    local target = tostring(ctx.target_card or "its target")
+    local paid
+    if bloodboil then
+        paid = "a card was discarded, but " .. attacker .. " does not attack " .. target
+    else
+        paid = attacker .. " stays exhausted and does not attack " .. target
+        local spent = type(ctx.spent) == "table" and ctx.spent or {}
+        if #spent > 0 then
+            paid = paid
+                .. " ("
+                .. table.concat(spent, ", ")
+                .. (#spent == 1 and " already attacked and stays exhausted" or " already attacked and stay exhausted")
+                .. ")"
+        end
+    end
+    local spell = tostring(ctx.spell or "the spell")
+    local pile = "the card is in the discard, its echo stays spent"
+    if ctx.door == "recall" then
+        pile = "the card is banished (Spell Recall), the AP stays spent"
+    end
+    local fate
+    if ctx.cancelled then
+        fate = spell .. " was already cancelled"
+    else
+        fate = spell .. " was caught mid-cast by the reload and does not resolve (" .. pile .. ")"
+    end
+    printToAll(
+        "Reloaded: "
+            .. who
+            .. (bloodboil and "Bloodboil attack" or "Spellbreaker attack")
+            .. " was abandoned: "
+            .. paid
+            .. "; "
+            .. fate
+            .. ".",
+        SETTLE_AMBER
+    )
+end
+
 ---S200 fix round (F2): a MANDATORY `ability_choice` (Stance: "choose one")
 ---lost to a reload is not left unmade: while the activation it was raised for
 ---is still live, its fallback pick is applied through the source's own path
@@ -1192,6 +1244,8 @@ local function _settle_record(rec)
     if cls == "B" then
         if p.type == "die_roll" and ctx.perform_attack == true then
             _settle_attack_roll(ctx)
+        elseif p.type == "die_roll" and (ctx.reason == "spellbreaker" or ctx.reason == "bloodboil") and printToAll then
+            _settle_cast_attack_roll(p, ctx)
         elseif p.type == "penance" and ctx.perform_attack == true then
             _settle_attack_roll(ctx, LOST_WHAT.penance)
         elseif p.type == "ability_choice" and ctx.mandatory == true and _settle_mandatory_choice(p, ctx) then

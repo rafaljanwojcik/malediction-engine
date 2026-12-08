@@ -8670,14 +8670,23 @@ end
 Legacies.STONES_DOMINANCE_ECHO_AT = 5
 Legacies.STONES_DOMINANCE_DRAW_AT = 8
 
----The latch table of seat `pk` for the activation in progress: the activation
----record's (serialized with it, cleared with it), or -- for an attack made
----outside any activation (an end-of-activation granted move's free hit or
----Overwatch shot) -- the seat's own, cleared when the next activation starts.
+---The latch table of seat `pk` for activation record `act` (nil: the one in
+---progress): the activation record's (serialized with it, cleared with it), or
+--- -- for an attack made outside any activation (`act` false: an
+---end-of-activation granted move's free hit or Overwatch shot) -- the seat's
+---own, cleared when the next activation starts. Review fix F1: the check passes
+---the activation the attack was MADE in (Combat.note_attack_dealt's stamp), so a
+---record that has since ended (the attacker killed by a retaliation drained
+---first) still holds that activation's latch. A sub-activation (Last Wail,
+---Entrap the Mind) is a fresh record, so it is its own activation here, as for
+---skill_usage and protection_uses.
 ---@param pk string
+---@param act table|false|nil
 ---@return table|nil latch { echo = true?, draw = true? }
-function Legacies.stones_dominance_latch(pk)
-    local act = State.current_activation
+function Legacies.stones_dominance_latch(pk, act)
+    if act == nil then
+        act = State.current_activation
+    end
     if act then
         act.stones_dominance = act.stones_dominance or {}
         act.stones_dominance[pk] = act.stones_dominance[pk] or {}
@@ -8721,9 +8730,12 @@ local function _stones_offer_draw(pk, latch, dealt)
     if State.bot_undriven and State.bot_undriven(pk) then
         return
     end
-    local act = State.current_activation
+    -- Review fix F4: the latch is the stamped activation's (F1), so the offer
+    -- stays good after that activation ended (a retaliation killed the active
+    -- unit while the offer waited in the queue): an earned draw is not lost.
     local function live()
-        return State.current_activation == act and not latch.draw
+        local pl = State.players[pk]
+        return not latch.draw and pl ~= nil and #(pl.deck or {}) > 0
     end
     Templates.ability_choice({
         player_key = pk,
@@ -8765,7 +8777,8 @@ function Legacies.stones_dominance_check(pk, data)
     if dealt < Legacies.STONES_DOMINANCE_ECHO_AT then
         return
     end
-    local latch = Legacies.stones_dominance_latch(pk)
+    local r = data.result
+    local latch = Legacies.stones_dominance_latch(pk, r.activation)
     local p = State.players[pk]
     if not latch or not p then
         return
@@ -8773,10 +8786,12 @@ function Legacies.stones_dominance_check(pk, data)
     if not latch.echo then
         latch.echo = true
         p.echo = (p.echo or 0) + 1
+        local aid = data.attacker_id
+        local who = (aid and State.units[aid] and gunit(aid)) or r.dealt_by_card or gunit(aid)
         local line = "Stone's Dominance: "
             .. gseat(pk)
             .. " gains 1 Echo ("
-            .. gunit(data.attacker_id)
+            .. tostring(who)
             .. "'s attack dealt "
             .. tostring(dealt)
             .. ")"
@@ -8971,15 +8986,18 @@ function Legacies.bloodboil_offer(ctx, done)
                 return
             end
             say("Bloodboil: " .. name_of(uid) .. " makes a melee attack against " .. a_card .. ".")
-            Actions._resolve_free_attack(
-                uid,
-                aid,
-                "melee",
-                { roll = { reason = "bloodboil" }, undeclared = true },
-                function()
-                    fin()
-                end
-            )
+            Actions._resolve_free_attack(uid, aid, "melee", {
+                -- review fix F7: the cast in flight, for a reload's notice
+                roll = {
+                    reason = "bloodboil",
+                    spell = card_name,
+                    door = ctx.door,
+                    cancelled = (ctx.cancelled == true) or nil,
+                },
+                undeclared = true,
+            }, function()
+                fin()
+            end)
         end)
     end
 
@@ -9083,6 +9101,14 @@ function Legacies.bloodboil_offer(ctx, done)
                     or not State.units[aid]
                     or (act.bloodboil_used and act.bloodboil_used[pk])
                 then
+                    fin()
+                    return
+                end
+                -- Review fix F5: re-check BEFORE the discard that an ally can
+                -- still attack (one may have moved or fallen while the offer
+                -- waited): with none, nothing is paid and the use is not spent.
+                if #Legacies.bloodboil_allies(pk, aid) == 0 then
+                    say("Bloodboil: no ally can attack " .. a_card .. " -- no card discarded.")
                     fin()
                     return
                 end
