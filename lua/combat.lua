@@ -318,11 +318,10 @@ function Combat.validate_attack_geometry(attacker_id, target_id, attack_type, op
         return { valid = false, reason = "target out of range" }
     end
 
-    -- Ranged requires LoS (Pinpoint: ignore unit blockers)
-    local los_opts = nil
-    if EffectRegistry and EffectRegistry.has_skill(attacker_id, "Pinpoint") then
-        los_opts = { ignore_units = true }
-    end
+    -- Ranged requires LoS (Pinpoint: ignore unit blockers; S203: so does a
+    -- Spotter of the attacker's side within 6" of an ENEMY target --
+    -- Movement.los_opts_for, the one read the charge declaration shares)
+    local los_opts = Movement.los_opts_for(attacker_id, target_id)
     -- To ANY point of the target's base (S64, G32), the Pinpoint opts on
     -- every sample ray.
     local los =

@@ -7704,6 +7704,9 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
             -- max_targets <= 1 btn1 IS the Cancel, while above 1 btn1 is Done
             -- and btn2 is the Cancel.
             mandatory = compelled,
+            -- S202: an order pick that is not a spell's (Tremor), named for
+            -- the bot and the agent view: { source, damage }. Absent otherwise.
+            order_pick = opts.order_pick,
         },
         -- 2026-08-04 Phase C Task 4 fix round 1, finding 1 (G1): a caller
         -- running this picker as a continuation under an advance-on-failure

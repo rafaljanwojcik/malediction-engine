@@ -110,7 +110,7 @@ describe("S35 pre-Stage-3 rules repairs", function()
         end
         assert.is_nil(seen.champion, "no card is rank 'champion'")
         assert.is_nil(seen.seeker, "no card is rank 'seeker' — Seekers are rank 'legendary'")
-        assert.are.equal(59, seen.basic) -- S200: + Knight of the Takras
+        assert.are.equal(61, seen.basic) -- S200: + Knight; S202/S203: + Anga Pummeler, Hunter's Scenthound
         assert.are.equal(73, seen.elite) -- S198: + Anga-Kith Fangs; S200: + Anga Ravager
         assert.are.equal(45, seen.unique) -- S199: + Intemerate Charm
         assert.are.equal(25, seen.legendary) -- S201: + Nar'Tak Bluebane

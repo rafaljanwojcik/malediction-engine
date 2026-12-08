@@ -626,6 +626,9 @@ describe("S82 verifier gaps -- BOT2-e skills", function()
             -- S201 (Nar'Tak stage 4): a skill that is a charge, offered on the
             -- menu's charges (spec/s201_rushdown_bot_spec.lua).
             ["Rushdown"] = "charge",
+            -- S202 (Nar'Tak stage 5): an area skill with no target, gated by
+            -- Bot.tremor_gain (spec/s202_tremor_bot_spec.lua).
+            ["Tremor"] = "area",
         }, Bot.SKILL_KINDS)
     end)
 

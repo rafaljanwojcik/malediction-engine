@@ -273,6 +273,36 @@ resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills
 - **A charge is never undoable**, so a move before Rushdown stops being undoable once the Rushdown charge is made,
   as with a plain charge.
 
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 5 (Anga Pummeler and Tremor; the owner may overturn).
+Tremor: "Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches." Code:
+`APSkills.DEFINITIONS.Tremor`, `APSkills.tremor_victims` and `_skill_resolvers.tremor` (`lua/effects/skills.lua`),
+`Spells._damage_in_caster_order`'s `opts` (`lua/effects/spells.lua`); guarded by `spec/s202_tremor_spec.lua` and
+`spec/s202_tremor_bot_spec.lua`.
+- **The victims are every other unit nearby** (within 1 inch with line of effect), allies included, read when the
+  skill is used. Usable with no victims (the AP is spent).
+- **Tremor N deals N damage.** The damage is dealt by the Pummeler: Relentless applies, and it is credited with a
+  kill.
+- **All the damage first, in the owner's order** (the Cataclysmic Blast pick, asked while two or more remain),
+  **then the pushes, the farthest victim first**, each exactly 2 inches straight away from where the Pummeler stood,
+  stopping on contact (`Movement.force_push`). A victim defeated by the damage is not pushed. The pushes happen
+  even if the Pummeler itself was defeated during the damage.
+- **A reload at the order prompt** loses the rest of the effect (class B), as for Cataclysmic Blast.
+
+Builder's rulings of 2026-12-08, Nar'Tak deck stage 6 (Hunter's Scenthound and Spotter; the owner may overturn).
+Spotter: "Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks against enemies
+within 6" of this unit." Code: `Movement.spotter_covers`, `Movement.los_opts_for`, `has_clear_charge_path`'s
+`ignore_units` and `validate_charge_destination` (`lua/movement.lua`), `Combat.validate_attack_geometry`; guarded
+by `spec/s203_spotter_spec.lua` and `spec/s203_spotter_bot_spec.lua`.
+- **Allies include the Scenthound itself.** The target must be an enemy of the attacker.
+- **"Within 6 inches" is plain rim distance** from a living Spotter of the attacker's side to the target, with no
+  line of effect (the units it ignores would cut it). A Spotter at 0 health or being defeated does not help. Read
+  when the charge or the shot is validated.
+- **Units only.** Ranged line of sight, the charge declaration's line of sight and the charge path ignore units;
+  husks, terrain (tall and short) and the table edge still block, and Obscuring still applies.
+- **The landing must be free**: a charge ending on another model or a husk is refused (the target is judged by
+  the charge's own contact rules).
+- **Charges and ranged attacks only**: a plain move, a melee attack and any other line-of-sight read are unchanged.
+
 ## Design calls
 
 At the table:

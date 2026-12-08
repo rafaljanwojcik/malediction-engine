@@ -630,7 +630,7 @@ if CARD_DB then
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        ctx.assert_eq(count, 217, "CARD_DB has 217 cards (184 base + 28 pack + 5 Nar'Tak)")
+        ctx.assert_eq(count, 219, "CARD_DB has 219 cards (184 base + 28 pack + 7 Nar'Tak)")
         local tarok = CARD_DB["Tarok Beast"]
         ctx.assert_true(tarok ~= nil, "Tarok Beast exists")
         ctx.assert_eq(tarok.stats.accuracy, 2, "Tarok Beast accuracy is 2")
@@ -645,8 +645,9 @@ if CARD_DB then
         end
         ctx.assert_eq(
             count,
-            134,
-            "SKILL_DB has 134 skills (110 base + 20 pack + Relentless + Disruptor + Stance + Rushdown)"
+            136,
+            "SKILL_DB has 136 skills (110 base + 20 pack + Relentless + Disruptor + Stance + Rushdown"
+                .. " + Tremor + Spotter)"
         )
         local ambush = SKILL_DB["Ambush"]
         ctx.assert_true(ambush ~= nil, "Ambush exists")
