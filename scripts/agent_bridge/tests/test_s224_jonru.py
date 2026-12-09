@@ -40,9 +40,7 @@ class TestExpropriateAndMastercraftKeys(unittest.TestCase):
         self.assertEqual(prompt_key(d), "mastercraft_mode")
         self.assertIn("JONRU'S MASTERCRAFT", PROMPT_HELP["mastercraft_mode"])
         self.assertIn("mastery", PROMPT_HELP["mastercraft_mode"])
-        self.assertEqual(
-            prompt_key(prompt(1, "action_select_spell_slot_mode", MODE)), "action_select_spell_slot_mode"
-        )
+        self.assertEqual(prompt_key(prompt(1, "action_select_spell_slot_mode", MODE)), "action_select_spell_slot_mode")
 
     def test_the_view_marks_both(self):
         src = (HERE.parents[1] / "lua" / "agent_view.lua").read_text(encoding="utf-8")
