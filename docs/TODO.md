@@ -179,12 +179,12 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-**Everlasting Heart's defeat: live look owed.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
-defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Owed: one
-live kill of a carrier wearing an item, with a capture of the chat line, the card in the hand zone, the husk, the
-item in the discard and the standee in its tray. Known and accepted: the tray standee's bar reads the max the unit
-died with (the Heart's +5 included) until the card is deployed again, as for any Max Health carrier; the carrier's
-item cards get the defeat sweep's single physical move (the Heart's own loop retried, S92).
+**Everlasting Heart's defeat: partly looked at live.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
+defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Seen live
+on 2026-12-09: a carrier killed by an attack, the defeat line, Echoing, the mastery and the card in its owner's hand.
+That scene gave the relic by script without a husk claim, so the relic's way back to the deck and the husk were not
+seen (with all four husks on the board no relic returns; `s220` F-D). Still owed: the same kill after a real claim, by
+a carrier wearing an item, with a capture of the husk, the item in the discard and the standee in its tray.
 
 **Loading overlay: live check owed.** Built and specced (`lua/loading.lua`, `spec/loading_overlay_spec.lua`);
 not yet seen in a live game: that it covers the menu on a fresh load and lifts when the menu is usable, covers the
@@ -286,12 +286,10 @@ on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 - Mad Jonru, Starving Maw: deck box `ec27f7`, CardIDs 18000 to 18031 in the official file, 92800 to 92831 after
   `fix_pack_card_ids.py`; terrain Deathshroud Mire. Units: Jonru's Collector, Abyssal Hybrid, Chimer
   Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian. All 17 cards built and the
-  seeker selectable (stage 13, [dev/jonru_deck_plan.md](dev/jonru_deck_plan.md)). Owed, live, by the session owner:
-  start a Clash with Mad Jonru on a seat (the panel row, the unpack: 30 cards in the deck, Malwat Cauldron and 20
-  echo, the 16 standees, the five Deathshroud Mire tokens), then the terrain capture
-  (`capture_terrain_fixture.py --seekers jonru`, merged with `gen_terrain_fixture.py --keep-existing`; until then the
-  harness borrows Vorendal's pieces through `Game.TERRAIN_STAND_INS`), the card playtest, Normal bots on the deck,
-  and games against Hard.
+  seeker selectable (stage 13, [dev/jonru_deck_plan.md](dev/jonru_deck_plan.md)). Done live on 2026-12-09: a Clash started with Mad Jonru from the menu (30 cards, Malwat Cauldron and 20 echo,
+  the standees, the five Deathshroud Mire tokens), one whole bot game on the table with no stall, the terrain capture
+  (`Game.TERRAIN_STAND_INS` is empty again), each card by hand in set-up scenes, and Normal bots headless. Left: the
+  owner's hot-seat game of Nar'Tak against Mad Jonru before any Workshop upload.
 - Work: card data for the 64 cards (names and texts are on the card images only), `CARD_ID_MAP` rows, both seekers
   in `SEEKER_LIST` and the selection panel, every new skill and spell (order: equipment, unit skills, legacies,
   spells), bot deck knowledge, and the harness's `seeker_decks.lua`.

@@ -161,7 +161,7 @@ through `Endgame.claim_relic` (it removes the husk), or free one with `Endgame.r
 12 seekers in five groups need 643); `seeker_decks.lua` regenerated (only the jonru block added; the box's 32 ids
 92800-92831 resolve to the 17 cards in the bag's counts; 16 models, scaleX 2.4 Jonru and the Librarian, 1.8 the
 Atrocity, 1.2 the rest); terrain borrowed from Vorendal (`Game.TERRAIN_STAND_INS`, the same five Deathshroud Mire
-tokens in the mod JSON) until the live capture (`capture_terrain_fixture.py` pairs jonru with vorendal); connector
+tokens in the mod JSON) until the live capture (done 2026-12-09, the stand-in row removed); connector
 `session.SEEKERS`, `decks.jonru`, `COMBOS["jonru"]`, DECKS.md. The harness's use counters now book deploys and
 equips. Headless matches (bot_match.py, Jonru on side A against jonru, vorendal, nartak, polinore, thundersteps): the
 reference runs, after the fix below, are Easy 24 games (Jonru 10 wins) and Normal 24 games (11 wins), with no stall,

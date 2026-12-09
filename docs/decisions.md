@@ -1090,7 +1090,8 @@ Mad Jonru deck stage 13, 2026-12-09 (the deck is selectable). Code: the `SEEKER_
 `session.SEEKERS`, `decks.jonru` and `COMBOS["jonru"]`. Guarded by `spec/s225_jonru_deck_spec.lua`.
 - **Terrain stand-in**: the box's Terrain bag holds Vorendal's five Deathshroud Mire tokens (texture URL and scale
   equal, token for token, in the mod JSON), so the harness and the connector's mirror world borrow Vorendal's live
-  capture until Jonru's own (`capture_terrain_fixture.py --seekers jonru`, the session owner's).
+  capture until Jonru's own. Captured live on 2026-12-09 and merged into `terrain_fixture.lua`; the stand-in row is
+  gone (`Game.TERRAIN_STAND_INS` is empty).
 - **One faction per card** (checked, no change): `CARD_DB` stores one `faction` string; Jonru's deck mixes Conclave
   and Legion rows, and the printed Jonru's Collector shows both marks while its row says Conclave. Only two readers
   exist. The bot's `PP.opp_answers` compares the opponent Seeker's faction with its `PP.PREVENT_CARDS` (Ward of
