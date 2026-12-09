@@ -180,7 +180,8 @@ the card; an action drop says "Not a spell card"; an unknown seeker or legacy si
 
 (checked, Nar'Tak stage 15, 2026-12-08: every place a seeker key is read, found by searching the whole repo for
 `ingor` and `liena`; amended in its fix round.) Do this after every card in the bag is supported (no `unsupported`
-row left), because the bot's auto-pick draws from the menu. Mad Jonru's values are given where they are known.
+row left), because the bot's auto-pick draws from the menu. Mad Jonru's values are given (done in his stage 13, S225,
+2026-12-09, following this list).
 
 0. **Cross-check the deck's cards** (step 0 above): `scripts/crosscheck_cards.py compare` with no unsettled row for
    any card of the box. Nar'Tak's fix round found Striga Hunter's Defense and Health swapped this way.
@@ -202,10 +203,10 @@ The engine (one row does most of it):
    - the bot's auto-pick (`Setup._auto_pick_bot_seekers` draws from `SEEKER_LIST`);
    - the teardown's refusal set (the box is never destroyed by a new game).
 2. **The panel's height** (`seekerPanel` in `Setup.init_ui`): a row is 28 + 3 spacing, a faction heading 20 + 3.
-   `spec/s210_nartak_deck_spec.lua` D2 computes the need from the XML: 612 for 11 seekers in five groups (the panel
-   is 615); a twelfth row needs 643. The seeker count is pinned in more places, all moved by a twelfth seeker: s210
-   D2 (12 rows = 11 seekers + Skip, 5 headings), s210 D4 (the auto-pick's pool, 10 = every seeker but the other
-   seat's, and the index it picks), `s87` (11 decks), and the docs below.
+   `spec/s225_jonru_deck_spec.lua` D2 computes the need from the XML: 643 for 12 seekers in five groups (the panel
+   is 646; 11 needed 612); a thirteenth row needs 674. The seeker count is pinned in more places, all moved by a
+   new seeker: s210 and s225 D2 (13 rows = 12 seekers + Skip, 5 headings), s210 and s225 D4 (the auto-pick's pool,
+   11 = every seeker but the other seat's, and the index it picks), `s87` (12 decks), and the docs below.
 3. **Every card in the box's Deck resolves** through `CARD_ID_MAP` to a `CARD_DB` row (`lua/card_id_map_overrides.lua`
    for the bag's own sheets). Mad Jonru's need `scripts/fix_pack_card_ids.py` to have patched the mod JSON BEFORE
    `gen_seeker_decks.py` (step 7) reads it: his box ships the official ids 18000-18031, which collide with older
@@ -228,15 +229,16 @@ The headless harness (`scripts/bot_match/`):
    only the new key should appear. `scripts/bot_match.py` takes its seeker list from that file, so a new seeker
    changes its seeded pairing draws (`rng.choice` over the list): a run made before it is not comparable seed for
    seed with one made after. Pass the old list with `--seekers` to reproduce an earlier baseline.
-8. **Terrain**: `scripts/capture_terrain_fixture.py` needs a `PAIRS` entry holding the key (with eleven seekers the
-   new one pairs with one already captured; `plan()` keeps each seeker once). The capture is LIVE (the session
+8. **Terrain**: `scripts/capture_terrain_fixture.py` needs a `PAIRS` entry holding the key (with an odd count the
+   new one pairs with one already captured; `plan()` keeps each seeker once; Mad Jonru pairs with Vorendal). The capture is LIVE (the session
    owner's): `python scripts/capture_terrain_fixture.py --seekers <key> --out scripts/cache/terrain_fixture_<key>.json`,
    then `python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture_<key>.json --keep-existing` (the other
    seekers' blocks are kept word for word, and the file's header then names which seekers came from which capture).
    Until then a box whose tokens equal another box's can borrow its pieces: `Game.TERRAIN_STAND_INS` in
-   `scripts/bot_match/game.lua` (Nar'Tak borrowed Auric's until his capture of 2026-12-08; the table is empty now;
-   Mad Jonru would be `"vorendal"`), read through `Game.terrain_of` by the harness and the connector's mirror world;
-   remove the row once the capture is in (`s87` checks that every deck has its own capture and the table is empty).
+   `scripts/bot_match/game.lua` (Nar'Tak borrowed Auric's until his capture of 2026-12-08; Mad Jonru borrows
+   `"vorendal"`'s since 2026-12-09, his tokens being the same five), read through `Game.terrain_of` by the harness and the connector's mirror world;
+   remove the row once the capture is in (`s87` checks that every deck but jonru has its own capture and that the
+   table holds only jonru's row: move that test back to "empty" with the capture).
 9. **Do not add the key to `V.SEEKERS` in `scripts/bot_match/value.lua`**: those are the learned value model's
    one-hot inputs, trained on the first ten; a new seeker reads as all zeros there. Its deck-profile inputs `p_own_*`
    / `p_opp_*` are worse: the model's `profiles.lua` has no row for it, so for the look-ahead seat they are absent,
@@ -252,15 +254,16 @@ The connector (`scripts/agent_bridge/`):
     to rewrite `DECKS.md`; `test_r16` caps the file's size (raise it by the new guide's bytes).
 
 Specs and tests:
-13. `spec/s87_bot_match_smoke_spec.lua` pins the deck count (11) and that no deck borrows terrain (add the new key to
-    that test while it does);
-    `spec/s210_nartak_deck_spec.lua` is the pattern for the new deck's own spec (menu row, handlers, auto-pick pool,
+13. `spec/s87_bot_match_smoke_spec.lua` pins the deck count (12) and which deck borrows terrain (jonru, until its
+    capture);
+    `spec/s210_nartak_deck_spec.lua` (and `spec/s225_jonru_deck_spec.lua`) is the pattern for the new deck's own spec (menu row, handlers, auto-pick pool,
     the confirm's GUID, the bag's counts, the real unpack's legacy / echo / Seeker); `scripts/agent_bridge/tests/
     test_seeker_deck_tools.py` checks that the menu, the harness, `session.SEEKERS` and the tags' `decks` name the
     same seekers.
 14. Docs: the key lists in `docs/dev/driving_the_game.md` (Step 0 and the seeker table) and `docs/TODO.md`; the
-    seekers line of `docs/release/workshop_description.md` ("Seekers: the ten before Fury and Dread, and Nar'Tak
-    Bluebane"); the seeker count in `docs/architecture/game_sequence.md` (step 3, "11 seekers").
+    seekers line of `docs/release/workshop_description.md` ("Seekers: the ten before Fury and Dread, Nar'Tak
+    Bluebane and Mad Jonru, Starving Maw"); the seeker count in `docs/architecture/game_sequence.md` (step 3, "12
+    seekers").
 
 Live (the session owner's): start a game the way a player does with the new seeker on a seat, check the panel row,
 the unpack (the deck count, the Seeker and legacy slots, the starting echo, the standees on the tray, the terrain on

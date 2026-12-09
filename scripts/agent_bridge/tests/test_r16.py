@@ -648,8 +648,9 @@ class TestHandbookAndDecks(unittest.TestCase):
         self.assertLessEqual(len(hb.encode("utf-8")), 36355)
         # Nar'Tak stage 15 (2026-12-08): the eleventh guide (nartak, 4204 bytes) took the file from 28813 to 33017;
         # its fix round's corrections (Disruptor, Relentless, Triumph, Spotter, rng 0) to 33229. The cap keeps the
-        # old slack of 569 bytes.
-        self.assertLessEqual(len(dk.encode("utf-8")), 33798)
+        # old slack of 569 bytes. Mad Jonru stage 13 (2026-12-09): the twelfth guide (jonru, every card of the deck,
+        # 5696 bytes) took it to 38956; the same slack.
+        self.assertLessEqual(len(dk.encode("utf-8")), 39525)
         for s in (
             "`wait_for_turn` is `wait`",
             "Entrap the",
@@ -675,6 +676,18 @@ class TestHandbookAndDecks(unittest.TestCase):
         ):
             self.assertIn(s, nartak, s)
         self.assertNotIn("with every attachment it had", nartak)
+        # Mad Jonru stage 13 (2026-12-09): the twelfth guide says what the built rulings say (docs/decisions.md)
+        jonru = dk.split("## jonru", 1)[1].split("\n## ", 1)[0]
+        for s in (
+            "Seeker: **Mad Jonru, Starving Maw** (hp 18, spd 5, rng 0, def 12)",
+            "a Seeker may be chosen, first or other",
+            "it cannot answer your own spell",
+            "a prompt before a cast is committed never names the card",
+            "never DEF or HP",
+            "a graze (not a hit, not a critical graze)",
+            "A reaction-only swift is cancelled but not replayed",
+        ):
+            self.assertIn(s, jonru, s)
 
 
 class TestLuaRound16Fields(unittest.TestCase):

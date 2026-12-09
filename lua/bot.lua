@@ -36801,6 +36801,27 @@ do
             if ctx.item_name ~= nil then
                 table.insert(parts, tostring(ctx.item_name))
             end
+            -- S225 (Mad Jonru stage 13, found by the headless matches): Whispers from the Epitaph's reveal asks the
+            -- opponent one prompt per card, back to back, and a reveal moves no card, so each next prompt read as
+            -- the engine refusing the last answer (answer #2 sent to the second prompt, ... then stuck). The cards
+            -- revealed so far tell the questions apart.
+            if type(ctx.data) == "table" and type(ctx.data.revealed) == "table" then
+                table.insert(parts, "revealed:" .. #ctx.data.revealed)
+            end
+            -- S225 fix round (review): the card that asks and its step (Templates.ability_choice's context.source /
+            -- card_name, data.step), so two different cards' prompts (or two steps of one) back to back at one seat
+            -- are two questions. A refused answer re-raises a copy of the same context, so the key is unchanged and
+            -- the watchdog still steps on. Only plain values: a table's address would differ on a rebuilt prompt.
+            -- Only ability_choice (its one raiser re-raises a refusal as a copy): other types' contexts are not
+            -- walked here.
+            if ty == "ability_choice" then
+                local step = type(ctx.data) == "table" and ctx.data.step or nil
+                for _, v in ipairs({ { "src", ctx.source }, { "card", ctx.card_name }, { "step", step } }) do
+                    if type(v[2]) == "string" or type(v[2]) == "number" then
+                        table.insert(parts, v[1] .. ":" .. tostring(v[2]))
+                    end
+                end
+            end
         end
         table.insert(parts, Bot.fingerprint())
         return table.concat(parts, "|")

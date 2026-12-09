@@ -275,7 +275,7 @@ any harness measurement that involves husk claims.
 ## Content
 
 **Fury and Dread: the two new seekers.** The official update of 11 November 2026 added two seeker decks. Nar'Tak is
-on the engine's seeker list since 2026-12-08; Mad Jonru is not yet (plays by hand only).
+on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 - Nar'Tak Bluebane: deck box `c6c7e7`, CardIDs 18100 to 19700, terrain Astarian Pathways. Units: Knight of the
   Takras, Hunter's Scenthound, Striga Hunter, Helena Bane of the Striga, Anga Pummeler, Anga Ravager, Ka'Raa Eyes
   of Avakra. All 17 cards built and the seeker selectable (stage 15, [dev/nartak_deck_plan.md](dev/nartak_deck_plan.md)).
@@ -285,7 +285,13 @@ on the engine's seeker list since 2026-12-08; Mad Jonru is not yet (plays by han
   the card playtest, Normal bots on the deck, and games against Hard.
 - Mad Jonru, Starving Maw: deck box `ec27f7`, CardIDs 18000 to 18031 in the official file, 92800 to 92831 after
   `fix_pack_card_ids.py`; terrain Deathshroud Mire. Units: Jonru's Collector, Abyssal Hybrid, Chimer
-  Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian.
+  Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian. All 17 cards built and the
+  seeker selectable (stage 13, [dev/jonru_deck_plan.md](dev/jonru_deck_plan.md)). Owed, live, by the session owner:
+  start a Clash with Mad Jonru on a seat (the panel row, the unpack: 30 cards in the deck, Malwat Cauldron and 20
+  echo, the 16 standees, the five Deathshroud Mire tokens), then the terrain capture
+  (`capture_terrain_fixture.py --seekers jonru`, merged with `gen_terrain_fixture.py --keep-existing`; until then the
+  harness borrows Vorendal's pieces through `Game.TERRAIN_STAND_INS`), the card playtest, Normal bots on the deck,
+  and games against Hard.
 - Work: card data for the 64 cards (names and texts are on the card images only), `CARD_ID_MAP` rows, both seekers
   in `SEEKER_LIST` and the selection panel, every new skill and spell (order: equipment, unit skills, legacies,
   spells), bot deck knowledge, and the harness's `seeker_decks.lua`.

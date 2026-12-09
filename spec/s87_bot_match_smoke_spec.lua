@@ -60,8 +60,8 @@ describe("S87 bot match harness", function()
                     end
                 end
             end
-            -- Nar'Tak stage 15 (2026-12-08): the eleventh deck, nartak
-            assert.are.equal(11, n)
+            -- Nar'Tak stage 15 (2026-12-08): the eleventh deck, nartak; Mad Jonru stage 13 (2026-12-09): the twelfth
+            assert.are.equal(12, n)
         end)
 
         it("every seeker has its five live-captured terrain pieces, each resolving CARD_DB", function()
@@ -78,13 +78,19 @@ describe("S87 bot match harness", function()
             end
         end)
 
-        it("no seeker borrows terrain today: every deck has its own live capture", function()
-            -- Nar'Tak stage 15 fix round: nartak was captured live (2026-12-08); its stand-in row is gone and the
-            -- mechanism stays, empty, for the next deck
-            assert.are.same({}, Game.TERRAIN_STAND_INS)
+        it("only jonru borrows terrain today (Vorendal's); every other deck has its own live capture", function()
+            -- Nar'Tak stage 15 fix round: nartak was captured live (2026-12-08); its stand-in row is gone.
+            -- Mad Jonru stage 13 (2026-12-09): jonru borrows Vorendal's five Deathshroud Mire pieces (the same tokens
+            -- in the mod) until its live capture; then remove the row and this exception.
+            assert.are.same({ jonru = "vorendal" }, Game.TERRAIN_STAND_INS)
             for key in pairs(Game.DECKS) do
-                assert.is_table(Game.TERRAIN[key], key .. " has no live capture")
-                assert.are.equal(Game.TERRAIN[key], Game.terrain_of(key))
+                if key == "jonru" then
+                    assert.is_nil(Game.TERRAIN[key])
+                    assert.are.equal(Game.TERRAIN.vorendal, Game.terrain_of(key))
+                else
+                    assert.is_table(Game.TERRAIN[key], key .. " has no live capture")
+                    assert.are.equal(Game.TERRAIN[key], Game.terrain_of(key))
+                end
             end
             assert.is_nil(Game.terrain_of("no_such_seeker"))
         end)

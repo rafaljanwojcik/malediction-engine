@@ -59,6 +59,9 @@ class TestSeekerLists(unittest.TestCase):
         menu = [s["key"] for s in gen_seeker_decks.read_seeker_list(gen_seeker_decks.SETUP_LUA)]
         self.assertIn("nartak", menu)
         self.assertEqual(menu.index("nartak"), menu.index("ingor") + 1)
+        # Mad Jonru stage 13: the twelfth seeker, in the Conclave group after Londriel
+        self.assertIn("jonru", menu)
+        self.assertEqual(menu.index("jonru"), menu.index("londriel") + 1)
         self.assertEqual(sorted(menu), sorted(harness_keys()))
         self.assertEqual(sorted(menu), list(session.SEEKERS))
         tags = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8"))
@@ -76,6 +79,10 @@ class TestSeekerLists(unittest.TestCase):
         self.assertEqual(sorted(kept), sorted(harness_keys()))
         self.assertEqual(
             [("nartak", "auric", ("player1",))], capture_terrain_fixture.plan(capture_terrain_fixture.PAIRS, {"nartak"})
+        )
+        self.assertEqual(
+            [("jonru", "vorendal", ("player1",))],
+            capture_terrain_fixture.plan(capture_terrain_fixture.PAIRS, {"jonru"}),
         )
 
 

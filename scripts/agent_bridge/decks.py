@@ -133,6 +133,48 @@ COMBOS = {
         "move after it defeats an enemy, a Dire defeat too). Chaotic Bargain (2): odd, discard and draw (Cursed "
         "Resolve +2 echo); even, draw two.",
     ],
+    # Mad Jonru stage 13 (2026-12-09): the rulings of docs/decisions.md, "Mad Jonru deck stages 0-2" to "11-12"
+    "jonru": [
+        "Banish engine: Necrophage (Jonru, as he activates: banish a unit card from any discard pile, he gains its "
+        "abilities for that activation) and Graft (1 AP, Jonru or a Chimer Fleshgrafter: banish a unit card from your "
+        "hand or discard pile; another ally you own within 3 inches with line of effect, an exhausted one too, takes "
+        "one action of up to 1 AP with one of its stats or abilities). ACC, POW or RNG make an attack and SPD a move, "
+        "the stat replacing the ally's printed value (its modifiers still apply); never DEF or HP; an AP ability of up "
+        "to 1 AP is that action; any other ability is held for one action. A Seeker card is not a unit card here.",
+        "Each banish of yours in the action phase (Necrophage, Graft, Body Harvest, Expropriate, Reclaim Spell) heals "
+        "an ally you own 2 through Malwat Cauldron's Salvage the Flesh, once per banish. A Jonru's Collector defeated "
+        "or banished from any pile in the action phase gives its owner 2 echo (Echoing; both at once pay once).",
+        "Malwat Cauldron (legacy, 20 echo): Feverish Study draws a third card each refresh phase; with 2 or fewer unit "
+        "cards in your discard pile after the draws you must discard a card.",
+        "Mill: as an enemy engaged with a Corpseleech activates, its owner discards the top 2 cards of their deck, and "
+        "loses 2 echo if a spell was among them (per Corpseleech). Tormented Head: a graze (not a hit, not a critical "
+        "graze) scored against its bearer discards the attacker's owner's top 2, also when that graze defeats it; "
+        "enemies within 6 inches get -3 ACC (Aura of Fear 3; with Vorendal's 2 the -3 applies once).",
+        "Kills: Experiment 2, Alekia's attack or ability (never a spell) defeating an enemy draws a card once per "
+        "activation, and in your own unit's activation allows an extra channel. Epitaph Librarian: an enemy defeated "
+        "in its activation lets you play a basic or elite spell (not a reaction-only swift) from that enemy's owner's "
+        "discard pile, echo paid, outside the one-channel limit; it is banished after. Chimer Fleshgrafter: +2 echo "
+        "per enemy defeated in its activation.",
+        "Preserved Atrocity (6; POW 6/3, HP 18) is Drained: always deployed exhausted, the deploy phase included. "
+        "Chimer Improvement (3, swift): an ally gains Resistance 2 or Berserk 2 for this activation. Body Harvest (2, "
+        "swift): banish your unit defeated this activation from your discard pile, then you may take a unit of its "
+        "rank or sharing an ability from your deck (revealed; the deck is shuffled).",
+        "Lobotomy (3, swift): as any player chooses a unit to activate, a non-Seeker enemy loses all its abilities, "
+        "printed, item and granted (also ones it gains later), until that activation ends; Spell Immunity may ignore "
+        "it. Whispers from the Epitaph (3; X = the cards in your discard pile when it resolves): look at your top X "
+        "and keep one, or the opponent reveals X cards of their choice from hand and you may make them discard one.",
+        "Expropriate (5, swift) answers an opponent's spell only (it cannot answer your own spell): banish a card of "
+        "that spell's rank from your discard pile; the spell is cancelled (its echo stays spent) and you may replay "
+        "it free with your own choices (a channel replay is an extra channel, also in the enemy's activation); the "
+        "card goes back to its owner's discard pile. A reaction-only swift is cancelled but not replayed.",
+        "Jonru's Mastercraft (3): an ally you own (a Seeker may be chosen, first or other: it returns to its Seeker "
+        "zone and the opponent gains its cost) and any other allies you own within 3 inches with line of effect are "
+        "defeated for real (mastery to the opponent for each); a unit from your deck costing up to their total printed "
+        "cost is deployed free in the first ally's place with the attachments it can carry; the deck is shuffled "
+        "anyway.",
+        "Hidden information: a prompt before a cast is committed never names the card (the other seat reads 'Waiting "
+        "for the other player'); Mastercraft's deck pick and the card Whispers keeps are not named to the opponent.",
+    ],
     "liena": [
         "Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack "
         "(+1 POW this activation).",

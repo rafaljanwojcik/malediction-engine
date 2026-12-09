@@ -75,7 +75,8 @@ describe("S210 Nar'Tak deck: the seeker menu", function()
         assert.are.equal(1, primal_headings)
     end)
 
-    it("D2. the panel is tall enough for its rows (11 seekers, five factions)", function()
+    -- Mad Jonru stage 13 (2026-12-09): a twelfth seeker; D2 and D4 count it (spec/s225_jonru_deck_spec.lua D2, D4)
+    it("D2. the panel is tall enough for its rows (12 seekers, five factions)", function()
         local xml = Setup.init_ui()
         local h = tonumber(xml:match('<Panel id="seekerPanel"%s+height="(%d+)"'))
         -- the VerticalLayout's children: title 30, header 24, a heading of 20 per faction, a row of 28 per
@@ -87,7 +88,7 @@ describe("S210 Nar'Tak deck: the seeker menu", function()
         for _ in xml:gmatch('fontSize="13" fontStyle="Bold" alignment="MiddleLeft" preferredHeight="20"') do
             headings = headings + 1
         end
-        assert.are.equal(12, rows) -- 11 seekers + Skip
+        assert.are.equal(13, rows) -- 12 seekers + Skip
         assert.are.equal(5, headings)
         local children = 2 + headings + rows + 2
         local need = 30 + 24 + 20 * headings + 28 * rows + 6 + 36 + 3 * (children - 1) + 20
@@ -103,7 +104,7 @@ describe("S210 Nar'Tak deck: the seeker menu", function()
         assert.are.equal("nartak", Setup.get_seeker_selection().blue)
     end)
 
-    it("D4. the bot's auto-pick draws from all eleven seekers but the other seat's, nartak included", function()
+    it("D4. the bot's auto-pick draws from all twelve seekers but the other seat's, nartak included", function()
         State.bot_players = { player2 = true }
         Setup.select_seeker("red", "sigrith")
         local real_random = math.random
@@ -119,7 +120,7 @@ describe("S210 Nar'Tak deck: the seeker menu", function()
         local ok, picked = pcall(Setup._auto_pick_bot_seekers)
         math.random = real_random -- luacheck: ignore 122
         assert.is_true(ok, tostring(picked))
-        assert.are.same({ 10 }, sizes)
+        assert.are.same({ 11 }, sizes)
         assert.are.equal("nartak", picked.blue)
         assert.are.equal("nartak", Setup.get_seeker_selection().blue)
         assert.are.equal(1, lines_with("plays Nar'Tak Bluebane."))

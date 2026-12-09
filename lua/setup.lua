@@ -112,6 +112,7 @@ local SEEKER_LIST = {
     { key = "morrida", name = "Countess Morrida", faction = "fallen", guid = "46ea36" },
     { key = "polinore", name = "Polinore, Prime Archivist", faction = "spheres", guid = "57ae15" },
     { key = "londriel", name = "Londriel, Spellwarden", faction = "spheres", guid = "7b0cef" },
+    { key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" },
     { key = "griza", name = "Griza, Lingering Wound", faction = "neutral", guid = "0fe141" },
     { key = "liena", name = "Liena, Who Dreams", faction = "neutral", guid = "4f1d07" },
 }
@@ -1976,8 +1977,8 @@ end
 function Setup.init_ui()
     local xml = {
         '<Panel id="seekerPanel"',
-        -- 11 seekers in five faction groups need 612 (spec/s210_nartak_deck_spec.lua D2).
-        '    height="615" width="560"',
+        -- 12 seekers in five faction groups need 643 (spec/s225_jonru_deck_spec.lua D2; 11 needed 612).
+        '    height="646" width="560"',
         '    rectAlignment="MiddleCenter" offsetXY="0 30"',
         '    color="#1a1a2eEE" outline="#4a4a6a"',
         '    padding="10" active="false"',

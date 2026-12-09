@@ -228,8 +228,10 @@ end
 ---bag holds the same tokens (same texture URL and scale per token, measured in the mod JSON): `{ <key> = <lender> }`.
 ---Add a row for a new deck until `scripts/capture_terrain_fixture.py --seekers <key>` and
 ---`scripts/gen_terrain_fixture.py ... --keep-existing` have written that seeker into terrain_fixture.lua, then
----remove it. Empty since the Nar'Tak capture (2026-12-08; its stand-in was Auric). Mad Jonru's would be "vorendal".
-Game.TERRAIN_STAND_INS = {}
+---remove it. Nar'Tak borrowed Auric's until his capture (2026-12-08). Mad Jonru stage 13 (2026-12-09): the Mad
+---Jonru box's Terrain bag holds Vorendal's five Deathshroud Mire tokens (texture URL and scaleX equal, token for token,
+---in the mod JSON), so it borrows Vorendal's capture until its own.
+Game.TERRAIN_STAND_INS = { jonru = "vorendal" }
 
 ---A seeker box's five terrain pieces: its live capture, else its stand-in's.
 ---@param key string a SEEKER_LIST key

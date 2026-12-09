@@ -98,6 +98,8 @@ PAIRS = [
     ("griza", "liena"),
     # Nar'Tak stage 15: eleven seekers, so the new one pairs with one already captured (kept once, from its first pair)
     ("nartak", "auric"),
+    # Mad Jonru stage 13: the twelfth, paired with Vorendal (its terrain stand-in, captured already)
+    ("jonru", "vorendal"),
 ]
 
 DUMP = r"""
