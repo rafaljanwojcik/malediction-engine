@@ -244,3 +244,39 @@ describe("S164 SI -- Spell Immunity against no-target swifts", function()
         end
     end)
 end)
+
+-- Review fix round (REV76 item 5): the cast line is said at dispatch (Spells.announce_cast, playtest fix B) -- with
+-- the targets as DISPATCHED, after the Spell Immunity gate: a unit that ignored the spell is not named.
+describe("S164 CL -- the channel door's cast line names only what was dispatched", function()
+    it(
+        "CL-1. Twin Flames on an immune Londriel (ignores) and a Raider: the line names the Raider only, once",
+        function()
+            card_unit("L", "player1", { 0, 1, 0 }, LONDRIEL)
+            card_unit("R", "player1", { 2, 1, 0 }, RAIDER)
+            card_unit("C", "player2", { 0, 1, 6 }, RAIDER)
+            activate("C")
+            State.players.player2.hand = { "Twin Flames" }
+            State.players.player2.echo = 20
+            local asked = immunity(true)
+            local got = nil
+            Spells.play_spell("player2", "Twin Flames", { "L", "R" }, function(r)
+                got = r
+            end)
+            assert.is_true(got ~= nil and got.valid == true, "cast refused: " .. tostring(got and got.reason) .. chat())
+            assert.are.same({ "L" }, asked, "Londriel was asked: " .. chat())
+            assert.are.equal(12 - 2, State.units.R.health, "the Raider took the spell: " .. chat())
+            local lines = {}
+            for _, s in ipairs(said) do
+                if s:find("casts Twin Flames", 1, true) then
+                    lines[#lines + 1] = s
+                end
+            end
+            assert.are.equal(1, #lines, chat())
+            assert.truthy(lines[1]:find("on " .. RAIDER, 1, true), lines[1])
+            assert.is_nil(
+                lines[1]:find(LONDRIEL, 1, true),
+                "the unit that ignored the spell is not named: " .. lines[1]
+            )
+        end
+    )
+end)

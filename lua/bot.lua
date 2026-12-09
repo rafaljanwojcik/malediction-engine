@@ -21833,18 +21833,8 @@ do
         end
         -- S127 (rule key "claim_must"; RB July 2026 p16, FAQ p14 RELICS: a
         -- claim is mandatory): no generic Pass behind an offered claim.
+        -- (Playtest fix J: a compelled unit pick keeps its generic "cancel" here -- see Bot.without_compelled_cancel.)
         local generic = Bot.GENERIC[d.type] or {}
-        -- Playtest fix (J): a compelled unit pick (Tremor's order, a mandatory spell target) paints no Cancel and
-        -- the engine refuses one (Phases._prompt_spell_target re-raises it), so the list (the console's ans(), the
-        -- agent's rows) does not offer it while the policy has a pick to give.
-        if
-            d.type == "action_select_spell_target"
-            and type(d.context) == "table"
-            and d.context.mandatory
-            and #out > 0
-        then
-            generic = {}
-        end
         if d.type == "relic_claim" and Bot.tuned(d.player_key, "claim_must") then
             for _, a in ipairs(out) do
                 if type(a.value) == "table" and a.value.unit_id ~= nil then
@@ -21880,6 +21870,40 @@ do
             for _, a in ipairs(Bot._first_option_answers(d)) do
                 table.insert(out, a)
             end
+        end
+        return out
+    end
+
+    ---Playtest fix (J), review fix: a compelled unit pick (Tremor's order, a mandatory spell target) paints no
+    ---Cancel and the engine refuses one (Phases._prompt_spell_target re-raises it; after _bounded_reraise's cap it
+    ---gives up through on_cancel). The bot's OWN list (Bot.decision_answers) keeps the generic "cancel" last: after a
+    ---refused pick it is the watchdog's exit (Bot.tick moves down the list; with nothing left the seat reads
+    ---"stuck"). The rows a player picks from -- the console's ans() (scripts/play_console/shapes.lua S.offered) and
+    ---the agent's options (agent_view.lua AB.C.offered) -- leave it out, while the list has another answer to give
+    ---(with none it stays: the only exit). Any other prompt: `list` unchanged.
+    ---@param d table|nil the decision
+    ---@param list table[]|nil the answers
+    ---@return table[]|nil
+    function Bot.without_compelled_cancel(d, list)
+        if
+            not (
+                type(d) == "table"
+                and d.type == "action_select_spell_target"
+                and type(d.context) == "table"
+                and d.context.mandatory
+                and type(list) == "table"
+            )
+        then
+            return list
+        end
+        local out = {}
+        for _, a in ipairs(list) do
+            if not (type(a) == "table" and a.value == "cancel" and a.label == "generic") then
+                out[#out + 1] = a
+            end
+        end
+        if #out == 0 then
+            return list
         end
         return out
     end

@@ -109,7 +109,13 @@ end
 ---its dead generic fallbacks at an action menu (`is_dead`: recorder.lua R.is_dead_answer -- "first target",
 ---"first target (list)", ...; the engine refuses every one of them there, and pick() would deliver them
 ---past the refusal guard). Other prompts keep their fallbacks (a target picker's "first target" is real).
+---A compelled unit pick (Tremor's order, a mandatory spell target) lists no generic cancel while it has another
+---answer (Bot.without_compelled_cancel, the same rule as the agent's rows; the bot's own list keeps it).
 function S.offered(decision, answers, is_dead)
+    local bot = rawget(_G, "Bot")
+    if type(bot) == "table" and bot.without_compelled_cancel then
+        answers = bot.without_compelled_cancel(decision, answers)
+    end
     if not (decision and decision.type == "action_choose_action" and is_dead) then
         return answers
     end

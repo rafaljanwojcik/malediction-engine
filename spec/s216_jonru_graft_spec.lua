@@ -975,6 +975,53 @@ describe("S216 PT -- playtest fixes", function()
         end
     end)
 
+    -- Review fix round (REV76 item 5): the census pinned whole -- a name dropped or added goes red.
+    it("PT-C2. the inert passives are exactly the census; Dash is not offered, Spell Strike still is", function()
+        local names = {}
+        for name, v in pairs(APSkills.GRAFT_INERT_PASSIVES) do
+            assert.is_true(v, name)
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        assert.are.same({
+            "Bestow Regeneration",
+            "Command Beast",
+            "Dash",
+            "Decaying",
+            "Dire",
+            "Drained",
+            "Draining Presence",
+            "Empower Spell",
+            "Essence Binder",
+            "Frenzied",
+            "Mind Drain",
+            "Necrophage",
+            "Noxious Fumes",
+            "Rally",
+            "Reclaim Spell",
+            "Regeneration",
+            "Single Minded",
+            "Stance",
+            "Syphon",
+            "Undertaker",
+            "Unleash",
+            "Witchcraft",
+        }, names)
+        local function keys(name)
+            local out = {}
+            for _, u in ipairs(APSkills.graft_uses(name)) do
+                out[u.key] = u.kind
+            end
+            return out
+        end
+        assert.is_nil(keys(RAIDER)["skill:Dash"], "Dash: during this unit's activation")
+        -- passives that act on the ally's action stay offered
+        assert.are.equal("passive", keys("Conclave Artillerist")["skill:Spell Strike"], "Spell Strike")
+        assert.are.equal("passive", keys("Anga Ravager")["skill:Relentless"], "Relentless")
+        assert.are.equal("passive", keys(COLLECTOR)["skill:Echoing"], "Echoing")
+        assert.are.equal("passive", keys(HYBRID)["skill:Invigorated"], "Invigorated")
+    end)
+
     it(
         "PT-D. two wounded allies: Salvage the Flesh's pick resolves at the banish, before the granted action",
         function()
@@ -1007,6 +1054,92 @@ describe("S216 PT -- playtest fixes", function()
             assert.are.equal("action_choose_action", pending_type(), "back to Jonru's menu: " .. chat())
         end
     )
+
+    -- Review fix (REV76 item 2): the grant entry was written only once the Salvage pick resolved, so a reload AT the
+    -- pick had no open Graft entry and Flow's sweep said nothing about the lost action.
+    it(
+        "PT-D3. a reload at Salvage the Flesh's pick: the default heal lands, the lost Graft action is said once",
+        function()
+            local store, n = {}, 0
+            local function deep(v)
+                if type(v) ~= "table" then
+                    return v
+                end
+                local out = {}
+                for k, x in pairs(v) do
+                    out[k] = deep(x)
+                end
+                return out
+            end
+            stub(_G.JSON, "encode", function(v)
+                n = n + 1
+                store["S216#" .. n] = deep(v)
+                return "S216#" .. n
+            end)
+            stub(_G.JSON, "decode", function(key)
+                return store[key] and deep(store[key]) or nil
+            end)
+            board({ ATROCITY })
+            State.players.player1.legacy_card = "Malwat Cauldron"
+            EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+            State.units.jr.health = 10
+            State.units.cl.health = 3
+            door()
+            walk("discard", ATROCITY, "stat:pow", "cl")
+            assert.are.equal("ability_choice", pending_type(), chat())
+            assert.are.equal("Salvage the Flesh", State.pending_decision.context.source)
+            local default = State.pending_decision.context.default
+            local before = State.units[default].health
+            local saved = onSave()
+            Flow._record = nil
+            Events.restore(PRISTINE_EVENTS)
+            EffectRegistry.reset()
+            State.init()
+            said = {}
+            onLoad(saved)
+            assert.are.equal(before + 2, State.units[default].health, "the pick's default heal: " .. chat())
+            local lost = 0
+            for _, s in ipairs(said) do
+                if s:find("Graft action", 1, true) then
+                    lost = lost + 1
+                    assert.truthy(s:find("Reloaded: Red's Graft action grant was abandoned.", 1, true), s)
+                end
+            end
+            assert.are.equal(1, lost, "the lost action is said once: " .. chat())
+            assert.are_not.equal("action_granted_attack_target", pending_type(), "no granted action after the reload")
+            assert.are.equal(3, Combat.effective_stat("cl", "pow_hit"), "no POW lease left on the ally")
+        end
+    )
+
+    -- Review (REV76 "D inline"): the Salvage pick answered inline (an auto-resolver) -- salvage_then runs the grant
+    -- at once.
+    it("PT-D4. Salvage's pick answered inline (auto-resolver): the granted action still follows", function()
+        board({ ATROCITY })
+        State.players.player1.legacy_card = "Malwat Cauldron"
+        EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+        State.units.jr.health = 10
+        State.units.cl.health = 3
+        door()
+        -- walk up to the ally pick by hand, then let the auto-resolver answer the Salvage pick inline
+        assert.are.equal("action_select_spell_slot_mode", pending_type(), chat())
+        State.resolve_decision({ card_name = "discard" })
+        State.resolve_decision({ card_name = ATROCITY })
+        State.resolve_decision({ card_name = "stat:pow" })
+        local seen = {}
+        State._decision_auto_resolver = function(d)
+            seen[#seen + 1] = d.type
+            if d.type == "ability_choice" then
+                return { key = "cl" }
+            end
+            State._decision_auto_resolver = nil
+            return nil
+        end
+        local ok, err = pcall(State.resolve_decision, { target_id = "cl" })
+        assert(ok, err)
+        assert.are.equal(5, State.units.cl.health, chat())
+        assert.are.equal("ability_choice", seen[1])
+        assert.are.equal("action_granted_attack_target", seen[2], table.concat(seen, ",") .. " | " .. chat())
+    end)
 
     it("PT-D2. one wounded ally: healed at once, then the granted action (unchanged)", function()
         board({ ATROCITY })

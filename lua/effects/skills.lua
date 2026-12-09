@@ -3346,6 +3346,8 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     local recall_pushed = ResolutionStack ~= nil and ResolutionStack.push(recall_frame) == true
     -- S73: what the resolver was actually handed (the payload's dispatched_targets).
     local recall_dispatched = nil
+    -- Review fix (REV76 item 3): the cast line is said at dispatch (Spells.announce_cast); the resolved event skips it.
+    local recall_announced = false
 
     -- Everything below the resolver is the CAST TAIL, and it must not run
     -- until the effect has actually finished. Two things here can suspend:
@@ -3498,6 +3500,7 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
             dispatched_targets = recall_dispatched or {},
             trigger_context = nil,
             affected = Spells.affected_of(recall_frame),
+            announced = recall_announced or nil,
         }, banish_tail)
     end
 
@@ -3584,6 +3587,16 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         -- multi-step picker; see the matching note in phases.lua.
         local function dispatch(dispatch_targets)
             recall_dispatched = Spells._copy_targets(dispatch_targets)
+            -- the cast line as the effect begins (the channel and proactive swift doors' rule), with the targets as
+            -- dispatched -- after the Spell Immunity gate
+            if Spells.announce_cast then
+                recall_announced = Spells.announce_cast({
+                    player_key = caster_pk,
+                    card_name = spell_name,
+                    targets = spell_targets,
+                    dispatched_targets = recall_dispatched,
+                })
+            end
             if is_swift_effect then
                 SpellsSwift.resolve_swift_effect(def, spell_name, dispatch_targets, caster_pk, nil, finish_recall)
                 return
@@ -4461,11 +4474,17 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
             pcall(Bridge.discard_hand_card_by_name, pk, card, { to_banish = true })
         end
     end
-    -- (D) the grant waits for Salvage the Flesh's pick, when the banish raised one (ev.salvage_then)
+    -- (D) the grant waits for Salvage the Flesh's pick, when the banish raised one (ev.salvage_then). Its entry is
+    -- written NOW, `skipped` (nothing drains it) and not `closed`: a reload at the pick finds an open Graft grant, and
+    -- Flow.settle_logical's sweep says the action was lost (review fix, REV76 item 2).
+    act.granted_actions = act.granted_actions or {}
+    local g = { use = use.key, card = card }
+    local entry =
+        { unit_id = ally_id, door = "graft", label = "GRAFT", source = APSkills.GRAFT, graft = g, skipped = true }
+    table.insert(act.granted_actions, entry)
     local function drive()
-        act.granted_actions = act.granted_actions or {}
-        local g = { use = use.key, card = card }
-        local entry = { unit_id = ally_id, door = "graft", label = "GRAFT", source = APSkills.GRAFT, graft = g }
+        -- a stat use is driven as an ordinary grant (not skipped); an ability / passive keeps `skipped` (below)
+        entry.skipped = nil
         local def = nil
         if use.kind == "stat" then
             entry.stat_lease = APSkills.graft_lease(use)
@@ -4501,7 +4520,6 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
             entry.ap_budget = 1
             entry.skipped = true
         end
-        table.insert(act.granted_actions, entry)
         Events.fire("on_free_action_granted", {
             unit_id = ally_id,
             action = entry.action,

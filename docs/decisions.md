@@ -307,11 +307,14 @@ Tremor: "Deal 2 damage to each other unit nearby this unit. It pushes those unit
 `spec/s202_tremor_bot_spec.lua`.
 - **The victims are every other unit nearby** (within 1 inch with line of effect), allies included, read when the
   skill is used. Usable with no victims (the AP is spent).
-- **One chat line per Tremor** (playtest fix, 2026-12-09): "[Tremor] <unit> deals N damage to each other unit
-  nearby and pushes the survivors 2 inches: <victims>", or "no other unit is nearby -- nothing is damaged or pushed"
-  (the AP is spent). The damage itself stays a game-log line, as every non-attack damage. The order prompt is
-  mandatory: it shows no Cancel, and the bot's answer list (the console's and the agent's rows) no longer lists the
-  generic "cancel" on any mandatory unit pick that has a pick to give.
+- **One chat line per Tremor** (playtest fix, 2026-12-09): `[Tremor] <unit> deals N damage to each other unit
+  nearby and pushes the survivors 2": <victims>.` (the inch mark, as the engine's other chat lines write inches), or
+  "no other unit is nearby -- nothing is damaged or pushed" (the AP is spent). The damage itself stays a game-log
+  line, as every non-attack damage. The order prompt is mandatory: it shows no Cancel, and the rows a player picks
+  from (the console's and the agent's) do not list the generic "cancel" on any mandatory unit pick that has a pick
+  to give (`Bot.without_compelled_cancel`). The bot's own answer list keeps it last (review fix, 2026-12-09): after
+  a refused pick it is the bot's way out (the engine re-asks up to its cap, then gives up through the prompt's
+  cancel), where an empty list would leave the bot stuck.
 - **Tremor N deals N damage.** The damage is dealt by the Pummeler: Relentless applies, and it is credited with a
   kill.
 - **All the damage first, in the owner's order** (the Cataclysmic Blast pick, asked while two or more remain),
@@ -896,7 +899,10 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
 - **Graft's banish triggers resolve before the ally's action** (playtest fix, 2026-12-09): the banish is a cost paid
   first, so the "[Graft] ..." line comes first, then Echoing and Salvage the Flesh (with two or more wounded allies
   its pick is answered at once, as one ally heals at once), then the granted action. It used to raise Salvage's pick
-  after the action with two candidates (`ev.salvage_then`, `Legacies.salvage_on_banished`).
+  after the action with two candidates (`ev.salvage_then`, `Legacies.salvage_on_banished`). The grant's entry is
+  written before the pick is asked (review fix, 2026-12-09): a reload at the pick makes the pick's default heal and
+  says the Graft action was lost ("Reloaded: Red's Graft action grant was abandoned."), as a reload with the action
+  open does.
 - **Feverish Study counts the units after the draws**; the discard is mandatory, and a junk answer discards the last
   card in the hand. A reload that lost the prompt raises it again (the debt is saved with the seat,
   `players[pk].feverish_discard_owed`; corrected in the fix round: it said the reload discards the last card). The
@@ -1131,24 +1137,6 @@ Mad Jonru deck stage 13, 2026-12-09 (the deck is selectable). Code: the `SEEKER_
 
 ## Design calls
 
-- **A cast's line is said as its effect begins** (playtest fix, 2026-12-09): "Red casts X ..." comes before any line
-  the spell's own effect prints ("[Chimer Improvement] ...", "[Body Harvest] ...", Whispers, Speak no Evil,
-  Mastercraft). The channel door and the proactive swift door print it at dispatch, after the counter window and the
-  Spell Immunity gate, with the targets as dispatched (`Spells.announce_cast`), and mark the resolved event
-  `announced`, so the resolved-time printer does not say it twice. A cast that never dispatches (countered, voided)
-  keeps its line at resolution, as before; a reactive swift has no cast line, as before.
-- **Essence Binder says its echo** (playtest fix, 2026-12-09): "Essence Binder (<bearer>): <unit> was defeated --
-  <seat> gains N echo (a -> b)." in chat and a game-log line (`Templates.essence_binder_gain`), as Echoing does. The
-  defeat itself has no chat line, as no defeat has (the game log has it).
-- **Mind Drain at 0 echo says nothing about echo** (playtest fix, 2026-12-09): no echo is lost, so neither the
-  chat nor the log has a "loses 0 echo" line; the mill's own line stays.
-- **A unit that cannot claim is never placed by its husk distance** (playtest fix, 2026-12-09, a legality fix, not
-  tuning): the deploy plan scores a flanker (the "claimer" class) by the nearest open husk; for a Clumsy unit
-  (Hunter's Scenthound) it scores the distance to the objective, as a front unit (`PP.dp_base_score`).
-- **The headless world has no card objects** (playtest fix, 2026-12-09): a discard-to-banish move counts as done
-  there (no Necrophage "physical card not found" line and table check), and the play console does not show the two
-  relic-card lines no headless display claim can avoid (`World.headless_only`). Live, all three paths find their
-  card.
 At the table:
 - **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
   or ability that granted it stays used (discarded, echo paid). A move that something answered (a free hit, an
@@ -1165,6 +1153,18 @@ At the table:
 - **Husk-stage keep-out lines mark where the husk's base must stay outside, not its centre**: obstacle regions are
   drawn on their own edges, a placed husk's ring at 10.4" (`Placement.husk_keepout_ring_radius`). The rule and the
   validator are unchanged. Owner, 2026-12-05 ("it should be 1:1 where impassable parts are").
+- **A cast's line is said as its effect begins** (playtest fix, 2026-12-09): "Red casts X ..." comes before any line
+  the spell's own effect prints ("[Chimer Improvement] ...", "[Body Harvest] ...", Whispers, Speak no Evil,
+  Mastercraft). The channel door, the proactive swift door and Spell Recall (review fix, 2026-12-09) print it at
+  dispatch, after the counter window and the Spell Immunity gate, with the targets as dispatched
+  (`Spells.announce_cast`: a unit that ignored the spell is not named), and mark the resolved event `announced`, so
+  the resolved-time printer does not say it twice. A cast that never dispatches (countered, voided) keeps its line
+  at resolution, as before; a reactive swift has no cast line, as before.
+- **Essence Binder says its echo** (playtest fix, 2026-12-09): "Essence Binder (<bearer>): <unit> was defeated --
+  <seat> gains N echo (a -> b)." in chat and a game-log line (`Templates.essence_binder_gain`), as Echoing does. The
+  defeat itself has no chat line, as no defeat has (the game log has it).
+- **Mind Drain at 0 echo says nothing about echo** (playtest fix, 2026-12-09): no echo is lost, so neither the
+  chat nor the log has a "loses 0 echo" line; the mill's own line stays.
 
 The release:
 - **The rules engine is ON on a fresh table** (owner, 2026-12-03; it was off by default from 2026-11-08). One
@@ -1243,6 +1243,13 @@ Bots:
 - **The bot never composes engine internals**: every bot action goes through the same door a human's click does.
 - **Moves route round Hazardous terrain when a hazard-free route fits**; a "straight line" switch to cross on
   purpose was built and removed. Owner, 2026-11-29 ("in theory no need for the button").
+- **A unit that cannot claim is never placed by its husk distance** (playtest fix, 2026-12-09, a legality fix, not
+  tuning): the deploy plan scores a flanker (the "claimer" class) by the nearest open husk; for a Clumsy unit
+  (Hunter's Scenthound) it scores the distance to the objective, as a front unit (`PP.dp_base_score`).
+- **The headless world has no card objects** (playtest fix, 2026-12-09): a discard-to-banish move counts as done
+  there (no Necrophage "physical card not found" line and table check), and the play console does not show the two
+  relic-card lines no headless display claim can avoid (`World.headless_only`). Live, all three paths find their
+  card.
 
 - **The loading overlay** (`lua/loading.lua`) is a dim, not a blur (XmlUI cannot blur): 85% black, full screen,
   `raycastTarget`, the last panel of the engine block so it draws on top. It is up from Confirm Seekers until the
