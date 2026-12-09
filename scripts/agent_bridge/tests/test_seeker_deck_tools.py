@@ -81,7 +81,8 @@ class TestSeekerLists(unittest.TestCase):
             [("nartak", "auric", ("player1",))], capture_terrain_fixture.plan(capture_terrain_fixture.PAIRS, {"nartak"})
         )
         self.assertEqual(
-            [("jonru", "vorendal", ("player1",))], capture_terrain_fixture.plan(capture_terrain_fixture.PAIRS, {"jonru"})
+            [("jonru", "vorendal", ("player1",))],
+            capture_terrain_fixture.plan(capture_terrain_fixture.PAIRS, {"jonru"}),
         )
 
 
