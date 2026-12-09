@@ -5947,6 +5947,9 @@ do
         -- quiet-point arm M7.jonru_quiet_plan).
         ["Chimer Improvement"] = "an ability for this activation only",
         ["Body Harvest"] = "banishes a card of yours; its value is the deck search",
+        -- S221 (Mad Jonru stage 9): cast on a plan (PP.whispers_plan; key "plan_gaps", Normal and Hard): its value is
+        -- the discard pile's size and the mode.
+        ["Whispers from the Epitaph"] = "its value is X (the discard pile) and the mode",
         -- S209 (Nar'Tak stage 14): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
         ["Triumph Over Weakness"] = "defeats an ally you own (the opponent gains its cost in mastery)",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
@@ -6795,6 +6798,8 @@ do
                 best, best_key = name, { rank, cost, name }
             end
         end
+        -- S222: a card's planned target (Lobotomy's enemy), by card name; rides the answer (Bot._reaction_answer)
+        local extras = {}
         if ctx.window_type == "damage_about_to_be_dealt" then
             local u = State.units[tctx.target_id]
             local amount = tonumber(tctx.amount)
@@ -6871,6 +6876,14 @@ do
                     if cost then
                         consider(name, 0, cost)
                     end
+                elseif def and def.effect == "lobotomy" then
+                    -- S222 (key "plan_gaps"): Lobotomy on the enemy worth it (Bot.lobotomy_plan); either seat's pass
+                    local okp, plan = pcall(Bot.lobotomy_plan, pk, tctx.unit_id)
+                    local cost = okp and plan and _swift_affordable(pk, name, true)
+                    if cost then
+                        extras[name] = { seeker_plan = { picks = { [1] = plan.target }, why = plan.why } }
+                        consider(name, 1, cost)
+                    end
                 end
             end
         elseif ctx.window_type == "spell_play" then
@@ -6895,7 +6908,7 @@ do
         if best == nil then
             return {}
         end
-        return { Bot._reaction_answer(d, best) }
+        return { Bot._reaction_answer(d, best, extras[best]) }
     end
 
     ---The swift_reaction policy (see _reaction_answers_normal). S91: an Easy
@@ -20816,6 +20829,14 @@ do
             -- S207: the free draw is always taken (Hammerhaft's Heritage's rule); S214: Transmuter's draw too (it
             -- also opens an extra channel, which Bot.castable_spells then offers)
             first = "draw"
+        elseif ctx.source == "Whispers from the Epitaph" then
+            -- S221: keep the best card looked at / reveal the least valuable / discard the costliest revealed
+            first = Bot.whispers_pick(d.player_key, ctx)
+                or (
+                    Templates
+                    and Templates.ability_choice_fallback
+                    and Templates.ability_choice_fallback(opts, ctx.default)
+                )
         elseif ctx.source == "Stance" and Templates and Templates.stance_default_pick then
             local uid = ctx.unit_id or d.unit_id
             local lvl = type(ctx.data) == "table" and tonumber(ctx.data.level) or nil
@@ -24281,6 +24302,10 @@ do
             if type(name) == "string" and (lv[name] == nil or level > lv[name]) then
                 lv[name] = level
             end
+        end
+        -- S222: a unit under Lobotomy holds no ability (EffectRegistry.abilities_lost, the one predicate)
+        if EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(uid) then
+            return lv
         end
         local reg = EffectRegistry and EffectRegistry._by_unit and EffectRegistry._by_unit[uid]
         for _, sid in ipairs(reg or {}) do
@@ -32799,6 +32824,253 @@ do
         return nil
     end
 
+    -- ---- S221 / S222 (Mad Jonru stages 9-10): Whispers from the Epitaph and Lobotomy ----
+
+    ---S221: the least discard pile (X) for which the bot casts Whispers from the Epitaph.
+    Bot.WHISPERS_MIN_X = 2
+
+    ---S221 Whispers from the Epitaph (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): X is the bot's discard pile
+    ---(the card itself is in the hand while the plan is made, so it is not counted -- the resolver's X). With X at
+    ---least Bot.WHISPERS_MIN_X: "reveal" when the opponent holds a card (its hand's COUNT is public; the caster then
+    ---discards the costliest revealed card), else "look" when the deck holds two cards or more. Otherwise no cast.
+    ---@return table|nil { cards = { [1] = mode }, why }
+    function PP.whispers_plan(pk)
+        local p = State.players[pk] or {}
+        local x = #(p.discard or {})
+        if x < Bot.WHISPERS_MIN_X then
+            return nil
+        end
+        local opp = State.players[(pk == "player1") and "player2" or "player1"] or {}
+        local oh = #(opp.hand or {})
+        if oh >= 1 then
+            return {
+                cards = { [1] = "reveal" },
+                why = "whispers: the opponent reveals " .. math.min(x, oh) .. " of " .. oh,
+            }
+        end
+        if #(p.deck or {}) >= 2 then
+            return { cards = { [1] = "look" }, why = "whispers: look at the top " .. x }
+        end
+        return nil
+    end
+
+    Bot.whispers_plan = PP.whispers_plan
+
+    M7.KEYED_CASTS["Whispers from the Epitaph"] = "plan_gaps"
+    M7.NORMAL_CASTS["Whispers from the Epitaph"] = true
+    M7.CAST_PLANS["Whispers from the Epitaph"] = function(pk)
+        return PP.whispers_plan(pk)
+    end
+
+    ---S221: the bot's answer to a Whispers from the Epitaph prompt (an `ability_choice` whose `data.step` is "keep" at
+    ---the caster, "reveal" at the opponent, "discard" at the caster): keep the most valuable card looked at
+    ---(S3.discard_order, last), reveal the least valuable card of the hand (S3.discard_order, first), discard the
+    ---costliest revealed card (M5.by_cost_desc). nil at an Easy seat (the prompt's own fallback) or for a prompt
+    ---that is not one of these.
+    ---@param pk string
+    ---@param ctx table the prompt's context
+    ---@return string|nil key
+    function Bot.whispers_pick(pk, ctx)
+        if Bot.is_easy(pk) or type(ctx) ~= "table" or type(ctx.data) ~= "table" then
+            return nil
+        end
+        local names = {}
+        for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+            if type(o) == "table" and type(o.key) == "string" and o.decline ~= true then
+                names[#names + 1] = o.key
+            end
+        end
+        if #names == 0 then
+            return nil
+        end
+        local step = ctx.data.step
+        if step == "keep" then
+            local order = S3.discard_order(pk, names)
+            return order[#order]
+        elseif step == "reveal" then
+            return S3.discard_order(pk, names)[1]
+        elseif step == "discard" then
+            return M5.by_cost_desc(names)[1]
+        end
+        return nil
+    end
+
+    ---S222 Lobotomy (fix round R10): the loss ends with the activation it is cast in, so what it is worth depends on
+    ---whose activation that is.
+    ---  * An ENEMY activating (the opponent's pass): what that unit would DO this activation -- its AP skills (2 each,
+    ---    Bot.LOBOTOMY_AP), its offensive passives and the auras that help its side's attacks (Bot.LOBOTOMY_OFFENSE),
+    ---    Regeneration when it is wounded (the heal it gets as it activates: its level, at most the HP it lacks), a
+    ---    drawback it would shed (Bot.LOBOTOMY_DRAWBACK, -2). Its defences count nothing: the bot is not attacking it.
+    ---  * The bot's OWN unit activating (its own pass): the DEFENSIVE abilities (Bot.LOBOTOMY_GUARD) of the enemy that
+    ---    unit is about to attack.
+    Bot.LOBOTOMY_AP = 2
+    Bot.LOBOTOMY_OFFENSE = {
+        ["Rend"] = 3,
+        ["Devastate"] = 2,
+        ["Deadly Shot"] = 2,
+        ["Overwhelm"] = 2,
+        ["Onslaught"] = 2,
+        ["Relentless"] = 2,
+        ["Cleave"] = 1,
+        ["Clean Strike"] = 1,
+        ["Pinpoint"] = 1,
+        ["Accuracy"] = 1,
+        ["Power"] = 1,
+        ["Range"] = 1,
+        ["Reach"] = 1,
+        ["Berserk"] = 1,
+        ["Invigorated"] = 1,
+        ["Swarm"] = 1,
+        ["Spell Strike"] = 1,
+        ["Arcane Precision"] = 1,
+        ["Melee Expert"] = 1,
+        ["Ranged Expert"] = 1,
+        ["Expertise"] = 1,
+        ["Fervor"] = 1,
+        ["Energy Drain"] = 1,
+        ["Unnerve"] = 1,
+        ["Knockback"] = 1,
+        ["Overrun"] = 1,
+        ["Flying"] = 1,
+        ["Dash"] = 1,
+        ["Hit and Run"] = 1,
+        ["Ambush"] = 1,
+        ["Phasing"] = 1,
+        ["Aura of Swarm"] = 1,
+        ["Inspire"] = 1,
+        ["Rally"] = 1,
+        ["Necrophage"] = 1,
+    }
+    Bot.LOBOTOMY_GUARD = {
+        ["Resistance"] = 2,
+        ["Defense"] = 2,
+        ["Shield Wall"] = 2,
+        ["Protection"] = 2,
+        ["Counterattack"] = 2,
+        ["Riposte"] = 2,
+        ["Shielded"] = 2,
+        ["Ironclad"] = 2,
+        ["Persist"] = 2,
+        ["Max Health"] = 2,
+        ["Nimble"] = 1,
+        -- (no "Spell Immunity": such a unit may ignore Lobotomy itself -- PP.spell_proof filters it out; S222 D2)
+        ["Regeneration"] = 1,
+    }
+    Bot.LOBOTOMY_DRAWBACK = {
+        ["Clumsy"] = true,
+        ["Drained"] = true,
+        ["Heavy"] = true,
+        ["Recoil"] = true,
+        ["Decaying"] = true,
+        ["Ranged Only"] = true,
+        ["Repelled"] = true,
+        ["Frenzied"] = true,
+    }
+    ---S222: the least worth for which the bot casts Lobotomy: on the activating enemy (Bot.lobotomy_threat), and on
+    ---the enemy its own active unit can attack now (Bot.lobotomy_worth).
+    Bot.LOBOTOMY_MIN = 4
+    Bot.LOBOTOMY_MIN_GUARD = 3
+
+    ---The named abilities of `uid` (PP.skill_levels; none while it has lost them), sorted.
+    local function _lobotomy_names(uid)
+        local names = {}
+        if EffectRegistry.abilities_lost(uid) then
+            return names
+        end
+        for name in pairs(PP.skill_levels(uid)) do
+            if name:sub(1, 1) ~= "_" then
+                names[#names + 1] = name
+            end
+        end
+        table.sort(names)
+        return names
+    end
+
+    ---What the activating enemy `uid` loses for THIS activation (see above). 0 for a unit that has lost them.
+    ---@return number
+    function Bot.lobotomy_threat(uid)
+        local u = State.units[uid]
+        if not u then
+            return 0
+        end
+        local lv = PP.skill_levels(uid)
+        local worth = 0
+        for _, name in ipairs(_lobotomy_names(uid)) do
+            if Bot.LOBOTOMY_DRAWBACK[name] then
+                worth = worth - 2
+            elseif APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[name] then
+                worth = worth + Bot.LOBOTOMY_AP
+            elseif Bot.LOBOTOMY_OFFENSE[name] then
+                worth = worth + Bot.LOBOTOMY_OFFENSE[name]
+            elseif name == "Regeneration" then
+                local lacks = math.max(0, (tonumber(u.max_health) or 0) - (tonumber(u.health) or 0))
+                worth = worth + math.min(tonumber(lv[name]) or 1, lacks)
+            end
+        end
+        return worth
+    end
+
+    ---The DEFENSIVE worth of enemy `uid` (Bot.LOBOTOMY_GUARD; a drawback -2) -- what the bot's attack gains.
+    ---@return number worth
+    function Bot.lobotomy_worth(uid)
+        local worth = 0
+        for _, name in ipairs(_lobotomy_names(uid)) do
+            if Bot.LOBOTOMY_DRAWBACK[name] then
+                worth = worth - 2
+            elseif Bot.LOBOTOMY_GUARD[name] then
+                worth = worth + Bot.LOBOTOMY_GUARD[name]
+            end
+        end
+        return worth
+    end
+
+    ---S222 Lobotomy (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction, either pass): `active` is
+    ---the unit being activated. An ENEMY activating (the opponent's pass): that unit, when it is not a Seeker and what
+    ---it would do this activation is worth at least Bot.LOBOTOMY_MIN (Bot.lobotomy_threat). The bot's OWN unit
+    ---activating (its own pass): of the non-Seeker enemies that unit can attack now, the one with the most defensive
+    ---worth (at least Bot.LOBOTOMY_MIN_GUARD; ties: the lower id). nil: no cast.
+    ---@return table|nil { target, why }
+    function Bot.lobotomy_plan(pk, active)
+        local a = active and State.units[active]
+        if not a or Bot.is_easy(pk) or not Bot.tuned(pk, "plan_gaps") then
+            return nil
+        end
+        local function seeker(uid)
+            local u = State.units[uid]
+            local c = u and CARD_DB[u.card_name]
+            return c ~= nil and c.card_type == "seeker"
+        end
+        if not _own(a, pk) then
+            local w = Bot.lobotomy_threat(active)
+            -- S222 second fix pass (D2): never on a unit that may ignore the spell (Spell Immunity, a Spelleater Mask)
+            if seeker(active) or PP.spell_proof(active) or w < Bot.LOBOTOMY_MIN then
+                return nil
+            end
+            return {
+                target = active,
+                why = "lobotomy: the activating "
+                    .. tostring(a.card_name)
+                    .. " loses what it would use (worth "
+                    .. w
+                    .. ")",
+            }
+        end
+        local best, best_w = nil, nil
+        -- PP.attack_now's list is sorted: with the strict > below, a tie goes to the lower id
+        for _, tid in ipairs(PP.attack_now(pk, active) or {}) do
+            if not seeker(tid) and not PP.spell_proof(tid) then
+                local w = Bot.lobotomy_worth(tid)
+                if w >= Bot.LOBOTOMY_MIN_GUARD and (best == nil or w > best_w) then
+                    best, best_w = tid, w
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        return { target = best, why = "lobotomy: " .. tostring(best) .. " loses its defences (worth " .. best_w .. ")" }
+    end
+
     ---The item role fit (key "plan_gaps"): ITEM_FIT for a bearer whose role
     ---uses the item -- a guard item on a front / bodyguard / king, a ranged
     ---one on a shooter (RNG 6+), an attack one on a melee striker / brawler /
@@ -33440,6 +33712,10 @@ do
         local u = State.units[uid]
         local defs = Templates and Templates.DEFINITIONS
         if not (u and defs) then
+            return nil
+        end
+        -- S222: no aura while the unit has lost its abilities (Lobotomy)
+        if EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(uid) then
             return nil
         end
         local best = nil

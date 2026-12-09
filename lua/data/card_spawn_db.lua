@@ -959,6 +959,15 @@ CARD_SPAWN_DB["Liastrum Stride"] = {
     num_width = 8,
     num_height = 4,
 }
+CARD_SPAWN_DB["Lobotomy"] = {
+    card_id = 92801,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
 CARD_SPAWN_DB["Masarin Deathsinger"] = {
     card_id = 91100,
     sheet_id = 911,
@@ -1756,6 +1765,15 @@ CARD_SPAWN_DB["Warfront Commander"] = {
     sheet_id = 170,
     sheet_key = "170",
     face_url = "https://steamusercontent-a.akamaihd.net/ugc/11445276602185261703/9C9BA08E4112E8C0B521AEAD9B5821F6EB308BA0/",
+    back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
+    num_width = 8,
+    num_height = 4,
+}
+CARD_SPAWN_DB["Whispers from the Epitaph"] = {
+    card_id = 92820,
+    sheet_id = 928,
+    sheet_key = "928",
+    face_url = "https://steamusercontent-a.akamaihd.net/ugc/18213187699459706227/8CF03623F83440FB07E37AC0229FAF1154CA6E9A/",
     back_url = "https://steamusercontent-a.akamaihd.net/ugc/16244519569383138953/5364759D0EAB0DF7999F00B450E613BAD06086BB/",
     num_width = 8,
     num_height = 4,

@@ -22,7 +22,8 @@ rulebook (through `docs/reference/game_rules.md`), the owner's past rulings, jud
 4. **Aura of Fear ignores its level** (`templates.lua` has `value = -2`; level 3 sits under `levels_unsupported`).
    Fixed in stage 1 (S211): `per_level = true, negate = true`; the agent view's `AB.stat_auras` reads it too.
 5. **The activation-start swift step does not ask bots** (`SpellsSwift.offer_activation_start_swifts`); Lobotomy
-   needs it.
+   needs it. Stage 10 (S222) did not use that step: it skips reaction-only cards, and Lobotomy is one. The
+   `enemy_activation_start` window now runs a second, any-seat pass instead (see Lobotomy below).
 6. **Single Minded has never been on an item** (only on the unit Uncaged Experiment).
 7. The local mod save already has box `ec27f7` on DeckIDs 92800-92831 (`fix_pack_card_ids.py` applied).
 8. There is no word-for-word rulebook under `docs/`; `docs/reference/faq_july2026.md` is word for word.
@@ -116,11 +117,18 @@ passive when the action closes; the activation's end and its abandon routes end 
 Graft the save caught open (`APSkills.graft_settle_after_load`). Slot-walk and charge skills cannot be the grafted
 action (GR-a).
 
-**Lobotomy (stage 10).** Record `{ unit_id }`. On arm: generalise Soul Mimicry's stash to every registry entry of
-the unit, printed and granted; Max Health sync through `EffectRegistry._settle_hp_loss`; re-snapshot
-`frenzied_must_charge`. Restore at `on_activation_end` and on abandon hooks; equip / unequip during it update the
-stash. Timing: `enemy_activation_start` for the non-active seat; `ACTIVATION_START_SWIFTS` for the active seat,
-which needs a bot chooser hook.
+**Lobotomy (stage 10, built in S222).** As built: no stash. A mark on the unit (`abilities_lost`, saved with it) is
+the one predicate (`EffectRegistry.abilities_lost`); `EffectRegistry.lose_abilities` drops every registry entry of
+the unit (Max Health through the normal HP sync, which can defeat it) and `register` refuses the unit while it is
+marked, so later grants and equips are lost too; `EffectRegistry.restore_abilities` rebuilds everything from the
+unit's own list at `on_activation_end` or on abandon. `frenzied_must_charge` is cleared when the target is the
+active unit. Timing: `SpellsSwift._activation_start_window` asks the activating unit's opponent (the printed pass),
+then its owner (the any-seat pass); both seats use the ordinary swift prompt and the bot's reaction chooser.
+`ACTIVATION_START_SWIFTS` was not used.
+
+**Whispers from the Epitaph (stage 9, built in S221).** Mode 1 reuses Hunter's Sense's helpers with X; mode 2 uses
+the generic `ability_choice` (one prompt per card at the opponent, then the caster's optional discard prompt), not a
+new decision type.
 
 **Expropriate (stage 11).** Cancel is the counter's `{ cancelled = true }`. A `Spells.AFTER_CANCEL` list is walked
 in each cast door once the cancelled card has reached its pile. The replay uses stage 5's door:
@@ -132,7 +140,7 @@ the both-short precheck uses each seat's own count; after the draws each seat th
 `Legacies.drain_feverish_discards` raises `jinx_discard` prompts (initiative seat first), then the bid. A reload
 re-raises the prompt (Flow class A). The agent view's deck clock reads the same per-seat count (`AB.refresh_need`).
 
-**Decision types.** One new: `reveal_cards` (Whispers mode 2; about 11 edits in 6 files; `s68` / `s81` pins move).
+**Decision types.** None new: the planned `reveal_cards` was not needed (stage 9 reuses `ability_choice`).
 Reused: `ability_choice`, `jinx_discard`, the slot walk, `proactive_swift_window`, `action_granted_*`.
 
 ## Stages
@@ -154,8 +162,8 @@ Corpseleech; after the last it needs a synthetic id), and updates `PP.SKILL_TAGS
 | 6 | Graft | Chimer Fleshgrafter, Mad Jonru | hand vs discard; seam fires; each stat reaches the action; an AP ability as the action; a passive on an attack; refused kinds; 3" with line of effect; record dropped on close, defeat, reload | Jonru grafts Atrocity's POW onto a Corpseleech attack |
 | 7 | Legacy | Malwat Cauldron | Feverish: 3 cards; mandatory discard at 2 or fewer units; reload re-raises. Salvage: one heal per banish event, action phase only, own banishes only | Jonru game: 20 echo; round 2 draws 3 then the discard prompt; a Necrophage banish heals |
 | 8 | Two swifts | Chimer Improvement, Body Harvest | new `lua/effects/jonru_spells.lua`; each mode; Body Harvest only this activation's own defeats, rank or shared ability, reveal public | Body Harvest pulls a same-rank unit |
-| 9 | Whispers | Whispers from the Epitaph | X at resolution without itself; X = 0; mode 2 opponent picks, caster may decline; hidden information | both modes against a bot hand |
-| 10 | Lobotomy | Lobotomy | every `has_skill` reader agrees (census); item skills off and back; Max Health loss can defeat; Spell Immunity; reload rebuilds | cast on Vorendal as it activates: no aura |
+| 9 | Whispers (built, S221) | Whispers from the Epitaph | X at resolution without itself; X = 0; mode 2 opponent picks, caster may decline; hidden information | both modes against a bot hand |
+| 10 | Lobotomy (built, S222) | Lobotomy | every `has_skill` reader agrees (census); item skills off and back; Max Health loss can defeat; Spell Immunity; reload rebuilds | cast on Vorendal as it activates: no aura |
 | 11 | Expropriate | Expropriate | needs a same-rank card; banish then cancel; free replay with new targets; a channel replay in the enemy's activation; reaction-only swift not replayable | expropriate a bot's channel and replay it |
 | 12 | Mastercraft | Jonru's Mastercraft | real defeats (mastery per ally); cancelled defeats nothing; cap = sum of printed costs; first ally's kit moves; Drained successor exhausted; always shuffle | trade two Collectors for an Atrocity |
 | 13 | Deck wiring | none | the checklist: `SEEKER_LIST` row `{ key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" }` after `londriel`; panel height; `gen_seeker_decks.py`; terrain stand-in `vorendal` then live capture; `session.py`, `decks.jonru`, `COMBOS`, DECKS.md; s87 at 12 decks; headless matches | a game started with Mad Jonru from the menu |
@@ -187,7 +195,7 @@ door before 11.
 | 17 | Reclaim Spell | Paid; basic / elite, not a reaction-only swift; ignores the one-channel limit; banished to its owner's banish pile; a cancelled one stays in the discard | FAQ Runefold, Ring of Time | fairly |
 | 18 | Chimer Improvement | Proactive swift at quiet points; "an ally" includes a controlled unit | Ritual of the Bloodfruit | fairly |
 | 19 | Lobotomy | Any player's activation; any non-Seeker enemy, not only the active unit | text "a player" | **least sure** |
-| 20 | Lobotomy | Loses every named ability (printed, item, relic-named, granted); unnamed relic effects stay; Max Health loss may defeat; abilities gained later are kept | FAQ (relic effects, stat keywords, Caldera's Fist) | **least sure** |
+| 20 | Lobotomy | Loses every named ability (printed, item, relic-named, granted); unnamed relic effects stay; Max Health loss may defeat; abilities gained later are kept (overruled by the stage 9-10 brief: they are lost too) | FAQ (relic effects, stat keywords, Caldera's Fist) | **least sure** |
 | 21 | Lobotomy | Spell Immunity may ignore it | glossary | yes |
 | 22 | Expropriate | Only an opponent's spell; replay optional, free, by the Expropriate seat with its own targets; card returns to its owner's discard; a reaction-only swift is cancelled but not replayed | stage 9 cancel ruling; Spell Plunder | **least sure** |
 | 23 | Whispers | X at resolution, itself not counted; the opponent chooses what to reveal; revealed cards are public | FAQ Enforce Balance | fairly |
@@ -196,8 +204,10 @@ door before 11.
 
 ## Risks
 
-- Lobotomy is the deepest change (granted and item skills removed in place; equip / unequip, Max Health sync,
-  Soul Mimicry, Necrophage copies, Spirit Master view, reload; a new bot hook).
+- Lobotomy is the deepest change. As built (S222) it uses no stash: a saved mark on the unit is the one predicate,
+  the registry entries are dropped and rebuilt from the unit's own list, and the restore runs first at the
+  activation's end (before Soul Mimicry's restore and the other handlers that read abilities). Lent and granted
+  abilities (Arcane Mirroring, Graft) are refused during the loss.
 - Expropriate adds a hook after the cancel in every cast door; nested counter windows deepen the stack.
 - Graft is a new shape (a leased ability or stat for one granted action driven at once); the bot has no planner.
 - The banish seam is a census: a future site that forgets the call silently drops Salvage and Echoing.

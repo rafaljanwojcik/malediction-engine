@@ -3213,7 +3213,10 @@ end
 -- so the line does not flicker on every sub-step. A prompt of the other seat
 -- (an `answered_by = "opponent"` slot) is not the activating seat's and paints
 -- nothing. A reaction prompt of either seat reads the generic line, never
--- "is activating".
+-- "is activating" -- and so does a SWIFT's own slot prompt (its target picker),
+-- which runs before the cast is committed and can be cancelled with nothing
+-- public (S222 second fix pass, D1: UI_Decision._is_swift_slot_prompt). A
+-- prompt before a cast is committed never names the card to the other seat.
 
 ---The one line a reaction prompt paints for the other seat.
 UI_Decision.WAITING_GENERIC_TEXT = "Waiting for the other player"
@@ -3305,6 +3308,18 @@ function UI_Decision._activating_unit_name(owner_pk)
     return unit.card_name or tostring(act.unit_id)
 end
 
+---S222 second fix pass (D1): is `d` a slot prompt (`action_select_spell_*`) of a SWIFT card? A swift is only ever
+---cast as a reaction, and its slot prompts run before the cast commits.
+---@param d table
+---@return boolean
+function UI_Decision._is_swift_slot_prompt(d)
+    if type(d.type) ~= "string" or d.type:find("^action_select_spell_") == nil or type(d.context) ~= "table" then
+        return false
+    end
+    local c = CARD_DB and CARD_DB[d.context.card_name or ""]
+    return c ~= nil and c.card_type == "swift"
+end
+
 ---What `owner_pk` is doing, for the other seat, or nil for "paint nothing".
 ---Reads the pending decision; with none, the placement turn (terrain, husks,
 ---the husk arbitration confirm).
@@ -3351,11 +3366,23 @@ function UI_Decision.waiting_text(owner_pk)
             doing = "deciding whether to draw a card (Stone's Dominance)"
         elseif actx.source == "Salvage the Flesh" then
             doing = "choosing which ally recovers 2 health (Salvage the Flesh)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "keep" then
+            -- S222 fix round (R7): the cards looked at are the caster's secret; the step is not
+            doing = "choosing a card to keep (Whispers from the Epitaph)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "reveal" then
+            doing = "choosing a card to reveal (Whispers from the Epitaph)"
+        elseif actx.source == "Whispers from the Epitaph" and adata.step == "discard" then
+            doing = "choosing which revealed card you discard, if any (Whispers from the Epitaph)"
         elseif not name then
             return UI_Decision.WAITING_GENERIC_TEXT
         else
             doing = "activating " .. name
         end
+    elseif UI_Decision._is_swift_slot_prompt(d) then
+        -- S222 second fix pass (D1): a swift's own prompts (its target, mode ... pickers) come BEFORE the cast is
+        -- committed and can be cancelled with nothing public (SpellsSwift's pick_opts.on_cancel): the reaction's
+        -- generic line, in either seat's pass -- never the card, and never a line that vanishes mid-reaction.
+        return UI_Decision.WAITING_GENERIC_TEXT
     else
         local entry = UI_Decision.WAITING_TEXTS[d.type]
         if type(entry) == "function" then
@@ -7997,9 +8024,11 @@ function UI_Decision._show_unleash(d)
 end
 
 ---HUD prompt + card-pick panel for the generic `ability_choice` (S200; Stance
----on Knight of the Takras). ctx.options is { key, label, tooltip? } (2 to 4); a
----slot click resolves { card_name = <key> }. The panel carries no tooltips, so
----each option's tooltip is written into the HUD text. Mandatory: btn1 paints
+---on Knight of the Takras). ctx.options is { key, label, tooltip? } (any number:
+---past SWIFT_REACTION_MAX_SLOTS the panel pages, with a More slot); a slot click
+---resolves { card_name = <key> }. The panel carries no tooltips, so each
+---option's tooltip is written into the HUD text. `ctx.text` is NOT painted (the
+---HUD is one line): a prompt puts its essential sentence in `title`. Mandatory: btn1 paints
 ---only on the empty-panel fault exit ({ auto = true } -> the default). The seat
 ---is named once, by the badge.
 ---@param d table Decision data: context = {source, unit_id, card_name, title, text, options, default}

@@ -495,16 +495,28 @@ function SoulMimicry.apply(target_id, source_id, pk)
         table.insert(gained, sk.name .. " " .. tostring(sk.level))
     end
     if printToAll then
-        printToAll(
-            "[Soul Mimicry] "
+        local copied = (#gained > 0) and table.concat(gained, ", ") or "none"
+        local line = "[Soul Mimicry] "
+            .. tostring(target.card_name or target_id)
+            .. " has the abilities of "
+            .. tostring(source.card_name or source_id)
+            .. " ("
+            .. copied
+            .. ") instead of its own until the end of the activation."
+        -- S222 fix round (R1): a unit under Lobotomy holds the copies on its record only (EffectRegistry.register
+        -- refuses it): they would apply when the loss ends, but both end with this activation, and the restore of
+        -- the loss runs first (priority 1) and this copy's restore right after -- so none of them ever applies.
+        if EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(target_id) then
+            line = "[Soul Mimicry] "
                 .. tostring(target.card_name or target_id)
-                .. " has the abilities of "
+                .. " takes the abilities of "
                 .. tostring(source.card_name or source_id)
                 .. " ("
-                .. ((#gained > 0) and table.concat(gained, ", ") or "none")
-                .. ") instead of its own until the end of the activation.",
-            { r = 0.75, g = 0.6, b = 1 }
-        )
+                .. copied
+                .. ") instead of its own, but it has lost all its abilities until the end of the activation"
+                .. " (Lobotomy): the copied abilities do not apply, and the copy ends with the activation."
+        end
+        printToAll(line, { r = 0.75, g = 0.6, b = 1 })
     end
     return true, nil
 end

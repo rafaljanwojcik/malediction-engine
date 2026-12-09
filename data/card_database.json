@@ -9176,8 +9176,7 @@
       "rank": "elite",
       "echo_cost": 3,
       "ability_text": "As a player chooses a unit to activate but before that unit is activated, choose a non-Seeker enemy. That enemy loses all abilities until the end of the activation.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Jonru's Mastercraft",
@@ -9429,8 +9428,7 @@
       "rank": "elite",
       "echo_cost": 3,
       "ability_text": "Choose one (X is the number of cards in your discard pile): * Look at the top X cards from your deck. Add one to your hand and shuffle the rest into your deck. * An opponent reveals X cards from their hand. You may choose one of the revealed cards for them to discard.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Expropriate",

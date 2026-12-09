@@ -89,11 +89,122 @@ end
 -- Registration
 -- =========================================================
 
+-- =========================================================
+-- S222 (Mad Jonru stage 10): Lobotomy -- "loses all abilities"
+-- =========================================================
+--
+-- THE ONE PREDICATE. A unit under Lobotomy ("That enemy loses all abilities
+-- until the end of the activation") carries `abilities_lost = true` on its
+-- serialized unit record (so a reload keeps it: rehydrate_after_load registers
+-- nothing for it). While it is set:
+--   * has_skill / own_skill_level read false for EVERY name (the registry and
+--     the unit.skills fallback alike) -- the readers of a unit's abilities
+--     (combat, movement, engagement, actions, phases, spells, templates, the
+--     APSkills menus, Endgame, the UI, the bot and the agent view) go through
+--     them, so they all agree;
+--   * `register` refuses, so a grant, an equipped item's ability, a Spirit
+--     Master loan or a legacy grant gained during the duration writes its
+--     unit.skills record but is lost too (no handler, no stat mod, no aura);
+--   * every handler-bearing entry the unit held was deregistered when the
+--     ability loss began (EffectRegistry.lose_abilities).
+-- Unnamed relic effects (Legacies' relic-name handlers, Trapjaw Chain's pull)
+-- are not abilities and stay. restore_abilities rebuilds the unit from its
+-- unit.skills list, so an item equipped or removed during the duration counts.
+
+---Has `unit_id` lost all its abilities (Lobotomy)?
+---@param unit_id any
+---@return boolean
+EffectRegistry.LOBOTOMY_REASON = "Lobotomy: this unit has lost all its abilities until the end of the activation"
+
+---S222 fix round (R8): the guard of a "does not stack" grant (Undying Will's Persist, Umberland Lantern's Flying and
+---Phasing): would `unit_id` hold `skill_name` without Lobotomy's loss? While the unit is marked, has_skill reads false
+---for everything, so the guard reads the unit's own record (unit.skills: printed, item and granted entries, the list
+---the restore rebuilds from) instead -- a grant then is no duplicate of an ability that comes back with the restore.
+---@param unit_id string
+---@param skill_name string
+---@return boolean
+function EffectRegistry.holds_skill(unit_id, skill_name)
+    if not EffectRegistry.abilities_lost(unit_id) then
+        return EffectRegistry.has_skill(unit_id, skill_name) and true or false
+    end
+    local u = State.units[unit_id]
+    for _, s in ipairs((u and u.skills) or {}) do
+        local n = type(s) == "table" and s.name or s
+        if n == skill_name then
+            return true
+        end
+    end
+    return false
+end
+
+function EffectRegistry.abilities_lost(unit_id)
+    local u = type(unit_id) == "string" and State and State.units and State.units[unit_id] or nil
+    return (type(u) == "table" and u.abilities_lost == true) and true or false
+end
+
+---S222: the unit loses every named ability: the mark, then every registered
+---entry deregistered (handlers off; a lost Max Health lowers health and can
+---defeat the unit -- EffectRegistry._settle_hp_loss, held while the batch
+---runs and judged at the end, `done` called once after). Returns false (and
+---calls `done`) when the unit is gone.
+---@param unit_id string
+---@param done function|nil
+---@return boolean
+function EffectRegistry.lose_abilities(unit_id, done)
+    local u = State.units and State.units[unit_id]
+    if not u then
+        if done then
+            done()
+        end
+        return false
+    end
+    u.abilities_lost = true
+    EffectRegistry.hold_hp_defeats()
+    local ok, err = pcall(function()
+        local sids = {}
+        for _, sid in ipairs(EffectRegistry._by_unit[unit_id] or {}) do
+            sids[#sids + 1] = sid
+        end
+        for _, sid in ipairs(sids) do
+            EffectRegistry.deregister(sid)
+        end
+    end)
+    EffectRegistry.release_hp_defeats(done)
+    if not ok then
+        error(err, 0)
+    end
+    return true
+end
+
+---S222: the abilities come back (the end of the activation, an abandoned
+---record): the mark cleared, then the unit re-registered from its unit.skills
+---list (printed, item, relic and granted records as they stand now). Idempotent.
+---@param unit_id string
+---@return boolean restored
+---S222 second fix pass (N1): `skip(skill)` (optional) leaves an entry of `unit.skills` unregistered -- Lobotomy's
+---restore passes the Soul Mimicry copies, which end with the same activation (SoulMimicry.restore ungrants them right
+---after), so no copy is registered and ungranted in one breath (no Max Health up-and-down, no handler churn).
+---@param skip function|nil
+function EffectRegistry.restore_abilities(unit_id, skip)
+    local u = State.units and State.units[unit_id]
+    if not (u and u.abilities_lost == true) then
+        return false
+    end
+    u.abilities_lost = nil
+    EffectRegistry.register_unit_skills(unit_id, skip)
+    return true
+end
+
 ---Register an active effect.
 ---@param opts table {source_id, unit_id, skill_name, level, source_type, owner}
 ---@return boolean success
 function EffectRegistry.register(opts)
     if not opts or not opts.source_id or not opts.unit_id then
+        return false
+    end
+
+    -- S222: a unit that has lost all its abilities (Lobotomy) gains none.
+    if EffectRegistry.abilities_lost(opts.unit_id) then
         return false
     end
 
@@ -703,6 +814,23 @@ function EffectRegistry._shield_wall_bump_target(unit_id)
     if EffectRegistry._effects[printed] then
         return printed
     end
+    -- S222: a unit under Lobotomy has no entries; the bump still goes on the
+    -- RECORD the entry is rebuilt from when the abilities come back.
+    if EffectRegistry.abilities_lost(unit_id) then
+        local u = State.units[unit_id]
+        local granted = nil
+        for _, s in ipairs((u and u.skills) or {}) do
+            if type(s) == "table" and s.name == "Shield Wall" then
+                if not s.granted_by then
+                    return printed
+                end
+                granted = granted or s.granted_by
+            elseif s == "Shield Wall" then
+                return printed
+            end
+        end
+        return granted
+    end
     for _, sid in ipairs(EffectRegistry._by_unit[unit_id] or {}) do
         local eff = EffectRegistry._effects[sid]
         if eff and eff.skill_name == "Shield Wall" then
@@ -779,6 +907,10 @@ end
 ---@param skip_lent boolean
 ---@return number|false
 function EffectRegistry._skill_level(unit_id, skill_name, skip_lent)
+    -- S222: Lobotomy -- no ability at all, whatever the lists say.
+    if EffectRegistry.abilities_lost(unit_id) then
+        return false
+    end
     -- Check registry
     local sources = EffectRegistry._by_unit[unit_id]
     if sources then
@@ -1091,13 +1223,16 @@ end
 ---Resistance 2 UNCONDITIONAL after any reload — the bearer kept the
 ---damage reduction at full health.
 ---@param unit_id string
-function EffectRegistry.register_unit_skills(unit_id)
+function EffectRegistry.register_unit_skills(unit_id, skip)
     local unit = State.units[unit_id]
     if not unit or not unit.skills then
         return
     end
     for _, skill in ipairs(unit.skills) do
-        local name, level, granted_by, granted_type, condition
+        local name, level, granted_by, granted_type, condition = nil, nil, nil, nil, nil
+        if type(skip) == "function" and skip(skill) then
+            skill = nil
+        end
         if type(skill) == "string" then
             name = skill
             level = 1
@@ -1923,11 +2058,14 @@ function EffectRegistry.equip_attachment(unit_id, attachment_name, card_guid, op
                 record.level = (record.level or 1) + 1
                 record.great_shield_bumped = true
             end
-            eff.level = (eff.level or 1) + 1
-            -- Re-register template with new level
-            Events.off(target_sid)
-            if Templates and Templates.register_effect then
-                Templates.register_effect(eff)
+            -- S222: no live entry under Lobotomy (the record carries the bump)
+            if eff then
+                eff.level = (eff.level or 1) + 1
+                -- Re-register template with new level
+                Events.off(target_sid)
+                if Templates and Templates.register_effect then
+                    Templates.register_effect(eff)
+                end
             end
             skip_skill_grant = "Shield Wall"
         end
@@ -1955,7 +2093,7 @@ function EffectRegistry.equip_attachment(unit_id, attachment_name, card_guid, op
         local rank = card_data and card_data.rank
         -- Elite or lower gets Flying
         if rank == "basic" or rank == "elite" then
-            if not EffectRegistry.has_skill(unit_id, "Flying") then
+            if not EffectRegistry.holds_skill(unit_id, "Flying") then
                 EffectRegistry.grant_skill(unit_id, {
                     source_id = id_prefix .. "Flying",
                     skill_name = "Flying",
@@ -1967,7 +2105,7 @@ function EffectRegistry.equip_attachment(unit_id, attachment_name, card_guid, op
         end
         -- Basic also gets Phasing
         if rank == "basic" then
-            if not EffectRegistry.has_skill(unit_id, "Phasing") then
+            if not EffectRegistry.holds_skill(unit_id, "Phasing") then
                 EffectRegistry.grant_skill(unit_id, {
                     source_id = id_prefix .. "Phasing",
                     skill_name = "Phasing",
@@ -2922,7 +3060,7 @@ function EffectRegistry._register_undying_will(player_key)
         -- nothing. grant_skill stamps `granted_by` on the entry it writes so
         -- the grant survives the save/load round-trip AS a grant and stays
         -- removable via EffectRegistry.ungrant_skill.
-        if not EffectRegistry.has_skill(unit_id, "Persist") then
+        if not EffectRegistry.holds_skill(unit_id, "Persist") then
             EffectRegistry.grant_skill(unit_id, {
                 source_id = unit_id .. ":legacy:Undying Will:Persist",
                 skill_name = "Persist",

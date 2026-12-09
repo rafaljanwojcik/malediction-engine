@@ -11725,6 +11725,10 @@ function Spells.mirror_candidate_ok(unit_id, ctx)
         if not def or APSkills.grant_refusal(def, 1) ~= nil then
             return false
         end
+        -- S222 fix round (R3): a lobotomized ally would lose the lent skill (an ability gained during the loss).
+        if EffectRegistry and EffectRegistry.abilities_lost and EffectRegistry.abilities_lost(unit_id) then
+            return false
+        end
         if not (Phases and Phases._skill_needs_target and Phases._get_valid_skill_targets) then
             return false
         end

@@ -98,6 +98,8 @@ function State.init()
     State.terrain_pieces = {}
     -- S99: the encoded `terrain_pieces` of the last save, { pieces, json }
     -- (State.encode_save). Session memory: never serialized.
+    -- S222: the unit being taken off the table right now (State.end_activation_if_active).
+    State._leaving_unit_id = nil
     State._save_terrain_cache = nil
     State.current_activation = nil
     -- S35 Stage A Item 1: grants that must OUTLIVE the activation that
@@ -332,6 +334,16 @@ end
 -- Activation bookkeeping
 -- =========================================================
 
+---S222 second fix pass (D3): is `unit_id` leaving play right now? True only inside
+---State.end_activation_if_active's abandon of the activation's records -- the one
+---place every removal route (a defeat, Gift of Flesh, Decree of Valcaris, Deadly
+---Bargain, a return to hand, the Everlasting Heart) passes before it drops the unit.
+---@param unit_id any
+---@return boolean
+function State.is_leaving_play(unit_id)
+    return unit_id ~= nil and State._leaving_unit_id == unit_id
+end
+
 ---End the activation of a unit that is being removed from play, when that unit
 ---is the one currently activated.
 ---
@@ -429,7 +441,15 @@ function State.end_activation_if_active(unit_id, unit)
             -- Runtime-guarded: state.lua loads before spells.lua, and specs
             -- load State without Spells / Legacies.
             if Spells and Spells.abandon_activation_effects then
-                Spells.abandon_activation_effects()
+                -- S222 second fix pass (D3): every caller removes `unit_id` from play right after this call, so
+                -- an abandon handler must not give that unit anything back (Lobotomy's restore: no re-register,
+                -- no line). State.is_leaving_play(unit_id) answers it for the abandon's duration only.
+                State._leaving_unit_id = unit_id
+                local ok, err = pcall(Spells.abandon_activation_effects)
+                State._leaving_unit_id = nil
+                if not ok then
+                    error(err, 0)
+                end
             end
             -- Entrap the Mind's control returns with the activation's end on
             -- every route (owner ruling, S69 fix round; legacies.lua).

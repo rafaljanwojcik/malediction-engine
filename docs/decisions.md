@@ -897,6 +897,90 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
   2 at the opponent's quiet point on a unit the active enemy could defeat (`Bot.CHIMER_MIN_KILL`). Body Harvest only
   when the deck holds a match, taking the costliest. Easy casts neither. Judgment calls, not rules.
 
+Builder's rulings of 2026-12-08, Mad Jonru deck stages 9-10 (Whispers from the Epitaph; Lobotomy; the owner may
+overturn). The brief's rulings are built as given: X counted at resolution without the card itself, and 0 allowed;
+the opponent chooses what to reveal; revealed cards are public; the caster may decline; Lobotomy in any player's
+activation on any non-Seeker enemy; every named ability lost, grants gained later included (this overrules the
+plan's ruling 20, which kept them); unnamed relic effects stay; a lost Max Health can defeat; Spell Immunity may
+ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `EffectRegistry.abilities_lost` /
+`lose_abilities` / `restore_abilities` (`lua/effects/registry.lua`), `SpellsSwift._activation_start_window`
+(`lua/effects/spells_swift.lua`). Guarded by `spec/s221_jonru_whispers_spec.lua` and
+`spec/s222_jonru_lobotomy_spec.lua`.
+- **Whispers reveals one card at a time**: the opponent answers one prompt per card (X prompts), each listing what
+  is left in their hand. With X at least their hand size the whole hand is revealed with no prompt, and when only one
+  card name is left to reveal (copies count once) it is revealed with no prompt too (fix round). Judgment: the
+  existing prompts pick one item, and this keeps the opponent's hand off the caster's screen.
+- **Whispers' kept card is named only where the other seat cannot read it** (fix round): online, to a human caster
+  (a line to that seat's colour). At a hot-seat table, which every game against a bot is, a private line falls back
+  to the public chat, so there it names nothing; nor for a bot caster. The caster sees the card arrive in the hand;
+  the public line says only "adds one of the N cards looked at". Hidden information.
+- **A prompt before a cast is committed never names the card to the other seat** (second fix pass): a swift's own
+  prompts (its target picker) come before the cast commits and can be cancelled with nothing public, so the waiting
+  seat reads "Waiting for the other player" there, in either seat's pass (`UI_Decision._is_swift_slot_prompt`), as
+  it does for the offer. Whispers' three steps come after its cast is public (the card played, the look or the
+  reveal said in chat), so they keep their named waiting lines; its mode pick reads "is activating", like any
+  channel's. The agent view already made no line for a swift's prompts before its cast (`cast_named`). Hidden
+  information.
+- **Whispers' discard prompt defaults to "none"**: a timeout or a fault exit discards nothing (the card says "may").
+  Card text.
+- **Whispers with X = 0, an empty deck or an empty hand does nothing** and says so; the echo stays spent. Card text
+  ("X cards" of nothing).
+- **Whispers' look fires Ark's Vision** like Hunter's Sense (it is a look at the top of the deck), before the keep.
+  Judgment, following the Hunter's Sense precedent.
+- **A reload with a Whispers prompt open**: a lost keep is made with the first card looked at, if the deck top still
+  holds the window (otherwise nothing moves, never a duplicate); a lost reveal or discard prompt moves nothing.
+  Judgment (the stated default the brief allows).
+- **Undriven bot seats** (a bot seat while no bot drives it) keep the first card, reveal their hand's first cards and
+  discard nothing, with no prompt. Judgment.
+- **Lobotomy's two passes**: at `enemy_activation_start` the activating unit's opponent is asked first, then the
+  activating unit's owner. A cast in the second pass does not reopen the first (the Landshift / first-activator
+  window precedent). Judgment; the card says only "a player".
+- **A second Lobotomy on a unit that already lost its abilities does nothing** (the card is spent, the chat says
+  so). Card text: there is nothing left to lose.
+- **Restoring an item's Max Health raises the unit's health by the same amount** (the normal Max Health sync, the
+  same as equipping the item). Rulebook / engine precedent.
+- **An aura that grants a named ability (Aura of Swarm) grants nothing to a lobotomized unit**; a plain stat aura
+  from another unit still applies (it is that unit's ability, not the target's). FAQ (stat keywords are abilities);
+  judgment on the split.
+- **Frenzied lost**: when the target is the activating unit, its compulsion to charge is lifted for that activation.
+  Card text.
+- **A lobotomized Clumsy unit can be equipped** while the loss lasts (Clumsy is an ability). Card text.
+- **A lent or granted ability is an ability the unit gains during the loss, so it is lost too** (fix round,
+  coordinator's ruling): Arcane Mirroring's lent skill and a Graft ability or passive are refused to a lobotomized
+  unit (`EffectRegistry.LOBOTOMY_REASON`, on both granted-skill doors, as Speak no Evil's ban is), and neither card
+  offers it as the ally. A stat is no ability: a Graft of ACC, POW, RNG or SPD (a move or an attack) stays usable,
+  and the unit's printed stats stay. The FAQ's "stat increases are keywords" covers stat BONUSES (an item's
+  "Defense +1"), which are lost; the printed values are not abilities.
+- **The loss ends first** (fix round): Lobotomy's restore is an `on_activation_end` handler at priority 1, before
+  every other handler of that event. At priority 3 it ran after the owned priority-3 ones (the initiative seat's,
+  then the other seat's, then unowned), so Soul Mimicry's restore read the unit still marked, missed its
+  Man-at-Arms and discarded an item for good. The other handlers that read abilities (Soul Mimicry's restore; the
+  ungrants of Necrophage, Soul Tethering, Chimer Improvement, Raptor's Lift and Graft's passive, which re-sync Max
+  Health from the registry) are at priority 3 or 4. Engine rule, not a card ruling.
+- **Soul Mimicry on a lobotomized unit**: the copies go on the unit's record but do not apply (the unit has no
+  abilities); both effects end with the activation, the loss first, so the copies never apply: Lobotomy's restore
+  leaves them unregistered (`EffectRegistry.restore_abilities`' skip) and Soul Mimicry's restore then takes them off
+  the record. The chat line says so. Judgment, following the order above.
+- **A unit that leaves play during the loss gets nothing back** (fix rounds): a defeat, Gift of Flesh, Decree of
+  Valcaris, Deadly Bargain, a return to hand, the Everlasting Heart. Each ends the activation through
+  `State.end_activation_if_active`, which marks the unit as leaving (`State.is_leaving_play`) while the
+  activation's records are dropped: the mark is cleared, nothing is re-registered (no Max Health change on a
+  parked standee) and no "regains its abilities" line is said. A non-active lobotomized unit still gets its
+  abilities back when the active unit leaves play.
+- **Catch-up grants that do not stack** (Undying Will's Persist, Umberland Lantern's Flying and Phasing) read the
+  unit's own record while it is lobotomized (`EffectRegistry.holds_skill`), so a unit that prints the ability gets
+  no second copy; a unit without it gets the grant on its record, which applies after the restore. Judgment.
+- **The bot**: Normal and Hard cast Whispers in reveal mode while the opponent holds a card, else look mode with 2 or
+  more deck cards; they keep their best card, reveal their least valuable, discard the opponent's costliest.
+  Lobotomy (rewritten in the fix round): the loss ends with the activation it is cast in, so on an ENEMY's
+  activation the bot values what that unit would do in it (`Bot.lobotomy_threat`: AP skills 2, offensive passives
+  and attack auras by `Bot.LOBOTOMY_OFFENSE`, Regeneration by the HP it would recover, drawbacks -2; its defences
+  count nothing) and casts at 4 or more; on its OWN activation it values the defences (`Bot.LOBOTOMY_GUARD`) of the
+  enemies its unit can attack now and takes the highest, at 3 or more. A Truestone Exemplar merely activating is not
+  worth the card. Holding Speak no Evil too, Speak no Evil comes first when it applies. Never on a unit that may
+  ignore the spell (Spell Immunity, a Spelleater Mask: `PP.spell_proof`), in either pass, and Spell Immunity adds
+  no defensive worth (second fix pass). Easy keeps its generic answers. Judgment calls, not rules.
+
 ## Design calls
 
 At the table:

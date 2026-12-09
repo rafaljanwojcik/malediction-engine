@@ -416,6 +416,17 @@ function StatMods.create_handler(effect)
             local applies
             if def.aura then
                 applies = StatMods._aura_reaches(effect.unit_id, payload.unit_id, def.aura)
+                -- S222: an aura that GRANTS an ability (Aura of Swarm's Swarm) grants none to a unit under Lobotomy;
+                -- a plain stat aura is the bearer's ability acting on it, and still applies.
+                if
+                    applies
+                    and def.grants
+                    and EffectRegistry
+                    and EffectRegistry.abilities_lost
+                    and EffectRegistry.abilities_lost(payload.unit_id)
+                then
+                    applies = false
+                end
             else
                 applies = payload.unit_id == effect.unit_id
             end

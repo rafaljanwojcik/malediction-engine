@@ -48,12 +48,12 @@ describe("CARD_DB", function()
         -- + Liastrum Mindcage and Tormented Head (S211) + Corpseleech, Abyssal Hybrid and Preserved Atrocity (S212)
         -- + Jonru's Collector (S213) + Experiment 2, Alekia (S214) + Epitaph Librarian (S215)
         -- + Mad Jonru, Starving Maw and Chimer Fleshgrafter (S216) + Malwat Cauldron (S217)
-        -- + Chimer Improvement and Body Harvest (S218)
+        -- + Chimer Improvement and Body Harvest (S218) + Whispers from the Epitaph (S221) + Lobotomy (S222)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(242, count)
+        assert.are.equal(244, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()

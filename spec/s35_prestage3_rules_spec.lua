@@ -114,8 +114,9 @@ describe("S35 pre-Stage-3 rules repairs", function()
         -- S212: + Corpseleech, Abyssal Hybrid; S213: + Jonru's Collector; S218: + Chimer Improvement, Body Harvest
         assert.are.equal(68, seen.basic)
         -- S198: + Anga-Kith Fangs; S200: + Anga Ravager; S206: + Striga Hunter; S208: + Ritual of the Bloodfruit,
-        -- Speak no Evil; S211: + Liastrum Mindcage; S212: + Preserved Atrocity; S216: + Chimer Fleshgrafter
-        assert.are.equal(79, seen.elite)
+        -- Speak no Evil; S211: + Liastrum Mindcage; S212: + Preserved Atrocity; S216: + Chimer Fleshgrafter;
+        -- S221: + Whispers from the Epitaph; S222: + Lobotomy
+        assert.are.equal(81, seen.elite)
         -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena; S209: + For Hate's Sake, Triumph Over Weakness;
         -- S211: + Tormented Head; S214: + Experiment 2, Alekia; S215: + Epitaph Librarian
         assert.are.equal(52, seen.unique)
