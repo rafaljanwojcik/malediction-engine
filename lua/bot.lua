@@ -36801,6 +36801,13 @@ do
             if ctx.item_name ~= nil then
                 table.insert(parts, tostring(ctx.item_name))
             end
+            -- S225 (Mad Jonru stage 13, found by the headless matches): Whispers from the Epitaph's reveal asks the
+            -- opponent one prompt per card, back to back, and a reveal moves no card, so each next prompt read as
+            -- the engine refusing the last answer (answer #2 sent to the second prompt, ... then stuck). The cards
+            -- revealed so far tell the questions apart.
+            if type(ctx.data) == "table" and type(ctx.data.revealed) == "table" then
+                table.insert(parts, "revealed:" .. #ctx.data.revealed)
+            end
         end
         table.insert(parts, Bot.fingerprint())
         return table.concat(parts, "|")

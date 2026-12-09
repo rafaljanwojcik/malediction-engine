@@ -157,6 +157,19 @@ of the relic deck by hand without claiming a husk leaves all four husks on the b
 Heart carrier and any other carrier alike (`spec/s220_everlasting_heart_defeat_spec.lua`, "F-D"). Seed a carrier
 through `Endgame.claim_relic` (it removes the husk), or free one with `Endgame.remove_husk` when taking the card.
 
+**Deck wiring (stage 13, built in S225, 2026-12-09).** `SEEKER_LIST` row `jonru` after `londriel` (panel 646 high:
+12 seekers in five groups need 643); `seeker_decks.lua` regenerated (only the jonru block added; the box's 32 ids
+92800-92831 resolve to the 17 cards in the bag's counts; 16 models, scaleX 2.4 Jonru and the Librarian, 1.8 the
+Atrocity, 1.2 the rest); terrain borrowed from Vorendal (`Game.TERRAIN_STAND_INS`, the same five Deathshroud Mire
+tokens in the mod JSON) until the live capture (`capture_terrain_fixture.py` pairs jonru with vorendal); connector
+`session.SEEKERS`, `decks.jonru`, `COMBOS["jonru"]`, DECKS.md. The harness's use counters now book deploys and
+equips. Headless matches (bot_match.py, Jonru on side A against jonru, vorendal, nartak, polinore, thundersteps): Easy
+40 games, Normal 40 games, no stall, error or timeout after the fix below; every card was played at Normal except
+Expropriate (held only against spells under its cost-4 threshold: a bot-judgement matter, not a wiring gap). The
+matches found one bug: a bot seat stuck on Whispers' reveal prompts (the bot's question key could not tell the
+back-to-back reveals apart; fixed in `lua/bot.lua`, `spec/s225_jonru_deck_spec.lua` W1-W2). Owed live: a game started
+from the menu with Mad Jonru, and the terrain capture.
+
 **Feverish Study (stage 7).** Per-seat draw count `CARDS_DRAWN_PER_REFRESH + Legacies.extra_refresh_draws(pk)`;
 the both-short precheck uses each seat's own count; after the draws each seat that owes the discard is marked
 (`State.players[pk].feverish_discard_owed`, saved with the seat; `Legacies.feverish_mark_discards`) and
@@ -189,7 +202,7 @@ Corpseleech; after the last it needs a synthetic id -- done in S224: ids 99224 /
 | 10 | Lobotomy (built, S222) | Lobotomy | every `has_skill` reader agrees (census); item skills off and back; Max Health loss can defeat; Spell Immunity; reload rebuilds | cast on Vorendal as it activates: no aura |
 | 11 | Expropriate (built, S223) | Expropriate | needs a same-rank card; banish then cancel; free replay with new targets; a channel replay in the enemy's activation; reaction-only swift not replayable | expropriate a bot's channel and replay it |
 | 12 | Mastercraft (built, S224) | Jonru's Mastercraft | real defeats (mastery per ally); cancelled defeats nothing; cap = sum of printed costs; first ally's kit moves; Drained successor exhausted; always shuffle | trade two Collectors for an Atrocity |
-| 13 | Deck wiring | none | the checklist: `SEEKER_LIST` row `{ key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" }` after `londriel`; panel height; `gen_seeker_decks.py`; terrain stand-in `vorendal` then live capture; `session.py`, `decks.jonru`, `COMBOS`, DECKS.md; s87 at 12 decks; headless matches | a game started with Mad Jonru from the menu |
+| 13 | Deck wiring (built, S225) | none | the checklist: `SEEKER_LIST` row `{ key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" }` after `londriel`; panel height; `gen_seeker_decks.py`; terrain stand-in `vorendal` then live capture; `session.py`, `decks.jonru`, `COMBOS`, DECKS.md; s87 at 12 decks; headless matches | a game started with Mad Jonru from the menu |
 
 Pairs that may share a build agent: 1 + 2, and 8 + 9. Stage 3 must come before 5, 6, 7, 8, 11, 12. Stage 5's
 door before 11.

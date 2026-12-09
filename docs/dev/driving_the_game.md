@@ -110,7 +110,7 @@ EngineMode.set_enabled(true)
 setupVeteran(Player.getPlayers()[1], "", "startPrecon")
 
 -- exec 2 — one seeker per seat, then confirm. Keys: sigrith auric thundersteps
--- ingor nartak vorendal morrida polinore londriel griza liena none
+-- ingor nartak vorendal morrida polinore londriel jonru griza liena none
 -- ("none" = that seat uses the Deck Importer instead).
 -- onSeekerRed_<key>() / onSeekerBlue_<key>() -> Setup.select_seeker(side, key)
 onSeekerRed_sigrith()
@@ -157,12 +157,13 @@ out of habit can make a feature untestable.
 | morrida | Soul-Stitcher | Starcast Halls |
 | **polinore** | **Runefold Gauntlet** | Starcast Halls |
 | **vorendal** | Heartlock | **Deathshroud Mire** |
+| jonru | Malwat Cauldron | Deathshroud Mire (the same five tokens as vorendal's; added 2026-12-09, Mad Jonru stage 13) |
 
 - 🔑 **`polinore` is the ONLY seat that can reach Runefold Acquisition** — `Runefold Gauntlet`
   carries `Runefold Acquisition (L1)` and `Molech's Augury (L1)`.
-- 🔑 **`vorendal` is the ONLY seat that can put Concealing terrain on the table.** `Deathshroud
-  Mire` is the only card in `CARD_DB` with the `Concealing` skill, and vorendal is the only seeker
-  carrying it. Vorendal's deck ALSO carries the Ambush bearers — `Duskwood Prowler` ×2,
+- 🔑 **`vorendal` and `jonru` are the only seats that can put Concealing terrain on the table.** `Deathshroud
+  Mire` is the only card in `CARD_DB` with the `Concealing` skill, and those two boxes carry it (jonru since
+  2026-12-09). Vorendal's deck ALSO carries the Ambush bearers — `Duskwood Prowler` ×2,
   `Sestinar, the Silent`, and the `Shadow Shroud` attachment ×2 — so it is the one seat where an
   Ambush unit and Concealing terrain can meet.
 
@@ -3724,7 +3725,7 @@ is what dismisses `mainMenu` and puts the player in the state the selection belo
 
 | Global | Line | Notes |
 |---|---|---|
-| `onSeekerRed_<key>()` / `onSeekerBlue_<key>()` | generated at `setup.lua:1498` / `:1501` | → `Setup.select_seeker("red"\|"blue", key)`. **Keys** (`SEEKER_LIST`): `sigrith auric thundersteps ingor nartak vorendal morrida polinore londriel griza liena` ✅ |
+| `onSeekerRed_<key>()` / `onSeekerBlue_<key>()` | generated at `setup.lua:1498` / `:1501` | → `Setup.select_seeker("red"\|"blue", key)`. **Keys** (`SEEKER_LIST`): `sigrith auric thundersteps ingor nartak vorendal morrida polinore londriel jonru griza liena` ✅ |
 | `onSeekerRed_none()` / `onSeekerBlue_none()` | `setup.lua:1506` / `:1510` | "Skip" — that seat uses the Deck Importer instead, and therefore **never calls `unpack_deck_box`**, so it gets no standees (§2, "Getting a model onto the table") 📖 |
 | `onConfirmSeekers()` | `setup.lua:1514` | the green **START GAME** button on the seeker panel (id `seekerConfirm`, XML at `setup.lua:676`). → `Setup.confirm_seeker_selection()`. **ASYNC** ✅ |
 | `onChooseDeploymentZone_1..4(_, player_colour)` | `setup.lua:1563` `:1567` `:1571` `:1575` | 3D corner buttons on the battlefield (`click_function` set at `setup.lua:341`). `createButton` signature, so the **colour is the second argument** — `onChooseDeploymentZone_1(nil, "Blue")` ✅ |

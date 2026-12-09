@@ -1084,6 +1084,29 @@ home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s
   at least 4 and at least the total minus 1, never past the opponent's winning mastery. Easy casts neither. Judgment
   calls, not rules.
 
+Mad Jonru deck stage 13, 2026-12-09 (the deck is selectable). Code: the `SEEKER_LIST` row (`lua/setup.lua`, key
+`jonru`, box `ec27f7`, Conclave group after Londriel; the panel is 646 high), the harness deck
+(`scripts/bot_match/seeker_decks.lua`), `Game.TERRAIN_STAND_INS = { jonru = "vorendal" }`, the connector's
+`session.SEEKERS`, `decks.jonru` and `COMBOS["jonru"]`. Guarded by `spec/s225_jonru_deck_spec.lua`.
+- **Terrain stand-in**: the box's Terrain bag holds Vorendal's five Deathshroud Mire tokens (texture URL and scale
+  equal, token for token, in the mod JSON), so the harness and the connector's mirror world borrow Vorendal's live
+  capture until Jonru's own (`capture_terrain_fixture.py --seekers jonru`, the session owner's).
+- **One faction per card** (checked, no change): `CARD_DB` stores one `faction` string; Jonru's deck mixes Conclave
+  and Legion rows, and the printed Jonru's Collector shows both marks while its row says Conclave. Only two readers
+  exist. The bot's `PP.opp_answers` compares the opponent Seeker's faction with its `PP.PREVENT_CARDS` (Ward of
+  Valcaris only, Order of the Shattered Throne), so a Conclave Jonru reads "no prevention", which is right for his
+  box. `Spells.passes_faction_filter` serves only Mend the Dead's "Fallen", which matches the subtype (no faction
+  string is "Fallen"). No card text reads a unit's faction. Deck sigil legality (where two marks would matter) is not
+  built (`docs/TODO.md`).
+- **The bot answers each of Whispers' reveal prompts as a new question** (fix, found by the stage 13 matches: a
+  Normal Vorendal bot stuck on "every answer it knows was refused"). The reveals come one prompt per card, back to
+  back, and a reveal moves no card, so the bot's watchdog read each next prompt as a refusal of its last answer and
+  stepped down its list (the wrong card revealed, then stuck). The prompt's cards revealed so far are now part of the
+  bot's question key (`_item_key` in `lua/bot.lua`, as Hammerhaft's per-item offers). Guarded by
+  `spec/s225_jonru_deck_spec.lua` W1-W2.
+- **The harness's use counters** also book `deploy:<card>` and `equip:<item>` (`scripts/bot_match/usage.lua`), so a
+  unit or item the bot never plays shows up as missing.
+
 ## Design calls
 
 At the table:

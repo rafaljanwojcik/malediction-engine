@@ -6,6 +6,10 @@
 -- seeded game with and without it). Keys:
 --   spell:<card>                 a spell played (on_spell_played: every cast door; a cancelled spell counts too)
 --   skill:<skill>                an AP skill used (on_skill_used; Rushdown's charge too), by the unit's owner
+--   deploy:<card>                a unit deployed (on_unit_deployed: the deploy phase, a spell's or a skill's
+--                                deploy), by its owner (Mad Jonru stage 13, S225)
+--   equip:<item>                 an item equipped (on_item_equipped; a relic fires nothing), by the bearer's owner
+--                                (S225)
 --   disruptor_raised             a spell the seat played whose price Disruptor raised (the cast's cost note)
 --   grant:<source>:<action>      a free action granted (For Hate's Sake: "ap_action" = its quickened attack-or-charge
 --                                on the active enemy, "attack" = its base attack)
@@ -158,6 +162,10 @@ local TARGETS = {
                             for _ = 1, #(type(data.cards) == "table" and data.cards or {}) do
                                 bump(data.by, "banished:" .. tostring(data.source or "?"))
                             end
+                        elseif name == "on_unit_deployed" then
+                            bump(data.owner or owner_of(data.unit_id), "deploy:" .. tostring(data.card_name))
+                        elseif name == "on_item_equipped" then
+                            bump(data.owner or owner_of(data.unit_id), "equip:" .. tostring(data.item_name))
                         elseif name == "on_free_action_granted" then
                             bump(
                                 owner_of(data.unit_id),

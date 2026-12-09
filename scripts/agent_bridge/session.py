@@ -22,6 +22,7 @@ SEEKERS = (
     "auric",
     "griza",
     "ingor",
+    "jonru",
     "liena",
     "londriel",
     "morrida",
