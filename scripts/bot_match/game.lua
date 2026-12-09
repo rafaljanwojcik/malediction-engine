@@ -230,8 +230,8 @@ end
 ---`scripts/gen_terrain_fixture.py ... --keep-existing` have written that seeker into terrain_fixture.lua, then
 ---remove it. Nar'Tak borrowed Auric's until his capture (2026-12-08). Mad Jonru stage 13 (2026-12-09): the Mad
 ---Jonru box's Terrain bag holds Vorendal's five Deathshroud Mire tokens (texture URL and scaleX equal, token for token,
----in the mod JSON), so it borrows Vorendal's capture until its own.
-Game.TERRAIN_STAND_INS = { jonru = "vorendal" }
+---in the mod JSON), so it borrowed Vorendal's capture until its own (2026-12-09). Empty today.
+Game.TERRAIN_STAND_INS = {}
 
 ---A seeker box's five terrain pieces: its live capture, else its stand-in's.
 ---@param key string a SEEKER_LIST key

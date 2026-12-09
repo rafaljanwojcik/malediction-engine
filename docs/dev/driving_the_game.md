@@ -1160,7 +1160,9 @@ account: `docs/progress/phase_2am.md` §5. Driver facts, none of them engine def
   guid)` for each — TTS merges the cards landing on the pile into one Deck (n = 3 with the cast
   Endless Rage already there). A relic for the victim: `relic_deck.takeObject`, name by CardID,
   `EffectRegistry.equip_attachment(uid, name, guid, { reason = "play" })`, then
-  `Bridge.attach_relic_to_unit(guid, uid)`.
+  `Bridge.attach_relic_to_unit(guid, uid)`. **Also free a husk** (`Endgame.remove_husk(id)`) or give the relic through
+  `Endgame.claim_relic`: with all four husks on the board a lost relic cannot go back to the deck (the husk spawn
+  aborts), and the card is left lying on the table, which reads like a defect and is not (2026-12-09).
 - **A MoonSharp void return kills `type(r)` in the same exec** (`bad argument #1 to 'type'`) — the
   attack still executed. Read the result in a second exec.
 - **Each hand-off flips the viewer's seat AND the camera**, so the holder's tracker line is at the
