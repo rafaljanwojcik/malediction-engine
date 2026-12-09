@@ -206,11 +206,17 @@ describe("S225 Mad Jonru deck: the box", function()
             ["Jonru's Collector"] = 3,
         }, counts)
         -- the mod's Models bag: scaleX 2.4 for the Seeker and the Librarian, 1.8 for the Atrocity, 1.2 else
-        local scales = Game.DECKS.jonru.base_scales
-        assert.are.equal(2.4, scales["Mad Jonru, Starving Maw"])
-        assert.are.equal(2.4, scales["Epitaph Librarian"])
-        assert.are.equal(1.8, scales["Preserved Atrocity"])
-        assert.are.equal(1.2, scales["Corpseleech"])
+        -- all eight, and no other entry (review: Abyssal Hybrid 1.2 -> 2.4 must go red)
+        assert.are.same({
+            ["Abyssal Hybrid"] = 1.2,
+            ["Chimer Fleshgrafter"] = 1.2,
+            ["Corpseleech"] = 1.2,
+            ["Epitaph Librarian"] = 2.4,
+            ["Experiment 2, Alekia"] = 1.2,
+            ["Jonru's Collector"] = 1.2,
+            ["Mad Jonru, Starving Maw"] = 2.4,
+            ["Preserved Atrocity"] = 1.8,
+        }, Game.DECKS.jonru.base_scales)
     end)
 
     it("B4. the harness terrain for jonru is the box's five Deathshroud Mire pieces (Vorendal's, borrowed)", function()
@@ -259,6 +265,25 @@ describe("S225 Mad Jonru deck: the use counters count deploys and equips", funct
         Events.fire("on_unit_deployed", { unit_id = "u4", card_name = "Corpseleech", owner = "player1" })
         assert.are.equal(2, res.player1["deploy:Corpseleech"])
     end)
+
+    it(
+        "G8. an equip whose event names no owner (the engine sends unit.owner or '') is booked by the bearer's owner",
+        function()
+            local res = { player1 = {}, player2 = {} }
+            Game.Usage.res = res
+            State.units = State.units or {}
+            State.units.u9 = { id = "u9", owner = "player2", card_name = "Corpseleech" }
+            Events.fire("on_item_equipped", { unit_id = "u9", item_name = "Tormented Head", owner = "" })
+            Events.fire("on_item_equipped", { unit_id = "u9", item_name = "Liastrum Mindcage" })
+            Events.fire("on_unit_deployed", { unit_id = "u9", card_name = "Corpseleech", owner = "" })
+            assert.are.same({
+                ["equip:Tormented Head"] = 1,
+                ["equip:Liastrum Mindcage"] = 1,
+                ["deploy:Corpseleech"] = 1,
+            }, res.player2)
+            assert.are.same({}, res.player1)
+        end
+    )
 end)
 
 -- Found by the stage 13 headless matches (Normal, Jonru against Vorendal): "[Bot] stuck on ability_choice (Blue
@@ -360,6 +385,87 @@ describe("S225 Mad Jonru deck: a bot seat answers Whispers' reveals one by one",
             assert.are.equal("player1", State.pending_decision and State.pending_decision.player_key)
         end)
     end
+
+    -- S225 fix round (review): the watchdog key names the prompt's source and step, so two different cards' choices
+    -- back to back at one seat, with nothing else changing, are two questions; the same prompt raised again is still
+    -- the engine refusing the answer (the same key: the watchdog steps to the next answer).
+    local OPTS = {
+        { key = "a1", label = "First" },
+        { key = "a2", label = "Second" },
+        { key = "a3", label = "Third" },
+    }
+
+    ---Raise `prompts[1]` at the bot's seat; each answer raises the next one (or, past the list, nothing). Ticks the
+    ---bot until its seat has no prompt. Returns the answers in order and the watchdog's refusal steps.
+    local function chain_against_bot(prompts)
+        Bot.set_level("player2", "normal")
+        local out = { answers = {}, refused = 0, stuck = false }
+        local i = 0
+        local function raise_next()
+            i = i + 1
+            local p = prompts[i]
+            if not p then
+                return
+            end
+            Templates.ability_choice({
+                player_key = "player2",
+                source = p.source,
+                card_name = p.card_name,
+                options = OPTS,
+                data = p.data,
+                on_choice = function(key)
+                    out.answers[#out.answers + 1] = key
+                    raise_next()
+                end,
+            })
+        end
+        raise_next()
+        for _ = 1, 40 do
+            local d = State.pending_decision
+            if d == nil or d.player_key ~= "player2" then
+                break
+            end
+            local w0 = Bot._watch
+            local w = Bot.tick()
+            local nw = Bot._watch
+            if w0 and nw and nw ~= w0 and nw.key == w0.key and nw.idx > w0.idx then
+                out.refused = out.refused + 1
+            end
+            if w == "stuck" then
+                out.stuck = true
+                break
+            end
+        end
+        return out
+    end
+
+    it("W3. two different cards' choices back to back are two questions, each answered from the top", function()
+        local r = chain_against_bot({
+            { source = "Test Card A", card_name = "Test Card A" },
+            { source = "Test Card B", card_name = "Test Card B" },
+        })
+        assert.is_false(r.stuck)
+        assert.are.same({ "a1", "a1" }, r.answers)
+        assert.are.equal(0, r.refused)
+    end)
+
+    it("W4. one card's two steps back to back are two questions", function()
+        local r = chain_against_bot({
+            { source = "Test Card A", data = { step = "keep" } },
+            { source = "Test Card A", data = { step = "discard" } },
+        })
+        assert.is_false(r.stuck)
+        assert.are.same({ "a1", "a1" }, r.answers)
+        assert.are.equal(0, r.refused)
+    end)
+
+    it("W5. the same prompt raised again is read as a refusal: the watchdog steps to the next answer", function()
+        local same = { source = "Test Card A", card_name = "Test Card A", data = { step = "keep" } }
+        local r = chain_against_bot({ same, same, same })
+        assert.is_false(r.stuck)
+        assert.are.same({ "a1", "a2", "a3" }, r.answers)
+        assert.are.equal(2, r.refused)
+    end)
 end)
 
 describe("S225 Mad Jonru deck: the real unpack", function()

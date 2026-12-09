@@ -163,8 +163,10 @@ through `Endgame.claim_relic` (it removes the husk), or free one with `Endgame.r
 Atrocity, 1.2 the rest); terrain borrowed from Vorendal (`Game.TERRAIN_STAND_INS`, the same five Deathshroud Mire
 tokens in the mod JSON) until the live capture (`capture_terrain_fixture.py` pairs jonru with vorendal); connector
 `session.SEEKERS`, `decks.jonru`, `COMBOS["jonru"]`, DECKS.md. The harness's use counters now book deploys and
-equips. Headless matches (bot_match.py, Jonru on side A against jonru, vorendal, nartak, polinore, thundersteps): Easy
-40 games, Normal 40 games, no stall, error or timeout after the fix below; every card was played at Normal except
+equips. Headless matches (bot_match.py, Jonru on side A against jonru, vorendal, nartak, polinore, thundersteps): the
+reference runs, after the fix below, are Easy 24 games (Jonru 10 wins) and Normal 24 games (11 wins), with no stall,
+error or timeout; before the fix, Easy 16 games (6 wins) and Normal 16 games (5 wins) were run, and the stall was found
+in a separate probe run. Every card was played at Normal except
 Expropriate (held only against spells under its cost-4 threshold: a bot-judgement matter, not a wiring gap). The
 matches found one bug: a bot seat stuck on Whispers' reveal prompts (the bot's question key could not tell the
 back-to-back reveals apart; fixed in `lua/bot.lua`, `spec/s225_jonru_deck_spec.lua` W1-W2). Owed live: a game started

@@ -88,6 +88,15 @@ local function owner_of(uid)
     return u and u.owner or nil
 end
 
+---The seat an event names, else the unit's owner: an empty string is no seat (on_item_equipped sends
+---`owner = unit.owner or ""`, and "" is truthy in Lua).
+local function seat_or_owner(seat, uid)
+    if type(seat) == "string" and seat ~= "" then
+        return seat
+    end
+    return owner_of(uid)
+end
+
 local function safe(f)
     local ok = pcall(f)
     return ok
@@ -163,9 +172,9 @@ local TARGETS = {
                                 bump(data.by, "banished:" .. tostring(data.source or "?"))
                             end
                         elseif name == "on_unit_deployed" then
-                            bump(data.owner or owner_of(data.unit_id), "deploy:" .. tostring(data.card_name))
+                            bump(seat_or_owner(data.owner, data.unit_id), "deploy:" .. tostring(data.card_name))
                         elseif name == "on_item_equipped" then
-                            bump(data.owner or owner_of(data.unit_id), "equip:" .. tostring(data.item_name))
+                            bump(seat_or_owner(data.owner, data.unit_id), "equip:" .. tostring(data.item_name))
                         elseif name == "on_free_action_granted" then
                             bump(
                                 owner_of(data.unit_id),
