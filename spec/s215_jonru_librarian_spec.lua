@@ -252,6 +252,25 @@ describe("S215 DW -- Death's Whisper is live for a unit that prints it", functio
         assert.are.equal("player2", whispers[1].player_key)
     end)
 
+    it('DW2b. the bearer\'s own defeat ("a unit within 6 inches of this unit", by judgment): it looks too', function()
+        local _, whispers = answers("decline")
+        card_unit("ig", "player1", { 0, 1, 0 }, INGOR)
+        card_unit("e", "player2", { 30, 1, 0 }, RAIDER)
+        State.units.ig.health = 0
+        Combat.process_defeat("ig", nil, function() end)
+        assert.are.equal(1, #whispers, chat())
+        assert.are.equal("player1", whispers[1].player_key)
+    end)
+
+    it('DW2c. an ally (not an enemy) defeated within 6 inches: it looks ("a unit", any side)', function()
+        local _, whispers = answers("decline")
+        card_unit("ig", "player1", { 0, 1, 0 }, INGOR)
+        card_unit("al", "player1", { 3, 1, 0 }, RAIDER, 1)
+        State.units.al.health = 0
+        Combat.process_defeat("al", nil, function() end)
+        assert.are.equal(1, #whispers, chat())
+    end)
+
     it("DW3. a hand registration on top of the engine's (old specs, a legacy) still prompts once", function()
         local _, whispers = answers("decline")
         Legacies.register("player1", "Death's Whisper")

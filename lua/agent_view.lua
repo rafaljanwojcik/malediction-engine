@@ -124,6 +124,10 @@ do
 
     function AB.C.offered(item, answers)
         local d = item and item.decision
+        -- a compelled unit pick lists no cancel (the bot's own list keeps it: Bot.without_compelled_cancel)
+        if Bot and Bot.without_compelled_cancel then
+            answers = Bot.without_compelled_cancel(d, answers)
+        end
         if not (d and d.type == "action_choose_action") then
             return answers
         end

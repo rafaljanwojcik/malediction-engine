@@ -21833,6 +21833,7 @@ do
         end
         -- S127 (rule key "claim_must"; RB July 2026 p16, FAQ p14 RELICS: a
         -- claim is mandatory): no generic Pass behind an offered claim.
+        -- (Playtest fix J: a compelled unit pick keeps its generic "cancel" here -- see Bot.without_compelled_cancel.)
         local generic = Bot.GENERIC[d.type] or {}
         if d.type == "relic_claim" and Bot.tuned(d.player_key, "claim_must") then
             for _, a in ipairs(out) do
@@ -21869,6 +21870,40 @@ do
             for _, a in ipairs(Bot._first_option_answers(d)) do
                 table.insert(out, a)
             end
+        end
+        return out
+    end
+
+    ---Playtest fix (J), review fix: a compelled unit pick (Tremor's order, a mandatory spell target) paints no
+    ---Cancel and the engine refuses one (Phases._prompt_spell_target re-raises it; after _bounded_reraise's cap it
+    ---gives up through on_cancel). The bot's OWN list (Bot.decision_answers) keeps the generic "cancel" last: after a
+    ---refused pick it is the watchdog's exit (Bot.tick moves down the list; with nothing left the seat reads
+    ---"stuck"). The rows a player picks from -- the console's ans() (scripts/play_console/shapes.lua S.offered) and
+    ---the agent's options (agent_view.lua AB.C.offered) -- leave it out, while the list has another answer to give
+    ---(with none it stays: the only exit). Any other prompt: `list` unchanged.
+    ---@param d table|nil the decision
+    ---@param list table[]|nil the answers
+    ---@return table[]|nil
+    function Bot.without_compelled_cancel(d, list)
+        if
+            not (
+                type(d) == "table"
+                and d.type == "action_select_spell_target"
+                and type(d.context) == "table"
+                and d.context.mandatory
+                and type(list) == "table"
+            )
+        then
+            return list
+        end
+        local out = {}
+        for _, a in ipairs(list) do
+            if not (type(a) == "table" and a.value == "cancel" and a.label == "generic") then
+                out[#out + 1] = a
+            end
+        end
+        if #out == 0 then
+            return list
         end
         return out
     end
@@ -31417,6 +31452,10 @@ do
                 or (tags.shooter and T.DEPLOY_BACK_SHOOT)
                 or T.DEPLOY_BACK_SUPPORT
             s = ctx.front_d and -math.abs(d - (ctx.front_d + back)) or -T.DEPLOY_BACK_NOFRONT * d
+        elseif cls == "claimer" and tags.cannot_claim then
+            -- Playtest fix (I): a flanker that cannot claim (Clumsy: Hunter's Scenthound) is never placed by a husk
+            -- it may not take; it goes toward the objective as a front unit does.
+            s = -d
         elseif cls == "claimer" then
             local best = nil
             for _, hid in ipairs(ctx.open) do

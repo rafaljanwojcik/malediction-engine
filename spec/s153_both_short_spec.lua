@@ -383,4 +383,26 @@ describe("S153 the headless harness", function()
         _tts_mock.restore()
         assert(ok, err)
     end)
+
+    -- Playtest fix round (2026-12-09, item H): Necrophage's "the physical card ... was not found in the discard"
+    -- line and its table check came from this world having no card objects at all.
+    it("the fake world counts a discard-to-banish move as done when no card object exists", function()
+        _tts_mock.snapshot()
+        local ok, err = pcall(function()
+            Game.World.install({ husks = false })
+            assert.is_true(
+                Bridge.move_card_from_discard_to_banish("player1", "Abyssal Hybrid") == true,
+                "no card object on this table: nothing physical to mirror"
+            )
+        end)
+        _tts_mock.restore()
+        assert(ok, err)
+    end)
+
+    it("the relic card's headless-only lines are marked for the console; an ordinary line is not", function()
+        local carrier = "[Combat] Carrier u1 left play (defeat) with relic Everlasting Heart but no card GUID recorded"
+        assert.is_true(Game.World.headless_only(carrier))
+        assert.is_true(Game.World.headless_only("Everkeep Reliquary could not be moved under Red's card. Move it."))
+        assert.is_false(Game.World.headless_only("Red casts Healing Light."))
+    end)
 end)

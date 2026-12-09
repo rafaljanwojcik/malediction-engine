@@ -281,7 +281,7 @@ describe("S216 GR -- the walk, the banish and the gate", function()
         assert.are.same({ ATROCITY }, option_values(), "the unit cards of the pile, not the spell")
         State.resolve_decision({ card_name = ATROCITY })
         local uses = option_values()
-        assert.are.same({ "stat:acc", "stat:pow", "stat:spd", "skill:Drained" }, uses, "ACC, POW, SPD, Drained")
+        assert.are.same({ "stat:acc", "stat:pow", "stat:spd" }, uses, "ACC, POW, SPD (Drained is deploy-only)")
         State.resolve_decision({ card_name = "stat:pow" })
         assert.are.equal("action_select_spell_target", pending_type())
         local ids = {}
@@ -561,7 +561,7 @@ describe("S216 ST -- each stat reaches the granted action, and only that action"
         for _, u in ipairs(APSkills.graft_uses(ATROCITY)) do
             keys[#keys + 1] = u.key
         end
-        assert.are.same({ "stat:acc", "stat:pow", "stat:spd", "skill:Drained" }, keys)
+        assert.are.same({ "stat:acc", "stat:pow", "stat:spd" }, keys)
         for _, k in ipairs(keys) do
             assert.is_nil(k:find("def", 1, true))
             assert.is_nil(k:find("hp", 1, true))
@@ -644,7 +644,7 @@ describe("S216 AB -- an ability as the action, a passive on an action, refused k
             for _, k in ipairs(keys(GRAFTER)) do
                 assert.are_not.equal("skill:Graft", k)
             end
-            assert.are.same({ "stat:acc", "stat:pow", "stat:rng", "stat:spd", "skill:Essence Binder" }, keys(GRAFTER))
+            assert.are.same({ "stat:acc", "stat:pow", "stat:rng", "stat:spd" }, keys(GRAFTER))
         end
     )
 
@@ -915,5 +915,240 @@ describe("S216 AV -- the agent view", function()
         assert.is_table(row, "a Graft row")
         local t = tostring(row.text)
         assert.truthy(t:find("can graft now (hand: Epitaph Librarian; discard: Preserved Atrocity)", 1, true), t)
+    end)
+end)
+
+-- =========================================================================
+-- Playtest fix round (2026-12-09, the hand-played Mad Jonru game).
+describe("S216 PT -- playtest fixes", function()
+    local function activate(uid)
+        State.activation_order = {
+            last_player = (State.units[uid].owner == "player1") and "player2" or "player1",
+            player1_done = false,
+            player2_done = false,
+        }
+        State.active_player = State.units[uid].owner
+        Engagement.update()
+        local r = Actions.begin_activation(uid)
+        assert(r and r.valid ~= false, "activation refused: " .. tostring(r and r.reason))
+    end
+
+    it("PT-A. Essence Binder's echo has a chat line and a log line naming the ability, after the kill", function()
+        card_unit("gf", "player1", { 0, 1, 0 }, GRAFTER)
+        card_unit("v", "player2", { 0, 1, 1.5 }, RAIDER, 1)
+        activate("gf")
+        State.players.player1.echo = 5
+        die(20)
+        Actions.perform_attack("gf", "v", "melee", function() end)
+        assert.is_nil(State.units.v, "the fixture's defeat landed: " .. chat())
+        assert.are.equal(7, State.players.player1.echo, "Essence Binder 2")
+        local line = nil
+        for _, s in ipairs(said) do
+            if s:find("Essence Binder", 1, true) then
+                line = s
+            end
+        end
+        assert.is_string(line, chat())
+        assert.truthy(line:find("Chimer Fleshgrafter", 1, true), line)
+        assert.truthy(line:find(RAIDER, 1, true), line)
+        assert.truthy(line:find("gains 2 echo", 1, true), line)
+        local log = table.concat(GameLog.lines(30), "\n")
+        assert.truthy(log:find("Essence Binder: Chimer Fleshgrafter -- Red gains 2 Echo", 1, true), log)
+    end)
+
+    it("PT-C. Graft never offers a passive that cannot act on the ally's action; one that can stays", function()
+        local function keys(name)
+            local out = {}
+            for _, u in ipairs(APSkills.graft_uses(name)) do
+                out[u.key] = true
+            end
+            return out
+        end
+        assert.is_nil(keys(GRAFTER)["skill:Essence Binder"], "during this unit's activation")
+        assert.is_nil(keys(LEECH)["skill:Mind Drain"], "an enemy's activation")
+        assert.is_nil(keys(ATROCITY)["skill:Drained"], "deployment only")
+        assert.is_true(keys(HYBRID)["skill:Invigorated"], "a stat passive acts on the action")
+        assert.is_true(keys(GRAFTER)["stat:pow"], "the stats stay")
+        for name in pairs(APSkills.GRAFT_INERT_PASSIVES) do
+            assert.is_table(SKILL_DB[name], "a real skill name: " .. name)
+            assert.is_nil(APSkills.DEFINITIONS[name], "an AP ability is the action, never inert: " .. name)
+        end
+    end)
+
+    -- Review fix round (REV76 item 5): the census pinned whole -- a name dropped or added goes red.
+    it("PT-C2. the inert passives are exactly the census; Dash is not offered, Spell Strike still is", function()
+        local names = {}
+        for name, v in pairs(APSkills.GRAFT_INERT_PASSIVES) do
+            assert.is_true(v, name)
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        assert.are.same({
+            "Bestow Regeneration",
+            "Command Beast",
+            "Dash",
+            "Decaying",
+            "Dire",
+            "Drained",
+            "Draining Presence",
+            "Empower Spell",
+            "Essence Binder",
+            "Frenzied",
+            "Mind Drain",
+            "Necrophage",
+            "Noxious Fumes",
+            "Rally",
+            "Reclaim Spell",
+            "Regeneration",
+            "Single Minded",
+            "Stance",
+            "Syphon",
+            "Undertaker",
+            "Unleash",
+            "Witchcraft",
+        }, names)
+        local function keys(name)
+            local out = {}
+            for _, u in ipairs(APSkills.graft_uses(name)) do
+                out[u.key] = u.kind
+            end
+            return out
+        end
+        assert.is_nil(keys(RAIDER)["skill:Dash"], "Dash: during this unit's activation")
+        -- passives that act on the ally's action stay offered
+        assert.are.equal("passive", keys("Conclave Artillerist")["skill:Spell Strike"], "Spell Strike")
+        assert.are.equal("passive", keys("Anga Ravager")["skill:Relentless"], "Relentless")
+        assert.are.equal("passive", keys(COLLECTOR)["skill:Echoing"], "Echoing")
+        assert.are.equal("passive", keys(HYBRID)["skill:Invigorated"], "Invigorated")
+    end)
+
+    it(
+        "PT-D. two wounded allies: Salvage the Flesh's pick resolves at the banish, before the granted action",
+        function()
+            board({ ATROCITY })
+            State.players.player1.legacy_card = "Malwat Cauldron"
+            EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+            State.units.jr.health = 10
+            State.units.cl.health = 3
+            door()
+            walk("discard", ATROCITY, "stat:pow", "cl")
+            assert.are.equal("ability_choice", pending_type(), chat())
+            assert.are.equal("Salvage the Flesh", State.pending_decision.context.source)
+            assert.are.same({ ATROCITY }, State.players.player1.banish)
+            local graft_at, salvage_at = nil, nil
+            for i, s in ipairs(said) do
+                if s:find("[Graft]", 1, true) and not graft_at then
+                    graft_at = i
+                end
+            end
+            State.resolve_decision({ key = "cl" })
+            assert.are.equal(5, State.units.cl.health, "the heal landed before the action")
+            for i, s in ipairs(said) do
+                if s:find("Salvage the Flesh", 1, true) and not salvage_at then
+                    salvage_at = i
+                end
+            end
+            assert.is_true(graft_at ~= nil and salvage_at ~= nil and graft_at < salvage_at, chat())
+            assert.are.equal("action_granted_attack_target", pending_type(), chat())
+            State.resolve_decision("decline")
+            assert.are.equal("action_choose_action", pending_type(), "back to Jonru's menu: " .. chat())
+        end
+    )
+
+    -- Review fix (REV76 item 2): the grant entry was written only once the Salvage pick resolved, so a reload AT the
+    -- pick had no open Graft entry and Flow's sweep said nothing about the lost action.
+    it(
+        "PT-D3. a reload at Salvage the Flesh's pick: the default heal lands, the lost Graft action is said once",
+        function()
+            local store, n = {}, 0
+            local function deep(v)
+                if type(v) ~= "table" then
+                    return v
+                end
+                local out = {}
+                for k, x in pairs(v) do
+                    out[k] = deep(x)
+                end
+                return out
+            end
+            stub(_G.JSON, "encode", function(v)
+                n = n + 1
+                store["S216#" .. n] = deep(v)
+                return "S216#" .. n
+            end)
+            stub(_G.JSON, "decode", function(key)
+                return store[key] and deep(store[key]) or nil
+            end)
+            board({ ATROCITY })
+            State.players.player1.legacy_card = "Malwat Cauldron"
+            EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+            State.units.jr.health = 10
+            State.units.cl.health = 3
+            door()
+            walk("discard", ATROCITY, "stat:pow", "cl")
+            assert.are.equal("ability_choice", pending_type(), chat())
+            assert.are.equal("Salvage the Flesh", State.pending_decision.context.source)
+            local default = State.pending_decision.context.default
+            local before = State.units[default].health
+            local saved = onSave()
+            Flow._record = nil
+            Events.restore(PRISTINE_EVENTS)
+            EffectRegistry.reset()
+            State.init()
+            said = {}
+            onLoad(saved)
+            assert.are.equal(before + 2, State.units[default].health, "the pick's default heal: " .. chat())
+            local lost = 0
+            for _, s in ipairs(said) do
+                if s:find("Graft action", 1, true) then
+                    lost = lost + 1
+                    assert.truthy(s:find("Reloaded: Red's Graft action grant was abandoned.", 1, true), s)
+                end
+            end
+            assert.are.equal(1, lost, "the lost action is said once: " .. chat())
+            assert.are_not.equal("action_granted_attack_target", pending_type(), "no granted action after the reload")
+            assert.are.equal(3, Combat.effective_stat("cl", "pow_hit"), "no POW lease left on the ally")
+        end
+    )
+
+    -- Review (REV76 "D inline"): the Salvage pick answered inline (an auto-resolver) -- salvage_then runs the grant
+    -- at once.
+    it("PT-D4. Salvage's pick answered inline (auto-resolver): the granted action still follows", function()
+        board({ ATROCITY })
+        State.players.player1.legacy_card = "Malwat Cauldron"
+        EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+        State.units.jr.health = 10
+        State.units.cl.health = 3
+        door()
+        -- walk up to the ally pick by hand, then let the auto-resolver answer the Salvage pick inline
+        assert.are.equal("action_select_spell_slot_mode", pending_type(), chat())
+        State.resolve_decision({ card_name = "discard" })
+        State.resolve_decision({ card_name = ATROCITY })
+        State.resolve_decision({ card_name = "stat:pow" })
+        local seen = {}
+        State._decision_auto_resolver = function(d)
+            seen[#seen + 1] = d.type
+            if d.type == "ability_choice" then
+                return { key = "cl" }
+            end
+            State._decision_auto_resolver = nil
+            return nil
+        end
+        local ok, err = pcall(State.resolve_decision, { target_id = "cl" })
+        assert(ok, err)
+        assert.are.equal(5, State.units.cl.health, chat())
+        assert.are.equal("ability_choice", seen[1])
+        assert.are.equal("action_granted_attack_target", seen[2], table.concat(seen, ",") .. " | " .. chat())
+    end)
+
+    it("PT-D2. one wounded ally: healed at once, then the granted action (unchanged)", function()
+        board({ ATROCITY })
+        State.players.player1.legacy_card = "Malwat Cauldron"
+        EffectRegistry.register_legacy("player1", "Malwat Cauldron")
+        State.units.cl.health = 3
+        door()
+        walk("discard", ATROCITY, "stat:pow", "cl")
+        assert.are.equal(5, State.units.cl.health)
+        assert.are.equal("action_granted_attack_target", pending_type(), chat())
     end)
 end)

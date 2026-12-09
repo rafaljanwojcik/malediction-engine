@@ -133,6 +133,12 @@ end
 C.out = out
 p = out
 
+-- Playtest fix (H): engine lines about physical cards this table does not have are not shown
+-- (World.headless_only, scripts/bot_match/world.lua).
+function C.headless_only(msg)
+    return Game.World.headless_only ~= nil and Game.World.headless_only(msg)
+end
+
 -- capture chat
 local real_install = Game.World.install
 Game.World.install = function(o)
@@ -142,7 +148,9 @@ Game.World.install = function(o)
     for _, name in ipairs({ "printToAll", "broadcastToAll" }) do
         local f = _G[name]
         _G[name] = function(msg, color)
-            C.log[#C.log + 1] = tostring(msg)
+            if not C.headless_only(msg) then
+                C.log[#C.log + 1] = tostring(msg)
+            end
             return f(msg, color)
         end
     end

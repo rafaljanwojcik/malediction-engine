@@ -14061,6 +14061,8 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     local fired = false
     -- S73: what the resolver was actually handed (see the payload below).
     local dispatched = nil
+    -- Playtest fix (B): the cast line was said at dispatch (Spells.announce_cast); the resolved event skips it.
+    local announced = false
     -- S73 F3 (owner ruling: the pre-resolution reload hole). The cast is PAID
     -- and its resolution has begun, so its tail record opens HERE -- before the
     -- counter window, the Spell Immunity walk and the resolver, every one of
@@ -14244,6 +14246,7 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 effect = def and def.effect or nil,
                 dispatched_targets = dispatched or {},
                 trigger_context = nil,
+                announced = announced or nil,
                 affected = Spells.affected_of(frame),
                 cost_note = frame.context.cost_note,
             }, post_resolved)
@@ -14281,6 +14284,13 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
 
         local function dispatch(dispatch_targets)
             dispatched = _copy_targets(dispatch_targets)
+            announced = Spells.announce_cast({
+                player_key = player_key,
+                card_name = card_name,
+                targets = targets,
+                dispatched_targets = dispatched,
+                cost_note = frame.context.cost_note,
+            })
             local is_async = resolver(def, dispatch_targets, player_key, resolver_done)
             if is_async ~= true then
                 resolver_done()
@@ -14736,8 +14746,27 @@ function Spells.cast_line(data)
 end
 
 ---Subscribe the cast line (module load, and again from Spells.reset).
+---Playtest fix (B): say a cast's line as its effect begins -- before any line its resolver prints ("[Chimer
+---Improvement] ... gains Resistance 2" used to come before "Red casts Chimer Improvement on ..."). The channel door
+---and the proactive swift door call it at dispatch (after the counter window and the Spell Immunity gate, with the
+---targets as dispatched) and mark their resolved event `announced`, which the resolved-time printer then skips. A
+---cast that never dispatches (countered, voided) keeps its line at resolution, as before. Never throws.
+---@param data table { player_key, card_name, targets, dispatched_targets, cost_note }
+---@return boolean said
+function Spells.announce_cast(data)
+    local ok, line = pcall(Spells.cast_line, data)
+    if ok and line and printToAll then
+        pcall(printToAll, line, { r = 0.75, g = 0.85, b = 1 })
+        return true
+    end
+    return false
+end
+
 function Spells._register_cast_line()
     Events.on("on_spell_resolved", function(data)
+        if type(data) == "table" and data.announced == true then
+            return
+        end
         local ok, line = pcall(Spells.cast_line, data)
         if ok and line and printToAll then
             pcall(printToAll, line, { r = 0.75, g = 0.85, b = 1 })

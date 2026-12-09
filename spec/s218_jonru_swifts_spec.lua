@@ -513,6 +513,49 @@ describe("S218 BH -- Body Harvest", function()
         assert.are.equal(0, count(State.players.player2.hand, LEECH))
     end)
 
+    it(
+        "BH5b. playtest fix: the cast line comes before the card's own lines (Body Harvest, Chimer Improvement)",
+        function()
+            board()
+            activate("a")
+            State.players.player2.deck = { LEECH, PROWLER }
+            kill_blue_unit(RAIDER)
+            State.pending_decision = nil
+            said = {}
+            cast("player2", HARVEST, { RAIDER, PROWLER })
+            local cast_at, effect_at = nil, nil
+            for i, s in ipairs(said) do
+                if not cast_at and s:find("casts " .. HARVEST, 1, true) then
+                    cast_at = i
+                end
+                if not effect_at and s:find("[" .. HARVEST .. "]", 1, true) then
+                    effect_at = i
+                end
+            end
+            assert.is_true(cast_at ~= nil and effect_at ~= nil and cast_at < effect_at, chat())
+            local casts = 0
+            for _, s in ipairs(said) do
+                if s:find("casts " .. HARVEST, 1, true) then
+                    casts = casts + 1
+                end
+            end
+            assert.are.equal(1, casts, "said once: " .. chat())
+            said = {}
+            State.players.player1.echo = 10
+            cast("player1", CHIMER, { "b", "Resistance" })
+            cast_at, effect_at = nil, nil
+            for i, s in ipairs(said) do
+                if not cast_at and s:find("casts " .. CHIMER, 1, true) then
+                    cast_at = i
+                end
+                if not effect_at and s:find("[" .. CHIMER .. "]", 1, true) then
+                    effect_at = i
+                end
+            end
+            assert.is_true(cast_at ~= nil and effect_at ~= nil and cast_at < effect_at, chat())
+        end
+    )
+
     it("BH6. the banish goes through the seam: Salvage the Flesh heals an ally of the caster", function()
         board()
         activate("a")
@@ -813,6 +856,31 @@ describe("S218 FA -- no card name rides the counters' window (channel and proact
         assert.are.equal(HARVEST, seen[1].card_name)
         assert.are.same({ Spells.HIDDEN_CARD, Spells.HIDDEN_CARD }, seen[1].targets)
         assert.are.equal(1, count(State.players.player2.hand, PROWLER), "the find still reaches the resolution")
+    end)
+
+    it("playtest fix: the proactive swift door says the cast line before the resolver runs, once", function()
+        board()
+        activate("a")
+        kill_blue_unit(RAIDER)
+        said = {}
+        local before_resolver = nil
+        local real = SpellsSwift.resolve_swift_effect
+        SpellsSwift.resolve_swift_effect = function(...)
+            before_resolver = chat()
+            return real(...)
+        end
+        local ok, err = pcall(cast, "player2", "Death Undone", { RAIDER })
+        SpellsSwift.resolve_swift_effect = real
+        assert(ok, err)
+        assert.is_string(before_resolver, "the resolver ran: " .. chat())
+        assert.truthy(before_resolver:find("casts Death Undone", 1, true), before_resolver)
+        local casts = 0
+        for _, s in ipairs(said) do
+            if s:find("casts Death Undone", 1, true) then
+                casts = casts + 1
+            end
+        end
+        assert.are.equal(1, casts, chat())
     end)
 
     it("the proactive swift door: Death Undone's card reads as hidden; the card still comes back", function()

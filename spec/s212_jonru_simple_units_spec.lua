@@ -240,6 +240,19 @@ describe("S212 MD -- Mind Drain", function()
         assert.are.equal(0, State.players.player1.echo)
     end)
 
+    it("MD3b. at 0 echo a milled spell costs nothing and nothing is said about echo; the mill line stays", function()
+        State.players.player1.deck = { CHANNEL, FILLER }
+        State.players.player1.echo = 0
+        card_unit("cl", "player2", { 1.6, 1, 0 }, LEECH)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        activate("x")
+        assert.are.equal(0, State.players.player1.echo)
+        assert.falsy(chat():find("loses", 1, true), chat())
+        local log = table.concat(GameLog.lines(40), " | ")
+        assert.falsy(log:find("loses", 1, true), log)
+        assert.truthy(log:find("Mind Drain: Red discards the top 2 cards", 1, true), log)
+    end)
+
     it("MD4. a one-card deck discards its card; an empty deck nothing (no echo lost)", function()
         State.players.player1.deck = { CHANNEL }
         card_unit("cl", "player2", { 1.6, 1, 0 }, LEECH)

@@ -398,6 +398,51 @@ describe("S28 A2 — Spell Recall and swift spells", function()
             assert.is_false(contains(State.players.player1.discard, "Twin Flames"))
             assert.is_true(contains(State.players.player1.banish, "Twin Flames"))
         end)
+
+        -- Review fix (REV76 item 3): the recall's cast line is said as its effect begins (Spells.announce_cast at
+        -- dispatch, the resolved event marked `announced`), as the channel and proactive swift doors say theirs.
+        it("says its cast line before the resolver runs, once", function()
+            State.players.player1.discard = { "Twin Flames" }
+            local uid = make_recaller("player1")
+            local victim = make_unit({
+                unit_id = "victim",
+                owner = "player2",
+                position = { 3, 1, 0 },
+                max_health = 10,
+                card_name = "Boneclaw Raider",
+            })
+            local said = {}
+            local real_print = _G.printToAll
+            _G.printToAll = function(m)
+                said[#said + 1] = tostring(m)
+            end
+            local real_resolver = Spells._resolvers.multi_damage
+            local before_resolver = nil
+            Spells._resolvers.multi_damage = function(...)
+                before_resolver = table.concat(said, "\n")
+                return real_resolver(...)
+            end
+            local ok, err = pcall(
+                APSkills.use_skill,
+                uid,
+                "Spell Recall",
+                { "Twin Flames", "player1", { victim } },
+                function() end
+            )
+            Spells._resolvers.multi_damage = real_resolver
+            _G.printToAll = real_print
+            assert(ok, err)
+            assert.are.equal(8, State.units[victim].health)
+            assert.is_string(before_resolver, "the resolver ran")
+            assert.truthy(before_resolver:find("casts Twin Flames on Boneclaw Raider", 1, true), before_resolver)
+            local casts = 0
+            for _, s in ipairs(said) do
+                if s:find("casts Twin Flames", 1, true) then
+                    casts = casts + 1
+                end
+            end
+            assert.are.equal(1, casts, table.concat(said, "\n"))
+        end)
     end)
 
     -- =====================================================

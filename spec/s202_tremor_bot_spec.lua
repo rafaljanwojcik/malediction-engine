@@ -403,3 +403,138 @@ describe("S202 B4 -- the agent view", function()
         assert.is_nil(info:find("played the spell", 1, true), info)
     end)
 end)
+
+-- ===========================================================================
+-- Playtest fix round (2026-12-09): the Tremor order prompt is mandatory; the answer list offered "cancel".
+-- Review fix (REV76): the bot's OWN list keeps the generic cancel last -- after a refused pick it is the watchdog's
+-- exit (Bot.tick moves down the list; with nothing left the seat reads "stuck") -- and the rows a player picks from
+-- (the console's S.offered, the agent's AB.C.offered) leave it out while there is another answer
+-- (Bot.without_compelled_cancel).
+describe("S202 PT -- a mandatory unit pick: no cancel row; the bot keeps its exit", function()
+    local SHAPES = dofile("scripts/play_console/shapes.lua")
+
+    local function has_cancel(vals)
+        for _, v in ipairs(vals) do
+            if v == "cancel" then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function values_of(list)
+        local out = {}
+        for _, a in ipairs(list or {}) do
+            out[#out + 1] = a.value
+        end
+        return out
+    end
+
+    ---The console's rows (S.offered, as C.offered calls it) and the agent's (AgentView.options' list).
+    local function rows(d)
+        local console = values_of(SHAPES.offered(d, Bot.decision_answers(d), Game.Recorder.is_dead_answer))
+        local AV = fresh_av()
+        AV.C.me = d.player_key
+        AV.options({ pk = d.player_key, decision = d })
+        return console, values_of(AV.cur.list)
+    end
+
+    local function tremor_prompt()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        card_unit("E3", "player1", { 0, 1, -2.4 }, RAIDER)
+        activate_door("P")
+        State.resolve_decision({ action = "skill", skill_name = "Tremor" })
+        local d = State.pending_decision
+        assert.are.equal("action_select_spell_target", d and d.type)
+        assert.is_true(d.context.mandatory == true)
+        return d
+    end
+
+    ---Run `fn` with the spell-target policy replaced by `answer_fn`.
+    local function with_policy(answer_fn, fn)
+        local real = Bot.SPECIFIC.action_select_spell_target
+        Bot.SPECIFIC.action_select_spell_target = answer_fn
+        local ok, err = pcall(fn)
+        Bot.SPECIFIC.action_select_spell_target = real
+        assert(ok, err)
+    end
+
+    it("Tremor's order prompt: the units are the rows (console and agent), no 'cancel' among them", function()
+        local d = tremor_prompt()
+        local console, agent = rows(d)
+        assert.is_true(#console >= 2, "the units")
+        assert.is_false(has_cancel(console), "console")
+        assert.are.equal(#console, #agent)
+        assert.is_false(has_cancel(agent), "agent")
+    end)
+
+    it("R2. the bot's own list keeps 'cancel' LAST, behind the picks: a refused pick is never 'stuck'", function()
+        local d = tremor_prompt()
+        local vals = answers(d)
+        assert.are.equal("cancel", vals[#vals], "the generic exit is last")
+        with_policy(function()
+            return { { value = { target_id = "NOT_OFFERED" }, label = "stale" } }
+        end, function()
+            vals = answers(d)
+        end)
+        -- the refused pick is answer 1; Bot.tick's next answer (idx + 1) is the cancel the engine's bounded re-raise
+        -- turns into on_cancel
+        assert.are.equal(2, #vals, "list: " .. tostring(#vals))
+        assert.are.equal("cancel", vals[2])
+    end)
+
+    it("R1. a cancellable spell-target prompt WITH a pick keeps 'cancel' in every list", function()
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        local d = {
+            type = "action_select_spell_target",
+            player_key = "player2",
+            context = { valid_targets = { "E1" }, max_targets = 1, prompt = "x" },
+        }
+        with_policy(function()
+            return { { value = { target_id = "E1" }, label = "pick" } }
+        end, function()
+            assert.is_true(has_cancel(answers(d)), "the bot's own list")
+            local console, agent = rows(d)
+            assert.is_true(has_cancel(console), "console")
+            assert.is_true(has_cancel(agent), "agent")
+        end)
+    end)
+
+    it("a mandatory prompt the policy has NO pick for keeps 'cancel' in the rows: the only exit", function()
+        local d = tremor_prompt()
+        with_policy(function()
+            return {}
+        end, function()
+            local vals = answers(d)
+            assert.are.same({ "cancel" }, vals)
+            local console, agent = rows(d)
+            assert.are.same({ "cancel" }, console)
+            assert.are.same({ "cancel" }, agent)
+        end)
+    end)
+end)
+
+-- Playtest fix round (2026-12-09, item I): the deploy plan placed a Hunter's Scenthound (Clumsy: cannot claim) at a
+-- husk -- a flanker reads as the "claimer" class, whose base score is the distance to the nearest open husk.
+describe("S202 PT-I -- a unit that cannot claim is never placed by its husk distance", function()
+    it("Hunter's Scenthound: the point nearer the objective beats the point at the husk", function()
+        local PP = Bot._PP
+        local tags = PP.card_roles("Hunter's Scenthound")
+        assert.is_true(tags.cannot_claim == true, "Clumsy")
+        assert.are.equal("claimer", PP.dp_class(tags), "fixture: a flanker class")
+        State.husks = { h1 = { position = { 10, 1, -10 } } }
+        local ctx = { pk = "player1", round = 1, own = {}, foes = {}, open = { "h1" }, target = { 0, 1, 10 } }
+        local at_husk = { 10, 1, -10 }
+        local toward = { 0, 1, -6 }
+        local s_husk = PP.dp_base_score("player1", "Hunter's Scenthound", tags, "claimer", at_husk, 0.75, ctx)
+        local s_toward = PP.dp_base_score("player1", "Hunter's Scenthound", tags, "claimer", toward, 0.75, ctx)
+        assert.is_true(s_toward > s_husk, "toward " .. tostring(s_toward) .. " vs husk " .. tostring(s_husk))
+        -- control: a unit that can claim keeps the husk pull
+        local ctags = PP.card_roles("Hunter's Scenthound")
+        ctags = setmetatable({ cannot_claim = false }, { __index = ctags })
+        local c_husk = PP.dp_base_score("player1", "Hunter's Scenthound", ctags, "claimer", at_husk, 0.75, ctx)
+        local c_toward = PP.dp_base_score("player1", "Hunter's Scenthound", ctags, "claimer", toward, 0.75, ctx)
+        assert.is_true(c_husk > c_toward, "claimer control " .. tostring(c_husk) .. " vs " .. tostring(c_toward))
+    end)
+end)

@@ -700,7 +700,9 @@ local function _create_on_activate_aura_handler(effect, def)
                         end
                     end
                     local p = State.players[pk]
-                    if spell and p then
+                    -- Playtest fix: at 0 echo nothing is lost, and nothing is said about echo (the mill's own
+                    -- line stays); it used to read "loses 0 echo (0 -> 0)".
+                    if spell and p and (p.echo or 0) > 0 then
                         local before = p.echo or 0
                         p.echo = math.max(0, before - amt)
                         local seat = (GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk)
@@ -4848,6 +4850,10 @@ local function _create_essence_binder_handler(effect)
         end
         local owner = effect.owner
         local lvl = effect.level
+        local bearer = State.units[effect.unit_id]
+        local bearer_name = (bearer and bearer.card_name) or effect.unit_id
+        local dead = data.unit_id and State.units[data.unit_id]
+        local victim = data.card_name or (dead and dead.card_name) or data.unit_id
         if type(data.continuations) == "table" then
             -- S71 (register D-22, section 14.4): the gates above ran at fire
             -- time; the echo QUEUES so it can be ordered against the owner's
@@ -4855,15 +4861,60 @@ local function _create_essence_binder_handler(effect)
             -- time, so Essence Binder first or Liastrum first changes what the
             -- discount can afford. The player is re-read in the thunk.
             table.insert(data.continuations, function(done)
-                local p = State.players[owner]
-                if p then
-                    p.echo = (p.echo or 0) + lvl
-                end
+                Templates.essence_binder_gain(owner, lvl, bearer_name, victim)
                 done()
             end)
         else
-            player.echo = (player.echo or 0) + lvl
+            Templates.essence_binder_gain(owner, lvl, bearer_name, victim)
         end
+    end
+end
+
+---Essence Binder's echo: seat `pk` gains `n`, with a chat and a game-log line naming the ability, its bearer and
+---the defeated enemy (playtest fix: the gain was silent, unlike Echoing's and Stone's Dominance's).
+---@param pk string
+---@param n number
+---@param bearer string the bearer's card name
+---@param victim any the defeated unit's card name (or id)
+function Templates.essence_binder_gain(pk, n, bearer, victim)
+    local p = State.players and State.players[pk]
+    if not p or type(n) ~= "number" or n <= 0 then
+        return
+    end
+    local before = p.echo or 0
+    p.echo = before + n
+    local seat = (GameLog and GameLog.seat and GameLog.seat(pk)) or tostring(pk)
+    local line = "Essence Binder ("
+        .. tostring(bearer)
+        .. "): "
+        .. tostring(victim)
+        .. " was defeated -- "
+        .. seat
+        .. " gains "
+        .. n
+        .. " echo ("
+        .. before
+        .. " -> "
+        .. p.echo
+        .. ")."
+    if printToAll then
+        printToAll(line, { r = 0.6, g = 0.8, b = 1 })
+    end
+    if GameLog and GameLog.note then
+        GameLog.note(
+            "Essence Binder: "
+                .. tostring(bearer)
+                .. " -- "
+                .. seat
+                .. " gains "
+                .. n
+                .. " Echo ("
+                .. tostring(victim)
+                .. ")"
+        )
+    end
+    if UI_Engine and UI_Engine.update then
+        pcall(UI_Engine.update)
     end
 end
 

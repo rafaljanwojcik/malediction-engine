@@ -307,6 +307,23 @@ describe("S202 T1 -- the victims: every other unit nearby, allies included", fun
         assert.are.equal(1, ap())
         assert.are.equal(12, hp("E2"))
     end)
+
+    it("playtest fix: a Tremor says so in chat -- the victims named, or that nobody is nearby", function()
+        card_unit("P", "player1", { 0, 1, 0 }, PUMMELER)
+        card_unit("E2", "player2", { 0, 1, 5 }, RAIDER)
+        activate_door("P")
+        tremor_by_seat()
+        assert.truthy(chat():find("[Tremor] Anga Pummeler: no other unit is nearby", 1, true), chat())
+    end)
+
+    it("playtest fix: the Tremor line names the victims; the damage stays a log line", function()
+        card_unit("P", "player1", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player2", { 2.3, 1, 0 }, RAIDER)
+        activate_door("P")
+        tremor_by_seat({ "E1" })
+        assert.truthy(chat():find("[Tremor] Anga Pummeler deals 2 damage", 1, true), chat())
+        assert.truthy(chat():find(RAIDER, 1, true), chat())
+    end)
 end)
 
 -- ===========================================================================
