@@ -253,6 +253,24 @@ describe("S221 W1 -- mode look", function()
         assert.are.same({ WHISPERS }, State.players.player1.discard)
     end)
 
+    it("W1b2. playtest fix: a channel's cast line comes before its own line, once", function()
+        board()
+        State.players.player1.deck = { GARGOYLE, ATROCITY }
+        cast("look")
+        local cast_at, effect_at, casts = nil, nil, 0
+        for i, s in ipairs(said) do
+            if s:find("casts " .. WHISPERS, 1, true) then
+                casts = casts + 1
+                cast_at = cast_at or i
+            end
+            if not effect_at and s:find("[" .. WHISPERS .. "]", 1, true) then
+                effect_at = i
+            end
+        end
+        assert.is_true(cast_at ~= nil and effect_at ~= nil and cast_at < effect_at, chat())
+        assert.are.equal(1, casts, chat())
+    end)
+
     it("W1c. X larger than the deck: the whole deck; one card is added with no question", function()
         board()
         State.players.player1.discard = { HEAL, LEECH, HEAL }

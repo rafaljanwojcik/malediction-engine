@@ -114,6 +114,28 @@ local function is_red(c)
     return type(r) == "number" and type(g) == "number" and type(b) == "number" and r >= 0.9 and g <= 0.5 and b <= 0.5
 end
 
+---Playtest fix (H): engine lines about the PHYSICAL relic card, which this world does not have (it registers no
+---relic display cards, so a display claim binds no card, and the carrier's defeat has no card to return). Live the
+---claim binds the card from State.relic_display_guids and neither line is printed. The play console does not show
+---them; the agent view drops them too (AB's NOISE list in lua/agent_view.lua).
+World.HEADLESS_ONLY = {
+    "no card GUID recorded",
+    "could not be moved under",
+}
+
+---Is `msg` one of the engine's lines about a physical card this world cannot have?
+---@param msg any
+---@return boolean
+function World.headless_only(msg)
+    local s = tostring(msg)
+    for _, k in ipairs(World.HEADLESS_ONLY) do
+        if s:find(k, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 ---Install the world over the mock's globals. Returns the world handle.
 ---@param opts table|nil { husks = true, terrain = { player1 = {records}, player2 = {...} },
 ---  bag_positions = { pk = {x, y, z} }, base_radius_of = fn(card_name) -> inches|nil }
@@ -678,6 +700,33 @@ function World.install(opts)
             return real_move(player_key)
         end
         Bridge._bot_match_deck_wrapped = true
+    end
+    -- Playtest fix (H): headless discard piles. Necrophage moves a unit card from the discard pile to the banish
+    -- pile physically after the logical move; this world has no card objects on the table, so the scan found
+    -- nothing, the retries ran out and the engine said "the physical card ... was not found in the discard -- move
+    -- it to the banish pile by hand" and raised a table check: a line about a table that does not exist. With no
+    -- listed Card or Deck object in the world, nothing physical to mirror: the move counts as done. A world holding
+    -- a card object keeps the engine's own path. Wrapped once per Bridge table (the wrapper reads World._current).
+    if Bridge and Bridge.move_card_from_discard_to_banish and not Bridge._bot_match_banish_wrapped then
+        local real_banish = Bridge.move_card_from_discard_to_banish
+        Bridge.move_card_from_discard_to_banish = function(from_player, card_name)
+            local cw = World._current
+            if cw then
+                local any_card = false
+                for _, g in ipairs(cw.order) do
+                    local o = cw.objects[g]
+                    if o and not o.destroyed and (o.tag == "Card" or o.tag == "Deck") then
+                        any_card = true
+                        break
+                    end
+                end
+                if not any_card then
+                    return true
+                end
+            end
+            return real_banish(from_player, card_name)
+        end
+        Bridge._bot_match_banish_wrapped = true
     end
     -- Observability: count the terrain predicates that fire (LoS centre line,
     -- movement band, Obscuring). Wrapped once per Terrain table; the wrappers

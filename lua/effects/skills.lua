@@ -4031,6 +4031,39 @@ APSkills.GRAFT_PILE_WORDS = { hand = "Your hand", discard = "Your discard pile" 
 local _GRAFT_STAT_WORDS = { acc = "Accuracy", pow = "Power", rng = "Range", spd = "Speed" }
 local _GRAFT_STATS = { "acc", "pow", "rng", "spd" }
 
+---Playtest fix (census of every passive a unit card prints): the passives that can never do anything on Graft's
+---action -- "another ally" acts inside the Graft user's activation, never its own, takes one action of up to 1 AP,
+---and is already on the table. Not offered (the menu, the bot and the agent view all read APSkills.graft_uses).
+---Each by its printed text (SKILL_DB); anything doubtful stays offered (docs/decisions.md).
+APSkills.GRAFT_INERT_PASSIVES = {
+    -- "during this unit's activation" (the ally is not the activating unit)
+    ["Essence Binder"] = true,
+    ["Reclaim Spell"] = true,
+    ["Empower Spell"] = true,
+    ["Witchcraft"] = true,
+    ["Syphon"] = true,
+    ["Dash"] = true,
+    ["Single Minded"] = true,
+    -- "whenever (you activate) this unit (activates)": its activation does not start
+    ["Regeneration"] = true,
+    ["Decaying"] = true,
+    ["Stance"] = true,
+    ["Necrophage"] = true,
+    ["Command Beast"] = true,
+    ["Frenzied"] = true,
+    -- another unit's activation start (no other unit activates during the action)
+    ["Bestow Regeneration"] = true,
+    ["Mind Drain"] = true,
+    ["Dire"] = true,
+    ["Draining Presence"] = true,
+    ["Noxious Fumes"] = true,
+    ["Unleash"] = true,
+    -- deployment and play only (the ally is already on the table)
+    ["Drained"] = true,
+    ["Undertaker"] = true,
+    ["Rally"] = true,
+}
+
 ---The unit cards (CARD_DB card_type "unit") in `pk`'s `pile` ("hand" / "discard"), each name once, in pile order.
 ---@param pk string|nil
 ---@param pile string|nil
@@ -4105,7 +4138,7 @@ function APSkills.graft_uses(name)
                     label = shown .. " (" .. tostring(def.ap_cost or 0) .. " AP, the action)",
                 }
             end
-        else
+        elseif not APSkills.GRAFT_INERT_PASSIVES[s.name] then
             out[#out + 1] = {
                 key = "skill:" .. s.name,
                 kind = "passive",
@@ -4397,19 +4430,8 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
         callback({ valid = false, reason = "Graft: the card could not be banished" })
         return
     end
-    State.banish_cards(pk, pk, card, { from = pile, source = APSkills.GRAFT, unit_id = unit_id })
-    -- The physical card follows (after the logical insert: the Bridge stacks by #banish). Physical only.
-    if Bridge then
-        if pile == "discard" and Bridge.move_card_from_discard_to_banish then
-            pcall(Bridge.move_card_from_discard_to_banish, pk, card)
-        elseif pile == "hand" and Bridge.discard_hand_card_with_retry then
-            -- S219 (R5): with the retry (a hand zone that has not re-read yet) and its honest line + attention, as
-            -- Legacies._mirror_hand_discard; never throws.
-            pcall(Bridge.discard_hand_card_with_retry, pk, card, APSkills.GRAFT, { to_banish = true })
-        elseif pile == "hand" and Bridge.discard_hand_card_by_name then
-            pcall(Bridge.discard_hand_card_by_name, pk, card, { to_banish = true })
-        end
-    end
+    -- Playtest fix (D): the Graft line first, then what the banish triggers (Echoing, Salvage the Flesh), then the
+    -- ally's action -- the banish is a cost paid before it, so Salvage's heal (or its pick) resolves here.
     local line = "[Graft] "
         .. _graft_name(unit_id)
         .. " banishes "
@@ -4426,79 +4448,99 @@ _skill_resolvers["graft"] = function(_def, unit_id, _level, targets, callback)
     if GameLog and GameLog.note then
         GameLog.note(line)
     end
-
-    act.granted_actions = act.granted_actions or {}
-    local g = { use = use.key, card = card }
-    local entry = { unit_id = ally_id, door = "graft", label = "GRAFT", source = APSkills.GRAFT, graft = g }
-    local def = nil
-    if use.kind == "stat" then
-        entry.stat_lease = APSkills.graft_lease(use)
-        if use.stat == "spd" then
-            entry.action = "move"
-        else
-            entry.action = "attack"
-            if use.stat == "rng" then
-                entry.attack_type = "ranged"
-            end
+    local ev = State.banish_cards(pk, pk, card, { from = pile, source = APSkills.GRAFT, unit_id = unit_id })
+    -- The physical card follows (after the logical insert: the Bridge stacks by #banish). Physical only.
+    if Bridge then
+        if pile == "discard" and Bridge.move_card_from_discard_to_banish then
+            pcall(Bridge.move_card_from_discard_to_banish, pk, card)
+        elseif pile == "hand" and Bridge.discard_hand_card_with_retry then
+            -- S219 (R5): with the retry (a hand zone that has not re-read yet) and its honest line + attention, as
+            -- Legacies._mirror_hand_discard; never throws.
+            pcall(Bridge.discard_hand_card_with_retry, pk, card, APSkills.GRAFT, { to_banish = true })
+        elseif pile == "hand" and Bridge.discard_hand_card_by_name then
+            pcall(Bridge.discard_hand_card_by_name, pk, card, { to_banish = true })
         end
-    elseif use.kind == "ability" then
-        def = APSkills.DEFINITIONS[use.skill]
-        entry.action = "ap_action"
-        entry.ap_budget = (def and def.ap_cost) or 1
-        entry.lent_skill = { name = use.skill, level = use.level }
-        entry.skipped = true
-    else
-        local source = APSkills.graft_source(ally_id, use.skill)
-        EffectRegistry.grant_skill(ally_id, {
-            skill_name = use.skill,
-            source_id = source,
-            level = use.level,
-            source_type = "granted",
-            owner = pk,
-        })
-        g.temp_source = source
-        local rec = Spells
-            and Spells.arm_activation_effect
-            and Spells.arm_activation_effect("graft_passive", { target_id = ally_id, temp_source = source })
-        g.sid = rec and rec.sid or nil
-        entry.action = "ap_action"
-        entry.ap_budget = 1
-        entry.skipped = true
     end
-    table.insert(act.granted_actions, entry)
-    Events.fire("on_free_action_granted", {
-        unit_id = ally_id,
-        action = entry.action,
-        source = APSkills.GRAFT,
-        graft_use = use.key,
-    })
-
-    local finished = false
-    local function fin()
-        if finished then
-            return
-        end
-        finished = true
-        APSkills.graft_end(entry)
-        if not entry.consumed then
+    -- (D) the grant waits for Salvage the Flesh's pick, when the banish raised one (ev.salvage_then)
+    local function drive()
+        act.granted_actions = act.granted_actions or {}
+        local g = { use = use.key, card = card }
+        local entry = { unit_id = ally_id, door = "graft", label = "GRAFT", source = APSkills.GRAFT, graft = g }
+        local def = nil
+        if use.kind == "stat" then
+            entry.stat_lease = APSkills.graft_lease(use)
+            if use.stat == "spd" then
+                entry.action = "move"
+            else
+                entry.action = "attack"
+                if use.stat == "rng" then
+                    entry.attack_type = "ranged"
+                end
+            end
+        elseif use.kind == "ability" then
+            def = APSkills.DEFINITIONS[use.skill]
+            entry.action = "ap_action"
+            entry.ap_budget = (def and def.ap_cost) or 1
+            entry.lent_skill = { name = use.skill, level = use.level }
+            entry.skipped = true
+        else
+            local source = APSkills.graft_source(ally_id, use.skill)
+            EffectRegistry.grant_skill(ally_id, {
+                skill_name = use.skill,
+                source_id = source,
+                level = use.level,
+                source_type = "granted",
+                owner = pk,
+            })
+            g.temp_source = source
+            local rec = Spells
+                and Spells.arm_activation_effect
+                and Spells.arm_activation_effect("graft_passive", { target_id = ally_id, temp_source = source })
+            g.sid = rec and rec.sid or nil
+            entry.action = "ap_action"
+            entry.ap_budget = 1
             entry.skipped = true
         end
-        entry.closed = true
-        Phases._action_mode = nil
-        local cur = State.current_activation
-        if cur and cur.unit_id and Bridge and Bridge.show_movement_range then
-            pcall(Bridge.show_movement_range, cur.unit_id)
+        table.insert(act.granted_actions, entry)
+        Events.fire("on_free_action_granted", {
+            unit_id = ally_id,
+            action = entry.action,
+            source = APSkills.GRAFT,
+            graft_use = use.key,
+        })
+
+        local finished = false
+        local function fin()
+            if finished then
+                return
+            end
+            finished = true
+            APSkills.graft_end(entry)
+            if not entry.consumed then
+                entry.skipped = true
+            end
+            entry.closed = true
+            Phases._action_mode = nil
+            local cur = State.current_activation
+            if cur and cur.unit_id and Bridge and Bridge.show_movement_range then
+                pcall(Bridge.show_movement_range, cur.unit_id)
+            end
+            callback({ valid = true })
         end
-        callback({ valid = true })
+        if entry.action == "attack" then
+            Phases._prompt_granted_attack(entry, fin)
+        elseif entry.action == "move" then
+            Phases._prompt_granted_move(entry, fin)
+        elseif def then
+            Phases._prompt_mirrored_skill(entry, def, fin)
+        else
+            Phases._run_granted_ap_action(entry, fin)
+        end
     end
-    if entry.action == "attack" then
-        Phases._prompt_granted_attack(entry, fin)
-    elseif entry.action == "move" then
-        Phases._prompt_granted_move(entry, fin)
-    elseif def then
-        Phases._prompt_mirrored_skill(entry, def, fin)
+    if type(ev) == "table" and type(ev.salvage_then) == "function" then
+        ev.salvage_then(drive)
     else
-        Phases._run_granted_ap_action(entry, fin)
+        drive()
     end
 end
 
@@ -4983,6 +5025,34 @@ _skill_resolvers["tremor"] = function(def, unit_id, level, _targets, callback)
     local by = unit.owner
     local victims = APSkills.tremor_victims(unit_id)
     local amount = tonumber(level) or 1
+    -- Playtest fix (J): one chat line for the use, as other abilities have ("[Graft] ...", "uses Rushdown"); the
+    -- damage itself stays in the game log, as every non-attack damage does. A Tremor with nobody nearby says so
+    -- (its AP is spent: the card text has no condition).
+    do
+        local names = {}
+        for _, uid in ipairs(victims) do
+            names[#names + 1] = tostring(State.units[uid] and State.units[uid].card_name or uid)
+        end
+        local line = "[Tremor] " .. tostring(unit.card_name or unit_id)
+        if #names == 0 then
+            line = line .. ": no other unit is nearby -- nothing is damaged or pushed."
+        else
+            line = line
+                .. " deals "
+                .. amount
+                .. " damage to each other unit nearby and pushes the survivors "
+                .. tostring(def.push or 2)
+                .. '": '
+                .. table.concat(names, ", ")
+                .. "."
+        end
+        if printToAll then
+            printToAll(line, { r = 0.8, g = 0.8, b = 0.5 })
+        end
+        if GameLog and GameLog.note then
+            GameLog.note(line)
+        end
+    end
     local ctx = { source = "skill", skill_name = "Tremor", source_unit_id = unit_id }
     local function pushes()
         local left = {}

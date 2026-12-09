@@ -169,6 +169,28 @@ fault above. Re-check with the same seating and the same "aggressive" instructio
 - Primal Totems that only pray, giving free hits and free kills; a Battlemaster that activated and stayed put.
 - Normal lost 4-54 in four rounds to a careful player on 2026-12-03.
 
+**Bot judgement from the 2026-12-09 hand-played Nar'Tak and Mad Jonru games** (seed 7, the play console; not
+changed, tuning needs the owner):
+- Mad Jonru never uses the skills Necrophage gave it (Fervor and Stance, Invigorated and Energy Drain): it moved or
+  shifted after the banish, and the Necrophage pick does not weigh whether a gained skill can act this activation.
+- Demand Spell: the bot discarded Expropriate (and once Body Harvest) to it after seeing the roll, for +2 damage.
+- The bot kept attacking the Tormented Head bearer while Unnerve milled its own deck down to 3 cards.
+- The Epitaph Librarian and Mad Jonru shifted instead of acting with AP and targets in reach.
+- Lobotomy was only ever seen as a bid card.
+- Three bot heuristics read `Movement.validate_charge` without the landing (`H.unit_order`, `PP.s177_strike_raw`,
+  `PP.s177_charge_lines`), so they can rate a charge that has no landing point (a husk or Deathshroud Mire blocking
+  every landing). Legality is not affected: every door, the bot's enumerator and the agent view pair it with
+  `Movement.charge_landing_point` / `charge_door_landing`.
+
+**Play console gaps from the same games** (`scripts/play_console/`):
+- `ans()` omits a legal charge (the Scenthound on hybrid_4 with Spotter) while `chg()` refuses an unlisted one, so
+  only a raw send could make it.
+- The unit line shows printed accuracy, not effective: collector_6's "acc=4" was its Everkeep Reliquary (Accuracy 2).
+- The opponent's `deploy_place` is logged twice for one unit (Dead-at-Arms; a third "place Jonru's Collector (plan
+  1)" with no deploy line); an opponent attack was logged twice with one result line (Prowler, Jonru game R3).
+- The Nar'Tak game left no transcript (only `out/N.txt` and `cmd/N.lua`); a transcript should always be written.
+- Replays are not deterministic across processes (Lua string hashing), so a game cannot be re-run to a decision.
+
 **The bot never casts Rebounding Throw** (`Bot.SPELL_EXCLUDED`: "the ally's item returns to hand", a value
 call, not a legality one). Since the owner's ruling of 2026-12-06 any ally with an item can throw it (6 inches,
 line of sight), so the card is live for every deck with items. Teaching the bot when the throw is worth the item's

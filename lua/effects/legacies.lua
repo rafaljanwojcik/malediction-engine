@@ -8956,6 +8956,11 @@ function Legacies.salvage_on_banished(ev)
             label = gunit(allies[i]) .. " (" .. tostring(u.health) .. "/" .. tostring(u.max_health) .. ")",
         }
     end
+    -- Playtest fix (D): the heal resolves AT the banish. A banisher that goes on to raise its own prompt (Graft's
+    -- granted action) waits for the pick through `ev.salvage_then(fn)`: fn runs once the pick resolved (at once when
+    -- it already has -- an inline auto-resolver). Set only after the prompt is raised, so a throw while raising it
+    -- leaves the banisher to go on as before.
+    local settled, waiters = false, {}
     Templates.ability_choice({
         player_key = pk,
         unit_id = allies[1],
@@ -8971,12 +8976,31 @@ function Legacies.salvage_on_banished(ev)
         rescue_on_clobber = true,
         data = { pk = pk, cards = ev.cards, source_of_banish = ev.source },
         on_choice = function(key)
-            if key == nil then
-                return
+            if key ~= nil then
+                Legacies.salvage_heal(pk, key)
             end
-            Legacies.salvage_heal(pk, key)
+            settled = true
+            local list = waiters
+            waiters = {}
+            for _, fn in ipairs(list) do
+                local ok, err = pcall(fn)
+                if not ok and printToAll then
+                    printToAll("[Salvage the Flesh] the step after the heal failed: " .. tostring(err), {
+                        r = 1,
+                        g = 0.3,
+                        b = 0.3,
+                    })
+                end
+            end
         end,
     })
+    ev.salvage_then = function(fn)
+        if settled then
+            fn()
+        else
+            waiters[#waiters + 1] = fn
+        end
+    end
 end
 
 function Legacies._register_feverish_study(_player_key)

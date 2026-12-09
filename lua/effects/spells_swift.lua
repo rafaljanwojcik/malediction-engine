@@ -4563,6 +4563,8 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     -- S73: what the resolver was actually handed (targets, trigger context).
     local dispatched = nil
     local dispatched_context = nil
+    -- Playtest fix (B): the cast line was said at dispatch (Spells.announce_cast)
+    local announced = false
     -- S73 F3 (owner ruling: the pre-resolution reload hole): the cast is
     -- PAID, so its tail record opens here -- before the counter window, the
     -- Spell Immunity walk and the resolver, any of which can raise a prompt --
@@ -4658,6 +4660,7 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
                 trigger_context = dispatched_context,
                 affected = Spells.affected_of(frame),
                 cost_note = frame.context.cost_note,
+                announced = announced or nil,
             }, post_resolved)
         end
 
@@ -4730,6 +4733,15 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
             end
             dispatched = Spells._copy_targets(dispatch_targets)
             dispatched_context = inherited_context
+            if Spells.announce_cast then
+                announced = Spells.announce_cast({
+                    player_key = player_key,
+                    card_name = card_name,
+                    targets = targets,
+                    dispatched_targets = dispatched,
+                    cost_note = frame.context.cost_note,
+                })
+            end
             SpellsSwift.resolve_swift_effect(def, card_name, dispatch_targets, player_key, inherited_context, close_out)
         end, gate_context)
     end

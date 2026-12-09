@@ -403,3 +403,63 @@ describe("S202 B4 -- the agent view", function()
         assert.is_nil(info:find("played the spell", 1, true), info)
     end)
 end)
+
+-- ===========================================================================
+-- Playtest fix round (2026-12-09): the Tremor order prompt is mandatory; the answer list offered "cancel".
+describe("S202 PT -- a mandatory unit pick lists no cancel", function()
+    it("Tremor's order prompt: the units, and no 'cancel' among the answers", function()
+        card_unit("P", "player2", { 0, 1, 0 }, PUMMELER)
+        card_unit("E1", "player1", { 2.3, 1, 0 }, RAIDER)
+        card_unit("E3", "player1", { 0, 1, -2.4 }, RAIDER)
+        activate_door("P")
+        State.resolve_decision({ action = "skill", skill_name = "Tremor" })
+        local d = State.pending_decision
+        assert.are.equal("action_select_spell_target", d and d.type)
+        assert.is_true(d.context.mandatory == true)
+        local vals = answers(d)
+        assert.is_true(#vals >= 1)
+        for _, v in ipairs(vals) do
+            assert.are_not.equal("cancel", v)
+        end
+    end)
+
+    it("control: a cancellable spell-target prompt still lists 'cancel'", function()
+        local d = {
+            type = "action_select_spell_target",
+            player_key = "player2",
+            context = { valid_targets = {}, prompt = "x" },
+        }
+        local vals = answers(d)
+        local has = false
+        for _, v in ipairs(vals) do
+            if v == "cancel" then
+                has = true
+            end
+        end
+        assert.is_true(has)
+    end)
+end)
+
+-- Playtest fix round (2026-12-09, item I): the deploy plan placed a Hunter's Scenthound (Clumsy: cannot claim) at a
+-- husk -- a flanker reads as the "claimer" class, whose base score is the distance to the nearest open husk.
+describe("S202 PT-I -- a unit that cannot claim is never placed by its husk distance", function()
+    it("Hunter's Scenthound: the point nearer the objective beats the point at the husk", function()
+        local PP = Bot._PP
+        local tags = PP.card_roles("Hunter's Scenthound")
+        assert.is_true(tags.cannot_claim == true, "Clumsy")
+        assert.are.equal("claimer", PP.dp_class(tags), "fixture: a flanker class")
+        State.husks = { h1 = { position = { 10, 1, -10 } } }
+        local ctx = { pk = "player1", round = 1, own = {}, foes = {}, open = { "h1" }, target = { 0, 1, 10 } }
+        local at_husk = { 10, 1, -10 }
+        local toward = { 0, 1, -6 }
+        local s_husk = PP.dp_base_score("player1", "Hunter's Scenthound", tags, "claimer", at_husk, 0.75, ctx)
+        local s_toward = PP.dp_base_score("player1", "Hunter's Scenthound", tags, "claimer", toward, 0.75, ctx)
+        assert.is_true(s_toward > s_husk, "toward " .. tostring(s_toward) .. " vs husk " .. tostring(s_husk))
+        -- control: a unit that can claim keeps the husk pull
+        local ctags = PP.card_roles("Hunter's Scenthound")
+        ctags = setmetatable({ cannot_claim = false }, { __index = ctags })
+        local c_husk = PP.dp_base_score("player1", "Hunter's Scenthound", ctags, "claimer", at_husk, 0.75, ctx)
+        local c_toward = PP.dp_base_score("player1", "Hunter's Scenthound", ctags, "claimer", toward, 0.75, ctx)
+        assert.is_true(c_husk > c_toward, "claimer control " .. tostring(c_husk) .. " vs " .. tostring(c_toward))
+    end)
+end)

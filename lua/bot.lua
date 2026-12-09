@@ -21834,6 +21834,17 @@ do
         -- S127 (rule key "claim_must"; RB July 2026 p16, FAQ p14 RELICS: a
         -- claim is mandatory): no generic Pass behind an offered claim.
         local generic = Bot.GENERIC[d.type] or {}
+        -- Playtest fix (J): a compelled unit pick (Tremor's order, a mandatory spell target) paints no Cancel and
+        -- the engine refuses one (Phases._prompt_spell_target re-raises it), so the list (the console's ans(), the
+        -- agent's rows) does not offer it while the policy has a pick to give.
+        if
+            d.type == "action_select_spell_target"
+            and type(d.context) == "table"
+            and d.context.mandatory
+            and #out > 0
+        then
+            generic = {}
+        end
         if d.type == "relic_claim" and Bot.tuned(d.player_key, "claim_must") then
             for _, a in ipairs(out) do
                 if type(a.value) == "table" and a.value.unit_id ~= nil then
@@ -31417,6 +31428,10 @@ do
                 or (tags.shooter and T.DEPLOY_BACK_SHOOT)
                 or T.DEPLOY_BACK_SUPPORT
             s = ctx.front_d and -math.abs(d - (ctx.front_d + back)) or -T.DEPLOY_BACK_NOFRONT * d
+        elseif cls == "claimer" and tags.cannot_claim then
+            -- Playtest fix (I): a flanker that cannot claim (Clumsy: Hunter's Scenthound) is never placed by a husk
+            -- it may not take; it goes toward the objective as a front unit does.
+            s = -d
         elseif cls == "claimer" then
             local best = nil
             for _, hid in ipairs(ctx.open) do

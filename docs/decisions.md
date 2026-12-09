@@ -307,6 +307,11 @@ Tremor: "Deal 2 damage to each other unit nearby this unit. It pushes those unit
 `spec/s202_tremor_bot_spec.lua`.
 - **The victims are every other unit nearby** (within 1 inch with line of effect), allies included, read when the
   skill is used. Usable with no victims (the AP is spent).
+- **One chat line per Tremor** (playtest fix, 2026-12-09): "[Tremor] <unit> deals N damage to each other unit
+  nearby and pushes the survivors 2 inches: <victims>", or "no other unit is nearby -- nothing is damaged or pushed"
+  (the AP is spent). The damage itself stays a game-log line, as every non-attack damage. The order prompt is
+  mandatory: it shows no Cancel, and the bot's answer list (the console's and the agent's rows) no longer lists the
+  generic "cancel" on any mandatory unit pick that has a pick to give.
 - **Tremor N deals N damage.** The damage is dealt by the Pummeler: Relentless applies, and it is credited with a
   kill.
 - **All the damage first, in the owner's order** (the Cataclysmic Blast pick, asked while two or more remain),
@@ -837,9 +842,12 @@ plan's rulings 7, 8, 14 and 17 are built as written. Code: `Spells.note_banished
   legacy's skills, and no legacy prints it, so In'Gor's and the Librarian's did nothing in a real game. It is now
   registered for both seats by the engine (as Necrophage), at module load as well as at setup (the module-load call
   is what a game loaded from a save has; `spec/s215_jonru_librarian_spec.lua` FX8 needs it).
-- **Death's Whisper fires once per bearer** (fix round; card text: "whenever an enemy unit within 6" of this unit is
-  defeated, look at the top card of your deck..."). Two of a seat's units with the defeated enemy in range each look,
-  in unit-id order, as one trigger with several items. It used to fire once per seat.
+- **Death's Whisper fires once per bearer** (fix round; card text: "Whenever a unit within 6 inches of this unit is
+  defeated, look at the top card of your deck. You may place it on the bottom of your deck."). Two of a seat's units
+  with the defeated unit in range each look, in unit-id order, as one trigger with several items. It used to fire
+  once per seat. "A unit" is any unit, an ally included, and by judgment the bearer's own defeat counts too (it is
+  within 6 inches of itself); `spec/s215_jonru_librarian_spec.lua` DW2b and DW2c. (The quote here used to read "an
+  enemy unit", which the card does not say; corrected 2026-12-09.)
 - **Reversion returns the countered card to its OWNER's hand.** A spell played from another seat's discard pile
   (Spell Plunder, Reclaim Spell / `Spells.cast_from_discard`) is the owner's card: Reversion takes it from the owner's
   discard into the owner's hand. The caster's own copy of the same name does not move, nothing is banished and the
@@ -876,6 +884,19 @@ built as written. Code: `APSkills.graft_*` and `_skill_resolvers["graft"]` (`lua
 - **Graft never offers DEF or HP, nor an RNG or SPD of 0** (ruling 2: there is no action "using" them).
 - **A Graft "ability"** is a skill with an engine definition costing at most 1 AP that the granted-action loop can
   run; any other named skill is a passive, held for one action of up to 1 AP (ruling 3).
+- **Graft does not offer a passive that can never act on the ally's action** (playtest fix, 2026-12-09; census of
+  every passive a unit card prints, by its SKILL_DB text; `APSkills.GRAFT_INERT_PASSIVES`). The ally acts inside the
+  Graft user's activation, never its own, takes one action of up to 1 AP, and is already on the table, so these are
+  not offered: "during this unit's activation" (Essence Binder, Reclaim Spell, Empower Spell, Witchcraft, Syphon,
+  Dash, Single Minded); "whenever this unit activates / you activate this unit" (Regeneration, Decaying, Stance,
+  Necrophage, Command Beast, Frenzied); another unit's activation start (Bestow Regeneration, Mind Drain, Dire,
+  Draining Presence, Noxious Fumes, Unleash); deployment or play only (Drained, Undertaker, Rally). Anything doubtful
+  stays offered (Spell Strike, Reload, Clumsy, Man-at-Arms and the rest). The menu, the bot and the agent view all
+  read `APSkills.graft_uses`.
+- **Graft's banish triggers resolve before the ally's action** (playtest fix, 2026-12-09): the banish is a cost paid
+  first, so the "[Graft] ..." line comes first, then Echoing and Salvage the Flesh (with two or more wounded allies
+  its pick is answered at once, as one ally heals at once), then the granted action. It used to raise Salvage's pick
+  after the action with two candidates (`ev.salvage_then`, `Legacies.salvage_on_banished`).
 - **Feverish Study counts the units after the draws**; the discard is mandatory, and a junk answer discards the last
   card in the hand. A reload that lost the prompt raises it again (the debt is saved with the seat,
   `players[pk].feverish_discard_owed`; corrected in the fix round: it said the reload discards the last card). The
@@ -1110,6 +1131,24 @@ Mad Jonru deck stage 13, 2026-12-09 (the deck is selectable). Code: the `SEEKER_
 
 ## Design calls
 
+- **A cast's line is said as its effect begins** (playtest fix, 2026-12-09): "Red casts X ..." comes before any line
+  the spell's own effect prints ("[Chimer Improvement] ...", "[Body Harvest] ...", Whispers, Speak no Evil,
+  Mastercraft). The channel door and the proactive swift door print it at dispatch, after the counter window and the
+  Spell Immunity gate, with the targets as dispatched (`Spells.announce_cast`), and mark the resolved event
+  `announced`, so the resolved-time printer does not say it twice. A cast that never dispatches (countered, voided)
+  keeps its line at resolution, as before; a reactive swift has no cast line, as before.
+- **Essence Binder says its echo** (playtest fix, 2026-12-09): "Essence Binder (<bearer>): <unit> was defeated --
+  <seat> gains N echo (a -> b)." in chat and a game-log line (`Templates.essence_binder_gain`), as Echoing does. The
+  defeat itself has no chat line, as no defeat has (the game log has it).
+- **Mind Drain at 0 echo says nothing about echo** (playtest fix, 2026-12-09): no echo is lost, so neither the
+  chat nor the log has a "loses 0 echo" line; the mill's own line stays.
+- **A unit that cannot claim is never placed by its husk distance** (playtest fix, 2026-12-09, a legality fix, not
+  tuning): the deploy plan scores a flanker (the "claimer" class) by the nearest open husk; for a Clumsy unit
+  (Hunter's Scenthound) it scores the distance to the objective, as a front unit (`PP.dp_base_score`).
+- **The headless world has no card objects** (playtest fix, 2026-12-09): a discard-to-banish move counts as done
+  there (no Necrophage "physical card not found" line and table check), and the play console does not show the two
+  relic-card lines no headless display claim can avoid (`World.headless_only`). Live, all three paths find their
+  card.
 At the table:
 - **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
   or ability that granted it stays used (discarded, echo paid). A move that something answered (a free hit, an
