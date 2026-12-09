@@ -20,7 +20,8 @@
 --                                ability_choice: the option key, "pick" for a unit, "decline" for the option flagged
 --                                decline; cleave_attack: "attack" or "decline"; any type: "auto" for { auto = true },
 --                                the engine's own fallback)
---   deploy_in_place:<source>     a unit deployed in a defeated unit's place (Triumph: "hand"; Convoke Fallen: "deck");
+--   deploy_in_place:<source>     a unit deployed in a defeated unit's place (Triumph: "hand"; Convoke Fallen and
+--                                Jonru's Mastercraft (S224): "deck");
 --                                a try that deployed nothing is deploy_in_place_failed:<source>
 --   stones_dominance:echo        Stone's Dominance's echo half paid (its draw half is an ability_choice answer)
 --   banished:<source>            a card banished through the banish seam (Spells.note_banished: Necrophage, Reaper's
@@ -35,6 +36,8 @@
 --   chimer:<ability>             Chimer Improvement granted Resistance / Berserk 2 (S218), by the casting seat
 --   harvest:find                 Body Harvest's search took a unit card into the hand (S218); its banish is
 --                                banished:Body Harvest
+--   (S223: Expropriate's banish is banished:Expropriate, its offer answer:ability_choice:Expropriate:replay|decline,
+--   its replay spell:<card>)
 --   milled:<source>              a card discarded off the top of the seat's own deck by an effect (Templates.mill:
 --                                Unnerve, Mind Drain), one per card that reached the discard (Templates.mill's
 --                                report: a short deck counts what it had, a failed physical take repaired to the

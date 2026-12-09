@@ -2301,6 +2301,9 @@ local _PREVENTION_EFFECTS = {
     redirect_ranged = true,
     rush_absorb = true,
     price_of_devotion = true,
+    -- S224 fix round (F1): Expropriate cancels the spell it answers -- only "if you do" (a card banished): its
+    -- resolver marks the window's context, read by the handler below
+    expropriate = true,
 }
 
 -- =========================================================
@@ -3855,6 +3858,13 @@ function Legacies._register_warding_insight(player_key)
         local is_prevention = def and _PREVENTION_EFFECTS[def.effect]
         if not is_prevention then
             return
+        end
+        -- S224 fix round (F1): an Expropriate that banished nothing cancelled nothing (its "If you do")
+        if def.effect == "expropriate" then
+            local tc = type(data.trigger_context) == "table" and data.trigger_context or {}
+            if not (type(tc._expropriated) == "table" and tc._expropriated.by == player_key) then
+                return
+            end
         end
 
         local had_activation = State.current_activation ~= nil

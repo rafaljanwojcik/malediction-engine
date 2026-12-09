@@ -205,6 +205,9 @@ describe("DebugSpawn -- the spawn DB covers every supported in-scope card the mo
             -- S221 / S222 (Mad Jonru stages 9-10)
             "Whispers from the Epitaph",
             "Lobotomy",
+            -- S223 / S224 (Mad Jonru stages 11-12)
+            "Expropriate",
+            "Jonru's Mastercraft",
         }) do
             assert.is_table(CARD_SPAWN_DB[name], name)
         end
@@ -212,12 +215,17 @@ describe("DebugSpawn -- the spawn DB covers every supported in-scope card the mo
         assert.are.equal(92830, CARD_SPAWN_DB["Preserved Atrocity"].card_id, "the highest of 92829 / 92830")
         assert.are.equal(92801, CARD_SPAWN_DB["Lobotomy"].card_id, "the highest of 92800 / 92801")
         assert.are.equal(92820, CARD_SPAWN_DB["Whispers from the Epitaph"].card_id, "the highest of 92819 / 92820")
+        assert.are.equal(92821, CARD_SPAWN_DB["Expropriate"].card_id)
+        assert.are.equal(92802, CARD_SPAWN_DB["Jonru's Mastercraft"].card_id)
     end)
 
-    it("G2. a card the engine does not support yet is not in the spawn DB", function()
-        -- S222: Lobotomy is supported now; Expropriate (stage 11) is not yet.
-        assert.is_nil(CARD_DB["Expropriate"])
-        assert.is_nil(CARD_SPAWN_DB["Expropriate"])
+    it("G2. a card the engine does not support is not in the spawn DB", function()
+        -- S224: no card of the Mad Jonru deck is unsupported any more, so the rule is read over the whole DB: every
+        -- spawn entry names a card CARD_DB carries (an unsupported card is left out of both by its generator).
+        for name in pairs(CARD_SPAWN_DB) do
+            assert.is_table(CARD_DB[name], name)
+        end
+        assert.is_nil(CARD_SPAWN_DB["S224 Synthetic Unsupported Card"])
     end)
 
     it(

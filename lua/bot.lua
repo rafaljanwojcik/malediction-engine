@@ -207,6 +207,94 @@ do
         return State.current_activation == nil or Bot._own_act(seat)
     end
 
+    ---S224 fix round (F2): the `why` of the Nar'Tak and Mad Jonru cast plans (PP.triumph_plan, PP.mastercraft_plan,
+    ---Chimer Improvement's, Body Harvest's, Whispers from the Epitaph's; S224 second fix pass: Lobotomy's reaction
+    ---plan, Bot.lobotomy_plan, and Warana's, Break the Striga's, Ritual of the Bloodfruit's), checked by FORMAT: each
+    ---is a fixed prefix, then only unit ids of the board, card names of CARD_DB and numbers -- never free text
+    ---(REVIEW6A I-B). The agent seat takes the bot's own rows with these plans.
+    ---@param x any
+    ---@return boolean
+    function Bot.deck_plan_why(x)
+        if type(x) ~= "string" or #x > 200 then
+            return false
+        end
+        local function unit(s0)
+            return _arg_unit(s0) == true
+        end
+        local function card(s0)
+            return _arg_card(s0) == true
+        end
+        local function num(s0)
+            return type(s0) == "string" and (s0:match("^%d+$") ~= nil or s0:match("^%d+%.0$") ~= nil)
+        end
+        if x == "chimer: berserk 2 before attacking" then
+            return true
+        end
+        local u, p = x:match("^chimer: resistance 2 on (.-) %(p_kill (%d%.%d%d)%)$")
+        if u then
+            return unit(u) and p ~= nil
+        end
+        local n = x:match("^whispers: look at the top (.+)$")
+        if n then
+            return num(n)
+        end
+        local a, b = x:match("^whispers: the opponent reveals (.-) of (.+)$")
+        if a then
+            return num(a) and num(b)
+        end
+        local rest = x:match("^body harvest: (.+)$")
+        if rest then
+            -- "<fallen> for <find>": card names may hold " for " (Back for More), so every split is tried
+            local i = 1
+            while true do
+                local s1, e1 = rest:find(" for ", i, true)
+                if not s1 then
+                    return false
+                end
+                if card(rest:sub(1, s1 - 1)) and card(rest:sub(e1 + 1)) then
+                    return true
+                end
+                i = s1 + 1
+            end
+        end
+        local who, repl = x:match("^triumph: (.-) %-> (.+)$")
+        if who then
+            return unit(who) and card(repl)
+        end
+        who, repl = x:match("^mastercraft: (.-) %-> (.+)$")
+        if who then
+            local f, o = who:match("^(.-) %+ (.+)$")
+            if f then
+                return unit(f) and unit(o) and card(repl)
+            end
+            return unit(who) and card(repl)
+        end
+        -- S224 second fix pass (F-C): Bot.lobotomy_plan's two whys (the reaction's seeker_plan)
+        local nm, w = x:match("^lobotomy: the activating (.-) loses what it would use %(worth (.-)%)$")
+        if nm then
+            return card(nm) and num(w)
+        end
+        who, w = x:match("^lobotomy: (.-) loses its defences %(worth (.-)%)$")
+        if who then
+            return unit(who) and num(w)
+        end
+        -- S224 second fix pass (the why census): the S208 Nar'Tak cast plans (PP.warana_plan, PP.striga_plan,
+        -- PP.ritual_plan) were refused too, so the agent seat lost the bot's own rows for those three casts
+        who = x:match("^warana before attacking (.+)$") or x:match("^ritual before attacking (.+)$")
+        if who then
+            return unit(who)
+        end
+        who = x:match("^ritual: move %(SPD %+2%) and attack (.+)$")
+        if who then
+            return unit(who)
+        end
+        w, who = x:match("^striga X=(.-) on (.+)$")
+        if w then
+            return num(w) and unit(who)
+        end
+        return false
+    end
+
     -- (REVIEW4A E-A) every recipe's arguments by DECLARED SHAPE, keys included: Bot.RECIPE_ARGS[name] = { [i] = the
     -- shape of argument i }. A table argument names its exact keys (an unknown key refuses); identity fields (the
     -- seat, the plan's owner) are never taken from an argument: each body sets them itself, after any copy. A recipe
@@ -371,7 +459,7 @@ do
                     return uid_pair(x:sub(#pre + 1))
                 end
             end
-            return false
+            return Bot.deck_plan_why(x)
         end
         ---the pact key: two unit ids joined (aid .. eid)
         local function two_units(x)
@@ -398,13 +486,23 @@ do
         -- (the Hard cast plans, M7.CAST_PLANS: picks may be sparse -- Call to Arms fills only slot 2; (round 6,
         -- REVIEW6A I-B / J-A) Thunderous Devastation's pick is slot 0, Deadly Bargain's cards slots 2 and 3, false
         -- for none)
+        -- S224 fix round (F2): a card slot of a cast plan may hold a MODE word the planners write (Mastercraft's
+        -- "alone" / "more", Chimer Improvement's ability, Whispers from the Epitaph's mode): an enum, never free text
+        local PLAN_MODE = one_of({
+            alone = true,
+            more = true,
+            Berserk = true,
+            Resistance = true,
+            look = true,
+            reveal = true,
+        })
         local SEEKER_PLAN = rec({
             picks = opt(map(int(0, 8), SH.scalar, 8)),
             amount = opt(SH.num),
             why = opt(seeker_why),
             k = opt(two_units),
             cards = opt(map(int(1, 16), function(x)
-                return x == false or SH.card(x)
+                return x == false or SH.card(x) or PLAN_MODE(x)
             end, 16)),
             value = opt(SH.num),
         })
@@ -519,7 +617,10 @@ do
             ),
             point_before = _set("action_select_spell_slot_position", "action_select_skill_position"),
             tether_plan = _set("soul_tethering"),
+            -- S224 fix round (F2): Reclaim Spell's and Expropriate's offers (ability_choice) arm the replayed spell's
+            -- plan too (RECIPE_CHECK.arm_plan names those two sources only)
             arm_plan = _set(
+                "ability_choice",
                 "action_select_skill_discard_spell",
                 "chaotic_impulse",
                 "liastrum_transmuter",
@@ -5952,6 +6053,8 @@ do
         ["Whispers from the Epitaph"] = "its value is X (the discard pile) and the mode",
         -- S209 (Nar'Tak stage 14): cast on a plan (M7.CAST_PLANS, key "plan_gaps", Normal and Hard).
         ["Triumph Over Weakness"] = "defeats an ally you own (the opponent gains its cost in mastery)",
+        -- S224 (Mad Jonru stage 12): cast on a plan (PP.mastercraft_plan; key "plan_gaps", Normal and Hard).
+        ["Jonru's Mastercraft"] = "defeats allies you own (the opponent gains their cost in mastery)",
         ["Enforce Balance"] = "its value is the opponent's hand size, which the bot never reads (BOT-m)",
         -- S82 F-4: the mandatory arrangement's first option is the deck as it is.
         ["Rewrite Destiny"] = "value the bot cannot judge (its first option changes nothing)",
@@ -6901,6 +7004,15 @@ do
                     local cost = _swift_affordable(pk, name, true)
                     if cost then
                         consider(name, rank, cost)
+                    end
+                elseif def and def.effect == "expropriate" and Bot.tuned(pk, "plan_gaps") then
+                    -- S223 (key "plan_gaps"): Expropriate after the plain counters, banishing the card it misses
+                    -- least (Bot.expropriate_fodder); the replay is decided at its own offer (M5.ability_choice).
+                    local fodder = Bot.expropriate_fodder(pk, tctx.card_name)
+                    local cost = fodder and _swift_affordable(pk, name, true)
+                    if cost then
+                        extras[name] = { seeker_plan = { cards = { [1] = fodder } } }
+                        consider(name, 2, cost)
                     end
                 end
             end
@@ -20687,7 +20799,35 @@ do
             and pd.player_key == seat
             and type(pd.context) == "table"
             and pd.context.card_name == A[2]
-        if not (impulse or reverb or Bot._no_other_act(seat)) then
+        -- S224 fix round (F2): an offer to play a card again (ability_choice): Expropriate's replay, answered inside
+        -- the OTHER seat's activation (the spell it cancelled was played there), for exactly the offered card; Reclaim
+        -- Spell's, for one of the cards it offers. No other ability_choice arms a plan.
+        local offer = false
+        if type(pd) == "table" and pd.type == "ability_choice" then
+            local ctx = type(pd.context) == "table" and pd.context or {}
+            if pd.player_key ~= seat then
+                return false, "another seat's offer"
+            end
+            if ctx.source == "Expropriate" then
+                if not (type(ctx.data) == "table" and ctx.data.spell == A[2]) then
+                    return false, "a plan for a card the offer does not name"
+                end
+                offer = true
+            elseif ctx.source == "Reclaim Spell" then
+                local named = false
+                for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+                    if type(o) == "table" and o.key == A[2] then
+                        named = true
+                    end
+                end
+                if not named then
+                    return false, "a plan for a card the offer does not name"
+                end
+            else
+                return false, "a plan at an offer that plays no card"
+            end
+        end
+        if not (impulse or reverb or offer or Bot._no_other_act(seat)) then
             return false, "a plan inside the other seat's activation"
         end
         if not Bot._arg_card(A[2]) then
@@ -20816,6 +20956,17 @@ do
             end
             first = best or "decline"
             plan = best and Bot.recipe("arm_plan", pk, best) or nil
+        elseif ctx.source == "Expropriate" then
+            -- S223: the free replay of the cancelled spell, when the bot would cast it anyway (M5.free_cast_ok: a
+            -- castable shape, a live first slot); its target plan rides the answer (Reclaim Spell's arm_plan).
+            local pk = d.player_key
+            local n = type(ctx.data) == "table" and ctx.data.spell or nil
+            if type(n) == "string" and M5.free_cast_ok(pk, n) then
+                first = "replay"
+                plan = Bot.recipe("arm_plan", pk, n)
+            else
+                first = "decline"
+            end
         elseif ctx.source == "Bloodboil" then
             -- S207: the ally with the best attack on the active enemy
             local data = type(ctx.data) == "table" and ctx.data or {}
@@ -32677,6 +32828,18 @@ do
         return ok and type(plan) == "table" and plan or nil
     end
 
+    ---S224 fix round (S1 / S2): is `uid` a Seeker? Triumph Over Weakness and Jonru's Mastercraft may defeat the
+    ---caster's own Seeker (the owner's ruling: it returns to its Seeker zone, the opponent gains its cost); the bot
+    ---never chooses its own Seeker for either -- an explicit fence, not left to the value rules (a Seeker's cost
+    ---already fails them, which would shadow a missing fence).
+    ---@param uid string|nil
+    ---@return boolean
+    function PP.is_seeker_unit(uid)
+        local u = type(uid) == "string" and State.units[uid] or nil
+        local card = u and CARD_DB and CARD_DB[u.card_name]
+        return type(card) == "table" and card.card_type == "seeker"
+    end
+
     ---S209 Triumph Over Weakness: an ally at or under this share of its max health is DAMAGED (worth trading).
     Bot.TRIUMPH_DAMAGED = 1 / 3
     ---S209: an ally whose printed cost is at most this is CHEAP (worth trading).
@@ -32718,7 +32881,8 @@ do
     ---deploy another unit that costs up to its cost plus 3 in its place ..." The defeat is certain and pays the
     ---opponent the ally's cost in mastery, so the ally is one the bot loses little by: DAMAGED (health <=
     ---Bot.TRIUMPH_DAMAGED of its max) or CHEAP (printed cost <= Bot.TRIUMPH_CHEAP); never an ally the engine refuses
-    ---(NartakSpells.triumph_ally_refusal: the Seeker, a borrowed unit, one being defeated); never when that mastery
+    ---(NartakSpells.triumph_ally_refusal: a borrowed unit, one being defeated); never the bot's own Seeker, which the
+    ---engine allows since the S224 fix round (PP.is_seeker_unit, the explicit fence); never when that mastery
     ---would reach Config.MASTERY_TO_WIN. The replacement is the costliest unit card in hand that fits
     ---(NartakSpells.triumph_fits) and costs STRICTLY more than the ally; none -> no plan.
     ---S209 review fix (F5): never a relic carrier unless the replacement can equip the relic (PP.triumph_kit_fit: a
@@ -32757,6 +32921,7 @@ do
             local active = aid == active_id
             if
                 (damaged or cost <= Bot.TRIUMPH_CHEAP)
+                and not PP.is_seeker_unit(aid)
                 and NartakSpells.triumph_ally_refusal(aid, pk) == nil
                 and theirs + cost < (Config.MASTERY_TO_WIN or math.huge)
                 and not (active and (tonumber(act.ap) or 0) > 0)
@@ -32795,6 +32960,148 @@ do
     M7.NORMAL_CASTS["Triumph Over Weakness"] = true
     M7.CAST_PLANS["Triumph Over Weakness"] = function(pk)
         return PP.triumph_plan(pk)
+    end
+
+    -- ---- S223 / S224 (Mad Jonru stages 11-12): Expropriate and Jonru's Mastercraft ----
+
+    ---S223: the card of `spell`'s rank the bot banishes from its own discard pile for Expropriate, or nil (none): a
+    ---card with Echoing first (banished from a pile it pays its owner 2 echo), then the cheapest printed cost, then by
+    ---name.
+    ---@param pk string
+    ---@param spell string|nil
+    ---@return string|nil
+    function Bot.expropriate_fodder(pk, spell)
+        if not (JonruSpells and JonruSpells.expropriate_fodder) then
+            return nil
+        end
+        local best, best_key = nil, nil
+        for _, name in ipairs(JonruSpells.expropriate_fodder(pk, spell)) do
+            local echoing = 1
+            for _, sk in ipairs((CARD_DB[name] or {}).skills or {}) do
+                if sk.name == "Echoing" then
+                    echoing = 0
+                end
+            end
+            local key = { echoing, Config.printed_echo_cost(name) }
+            if
+                best == nil
+                or key[1] < best_key[1]
+                or (key[1] == best_key[1] and (key[2] < best_key[2] or (key[2] == best_key[2] and name < best)))
+            then
+                best, best_key = name, key
+            end
+        end
+        return best
+    end
+
+    ---S224: a replacement of at least this printed cost is worth Mastercraft's trade.
+    Bot.MASTERCRAFT_MIN_REPLACEMENT = 4
+
+    ---S224 Jonru's Mastercraft (key "plan_gaps", Normal and Hard; M7.CAST_PLANS): "Choose an ally you own and any
+    ---number of other allies you own within 3 inches of it. Defeat those allies and search your deck for a unit that
+    ---costs up to the total cost of the allies defeated this way ..." The trade pays the opponent the allies' costs in
+    ---mastery and never gains cost, so it consolidates allies the bot loses little by (Triumph's test: DAMAGED or
+    ---CHEAP, never one the engine refuses, never the active unit with AP left, never the bot's own Seeker as the first
+    ---or another ally -- PP.is_seeker_unit, the explicit fence) into
+    ---one fresh unit: the first ally and at most ONE other within 3" (JonruSpells.mastercraft_other_ok), the costliest
+    ---unit card in the bot's own deck that fits the total and costs at least Bot.MASTERCRAFT_MIN_REPLACEMENT and at
+    ---least the total minus 1 (little cost wasted); never a relic carrier first unless the unit can equip the relic;
+    ---never when that mastery reaches Config.MASTERY_TO_WIN. The pick: the whole kit carried, then the larger
+    ---replacement, then ids in order. One pair per ally, so the search is small.
+    ---@return table|nil { picks = { [1] = first, [3] = other }, cards = { [2] = mode, [4] = unit }, value, why }
+    function PP.mastercraft_plan(pk)
+        if not (JonruSpells and JonruSpells.mastercraft_other_ok and NartakSpells) then
+            return nil
+        end
+        local theirs = (State.players[_other(pk)] or {}).mastery or 0
+        local deck = (State.players[pk] or {}).deck or {}
+        local act = State.current_activation
+        local active_id = act and act.unit_id
+        local function tradeable(uid)
+            local a = State.units[uid]
+            if not a or PP.is_seeker_unit(uid) then
+                return false
+            end
+            if uid == active_id and (tonumber(act.ap) or 0) > 0 then
+                return false
+            end
+            local maxhp = tonumber(a.max_health) or 0
+            local damaged = maxhp > 0 and (tonumber(a.health) or 0) <= maxhp * Bot.TRIUMPH_DAMAGED
+            return damaged or Config.printed_echo_cost(a.card_name) <= Bot.TRIUMPH_CHEAP
+        end
+        local best, best_key = nil, nil
+        for _, first in ipairs(_m7_own_units(pk)) do
+            if JonruSpells.mastercraft_first_refusal(first, pk) == nil and tradeable(first) then
+                local fa = State.units[first]
+                local options = { { nil } }
+                for _, o in ipairs(JonruSpells.mastercraft_others(first, pk)) do
+                    if tradeable(o) then
+                        options[#options + 1] = { o }
+                    end
+                end
+                for _, opt in ipairs(options) do
+                    local other = opt[1]
+                    local total = Config.printed_echo_cost(fa.card_name)
+                        + (other and Config.printed_echo_cost(State.units[other].card_name) or 0)
+                    if theirs + total < (Config.MASTERY_TO_WIN or math.huge) then
+                        local repl, rc, rkit = nil, -1, -1
+                        local seen = {}
+                        for _, name in ipairs(deck) do
+                            if not seen[name] then
+                                seen[name] = true
+                                local c = Config.printed_echo_cost(name)
+                                local relic_ok, kit_ok = PP.triumph_kit_fit(name, fa)
+                                if
+                                    JonruSpells.mastercraft_fits(name, total)
+                                    and relic_ok
+                                    and c >= Bot.MASTERCRAFT_MIN_REPLACEMENT
+                                    and c >= total - 1
+                                then
+                                    local k = kit_ok and 1 or 0
+                                    if k > rkit or (k == rkit and (c > rc or (c == rc and name < repl))) then
+                                        repl, rc, rkit = name, c, k
+                                    end
+                                end
+                            end
+                        end
+                        if repl then
+                            local key = { rkit, rc }
+                            if
+                                best_key == nil
+                                or key[1] > best_key[1]
+                                or (key[1] == best_key[1] and key[2] > best_key[2])
+                            then
+                                best_key = key
+                                best = { first = first, other = other, repl = repl }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        local picks = { [1] = best.first }
+        if best.other then
+            picks[3] = best.other
+        end
+        return {
+            picks = picks,
+            cards = { [2] = best.other and "more" or "alone", [4] = best.repl },
+            value = best_key[2],
+            why = "mastercraft: "
+                .. tostring(best.first)
+                .. (best.other and (" + " .. tostring(best.other)) or "")
+                .. " -> "
+                .. tostring(best.repl),
+        }
+    end
+    Bot.mastercraft_plan = PP.mastercraft_plan
+    M7.KEYED_CASTS["Jonru's Mastercraft"] = "plan_gaps"
+    M7.NORMAL_CASTS["Jonru's Mastercraft"] = true
+    M7.CAST_PLANS["Jonru's Mastercraft"] = function(pk)
+        return PP.mastercraft_plan(pk)
     end
 
     ---S208 Speak no Evil (key "plan_gaps", Normal and Hard; the enemy_activation_start reaction): worth it when the

@@ -984,3 +984,563 @@ SpellsSwift._swift_resolvers["lobotomy"] = function(_def, targets, player_key, _
     end)
     return true
 end
+
+-- =========================================================
+-- Expropriate (S223, Mad Jonru stage 11)
+-- =========================================================
+--
+-- "As a spell is played, banish a card of its rank from your discard pile. If you do, cancel that spell, then you may
+-- play that spell without spending echo." A reaction in the spell_play window (the counters' window: the caster's
+-- opponent answers, so only an opponent's spell -- ruling 22). One card_name slot over the reactor's own discard,
+-- filtered on the played spell's printed rank (any card type). The resolver banishes the card (State.banish_cards:
+-- Echoing, Salvage the Flesh), marks the window's context (the reactive door cancels the trigger off it) and queues
+-- the replay step (Spells.queue_after_cancel), which the played spell's door runs once the cancelled card is in its
+-- owner's discard pile: an `ability_choice` at the Expropriate seat, then Spells.cast_from_discard -- free, any rank,
+-- a channel as RB p14's extra channel (any activation, not counted toward the limit), its own targets, and the card
+-- back to its owner's discard pile afterwards (never banished). A reaction-only spell is cancelled but not replayed.
+
+JonruSpells.EXPROPRIATE = "Expropriate"
+
+---The printed rank of card `name`, or nil.
+---@param name any
+---@return string|nil
+function JonruSpells.rank_of(name)
+    local c = type(name) == "string" and CARD_DB and CARD_DB[name] or nil
+    return type(c) == "table" and type(c.rank) == "string" and c.rank or nil
+end
+
+---The cards (distinct names, sorted) in `pk`'s discard pile that share `spell`'s printed rank.
+---@param pk string
+---@param spell string|nil
+---@return string[]
+function JonruSpells.expropriate_fodder(pk, spell)
+    local rank = JonruSpells.rank_of(spell)
+    local out, seen = {}, {}
+    if not rank then
+        return out
+    end
+    local p = State.players and State.players[pk]
+    for _, c in ipairs((p and p.discard) or {}) do
+        if not seen[c] and JonruSpells.rank_of(c) == rank then
+            seen[c] = true
+            out[#out + 1] = c
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+Spells.DEFINITIONS[JonruSpells.EXPROPRIATE] = {
+    spell_type = "swift",
+    echo_cost = 5,
+    effect = "expropriate",
+    timing = {
+        window = "spell_play",
+        filter = function(ctx)
+            return type(ctx) == "table" and JonruSpells.rank_of(ctx.card_name) ~= nil
+        end,
+    },
+    target_slots = {
+        {
+            kind = "card_name",
+            source = "discard",
+            source_owner = "caster",
+            prompt = "Expropriate -- banish which card of the spell's rank from your discard pile?",
+            card_filter = function(_card, name, _answers, _per_slot, _pk, trigger_context)
+                local spell = type(trigger_context) == "table" and trigger_context.card_name or nil
+                local rank = JonruSpells.rank_of(spell)
+                return rank ~= nil and JonruSpells.rank_of(name) == rank
+            end,
+        },
+    },
+}
+
+---The cast_from_discard options of the replay (ruling 22): free, any rank, RB p14's extra channel, home afterwards.
+JonruSpells.REPLAY_OPTS = {
+    source = JonruSpells.EXPROPRIATE,
+    free = true,
+    extra_channel = true,
+    grant_extra = true,
+    any_rank = true,
+    banish_after = false,
+}
+
+---Why the Expropriate seat `by` cannot replay `name` from `owner`'s discard pile now (nil: it can).
+---@param by string
+---@param owner string
+---@param name string
+---@return string|nil
+function JonruSpells.replay_refusal(by, owner, name)
+    if SpellsSwift and SpellsSwift.is_reaction_only and SpellsSwift.is_reaction_only(name) then
+        return "a reaction is cancelled but cannot be played again"
+    end
+    return Spells.cast_from_discard_refusal(by, owner, name, JonruSpells.REPLAY_OPTS)
+end
+
+SpellsSwift._swift_resolvers["expropriate"] = function(_def, targets, player_key, trigger_context, _resolver_done)
+    local spell = type(trigger_context) == "table" and trigger_context.card_name or nil
+    local caster = type(trigger_context) == "table" and trigger_context.player_key or nil
+    local pick = targets and targets[1]
+    local seat = _seat_name(player_key)
+    local rank = JonruSpells.rank_of(spell)
+    if type(pick) ~= "string" or not rank or JonruSpells.rank_of(pick) ~= rank then
+        _say("[Expropriate] " .. seat .. " banishes nothing -- " .. tostring(spell) .. " is not cancelled.")
+        return
+    end
+    if not State.can_banish_to(player_key) or not _take_from_discard(player_key, pick) then
+        _say(
+            "[Expropriate] "
+                .. pick
+                .. " is no longer in "
+                .. seat
+                .. "'s discard pile -- "
+                .. tostring(spell)
+                .. " is not cancelled."
+        )
+        return
+    end
+    State.banish_cards(player_key, player_key, pick, { from = "discard", source = JonruSpells.EXPROPRIATE })
+    if Bridge and Bridge.move_card_from_discard_to_banish then
+        pcall(Bridge.move_card_from_discard_to_banish, player_key, pick)
+    end
+    trigger_context._expropriated = { by = player_key }
+    _say(
+        "[Expropriate] "
+            .. seat
+            .. " banishes "
+            .. pick
+            .. " ("
+            .. rank
+            .. ") from the discard pile: "
+            .. tostring(spell)
+            .. " is cancelled."
+    )
+    if type(caster) == "string" then
+        Spells.queue_after_cancel({ kind = "expropriate", caster = caster, card = spell, by = player_key })
+    end
+end
+
+---The replay step (Spells.AFTER_CANCEL.expropriate): `e` = { caster, card, by, owner }. The offer, then the cast; or
+---a said refusal. `cont` once, after the replay settles.
+---@param e table
+---@param cont function
+function JonruSpells.expropriate_replay(e, cont)
+    local by, owner, name = e.by, e.owner or e.caster, e.card
+    local seat = _seat_name(by)
+    local why = JonruSpells.replay_refusal(by, owner, name)
+    if why then
+        _say("[Expropriate] " .. seat .. " cannot play " .. tostring(name) .. ": " .. why .. ".")
+        cont()
+        return
+    end
+    if _undriven(by) then
+        cont()
+        return
+    end
+    local act = State.current_activation
+    Templates.ability_choice({
+        player_key = by,
+        source = JonruSpells.EXPROPRIATE,
+        card_name = JonruSpells.EXPROPRIATE,
+        title = "Expropriate: play " .. tostring(name) .. " without spending echo?",
+        text = tostring(name)
+            .. " is cancelled. You may play it now, free, with your own choices (a channel does not count toward"
+            .. " your channel limit); it then goes back to its owner's discard pile.",
+        options = {
+            { key = "replay", label = "Play " .. tostring(name) .. " (no echo)" },
+            { key = "decline", label = "Decline", decline = true },
+        },
+        default = "decline",
+        data = { spell = name, owner = owner, caster = e.caster },
+        live = function()
+            return State.current_activation == act
+        end,
+        on_choice = function(key)
+            if key ~= "replay" then
+                _say("[Expropriate] " .. seat .. " does not play " .. tostring(name) .. ".")
+                cont()
+                return
+            end
+            _say("[Expropriate] " .. seat .. " plays " .. tostring(name) .. " without spending echo.")
+            -- S224 fix round (F5): a replay cancelled by another Expropriate is replayed in turn (a ping-pong); the
+            -- innermost replay says where the card goes, the outer ones stay quiet (one line per card)
+            local said_before = JonruSpells._home_lines
+            Spells.cast_from_discard(by, owner, name, JonruSpells.REPLAY_OPTS, function(r)
+                if type(r) == "table" and r.valid ~= false and JonruSpells._home_lines == said_before then
+                    JonruSpells._home_lines = JonruSpells._home_lines + 1
+                    _say("[Expropriate] " .. tostring(name) .. " goes back to its owner's discard pile.")
+                end
+                cont()
+            end)
+        end,
+    })
+end
+
+---S224 fix round (F5): how many "goes back to its owner's discard pile" lines were said (a counter, never reset: only
+---its change across one replay is read).
+JonruSpells._home_lines = JonruSpells._home_lines or 0
+
+Spells.AFTER_CANCEL["expropriate"] = JonruSpells.expropriate_replay
+
+-- =========================================================
+-- Jonru's Mastercraft (S224, Mad Jonru stage 12)
+-- =========================================================
+--
+-- "Choose an ally you own and any number of other allies you own within 3 inches of it. Defeat those allies and
+-- search your deck for a unit that costs up to the total cost of the allies defeated this way. If you do, play it
+-- without spending echo and deploy it in the first chosen unit's place equipped with any attachments that unit had.
+-- Shuffle your deck." Slots: [1] the first ally (Triumph Over Weakness's: owned, not mid-defeat; the Seeker allowed --
+-- S224 fix round: a defeated Seeker returns to its Seeker zone, the opponent gains its cost);
+-- [2] "alone" / "more" (skipped as "alone" when no other ally qualifies -- the seat's multi-pick needs a click);
+-- [3] the other allies (owned, within 3" with line of effect of the first: Movement.is_within; the Seeker allowed --
+-- ruling 25b); [4] the deck pick (optional; "" = none), a unit costing up to the chosen allies' printed costs. The
+-- resolver defeats the others one at a time (real defeats: mastery, defeat triggers), then the first with Triumph's
+-- successor (Combat.process_defeat opts.successor; ConvokeFallen.deploy_in_place from the deck: the kit moves where
+-- the unit can carry it, Drained arrives exhausted). The cap is re-read then: the allies actually defeated. The deck
+-- is shuffled whatever happens.
+
+JonruSpells.MASTERCRAFT = "Jonru's Mastercraft"
+JonruSpells.MASTERCRAFT_RANGE = 3
+JonruSpells.MASTERCRAFT_NONE = ""
+
+---Why `uid` cannot be Mastercraft's FIRST ally for `pk` (nil: it can): Triumph Over Weakness's refusal.
+---@return string|nil
+function JonruSpells.mastercraft_first_refusal(uid, pk)
+    return NartakSpells.triumph_ally_refusal(uid, pk)
+end
+
+---Can `uid` be one of the OTHER allies defeated with first ally `first` for `pk`? Owned (not only controlled), not
+---the first, not mid-defeat, within 3" of the first with line of effect. The Seeker may be one (ruling 25b).
+---@return boolean
+function JonruSpells.mastercraft_other_ok(uid, first, pk)
+    local u = type(uid) == "string" and State.units[uid] or nil
+    if not u or uid == first or type(first) ~= "string" or not State.units[first] then
+        return false
+    end
+    if u.owner ~= pk or (u._entrapped_true_owner ~= nil and u._entrapped_true_owner ~= pk) or u._defeating then
+        return false
+    end
+    local ok, within = pcall(Movement.is_within, uid, first, JonruSpells.MASTERCRAFT_RANGE)
+    return ok and within == true
+end
+
+---The other allies that may join first ally `first` (sorted ids).
+---@return string[]
+function JonruSpells.mastercraft_others(first, pk)
+    local out = {}
+    for uid in pairs(State.units or {}) do
+        if JonruSpells.mastercraft_other_ok(uid, first, pk) then
+            out[#out + 1] = uid
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+---The total printed cost of the units `ids` (each once; missing units count 0).
+---@param ids table
+---@return number
+function JonruSpells.mastercraft_total(ids)
+    local total, seen = 0, {}
+    for _, id in ipairs(ids or {}) do
+        local u = type(id) == "string" and not seen[id] and State.units[id] or nil
+        if u then
+            seen[id] = true
+            total = total + Config.printed_echo_cost(u.card_name)
+        end
+    end
+    return total
+end
+
+---Is `name` a unit card that costs up to `cap`?
+---@return boolean
+function JonruSpells.mastercraft_fits(name, cap)
+    local c = type(name) == "string" and CARD_DB and CARD_DB[name] or nil
+    return type(c) == "table" and c.card_type == "unit" and type(cap) == "number" and Config.printed_echo_cost(c) <= cap
+end
+
+---The chosen allies from a walk's per-slot answers: slot 1 and slot 3.
+local function _chosen(answers, per_slot)
+    local ids = {}
+    if type(per_slot) == "table" and type(per_slot[1]) == "table" then
+        for _, v in ipairs(per_slot[1]) do
+            ids[#ids + 1] = v
+        end
+        for _, v in ipairs(type(per_slot[3]) == "table" and per_slot[3] or {}) do
+            ids[#ids + 1] = v
+        end
+    elseif type(answers) == "table" then
+        ids[1] = answers[1]
+    end
+    return ids
+end
+
+Spells.DEFINITIONS[JonruSpells.MASTERCRAFT] = {
+    spell_type = "channel",
+    echo_cost = 3,
+    effect = "jonru_mastercraft",
+    -- The slot-1 sugar for the readers that never see target_slots (Triumph's shape).
+    target_filter = "owned_allies",
+    target_slots = {
+        {
+            kind = "unit",
+            filter = "owned_allies",
+            candidate_filter = function(uid, _answers, _per_slot, pk)
+                return JonruSpells.mastercraft_first_refusal(uid, pk or State.active_player) == nil
+            end,
+            prompt = "Jonru's Mastercraft -- defeat which ally you own first (the new unit takes its place)?",
+        },
+        {
+            kind = "mode",
+            skip = function(answers, _per_slot, _tctx, pk)
+                return #JonruSpells.mastercraft_others(answers and answers[1], pk or State.active_player) == 0
+            end,
+            skip_value = "alone",
+            options = {
+                { value = "alone", label = "Only that ally" },
+                { value = "more", label = 'Also other allies you own within 3" of it' },
+            },
+            prompt = "Jonru's Mastercraft -- defeat other allies within 3 inches too?",
+        },
+        {
+            kind = "unit",
+            optional = true,
+            filter = function(answers)
+                return (answers and answers[2] == "more") and "owned_allies" or nil
+            end,
+            candidate_filter = function(uid, answers, _per_slot, pk)
+                return JonruSpells.mastercraft_other_ok(uid, answers and answers[1], pk or State.active_player)
+            end,
+            max_targets = function(answers, _per_slot, _tctx, pk)
+                return math.max(1, #JonruSpells.mastercraft_others(answers and answers[1], pk or State.active_player))
+            end,
+            prompt = "Jonru's Mastercraft -- which other allies within 3\" of it are defeated too?",
+        },
+        {
+            kind = "card_name",
+            source = "deck",
+            source_owner = "caster",
+            optional = true,
+            decline_skips = true,
+            skip_value = JonruSpells.MASTERCRAFT_NONE,
+            prompt = "Jonru's Mastercraft -- search your deck: which unit to play in its place? (Cancel = none)",
+            card_filter = function(_card, name, answers, per_slot)
+                return JonruSpells.mastercraft_fits(name, JonruSpells.mastercraft_total(_chosen(answers, per_slot)))
+            end,
+        },
+    },
+}
+
+-- [1] the first ally, [2] the mode, [3..n-1] the others, [n] the pick. All-or-nothing (Triumph's filing).
+Spells.ANCHOR_TARGET_EFFECTS.jonru_mastercraft = true
+
+---Parse the resolver's targets.
+---@return string|nil first
+---@return string[] others
+---@return string|nil pick
+function JonruSpells.mastercraft_parse(targets)
+    local first = targets and targets[1]
+    local others = {}
+    local n = type(targets) == "table" and #targets or 0
+    local pick = n >= 3 and targets[n] or nil
+    for i = 3, n - 1 do
+        if type(targets[i]) == "string" and targets[i] ~= "" then
+            others[#others + 1] = targets[i]
+        end
+    end
+    return first, others, pick
+end
+
+local function _in_deck(pk, name)
+    for _, c in ipairs((State.players[pk] or {}).deck or {}) do
+        if c == name then
+            return true
+        end
+    end
+    return false
+end
+
+local function _shuffle(pk)
+    Phases.shuffle_deck_if_synced(pk, "[Jonru's Mastercraft] the deck is shuffled")
+end
+
+Spells._resolvers["jonru_mastercraft"] = function(_def, targets, player_key, resolver_done)
+    local first, others, pick = JonruSpells.mastercraft_parse(targets)
+    local function done()
+        if resolver_done then
+            resolver_done()
+        end
+    end
+    local why = JonruSpells.mastercraft_first_refusal(first, player_key)
+    if why then
+        local u = type(first) == "string" and State.units[first] or nil
+        _say(
+            "[Jonru's Mastercraft] " .. tostring(u and u.card_name or first) .. " " .. why .. " -- nothing is defeated."
+        )
+        _shuffle(player_key)
+        done()
+        return resolver_done ~= nil or nil
+    end
+    local first_name = tostring(State.units[first].card_name)
+    -- Re-read at resolution: an ally no longer within 3" (or gone) is not defeated.
+    local list = {}
+    for _, id in ipairs(others) do
+        if JonruSpells.mastercraft_other_ok(id, first, player_key) then
+            list[#list + 1] = id
+        else
+            _say("[Jonru's Mastercraft] " .. tostring(id) .. ' is no longer an ally within 3" -- it is not defeated.')
+        end
+    end
+    table.sort(list)
+    local names = { first_name }
+    for _, id in ipairs(list) do
+        names[#names + 1] = tostring(State.units[id].card_name)
+    end
+    -- S224 fix round (F3): the deck pick is the caster's private choice until the unit is deployed (a played unit is
+    -- public); before that every line says only that the deck is searched, so a pick that is never deployed stays
+    -- unknown to the opponent.
+    _say(
+        "[Jonru's Mastercraft] "
+            .. _seat_name(player_key)
+            .. " defeats "
+            .. table.concat(names, ", ")
+            .. " and searches the deck."
+    )
+    local defeated_cost = 0
+    local function cost_if_gone(id, name)
+        if not State.units[id] then
+            defeated_cost = defeated_cost + Config.printed_echo_cost(name)
+        end
+    end
+    local function defeat_first()
+        local ally = State.units[first]
+        if not ally then
+            _say("[Jonru's Mastercraft] " .. first_name .. " is gone -- nothing takes its place.")
+            _shuffle(player_key)
+            done()
+            return
+        end
+        local successor = nil
+        if type(pick) == "string" and pick ~= JonruSpells.MASTERCRAFT_NONE then
+            successor = { owner = player_key, card_name = pick, source = JonruSpells.MASTERCRAFT }
+            local function cap()
+                return defeated_cost + Config.printed_echo_cost(first_name)
+            end
+            function successor.can_take_place(dead_id, dead_unit)
+                return _in_deck(player_key, pick)
+                    and JonruSpells.mastercraft_fits(pick, cap())
+                    and ConvokeFallen.place_point(dead_id, dead_unit) ~= nil
+            end
+            function successor.run(dead_id, dead_unit)
+                if not _in_deck(player_key, pick) then
+                    _say("[Jonru's Mastercraft] the unit found is no longer in the deck -- nothing is deployed.")
+                    _shuffle(player_key)
+                    return nil
+                end
+                if not JonruSpells.mastercraft_fits(pick, cap()) then
+                    _say(
+                        "[Jonru's Mastercraft] the unit found costs more than the allies defeated, which cost "
+                            .. tostring(cap())
+                            .. " in total -- it is not deployed and stays in the deck."
+                    )
+                    _shuffle(player_key)
+                    return nil
+                end
+                local new_id, fail, moved, refused = ConvokeFallen.deploy_in_place({
+                    pk = player_key,
+                    card_name = pick,
+                    source = "deck",
+                    dead_id = dead_id,
+                    dead_unit = dead_unit,
+                    after_deploy = function()
+                        Phases.shuffle_deck_after_take(
+                            player_key,
+                            pick,
+                            "[Jonru's Mastercraft] " .. pick .. " is on the battlefield"
+                        )
+                    end,
+                })
+                if fail == "no_room" then
+                    _say(
+                        "[Jonru's Mastercraft] there is no room within 1\" of "
+                            .. first_name
+                            .. "'s position -- the unit found is not deployed and stays in the deck."
+                    )
+                    _shuffle(player_key)
+                    return nil
+                end
+                if not new_id then
+                    _say("[Jonru's Mastercraft] the unit found is not deployed (" .. tostring(fail) .. ").")
+                    _shuffle(player_key)
+                    return nil
+                end
+                local nu = State.units[new_id]
+                _say(
+                    "[Jonru's Mastercraft] "
+                        .. first_name
+                        .. " is replaced by "
+                        .. pick
+                        .. " from the deck (no echo"
+                        .. ((nu and nu.exhausted) and ", exhausted" or "")
+                        .. ")"
+                        .. ConvokeFallen.kit_words(moved, refused)
+                        .. "."
+                )
+                return new_id
+            end
+        end
+        ally._mastercraft_in_flight = { by = player_key, replacement = successor and pick or nil }
+        Combat.process_defeat(first, nil, function()
+            if not successor then
+                _shuffle(player_key)
+            end
+            done()
+        end, { successor = successor })
+    end
+    local i = 0
+    local function next_other()
+        i = i + 1
+        local id = list[i]
+        if not id then
+            defeat_first()
+            return
+        end
+        local u = State.units[id]
+        if not u or u._defeating then
+            next_other()
+            return
+        end
+        local name = u.card_name
+        u._mastercraft_in_flight = { by = player_key }
+        Combat.process_defeat(id, nil, function()
+            cost_if_gone(id, name)
+            next_other()
+        end)
+    end
+    next_other()
+    return resolver_done ~= nil or nil
+end
+
+---The reload notice for a Mastercraft defeat caught mid-way (Flow's defeat sweep finishes it with no successor): the
+---unit is not deployed and stays in the deck (never named: F3); the spell does not finish. Prints nothing for a unit
+---without the mark.
+---@param unit table
+function JonruSpells.reload_settle_notice(unit)
+    local mark = type(unit) == "table" and unit._mastercraft_in_flight or nil
+    if type(mark) ~= "table" or not printToAll then
+        return
+    end
+    local dead = tostring(unit.card_name or "the ally")
+    local what = dead .. " is defeated"
+    if type(mark.replacement) == "string" then
+        what = what .. ", but the unit found is not deployed and stays in the deck"
+    end
+    printToAll(
+        "Reloaded: "
+            .. _seat_name(mark.by)
+            .. "'s Jonru's Mastercraft was caught mid-defeat by the reload: "
+            .. what
+            .. "; the spell does not finish (the card is in the discard, its echo stays spent).",
+        { r = 1, g = 0.7, b = 0.4 }
+    )
+end

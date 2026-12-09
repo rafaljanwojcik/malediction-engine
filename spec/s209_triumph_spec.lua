@@ -4,7 +4,9 @@
 --   spending echo. The deployed unit equips any attachments the defeated unit had."
 --
 -- Builder's rulings (docs/decisions.md, Nar'Tak stage 14):
---   (6)  the ally is one the caster OWNS (an Entrapped enemy is no such ally), never the caster's Seeker;
+--   (6)  the ally is one the caster OWNS (an Entrapped enemy is no such ally); the caster's Seeker may be chosen (S224
+--        fix round, owner's ruling: a defeated Seeker returns to its Seeker zone and the opponent gains its cost --
+--        the earlier "never the Seeker" rested on the false premise that it ends the game);
 --   (7)  the defeat is a real defeat (Combat.process_defeat's async arm: on_unit_defeated fires, the opponent gains
 --        mastery equal to its cost); a cancelled spell defeats nothing;
 --   (8)  the replacement is a UNIT card from the caster's HAND, printed cost <= the defeated unit's printed cost + 3
@@ -222,27 +224,30 @@ end
 
 -- =========================================================================
 describe("S209 TW1 -- the definition and the target slots", function()
-    it("a channel, unique, 3 echo; slot 1 an owned non-Seeker ally; slot 2 an optional card from the hand", function()
-        local d = def()
-        assert.is_table(d)
-        assert.are.equal("channel", d.spell_type)
-        assert.are.equal(3, d.echo_cost)
-        assert.are.equal(CARD_DB[TRIUMPH].echo_cost, d.echo_cost)
-        assert.are.equal("unique", CARD_DB[TRIUMPH].rank)
-        assert.are.equal("triumph_over_weakness", d.effect)
-        local s1, s2 = d.target_slots[1], d.target_slots[2]
-        assert.are.equal("unit", s1.kind)
-        assert.are.equal("owned_allies", s1.filter)
-        assert.are.equal("seeker", s1.card_type_exclude)
-        assert.are.equal("card_name", s2.kind)
-        assert.are.equal("hand", s2.source)
-        assert.are.equal("caster", s2.source_owner)
-        assert.is_true(s2.optional)
-        assert.is_true(s2.decline_skips)
-        assert.are.equal("", s2.skip_value)
-        assert.is_true(Spells.ANCHOR_TARGET_EFFECTS.triumph_over_weakness)
-        assert.is_nil(MysticReverberation.CLASS[TRIUMPH], "a UNIQUE spell: no Reverberation row")
-    end)
+    it(
+        "a channel, unique, 3 echo; slot 1 an owned ally (the Seeker too); slot 2 an optional card from the hand",
+        function()
+            local d = def()
+            assert.is_table(d)
+            assert.are.equal("channel", d.spell_type)
+            assert.are.equal(3, d.echo_cost)
+            assert.are.equal(CARD_DB[TRIUMPH].echo_cost, d.echo_cost)
+            assert.are.equal("unique", CARD_DB[TRIUMPH].rank)
+            assert.are.equal("triumph_over_weakness", d.effect)
+            local s1, s2 = d.target_slots[1], d.target_slots[2]
+            assert.are.equal("unit", s1.kind)
+            assert.are.equal("owned_allies", s1.filter)
+            assert.is_nil(s1.card_type_exclude, "S224 fix round: the Seeker may be chosen")
+            assert.are.equal("card_name", s2.kind)
+            assert.are.equal("hand", s2.source)
+            assert.are.equal("caster", s2.source_owner)
+            assert.is_true(s2.optional)
+            assert.is_true(s2.decline_skips)
+            assert.are.equal("", s2.skip_value)
+            assert.is_true(Spells.ANCHOR_TARGET_EFFECTS.triumph_over_weakness)
+            assert.is_nil(MysticReverberation.CLASS[TRIUMPH], "a UNIQUE spell: no Reverberation row")
+        end
+    )
 
     it(
         "the cap: a unit card costing up to the ally's cost + 3; another copy allowed; never a Seeker, never a spell",
@@ -254,7 +259,7 @@ describe("S209 TW1 -- the definition and the target slots", function()
         end
     )
 
-    it("slot 1 lists owned allies only: not the enemy, not an Entrapped enemy, not the Seeker", function()
+    it("slot 1 lists owned allies only: not the enemy, not an Entrapped enemy; the Seeker is listed", function()
         board()
         card_unit("s", "player1", { -10, 1, -10 }, VORENDAL)
         card_unit("ent", "player1", { -12, 1, 12 }, MASHR)
@@ -269,7 +274,7 @@ describe("S209 TW1 -- the definition and the target slots", function()
             ids[#ids + 1] = t.unit_id
         end
         table.sort(ids)
-        assert.are.same({ "a", "m" }, ids)
+        assert.are.same({ "a", "m", "s" }, ids)
     end)
 end)
 
@@ -335,12 +340,11 @@ describe("S209 TW2 -- the resolution", function()
         assert.are.equal(1, #units_named("player1", KNIGHT))
     end)
 
-    it("refused: an enemy, the Seeker, an Entrapped enemy -- nothing defeated, no mastery", function()
+    it("refused: an enemy, an Entrapped enemy -- nothing defeated, no mastery", function()
         board()
-        card_unit("s", "player1", { -10, 1, -10 }, VORENDAL)
         card_unit("ent", "player1", { -12, 1, 12 }, MASHR)
         State.units.ent._entrapped_true_owner = "player2"
-        for _, id in ipairs({ "e", "s", "ent" }) do
+        for _, id in ipairs({ "e", "ent" }) do
             cast("player1", { id, SHAMAN })
             assert.is_table(State.units[id], id)
         end
@@ -348,18 +352,37 @@ describe("S209 TW2 -- the resolution", function()
         assert.are.equal(0, #units_named("player1", SHAMAN))
     end)
 
-    it("the resolver re-checks the ally (the slot was answered earlier): Seeker, Entrapped, being defeated", function()
+    it(
+        "the Seeker (S224 fix round): defeated, back to its Seeker zone, its cost as mastery; the unit takes its place",
+        function()
+            board()
+            card_unit("s", "player1", { -10, 1, -10 }, VORENDAL)
+            assert(EffectRegistry.equip_attachment("s", AMULET, "g_amulet", { reason = "play" }), "fixture: equip")
+            State.players.player1.seeker_zone = {}
+            local got = cast("player1", { "s", KNIGHT })
+            assert.are.equal(1, #got, chat())
+            assert.is_nil(State.units.s)
+            assert.are.equal(1, count(State.players.player1.seeker_zone, VORENDAL), "to its Seeker zone")
+            assert.are.equal(0, count(State.players.player1.discard, VORENDAL))
+            assert.are.equal(Combat.defeat_mastery(VORENDAL), State.players.player2.mastery)
+            local nid = units_named("player1", KNIGHT)[1]
+            assert.is_not_nil(nid, chat())
+            local x, _, z = Movement.xyz(State.units[nid].position)
+            assert.are.equal(-10, x)
+            assert.are.equal(-10, z)
+            assert.are.same({ AMULET }, State.units[nid].attachments, "the Seeker's kit moves")
+        end
+    )
+
+    it("the resolver re-checks the ally (the slot was answered earlier): Entrapped, being defeated", function()
         local resolve = Spells._resolvers["triumph_over_weakness"]
         local d = Spells.DEFINITIONS[TRIUMPH]
-        for _, case in ipairs({ "seeker", "entrapped", "defeating" }) do
+        for _, case in ipairs({ "entrapped", "defeating" }) do
             reset_all()
             said = {}
             board()
             local id = "m"
-            if case == "seeker" then
-                card_unit("s", "player1", { -10, 1, -10 }, VORENDAL)
-                id = "s"
-            elseif case == "entrapped" then
+            if case == "entrapped" then
                 State.units.m._entrapped_true_owner = "player2"
             else
                 State.units.m._defeating = true
@@ -794,5 +817,22 @@ describe("S209 TW3 -- reactions, the ban, reload", function()
         assert.are.equal(1, count(State.players.player1.hand, TRIUMPH))
         assert.are.equal(1, count(State.players.player1.hand, SHAMAN))
         assert.are.equal(0, State.players.player2.mastery)
+    end)
+end)
+
+-- =========================================================================
+-- S224 second fix pass (F-A): the hand card Triumph plays is not shipped to the opponent in the counters' window.
+describe("S209 TW-FA -- the hand card never rides the counters' window", function()
+    it("the opponent's swift_reaction holds the units only; the hand card still reaches the resolution", function()
+        board()
+        State.players.player2.hand = { "Neutralizing Ward" }
+        cast("player1", { "m", SHAMAN })
+        local d = State.pending_decision
+        assert.are.equal("swift_reaction", d and d.type, chat())
+        assert.are.equal("player2", d.player_key)
+        assert.are.same({ "m", Spells.HIDDEN_CARD }, d.context.trigger_context.targets)
+        State.resolve_decision("decline")
+        assert.is_nil(State.units.m, chat())
+        assert.are.equal(1, #units_named("player1", SHAMAN), chat())
     end)
 end)

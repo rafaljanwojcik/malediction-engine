@@ -11194,6 +11194,29 @@ do
         return out
     end
 
+    ---S224 fix round (S1 / S2): the clause for `seat`'s own Seeker on the board, which Triumph Over Weakness and Jonru's
+    ---Mastercraft may defeat: it returns to its Seeker zone and the opponent gains its cost in mastery. "" with no
+    ---Seeker of the seat on the board. S224 second fix pass (F-B): "own" is the engine's rule
+    ---(NartakSpells.triumph_ally_refusal, which Mastercraft's first-ally refusal is): an enemy Seeker the seat
+    ---controls through Entrap is not one.
+    ---@param seat string
+    ---@return string
+    function AB.seeker_defeat_words(seat)
+        local refusal = NartakSpells and NartakSpells.triumph_ally_refusal
+        for _, uid in ipairs(all_ids_sorted()) do
+            local u = State.units[uid]
+            local own = u ~= nil and u.owner == seat and (refusal == nil or refusal(uid, seat) == nil)
+            local cd = own and CARD_DB and CARD_DB[u.card_name]
+            if cd and cd.card_type == "seeker" then
+                return " (your Seeker may be chosen too: your Seeker returns to your Seeker zone and the opponent "
+                    .. "gains its cost ("
+                    .. tostring(Combat.defeat_mastery(u.card_name))
+                    .. ") in mastery; the game goes on)"
+            end
+        end
+        return ""
+    end
+
     ---S218: the cast step's notes for Mad Jonru's swifts in `seat`'s OWN hand ({ [card] = note }, or nil). Body
     ---Harvest: the unit cards of the seat's own it may banish now (defeated this activation, in its discard pile), or
     ---that it has none. Chimer Improvement: which of the seat's units satisfy Berserk's condition now (health half its
@@ -11260,6 +11283,63 @@ do
             out[JonruSpells.LOBOTOMY] = "a reaction only: offered as any unit is chosen to activate (either seat's); "
                 .. "a non-Seeker enemy loses every ability (printed, items, granted) until that activation ends"
         end
+        if held[JonruSpells.EXPROPRIATE] and JonruSpells.rank_of then
+            -- S223: a reaction; the ranks the seat's own discard pile can answer now (a public pile)
+            local ranks, seen = {}, {}
+            for _, c in ipairs(pl.discard or {}) do
+                local r = JonruSpells.rank_of(c)
+                if r and not seen[r] then
+                    seen[r] = true
+                    ranks[#ranks + 1] = r
+                end
+            end
+            table.sort(ranks)
+            out = out or {}
+            out[JonruSpells.EXPROPRIATE] = "a reaction only: offered as the enemy plays a spell whose rank matches a "
+                .. "card in your discard pile (now: "
+                .. ((#ranks > 0) and table.concat(ranks, ", ") or "none")
+                .. "); that card is banished, the spell cancelled (its echo stays spent), then you may play it free "
+                .. "with your own choices (a channel does not use your channel limit; a reaction is not played "
+                .. "again); it goes back to its owner's discard pile"
+        end
+        if held[JonruSpells.MASTERCRAFT] and JonruSpells.mastercraft_others then
+            -- S224: per first ally, the allies within 3" and the cap with all of them
+            local parts = {}
+            for _, uid in ipairs(all_ids_sorted()) do
+                if JonruSpells.mastercraft_first_refusal(uid, seat) == nil then
+                    local u = State.units[uid]
+                    local others = JonruSpells.mastercraft_others(uid, seat)
+                    local codes = {}
+                    for _, o in ipairs(others) do
+                        codes[#codes + 1] = AB.code(o)
+                    end
+                    local all = { uid }
+                    for _, o in ipairs(others) do
+                        all[#all + 1] = o
+                    end
+                    parts[#parts + 1] = AB.code(uid)
+                        .. " ("
+                        .. tostring(u.card_name)
+                        .. ", cost "
+                        .. tostring(Config.printed_echo_cost(u.card_name))
+                        .. ")"
+                        .. (
+                            (#codes > 0)
+                                and (' with allies within 3": ' .. table.concat(codes, ", ") .. " (all: up to " .. tostring(
+                                    JonruSpells.mastercraft_total(all)
+                                ) .. ")")
+                            or ""
+                        )
+                end
+            end
+            out = out or {}
+            out[JonruSpells.MASTERCRAFT] = "the defeats are certain and the opponent gains each ally's cost in "
+                .. "mastery"
+                .. AB.seeker_defeat_words(seat)
+                .. "; then a unit from your deck costing up to the total, free, in the first ally's place with "
+                .. "its attachments (optional); the deck is shuffled; first ally: "
+                .. ((#parts > 0) and table.concat(parts, "; ") or "none")
+        end
         return out
     end
 
@@ -11303,8 +11383,9 @@ do
                 end
             end
             out = out or {}
-            out[NartakSpells.TRIUMPH] = "the defeat is certain and the opponent gains the ally's cost in mastery; "
-                .. "a replacement is optional; per ally: "
+            out[NartakSpells.TRIUMPH] = "the defeat is certain and the opponent gains the ally's cost in mastery"
+                .. AB.seeker_defeat_words(seat)
+                .. "; a replacement is optional; per ally: "
                 .. ((#parts > 0) and table.concat(parts, "; ") or "none")
         end
         if held[NartakSpells.HATES_SAKE] then
@@ -13340,6 +13421,18 @@ do
         ["Chimer Improvement"] = PUB, -- S218: an ally and an ability, both in the open
         ["Whispers from the Epitaph"] = PUB, -- S221: the mode is said aloud (the cards looked at are not: the keep is HID)
         ["Lobotomy"] = PUB, -- S222: an enemy unit on the board
+        ["Expropriate"] = PUB, -- S223: a card from the caster's own discard pile (public), banished in the open
+        -- S224 fix round (F3): the mode is said aloud; the deck pick is the caster's private choice (a unit never
+        -- deployed stays unknown): only "searches its deck" -- the unit is named when it is deployed
+        ["Jonru's Mastercraft"] = function(_ctx, value)
+            local v = type(value) == "table" and value.card_name or value
+            if v == "more" then
+                return 'also defeats other allies within 3" of it'
+            elseif v == "alone" then
+                return "defeats only that ally"
+            end
+            return "searches its deck"
+        end,
         ["Spell Plunder"] = PUB, -- the opponent's discard
         ["Chaotic Bargain"] = PUB, -- "discard a card": face up
         ["Convoke"] = PUB, -- "Reveal it and add it to your hand"
@@ -17318,6 +17411,13 @@ do
                     .. ". You may choose one of them for the enemy to discard (or none)"
             end
         end
+        if ctx.source == "Expropriate" and type(ctx.data) == "table" then
+            -- S223: the replay offer
+            return "EXPROPRIATE: "
+                .. tostring(ctx.data.spell or "the spell")
+                .. " is cancelled. You may play it now without spending echo, with your own choices (a channel does "
+                .. "not use your channel limit); it then goes back to its owner's discard pile. Choose replay or decline"
+        end
         if ctx.source == "Bloodboil" and type(ctx.data) == "table" then
             -- S207: the card is discarded; which ally makes the free melee attack
             return "BLOODBOIL: you discarded a card; pick the ally that makes a free melee attack (no POW bonus) on "
@@ -18035,6 +18135,17 @@ do
                 and ctx.source == "Whispers from the Epitaph"
                 and type(ctx.data) == "table"
                 and ctx.data.step
+            ) or nil,
+            -- S224 fix round (F5, core.py reads them): Expropriate's replay offer rides the generic `ability_choice`
+            -- and Jonru's Mastercraft's "only that ally / also others" question the generic spell mode slot; each is
+            -- keyed apart, with its own ASKED line
+            expropriate = (d and d.type == "ability_choice" and type(ctx) == "table" and ctx.source == "Expropriate")
+                or nil,
+            mastercraft_mode = (
+                d
+                and d.type == "action_select_spell_slot_mode"
+                and type(ctx) == "table"
+                and ctx.card_name == "Jonru's Mastercraft"
             ) or nil,
             -- S207 (core.py reads it): the Bloodboil offer rides the generic `optional_discard`; keyed apart, so a
             -- standing "decline optional_discard" for cast costs never answers it

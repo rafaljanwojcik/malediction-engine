@@ -118,8 +118,9 @@ describe("S35 pre-Stage-3 rules repairs", function()
         -- S221: + Whispers from the Epitaph; S222: + Lobotomy
         assert.are.equal(81, seen.elite)
         -- S199: + Intemerate Charm; S204: + Ka'Raa; S205: + Helena; S209: + For Hate's Sake, Triumph Over Weakness;
-        -- S211: + Tormented Head; S214: + Experiment 2, Alekia; S215: + Epitaph Librarian
-        assert.are.equal(52, seen.unique)
+        -- S211: + Tormented Head; S214: + Experiment 2, Alekia; S215: + Epitaph Librarian; S223: + Expropriate;
+        -- S224: + Jonru's Mastercraft
+        assert.are.equal(54, seen.unique)
         -- S201: + Nar'Tak Bluebane; S207: + Guise of the Videre; S216: + Mad Jonru, Starving Maw;
         -- S217: + Malwat Cauldron
         assert.are.equal(28, seen.legendary)

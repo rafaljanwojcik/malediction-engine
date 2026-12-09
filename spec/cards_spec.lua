@@ -49,11 +49,12 @@ describe("CARD_DB", function()
         -- + Jonru's Collector (S213) + Experiment 2, Alekia (S214) + Epitaph Librarian (S215)
         -- + Mad Jonru, Starving Maw and Chimer Fleshgrafter (S216) + Malwat Cauldron (S217)
         -- + Chimer Improvement and Body Harvest (S218) + Whispers from the Epitaph (S221) + Lobotomy (S222)
+        -- + Expropriate (S223) + Jonru's Mastercraft (S224)
         local count = 0
         for _ in pairs(CARD_DB) do
             count = count + 1
         end
-        assert.are.equal(244, count)
+        assert.are.equal(246, count)
     end)
 
     it("Tarok Beast has accuracy 2", function()
@@ -232,7 +233,8 @@ describe("CARD_DB", function()
         -- S199: + Intemerate Charm (Attachment, Item, Unique); S204: + Ka'Raa, Eyes of Avakra (Unit, Unique)
         -- S205: + Helena, Bane of the Striga (Unit, Unique); S209: + For Hate's Sake, Triumph Over Weakness (Spells)
         -- S211: + Tormented Head (Attachment, Item, Unique); S214: + Experiment 2, Alekia; S215: + Epitaph Librarian
-        assert.are.equal(52, unique_ranked, "expected all 52 Unique cards to carry rank 'unique'")
+        -- S223: + Expropriate (Swift, Unique); S224: + Jonru's Mastercraft (Channel, Unique)
+        assert.are.equal(54, unique_ranked, "expected all 54 Unique cards to carry rank 'unique'")
     end)
 
     it("covers all 8 card types", function()

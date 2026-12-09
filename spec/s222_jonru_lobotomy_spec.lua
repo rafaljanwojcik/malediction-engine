@@ -1228,3 +1228,73 @@ describe("S222 L9 -- a lobotomized activating unit leaving play (D3)", function(
         assert.are.equal(1, lv("k", "Protection"))
     end)
 end)
+
+-- =========================================================================
+-- S224 second fix pass (F-C): the bot's own Lobotomy reaction row is valid for the agent seat, in both passes; free
+-- text in the why is still refused.
+describe("S222 FC -- the bot's Lobotomy row for the agent seat", function()
+    ---Open the window for `uid` with `pk` a Normal seat whose prompts stay open (as the agent seat's do); at its
+    ---swift_reaction, rebuild the bot's first answer as the agent bridge does (its recipe as a tag) through
+    ---AgentView.row_from_data, then play it. Returns { ok, err, why }.
+    local function agent_row(pk, uid)
+        dofile("lua/agent_view.lua")
+        dofile("lua/agent_snapshot.lua")
+        Bot.set_level(pk, "normal")
+        State.activation_order = {
+            last_player = (State.units[uid].owner == "player1") and "player2" or "player1",
+            player1_done = false,
+            player2_done = false,
+        }
+        State.active_player = State.units[uid].owner
+        Engagement.update()
+        Actions.begin_activation(uid, function() end)
+        local d = State.pending_decision
+        assert.are.equal("swift_reaction", d and d.type, chat())
+        assert.are.equal(pk, d.player_key)
+        local a = (Bot.decision_answers(d) or {})[1]
+        assert.is_table(a, "the bot answers")
+        local r = Bot.recipe_of(a.before)
+        assert.is_table(r, "the answer is a recipe")
+        local got = { why = type(r.args[3]) == "table" and r.args[3].seeker_plan and r.args[3].seeker_plan.why }
+        local tag = setmetatable({ name = r.name, args = r.args }, AgentSnapshot.RECIPE_MT)
+        got.ok, got.err = pcall(AgentView.row_from_data, { pk = pk, kind = "decision", decision = d }, {
+            o = { label = "react " .. LOBO, i = 1 },
+            a = { label = "react " .. LOBO, value = a.value, before = tag },
+        }, pk)
+        return got
+    end
+
+    it("FC1. the opponent's pass: 'the activating <card> loses what it would use (worth N)'", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MUQ, 10)
+        card_unit("e", "player2", { 0, 1, 12 }, RAIDER)
+        State.players.player2.hand = { LOBO }
+        local got = agent_row("player2", "m")
+        assert.is_table(got, chat())
+        assert.are.equal("lobotomy: the activating " .. MUQ .. " loses what it would use (worth 6)", got.why)
+        assert.is_true(got.ok, tostring(got.err))
+    end)
+
+    it("FC2. its own pass: '<uid> loses its defences (worth N)'", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("k", "player2", { 0, 1, 1.5 }, KNIGHT)
+        card_unit("x", "player2", { 1.5, 1, 0 }, EXEMPLAR)
+        State.players.player1.hand = { LOBO }
+        local got = agent_row("player1", "a")
+        assert.is_table(got, chat())
+        assert.is_truthy(tostring(got.why):match("^lobotomy: x loses its defences %(worth %d+%)$"), tostring(got.why))
+        assert.is_true(got.ok, tostring(got.err))
+    end)
+
+    it("FC3. free text in a Lobotomy why is refused, each part checked", function()
+        card_unit("k", "player2", { 0, 1, 1.5 }, KNIGHT)
+        assert.is_true(Bot.deck_plan_why("lobotomy: the activating " .. KNIGHT .. " loses what it would use (worth 4)"))
+        assert.is_true(Bot.deck_plan_why("lobotomy: k loses its defences (worth 3)"))
+        assert.is_false(Bot.deck_plan_why("lobotomy: the activating hello loses what it would use (worth 4)"))
+        assert.is_false(
+            Bot.deck_plan_why("lobotomy: the activating " .. KNIGHT .. " loses what it would use (worth x)")
+        )
+        assert.is_false(Bot.deck_plan_why("lobotomy: hello loses its defences (worth 3)"))
+        assert.is_false(Bot.deck_plan_why("lobotomy: k loses its defences (worth lots)"))
+        assert.is_false(Bot.deck_plan_why("lobotomy: anything at all"))
+    end)
+end)

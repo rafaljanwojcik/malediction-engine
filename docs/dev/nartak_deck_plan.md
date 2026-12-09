@@ -661,8 +661,10 @@ judgment. Each is to be copied into `docs/decisions.md` by the stage that builds
     the player who played For Hate's Sake.
 19. **Triumph Over Weakness**: the replacement comes from the hand (no "search your deck", unlike Jonru's
     Mastercraft); "cost" is the printed cost; the deployed unit arrives as any deployed unit does; a Seeker may be
-    chosen (the text has no limit). *Overridden at stage 14: the defeated ally is never the caster's Seeker, and the
-    replacement is a unit card, never a Seeker card (`docs/decisions.md`, stage 14).*
+    chosen (the text has no limit). *Overridden at stage 14 (the defeated ally never the caster's Seeker), then
+    restored by the Mad Jonru stages 11-12 fix round: the Seeker may be chosen again (the stage 14 limit rested on the
+    false premise that a defeated Seeker ends the game); the replacement is a unit card, never a Seeker card
+    (`docs/decisions.md`, stage 14).*
 20. **Break the Striga**: X is read when the attack is made (the defender is unknown at cast).
 
 ## Risks

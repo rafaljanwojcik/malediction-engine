@@ -9192,8 +9192,7 @@
       "rank": "unique",
       "echo_cost": 3,
       "ability_text": "Choose an ally you own and any number of other allies you own within 3 inches of it. Defeat those allies and search your deck for a unit that costs up to the total cost of the allies defeated this way. If you do, play it without spending echo and deploy it in the first chosen unit's place equipped with any attachments that unit had. Shuffle your deck.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Intemerate Charm",
@@ -9444,8 +9443,7 @@
       "rank": "unique",
       "echo_cost": 5,
       "ability_text": "As a spell is played, banish a card of its rank from your discard pile. If you do, cancel that spell, then you may play that spell without spending echo.",
-      "pack": "seeker_decks_2026_11",
-      "unsupported": true
+      "pack": "seeker_decks_2026_11"
     },
     {
       "name": "Jonru's Collector",

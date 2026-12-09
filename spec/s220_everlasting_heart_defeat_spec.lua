@@ -607,4 +607,72 @@ describe("S220 Everlasting Heart: the carrier's defeat fires every defeat abilit
             assert.are.equal(1, count_in(State.players.player1.hand, COLLECTOR), "one copy in hand, not two")
         end)
     end)
+
+    -- S224 second fix pass (F-D, the owner's live report: a Heart carrier killed, the relic in neither deck, the card
+    -- loose on the table). The live seeding took the relic out of the relic deck by hand and claimed no husk, so all
+    -- four husks stayed on the board: the defeat finds no free husk, Endgame.spawn_husk refuses, and NEITHER deck
+    -- moves (the S45 abort arm, by design) -- for a Heart carrier and for any other relic carrier alike. A real claim
+    -- (Endgame.claim_relic) frees a husk first, and then both return the relic to the deck.
+    describe("F-D: the relic's return with and without a free husk, Heart and not", function()
+        local AEGIS = "Guardian's Aegis" -- real relic row
+        local returned
+
+        before_each(function()
+            -- the husk tray's owner (Placement.spawn_husk_at), which Endgame.spawn_husk asks for a free husk; loaded
+            -- afresh each time (the mock's restore drops a global made after its snapshot)
+            package.loaded["placement"] = nil
+            require("placement")
+            assert.is_function(Placement and Placement.spawn_husk_at, "PRECONDITION: the tray's owner is loaded")
+        end)
+
+        ---Four husks in the tray; `on_board` of them on the board (in use).
+        local function husks(on_board)
+            State.husk_tray = { h1 = true, h2 = true, h3 = true, h4 = true }
+            State.husks = {}
+            for i = 1, on_board do
+                State.husks["husk_" .. i] = { guid = "h" .. i, position = { 10 * i, 1, 10 }, active = true }
+            end
+        end
+
+        local function relic_carrier(relic)
+            local uid = card_unit("carrier", "player1", { 0, 1, 0 }, COLLECTOR)
+            assert.is_true(EffectRegistry.equip_attachment(uid, relic, "relic_card", { reason = "play" }), relic)
+            State.units[uid].relic_card_guid = "relic_card"
+            return uid
+        end
+
+        local function defeat_with(relic, on_board)
+            husks(on_board)
+            returned = {}
+            Bridge.return_relic_to_deck = function(guid)
+                returned[#returned + 1] = guid
+            end
+            local uid = relic_carrier(relic)
+            kill(uid, killer())
+            assert.is_nil(State.units[uid], "the carrier was defeated")
+        end
+
+        for _, relic in ipairs({ HEART, AEGIS }) do
+            it(relic .. ": no free husk (the live seeding): neither deck moves, said once", function()
+                defeat_with(relic, 4)
+                assert.are.equal(
+                    0,
+                    count_in(State.relic_deck, relic),
+                    "not in the logical relic deck: " .. table.concat(said, " // ")
+                )
+                assert.are.same({}, returned, "the physical card is not moved either")
+                assert.are.equal(1, #lines_with("Husk spawn aborted — relic " .. relic), table.concat(said, "\n"))
+                assert.are.equal(0, #lines_with(relic .. " returns to deck"), "no return line")
+            end)
+
+            it(relic .. ": a free husk (a real claim freed one): both decks get the relic back", function()
+                defeat_with(relic, 3)
+                assert.are.equal(1, count_in(State.relic_deck, relic), "in the logical relic deck")
+                assert.are.same({ "relic_card" }, returned, "the physical card flies back")
+                assert.are.equal(0, #lines_with("Husk spawn aborted"), table.concat(said, "\n"))
+                -- the Heart's own line replaces the "returns to deck" line (quiet_return); any other relic says it
+                assert.are.equal(relic == HEART and 0 or 1, #lines_with(relic .. " returns to deck"))
+            end)
+        end
+    end)
 end)
