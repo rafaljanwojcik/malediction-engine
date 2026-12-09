@@ -1042,10 +1042,22 @@ home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s
   opponent gains its cost in mastery and the game goes on. As the first ally, its attachments move to the new unit (a
   relic it carries follows the kit rule). The bot never chooses its own Seeker for Mastercraft or Triumph, first or
   other ally: an explicit fence (`PP.is_seeker_unit`), tested with a stubbed cost so that only the fence stops it. The
-  agent view note for both cards states the mastery the opponent gains for a Seeker.
+  agent view note for both cards states the mastery the opponent gains for a Seeker; it counts only a Seeker the
+  seat owns by the engine's own rule (`NartakSpells.triumph_ally_refusal`), never an enemy Seeker held through Entrap
+  (second fix pass, F-B).
+- **The agent seat takes the bot's own Lobotomy, Warana, Break the Striga and Ritual of the Bloodfruit rows** (second
+  fix pass, F-C): their plan's `why` is checked by format like the other deck plans (`Bot.deck_plan_why`); until
+  then the agent bridge refused those rows ("argument 3 / 2 is not of its shape"). Free text is still refused.
 - **The deck pick is the caster's private choice** (fix round F3): until the unit is deployed, chat, the game log and
   the opponent's view say only that the deck is searched ("... defeats X, Y and searches the deck."); a unit that is
-  not deployed (no room, over the cap, gone, a reload mid-defeat) is never named. A deployed unit is public.
+  not deployed (no room, over the cap, gone, a reload mid-defeat) is never named. A deployed unit is public. Second
+  fix pass (F-A): that claim was untrue for the opponent's view until then. The counters' window carried the cast's
+  whole target list, the pick included, as the `trigger_context` of the opponent's own `swift_reaction` (and of its
+  reply's prompts and resolution frame), and the agent snapshot ships a seat's own decision whole. Triumph Over
+  Weakness's hand card leaked the same way, and so did every spell with a card slot (a deck, hand or peek pick). Now
+  every cast door gives the window `Spells.public_targets(targets)`: unit ids, mode words, positions and numbers
+  stay; every card name reads `Spells.HIDDEN_CARD` (a discard pick too: no reader of the window reads a card name).
+  The spell itself still resolves with its own full list.
 - **The 3" is rim to rim with line of effect** (`Movement.is_within`). Rulebook p11 ("Every measurement also requires
   LoE"); the card says only "within 3 inches".
 - **"Any number" of other allies is asked in two steps**: "only that ally" or "also other allies", then the multi

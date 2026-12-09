@@ -787,3 +787,52 @@ describe("S218 AV / USE -- the agent view and the harness counters", function()
         assert.is_nil(c.player2["chimer:Resistance"])
     end)
 end)
+
+-- =========================================================================
+-- S224 second fix pass (F-A): no card name rides the counters' window. Body Harvest resolves through the channel
+-- table (Spells._resolvers), so its cast takes the channel door; Death Undone (a SpellsSwift resolver) takes the
+-- proactive swift door.
+describe("S218 FA -- no card name rides the counters' window (channel and proactive swift doors)", function()
+    it("the spell_play context reads the banished card and the find as hidden; the find still lands", function()
+        board()
+        activate("a")
+        State.players.player2.deck = { LEECH, PROWLER, GARGOYLE }
+        kill_blue_unit(RAIDER)
+        local seen = {}
+        local real = SpellsSwift.check_timing_window
+        SpellsSwift.check_timing_window = function(w, ctx, ...)
+            if w == "spell_play" then
+                seen[#seen + 1] = ctx
+            end
+            return real(w, ctx, ...)
+        end
+        local ok, err = pcall(cast, "player2", HARVEST, { RAIDER, PROWLER })
+        SpellsSwift.check_timing_window = real
+        assert(ok, err)
+        assert.are.equal(1, #seen, chat())
+        assert.are.equal(HARVEST, seen[1].card_name)
+        assert.are.same({ Spells.HIDDEN_CARD, Spells.HIDDEN_CARD }, seen[1].targets)
+        assert.are.equal(1, count(State.players.player2.hand, PROWLER), "the find still reaches the resolution")
+    end)
+
+    it("the proactive swift door: Death Undone's card reads as hidden; the card still comes back", function()
+        board()
+        activate("a")
+        kill_blue_unit(RAIDER)
+        local seen = {}
+        local real = SpellsSwift.check_timing_window
+        SpellsSwift.check_timing_window = function(w, ctx, ...)
+            if w == "spell_play" then
+                seen[#seen + 1] = ctx
+            end
+            return real(w, ctx, ...)
+        end
+        local ok, err = pcall(cast, "player2", "Death Undone", { RAIDER })
+        SpellsSwift.check_timing_window = real
+        assert(ok, err)
+        assert.are.equal(1, #seen, chat())
+        assert.are.equal("Death Undone", seen[1].card_name)
+        assert.are.same({ Spells.HIDDEN_CARD }, seen[1].targets)
+        assert.are.equal(1, count(State.players.player2.hand, RAIDER), "the resolver still had its card: " .. chat())
+    end)
+end)

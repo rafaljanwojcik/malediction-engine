@@ -3179,14 +3179,15 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    targets = targets,
+                    -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
+                    targets = Spells.public_targets(targets),
                 }, once(after_counter))
             else
                 local counter_result = SpellsSwift.check_timing_window("spell_play", {
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    targets = targets,
+                    targets = Spells.public_targets(targets),
                 })
                 after_counter(counter_result)
             end
@@ -4737,7 +4738,8 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
         player_key = player_key,
         card_name = card_name,
         card_type = card.card_type,
-        targets = targets,
+        -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
+        targets = Spells.public_targets(targets),
     }
 
     local function open_counter_window()

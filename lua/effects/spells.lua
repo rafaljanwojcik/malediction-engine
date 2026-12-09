@@ -11969,6 +11969,36 @@ local function _copy_targets(t)
 end
 Spells._copy_targets = _copy_targets
 
+---What a card-name entry reads as in Spells.public_targets.
+Spells.HIDDEN_CARD = "(a card)"
+
+---S224 second fix pass (F-A): the PUBLIC copy of a cast's flat target list, for the context the counters' window
+---(`spell_play`) carries. That context becomes the `trigger_context` of the OTHER seat's decisions (its
+---swift_reaction, the slot prompts of its reply) and the `trigger` of a reply's resolution frame, and both reach
+---that seat's view whole (AgentSnapshot ships a seat's own decision and the stack). A card name in the list is a card
+---picked out of a pile -- a deck (Mastercraft, Convoke, Barter, Rippling Potential, Body Harvest), a hand (Triumph
+---Over Weakness, Dimension Breach, Decree of Valcaris, Answer the Call, Deadly Bargain, Chaotic Bargain), a peek
+---(Hunter's Sense, Choice of Brutality) -- and may be hidden, so every card name is replaced by Spells.HIDDEN_CARD,
+---a discard pick (public) too: no reader of the window reads one (the spell's own name is the context's
+---`card_name`), and telling the piles apart would need the slot walk over a list whose unit slots have variable
+---length. Unit ids, mode words, positions and numbers stay, at their indices. A copy: the cast keeps its own list.
+---@param targets table|nil
+---@return table
+function Spells.public_targets(targets)
+    local out = {}
+    if type(targets) ~= "table" then
+        return out
+    end
+    for k, v in pairs(targets) do
+        if type(v) == "string" and not (State.units and State.units[v]) and CARD_DB and CARD_DB[v] ~= nil then
+            out[k] = Spells.HIDDEN_CARD
+        else
+            out[k] = v
+        end
+    end
+    return out
+end
+
 -- =========================================================
 -- The open cast tails (S73 fix round: the reload hole)
 -- =========================================================
@@ -14287,7 +14317,8 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 player_key = player_key,
                 card_name = card_name,
                 card_type = card.card_type,
-                targets = targets,
+                -- S224 F-A: the other seat's decisions carry this context; no hidden card rides it.
+                targets = Spells.public_targets(targets),
             }
             if callback then
                 SpellsSwift.check_timing_window("spell_play", counter_ctx, counter_done)

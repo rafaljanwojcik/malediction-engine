@@ -819,3 +819,20 @@ describe("S209 TW3 -- reactions, the ban, reload", function()
         assert.are.equal(0, State.players.player2.mastery)
     end)
 end)
+
+-- =========================================================================
+-- S224 second fix pass (F-A): the hand card Triumph plays is not shipped to the opponent in the counters' window.
+describe("S209 TW-FA -- the hand card never rides the counters' window", function()
+    it("the opponent's swift_reaction holds the units only; the hand card still reaches the resolution", function()
+        board()
+        State.players.player2.hand = { "Neutralizing Ward" }
+        cast("player1", { "m", SHAMAN })
+        local d = State.pending_decision
+        assert.are.equal("swift_reaction", d and d.type, chat())
+        assert.are.equal("player2", d.player_key)
+        assert.are.same({ "m", Spells.HIDDEN_CARD }, d.context.trigger_context.targets)
+        State.resolve_decision("decline")
+        assert.is_nil(State.units.m, chat())
+        assert.are.equal(1, #units_named("player1", SHAMAN), chat())
+    end)
+end)

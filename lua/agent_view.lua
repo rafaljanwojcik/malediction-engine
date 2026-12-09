@@ -11196,13 +11196,17 @@ do
 
     ---S224 fix round (S1 / S2): the clause for `seat`'s own Seeker on the board, which Triumph Over Weakness and Jonru's
     ---Mastercraft may defeat: it returns to its Seeker zone and the opponent gains its cost in mastery. "" with no
-    ---Seeker of the seat on the board.
+    ---Seeker of the seat on the board. S224 second fix pass (F-B): "own" is the engine's rule
+    ---(NartakSpells.triumph_ally_refusal, which Mastercraft's first-ally refusal is): an enemy Seeker the seat
+    ---controls through Entrap is not one.
     ---@param seat string
     ---@return string
     function AB.seeker_defeat_words(seat)
+        local refusal = NartakSpells and NartakSpells.triumph_ally_refusal
         for _, uid in ipairs(all_ids_sorted()) do
             local u = State.units[uid]
-            local cd = u and u.owner == seat and CARD_DB and CARD_DB[u.card_name]
+            local own = u ~= nil and u.owner == seat and (refusal == nil or refusal(uid, seat) == nil)
+            local cd = own and CARD_DB and CARD_DB[u.card_name]
             if cd and cd.card_type == "seeker" then
                 return " (your Seeker may be chosen too: your Seeker returns to your Seeker zone and the opponent "
                     .. "gains its cost ("

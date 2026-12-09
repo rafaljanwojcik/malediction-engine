@@ -1100,3 +1100,49 @@ describe("S223 FX -- the fix round", function()
         assert.is_truthy(t:find("is cancelled. You may play it now without spending echo", 1, true), t)
     end)
 end)
+
+-- =========================================================================
+-- S224 second fix pass (F-A): the reactive swift door -- the nested counters' window of a reply carries no card name.
+describe("S223 FA -- the reply's own counters' window", function()
+    it(
+        "Expropriate's banished card reads as hidden in the nested spell_play context; the banish still lands",
+        function()
+            board()
+            local seen = {}
+            local real = SpellsSwift.check_timing_window
+            SpellsSwift.check_timing_window = function(w, ctx, ...)
+                if w == "spell_play" then
+                    seen[#seen + 1] = ctx
+                end
+                return real(w, ctx, ...)
+            end
+            local ok, err = pcall(red_heals_blue_expropriates)
+            SpellsSwift.check_timing_window = real
+            assert(ok, err)
+            local nested = nil
+            for _, c in ipairs(seen) do
+                if c.card_name == EXP then
+                    nested = c
+                end
+            end
+            assert.is_table(nested, chat())
+            assert.are.same({ Spells.HIDDEN_CARD }, nested.targets)
+            assert.are.equal(1, count(State.players.player2.banish, LEECH), "the resolver still had its pick")
+        end
+    )
+end)
+
+-- =========================================================================
+-- S224 second fix pass: cover gap M18 -- the "another seat's offer" guard of RECIPE_CHECK.arm_plan.
+describe("S223 CG -- arm_plan at the other seat's Expropriate offer", function()
+    it("M18. Red (the activation's owner) cannot arm a plan at Blue's offer; Blue can", function()
+        board()
+        red_heals_blue_expropriates()
+        assert.are.equal("ability_choice", ptype(), chat())
+        assert.are.equal("player2", select(2, ptype()))
+        local fit, why = Bot.RECIPE_CHECK.arm_plan({ n = 2, "player1", HEAL }, "player1")
+        assert.is_false(fit)
+        assert.are.equal("another seat's offer", why)
+        assert.is_true((Bot.RECIPE_CHECK.arm_plan({ n = 2, "player2", HEAL }, "player2")), "control: the offer's seat")
+    end)
+end)

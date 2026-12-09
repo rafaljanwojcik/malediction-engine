@@ -208,9 +208,10 @@ do
     end
 
     ---S224 fix round (F2): the `why` of the Nar'Tak and Mad Jonru cast plans (PP.triumph_plan, PP.mastercraft_plan,
-    ---Chimer Improvement's, Body Harvest's, Whispers from the Epitaph's), checked by FORMAT: each is a fixed prefix,
-    ---then only unit ids of the board, card names of CARD_DB and numbers -- never free text (REVIEW6A I-B). The agent
-    ---seat takes the bot's own rows with these plans.
+    ---Chimer Improvement's, Body Harvest's, Whispers from the Epitaph's; S224 second fix pass: Lobotomy's reaction
+    ---plan, Bot.lobotomy_plan, and Warana's, Break the Striga's, Ritual of the Bloodfruit's), checked by FORMAT: each
+    ---is a fixed prefix, then only unit ids of the board, card names of CARD_DB and numbers -- never free text
+    ---(REVIEW6A I-B). The agent seat takes the bot's own rows with these plans.
     ---@param x any
     ---@return boolean
     function Bot.deck_plan_why(x)
@@ -267,6 +268,29 @@ do
                 return unit(f) and unit(o) and card(repl)
             end
             return unit(who) and card(repl)
+        end
+        -- S224 second fix pass (F-C): Bot.lobotomy_plan's two whys (the reaction's seeker_plan)
+        local nm, w = x:match("^lobotomy: the activating (.-) loses what it would use %(worth (.-)%)$")
+        if nm then
+            return card(nm) and num(w)
+        end
+        who, w = x:match("^lobotomy: (.-) loses its defences %(worth (.-)%)$")
+        if who then
+            return unit(who) and num(w)
+        end
+        -- S224 second fix pass (the why census): the S208 Nar'Tak cast plans (PP.warana_plan, PP.striga_plan,
+        -- PP.ritual_plan) were refused too, so the agent seat lost the bot's own rows for those three casts
+        who = x:match("^warana before attacking (.+)$") or x:match("^ritual before attacking (.+)$")
+        if who then
+            return unit(who)
+        end
+        who = x:match("^ritual: move %(SPD %+2%) and attack (.+)$")
+        if who then
+            return unit(who)
+        end
+        w, who = x:match("^striga X=(.-) on (.+)$")
+        if w then
+            return num(w) and unit(who)
         end
         return false
     end

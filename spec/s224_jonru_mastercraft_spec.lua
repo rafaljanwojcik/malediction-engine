@@ -1006,3 +1006,285 @@ describe("S224 FX -- the fix round", function()
         assert.is_false(fits("Chimer Improvement", { cards = { [2] = "Frenzy" } }), "not a mode word")
     end)
 end)
+
+-- =========================================================================
+-- S224 second fix pass (the independent verifier's findings): F-A, the deck pick in the counters' window.
+describe("S224 FA -- no hidden card rides the counters' window", function()
+    local function occurrences(text, name)
+        local n = 0
+        for _ in text:gmatch((name:gsub("%p", "%%%0"))) do
+            n = n + 1
+        end
+        return n
+    end
+
+    it("FA0. Spells.public_targets: units, positions, numbers and mode words stay; a card name does not", function()
+        board()
+        local pos = { x = 1, y = 1, z = 2 }
+        local out = Spells.public_targets({ "c1", "more", "c2", ATROCITY, pos, 3 })
+        assert.are.same({ "c1", "more", "c2", Spells.HIDDEN_CARD, pos, 3 }, out)
+        assert.are.same({}, Spells.public_targets(nil))
+        local list = { "c1", LEECH }
+        Spells.public_targets(list)
+        assert.are.same({ "c1", LEECH }, list, "a copy: the cast's own list is untouched")
+    end)
+
+    it("FA1. Mastercraft's deck pick: not in the opponent's counter decision, its capture or the frame", function()
+        dofile("lua/agent_view.lua")
+        dofile("lua/agent_snapshot.lua")
+        board()
+        State.players.player2.hand = { NEUTRAL }
+        Phases._action_spell("player1", MC, nil)
+        State.resolve_decision({ target_id = "c1" })
+        State.resolve_decision({ card_name = "more" })
+        State.resolve_decision({ targets = { "c2" } })
+        State.resolve_decision({ card_name = ATROCITY })
+        local t, seat = ptype()
+        assert.are.equal("swift_reaction", t, chat())
+        assert.are.equal("player2", seat)
+        local tc = State.pending_decision.context.trigger_context
+        assert.are.same({ "c1", "more", "c2", Spells.HIDDEN_CARD }, tc.targets, "the units stay, the pick does not")
+        local with = occurrences(AgentSnapshot.capture({ seat = "player2" }), ATROCITY)
+        local saved = State.pending_decision
+        State.pending_decision = nil
+        local without = occurrences(AgentSnapshot.capture({ seat = "player2" }), ATROCITY)
+        State.pending_decision = saved
+        assert.are.equal(without, with, "the opponent's capture names the pick no more often than with no decision")
+        -- the hidden entry still reaches the spell's own resolution
+        State.resolve_decision("decline")
+        assert.are.equal(1, #units_named("player1", ATROCITY), chat())
+    end)
+
+    it("FA2. the reactive door: a reply to Mastercraft carries the redacted list in its frame's trigger", function()
+        board()
+        State.players.player2.hand = { NEUTRAL }
+        local seen = nil
+        local real_push = ResolutionStack.push
+        ResolutionStack.push = function(frame)
+            if frame and frame.source_id == NEUTRAL then
+                seen = frame.context and frame.context.trigger
+            end
+            return real_push(frame)
+        end
+        local ok, err = pcall(function()
+            Phases._action_spell("player1", MC, nil)
+            State.resolve_decision({ target_id = "c1" })
+            State.resolve_decision({ card_name = "alone" })
+            State.resolve_decision({ card_name = LEECH })
+            assert.are.equal("swift_reaction", ptype(), chat())
+            State.resolve_decision({ card_name = NEUTRAL })
+        end)
+        ResolutionStack.push = real_push
+        assert(ok, err)
+        assert.is_table(seen, chat())
+        assert.are.same({ "c1", "alone", Spells.HIDDEN_CARD }, seen.targets)
+    end)
+end)
+
+-- =========================================================================
+-- S224 second fix pass: F-B, the Seeker note follows the engine's ownership rule.
+describe("S224 FB -- the Seeker note and an Entrapped Seeker", function()
+    local INGOR = "In'Gor, the Spiritbound"
+
+    it("FB1. an enemy Seeker the seat controls through Entrap gives no note (the engine refuses it)", function()
+        dofile("lua/agent_view.lua")
+        board()
+        card_unit("ej", "player1", { 1, 1, 2 }, INGOR)
+        State.units.ej._entrapped_true_owner = "player2"
+        assert.are.equal("is not an ally you own", JonruSpells.mastercraft_first_refusal("ej", "player1"))
+        assert.are.equal("", AgentView.seeker_defeat_words("player1"))
+    end)
+
+    it("FB2. both Seekers on the board: the cost is the seat's own Seeker's", function()
+        dofile("lua/agent_view.lua")
+        board()
+        -- "aa_ej" sorts before "j": the borrowed Seeker is met first
+        card_unit("aa_ej", "player1", { 1, 1, 2 }, INGOR)
+        State.units.aa_ej._entrapped_true_owner = "player2"
+        card_unit("j", "player1", { 0, 1, 2.5 }, JONRU)
+        -- every Seeker costs 10: the read is stubbed so the two differ and the card the cost came from shows
+        local real_dm = Combat.defeat_mastery
+        Combat.defeat_mastery = function(name)
+            return name == INGOR and 7 or real_dm(name)
+        end
+        local ok, w = pcall(AgentView.seeker_defeat_words, "player1")
+        Combat.defeat_mastery = real_dm
+        assert(ok, w)
+        assert.is_truthy(w:find("gains its cost (" .. real_dm(JONRU) .. ")", 1, true), w)
+    end)
+end)
+
+-- =========================================================================
+-- S224 second fix pass (F-C census): every `why` the bot writes on a Nar'Tak or Mad Jonru cast plan rides the agent
+-- seat's spell_before row and is accepted by AgentView.row_from_data. Real planners where the board makes them plan
+-- (M7.CAST_PLANS, Bot._M7); the rest in the planners' exact formats with real ids and cards.
+describe("S224 FC -- the why census through row_from_data", function()
+    local STRIGA, WARANA, RITUAL = "Break the Striga", "Warana", "Ritual of the Bloodfruit"
+
+    local function row(name, plan)
+        dofile("lua/agent_view.lua")
+        dofile("lua/agent_snapshot.lua")
+        local fn = Bot.recipe("spell_before", "player1", { card_name = name, seeker_plan = plan })
+        local r = Bot.recipe_of(fn)
+        local tag = setmetatable({ name = r.name, args = r.args }, AgentSnapshot.RECIPE_MT)
+        local item = { pk = "player1", decision = { type = "action_choose_action", player_key = "player1" } }
+        return pcall(AgentView.row_from_data, item, {
+            o = { label = "cast " .. name, i = 1 },
+            a = { label = "cast " .. name, value = { action = "spell", card_name = name }, before = tag },
+        }, "player1")
+    end
+
+    local function planned(name, uid)
+        State.bot_players = { player1 = true }
+        State.set_bot_driving(true)
+        Bot.set_level("player1", "normal")
+        local plan = Bot._M7.CAST_PLANS[name]("player1", uid)
+        assert.is_table(plan, name .. ": the planner plans on this board")
+        assert.is_string(plan.why, name)
+        return plan
+    end
+
+    it("FC-N. Nar'Tak: Warana, Break the Striga, Ritual of the Bloodfruit (both whys)", function()
+        board()
+        card_unit("k", "player2", { -12, 1, -10.4 }, RAIDER)
+        State.players.player2.discard = { "Healing Light", "Twin Flames" }
+        for _, name in ipairs({ WARANA, STRIGA, RITUAL }) do
+            local plan = planned(name, "a")
+            local ok, err = row(name, plan)
+            assert.is_true(ok, name .. " (" .. plan.why .. "): " .. tostring(err))
+        end
+        -- Ritual's second why: nothing in reach now, an enemy within the move-and-attack reach
+        State.units.k.position = { -12, 1, -4 }
+        Engagement.update()
+        local plan = planned(RITUAL, "a")
+        assert.is_truthy(plan.why:find("^ritual: move"), plan.why)
+        local ok, err = row(RITUAL, plan)
+        assert.is_true(ok, plan.why .. ": " .. tostring(err))
+        -- each part checked: free text in any of them is refused
+        for _, bad in ipairs({
+            "warana before attacking hello",
+            "ritual before attacking hello",
+            "ritual: move (SPD +2) and attack hello",
+            "ritual: move (SPD +9) and attack k",
+            "striga X=lots on k",
+            "striga X=2 on hello",
+        }) do
+            assert.is_false(Bot.deck_plan_why(bad), bad)
+        end
+        assert.is_true(Bot.deck_plan_why("striga X=2 on k"), "control")
+    end)
+
+    it("FC-J. Mad Jonru: Chimer, Body Harvest, Whispers (both), Triumph, Mastercraft (alone and pair)", function()
+        board()
+        card_unit("k", "player2", { -12, 1, -10.4 }, RAIDER)
+        State.units.a.health = 3
+        State.players.player1.discard = { LEECH, COLLECTOR, LEECH, COLLECTOR, LEECH }
+        local cases = {
+            { "Chimer Improvement", planned("Chimer Improvement", "a") },
+            { "Whispers from the Epitaph", { cards = { [1] = "look" }, why = "whispers: look at the top 5" } },
+            {
+                "Whispers from the Epitaph",
+                { cards = { [1] = "reveal" }, why = "whispers: the opponent reveals 3 of 5" },
+            },
+            {
+                "Body Harvest",
+                {
+                    cards = { [1] = COLLECTOR, [2] = GRAFTER },
+                    value = 5,
+                    why = "body harvest: " .. COLLECTOR .. " for " .. GRAFTER,
+                },
+            },
+            {
+                "Triumph Over Weakness",
+                { picks = { [1] = "c1" }, cards = { [2] = GRAFTER }, why = "triumph: c1 -> " .. GRAFTER },
+            },
+            {
+                MC,
+                {
+                    picks = { [1] = "c1" },
+                    cards = { [2] = "alone", [4] = LEECH },
+                    value = 1,
+                    why = "mastercraft: c1 -> " .. LEECH,
+                },
+            },
+            {
+                MC,
+                {
+                    picks = { [1] = "c1", [3] = "c2" },
+                    cards = { [2] = "more", [4] = ATROCITY },
+                    value = 1,
+                    why = "mastercraft: c1 + c2 -> " .. ATROCITY,
+                },
+            },
+        }
+        -- Whispers' planner, both modes: the opponent holds cards (reveal); then it holds none (look)
+        State.players.player2.hand = { LEECH, LEECH }
+        cases[#cases + 1] = { "Whispers from the Epitaph", planned("Whispers from the Epitaph") }
+        State.players.player2.hand = {}
+        cases[#cases + 1] = { "Whispers from the Epitaph", planned("Whispers from the Epitaph") }
+        for _, c in ipairs(cases) do
+            local ok, err = row(c[1], c[2])
+            assert.is_true(ok, c[1] .. " (" .. tostring(c[2].why) .. "): " .. tostring(err))
+        end
+    end)
+end)
+
+-- =========================================================================
+-- S224 second fix pass: the verifier's cover gaps (M11, M12, M24, M26, M40).
+describe("S224 CG -- cover gaps", function()
+    it("M11. Triumph's why: free text in either part is refused (control: real parts)", function()
+        board()
+        assert.is_true(Bot.deck_plan_why("triumph: c1 -> " .. GRAFTER), "control")
+        assert.is_false(Bot.deck_plan_why("triumph: hello -> world"))
+        assert.is_false(Bot.deck_plan_why("triumph: hello -> " .. GRAFTER))
+        assert.is_false(Bot.deck_plan_why("triumph: c1 -> world"))
+    end)
+
+    it("M12. Mastercraft's pair why: each of the three parts is checked", function()
+        board()
+        assert.is_true(Bot.deck_plan_why("mastercraft: c1 + c2 -> " .. LEECH), "control")
+        assert.is_false(Bot.deck_plan_why("mastercraft: c1 + hello -> " .. LEECH))
+        assert.is_false(Bot.deck_plan_why("mastercraft: hello + c1 -> " .. LEECH))
+        assert.is_false(Bot.deck_plan_why("mastercraft: c1 + c2 -> world"))
+    end)
+
+    it("M24. over the cap at the deploy: the line names the cap, never the pick", function()
+        board()
+        local real_pd = Combat.process_defeat
+        Combat.process_defeat = function(uid, killer, done, opts)
+            if uid == "c2" then
+                if done then
+                    done()
+                end
+                return
+            end
+            return real_pd(uid, killer, done, opts)
+        end
+        local ok, err = pcall(cast, "c1", { "c2" }, ATROCITY)
+        Combat.process_defeat = real_pd
+        assert(ok, err)
+        assert.is_truthy(chat():find("costs more than the allies defeated, which cost 3 in total", 1, true), chat())
+        assert.is_nil(chat():find(ATROCITY, 1, true), chat())
+        assert.are.equal(1, count(State.players.player1.deck, ATROCITY))
+    end)
+
+    it("M26. the deploy fails for another reason: the line names the reason, never the pick", function()
+        board()
+        local real_dip = ConvokeFallen.deploy_in_place
+        ConvokeFallen.deploy_in_place = function()
+            return nil, "no_card"
+        end
+        local ok, err = pcall(cast, "c1", { "c2" }, ATROCITY)
+        ConvokeFallen.deploy_in_place = real_dip
+        assert(ok, err)
+        assert.is_truthy(chat():find("the unit found is not deployed (no_card).", 1, true), chat())
+        assert.is_nil(chat():find(ATROCITY, 1, true), chat())
+    end)
+
+    it("M40. the Seeker note says the Seeker may be chosen", function()
+        dofile("lua/agent_view.lua")
+        board({ seeker = true })
+        local w = AgentView.seeker_defeat_words("player1")
+        assert.is_truthy(w:find("(your Seeker may be chosen too: ", 1, true), w)
+    end)
+end)

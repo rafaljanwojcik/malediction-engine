@@ -145,6 +145,17 @@ false }` (`grant_extra` raises RB p14's extra channel; `banish_after = false` op
 (skipped with no ally in range), the other allies (a multi pick within 3" with line of effect), the deck pick (cap =
 the chosen allies' printed costs). The resolver defeats the others one at a time, then the first ally with Triumph's
 successor (`ConvokeFallen.deploy_in_place`, `source = "deck"`), re-reading range and cap; the deck is always shuffled.
+Second fix pass: the deck pick no longer rides the counters' window. Every cast door hands that window
+`Spells.public_targets(targets)` (card names read `Spells.HIDDEN_CARD`), because the window's context becomes the
+opponent's own decision context and its reply's frame, which the agent snapshot ships (F-A; Triumph's hand card and
+every deck / hand / peek card slot had the same leak).
+
+**Live check of a Heart carrier (second fix pass, F-D).** A relic carrier's defeat returns the relic only when a husk
+is free: `Endgame.spawn_husk` refuses when the tray is full and every husk is on the board, and then neither deck
+moves (the S45 abort arm: the card stays at the dock anchor, "Husk spawn aborted"). A seeding that takes a relic out
+of the relic deck by hand without claiming a husk leaves all four husks on the board, so the relic is "lost" for a
+Heart carrier and any other carrier alike (`spec/s220_everlasting_heart_defeat_spec.lua`, "F-D"). Seed a carrier
+through `Endgame.claim_relic` (it removes the husk), or free one with `Endgame.remove_husk` when taking the card.
 
 **Feverish Study (stage 7).** Per-seat draw count `CARDS_DRAWN_PER_REFRESH + Legacies.extra_refresh_draws(pk)`;
 the both-short precheck uses each seat's own count; after the draws each seat that owes the discard is marked
