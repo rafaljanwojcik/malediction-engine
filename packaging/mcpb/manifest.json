@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "malediction",
   "display_name": "Malediction (Tabletop Simulator)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Play Malediction against Claude in Tabletop Simulator: Claude takes the Blue seat of the Malediction + Rules Engine mod.",
   "long_description": "The Hard opponent of the Malediction + Rules Engine mod for Tabletop Simulator. Claude plays the Blue seat from this chat: in the game, switch the rules engine on, click Hard, then ask Claude to play Malediction with you in Tabletop Simulator and type the pairing code it gives you into the game. The connector runs on your computer and talks to the game on 127.0.0.1 only. It runs its own copy of the game's rules (read from the Workshop mod on your computer) so the game does not freeze while Claude thinks. Claude sees only what a player in its seat could see. Unofficial fan project, not an Anthropic product and not an official Malediction product.",
   "author": {
