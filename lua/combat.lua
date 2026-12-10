@@ -1424,6 +1424,104 @@ function Combat.is_relentless(source_unit_id, target_id)
     return EffectRegistry.has_skill(source_unit_id, "Relentless") and true or false
 end
 
+---Owner's ruling 2026-12-10: would destroying (one copy of) `item` on `unit_id` end its Relentless? True
+---only when the unit has Relentless now and its ONLY source is that item: exactly one Relentless entry
+---on the unit, granted by an equipped copy of `item` (the grant id EffectRegistry.attachment_source_prefix
+---spells: "<uid>:att:<item>:" or "<uid>:att:<item>#<n>:"). Printed Relentless, a second copy or any other
+---source keeps it. The read the bot and the agent view share before a Caldera's Fist pick; the damage
+---itself re-reads Combat.is_relentless after the destruction (Combat.relentless_lost).
+---@param unit_id string
+---@param item string
+---@return boolean
+function Combat.relentless_ends_with(unit_id, item)
+    if type(unit_id) ~= "string" or type(item) ~= "string" then
+        return false
+    end
+    if not (EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Relentless")) then
+        return false
+    end
+    local unit = State.units[unit_id]
+    local n, mine = 0, 0
+    local head = unit_id .. ":att:" .. item
+    for _, s in ipairs(unit and unit.skills or {}) do
+        local name = type(s) == "table" and s.name or s
+        if name == "Relentless" then
+            n = n + 1
+            local by = type(s) == "table" and s.granted_by or nil
+            if type(by) == "string" and by:sub(1, #head) == head then
+                local nxt = by:sub(#head + 1, #head + 1)
+                if nxt == ":" or nxt == "#" then
+                    mine = mine + 1
+                end
+            end
+        end
+    end
+    return n == 1 and mine == 1
+end
+
+---Owner's ruling 2026-12-10 (overturns fix round F5; FAQ p24-25, a destroyed item's bonus no longer
+---applies to the attack): a hit that started Relentless stops being Relentless the moment its dealer
+---loses the skill mid-pipeline -- today only the attacker's own Caldera's Fist destroying Anga-Kith
+---Fangs. Called from inside the on_damage_about_to_be_dealt continuation drain. When the dealer still
+---has Relentless (printed, or another source survives) nothing changes and it returns false.
+---
+---Otherwise the flag comes off `payload` and the handlers that SKIPPED on it (tagged
+---`relentless_beaten` at registration: Resistance, Shielded, the Aegis aura, Phasing, Protection,
+---Martyr's Vexillum, Andravon's Protection, armed wards and Resonant Guard) run again on the live
+---payload, in pipeline order. Every other handler already ran once and is not re-run (increases are not
+---doubled, Distract / Persist / Caldera's Fist are not asked twice). The continuations the re-run pushes
+---(the absorb / prevent prompts) are spliced in right after `after_fn` -- the continuation that is
+---draining now -- so they come before the ones still queued (Persist, a later Caldera's Fist), as in a
+---normal hit. What this cannot reach: anything decided BEFORE the pipeline (the damage_about_to_be_dealt
+---window's ward casts; Rush of Salvation, chosen at the attack) -- see docs/decisions.md.
+---@param payload table the on_damage_about_to_be_dealt payload
+---@param after_fn function|nil the draining continuation (splice point); nil appends
+---@return boolean lost true when the hit stopped being Relentless
+function Combat.relentless_lost(payload, after_fn)
+    if type(payload) ~= "table" or not payload.relentless then
+        return false
+    end
+    if Combat.is_relentless(payload.relentless_by, payload.target_id) then
+        return false
+    end
+    payload.relentless = nil
+    local live = payload.continuations
+    local fresh = live and {} or nil
+    payload.continuations = fresh
+    -- Each handler under its own pcall: this runs inside Caldera's Fist's answer, AFTER the item is
+    -- destroyed, and that answer must reach its finish() or the damage drain stalls. A throwing handler
+    -- is reported and skipped; the others still run, and `live` is put back on every path.
+    local okf, order = pcall(Events._fire_order, "on_damage_about_to_be_dealt")
+    for _, entry in ipairs(okf and order or {}) do
+        if entry.relentless_beaten then
+            local ok, err = pcall(entry.fn, payload)
+            if not ok and printToAll then
+                printToAll(
+                    "[Relentless] a re-run damage handler failed ("
+                        .. tostring(entry.source_id)
+                        .. "): "
+                        .. tostring(err),
+                    { r = 1, g = 0.4, b = 0.4 }
+                )
+            end
+        end
+    end
+    payload.continuations = live
+    if live and #fresh > 0 then
+        local at = #live
+        for i, fn in ipairs(live) do
+            if fn == after_fn then
+                at = i
+                break
+            end
+        end
+        for k, fn in ipairs(fresh) do
+            table.insert(live, at + k, fn)
+        end
+    end
+    return true
+end
+
 ---Apply damage to a unit, sync with TTS model HUD.
 ---Fires on_damage_about_to_be_dealt pipeline (priority 2 prevention) before applying.
 ---
@@ -1465,9 +1563,12 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     end
     context = context or {}
     local async_ok = on_complete ~= nil
-    -- S198: Relentless, read ONCE here, before any window: carried on the
+    -- S198: Relentless, read here, before any window: carried on the
     -- pipeline payload and on both window contexts below, where each
     -- prevention, absorb and reduction skips on it (increases still apply).
+    -- Owner's ruling 2026-12-10: the payload's flag can come OFF during the
+    -- continuation drain (Combat.relentless_lost: the attacker's Caldera's
+    -- Fist destroyed its only source); the lethal window reads the payload.
     -- `dealt_by` (fix round F2 + F3): the unit whose own ability deals this
     -- damage, for the sites that carry no `source_unit_id` (Bombardment's
     -- splash, Dire, Noxious Fumes, Death Throes' sync arm, Trapjaw Chain).
@@ -1523,6 +1624,8 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
             source_context = context.source_context,
             continuations = async_ok and {} or nil,
             relentless = relentless or nil, -- S198
+            -- the unit whose Relentless it is, for Combat.relentless_lost (owner's ruling 2026-12-10)
+            relentless_by = relentless and (context.source_unit_id or context.dealt_by) or nil,
         })
 
         -- One-shot guard. _apply_after_continuations is reached from INSIDE the
@@ -1924,7 +2027,10 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                     amount = amount,
                     pre_damage_health = pre_damage_health,
                     context = context,
-                    relentless = relentless or nil, -- S198: Price of Devotion is not offered
+                    -- S198: Price of Devotion is not offered. Read off the payload, not the
+                    -- entry-time local: the hit may have stopped being Relentless during the
+                    -- drain (Combat.relentless_lost, owner's ruling 2026-12-10).
+                    relentless = payload.relentless or nil,
                 }
                 if async_ok then
                     SpellsSwift.check_timing_window("ally_lethal_damage", lethal_ctx, function()

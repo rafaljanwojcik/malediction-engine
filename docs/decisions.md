@@ -167,10 +167,49 @@ pipeline.
   the "2 fewer" option gone, its only option would be adding 2 to the damage its own unit suffers. (Argument the
   other way, for the owner: a defender might destroy its own item for an item-destroyed payoff such as
   Hammerhaft's Heritage; that choice is no longer offered against Relentless.)
-- **Relentless is read once, when the damage starts (fix round F5)**: if the attacker's own Caldera's Fist
-  destroys its Anga-Kith Fangs for "+2" during that hit, that hit stays Relentless (and gets the +2). The argument
-  for the other reading is FAQ p24-25 (a destroyed item's bonus no longer applies to the attack). Builder's
-  ruling; the owner may overturn it.
+- **A hit stops being Relentless when the attacker's Caldera's Fist destroys its only source (owner's ruling,
+  2026-12-10; overturns the builder's fix round F5, which kept the whole hit Relentless)**. FAQ p24-25: a
+  destroyed item's bonus no longer applies to the attack. When the attacker's Relentless comes only from an item
+  (Anga-Kith Fangs) and the attacker's own Caldera's Fist destroys that item during the hit, the hit is not
+  Relentless from that moment: the +2 still applies, and everything resolved after the destruction works as
+  against a normal hit. A unit with printed Relentless, or with another surviving source, keeps it. Code:
+  `Combat.relentless_lost`, called by Caldera's Fist after the destruction; guarded by
+  `spec/s198_relentless_spec.lua` ("R10").
+  - **Order in the engine.** `Combat.apply_damage` opens the `damage_about_to_be_dealt` window (ward casts), then
+    fires the pipeline: every handler runs synchronously (Resistance, Shielded, the Aegis aura, Phasing, armed
+    wards and Resonant Guard change the amount there; Protection, Martyr's Vexillum, Andravon's Protection,
+    Distract, Persist and Caldera's Fist only queue a prompt), then the queued prompts drain in pipeline order
+    (Protection and Distract, then priority 2 by initiative seat (Caldera's Fist, Vexillum, Andravon's), then
+    Persist), then the `ally_lethal_damage` window (Price of Devotion), the health write, and `damage_suffered`.
+    So the attacker's Caldera prompt comes AFTER every synchronous reduction had already skipped the hit.
+  - **What the engine does about it.** When the hit stops being Relentless, the handlers that skipped it (tagged
+    `relentless_beaten`: Resistance, Shielded, the Aegis aura, Phasing, armed wards, Resonant Guard, Protection,
+    Martyr's Vexillum, Andravon's Protection) run again on the live hit, once; the prompts they raise are put right
+    after Caldera's Fist, before Persist. Price of Devotion reads the hit's current state and is offered. Rend's
+    and Devastate's extra damage comes later and is read fresh, so it is no longer Relentless either.
+  - **What still cannot apply after the destruction**: the ward casts of the `damage_about_to_be_dealt` window
+    (Ward of Valcaris, Shield of Andravos, Resonant Guard cast in answer to this hit; the window closed, without
+    offering them, before the pipeline; Diehard was offered, Relentless does not beat it) and Rush of Salvation
+    (chosen when the attack is declared, before any damage). Neither is re-offered. A re-run reduction also sees
+    the hit with every increase already in it (the +2, Frailty, Empower), so a ward's "prevent up to N" can take
+    part of the +2 that in a normal hit it would not have met; and Diehard's floor ran before the +2, as it does
+    today for any Caldera's +2.
+  - **The increases keep what they added (Frailty, Empower Spell, Witchcraft)**: on the re-run path they were
+    added while the hit was still unreduced, so a hit that the target's reductions would have taken to 0 first
+    still carries them (Frailty adds only to a hit above 0, and Caldera's Fist offers nothing on a hit at 0).
+    Example: 1 damage, Resistance 1, Frailty 1, the attacker destroys its Fangs for +2: 1 + 1 + 2 - 1 = 3 lands.
+    The same hit from an attacker without Relentless is 1 - 1 = 0: no Frailty, and no Caldera's Fist prompt.
+  - **The bot and the agent view** read the same fact before the pick (`Combat.relentless_ends_with`: is this item
+    the attacker's only source of Relentless?). The bot destroys such an item for "+2" only when no other item
+    gives the kill and the kill still holds after the target's returning reductions and armed wards. Phasing and
+    any absorb the re-run could offer (Protection within 1", a Martyr's Vexillum bearer, Andravon's Protection
+    with cards in hand) count as no kill; a hidden card (Price of Devotion) is not read. The agent view's prompt
+    text names that option as ending Relentless. If a re-run handler throws, it is reported in chat and skipped,
+    and the hit still resolves.
+  - **The defender's Caldera's Fist (fix round F4) depends on the order**: both seats' Caldera's Fist sit at the
+    same priority, so the initiative seat's prompt comes first. If the attacker's seat holds the initiative, its
+    destruction comes first and the defender's seat is then asked normally ("2 fewer" or "2 extra"). If the
+    defender's seat holds the initiative, its prompt came while the hit was still Relentless and was not raised.
 - **Not beaten, named here so nobody re-checks them (fix round F9)**: Shifting Winds ("redirect that attack")
   changes the attack's target, not its damage; the redirected damage is still Relentless. Echo of Sarstan can
   reveal or arm a ward; the ward then simply stays armed (it neither prevents Relentless damage nor is spent by

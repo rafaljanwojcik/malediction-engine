@@ -16,8 +16,11 @@
 --      or "suffers" alike (Bombardment's splash, Dire, Noxious Fumes, Death Throes, Trapjaw Chain, ...);
 --      a unit's damage to itself never is; spells, hazards and reflected damage (Retribution) are not.
 --   7. (fix round F4) Caldera's Fist: no prompt for an item on the unit suffering a Relentless hit.
---   8. (fix round F5) Relentless is read when the damage starts; destroying the Fangs for Caldera's +2
---      during that hit leaves it Relentless.
+--   8. OVERTURNED by the owner on 2026-12-10 (fix round F5 had read Relentless once, when the damage
+--      starts). FAQ p24-25, a destroyed item's bonus no longer applies to the attack: when the attacker's
+--      Relentless comes only from an item and its own Caldera's Fist destroys that item during the hit, the
+--      hit is no longer Relentless from that moment -- the +2 still applies, and the prevent / absorb /
+--      reduce effects work as against a normal hit (Combat.relentless_lost; describe "R10" below).
 --
 -- The flag is computed once at the top of Combat.apply_damage (Combat.is_relentless on the
 -- context's source unit) and carried on the pipeline payload and on both window contexts that
@@ -1105,5 +1108,270 @@ describe("S198 R9 -- Trial of Stone: each swing is the swinging unit's damage", 
         reset_all()
         trial(CORPSE, RAIDER, "d")
         assert.are.equal(8 - 4, State.units.a.health, "Relentless: all 4: " .. chat())
+    end)
+end)
+
+-- ===========================================================================
+describe("S198 R10 -- owner's ruling 2026-12-10: the attacker's Caldera's Fist destroys its Fangs", function()
+    -- FAQ p24-25 (a destroyed item's bonus no longer applies to the attack). When the attacker's Relentless
+    -- comes only from Anga-Kith Fangs and its own seat's Caldera's Fist destroys the Fangs during the hit, the
+    -- hit is not Relentless from that moment: the +2 applies, and the prevent / absorb / reduce effects work
+    -- as against a normal hit. Printed Relentless, or another surviving source, keeps it.
+
+    ---Answer the attacker's Caldera's Fist with the "+2" option naming `item` (nil: decline). Returns the
+    ---list of prompt types seen and a box with the options the attacker's seat was offered.
+    local function caldera_picks(item, extra)
+        local box = {}
+        local answers = extra or {}
+        answers.calderas_fist = function(d)
+            if d.player_key ~= "player1" then
+                local f = extra and extra.defender_caldera
+                return f and f(d) or nil
+            end
+            box.offered = d.context.options
+            if not item then
+                return nil
+            end
+            for _, o in ipairs(d.context.options) do
+                if o.label:find(item, 1, true) and o.label:find("+2", 1, true) then
+                    return { card_name = o.name }
+                end
+            end
+            return nil
+        end
+        return answer(answers), box
+    end
+
+    local function caldera_board(target_card, target_health)
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, target_card, target_health)
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        fangs("A")
+    end
+
+    it("(a) Fangs destroyed for +2: the defender's Resistance reduces the hit (4 + 2 - 1)", function()
+        caldera_board(CORPSE)
+        local seen = caldera_picks(FANGS)
+        assert.are.equal(1, hit("T", 4, attack_ctx("A")))
+        assert.is_true(has(seen, "calderas_fist"), "the attacker's seat was asked")
+        assert.is_false(has(State.units.A.attachments, FANGS), "the Fangs were destroyed")
+        assert.is_false(Combat.is_relentless("A", "T"), "A no longer has Relentless")
+        assert.are.equal(8 - 5, State.units.T.health, "4 + 2 extra - 1 Resistance: " .. chat())
+    end)
+
+    it("(a) Shielded reduces it too (5 + 2 - 2)", function()
+        caldera_board(KAR)
+        caldera_picks(FANGS)
+        hit("T", 5, attack_ctx("A"))
+        assert.are.equal(14 - 5, State.units.T.health, chat())
+    end)
+
+    it("(a) an armed ward prevents the rest of the hit and is spent", function()
+        caldera_board(RAIDER)
+        activate("A")
+        assert.is_table(Spells.arm_activation_effect("prevent_damage", { target_id = "T", prevention = 5 }))
+        caldera_picks(FANGS)
+        hit("T", 4, attack_ctx("A"))
+        assert.are.equal(12 - 1, State.units.T.health, "4 + 2 - 5 prevented: " .. chat())
+        local armed = 0
+        for _, rec in ipairs(State.activation_spell_effects or {}) do
+            if rec.kind == "prevent_damage" then
+                armed = armed + 1
+            end
+        end
+        assert.are.equal(0, armed, "the ward was spent")
+    end)
+
+    it("(a) Protection is offered after the destruction and absorbs the hit", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("P", "player2", { 3, 1, 0 }, KNIGHT)
+        card_unit("T", "player2", { 4.5, 1, 0 }, RAIDER)
+        assert.is_true(Movement.is_within("P", "T", 1), "fixture: the protector is nearby")
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        fangs("A")
+        local seen = caldera_picks(FANGS, { damage_absorb = { absorb = true } })
+        assert.are.equal(1, hit("T", 4, attack_ctx("A")))
+        local ci, ai
+        for i, t in ipairs(seen) do
+            if t == "calderas_fist" and not ci then
+                ci = i
+            elseif t == "damage_absorb" and not ai then
+                ai = i
+            end
+        end
+        assert.is_truthy(ci, "Caldera's Fist asked")
+        assert.is_truthy(ai, "absorb offered once the hit is no longer Relentless: " .. table.concat(seen, ","))
+        assert.is_true(ci < ai, "the absorb comes after the destruction")
+        assert.are.equal(12, State.units.T.health, "the protector took it")
+        assert.is_true(State.units.P.health < 12, "the protector absorbed the 6")
+    end)
+
+    it("(a) the re-raised absorb comes before a Persist already queued (spliced after Caldera's Fist)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("P", "player2", { 3, 1, 0 }, KNIGHT)
+        card_unit("T", "player2", { 4.5, 1, 0 }, DEAD, 5)
+        assert.is_true(Movement.is_within("P", "T", 1), "fixture: the protector is nearby")
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        fangs("A")
+        local seen = caldera_picks(FANGS, { damage_absorb = { absorb = true }, persist = { persist = true } })
+        hit("T", 4, attack_ctx("A"))
+        local order = {}
+        for _, t in ipairs(seen) do
+            if t == "damage_absorb" or t == "persist" then
+                order[#order + 1] = t
+            end
+        end
+        assert.are.equal("damage_absorb", order[1], "absorb first: " .. table.concat(seen, ","))
+        assert.are.equal(5, State.units.T.health, "the protector took the 6; Persist had nothing to save")
+    end)
+
+    it("(a) Price of Devotion is offered against the now non-Relentless lethal hit", function()
+        caldera_board(RAIDER, 5)
+        card_unit("S", "player2", { 3, 1, 0 }, RAIDER)
+        State.players.player2.hand = { "Price of Devotion" }
+        State.players.player2.echo = 10
+        local windows = {}
+        caldera_picks(FANGS, {
+            swift_reaction = function(d)
+                windows[#windows + 1] = d.context.window_type
+                return nil -- declined
+            end,
+        })
+        local done = hit("T", 4, attack_ctx("A"))
+        assert.is_true(has(windows, "ally_lethal_damage"), "Price of Devotion offered: " .. chat())
+        assert.are.equal(1, done)
+        assert.are.equal(0, State.units.T.health, "declined: 4 + 2 lands")
+    end)
+
+    it("(b) a printed-Relentless attacker destroying another item stays Relentless", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER, nil, { { name = "Relentless", level = 1 } })
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE)
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        assert.is_true(EffectRegistry.equip_attachment("A", "Scout's Boots") == true)
+        caldera_picks("Scout's Boots")
+        hit("T", 4, attack_ctx("A"))
+        assert.is_false(has(State.units.A.attachments, "Scout's Boots"), "the Boots were destroyed")
+        assert.are.equal(8 - 6, State.units.T.health, "4 + 2, nothing reduced: " .. chat())
+    end)
+
+    it("(b) a printed-Relentless attacker destroying its Fangs stays Relentless (another source survives)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER, nil, { { name = "Relentless", level = 1 } })
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE)
+        assert.is_true(Legacies.register("player1", "Caldera's Fist"))
+        fangs("A")
+        caldera_picks(FANGS)
+        hit("T", 4, attack_ctx("A"))
+        assert.is_false(has(State.units.A.attachments, FANGS))
+        assert.is_true(Combat.is_relentless("A", "T"))
+        assert.are.equal(8 - 6, State.units.T.health, "4 + 2, nothing reduced: " .. chat())
+    end)
+
+    it("(c) the attacker declines Caldera's Fist and keeps the Fangs: still Relentless", function()
+        caldera_board(CORPSE)
+        local seen, box = caldera_picks(nil)
+        hit("T", 4, attack_ctx("A"))
+        assert.is_true(has(seen, "calderas_fist"))
+        assert.is_table(box.offered)
+        assert.is_true(has(State.units.A.attachments, FANGS))
+        assert.are.equal(8 - 4, State.units.T.health, "4, nothing reduced: " .. chat())
+    end)
+
+    it("the defender's Caldera's Fist: offered with '2 fewer' when the attacker's prompt drains first", function()
+        -- Both seats hold the legacy; same priority, so the initiative seat's handler (and continuation)
+        -- comes first. Attacker's seat (player1) has the initiative: its destruction ends Relentless, and
+        -- the defender's own prompt then comes with both options.
+        State.initiative = "player1"
+        caldera_board(RAIDER)
+        assert.is_true(Legacies.register("player2", "Caldera's Fist"))
+        assert.is_true(EffectRegistry.equip_attachment("T", "Scout's Boots") == true)
+        local def_offered
+        caldera_picks(FANGS, {
+            defender_caldera = function(d)
+                def_offered = d.context.options
+                for _, o in ipairs(d.context.options) do
+                    if o.label:find("-2", 1, true) then
+                        return { card_name = o.name }
+                    end
+                end
+            end,
+        })
+        hit("T", 4, attack_ctx("A"))
+        assert.is_table(def_offered, "the defender's seat was asked: " .. chat())
+        assert.are.equal(2, #def_offered, "-2 and +2")
+        assert.are.equal(12 - 4, State.units.T.health, "4 + 2 - 2: " .. chat())
+    end)
+
+    it("the defender's Caldera's Fist: not asked when its prompt drains before the attacker's", function()
+        State.initiative = "player2"
+        caldera_board(RAIDER)
+        assert.is_true(Legacies.register("player2", "Caldera's Fist"))
+        assert.is_true(EffectRegistry.equip_attachment("T", "Scout's Boots") == true)
+        local def_asked = false
+        caldera_picks(FANGS, {
+            defender_caldera = function()
+                def_asked = true
+            end,
+        })
+        hit("T", 4, attack_ctx("A"))
+        assert.is_false(def_asked, "the hit was still Relentless when the defender's prompt came up")
+        assert.is_true(has(State.units.T.attachments, "Scout's Boots"))
+        assert.are.equal(12 - 6, State.units.T.health, "4 + 2: " .. chat())
+    end)
+
+    ---A probe at priority 1 that keeps the pipeline payload and the continuations table it was fired with.
+    local function payload_probe()
+        local box = {}
+        Events.on("on_damage_about_to_be_dealt", function(pl)
+            if not box.payload then
+                box.payload, box.continuations = pl, pl.continuations
+            end
+        end, { source_id = "s198_r10_probe", priority = 1 })
+        return box
+    end
+
+    it("the re-run leaves the payload's continuations table the one the drain owns", function()
+        caldera_board(CORPSE)
+        local box = payload_probe()
+        caldera_picks(FANGS)
+        hit("T", 4, attack_ctx("A"))
+        assert.are.equal(8 - 5, State.units.T.health, chat())
+        assert.is_table(box.continuations)
+        assert.is_true(rawequal(box.continuations, box.payload.continuations), "restored after the re-run")
+    end)
+
+    it("a tagged handler that throws in the re-run: the drain still completes, the rest still re-run", function()
+        caldera_board(CORPSE)
+        local box = payload_probe()
+        local thrown = 0
+        Events.on("on_damage_about_to_be_dealt", function(pl)
+            if pl.relentless then
+                return
+            end
+            thrown = thrown + 1
+            error("s198 probe: a tagged handler throws")
+        end, { source_id = "s198_r10_thrower", priority = 2, relentless_beaten = true })
+        caldera_picks(FANGS)
+        local done = hit("T", 4, attack_ctx("A"))
+        assert.are.equal(1, thrown, "the thrower ran once, in the re-run")
+        assert.are.equal(1, done, "the damage drain completed: " .. chat())
+        assert.is_nil(State.pending_decision)
+        assert.is_false(has(State.units.A.attachments, FANGS), "the Fangs were destroyed")
+        assert.are.equal(8 - 5, State.units.T.health, "4 + 2 - 1: Resistance still re-ran: " .. chat())
+        assert.is_true(rawequal(box.continuations, box.payload.continuations), "restored after the throw")
+        assert.truthy(chat():find("s198 probe", 1, true), "the failure is reported in chat: " .. chat())
+    end)
+
+    it("every handler Relentless beats (but Caldera's Fist) is tagged for the re-run", function()
+        local expect = { ["effects/templates.lua"] = 4, ["effects/legacies.lua"] = 2, ["effects/spells_swift.lua"] = 2 }
+        for name, n in pairs(expect) do
+            local h = assert(io.open("lua/" .. name, "r"))
+            local text = h:read("*a")
+            h:close()
+            local c = 0
+            for _ in text:gmatch("relentless_beaten = true") do
+                c = c + 1
+            end
+            assert.are.equal(n, c, name)
+        end
     end)
 end)

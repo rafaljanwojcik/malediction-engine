@@ -4983,6 +4983,7 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 2, -- prevention
             reduction = true, -- S126 (Templates.reduced_for)
+            relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
         })
     elseif def.type == "damage_reduction_aura" then
         local handler = _create_damage_reduction_aura_handler(effect, def)
@@ -4991,6 +4992,7 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 2,
             reduction = true, -- S126 (Templates.reduced_for)
+            relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
         })
     elseif def.type == "stat_aura" then
         local handler = _create_stat_aura_handler(effect, def)
@@ -5062,6 +5064,7 @@ function Templates.register_effect(effect)
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 2, -- prevention tier, alongside Resistance/Shielded
+            relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
         })
     elseif def.type == "empower_damage" then
         local handler = _create_empower_damage_handler(effect)
@@ -5100,6 +5103,7 @@ function Templates.register_effect(effect)
             source_id = effect.source_id,
             owner = effect.owner,
             priority = 1, -- before Resistance/Shielded at priority 2
+            relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
         })
     elseif def.type == "interactive_overwatch" then
         local handler = _create_overwatch_handler(effect)
