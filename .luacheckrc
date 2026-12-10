@@ -125,6 +125,8 @@ globals = {
     "onChooseDeploymentZone_3",
     "onChooseDeploymentZone_4",
     "onConfirmSeekers",
+    "onSeekerHover",
+    "onSeekerHoverEnd",
     "UI_Decision",
     "onDecisionBtn1",
     "onDecisionBtn2",

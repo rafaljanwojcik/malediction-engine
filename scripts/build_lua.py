@@ -359,19 +359,28 @@ def add_loading_overlay(data, overlay_xml=None):
 
 
 def faction_assets(setup_lua=None):
-    """The seeker menu's faction icons as (name, url) pairs, read from lua/setup.lua (FACTION_ICONS)."""
+    """The seeker menu's art as (name, url) pairs, read from lua/setup.lua (PORTRAIT_ART and BADGE_ART): the
+    same names and order as Setup.faction_assets()."""
     path = setup_lua or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lua", "setup.lua")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     base = re.search(r'local STEAM_UGC = "([^"]+)"', text)
-    pairs = re.findall(r'name = "(engineFaction\w+)",\s*url = STEAM_UGC \.\. "([^"]+)"', text)
-    if not base or len(pairs) != 4:
-        raise RuntimeError(f"expected four faction icons in {path}, found {len(pairs)}")
-    return [(name, base.group(1) + tail) for name, tail in pairs]
+    out = []
+    for table, prefix in (("PORTRAIT_ART", "engineSeekerPortrait_"), ("BADGE_ART", "engineSeekerBadge_")):
+        block = re.search(r"local " + table + r" = \{(.*?)\n\}", text, re.S)
+        rows = re.findall(r'(\w+) = "([^"]+)"', block.group(1)) if block else []
+        if not base or not rows:
+            raise RuntimeError(f"no {table} rows found in {path}")
+        out += [(prefix + key, base.group(1) + tail) for key, tail in sorted(rows)]
+    custom = re.search(r'local CUSTOM_DECK_ART = "([^"]+)"', text)
+    if not custom:
+        raise RuntimeError(f"no CUSTOM_DECK_ART found in {path}")
+    out.append(("engineSeekerTile_custom", base.group(1) + custom.group(1)))
+    return out
 
 
 def add_faction_assets(data, assets=None):
-    """Declare the faction icons in a save's CustomUIAssets, keeping every asset already there. False when
+    """Declare the seeker menu's art in a save's CustomUIAssets, keeping every asset already there. False when
     nothing changed."""
     have = data.get("CustomUIAssets")
     if not isinstance(have, list):

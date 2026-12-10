@@ -345,7 +345,7 @@ function onLoad(saved_data)
     if loading and loading.get_xml then
         loading_xml = loading.get_xml(engine_on, loading.TITLES and loading.TITLES.engine)
     end
-    -- S231: the seeker menu's faction icons are custom UI assets; add them before the document that names them.
+    -- S231: the seeker menu's portraits and badges are custom UI assets; add them before the document that names them.
     if Setup.ensure_faction_assets then
         Setup.ensure_faction_assets()
     end

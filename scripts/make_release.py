@@ -249,7 +249,7 @@ def build(pristine: pathlib.Path, out: pathlib.Path) -> int:
             print("7. the loading overlay is in the save's own XmlUI (up from the first frame)")
         if build_lua.add_faction_assets(data):
             changed = True
-            print("7b. the seeker menu's faction icons are in the save's CustomUIAssets")
+            print("7b. the seeker menu's portraits and badges are in the save's CustomUIAssets")
         if changed:
             with out.open("w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)

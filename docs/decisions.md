@@ -1449,13 +1449,25 @@ printed card stands.
 - **A monkey-patch of engine functions from the mod**, as the headless bridge does, is not possible inside TTS (no
   `debug.getinfo`, no `io`); the agent seat is a second roster (`State.remote_players`) instead.
 
-Seeker menu faction icons, 2026-12-10 (owner's request). Each row of the seeker menu shows one or two faction icons
-before the name: the Seeker card's own faction first, then the second faction its deck brings (`icons` on the
-`SEEKER_LIST` rows, `lua/setup.lua`; Griza and Liena have no faction on the Seeker card, so deck order). Rows and
-their order are unchanged. Guarded by `spec/s231_seeker_faction_icons_spec.lua`.
-- **The images** are four round crops of the mod's faction box art, uploaded to the owner's Steam Cloud through
-  TTS's Cloud Manager (the mod has no small faction icons; its only faction UI images are the tall banners).
-  Names `engineFactionThrone / Fallen / Primal / Spheres`; addresses in `FACTION_ICONS`.
+Seeker menu as a portrait picker, 2026-12-10 (owner's design). The seeker menu is a wide panel with one row of
+large portraits (84 px tiles) per seat, Red above Blue: the twelve Seekers in menu order, then a custom-deck tile
+for the Deck Importer (key `none`). A click picks that Seeker for the seat and frames the tile in the seat's colour.
+Each seat has a name line (badge and name in the faction colour) that shows its pick. The portrait under the
+pointer pops out at 150 px over its tile with a name plate under it (`Setup.hover_seeker`, from `onMouseEnter` /
+`onMouseExit`; one hidden pop-out panel per seat, moved over the tile). The owner chose this from three mockups
+(a small grow; a fighting-game layout with big side previews; this one). The button ids and click handlers are the
+old ones (`seekerRed_<key>`, `onSeekerRed_<key>`), so every driver still works. Guarded by
+`spec/s231_seeker_faction_icons_spec.lua`.
+- **Hover is shared.** The pop-out is shown by the script, so every player sees it. Each seat has its own, so two
+  players do not fight over one. Nothing in a pop-out takes the pointer, or the tile under it would lose its hover
+  and flicker. The brighter tint under the pointer is the button's own and is local.
+- **The images** (`PORTRAIT_ART`, `BADGE_ART`, `CUSTOM_DECK_ART` in `lua/setup.lua`; asset names
+  `engineSeekerPortrait_<key>`, `engineSeekerBadge_<key>`, `engineSeekerTile_custom`) are on the owner's Steam Cloud,
+  uploaded through TTS's Cloud Manager. A portrait is a rounded square cut from the Seeker card art; Auric's and
+  Polinore's come from the deck box front, because the card's name banner covers their foreheads. A badge is the
+  diamond printed in the top-right corner of the Seeker card, single or mixed; Liena's is on her Seeker card,
+  Kar-Mamok (her Legacy card has none). The custom-deck tile was drawn for the engine. The first version's four
+  round crops of the faction box art are no longer used.
 - **Two ways in.** `make_release.py` declares them in the release save's `CustomUIAssets`
   (`build_lua.add_faction_assets`, reading the addresses from `lua/setup.lua`), as the mod declares its own.
   `Setup.ensure_faction_assets` (called in `onLoad` before the engine's XmlUI is set) adds them at run time when a
