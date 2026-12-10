@@ -2100,7 +2100,10 @@ function Setup.init_ui()
         '        alignment="MiddleCenter" preferredHeight="30" />',
         -- Column headers
         '    <HorizontalLayout spacing="4" preferredHeight="24">',
-        '      <Text text="" preferredWidth="260" />',
+        -- the same five cells as a seeker row, so RED and BLUE sit over their button columns
+        '      <Text text="" preferredWidth="22" />',
+        '      <Text text="" preferredWidth="22" />',
+        '      <Text text="" preferredWidth="208" />',
         '      <Text text="RED" color="#FF6B6B" fontSize="16"',
         '          fontStyle="Bold" alignment="MiddleCenter"',
         '          preferredWidth="120" />',
@@ -2184,12 +2187,20 @@ function Setup.init_ui()
 
     -- "Skip" row
     table.insert(xml, '    <HorizontalLayout spacing="4"' .. ' preferredHeight="28">')
+    -- the same five cells as a seeker row (two empty icon slots), or the layout hands this row's buttons a
+    -- different share of the spare width and they come out wider than the Select buttons above
+    for _ = 1, 2 do
+        table.insert(xml, string.format('      <Text text="" preferredWidth="%d" />', ICON_SLOT_WIDTH))
+    end
     table.insert(
         xml,
-        "      <Text"
-            .. ' text="  (Use Deck Importer instead)"'
-            .. ' color="#999999" fontSize="14"'
-            .. ' alignment="MiddleLeft" preferredWidth="260" />'
+        string.format(
+            "      <Text"
+                .. ' text="  (Use Deck Importer instead)"'
+                .. ' color="#999999" fontSize="14"'
+                .. ' alignment="MiddleLeft" preferredWidth="%d" />',
+            SEEKER_NAME_WIDTH
+        )
     )
     table.insert(
         xml,

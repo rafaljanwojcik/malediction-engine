@@ -72,7 +72,11 @@ describe("S231 seeker menu: faction icons", function()
 
     it("A2. every row is the same width: two icon slots and the name add up to the old 260", function()
         local xml = Setup.init_ui()
+        local keys = { "none" } -- the Skip row too: a row with fewer cells gets wider buttons from the layout
         for key in pairs(EXPECT) do
+            keys[#keys + 1] = key
+        end
+        for _, key in ipairs(keys) do
             local row = row_of(xml, key)
             local total, cells = 0, 0
             for w in row:gmatch('preferredWidth="(%d+)"') do
