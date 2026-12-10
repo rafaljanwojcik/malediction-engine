@@ -363,8 +363,13 @@ each needs its own specs and a bot-game check.
   Resistance reduces what it absorbs.
 - **Barter's picked card is public** ("reveal it").
 - **The trigger-ordering prompt must not show that the other side holds Soul Tethering** (a lone hand-gated trigger).
+- **Liastrum Transmuter with Dual Spell: allow all three channels** (the hand's channel, the Transmuter's extra
+  one and Dual Spell's second), from the Seeker rulings page.
+- **The AI agent may read the enemy Seeker's standard deck list** (public knowledge for a standard deck; not for an
+  imported one).
 - **Left as they are:** a cancelled cast stays private; two Andravon seats answering each other's Divine Retribution
   stays uncapped.
+- **Confirmed as built, nothing to do:** Entrap; Warding Insight.
 
 ## Release routine and checks
 
