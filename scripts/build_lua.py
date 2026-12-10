@@ -358,6 +358,38 @@ def add_loading_overlay(data, overlay_xml=None):
     return True
 
 
+def faction_assets(setup_lua=None):
+    """The seeker menu's faction icons as (name, url) pairs, read from lua/setup.lua (FACTION_ICONS)."""
+    path = setup_lua or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lua", "setup.lua")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    base = re.search(r'local STEAM_UGC = "([^"]+)"', text)
+    pairs = re.findall(r'name = "(engineFaction\w+)",\s*url = STEAM_UGC \.\. "([^"]+)"', text)
+    if not base or len(pairs) != 4:
+        raise RuntimeError(f"expected four faction icons in {path}, found {len(pairs)}")
+    return [(name, base.group(1) + tail) for name, tail in pairs]
+
+
+def add_faction_assets(data, assets=None):
+    """Declare the faction icons in a save's CustomUIAssets, keeping every asset already there. False when
+    nothing changed."""
+    have = data.get("CustomUIAssets")
+    if not isinstance(have, list):
+        have = []
+    changed = False
+    for name, url in assets or faction_assets():
+        row = next((a for a in have if a.get("Name") == name), None)
+        if row is None:
+            have.append({"Type": 0, "Name": name, "URL": url})
+            changed = True
+        elif row.get("URL") != url:
+            row["URL"] = url
+            changed = True
+    if changed:
+        data["CustomUIAssets"] = have
+    return changed
+
+
 def inject_into_save(save_path, output_path, lua_script, clear_state, save_name=None):
     """Replace LuaScript in a TTS save JSON file (and SaveName, when given and present)."""
     with open(save_path, encoding="utf-8") as f:

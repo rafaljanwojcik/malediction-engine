@@ -32,7 +32,10 @@ SETUP_LUA = ROOT / "lua" / "setup.lua"
 
 SEEKER_RE = re.compile(
     r'\{\s*key\s*=\s*"(?P<key>[a-z_]+)"\s*,\s*name\s*=\s*"(?P<name>[^"]*)"\s*,'
-    r'\s*faction\s*=\s*"(?P<faction>[a-z_]+)"\s*,\s*guid\s*=\s*"(?P<guid>[0-9a-f]{6})"\s*\}'
+    r'\s*faction\s*=\s*"(?P<faction>[a-z_]+)"\s*,\s*guid\s*=\s*"(?P<guid>[0-9a-f]{6})"\s*'
+    # the menu's faction icons (S231) follow the guid, and a long row is wrapped by the formatter with a
+    # trailing comma; this generator does not use them
+    r"(?:,\s*icons\s*=\s*\{[^}]*\}\s*,?\s*)?\}"
 )
 
 

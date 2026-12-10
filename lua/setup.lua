@@ -103,18 +103,60 @@ local VETERAN_EXTRAS = {
 
 -- Seeker data for selection UI
 local SEEKER_LIST = {
-    { key = "sigrith", name = "Sigrith Andravos", faction = "throne", guid = "a68ad4" },
-    { key = "auric", name = "Auric Evenhand", faction = "throne", guid = "5d3247" },
-    { key = "thundersteps", name = "Thundersteps", faction = "primal", guid = "16741c" },
-    { key = "ingor", name = "In'Gor, the Spiritbound", faction = "primal", guid = "7fc030" },
-    { key = "nartak", name = "Nar'Tak Bluebane", faction = "primal", guid = "c6c7e7" },
-    { key = "vorendal", name = "Vorendal, the Dreadheart", faction = "fallen", guid = "fe4475" },
-    { key = "morrida", name = "Countess Morrida", faction = "fallen", guid = "46ea36" },
-    { key = "polinore", name = "Polinore, Prime Archivist", faction = "spheres", guid = "57ae15" },
-    { key = "londriel", name = "Londriel, Spellwarden", faction = "spheres", guid = "7b0cef" },
-    { key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" },
-    { key = "griza", name = "Griza, Lingering Wound", faction = "neutral", guid = "0fe141" },
-    { key = "liena", name = "Liena, Who Dreams", faction = "neutral", guid = "4f1d07" },
+    { key = "sigrith", name = "Sigrith Andravos", faction = "throne", guid = "a68ad4", icons = { "throne" } },
+    { key = "auric", name = "Auric Evenhand", faction = "throne", guid = "5d3247", icons = { "throne", "primal" } },
+    { key = "thundersteps", name = "Thundersteps", faction = "primal", guid = "16741c", icons = { "primal" } },
+    {
+        key = "ingor",
+        name = "In'Gor, the Spiritbound",
+        faction = "primal",
+        guid = "7fc030",
+        icons = { "primal", "fallen" },
+    },
+    { key = "nartak", name = "Nar'Tak Bluebane", faction = "primal", guid = "c6c7e7", icons = { "primal", "throne" } },
+    { key = "vorendal", name = "Vorendal, the Dreadheart", faction = "fallen", guid = "fe4475", icons = { "fallen" } },
+    {
+        key = "morrida",
+        name = "Countess Morrida",
+        faction = "fallen",
+        guid = "46ea36",
+        icons = { "fallen", "spheres" },
+    },
+    {
+        key = "polinore",
+        name = "Polinore, Prime Archivist",
+        faction = "spheres",
+        guid = "57ae15",
+        icons = { "spheres" },
+    },
+    {
+        key = "londriel",
+        name = "Londriel, Spellwarden",
+        faction = "spheres",
+        guid = "7b0cef",
+        icons = { "spheres", "throne" },
+    },
+    {
+        key = "jonru",
+        name = "Mad Jonru, Starving Maw",
+        faction = "spheres",
+        guid = "ec27f7",
+        icons = { "spheres", "fallen" },
+    },
+    {
+        key = "griza",
+        name = "Griza, Lingering Wound",
+        faction = "neutral",
+        guid = "0fe141",
+        icons = { "throne", "fallen" },
+    },
+    {
+        key = "liena",
+        name = "Liena, Who Dreams",
+        faction = "neutral",
+        guid = "4f1d07",
+        icons = { "spheres", "primal" },
+    },
 }
 
 local FACTION_DISPLAY = {
@@ -124,6 +166,33 @@ local FACTION_DISPLAY = {
     spheres = { name = "Conclave of the Spheres", color = "#4488FF" },
     neutral = { name = "Neutral", color = "#CCCCCC" },
 }
+
+-- The faction icons of the seeker menu (S231, owner's request of 2026-12-10): each row shows `icons`, the
+-- Seeker card's own faction first, then the second faction its deck brings (Griza and Liena have no faction on
+-- the Seeker card: deck order). Cut from the mod's faction box art; hosted on the Steam Cloud.
+local STEAM_UGC = "https://steamusercontent-a.akamaihd.net/ugc/"
+local FACTION_ICONS = {
+    throne = {
+        name = "engineFactionThrone",
+        url = STEAM_UGC .. "12438024531880033407/66CA56992E8D59B21DA4D9C55BD644CE4B00DF1B/",
+    },
+    fallen = {
+        name = "engineFactionFallen",
+        url = STEAM_UGC .. "11722560208439186739/6DF8C82C49E7CC5359F3B5ABBD33CF67FDBED175/",
+    },
+    primal = {
+        name = "engineFactionPrimal",
+        url = STEAM_UGC .. "12419967610877404505/2364F4280BC78164637F42A22B4EF3E2C098C95A/",
+    },
+    spheres = {
+        name = "engineFactionSpheres",
+        url = STEAM_UGC .. "14375217186998151882/D28F8D852E3E29D956F22DCD1CEB75A3793455C9/",
+    },
+}
+local FACTION_ICON_ORDER = { "throne", "fallen", "primal", "spheres" }
+-- a row's name cell was 260 wide; two icon slots of 22 and the layout's spacing of 4 come out of it
+local ICON_SLOT_WIDTH = 22
+local SEEKER_NAME_WIDTH = 260 - 2 * (ICON_SLOT_WIDTH + 4)
 
 -- Build a lookup from key to SEEKER_LIST entry
 local SEEKER_BY_KEY = {}
@@ -1973,6 +2042,47 @@ end
 -- Seeker selection UI
 -- ============================================================
 
+---The seeker menu's faction icons as custom UI assets: `{ name, url }` rows in a fixed order.
+---@return table[]
+function Setup.faction_assets()
+    local out = {}
+    for _, key in ipairs(FACTION_ICON_ORDER) do
+        out[#out + 1] = { name = FACTION_ICONS[key].name, url = FACTION_ICONS[key].url }
+    end
+    return out
+end
+
+---Make sure the save's custom UI assets hold the faction icons. Every asset already there is kept (the mod's
+---own Splash, Logo and banners); ours are appended, or corrected in place when the address differs. Writes
+---only when something changed, because UI.setCustomAssets reloads the whole UI.
+---@return boolean changed
+function Setup.ensure_faction_assets()
+    if not (UI and UI.getCustomAssets and UI.setCustomAssets) then
+        return false
+    end
+    local list = {}
+    local at = {}
+    for i, a in ipairs(UI.getCustomAssets() or {}) do
+        list[i] = { name = a.name, url = a.url, type = a.type }
+        at[tostring(a.name)] = i
+    end
+    local changed = false
+    for _, a in ipairs(Setup.faction_assets()) do
+        local i = at[a.name]
+        if not i then
+            list[#list + 1] = a
+            changed = true
+        elseif list[i].url ~= a.url then
+            list[i].url = a.url
+            changed = true
+        end
+    end
+    if changed then
+        UI.setCustomAssets(list)
+    end
+    return changed
+end
+
 ---Build and append seeker selection panel XML to the existing UI.
 function Setup.init_ui()
     local xml = {
@@ -1990,7 +2100,10 @@ function Setup.init_ui()
         '        alignment="MiddleCenter" preferredHeight="30" />',
         -- Column headers
         '    <HorizontalLayout spacing="4" preferredHeight="24">',
-        '      <Text text="" preferredWidth="260" />',
+        -- the same five cells as a seeker row, so RED and BLUE sit over their button columns
+        '      <Text text="" preferredWidth="22" />',
+        '      <Text text="" preferredWidth="22" />',
+        '      <Text text="" preferredWidth="208" />',
         '      <Text text="RED" color="#FF6B6B" fontSize="16"',
         '          fontStyle="Bold" alignment="MiddleCenter"',
         '          preferredWidth="120" />',
@@ -2018,12 +2131,29 @@ function Setup.init_ui()
             )
         end
         table.insert(xml, '    <HorizontalLayout spacing="4"' .. ' preferredHeight="28">')
+        -- two icon slots, filled or empty, so every name starts at the same place
+        for slot = 1, 2 do
+            local icon = FACTION_ICONS[(seeker.icons or {})[slot] or ""]
+            if icon then
+                table.insert(
+                    xml,
+                    string.format(
+                        '      <Image image="%s" preserveAspect="true" preferredWidth="%d" />',
+                        icon.name,
+                        ICON_SLOT_WIDTH
+                    )
+                )
+            else
+                table.insert(xml, string.format('      <Text text="" preferredWidth="%d" />', ICON_SLOT_WIDTH))
+            end
+        end
         table.insert(
             xml,
             string.format(
                 '      <Text text="  %s" color="#FFFFFF" fontSize="14"'
-                    .. ' alignment="MiddleLeft" preferredWidth="260" />',
-                seeker.name
+                    .. ' alignment="MiddleLeft" preferredWidth="%d" />',
+                seeker.name,
+                SEEKER_NAME_WIDTH
             )
         )
         table.insert(
@@ -2057,12 +2187,20 @@ function Setup.init_ui()
 
     -- "Skip" row
     table.insert(xml, '    <HorizontalLayout spacing="4"' .. ' preferredHeight="28">')
+    -- the same five cells as a seeker row (two empty icon slots), or the layout hands this row's buttons a
+    -- different share of the spare width and they come out wider than the Select buttons above
+    for _ = 1, 2 do
+        table.insert(xml, string.format('      <Text text="" preferredWidth="%d" />', ICON_SLOT_WIDTH))
+    end
     table.insert(
         xml,
-        "      <Text"
-            .. ' text="  (Use Deck Importer instead)"'
-            .. ' color="#999999" fontSize="14"'
-            .. ' alignment="MiddleLeft" preferredWidth="260" />'
+        string.format(
+            "      <Text"
+                .. ' text="  (Use Deck Importer instead)"'
+                .. ' color="#999999" fontSize="14"'
+                .. ' alignment="MiddleLeft" preferredWidth="%d" />',
+            SEEKER_NAME_WIDTH
+        )
     )
     table.insert(
         xml,
