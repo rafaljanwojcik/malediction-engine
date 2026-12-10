@@ -16613,6 +16613,24 @@ do
                         and "; Hammerhaft's Heritage: a destroyed item of yours gains you echo equal to its cost"
                     or ""
                 )
+            -- Owner's ruling 2026-12-10: the option that destroys the attacker's ONLY source of Relentless
+            -- (Combat.relentless_ends_with, the engine's read) ends Relentless for the rest of the hit.
+            local aid = type(ctx) == "table" and ctx.attacker_id or nil
+            if type(aid) == "string" and Combat and Combat.relentless_ends_with then
+                for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+                    local lab = type(o) == "table" and tostring(o.label or "") or ""
+                    local it = lab:match("^(.-) %([%+%-]2 dmg%)$")
+                    it = it and (it:match(": (.+)$") or it)
+                    if it and Combat.relentless_ends_with(aid, it) then
+                        out[#out + 1] = "'"
+                            .. lab
+                            .. "' destroys "
+                            .. AB.code(aid)
+                            .. "'s only source of Relentless: this hit stops being Relentless, so after the +2 the "
+                            .. "target's reductions apply again (Resistance, Shielded, armed wards, absorbs)"
+                    end
+                end
+            end
         elseif ty == "jinx_discard" and type(ctx) == "table" and ctx.feverish then
             -- S217: Malwat Cauldron's Feverish Study rides this prompt
             out[#out + 1] = "Feverish Study (your Legacy): you drew an extra card this refresh and have "

@@ -16,6 +16,8 @@ local RAIDER = "Boneclaw Raider" -- ACC 2, POW 4/2, DEF 12, HP 12
 local CORPSE = "Stitched Corpse" -- Resistance 1, DEF 8, HP 8
 local SHADE = "Umberland Shade" -- Phasing
 
+local PRISTINE = Events.snapshot()
+
 local function fresh_av()
     dofile("lua/agent_view.lua")
     return AgentView
@@ -205,5 +207,157 @@ describe("S198 F1 -- the bot's damage model and the agent view read Relentless",
             o
         )
         assert.is_falsy(o:find("PROTECTION:", 1, true), o)
+    end)
+end)
+
+describe("owner's ruling 2026-12-10 -- Caldera's Fist on the attacker's only Relentless source", function()
+    -- Destroying the item that is the attacker's ONLY source of Relentless ends Relentless for the rest of
+    -- the hit (Combat.relentless_lost): the +2 lands, then the defender's reductions apply again.
+    before_each(function()
+        _tts_mock.snapshot()
+        State.init()
+        Events.restore(PRISTINE)
+        EffectRegistry.reset()
+        Engagement.reset()
+        Combat.reset()
+        Actions.reset()
+        Spells.reset()
+        if Legacies and Legacies.reset then
+            Legacies.reset()
+        end
+        State.round = 2
+        State.current_phase = "action"
+        State._legacy_effects = {}
+        State.terrain_pieces = {}
+        State.bot_players = {}
+        State.initiative = "player1"
+        State.active_player = "player1"
+    end)
+    after_each(function()
+        State.pending_decision = nil
+        State.current_activation = nil
+        State.activation_spell_effects = {}
+        State.bot_players = {}
+        Events.restore(PRISTINE)
+        _tts_mock.restore()
+        rawset(_G, "C", nil)
+        rawset(_G, "GAME_REF", nil)
+    end)
+
+    local function printed_relentless(id)
+        table.insert(State.units[id].skills, { name = "Relentless", level = 1 })
+        EffectRegistry.register_unit_skills(id)
+    end
+
+    ---The attacker's seat's Caldera's Fist prompt, as the engine raises it, over `items` ("+2" each).
+    local function prompt(items, damage)
+        local options = {}
+        for i, it in ipairs(items) do
+            options[i] = { label = it .. " (+2 dmg)", name = "cf" .. i }
+        end
+        return {
+            type = "calderas_fist",
+            player_key = "player1",
+            context = {
+                unit_id = "A",
+                item_name = items[1],
+                is_attack = true,
+                damage = damage,
+                target_id = "T",
+                attacker_id = "A",
+                options = options,
+            },
+        }
+    end
+
+    local function picks(d)
+        local out = {}
+        for _, a in ipairs(Bot.SPECIFIC.calderas_fist(d)) do
+            out[#out + 1] = a.value and a.value.card_name
+        end
+        return out
+    end
+
+    it("Combat.relentless_ends_with: only when the item is the attacker's only source", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("B", "player1", { 0, 1, 3 }, RAIDER)
+        assert.is_false(Combat.relentless_ends_with("A", FANGS), "not Relentless at all")
+        fangs("A")
+        assert.is_true(Combat.relentless_ends_with("A", FANGS), "Fangs alone")
+        -- (Scout's Boots shares the Fangs' item slot; Guardian's Aegis does not)
+        assert.is_true(EffectRegistry.equip_attachment("A", "Guardian's Aegis") == true)
+        assert.is_false(Combat.relentless_ends_with("A", "Guardian's Aegis"), "the Aegis does not grant it")
+        printed_relentless("B")
+        fangs("B")
+        assert.is_false(Combat.relentless_ends_with("B", FANGS), "printed Relentless survives")
+    end)
+
+    it("the bot does not destroy its only Fangs for +2 when the returning Resistance saves the target", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 6)
+        fangs("A")
+        -- 4 + 2 = 6 would kill a Relentless hit; without Relentless 4 + 2 - 1 = 5 does not.
+        assert.are.same({}, picks(prompt({ FANGS }, 4)))
+    end)
+
+    it("control: it does when the kill holds after the reduction (5 health: 4 + 2 - 1)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 5)
+        fangs("A")
+        assert.are.same({ "cf1" }, picks(prompt({ FANGS }, 4)))
+    end)
+
+    it("it prefers another item that keeps Relentless and still gives the kill", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 6)
+        fangs("A")
+        assert.is_true(EffectRegistry.equip_attachment("A", "Guardian's Aegis") == true)
+        assert.are.same({ "cf2" }, picks(prompt({ FANGS, "Guardian's Aegis" }, 4)))
+    end)
+
+    it("both items give the kill: it still offers only the one that keeps Relentless", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 5)
+        fangs("A")
+        assert.is_true(EffectRegistry.equip_attachment("A", "Guardian's Aegis") == true)
+        assert.are.same({ "cf2" }, picks(prompt({ FANGS, "Guardian's Aegis" }, 4)))
+    end)
+
+    it("a printed-Relentless attacker's Fangs are not a risk (Relentless survives the destruction)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 6)
+        printed_relentless("A")
+        fangs("A")
+        assert.are.same({ "cf1" }, picks(prompt({ FANGS }, 4)))
+    end)
+
+    it("conservative: a defender who could absorb the re-run hit (Protection nearby) is not a kill", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 4.5, 1, 0 }, RAIDER, 6)
+        card_unit("K", "player2", { 3, 1, 0 }, "Knight of Astaris")
+        fangs("A")
+        -- 4 + 2 = 6 kills a 6-health Raider without any reduction; the Knight's Protection returns.
+        assert.are.same({}, picks(prompt({ FANGS }, 4)))
+    end)
+
+    it("the agent view says the hit stops being Relentless on the option that destroys the only source", function()
+        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("T", "player2", { 1.5, 1, 0 }, CORPSE, 6)
+        fangs("A")
+        assert.is_true(EffectRegistry.equip_attachment("A", "Guardian's Aegis") == true)
+        local AV = fresh_av()
+        AV.C.me = "player1"
+        AV._rc = {}
+        local d = prompt({ FANGS, "Guardian's Aegis" }, 4)
+        local info = AV.prompt_info({ pk = "player1", kind = "decision", decision = d }, d, d.context, {}) or ""
+        local want = "'" .. FANGS .. " (+2 dmg)' destroys " .. AV.code("A") .. "'s only source of Relentless"
+        assert.truthy(info:find(want, 1, true), info)
+        assert.truthy(info:find("this hit stops being Relentless", 1, true), info)
+        assert.truthy(info:find("reductions apply again", 1, true), info)
+        assert.is_falsy(info:find("'Guardian's Aegis (+2 dmg)' destroys", 1, true), info)
+        -- printed Relentless: no such line
+        printed_relentless("A")
+        info = AV.prompt_info({ pk = "player1", kind = "decision", decision = d }, d, d.context, {}) or ""
+        assert.is_falsy(info:find("only source of Relentless", 1, true), info)
     end)
 end)

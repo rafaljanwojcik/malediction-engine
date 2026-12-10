@@ -2729,6 +2729,7 @@ function Legacies._register_andravons_protection(player_key)
         source_id = "legacy:andravons_protection:" .. player_key,
         owner = player_key,
         priority = 2, -- prevention priority: drains before Persist (4) sees the amount
+        relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
     })
 end
 Legacies._handlers["Andravon's Protection"] = Legacies._register_andravons_protection
@@ -2875,7 +2876,10 @@ function Legacies._register_calderas_fist(player_key)
             return
         end
 
-        table.insert(payload.continuations, function(done)
+        -- Named so Combat.relentless_lost can splice the prompts it re-raises
+        -- right after this one (owner's ruling 2026-12-10).
+        local self_cont
+        self_cont = function(done)
             local finish = _one_shot(done)
 
             -- `by_key` is rebuilt in lockstep with the option list below and
@@ -3217,10 +3221,29 @@ function Legacies._register_calderas_fist(player_key)
                         end
                         return
                     end
+                    -- Owner's ruling 2026-12-10 (overturns fix round F5; FAQ p24-25):
+                    -- the destroyed item was the attacker's only source of Relentless,
+                    -- so the hit is no longer Relentless from here. The +2 above stays;
+                    -- the prevent / absorb / reduce effects that skipped it run now.
+                    -- pcall: finish() below must run whatever happens (G1; the item is gone).
+                    local okl, lost = false, false
+                    if Combat and Combat.relentless_lost then
+                        okl, lost = pcall(Combat.relentless_lost, payload, self_cont)
+                    end
+                    if okl and lost then
+                        glog(
+                            "Relentless: "
+                                .. gunit(pick.unit_id)
+                                .. " lost it with "
+                                .. tostring(pick.item)
+                                .. "; the rest of this hit is not Relentless"
+                        )
+                    end
                     finish()
                 end,
             })
-        end)
+        end
+        table.insert(payload.continuations, self_cont)
     end, {
         source_id = "legacy:calderas_fist:" .. player_key,
         owner = player_key,
@@ -7067,6 +7090,7 @@ function Legacies._register_martyrs_vexillum(player_key)
         source_id = "legacy:martyrs_vexillum:" .. player_key,
         owner = player_key,
         priority = 2,
+        relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
     })
 
     -- Regeneration aura. Per card text ("Regeneration skill is active only

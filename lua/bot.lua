@@ -21283,14 +21283,105 @@ do
         if not want then
             return {}
         end
-        local out = {}
+        local out, risky = {}, {}
+        local aid = ctx.attacker_id
         for _, o in ipairs(ctx.options or {}) do
-            local sign = type(o) == "table" and tostring(o.label or ""):match("%(([%+%-])2 dmg%)")
+            local lab = type(o) == "table" and tostring(o.label or "") or ""
+            local sign = lab:match("%(([%+%-])2 dmg%)")
             if sign == want then
-                table.insert(out, M5.a({ card_name = o.name }, "caldera " .. want .. "2", "calderas_fist"))
+                local a = M5.a({ card_name = o.name }, "caldera " .. want .. "2", "calderas_fist")
+                -- Owner's ruling 2026-12-10: destroying the attacker's ONLY Relentless source ends
+                -- Relentless for the rest of the hit, so the target's reductions come back after the +2.
+                if want == "+" and M5.caldera_ends_relentless(aid, M5.caldera_item(lab)) then
+                    if M5.caldera_kill_unrelentless(ctx.target_id, dmg) then
+                        table.insert(risky, a)
+                    end
+                else
+                    table.insert(out, a)
+                end
             end
         end
+        -- Prefer an item that keeps Relentless; the only source only when the kill still holds.
+        if #out == 0 then
+            out = risky
+        end
         return M5.easy(d, "calderas_fist", out)
+    end
+
+    ---The item a Caldera's Fist option names: its label is "[<unit>: ]<item> (+2 dmg)".
+    ---@param label string
+    ---@return string|nil
+    function M5.caldera_item(label)
+        local item = tostring(label or ""):match("^(.-) %([%+%-]2 dmg%)$")
+        if not item then
+            return nil
+        end
+        return item:match(": (.+)$") or item
+    end
+
+    ---Owner's ruling 2026-12-10: is `item` (equipped on attacker `aid`) its only source of Relentless?
+    ---The engine's own read (Combat.relentless_ends_with).
+    function M5.caldera_ends_relentless(aid, item)
+        if type(aid) ~= "string" or type(item) ~= "string" then
+            return false
+        end
+        local u = State.units[aid]
+        local on = false
+        for _, att in ipairs(u and u.attachments or {}) do
+            if att == item then
+                on = true
+            end
+        end
+        return on and Combat and Combat.relentless_ends_with and Combat.relentless_ends_with(aid, item) or false
+    end
+
+    ---Owner's ruling 2026-12-10: does a hit of `dmg` (the prompt's figure, unreduced: the hit is still
+    ---Relentless) plus Caldera's 2 still kill `tid` once Relentless ends and its mitigation returns?
+    ---Conservative where the prompt cannot say: the target's own reductions (the engine's
+    ---Templates.reduced_for: Resistance, Shielded, the Aegis aura) and its armed wards (the static
+    ---picture, _defence) come off; Phasing (the prompt does not carry the attack's result) and an absorb
+    ---the re-run could offer (Protection nearby, a Martyr's Vexillum bearer, Andravon's Protection with
+    ---cards in hand) count as no kill. A hidden card (Price of Devotion) is not read.
+    ---@param tid string
+    ---@param dmg number
+    ---@return boolean
+    function M5.caldera_kill_unrelentless(tid, dmg)
+        local t = State.units[tid]
+        if not t then
+            return false
+        end
+        local amt = (tonumber(dmg) or 0) + 2
+        if Templates and Templates.reduced_for then
+            local ok, r = pcall(Templates.reduced_for, tid, amt)
+            if ok and type(r) == "number" then
+                amt = r
+            end
+        end
+        local def = _defence(tid, nil)
+        if def.phasing then
+            return false
+        end
+        amt = math.max(0, amt - (def.prevent or 0))
+        for uid, u in pairs(State.units or {}) do
+            if uid ~= tid and u.owner == t.owner and (u.health or 0) > 0 then
+                if _live_level(uid, "Protection") > 0 and Movement and Movement.is_within(uid, tid, 1) then
+                    return false
+                end
+                for _, att in ipairs(u.attachments or {}) do
+                    if att == "Martyr's Vexillum" then
+                        return false
+                    end
+                end
+            end
+        end
+        local legs = State._legacy_effects and State._legacy_effects[t.owner]
+        local pl = State.players and State.players[t.owner]
+        for _, l in ipairs(legs or {}) do
+            if l == "Andravon's Protection" and pl and pl.hand and #pl.hand > 0 then
+                return false
+            end
+        end
+        return amt >= (t.health or 0)
     end
 
     ---A free spell worth casting now: castable shape, a live first slot.

@@ -40,6 +40,10 @@ function Events.on(event_name, handler_fn, opts)
         -- S178 round 3 (group 3): a handler made from a named body and data arguments (Events.on_recipe)
         recipe = opts.recipe,
         rargs = opts.rargs,
+        -- Owner's ruling 2026-12-10 (Relentless): an on_damage_about_to_be_dealt handler that
+        -- skips on `payload.relentless` (a prevent / absorb / reduce effect). Combat.relentless_lost
+        -- runs exactly these again when a hit stops being Relentless mid-pipeline.
+        relentless_beaten = opts.relentless_beaten,
     }
 
     table.insert(Events._handlers[event_name], entry)

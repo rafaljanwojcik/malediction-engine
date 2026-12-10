@@ -261,6 +261,7 @@ Spells._effect_builders["prevent_damage"] = function(rec)
     end, {
         source_id = rec.sid,
         priority = 2, -- prevention priority
+        relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
     })
 end
 
@@ -2296,6 +2297,7 @@ Spells._effect_builders["resonant_guard"] = function(rec)
     end, {
         source_id = rec.sid,
         priority = 2,
+        relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
     })
 end
 
