@@ -1409,3 +1409,19 @@ printed card stands.
   different game on Linux; that is how it surfaced.
 - **A monkey-patch of engine functions from the mod**, as the headless bridge does, is not possible inside TTS (no
   `debug.getinfo`, no `io`); the agent seat is a second roster (`State.remote_players`) instead.
+
+Seeker menu faction icons, 2026-12-10 (owner's request). Each row of the seeker menu shows one or two faction icons
+before the name: the Seeker card's own faction first, then the second faction its deck brings (`icons` on the
+`SEEKER_LIST` rows, `lua/setup.lua`; Griza and Liena have no faction on the Seeker card, so deck order). Rows and
+their order are unchanged. Guarded by `spec/s231_seeker_faction_icons_spec.lua`.
+- **The images** are four round crops of the mod's faction box art, uploaded to the owner's Steam Cloud through
+  TTS's Cloud Manager (the mod has no small faction icons; its only faction UI images are the tall banners).
+  Names `engineFactionThrone / Fallen / Primal / Spheres`; addresses in `FACTION_ICONS`.
+- **Two ways in.** `make_release.py` declares them in the release save's `CustomUIAssets`
+  (`build_lua.add_faction_assets`, reading the addresses from `lua/setup.lua`), as the mod declares its own.
+  `Setup.ensure_faction_assets` (called in `onLoad` before the engine's XmlUI is set) adds them at run time when a
+  save lacks them (a dev push), keeps every asset already there, and writes only on a change, because
+  `UI.setCustomAssets` reloads the whole UI.
+- **Seen live:** on the very first load after the upload, the run-time path drew white squares (the chat showed
+  "WWW Image Error: Unable to complete SSL connection" for the new addresses); once the files were in TTS's image
+  cache they drew. The release save does not depend on that path.
