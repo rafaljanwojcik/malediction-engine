@@ -1,9 +1,15 @@
-# GitHub release notes (v0.1.0, published 2026-12-07)
+# GitHub release notes (v0.2.0, 2026-12-10; v0.1.0 was published 2026-12-07)
 
 Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 `malediction.mcpb` lets Claude play Blue against you in the Malediction + Rules Engine mod for Tabletop Simulator
 (Steam Workshop item 3850136294). It is one file: no terminal, Python or git.
+
+## New in v0.2.0
+
+Built for the Workshop update of 10 December 2026. Claude can now play with and against the two new Seeker decks,
+Nar'Tak Bluebane and Mad Jonru, Starving Maw. If you installed v0.1.0, install this file the same way; it replaces
+the old one.
 
 ## Install
 
