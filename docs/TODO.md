@@ -333,25 +333,38 @@ fix).
 ## Rule questions open for the owner
 
 Standing behaviour is kept on each until answered (see decisions.md for the authority order).
-- Swap Spellbound and Amblis Transposition, "ignoring obstacles": the engine requires line of effect for the
-  measurement (RB p11). The developer's recommendation: the card should win and waive it.
 - Liastrum Transmuter's extra channel and Dual Spell: today a hand channel then a Transmuter channel leaves no Dual
-  Spell second cast.
-- Call the Fallen and Liastrum Transmuter never fire after a spell kill (no killer is passed for spell damage); the
-  FAQ points to offering them. The fix touches every spell kill.
-- Martyr's Vexillum absorbs min(damage, hp) of the already reduced figure; FAQ p34 says a Protection unit absorbs
-  the unreduced damage and Resistance reduces what it absorbs. Same treatment for Vexillum?
-- Two Andravon seats can answer each other's fully prevented Divine Retribution attacks in turn, limited only by
-  cards in hand. Text allows it; FAQ silent.
+  Spell second cast. (Asked again in plain words on the Seeker rulings page, 2026-12-10.)
 - Brewing Fate / Fortune's Favor say "a player", but only the defender's seat is asked.
 - Reaper's Edge ("banished") against an Everlasting Heart carrier ("return it to its owner's hand"): today the
   card returns to hand (standing behaviour, decisions.md).
-- Cursed Resolve and a spell cancelled by a counter (the less certain half of a delegated ruling).
 - Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
 - Duplicate finding no copy: the "no copy left" line is public. Private instead?
 - Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
-  retaliation-provoked free hit is the uncertain half), Spell Immunity against untargeted spells, and Warding
-  Insight's placement being public. Listed in `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
+  retaliation-provoked free hit is the uncertain half) and Warding Insight's placement being public. Listed in
+  `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
+- May the AI agent read the enemy Seeker's standard deck list (never an imported deck)?
+
+### Answered by the owner on 2026-12-10: the round of fixes after the two-Seeker release
+
+Not in the release with Nar'Tak and Mad Jonru; built as the next update. Each changes cards already in the game, so
+each needs its own specs and a bot-game check.
+- **Swap Spellbound and Amblis Transposition:** the card wins. "Ignoring obstacles" waives line of effect for the
+  10 inch check.
+- **Spell Immunity** is also offered in the four cases left out before: Fortune's Favor against an immune attacker,
+  Thunderous Devastation's push, Rites of Might's extra damage, Disembody on the caster's own immune unit. (The
+  owner: "Why wouldn't they?") Retribution, Curse of Lethargy and Dreadheart's Presence are confirmed.
+- **Call the Fallen and Liastrum Transmuter fire after a spell kill.** Pass the caster as the killer for spell
+  damage; touches every spell kill.
+- **Cursed Resolve pays for any discarded card, whatever the reason or context**, a cancelled spell's card included.
+  This reverses the delegated ruling that only an ordered discard pays; check a played spell going to the discard
+  pile against this wording before building, and ask if unsure.
+- **Martyr's Vexillum follows the Protection answer** (FAQ p34) on both points: it absorbs the unreduced damage, and
+  Resistance reduces what it absorbs.
+- **Barter's picked card is public** ("reveal it").
+- **The trigger-ordering prompt must not show that the other side holds Soul Tethering** (a lone hand-gated trigger).
+- **Left as they are:** a cancelled cast stays private; two Andravon seats answering each other's Divine Retribution
+  stays uncapped.
 
 ## Release routine and checks
 
