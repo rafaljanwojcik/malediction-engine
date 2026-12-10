@@ -63,38 +63,32 @@ describe("S225 Mad Jonru deck: the seeker menu", function()
         _tts_mock.restore()
     end)
 
-    it("D1. the panel has a Mad Jonru row with a Red and a Blue button, in the Conclave group", function()
+    it("D1. the panel has a Mad Jonru portrait for Red and for Blue, after Londriel", function()
         local xml = Setup.init_ui()
-        assert.is_truthy(xml:find('text="  Mad Jonru, Starving Maw"', 1, true), "the row's label")
         assert.is_truthy(xml:find('id="seekerRed_jonru" onClick="onSeekerRed_jonru"', 1, true))
         assert.is_truthy(xml:find('id="seekerBlue_jonru" onClick="onSeekerBlue_jonru"', 1, true))
-        -- after Londriel's row and before the Neutral heading (one Conclave heading only)
-        local londriel = xml:find('id="seekerRed_londriel"', 1, true)
-        local jonru = xml:find('id="seekerRed_jonru"', 1, true)
-        local neutral = xml:find('text="Neutral"', 1, true)
-        assert.is_true(londriel < jonru and jonru < neutral)
-        local _, headings = xml:gsub('text="Conclave of the Spheres"', "")
-        assert.are.equal(1, headings)
+        assert.is_truthy(xml:find('image="engineSeekerPortrait_jonru"', 1, true))
+        -- menu order within a seat's row (S231: one row of portraits per seat)
+        local prev = xml:find('id="seekerRed_londriel"', 1, true)
+        local this = xml:find('id="seekerRed_jonru"', 1, true)
+        local nxt = xml:find('id="seekerRed_griza"', 1, true)
+        assert.is_true(prev < this and this < nxt)
     end)
 
-    it("D2. the panel is tall enough for its rows (12 seekers, five factions)", function()
+    it("D2. the panel is big enough for its tiles (12 seekers and the custom deck, two seats)", function()
         local xml = Setup.init_ui()
         local h = tonumber(xml:match('<Panel id="seekerPanel"%s+height="(%d+)"'))
-        -- the VerticalLayout's children: title 30, header 24, a heading of 20 per faction, a row of 28 per
-        -- seeker, the skip row 28, a spacer 6 and START GAME 36, spacing 3 between them, padding 10 + 10
-        local rows, headings = 0, 0
+        local w = tonumber(xml:match('<Panel id="seekerPanel"%s+height="%d+" width="(%d+)"'))
+        local tiles = 0
         for _ in xml:gmatch('<Button id="seekerRed_') do
-            rows = rows + 1
+            tiles = tiles + 1
         end
-        for _ in xml:gmatch('fontSize="13" fontStyle="Bold" alignment="MiddleLeft" preferredHeight="20"') do
-            headings = headings + 1
-        end
-        assert.are.equal(13, rows) -- 12 seekers + Skip
-        assert.are.equal(5, headings)
-        local children = 2 + headings + rows + 2
-        local need = 30 + 24 + 20 * headings + 28 * rows + 6 + 36 + 3 * (children - 1) + 20
-        assert.are.equal(643, need)
-        assert.is_true(h >= need, "panel height " .. tostring(h) .. " < " .. need)
+        assert.are.equal(13, tiles) -- 12 seekers + the custom deck
+        local size = tonumber(xml:match('<Panel id="seekerRedTile_sigrith" preferredWidth="(%d+)"'))
+        -- a row: the tiles and a gap of 6 between them, inside a padding of 16 + 16
+        assert.is_true(w >= tiles * size + (tiles - 1) * 6 + 32, "panel width " .. tostring(w))
+        -- title 34, two seats (name line 40 + tiles), spacer 4, START GAME 40, six gaps of 6, padding 32
+        assert.is_true(h >= 34 + 2 * (40 + size) + 4 + 40 + 36 + 32, "panel height " .. tostring(h))
     end)
 
     it("D3. the generated handlers select jonru for either seat", function()

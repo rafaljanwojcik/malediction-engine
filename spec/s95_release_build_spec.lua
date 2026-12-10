@@ -274,7 +274,8 @@ describe("S95 R-8: the release build", function()
             "print('OVERLAY_HINT', 'Please wait until the engine code loads.' in xml)",
             "print('SENTINELS', xml.count('id=\"engineXmlBlockStart\"'), xml.count('id=\"engineXmlBlockEnd\"'))",
             "assets = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')).get('CustomUIAssets') or []",
-            "print('FACTION_ASSETS', sorted(a['Name'] for a in assets if a['URL'].startswith('https://steam')))",
+            "names = sorted(a['Name'] for a in assets if a['URL'].startswith('https://steam'))",
+            "print('MENU_ASSETS', len(names), names[0], names[12], names[-1])",
             "print('ASSET_TYPES', sorted(set(a['Type'] for a in assets)))",
             "print('HAS_MARK', 'S95_F14_PRISTINE_MARK' in script)",
             "print('HAS_EXTRACT', 'function setupBasic' in script)",
@@ -332,17 +333,16 @@ describe("S95 R-8: the release build", function()
         assert.truthy(log:find("SENTINELS 1 1", 1, true), log)
     end)
 
-    -- S231 (2026-12-10): the seeker menu's faction icons are declared in the
+    -- S231 (2026-12-10): the seeker menu's art (portraits, badges) is declared in the
     -- release save's own CustomUIAssets (as the mod declares its own), so a
     -- first load does not depend on the engine adding them at run time. The
     -- names and addresses are read from lua/setup.lua, the one place they live.
-    it("make_release declares the four faction icons in the save's CustomUIAssets", function()
+    it("make_release declares the seeker menu art in the save's CustomUIAssets", function()
         local log = make_release("function onSave() return '' end\n")
         assert.truthy(log:find("RC 0", 1, true), log)
         assert.truthy(
             log:find(
-                "FACTION_ASSETS ['engineFactionFallen', 'engineFactionPrimal', 'engineFactionSpheres', "
-                    .. "'engineFactionThrone']",
+                "MENU_ASSETS 25 engineSeekerBadge_auric engineSeekerPortrait_auric engineSeekerTile_custom",
                 1,
                 true
             ),

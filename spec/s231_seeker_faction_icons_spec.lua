@@ -1,112 +1,233 @@
--- S231 (owner's request, 2026-12-10): the seeker menu shows each Seeker's
--- factions as icons before its name. One icon for a single-faction deck, two
--- for a deck that brings a second faction, the Seeker card's own faction
--- first. The rows and their order are unchanged. The four icons are cut from
--- the mod's faction box art and hosted on the Steam Cloud; the engine adds
--- them to the save's custom UI assets when they are missing
--- (Setup.ensure_faction_assets), keeping every asset the mod already has.
+-- S231 (owner's design, 2026-12-10): the seeker menu is one row of large
+-- portraits per seat (Red, Blue): the twelve Seekers in menu order, then a
+-- custom-deck tile for the Deck Importer. A click on a portrait picks that
+-- Seeker for the seat and frames it in the seat's colour. Each portrait
+-- carries its official faction badge in the corner. A seat's name line shows
+-- its pick. The portrait under the pointer pops out, larger, over its tile,
+-- with its name on a plate (the owner's option C).
+-- The art is hosted on the Steam Cloud; the engine adds it to the save's
+-- custom UI assets when missing (Setup.ensure_faction_assets), keeping every
+-- asset the mod already has.
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
 
--- key -> the icons its row must show, in order (deck contents by CARD_DB faction;
--- Griza and Liena have no faction on the Seeker card, so their two are in deck order)
-local EXPECT = {
-    sigrith = { "Throne" },
-    auric = { "Throne", "Primal" },
-    thundersteps = { "Primal" },
-    ingor = { "Primal", "Fallen" },
-    nartak = { "Primal", "Throne" },
-    vorendal = { "Fallen" },
-    morrida = { "Fallen", "Spheres" },
-    polinore = { "Spheres" },
-    londriel = { "Spheres", "Throne" },
-    jonru = { "Spheres", "Fallen" },
-    griza = { "Throne", "Fallen" },
-    liena = { "Spheres", "Primal" },
+local KEYS = {
+    "sigrith",
+    "auric",
+    "thundersteps",
+    "ingor",
+    "nartak",
+    "vorendal",
+    "morrida",
+    "polinore",
+    "londriel",
+    "jonru",
+    "griza",
+    "liena",
 }
 
----The XML of one seeker's row: from its HorizontalLayout up to its Red button.
-local function row_of(xml, key)
-    local stop = xml:find('<Button id="seekerRed_' .. key .. '"', 1, true)
-    assert.is_truthy(stop, "no row for " .. key)
-    local start, at = 1, 1
-    while true do
-        local s = xml:find("<HorizontalLayout", at, true)
-        if not s or s > stop then
-            break
-        end
-        start, at = s, s + 1
-    end
-    return xml:sub(start, stop - 1)
+---The XML of one tile: from its Panel up to the next tile (or the row's end).
+local function tile_of(xml, cap, key)
+    local start = xml:find('<Panel id="seeker' .. cap .. "Tile_" .. key .. '"', 1, true)
+    assert.is_truthy(start, "no tile for " .. cap .. " " .. key)
+    local stop = xml:find("</Panel>", start, true)
+    return xml:sub(start, stop)
 end
 
-describe("S231 seeker menu: faction icons", function()
+---Record UI.setAttribute calls as "id.attr" -> value (the last write wins).
+local function record_writes(ui)
+    local writes = {}
+    rawset(ui, "setAttribute", function(id, attr, value)
+        writes[id .. "." .. attr] = value
+    end)
+    return writes
+end
+
+describe("S231 seeker menu: a row of portraits per seat", function()
     -- the UI table is edited in place by the B tests, so its two asset functions are put back by hand
     local ui = UI
-    local saved_get, saved_set
+    local saved_get, saved_set, saved_attr
 
     before_each(function()
         _tts_mock.snapshot()
         State.init()
-        saved_get, saved_set = ui.getCustomAssets, ui.setCustomAssets
+        saved_get, saved_set, saved_attr = ui.getCustomAssets, ui.setCustomAssets, ui.setAttribute
     end)
 
     after_each(function()
         rawset(ui, "getCustomAssets", saved_get)
         rawset(ui, "setCustomAssets", saved_set)
+        rawset(ui, "setAttribute", saved_attr)
         _tts_mock.restore()
     end)
 
-    it("A1. every seeker row shows its factions as icons, the leading faction first", function()
+    it("A1. each seat has a tile per Seeker in menu order, then the custom-deck tile", function()
         local xml = Setup.init_ui()
-        for key, want in pairs(EXPECT) do
-            local row = row_of(xml, key)
+        for _, cap in ipairs({ "Red", "Blue" }) do
             local got = {}
-            for name in row:gmatch('<Image image="engineFaction(%a+)"') do
-                got[#got + 1] = name
+            for key in xml:gmatch('<Button id="seeker' .. cap .. '_(%w+)"') do
+                got[#got + 1] = key
             end
-            assert.are.same(want, got, key)
-        end
-    end)
-
-    it("A2. every row is the same width: two icon slots and the name add up to the old 260", function()
-        local xml = Setup.init_ui()
-        local keys = { "none" } -- the Skip row too: a row with fewer cells gets wider buttons from the layout
-        for key in pairs(EXPECT) do
-            keys[#keys + 1] = key
-        end
-        for _, key in ipairs(keys) do
-            local row = row_of(xml, key)
-            local total, cells = 0, 0
-            for w in row:gmatch('preferredWidth="(%d+)"') do
-                total = total + tonumber(w)
-                cells = cells + 1
+            local want = {}
+            for i, key in ipairs(KEYS) do
+                want[i] = key
             end
-            assert.are.equal(3, cells, key .. ": two icon slots and the name")
-            -- the layout's spacing of 4 sits between the three cells
-            assert.are.equal(260, total + 4 * (cells - 1), key)
+            want[#want + 1] = "none"
+            assert.are.same(want, got, cap)
         end
     end)
 
-    it("A3. the Skip row carries no icon", function()
+    it("A2. a tile is the Seeker's own portrait, clickable, with its own badge; all tiles are one size", function()
         local xml = Setup.init_ui()
-        assert.is_falsy(row_of(xml, "none"):find("<Image", 1, true))
+        for _, cap in ipairs({ "Red", "Blue" }) do
+            for _, key in ipairs(KEYS) do
+                local tile = tile_of(xml, cap, key)
+                assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true), key)
+                assert.is_truthy(
+                    tile:find(
+                        'id="seeker'
+                            .. cap
+                            .. "_"
+                            .. key
+                            .. '" onClick="onSeeker'
+                            .. cap
+                            .. "_"
+                            .. key
+                            .. '" onMouseEnter="onSeekerHover" onMouseExit="onSeekerHoverEnd"'
+                            .. ' image="engineSeekerPortrait_'
+                            .. key
+                            .. '"',
+                        1,
+                        true
+                    ),
+                    cap .. " " .. key
+                )
+                assert.is_truthy(tile:find('<Image image="engineSeekerBadge_' .. key .. '"', 1, true), key)
+                -- the badge must not swallow the click on the portrait under it
+                assert.is_truthy(tile:find('raycastTarget="false"', 1, true), key)
+            end
+        end
     end)
 
-    it("A4. every icon the menu names is an asset the engine registers, with a Steam Cloud address", function()
+    it("A3. the custom-deck tile has its own icon and no badge", function()
         local xml = Setup.init_ui()
-        local known = {}
+        for _, cap in ipairs({ "Red", "Blue" }) do
+            local tile = tile_of(xml, cap, "none")
+            assert.is_truthy(tile:find('image="engineSeekerTile_custom"', 1, true))
+            assert.is_falsy(tile:find("<Image", 1, true))
+            assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true))
+        end
+    end)
+
+    it("A4. every image the menu names is an asset the engine registers, with a Steam Cloud address", function()
+        local xml = Setup.init_ui()
+        local known, count = {}, 0
         for _, a in ipairs(Setup.faction_assets()) do
+            assert.is_nil(known[a.name], a.name .. " twice")
             known[a.name] = a.url
+            count = count + 1
             assert.is_truthy(a.url:find("^https://steamusercontent%-a%.akamaihd%.net/ugc/%d+/%x+/$"), a.name)
         end
-        local seen = 0
-        for name in xml:gmatch('<Image image="(engineFaction%a+)"') do
+        assert.are.equal(25, count) -- 12 portraits + 12 badges + the custom-deck tile
+        local used = {}
+        for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
-            seen = seen + 1
+            used[name] = true
         end
-        assert.are.equal(20, seen) -- 4 single-faction rows + 8 two-faction rows
+        for name in pairs(known) do
+            assert.is_truthy(used[name], name .. " is registered and never shown")
+        end
+    end)
+
+    it("C1. a pick frames the tile in the seat's colour and names the Seeker; the old pick is cleared", function()
+        local writes = record_writes(ui)
+        Setup.select_seeker("red", "nartak")
+        assert.are.equal("#FF4444", writes["seekerRedTile_nartak.color"])
+        assert.are.equal("Nar'Tak Bluebane", writes["seekerRedName.text"])
+        assert.are.equal("engineSeekerBadge_nartak", writes["seekerRedNameBadge.image"])
+        Setup.select_seeker("red", "sigrith")
+        assert.are.equal("#2a2a40", writes["seekerRedTile_nartak.color"])
+        assert.are.equal("#FF4444", writes["seekerRedTile_sigrith.color"])
+        assert.are.equal("Sigrith Andravos", writes["seekerRedName.text"])
+        assert.is_nil(writes["seekerBlueName.text"])
+        Setup.select_seeker("blue", "none")
+        assert.are.equal("#4488FF", writes["seekerBlueTile_none.color"])
+        assert.are.equal("Custom deck (Deck Importer)", writes["seekerBlueName.text"])
+        assert.are.equal("engineSeekerTile_custom", writes["seekerBlueNameBadge.image"])
+        assert.are.same({ red = "sigrith", blue = "none" }, Setup.get_seeker_selection())
+    end)
+
+    it("C2. the pointer over a portrait pops it out over its tile with a name plate; leaving hides it", function()
+        local writes = record_writes(ui)
+        Setup.select_seeker("blue", "jonru")
+        onSeekerHover(nil, nil, "seekerBlue_morrida")
+        assert.are.equal("engineSeekerPortrait_morrida", writes["seekerBluePopArt.image"])
+        assert.are.equal("engineSeekerBadge_morrida", writes["seekerBluePopBadge.image"])
+        assert.are.equal("Countess Morrida", writes["seekerBluePopName.text"])
+        assert.are.equal("true", writes["seekerBluePop.active"])
+        -- morrida is the 7th tile: centred on it (16 + 6 * 90 + 42 - 78), on the Blue row (238 + 42 - 78)
+        assert.are.equal("520 -202", writes["seekerBluePop.offsetXY"])
+        -- the seat's name line stays on its pick
+        assert.are.equal("Mad Jonru, Starving Maw", writes["seekerBlueName.text"])
+        onSeekerHoverEnd(nil, nil, "seekerBlue_morrida")
+        assert.are.equal("false", writes["seekerBluePop.active"])
+        assert.is_nil(writes["seekerRedPop.active"])
+    end)
+
+    it("C3. a late 'left' for a tile the pointer already moved on from keeps the new pop-out", function()
+        local writes = record_writes(ui)
+        onSeekerHover(nil, nil, "seekerRed_auric")
+        onSeekerHover(nil, nil, "seekerRed_ingor")
+        onSeekerHoverEnd(nil, nil, "seekerRed_auric")
+        assert.are.equal("true", writes["seekerRedPop.active"])
+        -- a name with an epithet goes on two lines, the epithet smaller
+        assert.are.equal("In'Gor\n<size=11>the Spiritbound</size>", writes["seekerRedPopName.text"])
+        assert.are.equal("250 -66", writes["seekerRedPop.offsetXY"]) -- the 4th tile: 16 + 3 * 90 + 42 - 78
+        onSeekerHoverEnd(nil, nil, "seekerRed_ingor")
+        assert.are.equal("false", writes["seekerRedPop.active"])
+    end)
+
+    it("C4. the pop-out stays inside the panel at both ends; the custom-deck tile has no badge", function()
+        local writes = record_writes(ui)
+        onSeekerHover(nil, nil, "seekerRed_sigrith")
+        assert.are.equal("4 -66", writes["seekerRedPop.offsetXY"])
+        onSeekerHoverEnd(nil, nil, "seekerRed_sigrith")
+        onSeekerHover(nil, nil, "seekerRed_none")
+        assert.are.equal("1036 -66", writes["seekerRedPop.offsetXY"]) -- 1196 - 156 - 4
+        assert.are.equal("engineSeekerTile_custom", writes["seekerRedPopArt.image"])
+        assert.are.equal("#FFFFFF00", writes["seekerRedPopBadge.color"])
+        assert.are.equal("Custom deck", writes["seekerRedPopName.text"])
+        onSeekerHoverEnd(nil, nil, "seekerRed_none")
+    end)
+
+    it("C5. a hover on anything that is not a tile writes nothing", function()
+        local writes = record_writes(ui)
+        onSeekerHover(nil, nil, "seekerConfirm")
+        onSeekerHover(nil, nil, "seekerRed_nobody")
+        onSeekerHover(nil, nil, nil)
+        assert.is_nil(next(writes))
+    end)
+
+    it("C6. nothing in a pop-out takes the pointer, and both are drawn after the rows", function()
+        local xml = Setup.init_ui()
+        local rows_end = xml:find("</VerticalLayout>", 1, true)
+        for _, cap in ipairs({ "Red", "Blue" }) do
+            local start = xml:find('<Panel id="seeker' .. cap .. 'Pop" active="false"', 1, true)
+            assert.is_true(start > rows_end, cap)
+            local stop = xml:find("  </Panel>", start, true)
+            local block = xml:sub(start, stop)
+            local elements, quiet = 0, 0
+            for tag in block:gmatch("<(%a+) ") do
+                elements = elements + 1
+                assert.is_truthy(tag)
+            end
+            for _ in block:gmatch('raycastTarget="false"') do
+                quiet = quiet + 1
+            end
+            assert.are.equal(5, elements, cap)
+            assert.are.equal(elements, quiet, cap)
+        end
     end)
 
     it("B1. missing assets are added after the mod's own, which are all kept", function()
@@ -121,11 +242,11 @@ describe("S231 seeker menu: faction icons", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         assert.are.equal(1, sets)
-        assert.are.equal(5, #stored)
+        assert.are.equal(26, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 5 do
+        for i = 2, 26 do
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -159,7 +280,7 @@ describe("S231 seeker menu: faction icons", function()
             stored = list
         end)
         assert.is_true(Setup.ensure_faction_assets())
-        assert.are.equal(4, #stored)
+        assert.are.equal(25, #stored)
         assert.are.equal(first.url, stored[1].url)
     end)
 

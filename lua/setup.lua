@@ -103,60 +103,18 @@ local VETERAN_EXTRAS = {
 
 -- Seeker data for selection UI
 local SEEKER_LIST = {
-    { key = "sigrith", name = "Sigrith Andravos", faction = "throne", guid = "a68ad4", icons = { "throne" } },
-    { key = "auric", name = "Auric Evenhand", faction = "throne", guid = "5d3247", icons = { "throne", "primal" } },
-    { key = "thundersteps", name = "Thundersteps", faction = "primal", guid = "16741c", icons = { "primal" } },
-    {
-        key = "ingor",
-        name = "In'Gor, the Spiritbound",
-        faction = "primal",
-        guid = "7fc030",
-        icons = { "primal", "fallen" },
-    },
-    { key = "nartak", name = "Nar'Tak Bluebane", faction = "primal", guid = "c6c7e7", icons = { "primal", "throne" } },
-    { key = "vorendal", name = "Vorendal, the Dreadheart", faction = "fallen", guid = "fe4475", icons = { "fallen" } },
-    {
-        key = "morrida",
-        name = "Countess Morrida",
-        faction = "fallen",
-        guid = "46ea36",
-        icons = { "fallen", "spheres" },
-    },
-    {
-        key = "polinore",
-        name = "Polinore, Prime Archivist",
-        faction = "spheres",
-        guid = "57ae15",
-        icons = { "spheres" },
-    },
-    {
-        key = "londriel",
-        name = "Londriel, Spellwarden",
-        faction = "spheres",
-        guid = "7b0cef",
-        icons = { "spheres", "throne" },
-    },
-    {
-        key = "jonru",
-        name = "Mad Jonru, Starving Maw",
-        faction = "spheres",
-        guid = "ec27f7",
-        icons = { "spheres", "fallen" },
-    },
-    {
-        key = "griza",
-        name = "Griza, Lingering Wound",
-        faction = "neutral",
-        guid = "0fe141",
-        icons = { "throne", "fallen" },
-    },
-    {
-        key = "liena",
-        name = "Liena, Who Dreams",
-        faction = "neutral",
-        guid = "4f1d07",
-        icons = { "spheres", "primal" },
-    },
+    { key = "sigrith", name = "Sigrith Andravos", faction = "throne", guid = "a68ad4" },
+    { key = "auric", name = "Auric Evenhand", faction = "throne", guid = "5d3247" },
+    { key = "thundersteps", name = "Thundersteps", faction = "primal", guid = "16741c" },
+    { key = "ingor", name = "In'Gor, the Spiritbound", faction = "primal", guid = "7fc030" },
+    { key = "nartak", name = "Nar'Tak Bluebane", faction = "primal", guid = "c6c7e7" },
+    { key = "vorendal", name = "Vorendal, the Dreadheart", faction = "fallen", guid = "fe4475" },
+    { key = "morrida", name = "Countess Morrida", faction = "fallen", guid = "46ea36" },
+    { key = "polinore", name = "Polinore, Prime Archivist", faction = "spheres", guid = "57ae15" },
+    { key = "londriel", name = "Londriel, Spellwarden", faction = "spheres", guid = "7b0cef" },
+    { key = "jonru", name = "Mad Jonru, Starving Maw", faction = "spheres", guid = "ec27f7" },
+    { key = "griza", name = "Griza, Lingering Wound", faction = "neutral", guid = "0fe141" },
+    { key = "liena", name = "Liena, Who Dreams", faction = "neutral", guid = "4f1d07" },
 }
 
 local FACTION_DISPLAY = {
@@ -167,32 +125,64 @@ local FACTION_DISPLAY = {
     neutral = { name = "Neutral", color = "#CCCCCC" },
 }
 
--- The faction icons of the seeker menu (S231, owner's request of 2026-12-10): each row shows `icons`, the
--- Seeker card's own faction first, then the second faction its deck brings (Griza and Liena have no faction on
--- the Seeker card: deck order). Cut from the mod's faction box art; hosted on the Steam Cloud.
+-- The art of the seeker menu (S231, owner's requests of 2026-12-10): each Seeker is a portrait tile with its
+-- official faction badge in the corner (the diamond printed in the top-right corner of its Seeker card, single
+-- or mixed). Portraits are cut from the Seeker card art (Auric and Polinore from the deck box front, where
+-- the name banner does not cover the forehead). Hosted on the owner's Steam Cloud; addresses after STEAM_UGC.
 local STEAM_UGC = "https://steamusercontent-a.akamaihd.net/ugc/"
-local FACTION_ICONS = {
-    throne = {
-        name = "engineFactionThrone",
-        url = STEAM_UGC .. "12438024531880033407/66CA56992E8D59B21DA4D9C55BD644CE4B00DF1B/",
-    },
-    fallen = {
-        name = "engineFactionFallen",
-        url = STEAM_UGC .. "11722560208439186739/6DF8C82C49E7CC5359F3B5ABBD33CF67FDBED175/",
-    },
-    primal = {
-        name = "engineFactionPrimal",
-        url = STEAM_UGC .. "12419967610877404505/2364F4280BC78164637F42A22B4EF3E2C098C95A/",
-    },
-    spheres = {
-        name = "engineFactionSpheres",
-        url = STEAM_UGC .. "14375217186998151882/D28F8D852E3E29D956F22DCD1CEB75A3793455C9/",
-    },
+local PORTRAIT_ART = {
+    sigrith = "15787530899577410035/F7AB567F5FE4B5C2EB976747D866887A191E45D1/",
+    auric = "14084707969204197928/7140F6B8ECF7C292A6D475F2474692F97A3BB626/",
+    thundersteps = "17418171592206414474/AC7DCC04A1511275BC0B675ED70259D17A8BDCDF/",
+    ingor = "13009912180079701346/AD51F56BA4BBEB2E194DC5B81E4BECCE22D1B4A1/",
+    nartak = "11410608794407756610/5A3DE9D9DAB5A58189D3ACCC80D4E6168A5AC65D/",
+    vorendal = "14844857932140267754/C23F835D80896C3DE2648D5B079BFB15BFC63541/",
+    morrida = "11187225973673619730/4D753DC61361C7194A14FEC00009B26B73C4817E/",
+    polinore = "15598117471941833219/1995418DF6E093FF5BE7F4029FF7A78E5E3B1003/",
+    londriel = "11834313029015008008/CECE6AE78F1531F7AFE267D822FA61403D900CD8/",
+    jonru = "11223967707279896634/086FBF12F2ADC608B430E4E8CF2FBA583011954D/",
+    griza = "16070546523732854551/D9FFF1CDFEF0A80617419AEA8E9F8DCD42BCFFA1/",
+    liena = "14806027519959458076/0C11E3C909A6579B4FA007990ED72E71E1701EA8/",
 }
-local FACTION_ICON_ORDER = { "throne", "fallen", "primal", "spheres" }
--- a row's name cell was 260 wide; two icon slots of 22 and the layout's spacing of 4 come out of it
-local ICON_SLOT_WIDTH = 22
-local SEEKER_NAME_WIDTH = 260 - 2 * (ICON_SLOT_WIDTH + 4)
+local BADGE_ART = {
+    sigrith = "13664591703012575574/89D47877A873B97B818B38D1B75F4B190E6BF7F5/",
+    auric = "17539752375840981421/E32000E0692BB22F06BF0E0E2C0ABD703A68FAC5/",
+    thundersteps = "9663979020629977339/C668B6FCCC5A647E09AD6EC47BE97087F7A333B1/",
+    ingor = "16510915468776876637/03B6AB9D354BEB7065E53E2BE05B8238F7951D9C/",
+    nartak = "11265248004485300851/EF3E5A037F7B455B86884640A9158794170892E3/",
+    vorendal = "12953696427968323508/C9ECC00F77FAF19C67EE73B98E94118A2295B127/",
+    morrida = "12398683699476081997/8B2F59E5C4E8336EEC1A48DFEB4DAD4E9A4B904B/",
+    polinore = "12913482274941882476/128A14AD691801049FEB8348E86F50DDC7DA6954/",
+    londriel = "17093894922613194745/1EF26996ED047C1626A980F2DF4080822C2E78E7/",
+    jonru = "16347665255822591298/031B6DD05FC8D36FC0EA66510A8055EBBFB25B8F/",
+    griza = "17670400551614101527/90545ECA407E8AC18B8BCF5D77335E785F6C9251/",
+    liena = "17073747285916790109/6D4F323F0E98274301373356890B25CDDBF3D9FA/",
+}
+-- Liena's badge is the one on her Seeker card, Kar-Mamok ("Liena, Who Dreams" is her Legacy and has none).
+-- the tile of the "use the Deck Importer" choice (key "none"); drawn for the engine
+local CUSTOM_DECK_ART = "16664897575394896528/7D73B1B8CEE476A4EA4507EDD4D04AE2E7C0B330/"
+local TILE_SIZE = 84
+local TILE_GAP = 6
+local TILE_FRAME = 3
+local TILE_BADGE = 26
+-- a tile's frame and its portrait's tints (normal|hover|pressed|disabled): unpicked, picked for Red, for Blue
+local FRAME_IDLE = "#2a2a40"
+local FRAME_SIDE = { red = "#FF4444", blue = "#4488FF" }
+local TINT_IDLE = "#B4B4B4|#FFFFFF|#8C8C8C|#B4B4B488"
+local TINT_PICKED = "#FFFFFF|#FFFFFF|#C8C8C8|#FFFFFF88"
+-- the pop-out over the portrait under the pointer: the portrait at POP_ART, a frame, a name plate under it
+local POP_ART = 150
+local POP_FRAME = 3
+local POP_PLATE = 40
+local PANEL_PAD = 16
+local NAME_HINT = "Pick a Seeker"
+local NAME_HINT_COLOR = "#888888"
+local CUSTOM_DECK_NAME = "Custom deck (Deck Importer)"
+local ART_KEYS = {}
+for key in pairs(PORTRAIT_ART) do
+    ART_KEYS[#ART_KEYS + 1] = key
+end
+table.sort(ART_KEYS)
 
 -- Build a lookup from key to SEEKER_LIST entry
 local SEEKER_BY_KEY = {}
@@ -260,9 +250,6 @@ local MODEL_CONFIG = {
 }
 
 -- Button color presets for seeker selection
-local BTN_UNSELECTED = "#3a3a3a|#5a5a5a|#2a2a2a|#3a3a3a88"
-local BTN_RED = "#8B2222|#A33333|#6B1111|#8B222288"
-local BTN_BLUE = "#22448B|#3355A3|#11336B|#22448B88"
 
 -- How long the relic-display settle hop waits between attempts, and how many
 -- attempts it gets, before it gives up and says so. See the hop in
@@ -2042,17 +2029,22 @@ end
 -- Seeker selection UI
 -- ============================================================
 
----The seeker menu's faction icons as custom UI assets: `{ name, url }` rows in a fixed order.
+---The seeker menu's art as custom UI assets: `{ name, url }` rows in a fixed order (portraits, badges, the
+---custom-deck tile).
 ---@return table[]
 function Setup.faction_assets()
     local out = {}
-    for _, key in ipairs(FACTION_ICON_ORDER) do
-        out[#out + 1] = { name = FACTION_ICONS[key].name, url = FACTION_ICONS[key].url }
+    for _, key in ipairs(ART_KEYS) do
+        out[#out + 1] = { name = "engineSeekerPortrait_" .. key, url = STEAM_UGC .. PORTRAIT_ART[key] }
     end
+    for _, key in ipairs(ART_KEYS) do
+        out[#out + 1] = { name = "engineSeekerBadge_" .. key, url = STEAM_UGC .. BADGE_ART[key] }
+    end
+    out[#out + 1] = { name = "engineSeekerTile_custom", url = STEAM_UGC .. CUSTOM_DECK_ART }
     return out
 end
 
----Make sure the save's custom UI assets hold the faction icons. Every asset already there is kept (the mod's
+---Make sure the save's custom UI assets hold the seeker menu's art. Every asset already there is kept (the mod's
 ---own Splash, Logo and banners); ours are appended, or corrected in place when the address differs. Writes
 ---only when something changed, because UI.setCustomAssets reloads the whole UI.
 ---@return boolean changed
@@ -2083,149 +2075,235 @@ function Setup.ensure_faction_assets()
     return changed
 end
 
----Build and append seeker selection panel XML to the existing UI.
-function Setup.init_ui()
-    local xml = {
-        '<Panel id="seekerPanel"',
-        -- 12 seekers in five faction groups need 643 (spec/s225_jonru_deck_spec.lua D2; 11 needed 612).
-        '    height="646" width="560"',
-        '    rectAlignment="MiddleCenter" offsetXY="0 30"',
-        '    color="#1a1a2eEE" outline="#4a4a6a"',
-        '    padding="10" active="false"',
-        '    allowDragging="true"',
-        '    returnToOriginalPositionWhenReleased="false">',
-        '  <VerticalLayout spacing="3">',
-        '    <Text text="SELECT YOUR SEEKERS"',
-        '        color="#FFD700" fontSize="22" fontStyle="Bold"',
-        '        alignment="MiddleCenter" preferredHeight="30" />',
-        -- Column headers
-        '    <HorizontalLayout spacing="4" preferredHeight="24">',
-        -- the same five cells as a seeker row, so RED and BLUE sit over their button columns
-        '      <Text text="" preferredWidth="22" />',
-        '      <Text text="" preferredWidth="22" />',
-        '      <Text text="" preferredWidth="208" />',
-        '      <Text text="RED" color="#FF6B6B" fontSize="16"',
-        '          fontStyle="Bold" alignment="MiddleCenter"',
-        '          preferredWidth="120" />',
-        '      <Text text="BLUE" color="#6BA3FF" fontSize="16"',
-        '          fontStyle="Bold" alignment="MiddleCenter"',
-        '          preferredWidth="120" />',
-        "    </HorizontalLayout>",
-    }
-
-    -- Build seeker rows grouped by faction
-    local current_faction = nil
-    for _, seeker in ipairs(SEEKER_LIST) do
-        if seeker.faction ~= current_faction then
-            current_faction = seeker.faction
-            local fd = FACTION_DISPLAY[current_faction]
-            table.insert(
-                xml,
-                string.format(
-                    '    <Text text="%s" color="%s" fontSize="13"'
-                        .. ' fontStyle="Bold"'
-                        .. ' alignment="MiddleLeft" preferredHeight="20" />',
-                    fd.name,
-                    fd.color
-                )
-            )
-        end
-        table.insert(xml, '    <HorizontalLayout spacing="4"' .. ' preferredHeight="28">')
-        -- two icon slots, filled or empty, so every name starts at the same place
-        for slot = 1, 2 do
-            local icon = FACTION_ICONS[(seeker.icons or {})[slot] or ""]
-            if icon then
-                table.insert(
-                    xml,
-                    string.format(
-                        '      <Image image="%s" preserveAspect="true" preferredWidth="%d" />',
-                        icon.name,
-                        ICON_SLOT_WIDTH
-                    )
-                )
-            else
-                table.insert(xml, string.format('      <Text text="" preferredWidth="%d" />', ICON_SLOT_WIDTH))
-            end
-        end
-        table.insert(
-            xml,
-            string.format(
-                '      <Text text="  %s" color="#FFFFFF" fontSize="14"'
-                    .. ' alignment="MiddleLeft" preferredWidth="%d" />',
-                seeker.name,
-                SEEKER_NAME_WIDTH
-            )
-        )
-        table.insert(
-            xml,
-            string.format(
-                '      <Button id="seekerRed_%s"'
-                    .. ' onClick="onSeekerRed_%s"'
-                    .. ' text="Select" textColor="#FFFFFF" fontSize="13"'
-                    .. ' colors="%s"'
-                    .. ' preferredWidth="120" preferredHeight="26" />',
-                seeker.key,
-                seeker.key,
-                BTN_UNSELECTED
-            )
-        )
-        table.insert(
-            xml,
-            string.format(
-                '      <Button id="seekerBlue_%s"'
-                    .. ' onClick="onSeekerBlue_%s"'
-                    .. ' text="Select" textColor="#FFFFFF" fontSize="13"'
-                    .. ' colors="%s"'
-                    .. ' preferredWidth="120" preferredHeight="26" />',
-                seeker.key,
-                seeker.key,
-                BTN_UNSELECTED
-            )
-        )
-        table.insert(xml, "    </HorizontalLayout>")
+---What a seat's name line shows for a key: the name, its colour and the badge beside it (nil = no badge).
+---@param key string|nil a seeker key, "none" (the Deck Importer), or nil (nothing picked)
+---@return string text, string color, string|nil badge
+local function name_line(key)
+    if key == "none" then
+        return CUSTOM_DECK_NAME, "#DDDDDD", "engineSeekerTile_custom"
     end
-
-    -- "Skip" row
-    table.insert(xml, '    <HorizontalLayout spacing="4"' .. ' preferredHeight="28">')
-    -- the same five cells as a seeker row (two empty icon slots), or the layout hands this row's buttons a
-    -- different share of the spare width and they come out wider than the Select buttons above
-    for _ = 1, 2 do
-        table.insert(xml, string.format('      <Text text="" preferredWidth="%d" />', ICON_SLOT_WIDTH))
+    local seeker = key and SEEKER_BY_KEY[key]
+    if not seeker then
+        return NAME_HINT, NAME_HINT_COLOR, nil
     end
+    return seeker.name, FACTION_DISPLAY[seeker.faction].color, "engineSeekerBadge_" .. key
+end
+
+---Write a seat's name line.
+---@param side string "red" or "blue"
+---@param key string|nil
+local function show_name(side, key)
+    local id = (side == "red") and "seekerRedName" or "seekerBlueName"
+    local text, color, badge = name_line(key)
+    UI.setAttribute(id, "text", text)
+    UI.setAttribute(id, "color", color)
+    if badge then
+        UI.setAttribute(id .. "Badge", "image", badge)
+    end
+    UI.setAttribute(id .. "Badge", "color", badge and "#FFFFFFFF" or "#FFFFFF00")
+end
+
+---One seat's part of the panel: its name line, then its row of portrait tiles (the twelve Seekers in menu
+---order, then the custom-deck tile).
+---@param xml string[]
+---@param side string "red" or "blue"
+local function seat_rows(xml, side)
+    local cap = (side == "red") and "Red" or "Blue"
+    table.insert(
+        xml,
+        '    <HorizontalLayout spacing="8" preferredHeight="40" childForceExpandWidth="false"'
+            .. ' childForceExpandHeight="false" childAlignment="MiddleLeft">'
+    )
     table.insert(
         xml,
         string.format(
-            "      <Text"
-                .. ' text="  (Use Deck Importer instead)"'
-                .. ' color="#999999" fontSize="14"'
-                .. ' alignment="MiddleLeft" preferredWidth="%d" />',
-            SEEKER_NAME_WIDTH
+            '      <Text text="%s" color="%s" fontSize="20" fontStyle="Bold" alignment="MiddleLeft"'
+                .. ' preferredWidth="64" preferredHeight="36" />',
+            cap:upper(),
+            (side == "red") and "#FF6B6B" or "#6BA3FF"
         )
     )
     table.insert(
         xml,
-        '      <Button id="seekerRed_none"'
-            .. ' onClick="onSeekerRed_none"'
-            .. ' text="Skip" textColor="#FFFFFF" fontSize="13"'
-            .. ' colors="'
-            .. BTN_UNSELECTED
-            .. '"'
-            .. ' preferredWidth="120" preferredHeight="26" />'
+        string.format(
+            '      <Image id="seeker%sNameBadge" image="engineSeekerTile_custom" preserveAspect="true"'
+                .. ' color="#FFFFFF00" preferredWidth="34" preferredHeight="34" />',
+            cap
+        )
     )
     table.insert(
         xml,
-        '      <Button id="seekerBlue_none"'
-            .. ' onClick="onSeekerBlue_none"'
-            .. ' text="Skip" textColor="#FFFFFF" fontSize="13"'
-            .. ' colors="'
-            .. BTN_UNSELECTED
-            .. '"'
-            .. ' preferredWidth="120" preferredHeight="26" />'
+        string.format(
+            '      <Text id="seeker%sName" text="%s" color="%s" fontSize="24" fontStyle="Bold"'
+                .. ' shadow="#000000" shadowDistance="2 -2" alignment="MiddleLeft"'
+                .. ' preferredWidth="900" preferredHeight="36" />',
+            cap,
+            NAME_HINT,
+            NAME_HINT_COLOR
+        )
     )
     table.insert(xml, "    </HorizontalLayout>")
+    table.insert(
+        xml,
+        string.format(
+            '    <HorizontalLayout spacing="%d" preferredHeight="%d" childForceExpandWidth="false"'
+                .. ' childForceExpandHeight="false" childAlignment="MiddleCenter">',
+            TILE_GAP,
+            TILE_SIZE
+        )
+    )
+    local inner = TILE_SIZE - 2 * TILE_FRAME
+    local function tile(key, image, badge)
+        table.insert(
+            xml,
+            string.format(
+                '      <Panel id="seeker%sTile_%s" preferredWidth="%d" preferredHeight="%d" color="%s">',
+                cap,
+                key,
+                TILE_SIZE,
+                TILE_SIZE,
+                FRAME_IDLE
+            )
+        )
+        table.insert(
+            xml,
+            string.format(
+                '        <Button id="seeker%s_%s" onClick="onSeeker%s_%s" onMouseEnter="onSeekerHover"'
+                    .. ' onMouseExit="onSeekerHoverEnd" image="%s" colors="%s" width="%d" height="%d" />',
+                cap,
+                key,
+                cap,
+                key,
+                image,
+                TINT_IDLE,
+                inner,
+                inner
+            )
+        )
+        if badge then
+            table.insert(
+                xml,
+                string.format(
+                    '        <Image image="%s" preserveAspect="true" raycastTarget="false"'
+                        .. ' rectAlignment="LowerRight" width="%d" height="%d" />',
+                    badge,
+                    TILE_BADGE,
+                    TILE_BADGE
+                )
+            )
+        end
+        table.insert(xml, "      </Panel>")
+    end
+    for _, seeker in ipairs(SEEKER_LIST) do
+        tile(seeker.key, "engineSeekerPortrait_" .. seeker.key, "engineSeekerBadge_" .. seeker.key)
+    end
+    tile("none", "engineSeekerTile_custom", nil)
+    table.insert(xml, "    </HorizontalLayout>")
+end
 
-    -- Spacer + Start button
-    table.insert(xml, '    <Text text="" preferredHeight="6" />')
+local POP_SPACER = 66
+
+---One seat's pop-out, hidden until the pointer is on a tile of its row.
+---@param xml string[]
+---@param cap string "Red" or "Blue"
+local function pop_out(xml, cap)
+    local w = POP_ART + 2 * POP_FRAME
+    local h = POP_ART + POP_PLATE + 2 * POP_FRAME
+    table.insert(
+        xml,
+        string.format(
+            '  <Panel id="seeker%sPop" active="false" ignoreLayout="true" raycastTarget="false"'
+                .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" color="#FFFFFF">',
+            cap,
+            w,
+            h
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Image id="seeker%sPopArt" image="engineSeekerTile_custom" raycastTarget="false"'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -%d" width="%d" height="%d" />',
+            cap,
+            POP_FRAME,
+            POP_ART,
+            POP_ART
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Image id="seeker%sPopBadge" image="engineSeekerTile_custom" raycastTarget="false"'
+                .. ' rectAlignment="UpperRight" offsetXY="-%d -%d" width="44" height="44" />',
+            cap,
+            POP_FRAME,
+            POP_FRAME + POP_ART - 44
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Panel raycastTarget="false" rectAlignment="LowerCenter" offsetXY="0 %d" width="%d"'
+                .. ' height="%d" color="#0a0a12">',
+            POP_FRAME,
+            POP_ART,
+            POP_PLATE
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '      <Text id="seeker%sPopName" text="" color="#FFFFFF" fontStyle="Bold" raycastTarget="false"'
+                .. ' fontSize="15"'
+                .. ' alignment="MiddleCenter" />',
+            cap
+        )
+    )
+    table.insert(xml, "    </Panel>")
+    table.insert(xml, "  </Panel>")
+end
+
+---Where a seat's pop-out sits for a tile: centred on the tile, kept inside the panel.
+---@param side string "red" or "blue"
+---@param index number the tile's place in its row, from 0
+---@return string offsetXY from the panel's upper left corner
+local function pop_offset(side, index)
+    local tiles = #SEEKER_LIST + 1
+    local panel_w = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
+    local w = POP_ART + 2 * POP_FRAME
+    local x = PANEL_PAD + index * (TILE_SIZE + TILE_GAP) + TILE_SIZE / 2 - w / 2
+    x = math.max(4, math.min(panel_w - w - 4, x))
+    -- the rows: title 34, then per seat a name line of 40 and the tiles, spacing 6
+    local row_y = PANEL_PAD + 34 + 6 + 40 + 6 + ((side == "blue") and (TILE_SIZE + 6 + 40 + 6) or 0)
+    local y = row_y + TILE_SIZE / 2 - POP_ART / 2 - POP_FRAME
+    return string.format("%d -%d", math.floor(x + 0.5), math.floor(y + 0.5))
+end
+
+---Build the seeker selection panel XML (S231, owner's design of 2026-12-10): one row of large portraits per
+---seat. A click on a portrait picks that Seeker for the seat; the seat's name line shows the pick. The portrait
+---under the pointer pops out, larger, with its name on a plate.
+function Setup.init_ui()
+    local tiles = #SEEKER_LIST + 1
+    local width = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
+    -- title 34, two seats of 40 + TILE_SIZE, a spacer (room for the Blue row's pop-out) and START GAME 40,
+    -- spacing 6, padding 16 + 16
+    local height = 34 + 2 * (40 + TILE_SIZE) + POP_SPACER + 40 + 6 * 6 + 2 * PANEL_PAD
+    local xml = {
+        '<Panel id="seekerPanel"',
+        string.format('    height="%d" width="%d"', height, width),
+        '    rectAlignment="MiddleCenter" offsetXY="0 30"',
+        '    color="#14141fF2" outline="#4a4a6a"',
+        '    padding="16" active="false"',
+        '    allowDragging="true"',
+        '    returnToOriginalPositionWhenReleased="false">',
+        '  <VerticalLayout spacing="6" childForceExpandHeight="false">',
+        '    <Text text="SELECT YOUR SEEKERS"',
+        '        color="#FFD700" fontSize="24" fontStyle="Bold"',
+        '        alignment="MiddleCenter" preferredHeight="34" />',
+    }
+    seat_rows(xml, "red")
+    seat_rows(xml, "blue")
+    table.insert(xml, string.format('    <Text text="" preferredHeight="%d" />', POP_SPACER))
     table.insert(
         xml,
         '    <Button id="seekerConfirm"'
@@ -2233,36 +2311,83 @@ function Setup.init_ui()
             .. ' text="START GAME" textColor="#FFFFFF"'
             .. ' fontSize="18" fontStyle="Bold"'
             .. ' colors="#2d5a27|#3d7a37|#1d4a17|#2d5a2788"'
-            .. ' preferredHeight="36" />'
+            .. ' preferredHeight="40" />'
     )
-
     table.insert(xml, "  </VerticalLayout>")
+    -- after the rows, so they draw over every tile; nothing in them takes the pointer (the tile under a
+    -- pop-out must keep its hover)
+    pop_out(xml, "Red")
+    pop_out(xml, "Blue")
     table.insert(xml, "</Panel>")
-
-    local panel_xml = table.concat(xml, "\n")
-    return panel_xml
+    return table.concat(xml, "\n")
 end
+
+-- the tile under the pointer, per seat row (nil = none)
+local seeker_hover = {}
 
 ---Handle seeker selection for a player.
 ---@param player_side string "red" or "blue"
 ---@param key string Seeker key or "none"
 function Setup.select_seeker(player_side, key)
-    local btn_color = player_side == "red" and BTN_RED or BTN_BLUE
-    local prefix = player_side == "red" and "seekerRed_" or "seekerBlue_"
-    local label = player_side == "red" and "RED" or "BLUE"
+    local cap = player_side == "red" and "Red" or "Blue"
 
     -- Deselect previous
     local prev = seeker_selection[player_side]
     if prev then
-        UI.setAttribute(prefix .. prev, "colors", BTN_UNSELECTED)
-        local prev_text = prev == "none" and "Skip" or "Select"
-        UI.setAttribute(prefix .. prev, "text", prev_text)
+        UI.setAttribute("seeker" .. cap .. "Tile_" .. prev, "color", FRAME_IDLE)
+        UI.setAttribute("seeker" .. cap .. "_" .. prev, "colors", TINT_IDLE)
     end
 
     -- Select new
     seeker_selection[player_side] = key
-    UI.setAttribute(prefix .. key, "colors", btn_color)
-    UI.setAttribute(prefix .. key, "text", label)
+    UI.setAttribute("seeker" .. cap .. "Tile_" .. key, "color", FRAME_SIDE[player_side])
+    UI.setAttribute("seeker" .. cap .. "_" .. key, "colors", TINT_PICKED)
+    show_name(player_side, key)
+end
+
+---The pointer entered or left a portrait: the seat's pop-out shows that portrait, larger, over its tile, with
+---the name on a plate; on leaving it hides.
+---@param id string the portrait's id, "seekerRed_<key>" or "seekerBlue_<key>"
+---@param entered boolean
+function Setup.hover_seeker(id, entered)
+    local cap, key = tostring(id):match("^seeker(%a+)_(%w+)$")
+    if not key or (cap ~= "Red" and cap ~= "Blue") or not (key == "none" or SEEKER_BY_KEY[key]) then
+        return
+    end
+    local side = (cap == "Red") and "red" or "blue"
+    local pop = "seeker" .. cap .. "Pop"
+    if entered then
+        local index = #SEEKER_LIST
+        for i, seeker in ipairs(SEEKER_LIST) do
+            if seeker.key == key then
+                index = i - 1
+            end
+        end
+        local text, color, badge = name_line(key)
+        seeker_hover[side] = key
+        UI.setAttribute(
+            pop .. "Art",
+            "image",
+            (key == "none") and "engineSeekerTile_custom" or "engineSeekerPortrait_" .. key
+        )
+        UI.setAttribute(pop .. "Badge", "image", badge)
+        UI.setAttribute(pop .. "Badge", "color", (key == "none") and "#FFFFFF00" or "#FFFFFFFF")
+        -- "Londriel, Spellwarden": the name, then the epithet smaller on a second line
+        local first, epithet = text:match("^(.-), (.+)$")
+        if key == "none" then
+            text = "Custom deck"
+        elseif first then
+            text = first .. "\n<size=11>" .. epithet .. "</size>"
+        end
+        UI.setAttribute(pop .. "Name", "text", text)
+        UI.setAttribute(pop .. "Name", "color", color)
+        UI.setAttribute(pop, "offsetXY", pop_offset(side, index))
+        UI.setAttribute(pop, "active", "true")
+    elseif seeker_hover[side] == key then
+        -- a late "left" for a tile the pointer has already moved on from changes nothing
+        seeker_hover[side] = nil
+        UI.setAttribute(pop, "active", "false")
+    end
 end
 
 ---S81 (BOT-c): give every BOT seat that has no seeker ("none" or nothing
@@ -3653,6 +3778,14 @@ end
 
 _G["onSeekerBlue_none"] = function()
     Setup.select_seeker("blue", "none")
+end
+
+function onSeekerHover(_, _, id)
+    Setup.hover_seeker(id, true)
+end
+
+function onSeekerHoverEnd(_, _, id)
+    Setup.hover_seeker(id, false)
 end
 
 function onConfirmSeekers()
