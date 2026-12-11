@@ -1548,3 +1548,8 @@ The landing menu, 2026-12-11 (owner: "display only things we support, with some 
   and declared the same two ways as the seeker menu's art. Every card carries its words on a dark strip, so it
   reads when a picture has not loaded.
 - Spec s233. Seen live: both pages, Back, and Play vs Friend opening the Seeker picker.
+- Music: the trailers' theme (made with ElevenLabs), a copy 9 dB quieter on the owner's Steam Cloud
+  (`UI_Engine.MENU_MUSIC_URL`). TTS has one music player for the table and no volume call, so the file is quiet and
+  the "Music: on/off" button is for everyone. It plays while the landing menu is open and pauses when a game starts
+  (`UI_Engine.menu_music_sync`; heard state read live: Play on the menu, Pause after Play vs Friend).
+- Not built: a "Claude app detected" line on the Hard card. The game learns of the connector only when it pairs.

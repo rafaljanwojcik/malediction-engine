@@ -85,6 +85,41 @@ describe("S233 landing menu", function()
         assert.is_truthy(table.concat(writes, "\n"):find("engineLandingHome.active=true", 1, true))
     end)
 
+    it("L7. the music plays while the menu is open, pauses when it closes, and the switch turns it off", function()
+        local log = {}
+        local mp = {
+            setCurrentAudioclip = function(c)
+                log[#log + 1] = "clip " .. c.url
+            end,
+            play = function()
+                log[#log + 1] = "play"
+            end,
+            pause = function()
+                log[#log + 1] = "pause"
+            end,
+        }
+        rawset(_G, "MusicPlayer", mp)
+        UI_Engine.menu_music_on, UI_Engine._menu_music_playing = true, false
+        UI_Engine.set_vs_bot_menu(true)
+        UI_Engine.set_vs_bot_menu(true)
+        assert.are.same({ "clip " .. UI_Engine.MENU_MUSIC_URL, "play" }, log)
+        assert.is_true(mp.repeat_track)
+        UI_Engine.set_vs_bot_menu(false)
+        assert.are.equal("pause", log[3])
+        UI_Engine.set_vs_bot_menu(true)
+        assert.are.equal("play", log[5])
+        _G.onLandingMusic()
+        assert.are.equal("pause", log[6])
+        assert.is_truthy(table.concat(writes, "\n"):find("engineLandingMusicBtn.text=Music: off", 1, true))
+        UI_Engine.set_vs_bot_menu(false)
+        UI_Engine.set_vs_bot_menu(true)
+        assert.are.equal(6, #log)
+        _G.onLandingMusic()
+        assert.are.equal("play", log[8])
+        rawset(_G, "MusicPlayer", nil)
+        UI_Engine._menu_music_playing = false
+    end)
+
     it("L6. Learn and Friend call the same starts the old buttons did", function()
         local calls = {}
         local old_t, old_v = rawget(_G, "setupTutorial"), rawget(_G, "setupVeteran")

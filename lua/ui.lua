@@ -1080,6 +1080,10 @@ local ENGINE_XML = [[
     </Panel>
     <Text id="engineLandingFoot" text="New: Nar'Tak Bluebane and Mad Jonru, Starving Maw" color="#A09890"
         fontSize="15" rectAlignment="LowerCenter" offsetXY="0 22" height="24" alignment="MiddleCenter" />
+    <Button id="engineLandingMusicBtn" text="Music: on" onClick="onLandingMusic"
+        tooltip="The menu music, on or off (for everyone at the table)"
+        rectAlignment="LowerLeft" offsetXY="24 16" width="130" height="36"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="16" />
     <Button id="engineLandingAboutBtn" text="About" onClick="onEngineAboutOpen"
         tooltip="What the rules engine is, and how to use it"
         rectAlignment="LowerRight" offsetXY="-24 16" width="100" height="36"
@@ -1763,9 +1767,48 @@ function UI_Engine.set_vs_bot_menu(active)
     -- mainMenu; the old vs-bot panel stays declared and hidden.
     UI.setAttribute("engineVsBotMenu", "active", "false")
     UI.setAttribute("engineLanding", "active", active and "true" or "false")
+    UI_Engine.landing_open = active and true or false
     if active then
         UI_Engine.landing_page("home")
     end
+    UI_Engine.menu_music_sync()
+end
+
+-- The menu music: the theme of the trailers (made with ElevenLabs), a quieter copy on the owner's Steam Cloud.
+-- TTS has one music player for the whole table and no volume call, so the file itself is quiet and the switch
+-- is for everyone. It plays while the landing menu is open and pauses when a game starts.
+UI_Engine.MENU_MUSIC_URL =
+    "https://steamusercontent-a.akamaihd.net/ugc/10102097974421717826/106A1F54C250DCADABF15E3B2FE5F835A1185495/"
+UI_Engine.menu_music_on = true
+UI_Engine.landing_open = true -- the XML declares the landing menu open
+UI_Engine._menu_music_playing = false
+
+---Play or pause the menu music to match: the landing menu open and the switch on.
+---@return boolean playing
+function UI_Engine.menu_music_sync()
+    local want = UI_Engine.landing_open == true and UI_Engine.menu_music_on == true
+    local mp = rawget(_G, "MusicPlayer")
+    if mp ~= nil and want ~= UI_Engine._menu_music_playing then
+        local ok = pcall(function()
+            if want then
+                mp.setCurrentAudioclip({ url = UI_Engine.MENU_MUSIC_URL, title = "Malediction: menu theme" })
+                mp.repeat_track = true
+                mp.play()
+            else
+                mp.pause()
+            end
+        end)
+        if ok then
+            UI_Engine._menu_music_playing = want
+        end
+    end
+    return UI_Engine._menu_music_playing
+end
+
+_G.onLandingMusic = function(_player)
+    UI_Engine.menu_music_on = not UI_Engine.menu_music_on
+    UI_Engine.menu_set_attr("engineLandingMusicBtn", "text", UI_Engine.menu_music_on and "Music: on" or "Music: off")
+    UI_Engine.menu_music_sync()
 end
 
 ---The landing menu's page: "home" (the three ways to play) or "bots" (the levels).
@@ -1838,6 +1881,8 @@ end
 ---`EngineMode.refresh_ui` calls this with `EngineMode.enabled`.
 ---@param enabled boolean
 function UI_Engine.set_engine_switch(enabled)
+    -- every load paints the switch: the moment to start the menu music when the landing menu is up
+    UI_Engine.menu_music_sync()
     local key = (enabled == true) and "on" or "off"
     local layout = UI_Engine.ENGINE_SWITCH_LAYOUT[key]
     UI_Engine.menu_set_attr("engineSwitchBtn", "text", UI_Engine.ENGINE_SWITCH_TEXT[key])
