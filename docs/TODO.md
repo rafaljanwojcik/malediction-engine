@@ -27,6 +27,10 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   suite 190/190. After it: loaded from the Workshop list, Nar'Tak against Mad Jonru picked with real clicks, both
   decks unpacked, "Setup ready". The connector for it is GitHub release v0.2.0, published the same evening. Not
   done by this session: the change note on the Steam page.
+- The Workshop item was uploaded again on 2026-12-11 at 19:54 (built from main `7414b00`): Hard is the highlighted
+  level, and its pairing panel has the "Need help?" block. No connector change (v0.2.0 stays). Before it: the full
+  suite 17,230/0 and the in-game suite 190/190. After it: loaded from the Workshop list, Nar'Tak against Mad Jonru,
+  both decks ready, "Setup ready". Not checked: copying an address out of the help block's text fields.
 - GitHub release `v0.1.0` (2026-12-07) carries the Hard opponent's installer: `malediction.mcpb` and
   `Install-on-Windows.cmd`.
 - The release trailer, the release overview and the bots trailer were re-cut on 2026-12-07 (online 1v1, the Hard
