@@ -1003,7 +1003,7 @@ local ENGINE_XML = [[
             </Panel>
             <Button id="engineLandingLearnBtn" onClick="onLandingLearn"
                 tooltip="A game against the Easy bot with a tip for every step"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingFriend" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="0 -20">
             <Image image="engineMenu_friend" raycastTarget="false" />
@@ -1015,7 +1015,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingFriendBtn" onClick="onLandingFriend" tooltip="A 1v1 Clash game for two players"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingBot" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="360 -20">
             <Image image="engineMenu_bot" raycastTarget="false" />
@@ -1027,7 +1027,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingBotBtn" onClick="onLandingBots" tooltip="Choose an opponent: Easy, Normal or Hard"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
     </Panel>
     <Panel id="engineLandingBots" active="false">
@@ -1043,7 +1043,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingEasyBtn" onClick="setupVsBotEasy" tooltip="Start a game against the Easy bot"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingNormal" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="0 -20">
             <Panel color="#1E191BF2" raycastTarget="false" />
@@ -1057,7 +1057,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingNormalBtn" onClick="setupVsBotHard" tooltip="Start a game against the Normal bot"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingHard" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="360 -20">
             <Panel color="#2A2416F2" outline="#F0C85A" outlineSize="3 3" raycastTarget="false" />
@@ -1072,7 +1072,7 @@ local ENGINE_XML = [[
             </Panel>
             <Button id="engineLandingHardBtn" onClick="setupVsAgent"
                 tooltip="Play against Claude: pair the Claude desktop app with the code it shows"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Button id="engineLandingBackBtn" text="Back" onClick="onLandingHome"
             rectAlignment="UpperLeft" offsetXY="24 -24" width="110" height="40"
