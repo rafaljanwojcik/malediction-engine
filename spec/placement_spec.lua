@@ -1062,7 +1062,7 @@ describe("Placement", function()
                 assert.are.equal(4, #last_lines) -- two lines per husk: band + edge
                 -- Alpha 0.5 sentinel — halo color is the only line type with 4
                 -- color components.
-                assert.are.equal(0.22, last_lines[1].color[4]) -- the band; the edge follows it
+                assert.are.equal(0.35, last_lines[1].color[4]) -- the band; the edge follows it
             end)
 
             it("refreshes when a husk is removed", function()
@@ -1086,7 +1086,7 @@ describe("Placement", function()
                 Placement._hide_keepout_lines()
                 assert.is_true(Placement._halos_visible)
                 assert.are.equal(2, #last_lines) -- two lines per husk: band + edge
-                assert.are.equal(0.22, last_lines[1].color[4]) -- the band; the edge follows it
+                assert.are.equal(0.35, last_lines[1].color[4]) -- the band; the edge follows it
             end)
 
             it("Placement.reset clears both visibility flags", function()
@@ -1148,8 +1148,8 @@ describe("Placement", function()
                         end
                     end
                 end
-                assert.is_true(math.abs(on_alpha - 0.35) < 0.001, tostring(on_alpha))
-                assert.is_true(math.abs(off_alpha - 0.22) < 0.001, tostring(off_alpha))
+                assert.is_true(math.abs(on_alpha - 0.48) < 0.001, tostring(on_alpha))
+                assert.is_true(math.abs(off_alpha - 0.35) < 0.001, tostring(off_alpha))
             end)
 
             it("halo radius equals HUSK_BASE_RADIUS + HUSK_CLAIM_RANGE (rim-to-rim)", function()

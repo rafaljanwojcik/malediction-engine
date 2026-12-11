@@ -455,7 +455,7 @@ local HALO_COLOR = { 1, 0.85, 0.2, 0.5 } -- gold, alpha 0.5 (off-terrain default
 local HALO_THICKNESS = 0.4 -- the band
 local HALO_EDGE_THICKNESS = 0.08
 local HALO_EDGE_ALPHA = 0.8 -- clearly stronger than the band, not a hard bright ring
-local HALO_BAND_ALPHA = 0.22
+local HALO_BAND_ALPHA = 0.35
 -- The colour says what would happen in the end phase: gold = no unit is
 -- near; green = a unit here can claim; red = units are here and none can (an
 -- enemy is near too, or the unit is engaged, carries a relic, has Clumsy or
