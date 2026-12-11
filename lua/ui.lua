@@ -1777,8 +1777,10 @@ end
 -- The menu music: the theme of the trailers (made with ElevenLabs), a quieter copy on the owner's Steam Cloud.
 -- TTS has one music player for the whole table and no volume call, so the file itself is quiet and the switch
 -- is for everyone. It plays while the landing menu is open and pauses when a game starts.
+-- The file is OGG: the MP3 copy froze the game for good when it reached its end (measured live three times,
+-- from the Steam Cloud and from disk; a 15 s cut of it did not, and the OGG plays through and loops).
 UI_Engine.MENU_MUSIC_URL =
-    "https://steamusercontent-a.akamaihd.net/ugc/10102097974421717826/106A1F54C250DCADABF15E3B2FE5F835A1185495/"
+    "https://steamusercontent-a.akamaihd.net/ugc/17656347793283324656/238C650A5C2F4FD3233EFA034B9E6CABDDABBAE8/"
 UI_Engine.menu_music_on = true
 UI_Engine.MENU_MUSIC_LOAD_DELAY_S = 2
 UI_Engine.landing_open = true -- the XML declares the landing menu open
