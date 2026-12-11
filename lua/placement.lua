@@ -1134,20 +1134,25 @@ function Placement._register_event_handlers()
     end
     -- The ring's colour follows the units: repaint when one moves, arrives,
     -- dies or ends its activation, and when the phase changes.
-    local repaint_on =
-        { "on_move_resolved", "on_unit_deployed", "on_unit_defeated", "on_activation_end", "on_phase_change" }
+    -- Written out one by one, with literal event names: s198's census of
+    -- handlers refuses a registration through a variable name.
+    local function repaint()
+        pcall(Placement._refresh_contested_halos)
+    end
     if Events.off then
         Events.off("placement_halo_spawn")
         Events.off("placement_halo_remove")
-        for _, name in ipairs(repaint_on) do
-            Events.off("placement_halo_" .. name)
-        end
+        Events.off("placement_halo_move")
+        Events.off("placement_halo_deploy")
+        Events.off("placement_halo_defeat")
+        Events.off("placement_halo_activation_end")
+        Events.off("placement_halo_phase")
     end
-    for _, name in ipairs(repaint_on) do
-        Events.on(name, function()
-            pcall(Placement._refresh_contested_halos)
-        end, { source_id = "placement_halo_" .. name, priority = 9 })
-    end
+    Events.on("on_move_resolved", repaint, { source_id = "placement_halo_move", priority = 9 })
+    Events.on("on_unit_deployed", repaint, { source_id = "placement_halo_deploy", priority = 9 })
+    Events.on("on_unit_defeated", repaint, { source_id = "placement_halo_defeat", priority = 9 })
+    Events.on("on_activation_end", repaint, { source_id = "placement_halo_activation_end", priority = 9 })
+    Events.on("on_phase_change", repaint, { source_id = "placement_halo_phase", priority = 9 })
     Events.on("on_husk_spawned", function()
         Placement._refresh_contested_halos()
     end, { source_id = "placement_halo_spawn", priority = 1 })
