@@ -914,7 +914,7 @@ local ENGINE_XML = [[
         <VerticalLayout id="engineVsBotBlock"
             spacing="4"
             childForceExpandHeight="false"
-            preferredHeight="138"
+            preferredHeight="162"
             active="false">
         <Text id="engineVsBotMenuTitle"
             text="Clash vs Bot (you are Red)"
@@ -937,18 +937,24 @@ local ENGINE_XML = [[
                 tooltip="The standard bot: weighs exact odds, mastery and husks"
                 onClick="setupVsBotHard"
                 textColor="Black"
-                colors="#6AA8F0|#8CC0FF|#4C8AC8|#6AA8F088"
-                fontStyle="Bold"
-                fontSize="24" />
-            <Button id="engineVsBotHardBtn"
-                text="Hard"
-                tooltip="A chat agent plays Blue: pair it with the code it shows"
-                onClick="setupVsAgent"
-                textColor="Black"
                 colors="#3A6E9E|#5582B8|#2C5A84|#3A6E9E88"
                 fontStyle="Bold"
                 fontSize="22" />
+            <Button id="engineVsBotHardBtn"
+                text="Hard"
+                tooltip="Play against Claude: pair the Claude desktop app with the code it shows"
+                onClick="setupVsAgent"
+                textColor="Black"
+                colors="#6AA8F0|#8CC0FF|#4C8AC8|#6AA8F088"
+                fontStyle="Bold"
+                fontSize="24" />
         </HorizontalLayout>
+        <Text id="engineVsBotHardNote"
+            text="Hard: play against Claude (needs the Claude desktop app, 2 min setup)"
+            color="#F0C85A"
+            fontSize="13"
+            alignment="MiddleCenter"
+            preferredHeight="20" />
         <Button id="engineTutorialBtn"
             text="Tutorial: a guided first game"
             tooltip="Learn to play: a game against the Easy bot with a tip for every step"
@@ -1060,7 +1066,7 @@ local ENGINE_XML = [[
      it draws over the mod menu. ASCII only, and no double hyphen here. -->
 <Panel id="engineAgentPanel"
     width="520"
-    height="250"
+    height="300"
     rectAlignment="MiddleCenter"
     offsetXY="0 40"
     color="#211e1fF2"
@@ -1113,6 +1119,40 @@ local ENGINE_XML = [[
                 fontStyle="Bold"
                 fontSize="18" />
         </HorizontalLayout>
+        <HorizontalLayout preferredHeight="38" childForceExpandWidth="false" childAlignment="MiddleCenter">
+            <Button id="engineAgentHelpBtn"
+                text="Need help?"
+                tooltip="Step by step: how to set up the Hard opponent"
+                onClick="onAgentHelpToggle"
+                textColor="Black"
+                colors="#F0C85A|#FFD978|#C9A23A|#F0C85A88"
+                fontStyle="Bold"
+                fontSize="17"
+                preferredWidth="240" />
+        </HorizontalLayout>
+        <VerticalLayout id="engineAgentHelp"
+            spacing="5"
+            childForceExpandHeight="false"
+            preferredHeight="250"
+            active="false">
+            <Text text="1. Download the connector. Copy this link into your browser:"
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
+            <InputField id="engineAgentHelpLink"
+                text="https://github.com/rafaljanwojcik/malediction-engine/releases/latest"
+                readOnly="true" textColor="#000000" fontSize="14" preferredHeight="30" />
+            <Text text="2. Open malediction.mcpb with the Claude desktop app (on Windows: double-click
+Install-on-Windows.cmd). Click Install, then quit Claude completely and start it again."
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="60" />
+            <Text text="3. In Claude, write:  Play Malediction with me in Tabletop Simulator"
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
+            <Text text="4. Claude writes a 6-digit code. Type it above and press Pair."
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
+            <Text text="A video of these steps:"
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
+            <InputField id="engineAgentHelpVideo"
+                text="https://youtu.be/o2YHRmCs1BA?t=44"
+                readOnly="true" textColor="#000000" fontSize="14" preferredHeight="30" />
+        </VerticalLayout>
     </VerticalLayout>
 </Panel>
 
@@ -1614,7 +1654,7 @@ UI_Engine.ENGINE_SWITCH_TEXT = {
 -- Panel geometry. Top edge = offset + height / 2 = -179 in both states, just
 -- under the mod's mainMenu (see the S81 / S87 / S95 comment on the XML).
 UI_Engine.ENGINE_SWITCH_LAYOUT = {
-    on = { height = 190, offset = -274, textColor = "Black", colors = "#C9A23A|#E0BA52|#A8862C|#C9A23A88" },
+    on = { height = 214, offset = -286, textColor = "Black", colors = "#C9A23A|#E0BA52|#A8862C|#C9A23A88" },
     off = { height = 48, offset = -203, textColor = "#C8C0B8", colors = "#4A4446|#5E5759|#3A3537|#4A444688" },
 }
 
