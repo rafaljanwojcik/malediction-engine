@@ -106,6 +106,7 @@ describe("S233 landing menu", function()
         assert.is_true(mp.repeat_track)
         UI_Engine.set_vs_bot_menu(false)
         assert.are.equal("pause", log[3])
+        assert.is_false(mp.repeat_track)
         UI_Engine.set_vs_bot_menu(true)
         assert.are.equal("play", log[5])
         _G.onLandingMusic()
@@ -116,6 +117,38 @@ describe("S233 landing menu", function()
         assert.are.equal(6, #log)
         _G.onLandingMusic()
         assert.are.equal("play", log[8])
+        rawset(_G, "MusicPlayer", nil)
+        UI_Engine._menu_music_playing = false
+    end)
+
+    it("L8. a load starts the music only after a delay, and not when the menu closed meanwhile", function()
+        local log, timers = {}, {}
+        rawset(_G, "MusicPlayer", {
+            setCurrentAudioclip = function() end,
+            play = function()
+                log[#log + 1] = "play"
+            end,
+            pause = function()
+                log[#log + 1] = "pause"
+            end,
+        })
+        local old_wait = rawget(_G, "Wait")
+        rawset(_G, "Wait", {
+            time = function(fn, s)
+                timers[#timers + 1] = { fn, s }
+            end,
+        })
+        UI_Engine.menu_music_on, UI_Engine._menu_music_playing, UI_Engine.landing_open = true, false, true
+        UI_Engine.set_engine_switch(true)
+        assert.are.equal(0, #log)
+        assert.are.equal(UI_Engine.MENU_MUSIC_LOAD_DELAY_S, timers[1][2])
+        UI_Engine.set_vs_bot_menu(false) -- a game in progress closes the menu during the load
+        timers[1][1]()
+        assert.are.equal(0, #log)
+        UI_Engine.landing_open = true
+        timers[1][1]()
+        assert.are.same({ "play" }, log)
+        rawset(_G, "Wait", old_wait)
         rawset(_G, "MusicPlayer", nil)
         UI_Engine._menu_music_playing = false
     end)

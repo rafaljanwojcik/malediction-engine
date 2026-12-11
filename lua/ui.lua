@@ -1780,6 +1780,7 @@ end
 UI_Engine.MENU_MUSIC_URL =
     "https://steamusercontent-a.akamaihd.net/ugc/10102097974421717826/106A1F54C250DCADABF15E3B2FE5F835A1185495/"
 UI_Engine.menu_music_on = true
+UI_Engine.MENU_MUSIC_LOAD_DELAY_S = 2
 UI_Engine.landing_open = true -- the XML declares the landing menu open
 UI_Engine._menu_music_playing = false
 
@@ -1796,6 +1797,7 @@ function UI_Engine.menu_music_sync()
                 mp.play()
             else
                 mp.pause()
+                mp.repeat_track = false -- the Tutorial's voice clips play once
             end
         end)
         if ok then
@@ -1881,8 +1883,14 @@ end
 ---`EngineMode.refresh_ui` calls this with `EngineMode.enabled`.
 ---@param enabled boolean
 function UI_Engine.set_engine_switch(enabled)
-    -- every load paints the switch: the moment to start the menu music when the landing menu is up
-    UI_Engine.menu_music_sync()
+    -- Every load paints the switch: the moment to start the menu music when the landing menu is up. Two seconds
+    -- later, so a save loaded in the middle of a game has closed the menu first and no music starts in a game.
+    local wait = rawget(_G, "Wait")
+    if wait ~= nil and UI_Engine.landing_open == true and not UI_Engine._menu_music_playing then
+        pcall(function()
+            wait.time(UI_Engine.menu_music_sync, UI_Engine.MENU_MUSIC_LOAD_DELAY_S)
+        end)
+    end
     local key = (enabled == true) and "on" or "off"
     local layout = UI_Engine.ENGINE_SWITCH_LAYOUT[key]
     UI_Engine.menu_set_attr("engineSwitchBtn", "text", UI_Engine.ENGINE_SWITCH_TEXT[key])
