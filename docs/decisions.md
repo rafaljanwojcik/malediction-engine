@@ -1518,7 +1518,8 @@ Player feedback before the release, 2026-12-11.
 - **Not changed: a claim by an engaged unit.** The report: a unit on a husk in contact with an enemy that is not
   near the husk could not claim. That is the rule (RB p16: the unit must not be engaged). The table now shows it: see the husk halo below.
 - **Husk halo: an edge and a band, coloured by what the end phase would do** (owner's design, same day). Each husk
-  has a thin strong line whose outer rim is the claim range (husk radius + 1 in) and a soft band inside it. The
+  has a thin strong line whose outer rim is the claim range (husk radius + 1 in) and a soft fill over the whole
+  circle, drawn just above the board so the husk's base covers it. The
   old halo was one 0.4-wide band centred on the range, half of it outside. Gold: no unit near. Green: a unit
   there can claim. Red: units are there and none can (an enemy is near too, or the unit is engaged, carries a
   relic, has Clumsy or has no line of effect). The state is `Placement.husk_halo_state`, read from

@@ -1140,7 +1140,7 @@ describe("Placement", function()
                     -- Off-terrain center is (10,_,10), first point ≈ (11.4,_,10).
                     -- Each husk has two lines: the soft band (read here, by its width) and the edge.
                     local first_x = ln.points[1][1]
-                    if ln.thickness == 0.4 then
+                    if ln.thickness > 0.2 then
                         if first_x < 5 then
                             on_alpha = ln.color[4]
                         else

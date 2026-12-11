@@ -63,6 +63,10 @@ describe("S232 husk halo", function()
         local range = Endgame.husk_radius(State.husks[hid]) + Config.HUSK_CLAIM_RANGE
         assert.is_true(math.abs(radius(edge) + edge.thickness / 2 - range) < 0.001)
         assert.is_true(radius(band) + band.thickness / 2 <= range + 0.001, "the band lies inside the range")
+        assert.is_true(math.abs(radius(band) - band.thickness / 2) < 0.001, "and fills the circle to its centre")
+        assert.is_true(band.points[1][2] < 1.3, "the fill lies just above the board: under the husk's base")
+        assert.is_true(math.abs(edge.points[1][2] - band.points[1][2]) < 0.05, "the edge at the same height")
+        assert.are.equal(#edge.points - 1, #band.points, "the band has no repeated closing point (a seam in TTS)")
     end)
 
     it("H2. a unit that can claim: green and thicker", function()

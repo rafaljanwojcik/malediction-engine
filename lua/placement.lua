@@ -450,9 +450,13 @@ end
 local KEEPOUT_Y = 1.6
 local KEEPOUT_COLOR = { 1, 0.35, 0.35 }
 local KEEPOUT_THICKNESS = 0.12
-local HALO_Y = 1.4
+-- The fill lies just above what the husk stands on and inside the husk's own
+-- base, so the base covers it and is not tinted (owner's call). Measured live
+-- 2026-12-11: the battlefield's top is y = 1.15 and a terrain piece is 0.10
+-- thick.
+local HALO_FILL_Y = 1.17
+local HALO_FILL_Y_ON_TERRAIN = 1.27
 local HALO_COLOR = { 1, 0.85, 0.2, 0.5 } -- gold, alpha 0.5 (off-terrain default)
-local HALO_THICKNESS = 0.4 -- the band
 local HALO_EDGE_THICKNESS = 0.08
 local HALO_EDGE_ALPHA = 0.8 -- clearly stronger than the band, not a hard bright ring
 local HALO_BAND_ALPHA = 0.35
@@ -1007,13 +1011,25 @@ function Placement._build_contested_halo_lines()
             -- A line is drawn centred on its radius: pull each one in by half
             -- its width so the edge's OUTER rim sits exactly on the range and
             -- the band fills the space inside it.
+            -- The band fills the whole circle, under the husk too (owner's
+            -- call): one wide line at half the radius. Its closing point is
+            -- dropped: `loop` closes the ring, and the repeated point made a
+            -- zero-length segment that TTS drew as a darker seam.
+            local fill_y = on_terrain and HALO_FILL_Y_ON_TERRAIN or HALO_FILL_Y
+            local band_line = _circle_line(cx, cz, r / 2, HALO_SEGMENTS, band, r, fill_y)
+            table.remove(band_line.points)
+            table.insert(lines, band_line)
             table.insert(
                 lines,
-                _circle_line(cx, cz, r - HALO_THICKNESS / 2, HALO_SEGMENTS, band, HALO_THICKNESS, HALO_Y)
-            )
-            table.insert(
-                lines,
-                _circle_line(cx, cz, r - HALO_EDGE_THICKNESS / 2, HALO_SEGMENTS, edge, HALO_EDGE_THICKNESS, HALO_Y)
+                _circle_line(
+                    cx,
+                    cz,
+                    r - HALO_EDGE_THICKNESS / 2,
+                    HALO_SEGMENTS,
+                    edge,
+                    HALO_EDGE_THICKNESS,
+                    fill_y + 0.01
+                )
             )
         end
     end
