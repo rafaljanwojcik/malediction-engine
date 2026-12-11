@@ -526,10 +526,55 @@ end
 ---@param effect table Effect entry
 ---@param def table Definition entry
 ---@return function
+---ONE Regeneration per unit (player report, 2026-12-11: Regeneration 3 from a
+---relic and Regeneration 2 from a Revalis Penitent in range healed 5).
+---Bestow Regeneration N gives the ally "Regeneration N", and a unit that has
+---the same ability twice uses only the instance with the highest modifier
+---(game_rules.md, Replacing / Stacking Abilities). This names the one
+---instance that heals `unit_id` when it activates.
+---@param unit_id string
+---@return number level 0 when the unit has none
+---@return string|nil own_source the winning effect's source_id when the unit's OWN Regeneration wins
+---@return string|nil bestower the winning Bestow Regeneration bearer's unit id otherwise
+local function _regeneration_winner(unit_id)
+    local level, own_source, bestower = 0, nil, nil
+    for _, sid in ipairs((EffectRegistry._by_unit and EffectRegistry._by_unit[unit_id]) or {}) do
+        local eff = EffectRegistry._effects and EffectRegistry._effects[sid]
+        if eff and eff.skill_name == "Regeneration" and (eff.level or 0) > level then
+            level, own_source = eff.level, eff.source_id
+        end
+    end
+    local range = Templates.DEFINITIONS["Bestow Regeneration"].range
+    local ids = {}
+    for oid in pairs(State.units or {}) do
+        ids[#ids + 1] = oid
+    end
+    table.sort(ids) -- pairs() order is not stable; a tie goes to the same bearer on every machine
+    for _, oid in ipairs(ids) do
+        local lvl = oid ~= unit_id and EffectRegistry.has_skill(oid, "Bestow Regeneration") or false
+        if
+            lvl
+            and lvl > level
+            and Templates._target_matches(unit_id, oid, "other_allies")
+            and Movement.is_within
+            and Movement.is_within(oid, unit_id, range)
+        then
+            level, own_source, bestower = lvl, nil, oid
+        end
+    end
+    return level, own_source, bestower
+end
+
 local function _create_on_activate_handler(effect, def)
     return function(data)
         if data.unit_id ~= effect.unit_id then
             return
+        end
+        if effect.skill_name == "Regeneration" then
+            local _, own_source = _regeneration_winner(effect.unit_id)
+            if own_source ~= effect.source_id then
+                return
+            end
         end
 
         -- S71 (register D-22, game_rules section 14.4): when the emitter
@@ -639,6 +684,13 @@ local function _create_on_activate_aura_handler(effect, def)
         -- trigger). The killer stays the aura source; the damage context
         -- stays nil. A level-0 effect queues nothing (see the self handler).
         -- cap_ap stays inline: a flag-like clamp with no order stake.
+        if effect.skill_name == "Bestow Regeneration" then
+            local _, _, bestower = _regeneration_winner(data.unit_id)
+            if bestower ~= effect.unit_id then
+                return
+            end
+        end
+
         local tid = data.unit_id
         local src = effect.unit_id
         local amt = effect.level

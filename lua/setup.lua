@@ -2438,10 +2438,25 @@ function Setup.hover_seeker(id, entered)
     end
 end
 
----S81 (BOT-c): give every BOT seat that has no seeker ("none" or nothing
----picked) a random seeker other than the opposite seat's, and name it in one
----chat line. A human may still pick the bot's seeker on the panel; that pick
----is kept. Runs at the top of `Setup.confirm_seeker_selection`, before its
+---Take a seat's pick back: nothing picked, as when the menu opens.
+---@param player_side string "red" | "blue"
+function Setup.clear_seeker(player_side)
+    local cap = player_side == "red" and "Red" or "Blue"
+    local prev = seeker_selection[player_side]
+    if prev then
+        UI.setAttribute("seeker" .. cap .. "Tile_" .. prev, "color", FRAME_IDLE)
+        UI.setAttribute("seeker" .. cap .. "_" .. prev, "colors", TINT_IDLE)
+    end
+    seeker_selection[player_side] = nil
+    show_name(player_side, nil)
+end
+
+---S81 (BOT-c): give every BOT seat with nothing picked a random seeker other
+---than the opposite seat's, and name it in one chat line. A human may still
+---pick for the bot on the panel, and that pick is kept: a seeker, or the
+---custom-deck tile ("none"), which gives the bot an imported deck (player
+---report, 2026-12-11: the bot's custom-deck pick was replaced by a random
+---seeker). Runs at the top of `Setup.confirm_seeker_selection`, before its
 ---"select at least one" refusal, so a bot-vs-bot soak needs no clicks here.
 ---@return table<string, string> side -> key, for each seat it picked
 function Setup._auto_pick_bot_seekers()
@@ -2449,7 +2464,7 @@ function Setup._auto_pick_bot_seekers()
     for _, side in ipairs({ "red", "blue" }) do
         local pk = (side == "red") and "player1" or "player2"
         local cur = seeker_selection[side]
-        if State.is_bot and State.is_bot(pk) and (cur == nil or cur == "none") then
+        if State.is_bot and State.is_bot(pk) and cur == nil then
             local other = seeker_selection[(side == "red") and "blue" or "red"]
             local pool = {}
             for _, s in ipairs(SEEKER_LIST) do

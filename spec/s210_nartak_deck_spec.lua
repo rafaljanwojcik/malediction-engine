@@ -111,7 +111,7 @@ describe("S210 Nar'Tak deck: the seeker menu", function()
             end
             return real_random(a, b)
         end
-        Setup.select_seeker("blue", "none")
+        Setup.clear_seeker("blue")
         local ok, picked = pcall(Setup._auto_pick_bot_seekers)
         math.random = real_random -- luacheck: ignore 122
         assert.is_true(ok, tostring(picked))
