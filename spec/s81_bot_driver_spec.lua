@@ -195,7 +195,7 @@ describe("S81 bot driver -- the seeker auto-pick (BOT-c)", function()
     it("gives the bot seat a random seeker other than Red's, with one chat line", function()
         State.bot_players = { player2 = true }
         Setup.select_seeker("red", "sigrith")
-        Setup.select_seeker("blue", "none")
+        Setup.clear_seeker("blue")
         local picked = Setup._auto_pick_bot_seekers()
         local sel = Setup.get_seeker_selection()
         assert.are.equal("sigrith", sel.red)
@@ -206,7 +206,7 @@ describe("S81 bot driver -- the seeker auto-pick (BOT-c)", function()
         assert.are.equal(1, #lines_with("Blue (Bot) plays"))
         -- Many draws: never the opposite seat's seeker, never "none".
         for _ = 1, 60 do
-            Setup.select_seeker("blue", "none")
+            Setup.clear_seeker("blue")
             Setup._auto_pick_bot_seekers()
             local b = Setup.get_seeker_selection().blue
             assert.is_true(b ~= "sigrith" and b ~= "none" and b ~= nil, tostring(b))
@@ -219,6 +219,16 @@ describe("S81 bot driver -- the seeker auto-pick (BOT-c)", function()
         Setup.select_seeker("blue", "auric")
         Setup._auto_pick_bot_seekers()
         assert.are.equal("auric", Setup.get_seeker_selection().blue)
+    end)
+
+    it("keeps the custom-deck tile the human picked for the bot: the bot gets an imported deck", function()
+        State.bot_players = { player2 = true }
+        Setup.select_seeker("red", "none")
+        Setup.select_seeker("blue", "none")
+        local picked = Setup._auto_pick_bot_seekers()
+        assert.is_nil(picked.blue)
+        assert.are.equal("none", Setup.get_seeker_selection().blue)
+        assert.are.equal(0, #lines_with("Blue (Bot) plays"))
     end)
 
     it("never picks for a human seat", function()
@@ -238,7 +248,7 @@ describe("S81 bot driver -- the seeker auto-pick (BOT-c)", function()
         Setup.unpack_deck_box = function() end
         State.bot_players = { player2 = true }
         Setup.select_seeker("red", "sigrith")
-        Setup.select_seeker("blue", "none")
+        Setup.clear_seeker("blue")
         onConfirmSeekers()
         assert.are.equal(1, ran)
     end)

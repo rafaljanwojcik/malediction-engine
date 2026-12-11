@@ -1505,3 +1505,23 @@ again (`UI.setCustomAssets(UI.getCustomAssets())`) fetched the missing files, an
 already made stayed. `Setup.schedule_seeker_art_retries` therefore does this 4, 10, 20 and 35 seconds after the
 menu opens and stops when it closes (`Setup.refresh_seeker_art`; spec s231 B5, B6). Not measured: the built-in
 retries on a second cold start with failing downloads (it needs a TTS restart and a bad connection).
+
+Player feedback before the release, 2026-12-11.
+- **One Regeneration per unit.** Regeneration 3 from a relic and Regeneration 2 from a Revalis Penitent in range
+  healed 5 and asked for an order. Bestow Regeneration gives the ally Regeneration N, and the same ability twice
+  uses only the highest modifier (game_rules.md, Replacing / Stacking Abilities). Only the winning instance queues
+  a heal now (`_regeneration_winner` in `lua/effects/templates.lua`): the highest level; on a tie the unit's own,
+  then the bearer first by id. Two Penitents in range heal once. Spec s71 S22r1 to S22r5.
+- **A bot seat keeps the custom-deck tile.** The auto-pick replaced a bot's "none" with a random seeker; it now
+  picks only for a bot seat with nothing picked. Checked live to the Deck Importer step (both seats on the custom
+  tile, Blue a Normal bot); a full bot game on an imported deck was not played.
+- **Not changed: a claim by an engaged unit.** The report: a unit on a husk in contact with an enemy that is not
+  near the husk could not claim. That is the rule (RB p16: the unit must not be engaged). The table now shows it: see the husk halo below.
+- **Husk halo: an edge and a band, coloured by what the end phase would do** (owner's design, same day). Each husk
+  has a thin strong line whose outer rim is the claim range (husk radius + 1 in) and a soft fill over the whole
+  circle, drawn just above the board so the husk's base covers it. The
+  old halo was one 0.4-wide band centred on the range, half of it outside. Gold: no unit near. Green: a unit
+  there can claim. Red: units are there and none can (an enemy is near too, or the unit is engaged, carries a
+  relic, has Clumsy or has no line of effect). The state is `Placement.husk_halo_state`, read from
+  `Endgame.can_claim_relic`, repainted on a move, a deploy, a defeat, an activation's end and a phase change.
+  Spec s232. Checked live with seeded husks and units; not watched through a played round.

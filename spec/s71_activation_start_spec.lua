@@ -1108,6 +1108,60 @@ describe("S71 Stage 3: on_activation_start drains and orders its triggers", func
             assert.are.equal(4, State.units.V.health)
         end)
 
+        -- Player report, 2026-12-11: Regeneration 3 (a relic) + a Penitent's Regeneration 2 healed 5.
+        -- The same ability twice: only the highest heals, and there is one trigger, so no order prompt.
+        local function fire(uid)
+            State.current_activation = { unit_id = uid, ap = 2, hazardous_applied = {}, skill_usage = {} }
+            local payload = { unit_id = uid, continuations = {} }
+            Events.fire_ordered("on_activation_start", payload)
+            local n = #payload.continuations
+            Events.drain_continuations(payload.continuations, function() end)
+            return n
+        end
+
+        it("S22r1. own Regeneration 3 beside Bestow Regeneration 2: one trigger, heals 3", function()
+            bestow()
+            unit("R", "player2", { health = 1, card_name = "Regen", skills = { { name = "Regeneration", level = 3 } } })
+            assert.are.equal(1, fire("R"))
+            assert.are.equal(4, State.units.R.health)
+        end)
+
+        it("S22r2. own Regeneration 1 beside Bestow Regeneration 2: one trigger, heals 2", function()
+            bestow()
+            unit("R", "player2", { health = 1, card_name = "Regen", skills = { { name = "Regeneration", level = 1 } } })
+            assert.are.equal(1, fire("R"))
+            assert.are.equal(3, State.units.R.health)
+        end)
+
+        it("S22r3. equal levels: the unit's own heals, once", function()
+            bestow()
+            unit("R", "player2", { health = 1, card_name = "Regen", skills = { { name = "Regeneration", level = 2 } } })
+            assert.are.equal(1, fire("R"))
+            assert.are.equal(3, State.units.R.health)
+        end)
+
+        it("S22r4. two bestowers in range: one heal of 2", function()
+            bestow()
+            unit("B2", "player2", {
+                position = { 2, 1, 0 },
+                skills = { { name = "Bestow Regeneration", level = 2 } },
+                card_name = "Bestower Two",
+            })
+            assert.are.equal(1, fire("V"))
+            assert.are.equal(4, State.units.V.health)
+        end)
+
+        it("S22r5. a bestower out of range does not take the place of the unit's own", function()
+            unit("B", "player2", {
+                position = { -20, 1, 0 },
+                skills = { { name = "Bestow Regeneration", level = 4 } },
+                card_name = "Far Bestower",
+            })
+            unit("R", "player2", { health = 1, card_name = "Regen", skills = { { name = "Regeneration", level = 1 } } })
+            assert.are.equal(1, fire("R"))
+            assert.are.equal(2, State.units.R.health)
+        end)
+
         -- F1 / probe P-T3 (credit: rev3-B)
         it("S22b. ordered against an enemy's Fumes: the side prompt; theirs first heals then burns", function()
             bestow()

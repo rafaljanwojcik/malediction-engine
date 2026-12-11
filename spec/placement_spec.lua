@@ -1059,10 +1059,10 @@ describe("Placement", function()
                 Placement.complete()
                 assert.is_true(Placement._halos_visible)
                 assert.is_not_nil(last_lines)
-                assert.are.equal(2, #last_lines)
+                assert.are.equal(4, #last_lines) -- two lines per husk: band + edge
                 -- Alpha 0.5 sentinel — halo color is the only line type with 4
                 -- color components.
-                assert.are.equal(0.5, last_lines[1].color[4])
+                assert.are.equal(0.35, last_lines[1].color[4]) -- the band; the edge follows it
             end)
 
             it("refreshes when a husk is removed", function()
@@ -1071,11 +1071,11 @@ describe("Placement", function()
                     h2 = { guid = "g2", position = { -5, 1, -5 } },
                 }
                 Placement.complete()
-                assert.are.equal(2, #last_lines)
+                assert.are.equal(4, #last_lines) -- two lines per husk: band + edge
                 -- Simulate Endgame.remove_husk firing on_husk_removed.
                 State.husks.h1 = nil
                 Events.fire("on_husk_removed", { husk_id = "h1" })
-                assert.are.equal(1, #last_lines)
+                assert.are.equal(2, #last_lines) -- two lines per husk: band + edge
             end)
 
             it("hide_keepout_lines does not clear halos", function()
@@ -1085,8 +1085,8 @@ describe("Placement", function()
                 Placement._show_keepout_lines() -- triggers re-apply
                 Placement._hide_keepout_lines()
                 assert.is_true(Placement._halos_visible)
-                assert.are.equal(1, #last_lines)
-                assert.are.equal(0.5, last_lines[1].color[4])
+                assert.are.equal(2, #last_lines) -- two lines per husk: band + edge
+                assert.are.equal(0.35, last_lines[1].color[4]) -- the band; the edge follows it
             end)
 
             it("Placement.reset clears both visibility flags", function()
@@ -1132,21 +1132,24 @@ describe("Placement", function()
                 end
                 Placement.complete()
                 _G.getObjectFromGUID = saved_get
-                assert.are.equal(2, #last_lines)
+                assert.are.equal(4, #last_lines) -- two lines per husk: band + edge
                 local on_alpha, off_alpha
                 for _, ln in ipairs(last_lines) do
                     -- Halo radius ≈ HUSK_BASE_RADIUS + HUSK_CLAIM_RANGE = 1.4.
                     -- On-terrain center is (0,_,0), first ring point ≈ (1.4,_,0).
                     -- Off-terrain center is (10,_,10), first point ≈ (11.4,_,10).
+                    -- Each husk has two lines: the soft band (read here, by its width) and the edge.
                     local first_x = ln.points[1][1]
-                    if first_x < 5 then
-                        on_alpha = ln.color[4]
-                    else
-                        off_alpha = ln.color[4]
+                    if ln.thickness > 0.2 then
+                        if first_x < 5 then
+                            on_alpha = ln.color[4]
+                        else
+                            off_alpha = ln.color[4]
+                        end
                     end
                 end
-                assert.are.equal(0.7, on_alpha)
-                assert.are.equal(0.5, off_alpha)
+                assert.is_true(math.abs(on_alpha - 0.48) < 0.001, tostring(on_alpha))
+                assert.is_true(math.abs(off_alpha - 0.35) < 0.001, tostring(off_alpha))
             end)
 
             it("halo radius equals HUSK_BASE_RADIUS + HUSK_CLAIM_RANGE (rim-to-rim)", function()
@@ -1161,10 +1164,11 @@ describe("Placement", function()
                 end
                 Placement.complete()
                 _G.getObjectFromGUID = saved_get
-                assert.are.equal(1, #last_lines)
+                assert.are.equal(2, #last_lines, "the band and the edge")
                 -- First polyline point of a circle centered at origin sits at
-                -- (radius, _, 0); so the x-coordinate IS the radius.
-                local r = last_lines[1].points[1][1]
+                -- (radius, _, 0). The edge is the second line, and its OUTER
+                -- rim (centre radius + half its width) is the claim range.
+                local r = last_lines[2].points[1][1] + last_lines[2].thickness / 2
                 local expected = (Placement.HUSK_BASE_RADIUS or 0.4) + (Config.HUSK_CLAIM_RANGE or 1)
                 assert.is_true(math.abs(r - expected) < 0.001, "radius " .. r .. " != " .. expected)
             end)
