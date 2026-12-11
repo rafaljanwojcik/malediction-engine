@@ -161,6 +161,17 @@ local BADGE_ART = {
 -- Liena's badge is the one on her Seeker card, Kar-Mamok ("Liena, Who Dreams" is her Legacy and has none).
 -- the tile of the "use the Deck Importer" choice (key "none"); drawn for the engine
 local CUSTOM_DECK_ART = "16664897575394896528/7D73B1B8CEE476A4EA4507EDD4D04AE2E7C0B330/"
+-- The landing menu's art (lua/ui.lua, engineLanding): three banners cut from Seeker card art (Sigrith; Nar'Tak
+-- against Mad Jonru; Griza) and three level icons drawn for the engine. On the owner's Steam Cloud, 2026-12-11.
+local MENU_ART = {
+    bot = "13394141945619154137/7BB9C6D1C49D3AC261BDEE8F99002D744691BAFB/",
+    easy = "17813750812752528335/8EB868EDC403D99A904CEBCC0E824A723BDF1714/",
+    friend = "15073477045846035506/838E1E65CF00E0B9176A64D4318216F02C996963/",
+    hard = "11334418619528447870/600B55CAAFF26FC01EE8B534E1BA484E881794AC/",
+    learn = "18414382194949418043/82241C10FE1A187E94E22E6492E833363E4003BD/",
+    normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
+}
+local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal" }
 local TILE_SIZE = 84
 local TILE_GAP = 6
 local TILE_FRAME = 3
@@ -2042,6 +2053,9 @@ function Setup.faction_assets()
         out[#out + 1] = { name = "engineSeekerBadge_" .. key, url = STEAM_UGC .. BADGE_ART[key] }
     end
     out[#out + 1] = { name = "engineSeekerTile_custom", url = STEAM_UGC .. CUSTOM_DECK_ART }
+    for _, key in ipairs(MENU_ART_KEYS) do
+        out[#out + 1] = { name = "engineMenu_" .. key, url = STEAM_UGC .. MENU_ART[key] }
+    end
     return out
 end
 

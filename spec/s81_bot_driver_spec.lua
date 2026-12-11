@@ -180,7 +180,7 @@ describe("S81 bot driver -- the roster and the entry handler (BOT-a / BOT-b)", f
     it("the menu button is hidden by start_standard and shown again by PLAY AGAIN", function()
         local writes = {}
         _G.UI.setAttribute = function(id, attr, value)
-            if id == "engineVsBotMenu" and attr == "active" then
+            if id == "engineLanding" and attr == "active" then
                 table.insert(writes, value)
             end
         end

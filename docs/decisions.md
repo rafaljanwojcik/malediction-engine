@@ -1534,3 +1534,22 @@ Hard is the highlighted level, and its pairing panel has a help block, 2026-12-1
   panel opened. No way to open a browser from the game was found, so the addresses are text, not links.
 - `Wait` is userdata in the game: a `type(Wait) == "table"` test kept the 10 s timer from ever starting (measured
   live). Spec s156 H.
+
+The landing menu, 2026-12-11 (owner: "display only things we support, with some nice icons or art").
+- `engineLanding` (`lua/ui.lua`) covers the mod's `mainMenu` and takes the place of the engine's vs-bot panel
+  (`engineVsBotMenu` stays declared and hidden). Home page: Learn to play (`setupTutorial`), Play vs Friend
+  (`setupVeteran`, the 1v1 Clash start), Play vs Bot. Bot page: Easy, Normal, Hard: Claude, through the same start
+  handlers as before, and Back. The engine on/off switch is no longer on the menu; the switch to manual play in a
+  game is unchanged.
+- It is shown and hidden by `UI_Engine.set_vs_bot_menu`, which every site that shows or hides the mod menu already
+  calls.
+- Art: three banners cut from Seeker card art (Sigrith; Nar'Tak against Mad Jonru; Griza) and three level icons
+  drawn for the engine (`MENU_ART` in `lua/setup.lua`, asset names `engineMenu_<key>`), on the owner's Steam Cloud
+  and declared the same two ways as the seeker menu's art. Every card carries its words on a dark strip, so it
+  reads when a picture has not loaded.
+- Spec s233. Seen live: both pages, Back, and Play vs Friend opening the Seeker picker.
+- Music: the trailers' theme (made with ElevenLabs), a copy 9 dB quieter on the owner's Steam Cloud
+  (`UI_Engine.MENU_MUSIC_URL`). TTS has one music player for the table and no volume call, so the file is quiet and
+  the "Music: on/off" button is for everyone. It plays while the landing menu is open and pauses when a game starts
+  (`UI_Engine.menu_music_sync`; heard state read live: Play on the menu, Pause after Play vs Friend).
+- Not built: a "Claude app detected" line on the Hard card. The game learns of the connector only when it pairs.
