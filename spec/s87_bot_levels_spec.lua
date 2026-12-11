@@ -321,7 +321,9 @@ describe("S87 bot levels -- the menu (stage 1a)", function()
         assert.is_truthy(normal:find('tooltip="The standard bot: weighs exact odds, mastery and husks"', 1, true))
         assert.is_truthy(hard:find('onClick="setupVsAgent"', 1, true))
         assert.is_truthy(hard:find('text="Hard"', 1, true))
-        assert.is_truthy(hard:find('tooltip="A chat agent plays Blue: pair it with the code it shows"', 1, true))
+        assert.is_truthy(
+            hard:find('tooltip="Play against Claude: pair the Claude desktop app with the code it shows"', 1, true)
+        )
     end)
 
     it("keeps the title line, and its top edge where the old one-button panel had it", function()
