@@ -452,9 +452,16 @@ local KEEPOUT_COLOR = { 1, 0.35, 0.35 }
 local KEEPOUT_THICKNESS = 0.12
 local HALO_Y = 1.4
 local HALO_COLOR = { 1, 0.85, 0.2, 0.5 } -- gold, alpha 0.5 (off-terrain default)
-local HALO_COLOR_ON_TERRAIN = { 1, 0.85, 0.2, 0.7 } -- alpha 0.7 — terrain art
--- darkens / blends with the gold ring; bumping opacity keeps it readable.
-local HALO_THICKNESS = 0.4
+local HALO_THICKNESS = 0.4 -- the band
+local HALO_EDGE_THICKNESS = 0.08
+local HALO_EDGE_ALPHA = 0.8 -- clearly stronger than the band, not a hard bright ring
+local HALO_BAND_ALPHA = 0.22
+-- The colour says what would happen in the end phase: gold = no unit is
+-- near; green = a unit here can claim; red = units are here and none can (an
+-- enemy is near too, or the unit is engaged, carries a relic, has Clumsy or
+-- has no line of effect).
+local HALO_RGB_CLAIM = { 0.3, 1, 0.4 }
+local HALO_RGB_BLOCKED = { 1, 0.25, 0.2 }
 local HALO_SEGMENTS = 36
 local HUSK_KEEPOUT_SEGMENTS = 48
 
@@ -916,6 +923,34 @@ function Placement._build_husk_keepout_lines()
     return lines
 end
 
+---What the ring round a husk should say now: "claim" when a unit could claim
+---it if the end phase came, "blocked" when units are near it and none could,
+---"idle" when no unit is near. Reads the claim rule itself
+---(Endgame.can_claim_relic), so the ring and the end phase cannot disagree.
+---@param husk_id string
+---@return string state "idle" | "claim" | "blocked"
+function Placement.husk_halo_state(husk_id)
+    if not (Endgame and Endgame.can_claim_relic) then
+        return "idle"
+    end
+    local near = false
+    for uid, unit in pairs(State.units or {}) do
+        if not (unit.health and unit.health <= 0) then
+            local ok, res = pcall(Endgame.can_claim_relic, uid, husk_id)
+            if ok and type(res) == "table" then
+                if res.valid then
+                    return "claim"
+                end
+                local far = res.reason == "unit too far from husk" and not res.no_loe
+                if not far and res.reason ~= "husk not found" and res.reason ~= "husk is not active" then
+                    near = true
+                end
+            end
+        end
+    end
+    return near and "blocked" or "idle"
+end
+
 ---Build the persistent 1"-radius contested halo around each placed husk.
 ---Drawn at alpha 0.5 normally; bumped to alpha 0.8 when the husk sits on
 ---top of a terrain piece's footprint, where the textured art darkens the
@@ -926,7 +961,7 @@ function Placement._build_contested_halo_lines()
     -- Halo radius = base radius + 1" claim range. Rules §12 measures
     -- "nearby a husk (within 1\")" rim-to-rim, not center-to-center, so a
     -- ring at HUSK_CLAIM_RANGE alone would underdraw by HUSK_BASE_RADIUS.
-    for _, husk in pairs(State.husks or {}) do
+    for husk_id, husk in pairs(State.husks or {}) do
         -- S113: per husk, the claim check's own radius (Endgame.husk_radius).
         local hr = (Endgame and Endgame.husk_radius and Endgame.husk_radius(husk)) or Placement.HUSK_BASE_RADIUS or 0.4
         local r = hr + (Config.HUSK_CLAIM_RANGE or 1)
@@ -958,8 +993,28 @@ function Placement._build_contested_halo_lines()
                     break
                 end
             end
-            local color = on_terrain and HALO_COLOR_ON_TERRAIN or HALO_COLOR
-            table.insert(lines, _circle_line(cx, cz, r, HALO_SEGMENTS, color, HALO_THICKNESS, HALO_Y))
+            local rgb = HALO_COLOR
+            local state = Placement.husk_halo_state(husk_id)
+            if state == "claim" then
+                rgb = HALO_RGB_CLAIM
+            elseif state == "blocked" then
+                rgb = HALO_RGB_BLOCKED
+            end
+            -- On terrain art the band needs a little more to show at all.
+            local band_alpha = on_terrain and (HALO_BAND_ALPHA + 0.13) or HALO_BAND_ALPHA
+            local band = { rgb[1], rgb[2], rgb[3], band_alpha }
+            local edge = { rgb[1], rgb[2], rgb[3], HALO_EDGE_ALPHA }
+            -- A line is drawn centred on its radius: pull each one in by half
+            -- its width so the edge's OUTER rim sits exactly on the range and
+            -- the band fills the space inside it.
+            table.insert(
+                lines,
+                _circle_line(cx, cz, r - HALO_THICKNESS / 2, HALO_SEGMENTS, band, HALO_THICKNESS, HALO_Y)
+            )
+            table.insert(
+                lines,
+                _circle_line(cx, cz, r - HALO_EDGE_THICKNESS / 2, HALO_SEGMENTS, edge, HALO_EDGE_THICKNESS, HALO_Y)
+            )
         end
     end
     return lines
@@ -1061,9 +1116,21 @@ function Placement._register_event_handlers()
     if not (Events and Events.on) then
         return
     end
+    -- The ring's colour follows the units: repaint when one moves, arrives,
+    -- dies or ends its activation, and when the phase changes.
+    local repaint_on =
+        { "on_move_resolved", "on_unit_deployed", "on_unit_defeated", "on_activation_end", "on_phase_change" }
     if Events.off then
         Events.off("placement_halo_spawn")
         Events.off("placement_halo_remove")
+        for _, name in ipairs(repaint_on) do
+            Events.off("placement_halo_" .. name)
+        end
+    end
+    for _, name in ipairs(repaint_on) do
+        Events.on(name, function()
+            pcall(Placement._refresh_contested_halos)
+        end, { source_id = "placement_halo_" .. name, priority = 9 })
     end
     Events.on("on_husk_spawned", function()
         Placement._refresh_contested_halos()
