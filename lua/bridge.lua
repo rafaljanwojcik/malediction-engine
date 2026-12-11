@@ -15062,6 +15062,8 @@ Bridge.RELIC_REFILL_RESERVE_TIMEOUT = 5
 ---Setup.start_standard deals display card i to the deck's z + i * 3 (its
 ---`offset_z`); keep the two in step.
 Bridge.RELIC_DISPLAY_HOME_STEP = 3
+---Extra places past the display's last one that a refill may use when every place holds a card.
+Bridge.RELIC_DISPLAY_OVERFLOW = 2
 
 ---Spots a refill card is flying to right now: `{ x, z, guid = <the card, once known> }` each. Not saved: a
 ---reload has no card in flight.
@@ -15173,7 +15175,10 @@ function Bridge._relic_refill_spot(slot_index, vacated)
     if deck_obj and ok_pos and dp then
         local dx, dz = dp.x or dp[1] or 0, dp.z or dp[3] or 0
         local y = (asked and asked[2]) or (slots[1] and slots[1][2]) or 1.05
-        for i = 1, Config.RELIC_DISPLAY_SIZE or 4 do
+        -- Two places past the display too: a claimed card that could not be
+        -- moved still lies in its place, so the display holds one card more
+        -- than it has places. Beside the row is better than on a card.
+        for i = 1, (Config.RELIC_DISPLAY_SIZE or 4) + Bridge.RELIC_DISPLAY_OVERFLOW do
             local hz = dz + i * Bridge.RELIC_DISPLAY_HOME_STEP
             if Bridge._relic_spot_is_free(dx, hz, exclude) then
                 return { dx, y, hz }

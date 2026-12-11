@@ -789,19 +789,44 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
                 assert.are.same({ { DECK_X, DISPLAY_Z[1] } }, sent)
             end)
 
-            it("falls back to the slot asked for when nothing is free", function()
-                install(four_card_display(), flying_deck())
-                Bridge.discover_relic_display(true)
-
-                Bridge.refill_relic_display_slot(3)
-
-                assert.are.same({ { DECK_X, DISPLAY_Z[2] } }, sent)
-            end)
-
-            it("a claim sends its refill to where the claimed card lay", function()
+            it("a claimed card that could not be moved keeps its place; the refill goes beside the row", function()
+                -- The claimer has no card to dock the relic under, so the relic card
+                -- stays in the display: five cards, four places.
                 install(four_card_display(), flying_deck())
                 Bridge.discover_relic_display(true)
                 local uid = State.add_test_unit({ unit_id = "claimer", owner = "player1", position = { 0, 1, 0 } })
+                local hid = State.add_test_husk({ husk_id = "claim_husk", position = { 0.3, 1, 0.3 } })
+                assert.is_true(Endgame.can_claim_relic(uid, hid).valid, "PRECONDITION: the claim is legal")
+
+                assert.is_true(Endgame.claim_relic(uid, hid, { type = "display", relic_name = "Martyr's Vexillum" }))
+
+                assert.are.same({ { DECK_X, DECK_Z + 15 } }, sent)
+            end)
+
+            it("falls back to the slot asked for when nothing is free", function()
+                local cards = four_card_display()
+                table.insert(cards, relic_card({ guid = "o1", card_id = CHAIN, z = DECK_Z + 15 }))
+                table.insert(cards, relic_card({ guid = "o2", card_id = CLOAK, z = DECK_Z + 18 }))
+                install(cards, flying_deck())
+                State.relic_display_slots = {
+                    { DECK_X, 1.05, DISPLAY_Z[1] },
+                    { DECK_X, 1.05, DISPLAY_Z[2] },
+                    { DECK_X, 1.05, DISPLAY_Z[3] },
+                }
+
+                Bridge.refill_relic_display_slot(3)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[3] } }, sent)
+            end)
+
+            it("a claim sends its refill to where the claimed card lay", function()
+                local cards = four_card_display()
+                -- The claimer's own card, far from the display, for the relic to dock under.
+                table.insert(cards, relic_card({ guid = "anchor", name = "Claimer", x = 40, z = 40 }))
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                local uid = State.add_test_unit({ unit_id = "claimer", owner = "player1", position = { 0, 1, 0 } })
+                State.units[uid].card_guid = "anchor"
                 local hid = State.add_test_husk({ husk_id = "claim_husk", position = { 0.3, 1, 0.3 } })
                 assert.is_true(Endgame.can_claim_relic(uid, hid).valid, "PRECONDITION: the claim is legal")
                 -- A slot list that went wrong: every index points at Veilpiercer's card.

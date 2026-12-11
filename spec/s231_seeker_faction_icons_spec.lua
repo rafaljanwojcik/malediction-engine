@@ -284,6 +284,47 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal(first.url, stored[1].url)
     end)
 
+    it("B5. the art is asked for again while the menu is open, and not after it closes", function()
+        local stored = { { name = "Splash", url = "https://example.invalid/splash", type = 0 } }
+        local sets = {}
+        rawset(ui, "getCustomAssets", function()
+            return stored
+        end)
+        rawset(ui, "setCustomAssets", function(list)
+            sets[#sets + 1] = list
+        end)
+        local waits = {}
+        local real_time = Wait.time
+        rawset(Wait, "time", function(fn, seconds)
+            waits[#waits + 1] = { fn = fn, seconds = seconds }
+        end)
+
+        Setup.schedule_seeker_art_retries()
+        rawset(Wait, "time", real_time)
+
+        assert.are.equal(#Setup.SEEKER_ART_RETRY_AT, #waits)
+        assert.are.equal(Setup.SEEKER_ART_RETRY_AT[1], waits[1].seconds)
+        waits[1].fn()
+        assert.are.equal(1, #sets, "a retry hands TTS the list again")
+        assert.are.same(stored, sets[1])
+        assert.are_not.equal(stored, sets[1], "a copy, not the table TTS returned")
+        Setup.stop_seeker_art_retries()
+        waits[2].fn()
+        assert.are.equal(1, #sets, "nothing is written once the menu has closed")
+    end)
+
+    it("B6. an empty asset list is not written back", function()
+        local sets = 0
+        rawset(ui, "getCustomAssets", function()
+            return {}
+        end)
+        rawset(ui, "setCustomAssets", function()
+            sets = sets + 1
+        end)
+        assert.is_false(Setup.refresh_seeker_art())
+        assert.are.equal(0, sets)
+    end)
+
     it("B4. no asset API (an older game build): nothing throws, nothing is written", function()
         rawset(ui, "getCustomAssets", nil)
         assert.is_false(Setup.ensure_faction_assets())

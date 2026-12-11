@@ -682,8 +682,9 @@ function Endgame.claim_relic(unit_id, husk_id, source)
     local vacated_spot = Bridge and Bridge.relic_card_spot and Bridge.relic_card_spot(relic_card_guid) or nil
     if Bridge then
         if source.type == "display" and relic_card_guid then
-            if Bridge.attach_relic_to_unit then
-                Bridge.attach_relic_to_unit(relic_card_guid, unit_id)
+            -- A card that did not move still lies on its spot: nothing was vacated.
+            if not Bridge.attach_relic_to_unit or Bridge.attach_relic_to_unit(relic_card_guid, unit_id) ~= true then
+                vacated_spot = nil
             end
         elseif source.type == "display" then
             -- 🔴 S45: SAY IT. Every ENGINE effect of the claim has already run --

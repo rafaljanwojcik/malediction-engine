@@ -1494,3 +1494,14 @@ is flying to it (`Bridge._relic_refill_reserved`, held from the take until the c
 - **Live check:** four claims 8 to 24 frames apart on a slot list set wrong on purpose (all four entries one
   position), one of them on a card in flight: four cards on four places, no stack. Not driven: a real end-phase
   claim round against a bot.
+- **A claimed card that could not be moved keeps its place** (the claimer has no card to dock it under): nothing
+  was vacated, so the refill takes a free place, and with all four full one of two places past the row
+  (`Bridge.RELIC_DISPLAY_OVERFLOW`). Before, it landed on the card that had stayed.
+
+Seeker menu art is asked for again, 2026-12-11. Measured on a cold start of the release save (TTS restarted, the 25
+cached images moved away): 13 of the 25 downloads failed with "Unable to complete SSL connection" (some of the
+official mod's own images failed the same way) and their tiles stayed blank white. Handing TTS its own asset list
+again (`UI.setCustomAssets(UI.getCustomAssets())`) fetched the missing files, and a second call drew them; picks
+already made stayed. `Setup.schedule_seeker_art_retries` therefore does this 4, 10, 20 and 35 seconds after the
+menu opens and stops when it closes (`Setup.refresh_seeker_art`; spec s231 B5, B6). Not measured: the built-in
+retries on a second cold start with failing downloads (it needs a TTS restart and a bad connection).

@@ -7391,8 +7391,12 @@ function Phases._prompt_relic_swap(uid, relic_name, opts)
                     local vacated_spot = Bridge and Bridge.relic_card_spot and Bridge.relic_card_spot(new_card_guid)
                         or nil
                     if Bridge then
-                        if new_card_guid and Bridge.attach_relic_to_unit then
-                            Bridge.attach_relic_to_unit(new_card_guid, uid)
+                        -- A card that did not move still lies on its spot: nothing was vacated.
+                        local moved = new_card_guid
+                            and Bridge.attach_relic_to_unit
+                            and Bridge.attach_relic_to_unit(new_card_guid, uid) == true
+                        if not moved then
+                            vacated_spot = nil
                         end
                         if refill_name and Bridge.refill_relic_display_slot then
                             Bridge.refill_relic_display_slot(found_idx, vacated_spot)

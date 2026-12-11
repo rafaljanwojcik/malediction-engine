@@ -1762,6 +1762,7 @@ function Setup.start_standard()
     -- Show seeker selection panel
     seeker_selection = { red = nil, blue = nil }
     UI.setAttribute("seekerPanel", "active", "true")
+    Setup.schedule_seeker_art_retries()
 
     printToAll("Select your seekers!", { r = 0.2, g = 1, b = 0.2 })
 end
@@ -2073,6 +2074,53 @@ function Setup.ensure_faction_assets()
         UI.setCustomAssets(list)
     end
     return changed
+end
+
+---Seconds after the seeker menu opens at which its art is asked for again.
+Setup.SEEKER_ART_RETRY_AT = { 4, 10, 20, 35 }
+
+local seeker_art_token = 0
+
+---Hand TTS its own list of custom UI assets again. An image whose download
+---failed (measured on a cold start, 2026-12-11: 13 of the 25 tiles blank after
+---"Unable to complete SSL connection") is fetched again, and one that has
+---arrived since is drawn. Picks already made stay (checked live).
+---@return boolean written
+function Setup.refresh_seeker_art()
+    if not (UI and UI.getCustomAssets and UI.setCustomAssets) then
+        return false
+    end
+    local list = {}
+    for i, a in ipairs(UI.getCustomAssets() or {}) do
+        list[i] = { name = a.name, url = a.url, type = a.type }
+    end
+    if #list == 0 then
+        return false
+    end
+    UI.setCustomAssets(list)
+    return true
+end
+
+---Ask for the art again a few times while the seeker menu is open. A new call
+---or `Setup.stop_seeker_art_retries` cancels the ones still waiting.
+function Setup.schedule_seeker_art_retries()
+    seeker_art_token = seeker_art_token + 1
+    local token = seeker_art_token
+    if not (Wait and Wait.time) then
+        return
+    end
+    for _, seconds in ipairs(Setup.SEEKER_ART_RETRY_AT) do
+        Wait.time(function()
+            if token == seeker_art_token then
+                Setup.refresh_seeker_art()
+            end
+        end, seconds)
+    end
+end
+
+---The seeker menu closed: no more art retries (a write reloads the whole UI).
+function Setup.stop_seeker_art_retries()
+    seeker_art_token = seeker_art_token + 1
 end
 
 ---What a seat's name line shows for a key: the name, its colour and the badge beside it (nil = no badge).
@@ -3607,6 +3655,7 @@ function Setup.confirm_seeker_selection()
 
     -- Hide seeker panel
     UI.setAttribute("seekerPanel", "active", "false")
+    Setup.stop_seeker_art_retries()
 
     -- Only show deck importer/tooltip if someone skipped seeker selection.
     -- v14.2.2: deckSpawnerPanel is deprecated (the author moved it onto
