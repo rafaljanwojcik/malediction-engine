@@ -341,11 +341,7 @@ describe("S95 R-8: the release build", function()
         local log = make_release("function onSave() return '' end\n")
         assert.truthy(log:find("RC 0", 1, true), log)
         assert.truthy(
-            log:find(
-                "MENU_ASSETS 25 engineSeekerBadge_auric engineSeekerPortrait_auric engineSeekerTile_custom",
-                1,
-                true
-            ),
+            log:find("MENU_ASSETS 31 engineMenu_bot engineSeekerBadge_morrida engineSeekerTile_custom", 1, true),
             log
         )
         assert.truthy(log:find("ASSET_TYPES [0]", 1, true), log)

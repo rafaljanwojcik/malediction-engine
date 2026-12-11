@@ -129,14 +129,15 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             count = count + 1
             assert.is_truthy(a.url:find("^https://steamusercontent%-a%.akamaihd%.net/ugc/%d+/%x+/$"), a.name)
         end
-        assert.are.equal(25, count) -- 12 portraits + 12 badges + the custom-deck tile
+        assert.are.equal(31, count) -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
             used[name] = true
         end
         for name in pairs(known) do
-            assert.is_truthy(used[name], name .. " is registered and never shown")
+            -- the landing menu's images (engineMenu_*) are shown by lua/ui.lua; s233 checks them
+            assert.is_truthy(used[name] or name:find("^engineMenu_"), name .. " is registered and never shown")
         end
     end)
 
@@ -242,11 +243,11 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         assert.are.equal(1, sets)
-        assert.are.equal(26, #stored)
+        assert.are.equal(32, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 26 do
+        for i = 2, 32 do
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -280,7 +281,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             stored = list
         end)
         assert.is_true(Setup.ensure_faction_assets())
-        assert.are.equal(25, #stored)
+        assert.are.equal(31, #stored)
         assert.are.equal(first.url, stored[1].url)
     end)
 

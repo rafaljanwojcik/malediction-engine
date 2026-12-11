@@ -376,6 +376,11 @@ def faction_assets(setup_lua=None):
     if not custom:
         raise RuntimeError(f"no CUSTOM_DECK_ART found in {path}")
     out.append(("engineSeekerTile_custom", base.group(1) + custom.group(1)))
+    block = re.search(r"local MENU_ART = \{(.*?)\n\}", text, re.S)
+    rows = re.findall(r'(\w+) = "([^"]+)"', block.group(1)) if block else []
+    if not rows:
+        raise RuntimeError(f"no MENU_ART rows found in {path}")
+    out += [("engineMenu_" + key, base.group(1) + tail) for key, tail in sorted(rows)]
     return out
 
 

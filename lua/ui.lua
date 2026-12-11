@@ -889,7 +889,7 @@ local ENGINE_XML = [[
     color="#211e1fCC"
     outline="#5b4f5299"
     padding="4"
-    active="true">
+    active="false">
     <VerticalLayout spacing="4" childForceExpandHeight="false">
         <HorizontalLayout id="engineSwitchRow" spacing="6" preferredHeight="40" childForceExpandWidth="false">
             <Button id="engineSwitchBtn"
@@ -966,6 +966,124 @@ local ENGINE_XML = [[
             preferredHeight="44" />
         </VerticalLayout>
     </VerticalLayout>
+</Panel>
+
+<!-- 2026-12-11 (owner): the landing menu. It covers the mod's mainMenu and
+     takes the place of the engine's vs-bot panel: only what the engine runs
+     is offered (Learn to play, Play vs Friend, Play vs Bot; then Easy, Normal
+     and Hard). Shown and hidden with the mod menu (UI_Engine.set_vs_bot_menu).
+     Every card reads without its picture: the words sit on a dark strip.
+     Declared before the agent pairing panel, which draws over it.
+     ASCII only, and no double hyphen in this comment. -->
+<Panel id="engineLanding"
+    width="1180"
+    height="780"
+    rectAlignment="MiddleCenter"
+    offsetXY="0 0"
+    color="#141012F5"
+    outline="#5b4f52"
+    outlineSize="2 2"
+    showAnimation="FadeIn"
+    hideAnimation="FadeOut"
+    animationDuration="0.25"
+    active="true">
+    <Text text="MALEDICTION" color="#E8E0D0" fontStyle="Bold" fontSize="46"
+        rectAlignment="UpperCenter" offsetXY="0 -22" height="60" alignment="MiddleCenter" />
+    <Text id="engineLandingSub" text="Rules Engine (fanmade): choose how to play" color="#A09890" fontSize="18"
+        rectAlignment="UpperCenter" offsetXY="0 -80" height="26" alignment="MiddleCenter" />
+    <Panel id="engineLandingHome" active="true">
+        <Panel id="engineLandingLearn" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="-360 -20">
+            <Image image="engineMenu_learn" raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="LEARN TO PLAY" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="A guided first game with a tip for every step" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingLearnBtn" onClick="onLandingLearn"
+                tooltip="A game against the Easy bot with a tip for every step"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+        <Panel id="engineLandingFriend" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="0 -20">
+            <Image image="engineMenu_friend" raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="PLAY VS FRIEND" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="1v1 Clash: on one screen or online" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingFriendBtn" onClick="onLandingFriend" tooltip="A 1v1 Clash game for two players"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+        <Panel id="engineLandingBot" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="360 -20">
+            <Image image="engineMenu_bot" raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="PLAY VS BOT" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="Easy, Normal, or Hard (Claude)" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingBotBtn" onClick="onLandingBots" tooltip="Choose an opponent: Easy, Normal or Hard"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+    </Panel>
+    <Panel id="engineLandingBots" active="false">
+        <Panel id="engineLandingEasy" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="-360 -20">
+            <Panel color="#1E191BF2" raycastTarget="false" />
+            <Image image="engineMenu_easy" width="230" height="230" rectAlignment="UpperCenter" offsetXY="0 -28"
+                raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="EASY" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="Makes mistakes; never counters your spells" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingEasyBtn" onClick="setupVsBotEasy" tooltip="Start a game against the Easy bot"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+        <Panel id="engineLandingNormal" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="0 -20">
+            <Panel color="#1E191BF2" raycastTarget="false" />
+            <Image image="engineMenu_normal" width="230" height="230" rectAlignment="UpperCenter" offsetXY="0 -28"
+                raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="NORMAL" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="Weighs exact odds, mastery and husks" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingNormalBtn" onClick="setupVsBotHard" tooltip="Start a game against the Normal bot"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+        <Panel id="engineLandingHard" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="360 -20">
+            <Panel color="#2A2416F2" outline="#F0C85A" outlineSize="3 3" raycastTarget="false" />
+            <Image image="engineMenu_hard" width="230" height="230" rectAlignment="UpperCenter" offsetXY="0 -28"
+                raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="HARD: CLAUDE" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="Plays through the Claude desktop app" color="#E8E0D0" fontSize="15"
+                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+            </Panel>
+            <Button id="engineLandingHardBtn" onClick="setupVsAgent"
+                tooltip="Play against Claude: pair the Claude desktop app with the code it shows"
+                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+        </Panel>
+        <Button id="engineLandingBackBtn" text="Back" onClick="onLandingHome"
+            rectAlignment="UpperLeft" offsetXY="24 -24" width="110" height="40"
+            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="18" />
+    </Panel>
+    <Text id="engineLandingFoot" text="New: Nar'Tak Bluebane and Mad Jonru, Starving Maw" color="#A09890"
+        fontSize="15" rectAlignment="LowerCenter" offsetXY="0 22" height="24" alignment="MiddleCenter" />
+    <Button id="engineLandingAboutBtn" text="About" onClick="onEngineAboutOpen"
+        tooltip="What the rules engine is, and how to use it"
+        rectAlignment="LowerRight" offsetXY="-24 16" width="100" height="36"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="16" />
 </Panel>
 
 <!-- S99: the Tutorial's tips panel. Upper left, clear of the HUD (upper
@@ -1641,7 +1759,51 @@ end
 ---or hides the mod's `mainMenu` calls this beside it, so the two cannot drift.
 ---@param active boolean
 function UI_Engine.set_vs_bot_menu(active)
-    UI.setAttribute("engineVsBotMenu", "active", active and "true" or "false")
+    -- 2026-12-11: the landing menu takes this panel's place and covers the mod's
+    -- mainMenu; the old vs-bot panel stays declared and hidden.
+    UI.setAttribute("engineVsBotMenu", "active", "false")
+    UI.setAttribute("engineLanding", "active", active and "true" or "false")
+    if active then
+        UI_Engine.landing_page("home")
+    end
+end
+
+---The landing menu's page: "home" (the three ways to play) or "bots" (the levels).
+---@param page string
+function UI_Engine.landing_page(page)
+    local bots = page == "bots"
+    UI_Engine.menu_set_attr("engineLandingHome", "active", bots and "false" or "true")
+    UI_Engine.menu_set_attr("engineLandingBots", "active", bots and "true" or "false")
+    UI_Engine.menu_set_attr(
+        "engineLandingSub",
+        "text",
+        bots and "Play vs Bot: choose your opponent" or "Rules Engine (fanmade): choose how to play"
+    )
+end
+
+---Call a global start handler by name (the mod's or the engine's), as its own button would.
+local function landing_start(name, player, a, b)
+    local fn = rawget(_G, name)
+    if type(fn) == "function" then
+        fn(player, a, b)
+    end
+end
+
+_G.onLandingHome = function(_player)
+    UI_Engine.landing_page("home")
+end
+
+_G.onLandingBots = function(_player)
+    UI_Engine.landing_page("bots")
+end
+
+_G.onLandingLearn = function(player)
+    landing_start("setupTutorial", player)
+end
+
+---Play vs Friend: the mod's own "Clash (Standard Duel)" start, which the engine runs.
+_G.onLandingFriend = function(player)
+    landing_start("setupVeteran", player, "", "startPrecon")
 end
 
 -- S95 (release, Stage B): the "Rules engine" switch on the engineVsBotMenu

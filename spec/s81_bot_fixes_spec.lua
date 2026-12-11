@@ -438,7 +438,7 @@ describe("S81 F-5 -- the menu button and toggle attribute writes", function()
     it("cancelSoloPlay brings the button back with the menu", function()
         local attrs = capture_attrs()
         cancelSoloPlay()
-        assert.are.equal("true", attrs["engineVsBotMenu.active"])
+        assert.are.equal("true", attrs["engineLanding.active"])
     end)
 end)
 

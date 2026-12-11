@@ -1,0 +1,102 @@
+-- 2026-12-11 (owner): the landing menu (engineLanding) takes the place of the
+-- mod's mainMenu and of the engine's vs-bot panel.
+require("spec.tts_mock")
+require("lua.config")
+require("lua.state")
+require("lua.events")
+require("lua.ui")
+require("lua.setup")
+
+local function landing_xml()
+    local xml = UI_Engine.get_xml()
+    local s = assert(xml:find('<Panel id="engineLanding"', 1, true), "engineLanding is declared")
+    local e = assert(xml:find("<!-- S99", s, true))
+    return xml:sub(s, e - 1), xml
+end
+
+describe("S233 landing menu", function()
+    local writes
+    before_each(function()
+        writes = {}
+        _G.UI.setAttribute = function(id, attr, value)
+            writes[#writes + 1] = id .. "." .. attr .. "=" .. tostring(value)
+        end
+    end)
+
+    it("L1. offers the three ways to play and the three levels, each through its start handler", function()
+        local xml = landing_xml()
+        for _, h in ipairs({
+            "onLandingLearn",
+            "onLandingFriend",
+            "onLandingBots",
+            "onLandingHome",
+            "setupVsBotEasy",
+            "setupVsBotHard",
+            "setupVsAgent",
+            "onEngineAboutOpen",
+        }) do
+            assert.is_truthy(xml:find('onClick="' .. h .. '"', 1, true), h)
+        end
+        local titles = { "LEARN TO PLAY", "PLAY VS FRIEND", "PLAY VS BOT", "EASY", "NORMAL", "HARD: CLAUDE" }
+        for _, words in ipairs(titles) do
+            assert.is_truthy(xml:find('text="' .. words .. '"', 1, true), words)
+        end
+    end)
+
+    it("L2. every image it names is an asset the engine registers", function()
+        local xml = landing_xml()
+        local known = {}
+        for _, a in ipairs(Setup.faction_assets()) do
+            known[a.name] = true
+        end
+        local n = 0
+        for name in xml:gmatch('image="([%w_]+)"') do
+            assert.is_true(known[name] == true, name)
+            n = n + 1
+        end
+        assert.are.equal(6, n)
+    end)
+
+    it("L3. is up from the first frame, and the old vs-bot panel is not", function()
+        local xml, all = landing_xml()
+        assert.is_truthy(xml:match('^<Panel id="engineLanding"[^>]-active="true"'))
+        assert.is_truthy(all:match('<Panel id="engineVsBotMenu"[^>]-active="false"'))
+    end)
+
+    it("L4. set_vs_bot_menu shows the landing on its home page and keeps the old panel hidden", function()
+        UI_Engine.set_vs_bot_menu(true)
+        local joined = table.concat(writes, "\n")
+        assert.is_truthy(joined:find("engineVsBotMenu.active=false", 1, true))
+        assert.is_truthy(joined:find("engineLanding.active=true", 1, true))
+        assert.is_truthy(joined:find("engineLandingHome.active=true", 1, true))
+        assert.is_truthy(joined:find("engineLandingBots.active=false", 1, true))
+        writes = {}
+        UI_Engine.set_vs_bot_menu(false)
+        assert.is_truthy(table.concat(writes, "\n"):find("engineLanding.active=false", 1, true))
+    end)
+
+    it("L5. Play vs Bot opens the level page and Back returns", function()
+        _G.onLandingBots()
+        local joined = table.concat(writes, "\n")
+        assert.is_truthy(joined:find("engineLandingBots.active=true", 1, true))
+        assert.is_truthy(joined:find("engineLandingHome.active=false", 1, true))
+        writes = {}
+        _G.onLandingHome()
+        assert.is_truthy(table.concat(writes, "\n"):find("engineLandingHome.active=true", 1, true))
+    end)
+
+    it("L6. Learn and Friend call the same starts the old buttons did", function()
+        local calls = {}
+        local old_t, old_v = rawget(_G, "setupTutorial"), rawget(_G, "setupVeteran")
+        _G.setupTutorial = function(p)
+            calls[#calls + 1] = { "tutorial", p }
+        end
+        _G.setupVeteran = function(p, a, b)
+            calls[#calls + 1] = { "veteran", p, a, b }
+        end
+        _G.onLandingLearn("P")
+        _G.onLandingFriend("P")
+        _G.setupTutorial, _G.setupVeteran = old_t, old_v
+        assert.are.same({ { "tutorial", "P" }, { "veteran", "P", "", "startPrecon" } }, calls)
+    end)
+end)
