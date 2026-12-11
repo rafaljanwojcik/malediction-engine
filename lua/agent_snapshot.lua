@@ -1335,6 +1335,7 @@ do
             -- (S193) the husk tray cue strip's GUID: a table object both seats see
             _husk_cue_guid = "public",
             _in_flight_take_guids = "public",
+            _relic_refill_reserved = "public",
             _initiative_token_guid = "public",
             _move_preview = "public",
             _move_preview_gen = "public",

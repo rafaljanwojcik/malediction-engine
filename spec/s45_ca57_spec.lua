@@ -415,6 +415,36 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
             assert.are.equal("c3", State.relic_display_guids["Ring of Time"])
         end)
 
+        it("keeps the slot list while a card it found is still sliding -- a point on a path is not a slot", function()
+            -- Owner's game on the Mac, 2026-12-10. The scan can find the full count
+            -- while the refill is inside the footprint but not yet at its slot.
+            local cards = four_card_display()
+            install(cards, relic_deck({ { CardID = CHAIN } }))
+            Bridge.discover_relic_display(true)
+            local before = State.relic_display_slots
+
+            -- Boots (c2) was claimed; Umbral Cloak is flying in and is at z + 1.5.
+            local now = {}
+            for _, c in ipairs(cards) do
+                if c.guid ~= "c2" then
+                    table.insert(now, c)
+                end
+            end
+            local flying = relic_card({ guid = "fly", card_id = CLOAK, z = DECK_Z + 1.5 })
+            flying.isSmoothMoving = function()
+                return true
+            end
+            table.insert(now, flying)
+            install(now, relic_deck({ { CardID = CHAIN } }))
+            State.relic_display = { "Ring of Time", "Martyr's Vexillum", "Umbral Cloak", "Veilpiercer" }
+
+            local found = Bridge.discover_relic_display()
+
+            assert.are.equal(4, found)
+            assert.are.same(before, State.relic_display_slots, "no slot moves to a point on a flight path")
+            assert.are.equal("fly", State.relic_display_guids["Umbral Cloak"], "the card in flight is still bound")
+        end)
+
         it("keeps the bindings it HAS when it finds more cards than fit", function()
             -- Audit CA-7: nothing destroys the previous game's relic deck clone or
             -- its four display cards, so game 2 of a session scans both games' worth.
@@ -577,6 +607,212 @@ describe("S45 CA-57: relic display/deck names resolve by CardID", function()
 
             assert.is_not_nil(drawn, "precondition: takeObject never fired")
             assert.are.equal("refilled", State.relic_display_guids["Umbral Cloak"])
+        end)
+
+        -- Owner's game on the Mac, 2026-12-10: refilled relics landed on relics
+        -- already lying in the display and stacked. The refill now picks a spot
+        -- nothing rests on.
+        describe("picks a free spot", function()
+            local sent, real_wait_time
+
+            ---A deck whose takeObject records where each card was sent and never
+            ---reports a landing (no callback): the card is "in flight".
+            local function flying_deck()
+                return relic_deck({ { CardID = CLOAK }, { CardID = CHAIN } }, function(params)
+                    table.insert(sent, { params.position.x, params.position.z })
+                    return relic_card({ guid = "flying" .. #sent, card_id = CLOAK })
+                end)
+            end
+
+            ---The four-card table without the cards whose guids are listed.
+            local function without(cards, gone)
+                local kept = {}
+                for _, c in ipairs(cards) do
+                    if not gone[c.guid] then
+                        table.insert(kept, c)
+                    end
+                end
+                return kept
+            end
+
+            before_each(function()
+                sent = {}
+                Bridge._relic_refill_reserved = {}
+                -- The mock runs Wait.time at once; a reservation must outlive the call.
+                real_wait_time = Wait.time
+                rawset(Wait, "time", function() end)
+            end)
+
+            after_each(function()
+                rawset(Wait, "time", real_wait_time)
+                Bridge._relic_refill_reserved = {}
+            end)
+
+            it("goes to the spot the claimed card left, even when the slot asked for holds a card", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                -- The slot list is one off: index 2 points at the card in slot 3.
+                State.relic_display_slots[2] = State.relic_display_slots[3]
+                local vacated = Bridge.relic_card_spot("c1")
+                assert.are.same({ x = DECK_X, y = 1.05, z = DISPLAY_Z[1], guid = "c1" }, vacated)
+
+                Bridge.refill_relic_display_slot(2, vacated)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[1] } }, sent)
+            end)
+
+            it("with no vacated spot, skips an occupied slot for a free one", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                -- c4 (slot 4) is gone from the table; the refill is asked for slot 2.
+                install(without(cards, { c4 = true }), flying_deck())
+
+                Bridge.refill_relic_display_slot(2)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[4] } }, sent)
+            end)
+
+            it("keeps the slot asked for when it is free", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                install(without(cards, { c1 = true, c4 = true }), flying_deck())
+
+                Bridge.refill_relic_display_slot(4)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[4] } }, sent)
+            end)
+
+            it("two refills in a row do not share a spot while the first is in flight", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                install(without(cards, { c1 = true, c4 = true }), flying_deck())
+
+                Bridge.refill_relic_display_slot(2)
+                Bridge.refill_relic_display_slot(2)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[1] }, { DECK_X, DISPLAY_Z[4] } }, sent)
+            end)
+
+            it("frees the spot again once the card has landed", function()
+                local cards = four_card_display()
+                local deck = relic_deck({ { CardID = CLOAK } }, function(params)
+                    local card = relic_card({ guid = "landed", card_id = CLOAK })
+                    params.callback_function(card)
+                    return card
+                end)
+                install(without(cards, { c1 = true }), deck)
+                State.relic_display_slots = { { DECK_X, 1.05, DISPLAY_Z[1] } }
+                State.relic_display_guids = {}
+
+                Bridge.refill_relic_display_slot(1)
+
+                assert.are.same({}, Bridge._relic_refill_reserved)
+            end)
+
+            it("a card claimed while still flying in is replaced at the spot it was flying to", function()
+                -- A bot claims within frames of a refill: the card it takes is at a
+                -- point on its path, and its spot is still reserved for it.
+                local cards = four_card_display()
+                local in_flight = relic_card({ guid = "inbound", card_id = CLOAK, z = DECK_Z + 1.2 })
+                in_flight.isSmoothMoving = function()
+                    return true
+                end
+                local deck = relic_deck({ { CardID = CLOAK }, { CardID = CHAIN } }, function(params)
+                    -- No callback: TTS calls it only when the card has landed.
+                    table.insert(sent, { params.position.x, params.position.z })
+                    return in_flight
+                end)
+                install(cards, deck)
+                Bridge.discover_relic_display(true)
+                local rest = without(cards, { c1 = true })
+                table.insert(rest, in_flight)
+                install(rest, deck)
+                Bridge.refill_relic_display_slot(2)
+                assert.are.same(
+                    { { DECK_X, DISPLAY_Z[1] } },
+                    sent,
+                    "PRECONDITION: the first refill flies to c1's place"
+                )
+                assert.are.equal(1, #Bridge._relic_refill_reserved, "PRECONDITION: its spot is still reserved")
+
+                Bridge.refill_relic_display_slot(2, Bridge.relic_card_spot("inbound"))
+
+                assert.are.same({ DECK_X, DISPLAY_Z[1] }, sent[2])
+            end)
+
+            it("does not count a card that is sliding away as holding the spot", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                for _, c in ipairs(cards) do
+                    if c.guid == "c1" then
+                        c.isSmoothMoving = function()
+                            return true
+                        end
+                    end
+                end
+
+                Bridge.refill_relic_display_slot(2)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[1] } }, sent)
+            end)
+
+            it("does not use the vacated spot when another card rests on it", function()
+                local cards = four_card_display()
+                table.insert(cards, relic_card({ guid = "squatter", card_id = CHAIN, z = DISPLAY_Z[1] }))
+                install(cards, flying_deck())
+                State.relic_display_slots = {
+                    { DECK_X, 1.05, DISPLAY_Z[1] },
+                    { DECK_X, 1.05, DISPLAY_Z[2] + 20 },
+                }
+
+                Bridge.refill_relic_display_slot(1, { x = DECK_X, y = 1.05, z = DISPLAY_Z[1], guid = "c1" })
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[2] + 20 } }, sent)
+            end)
+
+            it("with a slot list gone wrong, finds the free place Setup dealt the display to", function()
+                local cards = four_card_display()
+                install(cards, flying_deck())
+                Bridge.discover_relic_display(true)
+                -- Every index points at Veilpiercer's card; c1's place is empty.
+                local wrong = State.relic_display_slots[4]
+                State.relic_display_slots = { wrong, wrong, wrong, wrong }
+                install(without(cards, { c1 = true }), flying_deck())
+
+                Bridge.refill_relic_display_slot(2)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[1] } }, sent)
+            end)
+
+            it("falls back to the slot asked for when nothing is free", function()
+                install(four_card_display(), flying_deck())
+                Bridge.discover_relic_display(true)
+
+                Bridge.refill_relic_display_slot(3)
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[2] } }, sent)
+            end)
+
+            it("a claim sends its refill to where the claimed card lay", function()
+                install(four_card_display(), flying_deck())
+                Bridge.discover_relic_display(true)
+                local uid = State.add_test_unit({ unit_id = "claimer", owner = "player1", position = { 0, 1, 0 } })
+                local hid = State.add_test_husk({ husk_id = "claim_husk", position = { 0.3, 1, 0.3 } })
+                assert.is_true(Endgame.can_claim_relic(uid, hid).valid, "PRECONDITION: the claim is legal")
+                -- A slot list that went wrong: every index points at Veilpiercer's card.
+                local wrong = State.relic_display_slots[4]
+                State.relic_display_slots = { wrong, wrong, wrong, wrong }
+
+                -- Martyr's Vexillum is card c1, lying at DISPLAY_Z[1].
+                assert.is_true(Endgame.claim_relic(uid, hid, { type = "display", relic_name = "Martyr's Vexillum" }))
+
+                assert.are.same({ { DECK_X, DISPLAY_Z[1] } }, sent)
+            end)
         end)
     end)
 

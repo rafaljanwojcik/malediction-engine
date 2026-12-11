@@ -14430,6 +14430,17 @@ Bridge.ATTACH_DOCK_EPSILON = 0.05
 -- (±15) is also wide enough to swallow nearby deployed unit cards or
 -- hand-zone cards that happen to sit on the same axis. Tight per-axis
 -- bounds keep discovery to its actual placement footprint.
+---True while TTS is moving the object along a smooth path (a claim's
+---setPositionSmooth, a refill's smooth takeObject). False for a dead handle.
+---@param obj any
+---@return boolean
+local function _relic_obj_in_flight(obj)
+    local ok, moving = pcall(function()
+        return obj.isSmoothMoving and obj.isSmoothMoving()
+    end)
+    return ok and moving == true
+end
+
 Bridge.RELIC_DISPLAY_SCAN_X_HALF = 3
 Bridge.RELIC_DISPLAY_SCAN_Z_MIN = 1
 Bridge.RELIC_DISPLAY_SCAN_Z_MAX = 14
@@ -14504,6 +14515,7 @@ function Bridge.discover_relic_display(sync_logical)
     -- is not simply "no".
     local found_guids = {}
     local found = {}
+    local moving = 0
     for _, obj in ipairs(getAllObjects()) do
         local ok_type, otype = pcall(function()
             return obj.type
@@ -14524,6 +14536,9 @@ function Bridge.discover_relic_display(sync_logical)
                         return obj.getGUID()
                     end)
                     local nick = _resolve_card_obj_name(obj)
+                    if ok_g and type(nick) == "string" and nick ~= "" and _relic_obj_in_flight(obj) then
+                        moving = moving + 1
+                    end
                     if ok_g and type(nick) == "string" and nick ~= "" then
                         -- 🔴 NAMED BY CardID, NOT BY NICKNAME (S45 / CA-57).
                         -- Measured live 2026-09-26 on a fresh game driven
@@ -14672,7 +14687,16 @@ function Bridge.discover_relic_display(sync_logical)
             end
         end
         local held_slots = State.relic_display_slots or {}
-        if not sync_logical and missing > 0 and #held_slots >= #listed and #held_slots > #found_slots then
+        -- A CARD IN FLIGHT IS NOT AT A SLOT (owner's game on the Mac, 2026-12-10).
+        -- A scan can also find the full count while a card is still sliding:
+        -- the claimed card on its way out, or the refill on its way in, both
+        -- inside the footprint. Its position is a point on its path, and it can
+        -- sort into another index. Committing it put a slot where no card rests
+        -- and sent a later refill onto a card. While any card found is moving
+        -- and a slot list is in hand, the slots stand.
+        local short_scan = missing > 0 and #held_slots >= #listed and #held_slots > #found_slots
+        local in_flight = moving > 0 and #held_slots > 0
+        if not sync_logical and (short_scan or in_flight) then
             State.relic_display_guids = State.relic_display_guids or {}
             for relic_name, guid in pairs(found_guids) do
                 State.relic_display_guids[relic_name] = guid
@@ -15030,18 +15054,153 @@ function Bridge.move_relic_to_display_slot(card_guid, slot_index)
     end
 end
 
+---How close (inches, x/z) a resting card must be to a display spot to hold it.
+Bridge.RELIC_SLOT_CLEAR_RADIUS = 1.0
+---How long (seconds) a refill keeps its spot reserved if its card never reports landing.
+Bridge.RELIC_REFILL_RESERVE_TIMEOUT = 5
+
+---Setup.start_standard deals display card i to the deck's z + i * 3 (its
+---`offset_z`); keep the two in step.
+Bridge.RELIC_DISPLAY_HOME_STEP = 3
+
+---Spots a refill card is flying to right now: `{ x, z, guid = <the card, once known> }` each. Not saved: a
+---reload has no card in flight.
+Bridge._relic_refill_reserved = {}
+
+---Where a display relic card lies now, read before it is moved away, so the
+---refill can be sent to the exact spot the claim vacates.
+---@param guid string|nil
+---@return table|nil spot { x, y, z, guid }
+function Bridge.relic_card_spot(guid)
+    if type(guid) ~= "string" or guid == "" or not getObjectFromGUID then
+        return nil
+    end
+    local obj = getObjectFromGUID(guid)
+    if not obj then
+        return nil
+    end
+    local ok, p = pcall(function()
+        return obj.getPosition()
+    end)
+    if not ok or not p then
+        return nil
+    end
+    return { x = p.x or p[1] or 0, y = p.y or p[2] or 1.05, z = p.z or p[3] or 0, guid = guid }
+end
+
+---True when no resting card or stack lies on the spot and no refill is flying
+---to it. A card in flight is not counted: the claimed card leaves the spot in
+---the same frame, and a refill on its way is covered by its reservation.
+---@param x number
+---@param z number
+---@param exclude_guid string|nil the card that is leaving this spot
+---@return boolean
+function Bridge._relic_spot_is_free(x, z, exclude_guid)
+    local r = Bridge.RELIC_SLOT_CLEAR_RADIUS
+    for _, spot in ipairs(Bridge._relic_refill_reserved) do
+        local leaving = exclude_guid ~= nil and spot.guid == exclude_guid
+        if not leaving and math.abs(spot[1] - x) <= r and math.abs(spot[2] - z) <= r then
+            return false
+        end
+    end
+    if not getAllObjects then
+        return true
+    end
+    local deck_guid = Config.GUIDS and Config.GUIDS.relic_deck_active
+    for _, obj in ipairs(getAllObjects()) do
+        local ok_type, otype = pcall(function()
+            return obj.type
+        end)
+        if ok_type and (otype == "Card" or otype == "CardCustom" or otype == "Deck") then
+            local ok_g, guid = pcall(function()
+                return obj.getGUID()
+            end)
+            local ok_p, p = pcall(function()
+                return obj.getPosition()
+            end)
+            if ok_g and guid ~= exclude_guid and guid ~= deck_guid and ok_p and p then
+                local ox = p.x or p[1] or 0
+                local oz = p.z or p[3] or 0
+                if math.abs(ox - x) <= r and math.abs(oz - z) <= r and not _relic_obj_in_flight(obj) then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
+---Pick where a refill card goes. In order: the spot the claimed card vacates,
+---the slot asked for, any other free slot, a free place of the display as
+---Setup dealt it, and last the slot asked for even
+---though something lies on it (the behaviour before this check existed).
+---@param slot_index number
+---@param vacated table|nil from Bridge.relic_card_spot
+---@return table|nil spot { x, y, z }
+function Bridge._relic_refill_spot(slot_index, vacated)
+    local slots = State.relic_display_slots or {}
+    local asked = slots[slot_index]
+    -- A card claimed while still flying in (a bot claims within frames of the
+    -- refill) lies at a point on its path. The spot it vacates is the one it
+    -- was flying to.
+    if type(vacated) == "table" then
+        for _, spot in ipairs(Bridge._relic_refill_reserved) do
+            if spot.guid ~= nil and spot.guid == vacated.guid then
+                vacated = { x = spot[1], y = vacated.y, z = spot[2], guid = vacated.guid }
+                break
+            end
+        end
+    end
+    if type(vacated) == "table" and Bridge._relic_spot_is_free(vacated.x, vacated.z, vacated.guid) then
+        return { vacated.x, (asked and asked[2]) or vacated.y, vacated.z }
+    end
+    local exclude = type(vacated) == "table" and vacated.guid or nil
+    if asked and Bridge._relic_spot_is_free(asked[1], asked[3], exclude) then
+        return asked
+    end
+    for _, slot in ipairs(slots) do
+        if Bridge._relic_spot_is_free(slot[1], slot[3], exclude) then
+            return slot
+        end
+    end
+    -- The slot list can be wrong or short. The places Setup dealt the display
+    -- to are known from the deck itself, so try those before stacking.
+    local deck_guid = Config.GUIDS and Config.GUIDS.relic_deck_active
+    local deck_obj = deck_guid and getObjectFromGUID and getObjectFromGUID(deck_guid) or nil
+    local ok_pos, dp = pcall(function()
+        return deck_obj.getPosition()
+    end)
+    if deck_obj and ok_pos and dp then
+        local dx, dz = dp.x or dp[1] or 0, dp.z or dp[3] or 0
+        local y = (asked and asked[2]) or (slots[1] and slots[1][2]) or 1.05
+        for i = 1, Config.RELIC_DISPLAY_SIZE or 4 do
+            local hz = dz + i * Bridge.RELIC_DISPLAY_HOME_STEP
+            if Bridge._relic_spot_is_free(dx, hz, exclude) then
+                return { dx, y, hz }
+            end
+        end
+    end
+    return asked
+end
+
 ---Refill a single empty display slot by drawing the top card of the relic deck
 ---into the captured slot position. Updates `State.relic_display_guids` with the
 ---drawn card's GUID once the takeObject callback fires.
 ---
 ---(This doc block used to sit above `move_relic_to_display_slot`'s, so LuaLS
 ---attributed it to that function and this one had none at all.)
+---
+---The card goes to a FREE spot (owner's game on the Mac, 2026-12-10: refills
+---landed on relics already in the display and stacked). `slot_index` is the
+---display index the claim vacated; `vacated` is where the claimed card lay.
+---See `Bridge._relic_refill_spot` for the order of choice.
 ---@param slot_index number Index into State.relic_display_slots
-function Bridge.refill_relic_display_slot(slot_index)
+---@param vacated table|nil from Bridge.relic_card_spot, read before the claimed card moved
+function Bridge.refill_relic_display_slot(slot_index, vacated)
     if not getObjectFromGUID then
         return
     end
-    local slot = State.relic_display_slots and State.relic_display_slots[slot_index]
+    local slot = Bridge._relic_refill_spot(slot_index, vacated)
     if not slot then
         return
     end
@@ -15053,14 +15212,27 @@ function Bridge.refill_relic_display_slot(slot_index)
     if not deck_obj or not deck_obj.takeObject then
         return
     end
-    pcall(function()
-        deck_obj.takeObject({
+    local reserved = { slot[1], slot[3] }
+    table.insert(Bridge._relic_refill_reserved, reserved)
+    local function release()
+        for i, spot in ipairs(Bridge._relic_refill_reserved) do
+            if spot == reserved then
+                table.remove(Bridge._relic_refill_reserved, i)
+                return
+            end
+        end
+    end
+    local landed = false
+    local ok_take, taken = pcall(function()
+        return deck_obj.takeObject({
             top = true,
             position = { x = slot[1], y = slot[2], z = slot[3] },
             rotation = { 0, 90, 0 },
             smooth = true,
             callback_function = function(card)
+                landed = true
                 if not card then
+                    release()
                     return
                 end
                 -- CA-57: by CardID. A relic taken off the deck has an empty
@@ -15074,9 +15246,39 @@ function Bridge.refill_relic_display_slot(slot_index)
                 if ok_g and type(nick) == "string" and nick ~= "" then
                     State.relic_display_guids[nick] = guid
                 end
+                if ok_g then
+                    reserved.guid = guid
+                end
+                -- The spot stays reserved until the card rests on it: from then
+                -- on the card itself marks the spot as taken.
+                if Wait and Wait.condition then
+                    Wait.condition(release, function()
+                        return not _relic_obj_in_flight(card)
+                    end, Bridge.RELIC_REFILL_RESERVE_TIMEOUT, release)
+                else
+                    release()
+                end
             end,
         })
     end)
+    -- The card is known from the take itself; the callback comes only when it
+    -- has landed (measured live 2026-12-11: 24 frames on, no callback yet).
+    if ok_take and taken ~= nil and reserved.guid == nil then
+        local ok_g, guid = pcall(function()
+            return taken.getGUID()
+        end)
+        if ok_g then
+            reserved.guid = guid
+        end
+    end
+    if not ok_take or (taken == nil and not landed) then
+        release()
+    elseif not landed and Wait and Wait.time then
+        -- A callback that never fires must not hold the spot for the whole game.
+        Wait.time(release, Bridge.RELIC_REFILL_RESERVE_TIMEOUT * 2)
+    elseif not landed then
+        release()
+    end
 end
 
 ---Return a relic Card to the bottom of the relic deck and unlock it
