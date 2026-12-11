@@ -21,6 +21,12 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - The Workshop item was uploaded again on 2026-12-07 (built from main `2ab8bd1`): online 1v1, the loading overlay
   from the first frame, the mod-patch check moved to build time. Not re-checked after that upload: starting a game
   from the Workshop list.
+- The Workshop item was uploaded on 2026-12-11 at 18:01 (built from main `496e2f9`): the two new Seeker decks
+  (Nar'Tak Bluebane, Mad Jonru), the portrait Seeker menu, the husk rings, relic refills to a free spot, one
+  Regeneration per unit, a bot on an imported deck, and a new thumbnail. Before it: 17/17 CI checks and the in-game
+  suite 190/190. After it: loaded from the Workshop list, Nar'Tak against Mad Jonru picked with real clicks, both
+  decks unpacked, "Setup ready". The connector for it is GitHub release v0.2.0, published the same evening. Not
+  done by this session: the change note on the Steam page.
 - GitHub release `v0.1.0` (2026-12-07) carries the Hard opponent's installer: `malediction.mcpb` and
   `Install-on-Windows.cmd`.
 - The release trailer, the release overview and the bots trailer were re-cut on 2026-12-07 (online 1v1, the Hard
