@@ -1003,7 +1003,7 @@ local ENGINE_XML = [[
             </Panel>
             <Button id="engineLandingLearnBtn" onClick="onLandingLearn"
                 tooltip="A game against the Easy bot with a tip for every step"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingFriend" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="0 -20">
             <Image image="engineMenu_friend" raycastTarget="false" />
@@ -1015,7 +1015,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingFriendBtn" onClick="onLandingFriend" tooltip="A 1v1 Clash game for two players"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingBot" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="360 -20">
             <Image image="engineMenu_bot" raycastTarget="false" />
@@ -1027,7 +1027,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingBotBtn" onClick="onLandingBots" tooltip="Choose an opponent: Easy, Normal or Hard"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
     </Panel>
     <Panel id="engineLandingBots" active="false">
@@ -1043,7 +1043,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingEasyBtn" onClick="setupVsBotEasy" tooltip="Start a game against the Easy bot"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingNormal" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="0 -20">
             <Panel color="#1E191BF2" raycastTarget="false" />
@@ -1057,7 +1057,7 @@ local ENGINE_XML = [[
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingNormalBtn" onClick="setupVsBotHard" tooltip="Start a game against the Normal bot"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingHard" width="320" height="400" rectAlignment="MiddleCenter" offsetXY="360 -20">
             <Panel color="#2A2416F2" outline="#F0C85A" outlineSize="3 3" raycastTarget="false" />
@@ -1072,7 +1072,7 @@ local ENGINE_XML = [[
             </Panel>
             <Button id="engineLandingHardBtn" onClick="setupVsAgent"
                 tooltip="Play against Claude: pair the Claude desktop app with the code it shows"
-                colors="#FFFFFF00|#F0C85A45|#F0C85A80|#FFFFFF00" />
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Button id="engineLandingBackBtn" text="Back" onClick="onLandingHome"
             rectAlignment="UpperLeft" offsetXY="24 -24" width="110" height="40"
@@ -1777,8 +1777,10 @@ end
 -- The menu music: the theme of the trailers (made with ElevenLabs), a quieter copy on the owner's Steam Cloud.
 -- TTS has one music player for the whole table and no volume call, so the file itself is quiet and the switch
 -- is for everyone. It plays while the landing menu is open and pauses when a game starts.
+-- The file is OGG: the MP3 copy froze the game for good when it reached its end (measured live three times,
+-- from the Steam Cloud and from disk; a 15 s cut of it did not, and the OGG plays through and loops).
 UI_Engine.MENU_MUSIC_URL =
-    "https://steamusercontent-a.akamaihd.net/ugc/10102097974421717826/106A1F54C250DCADABF15E3B2FE5F835A1185495/"
+    "https://steamusercontent-a.akamaihd.net/ugc/17656347793283324656/238C650A5C2F4FD3233EFA034B9E6CABDDABBAE8/"
 UI_Engine.menu_music_on = true
 UI_Engine.MENU_MUSIC_LOAD_DELAY_S = 2
 UI_Engine.landing_open = true -- the XML declares the landing menu open
