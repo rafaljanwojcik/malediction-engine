@@ -7388,12 +7388,14 @@ function Phases._prompt_relic_swap(uid, relic_name, opts)
                     --   3. Return the Everkeep card to the deck (group merge);
                     --      it lands on top of the physical deck, matching the
                     --      engine state from step above.
+                    local vacated_spot = Bridge and Bridge.relic_card_spot and Bridge.relic_card_spot(new_card_guid)
+                        or nil
                     if Bridge then
                         if new_card_guid and Bridge.attach_relic_to_unit then
                             Bridge.attach_relic_to_unit(new_card_guid, uid)
                         end
                         if refill_name and Bridge.refill_relic_display_slot then
-                            Bridge.refill_relic_display_slot(found_idx)
+                            Bridge.refill_relic_display_slot(found_idx, vacated_spot)
                         end
                         if old_card_guid and old_card_guid ~= "" and Bridge.return_relic_to_deck then
                             Bridge.return_relic_to_deck(old_card_guid)

@@ -1476,3 +1476,21 @@ old ones (`seekerRed_<key>`, `onSeekerRed_<key>`), so every driver still works. 
 - **Seen live:** on the very first load after the upload, the run-time path drew white squares (the chat showed
   "WWW Image Error: Unable to complete SSL connection" for the new addresses); once the files were in TTS's image
   cache they drew. The release save does not depend on that path.
+
+Relic refills go to a free spot, 2026-12-11 (owner's game on the Mac, 2026-12-10: refilled relics landed on relics
+already in the display and stacked). `Bridge.refill_relic_display_slot` no longer trusts the slot list alone. It
+picks, in order: the spot the claimed card lay on (`Bridge.relic_card_spot`, read before the card moves), the slot
+asked for, any other free slot, a free place of the display as Setup dealt it (the deck's z + 3, 6, 9, 12), and
+only then the slot asked for. A spot is free when no resting card or stack lies within 1 in of it and no refill
+is flying to it (`Bridge._relic_refill_reserved`, held from the take until the card rests). Guarded by
+`spec/s45_ca57_spec.lua` ("picks a free spot").
+- **A scan no longer moves a slot onto a flight path.** `Bridge.discover_relic_display` keeps the slot list in hand
+  while any card it found is still moving. Before, a scan that ran during a refill could commit a point on the
+  card's path as a slot, in another order; this is the cause found in code. The live cause on the Mac was not
+  observed directly.
+- **Measured live:** `takeObject`'s callback comes only when the card has landed (24 frames on, none yet), and the
+  scan binds a card in flight before that. The reservation therefore takes the card's GUID from the take's return
+  value, so a card claimed while flying in (a bot claims within frames) is replaced at the spot it was flying to.
+- **Live check:** four claims 8 to 24 frames apart on a slot list set wrong on purpose (all four entries one
+  position), one of them on a card in flight: four cards on four places, no stack. Not driven: a real end-phase
+  claim round against a bot.
