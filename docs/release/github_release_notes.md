@@ -7,9 +7,18 @@ Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 ## New in v0.2.0
 
-Built for the Workshop update of 10 December 2026. Claude can now play with and against the two new Seeker decks,
+Built for the Workshop update of December 2026. Claude can now play with and against the two new Seeker decks,
 Nar'Tak Bluebane and Mad Jonru, Starving Maw. If you installed v0.1.0, install this file the same way; it replaces
 the old one.
+
+Also in this update of the mod:
+
+- Husk rings show the claim range and what would happen in the end phase: gold when no unit is near, green when a
+  unit there can claim, red when units are there and none can (contested, engaged, or already carrying a relic).
+- New relics no longer land on top of relics already in the display.
+- Regeneration from two sources no longer adds up; only the highest applies.
+- A bot can play an imported deck: choose the custom-deck tile for its seat.
+- Seeker menu portraits that fail to download are asked for again.
 
 ## Install
 
