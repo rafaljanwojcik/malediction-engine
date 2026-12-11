@@ -1525,3 +1525,12 @@ Player feedback before the release, 2026-12-11.
   relic, has Clumsy or has no line of effect). The state is `Placement.husk_halo_state`, read from
   `Endgame.can_claim_relic`, repainted on a move, a deploy, a defeat, an activation's end and a phase change.
   Spec s232. Checked live with seeded husks and units; not watched through a played round.
+
+Hard is the highlighted level, and its pairing panel has a help block, 2026-12-11 (owner).
+- On the vs-bot menu Hard is the bright button (Normal is muted like Easy) and a line under the three says what it
+  is: "Hard: play against Claude (needs the Claude desktop app, 2 min setup)".
+- The pairing panel has a "Need help?" button: the setup steps, the connector's latest-release address and the
+  video address as read-only text fields to copy. It opens by itself when no digit has been typed 10 s after the
+  panel opened. No way to open a browser from the game was found, so the addresses are text, not links.
+- `Wait` is userdata in the game: a `type(Wait) == "table"` test kept the 10 s timer from ever starting (measured
+  live). Spec s156 H.

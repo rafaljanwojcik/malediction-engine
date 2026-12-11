@@ -1878,3 +1878,63 @@ describe("S156 G -- the poll names the answer it received (live_setup_g1)", func
         assert.are.equal(0, AgentLink.got_seq)
     end)
 end)
+
+-- 2026-12-11 (owner): "Need help?" on the pairing panel, opened by its button or by itself after 10 s with no
+-- digit typed; "Play Normal instead"; the Hard button's outline and its note on the menu.
+describe("S156 H -- the pairing panel's help", function()
+    it("H1. closed when the panel opens; opens by itself after 10 s when nothing was typed", function()
+        _tts_mock.wait_time_defer(true)
+        _G.setupVsAgent({ color = "Red" })
+        assert.are.equal("false", attrs["engineAgentHelp.active"])
+        assert.are.equal(tostring(AgentLink.PANEL_HEIGHT.closed), attrs["engineAgentPanel.height"])
+        local found = false
+        for i = 1, _tts_mock.wait_time_pending() do
+            found = found or _tts_mock.wait_time_seconds(i) == 10
+        end
+        assert.is_true(found, "a 10 s timer")
+        _tts_mock.wait_time_step()
+        assert.are.equal("true", attrs["engineAgentHelp.active"])
+        assert.are.equal(tostring(AgentLink.PANEL_HEIGHT.help), attrs["engineAgentPanel.height"])
+        assert.are.equal("Hide help", attrs["engineAgentHelpBtn.text"])
+    end)
+
+    it("H2. it stays closed when a digit was typed; a closed panel is not reopened", function()
+        _tts_mock.wait_time_defer(true)
+        _G.setupVsAgent({ color = "Red" })
+        _G.onAgentCodeChanged(nil, "12")
+        _tts_mock.wait_time_step()
+        assert.are.equal("false", attrs["engineAgentHelp.active"])
+        _G.onAgentCancel(nil)
+        _G.setupVsAgent({ color = "Red" })
+        _G.onAgentCancel(nil)
+        _tts_mock.wait_time_step()
+        assert.is_false(AgentLink.help_open)
+    end)
+
+    it("H3. the button opens and hides it; a player who hid it is not overruled by the timer", function()
+        _tts_mock.wait_time_defer(true)
+        _G.setupVsAgent({ color = "Red" })
+        _G.onAgentHelpToggle(nil)
+        assert.are.equal("true", attrs["engineAgentHelp.active"])
+        _G.onAgentHelpToggle(nil)
+        assert.are.equal("false", attrs["engineAgentHelp.active"])
+        assert.are.equal("Need help?", attrs["engineAgentHelpBtn.text"])
+        _tts_mock.wait_time_step()
+        assert.are.equal("false", attrs["engineAgentHelp.active"])
+    end)
+
+    it("H5. the XML: the steps, both links as read-only fields, the Hard outline and its note", function()
+        local xml = UI_Engine.get_xml()
+        assert.truthy(xml:find("https://github.com/rafaljanwojcik/malediction-engine/releases/latest", 1, true))
+        assert.truthy(xml:find("https://youtu.be/o2YHRmCs1BA?t=44", 1, true))
+        assert.truthy(xml:find("Play Malediction with me in Tabletop Simulator", 1, true))
+        assert.truthy(xml:find('onClick="onAgentHelpToggle"', 1, true))
+        -- Hard is the bright button of the three (owner, 2026-12-11); Normal is muted like Easy
+        local hard = xml:match('<Button id="engineVsBotHardBtn".-/>')
+        local normal = xml:match('<Button id="engineVsBotMenuBtn".-/>')
+        assert.truthy(hard:find('colors="#6AA8F0', 1, true))
+        assert.truthy(normal:find('colors="#3A6E9E', 1, true))
+        assert.is_nil(xml:find("onAgentPlayNormal", 1, true))
+        assert.truthy(xml:find('id="engineVsBotHardNote"', 1, true))
+    end)
+end)

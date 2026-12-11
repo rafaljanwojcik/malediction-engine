@@ -3252,7 +3252,13 @@ do
         end
     end
 
-    AL.PANEL_LINE = "Start the agent bridge in your chat app and type the code it shows."
+    AL.PANEL_LINE = "Ask Claude to play (see Need help?) and type the 6-digit code it shows."
+    -- The help block ("Need help?"): the setup steps, opened by its button, or by itself when no digit has been
+    -- typed HELP_AUTO_SECONDS after the panel opened (owner, 2026-12-11).
+    AL.HELP_AUTO_SECONDS = 10
+    AL.PANEL_HEIGHT = { closed = 300, help = 560 }
+    AL.help_open = false
+    AL._help_token = 0
 
     ---Open the pairing panel. `purpose` "start" (the menu) or "reload".
     ---@param purpose string
@@ -3272,6 +3278,19 @@ do
         end
         AL.typed = ""
         AL.panel_open = true
+        AL.help_open = false
+        AL._help_token = AL._help_token + 1
+        local help_token = AL._help_token
+        -- no type() test: Wait is userdata in the game (measured live, 2026-12-11: the timer never started)
+        local wait = rawget(_G, "Wait")
+        if wait ~= nil and wait.time ~= nil then
+            wait.time(function()
+                if AL.panel_open and help_token == AL._help_token and AL.typed == "" and not AL.help_open then
+                    AL.help_open = true
+                    AL._paint_panel()
+                end
+            end, AL.HELP_AUTO_SECONDS)
+        end
         set_attr("engineAgentCodeInput", "text", "")
         AL._paint_panel()
         set_attr("engineAgentPanel", "active", "true")
@@ -3285,6 +3304,16 @@ do
         end
         set_attr("engineAgentPanelText", "text", AL.PANEL_LINE)
         set_attr("engineAgentPanelReason", "text", AL.reason or "")
+        set_attr("engineAgentHelp", "active", AL.help_open and "true" or "false")
+        set_attr("engineAgentPanel", "height", tostring(AL.PANEL_HEIGHT[AL.help_open and "help" or "closed"]))
+        set_attr("engineAgentHelpBtn", "text", AL.help_open and "Hide help" or "Need help?")
+    end
+
+    ---The "Need help?" button: show or hide the setup steps.
+    function AL.toggle_help()
+        AL.help_open = not AL.help_open
+        AL._help_token = AL._help_token + 1
+        AL._paint_panel()
     end
 
     function AL.close_panel()
@@ -3354,6 +3383,12 @@ do
     _G.onAgentPair = function(player)
         if AL.may_act(player) then
             AL.pair(AL.typed)
+        end
+    end
+
+    _G.onAgentHelpToggle = function(player)
+        if AL.may_act(player) then
+            AL.toggle_help()
         end
     end
 
