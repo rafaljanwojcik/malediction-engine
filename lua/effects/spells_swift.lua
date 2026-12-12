@@ -2746,6 +2746,17 @@ local _ATTACKER_IMMUNE_EFFECTS = {
     -- S208: "Choose an enemy that is being activated. During this activation, that enemy cannot use action
     -- abilities and spells cannot be played." Ignored by the enemy, the whole spell is ignored (no ban).
     speak_no_evil = true,
+    -- S235 (owner ruling 2026-12-10, "Why wouldn't they?"): Fortune's Favor's extra die changes the roll of an attack
+    -- performed by the attacker, as Brewing Fate's ACC change does (FAQ SPELL IMMUNITY + BREWING FATE).
+    fortunes_favor = true,
+}
+
+---S235 (owner ruling 2026-12-10): no-target swifts that also affect the attack's DEFENDER (the window's
+---`target_id`), asked after the attacker. Disembody: "treat that hit as a graze ... that ally may perform a move" --
+---the caster's own ally is affected too, so its Spell Immunity is offered even though the caster is its owner.
+---@type table<string, boolean>
+local _DEFENDER_IMMUNE_EFFECTS = {
+    graze_and_move = true, -- Disembody
 }
 
 ---S164: the unit a no-target swift of `_ATTACKER_IMMUNE_EFFECTS` affects, from its window's context.
@@ -2797,38 +2808,59 @@ local function _gate_swift_immunity(def, spell_name, targets, on_ready, trigger_
     -- S133: the attacker first (see _ATTACKER_IMMUNE_EFFECTS). A Shifting Winds
     -- redirect onto the attacker itself (FAQ p23: "Can I redirect the attack to
     -- the attacker? A: Yes.") is already in `targets`, so it is asked once.
-    local attacker_id = def and _ATTACKER_IMMUNE_EFFECTS[def.effect] and _affected_unit(def, trigger_context) or nil
-    local attacker_listed = false
-    for _, t in ipairs(targets or {}) do
-        if t == attacker_id then
-            attacker_listed = true
+    -- S235: then the defender, for `_DEFENDER_IMMUNE_EFFECTS` (Disembody's ally). Each unit once: one already in
+    -- `targets`, or named twice, is not asked again here.
+    local extra = {}
+    local function add_extra(uid)
+        if type(uid) ~= "string" or not State.units[uid] then
+            return
         end
+        for _, t in ipairs(targets or {}) do
+            if t == uid then
+                return
+            end
+        end
+        for _, e in ipairs(extra) do
+            if e == uid then
+                return
+            end
+        end
+        extra[#extra + 1] = uid
     end
-    if
-        def
-        and _ATTACKER_IMMUNE_EFFECTS[def.effect]
-        and type(attacker_id) == "string"
-        and State.units[attacker_id]
-        and not attacker_listed
-        and Spells.check_spell_immunity
-    then
+    if def and _ATTACKER_IMMUNE_EFFECTS[def.effect] then
+        add_extra(_affected_unit(def, trigger_context))
+    end
+    if def and _DEFENDER_IMMUNE_EFFECTS[def.effect] and type(trigger_context) == "table" then
+        add_extra(trigger_context.target_id)
+    end
+    if #extra == 0 or not Spells.check_spell_immunity then
+        walk_targets()
+        return
+    end
+    local i = 0
+    local function ask_next()
+        i = i + 1
+        local uid = extra[i]
+        if uid == nil then
+            walk_targets()
+            return
+        end
         local asked = false
-        Spells.check_spell_immunity(attacker_id, spell_name, function(immune)
-            if asked then
+        Spells.check_spell_immunity(uid, spell_name, function(immune)
+            if asked or ran then
                 return
             end
             asked = true
             if immune then
                 ran = true
-                Spells._announce_ignorers({ attacker_id }, spell_name)
+                Spells._announce_ignorers({ uid }, spell_name)
                 on_ready(nil)
                 return
             end
-            walk_targets()
+            ask_next()
         end)
-        return
     end
-    walk_targets()
+    ask_next()
 end
 
 -- Exported for the replay callers that dispatch a swift WITHOUT going through
@@ -3064,6 +3096,8 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     player_key = responder,
                     card_name = card_name,
                     source = "reactive_swift",
+                    -- S236 (owner's ruling): a cancelled (countered) swift's card is discarded (Cursed Resolve pays)
+                    cancelled = spell_cancelled and true or nil,
                 })
 
                 -- S223: Expropriate cancels the triggering spell only "if you do" (the banish happened): its resolver
@@ -4606,6 +4640,8 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
                     player_key = player_key,
                     card_name = card_name,
                     source = "spell_played",
+                    -- S236 (owner's ruling): a cancelled spell's card is discarded (Cursed Resolve pays)
+                    cancelled = swift_counter_cancelled and true or nil,
                 })
 
                 -- 🔴 REPORT CANCELLATION, exactly as the channel path does.

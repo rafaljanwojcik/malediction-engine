@@ -398,7 +398,10 @@ describe("S71 the inline triggers queue so section 14.4 can order them", functio
                     return {}
                 end
                 assert.are.equal(1, kill_d())
-                assert.are.equal(1, #of_type(seen, "concurrent_trigger_side"), "two seats: one side prompt")
+                -- S236 (owner's ruling 2026-12-10, deliberately changed from "one side prompt"): Liastrum Transmuter is
+                -- hand-gated, so asking the side question would tell its seat's hand; no question, the default
+                -- order (the initiative side, player1, first)
+                assert.are.equal(0, #of_type(seen, "concurrent_trigger_side"), "a hidden trigger: no side prompt")
                 assert.are.equal(1, #of_type(seen, "liastrum_transmuter"), "the killer's trigger went first")
                 -- fixture: the push carried B out of 3" of D (centre > 3 + 2 x 0.75)
                 assert.is_true(

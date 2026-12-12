@@ -7005,6 +7005,9 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
     require("movement")
     require("engagement")
     require("effects.registry")
+    -- S234: the swap's attachment and hand-over / exchange picks are raised
+    -- through Templates.ability_choice.
+    require("effects.templates")
 
     local saved_bridge, saved_ui_engine, saved_print, saved_equip
 
@@ -7511,15 +7514,25 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
             local b = seed("d67_b", "player1", { position = { 0.5, 1, 0 }, attachments = { "D67ItemB" } })
             assert.is_true(id_set(Phases._get_swap_partners("player1", a))[b], "1 item + 1 relic each way is legal")
 
-            -- Now make the exchange illegal: b holds TWO items via
-            -- Man-at-Arms, and a's item cap is 1, so a cannot take both.
+            -- S234 (changed deliberately): b holding TWO items via Man-at-Arms
+            -- against a's cap of one used to be the illegal case, because the
+            -- whole-set exchange handed a both. At attachment granularity a
+            -- trades ONE item for one of b's, which is legal.
             State.units[a].attachments = { "D67ItemA" }
             State.units[b].attachments = { "D67ItemB", "D67ItemC" }
             State.units[b].skills = { { name = "Man-at-Arms", level = 1 } }
+            assert.is_true(
+                id_set(Phases._get_swap_partners("player1", a))[b],
+                "a trades its one item for one of b's: both stay inside their caps"
+            )
+            -- The cap now refuses only when b is full and has nothing of the
+            -- same kind still free to exchange (both of its items are spent).
+            State.deploy_state.swapped.player1["name:D67ItemB"] = true
+            State.deploy_state.swapped.player1["name:D67ItemC"] = true
             assert.is_nil(
                 id_set(Phases._get_swap_partners("player1", a))[b],
-                "a would end holding two items against a cap of one -- refuse it BEFORE unequipping anything, "
-                    .. "because a half-applied swap is worse than a refused one"
+                "b has no room for a's item and nothing of the same kind left to give back -- refuse it BEFORE "
+                    .. "unequipping anything, because a half-applied swap is worse than a refused one"
             )
         end)
 
@@ -7543,6 +7556,10 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
                 attachments = { "D67ItemB", "D67ItemC" },
                 skills = { { name = "Man-at-Arms", level = 1 } },
             })
+            -- S234 (changed deliberately): one-for-one item trades are legal
+            -- now, so the impossible case is b full with both items spent.
+            State.deploy_state.swapped.player1["name:D67ItemB"] = true
+            State.deploy_state.swapped.player1["name:D67ItemC"] = true
             local touches = 0
             local saved_unequip = EffectRegistry.unequip_attachment
             EffectRegistry.equip_attachment = function(uid, name)
@@ -8162,11 +8179,16 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
                 attachments = { "D67ItemB", "D67ItemC" },
                 skills = { { name = "Man-at-Arms", level = 1 } },
             })
+            -- S234 (changed deliberately): b full with both items spent is
+            -- the cap-only refusal now (a one-for-one trade would be legal).
+            State.deploy_state.swapped.player1["name:D67ItemB"] = true
+            State.deploy_state.swapped.player1["name:D67ItemC"] = true
             State.players.player1.hand = {}
             assert.are.equal(
                 0,
                 #Phases._get_swap_sources("player1"),
-                "precondition: a cannot hold two items, so no pair is legal and the auto-skip is armed"
+                "precondition: b has no room and nothing free to give back, so no pair is legal and the "
+                    .. "auto-skip is armed"
             )
 
             capture_prints(function()
@@ -8416,11 +8438,16 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
                 attachments = { "D67ItemB", "D67ItemC" },
                 skills = { { name = "Man-at-Arms", level = 1 } },
             })
+            -- S234 (changed deliberately): at attachment granularity a
+            -- same-kind exchange keeps both counts, so the cap can only be in
+            -- the way when b is full and its items are spent.
+            State.deploy_state.swapped.player1["name:D67ItemB"] = true
+            State.deploy_state.swapped.player1["name:D67ItemC"] = true
             State.players.player1.hand = { "D67ItemC" }
             assert.are.equal(
                 0,
                 #Phases._get_swap_sources("player1"),
-                "precondition: a would end holding two items against a cap of one"
+                "precondition: b has no room for a's item and nothing free to give back"
             )
 
             local line = only_line(capture_prints(function()
@@ -8597,7 +8624,11 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
             assert.are.equal(0, #State.units[b].attachments, "precondition: B is empty, so it can take both")
             local moves = record_moves()
 
-            Phases._deploy_swap_execute("player1", a, b)
+            -- S234 (changed deliberately): one move carries ONE attachment, so
+            -- the two cards cross in two hand-overs. The dock index is still
+            -- what is measured: the second card lands at attachments[2].
+            Phases._deploy_swap_execute("player1", a, b, { give = 1, give_name = "D67Relic" })
+            Phases._deploy_swap_execute("player1", a, b, { give = 1, give_name = "D67ItemA" })
 
             assert.are.same(
                 { "D67Relic", "D67ItemA" },
@@ -8907,29 +8938,20 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
             assert.are.equal(0, #Phases._get_swap_sources("player1"), "and it must lock exactly as it always did")
         end)
 
-        -- 🔴 The one case re-keying on the GUID makes WORSE, and the reason
-        -- _swap_eligible does not simply filter index by index.
+        -- 🔴 The one case re-keying on the GUID made WORSE, and how S234 closes it.
         --
-        -- EffectRegistry.unequip_attachment takes a NAME and removes the FIRST
-        -- match, and that is the only primitive the swap EXECUTOR can reach:
-        -- _swap_eligible hands it names, guids_a/guids_b are keyed off those
-        -- names, and so is the ledger loop. (S27 C6 added
-        -- EffectRegistry.unequip_attachment_at for the failure rollback, which
-        -- does know positions because it created them -- the executor's own
-        -- unequips still do not.) So the moment a unit holds two
-        -- copies of one card and the ledger has spent only ONE of them, "the
-        -- eligible one" is a position the executor cannot express: it asks for
-        -- "D67ItemB" and gets whichever copy sits first, which is the spent one.
-        -- The card the player already swapped moves a second time, and its twin
-        -- is locked out for the rest of the phase by a ledger entry that was
-        -- never about it.
+        -- Until S234 the executor could only ask EffectRegistry.unequip_attachment
+        -- for a NAME (first match), so of two copies on one unit with one spent
+        -- it would have moved the SPENT one; _swap_eligible therefore widened
+        -- spent-ness to the whole name on the unit and locked both copies, and
+        -- this spec pinned that lock ("refuses to move a duplicate whose twin on
+        -- the SAME unit is already spent").
         --
-        -- Under the OLD name-keyed ledger this was unreachable -- spending
-        -- either copy spent the name. So the fix keeps exactly that much of the
-        -- old over-restriction: spent-by-name, but scoped to the UNIT rather
-        -- than to the owner, which is what the cross-unit spec above is free to
-        -- rely on.
-        it("refuses to move a duplicate whose twin on the SAME unit is already spent", function()
+        -- S234 (changed deliberately): every move names a POSITION and the
+        -- executor removes it with EffectRegistry.unequip_attachment_at, so the
+        -- widening is lifted. The unspent copy moves, the spent copy stays, and
+        -- the card that moves is the one picked -- never its twin.
+        it("moves the unspent duplicate BY POSITION while its spent twin on the same unit stays", function()
             local a = seed("d67_a", "player1", {
                 position = { 0, 1, 0 },
                 skills = { { name = "Man-at-Arms", level = 1 } },
@@ -8943,27 +8965,27 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
             assert.is_true(ok_a)
             assert.is_true(ok_b)
 
-            Phases._deploy_swap_execute("player1", a, b)
+            -- Swap 1: B's cardB1 exchanged for A's cardA.
+            Phases._deploy_swap_execute("player1", b, a, { give = 1, give_name = "D67ItemB", take = 1 })
             assert.are.same({ "D67ItemB" }, State.units[a].attachments, "precondition: swap 1 carried cardB1 to A")
             assert.are.equal("cardB1", bound(a, 1), "precondition: and the ledger spent it")
 
             -- A SECOND, different card of the same name arrives on A.
             local ok_2 = saved_equip(a, "D67ItemB", "cardB2")
             assert.is_true(ok_2, "precondition: Man-at-Arms lets A hold two items")
+            local atts = Phases._get_swap_attachments("player1", a)
+            assert.are.equal(1, #atts, "only one copy is still free")
+            assert.are.equal(2, atts[1].index, "and it is the second one, cardB2")
             local moves = record_moves()
 
-            Phases._deploy_swap_execute("player1", a, b)
+            Phases._deploy_swap_execute("player1", a, b, { give = 2, give_name = "D67ItemB" })
 
-            assert.are.same(
-                { "D67ItemB", "D67ItemB" },
-                State.units[a].attachments,
-                "unequip removes the FIRST match by name, so moving 'the eligible copy' would actually move "
-                    .. "cardB1 -- the one already spent -- and strand cardB2 as unswappable for the phase"
-            )
-            assert.are.equal("cardB1", bound(a, 1), "neither copy may move")
-            assert.are.equal("cardB2", bound(a, 2))
-            assert.are.same({ "D67ItemA" }, State.units[b].attachments)
-            assert.are.equal(0, #moves, "and no physical card may move either")
+            assert.are.same({ "D67ItemB" }, State.units[a].attachments)
+            assert.are.equal("cardB1", bound(a, 1), "the spent copy may not move a second time")
+            assert.are.same({ "D67ItemA", "D67ItemB" }, State.units[b].attachments)
+            assert.are.equal("cardB2", bound(b, 2), "the copy that moved is the one picked, by position")
+            assert.are.equal(1, #moves)
+            assert.are.equal("cardB2", moves[1].guid)
         end)
 
         it("Phases._swap_ledger_key answers the GUID when bound and the name fallback when not", function()
@@ -9072,7 +9094,9 @@ describe("Phases deploy attachments (S25 Stage C: D6 / D7)", function()
             local b = seed("d67_b", "player1", { position = { 0.5, 1, 0 }, attachments = { "D67ItemB" } })
             State.deploy_state.swapped.player1 = { ["D67ItemA"] = true }
 
-            Phases._deploy_swap_execute("player1", a, b)
+            -- S234 (changed deliberately): the SOURCE is the giver, so B opens
+            -- the hand-over (the unit-level executor moved B's item from A's side).
+            Phases._deploy_swap_execute("player1", b, a)
 
             assert.are.same(
                 { "D67ItemA", "D67ItemB" },

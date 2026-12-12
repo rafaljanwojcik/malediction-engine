@@ -806,6 +806,8 @@ describe("S198 R7 -- census of the damage pipeline's handlers", function()
         },
         ["effects/spells.lua"] = {
             { "apply_frailty (Writhing Pain)", "increase" },
+            -- S235: the defender ignores the spell (Spell Immunity), not a prevention, so Relentless leaves it
+            { "rites_of_might's Spell Immunity question (S235)", "kept" },
         },
         ["effects/spells_swift.lua"] = {
             { "prevent_damage (Ward of Valcaris, Shield of Andravos)", "beaten" },

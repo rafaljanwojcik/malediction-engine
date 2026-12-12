@@ -13538,10 +13538,17 @@ end
 -- other, may swap attachments. Each attachment may only be swapped once per
 -- deploy phase. Units must respect attachment limits (1 item, 1 relic)."
 --
--- Modelled at UNIT granularity: picking A and then B exchanges the whole of
--- each side's still-swappable set. With the ordinary one-item-each loadout that
--- IS "swap these two items", and when one side is empty it degenerates to a
--- one-way hand-over, which is the same rule read with an empty set.
+-- S234: modelled at ATTACHMENT granularity (it was unit granularity, which
+-- moved the whole still-swappable set of both units and so refused Auric
+-- Evenhand's every pair and moved an item the player meant to keep). One move
+-- is ONE attachment of the source unit, and either
+--   * a hand-over: the partner has room for it under its caps, or
+--   * an exchange: the partner gives back one still-swappable attachment of the
+--     SAME kind (item for item, relic for relic) that fits the source's caps.
+-- The flow: source unit (deploy_swap_source) -> which attachment (an
+-- `ability_choice`, skipped when one) -> partner (deploy_swap_target) -> hand
+-- over or exchange for which (an `ability_choice`, skipped when one). Every
+-- moved card is spent in the once-per-phase ledger.
 -- =========================================================
 
 ---Per-deploy-phase "each attachment may only be swapped once" ledger.
@@ -13668,91 +13675,44 @@ function Phases._swap_ledger_key(unit, index)
     return _swap_key(guid, name)
 end
 
----The attachments on `unit` that may still move this deploy phase.
+---The attachments on `unit` that may still move this deploy phase, one row per
+---POSITION: `{ index = i, name = <card> }`.
 ---
----🔴 Spent-ness is resolved per index (so the ledger's GUID key does its job)
----and then widened to the whole NAME on this unit. That second step is not
----timidity, it is what this function returns: a list of NAMES, which
----_deploy_swap_execute then hands to EffectRegistry.unequip_attachment — and
----that takes a name and drops the FIRST match. A unit holding two copies of one
----card with only one of them spent therefore has an "eligible copy" the
----executor cannot ask for: it would request the name, receive the copy already
----swapped, move that card a second time and strand its twin under a ledger
----entry that was never about it.
----
----⚠️ S27 C6 added EffectRegistry.unequip_attachment_at, so a positional removal
----now DOES exist — but nothing here or in the executor speaks positions yet
----(give_a/give_b, guids_a/guids_b and the ledger loops are all name-indexed),
----so the widening stands until that whole chain is reworked together. The
----current behaviour is pinned by "refuses to move a duplicate whose twin on the
----SAME unit is already spent" in spec/phases_spec.lua; lifting the widening
----means changing that spec deliberately, not deleting these lines.
----
----Scoped to the UNIT, which is the whole difference from the pre-S27 ledger:
----that one keyed on the bare name per OWNER, so a second copy on a completely
----different unit was locked too. Two copies on two units are now independent;
----two copies on one unit are not.
+---S234: per index, and no longer widened to the whole name on the unit. The
+---widening existed because the executor could only ask
+---EffectRegistry.unequip_attachment for a NAME (first match), so of two copies
+---on one unit with one spent it would have moved the spent one. Every move now
+---names its position and the executor removes it with
+---EffectRegistry.unequip_attachment_at, so two BOUND copies on one unit are as
+---independent as two copies on two units. Two UNBOUND copies still share their
+---`"name:<card>"` key, so spending one spends both -- the key, not this
+---function, decides that.
 ---@param pk string
 ---@param unit table
----@return string[]
-local function _swap_eligible(pk, unit)
+---@return table[] { index: integer, name: string }
+local function _swap_eligible_at(pk, unit)
     local ledger = _swap_ledger(pk)
-    local names = unit.attachments or {}
-    local spent_name = {}
-    for i, name in ipairs(names) do
-        if ledger[Phases._swap_ledger_key(unit, i)] then
-            spent_name[name] = true
-        end
-    end
     local out = {}
-    for _, name in ipairs(names) do
-        if not spent_name[name] then
-            table.insert(out, name)
+    for i, name in ipairs(unit.attachments or {}) do
+        if not ledger[Phases._swap_ledger_key(unit, i)] then
+            table.insert(out, { index = i, name = name })
         end
     end
     return out
 end
 
----`unit`'s attachment list after handing `removed` away and taking `added`.
+---`unit`'s attachment list with the entry at `index` taken out (a copy).
 ---@param unit table
----@param removed string[]
----@param added string[]
+---@param index integer|nil
 ---@return string[]
-local function _list_after_swap(unit, removed, added)
-    local pending = {}
-    for _, n in ipairs(removed) do
-        pending[n] = (pending[n] or 0) + 1
-    end
+local function _list_without(unit, index)
     local kept = {}
-    for _, n in ipairs(unit.attachments or {}) do
-        if (pending[n] or 0) > 0 then
-            pending[n] = pending[n] - 1
-        else
+    for i, n in ipairs(unit.attachments or {}) do
+        if i ~= index then
             table.insert(kept, n)
         end
     end
-    for _, n in ipairs(added) do
-        table.insert(kept, n)
-    end
     return kept
-end
-
----Would exchanging `give_a` (off A) for `give_b` (off B) leave both inside
----their caps? Checked BEFORE anything is unequipped: the execute path moves
----both sets at once, and a half-applied swap is worse than a refused one.
----@param a_id string
----@param a_unit table
----@param give_a string[]
----@param b_id string
----@param b_unit table
----@param give_b string[]
----@return boolean
-local function _swap_caps_ok(a_id, a_unit, give_a, b_id, b_unit, give_b)
-    local a_items, a_relics = _slot_counts(_list_after_swap(a_unit, give_a, give_b))
-    local b_items, b_relics = _slot_counts(_list_after_swap(b_unit, give_b, give_a))
-    local a_max_items, a_max_relics = _slot_caps(a_id, a_unit)
-    local b_max_items, b_max_relics = _slot_caps(b_id, b_unit)
-    return a_items <= a_max_items and a_relics <= a_max_relics and b_items <= b_max_items and b_relics <= b_max_relics
 end
 
 ---@param uid string
@@ -13764,63 +13724,181 @@ local function _swap_engaged(uid)
     return false
 end
 
----Every ally `source_id` may legally exchange attachments with right now.
----
----STRICT engagement on BOTH sides. D6 lets a unit deployed engaged RECEIVE an
----attachment; game_rules.md:139 forbids that same unit from SWAPPING one, so
----the relaxation must not leak in here.
+---The PAIR half of D7, without the caps: both units `pk`'s own and distinct,
+---neither engaged (STRICT -- D6 lets a unit deployed engaged RECEIVE an
+---attachment, game_rules.md:139 forbids that same unit from SWAPPING one), and
+---neither Clumsy, and within 1".
 ---
 ---1" is measured rim-to-rim (G6), never raw Movement.distance. S121: DISTANCE
 ---ONLY (Movement.is_within_distance) -- a deploy-phase swap is not "a spell,
 ---action, ability, or effect" (July 2026 RB p11), and the July swap wording
 ---was not available to check for "nearby"; listed as an open question.
 ---@param pk string
----@param source_id string
----@return table[] Array of {unit_id, card_name, attack_type = "swap"}
-function Phases._get_swap_partners(pk, source_id)
-    local out = {}
-    local a_unit = State.units[source_id]
-    if not a_unit or a_unit.owner ~= pk then
-        return out
+---@param a_id string
+---@param b_id string
+---@return boolean
+local function _swap_pair_ok(pk, a_id, b_id)
+    local a = State.units[a_id]
+    local b = State.units[b_id]
+    if not a or not b or a_id == b_id or a.owner ~= pk or b.owner ~= pk then
+        return false
     end
-    if _swap_engaged(source_id) or _equip_has_skill(source_id, a_unit, "Clumsy") then
-        return out
+    if _swap_engaged(a_id) or _swap_engaged(b_id) then
+        return false
     end
-    local give_a = _swap_eligible(pk, a_unit)
+    if _equip_has_skill(a_id, a, "Clumsy") or _equip_has_skill(b_id, b, "Clumsy") then
+        return false
+    end
+    if not (Movement and Movement.is_within) then
+        return false
+    end
+    return (Movement.is_within_distance or Movement.is_within)(a_id, b_id, 1) and true or false
+end
 
-    for uid, unit in pairs(State.units) do
-        if uid ~= source_id and unit.owner == pk and not _swap_engaged(uid) then
-            local near = false
-            if Movement and Movement.is_within then
-                near = (Movement.is_within_distance or Movement.is_within)(source_id, uid, 1) and true or false
-            end
-            if near and not _equip_has_skill(uid, unit, "Clumsy") then
-                local give_b = _swap_eligible(pk, unit)
-                if (#give_a + #give_b) > 0 and _swap_caps_ok(source_id, a_unit, give_a, uid, unit, give_b) then
-                    table.insert(out, { unit_id = uid, card_name = unit.card_name, attack_type = "swap" })
-                end
+---The source of every `ability_choice` the swap flow raises (the attachment
+---pick and the hand-over / exchange pick). A module field, not a local: the
+---build's shared top-level local budget.
+Phases.SWAP_CHOICE_SOURCE = "Swap attachments"
+
+---Every legal move of ONE attachment of A (`give` = `{ index, name }`, which
+---the caller has already found still swappable) to B, judged on CAPS and the
+---ledger only -- the pair test (_swap_pair_ok) is the caller's. In the order
+---the prompts list them: the hand-over first (B has room under its caps), then
+---one exchange per still-swappable attachment of B of the SAME kind whose
+---return fits A's caps once `give` has left.
+---
+---A same-kind exchange leaves both units' counts as they were, so it is legal
+---whenever both units are inside their caps to begin with; the caps are still
+---measured rather than assumed, because a half-applied swap is worse than a
+---refused one and this is checked BEFORE anything is unequipped.
+---@param pk string
+---@param a_id string
+---@param a_unit table
+---@param give table { index, name }
+---@param b_id string
+---@param b_unit table
+---@return table[] moves { give, give_name, take?, take_name? }
+function Phases._swap_moves_for(pk, a_id, a_unit, give, b_id, b_unit)
+    local out = {}
+    if _has_slot_for(b_id, b_unit, give.name) then
+        table.insert(out, { give = give.index, give_name = give.name })
+    end
+    local function relic(name)
+        local c = CARD_DB and CARD_DB[name]
+        return (c and c.card_type == "relic") and true or false
+    end
+    local give_relic = relic(give.name)
+    local a_rest = _list_without(a_unit, give.index)
+    for _, take in ipairs(_swap_eligible_at(pk, b_unit)) do
+        if
+            relic(take.name) == give_relic
+            and _has_slot_for(a_id, a_unit, take.name, a_rest)
+            and _has_slot_for(b_id, b_unit, give.name, _list_without(b_unit, take.index))
+        then
+            table.insert(out, { give = give.index, give_name = give.name, take = take.index, take_name = take.name })
+        end
+    end
+    return out
+end
+
+---Every legal move from `a_id` to `b_id` right now: the pair test, then
+---Phases._swap_moves_for for the attachment at `give_index` (every
+---still-swappable attachment of A when nil, in index order).
+---@param pk string
+---@param a_id string
+---@param give_index integer|nil
+---@param b_id string
+---@return table[] moves { give, give_name, take?, take_name? }
+function Phases._get_swap_options(pk, a_id, give_index, b_id)
+    local out = {}
+    if not _swap_pair_ok(pk, a_id, b_id) then
+        return out
+    end
+    local a_unit = State.units[a_id]
+    local b_unit = State.units[b_id]
+    for _, g in ipairs(_swap_eligible_at(pk, a_unit)) do
+        if give_index == nil or g.index == give_index then
+            for _, m in ipairs(Phases._swap_moves_for(pk, a_id, a_unit, g, b_id, b_unit)) do
+                table.insert(out, m)
             end
         end
     end
     return out
 end
 
----Own units that can open a swap: at least one still-swappable attachment of
----their own, and at least one legal partner. Requiring the SOURCE to be the
----giver is what keeps a one-way hand-over expressible without a second mode —
----the pair is simply offered from the side that has something to give.
----@param pk string
+---Unit ids sorted, so every list the swap flow paints (and the bot's first
+---answer) is the same on every run rather than `pairs` order.
+---@param pred fun(uid: string, unit: table): boolean
 ---@return table[] Array of {unit_id, card_name, attack_type = "swap"}
-function Phases._get_swap_sources(pk)
-    local out = {}
+function Phases._swap_unit_rows(pred)
+    local ids = {}
     for uid, unit in pairs(State.units) do
-        if unit.owner == pk and #_swap_eligible(pk, unit) > 0 then
-            if #Phases._get_swap_partners(pk, uid) > 0 then
-                table.insert(out, { unit_id = uid, card_name = unit.card_name, attack_type = "swap" })
-            end
+        if pred(uid, unit) then
+            table.insert(ids, uid)
+        end
+    end
+    table.sort(ids)
+    local out = {}
+    for _, uid in ipairs(ids) do
+        table.insert(out, { unit_id = uid, card_name = State.units[uid].card_name, attack_type = "swap" })
+    end
+    return out
+end
+
+---Every ally that may legally take part in a move of `source_id`'s attachment
+---at `give_index` (any still-swappable attachment of the source when nil):
+---the pair test (own, unengaged on BOTH sides, not Clumsy, within 1"
+---rim-to-rim -- _swap_pair_ok) AND at least one move (a hand-over it has room
+---for, or a same-kind exchange -- Phases._swap_moves_for). A partner with
+---neither is not a partner for that attachment.
+---@param pk string
+---@param source_id string
+---@param give_index integer|nil
+---@return table[] Array of {unit_id, card_name, attack_type = "swap"}
+function Phases._get_swap_partners(pk, source_id, give_index)
+    local a_unit = State.units[source_id]
+    if not a_unit or a_unit.owner ~= pk then
+        return {}
+    end
+    if _swap_engaged(source_id) or _equip_has_skill(source_id, a_unit, "Clumsy") then
+        return {}
+    end
+    return Phases._swap_unit_rows(function(uid)
+        return uid ~= source_id and #Phases._get_swap_options(pk, source_id, give_index, uid) > 0
+    end)
+end
+
+---The attachments of `source_id` that have at least one legal move right now,
+---in list order: `{ index, name, kind = "item" | "relic" }`. The rows the
+---"which attachment" choice is built from.
+---@param pk string
+---@param source_id string
+---@return table[]
+function Phases._get_swap_attachments(pk, source_id)
+    local out = {}
+    local a_unit = State.units[source_id]
+    if not a_unit or a_unit.owner ~= pk then
+        return out
+    end
+    for _, g in ipairs(_swap_eligible_at(pk, a_unit)) do
+        if #Phases._get_swap_partners(pk, source_id, g.index) > 0 then
+            local c = CARD_DB and CARD_DB[g.name]
+            local kind = (c and c.card_type == "relic") and "relic" or "item"
+            table.insert(out, { index = g.index, name = g.name, kind = kind })
         end
     end
     return out
+end
+
+---Own units that can open a swap: at least one still-swappable attachment
+---with a legal move. The SOURCE is the giver; an exchange is reached from
+---either side, a hand-over only from the side that has something to give.
+---@param pk string
+---@return table[] Array of {unit_id, card_name, attack_type = "swap"}
+function Phases._get_swap_sources(pk)
+    return Phases._swap_unit_rows(function(uid, unit)
+        return unit.owner == pk and #Phases._get_swap_attachments(pk, uid) > 0
+    end)
 end
 
 ---Why `pk` cannot open an attachment swap right now, as a sentence to print.
@@ -13884,7 +13962,7 @@ function Phases._swap_refusal_reason(pk)
             if #(unit.attachments or {}) > 0 then
                 holds_any = true
             end
-            if #_swap_eligible(pk, unit) > 0 then
+            if #_swap_eligible_at(pk, unit) > 0 then
                 table.insert(carriers, uid)
             end
         end
@@ -13898,42 +13976,35 @@ function Phases._swap_refusal_reason(pk)
     end
 
     ---Is the attachment CAP the only thing stopping `uid`? True when it has at
-    ---least one neighbour that passes every other test — own, unengaged,
-    ---non-Clumsy, within 1", something to exchange — and not one that also
-    ---passes _swap_caps_ok.
+    ---least one neighbour that passes the whole PAIR test (_swap_pair_ok: own,
+    ---unengaged, non-Clumsy, within 1") and not one that also offers a move
+    ---(Phases._get_swap_options: a hand-over it has room for, or a same-kind
+    ---exchange still free in the ledger).
     ---
     ---The one condition the four sentences above cannot express, and the one
     ---the catch-all describes WRONGLY: it tells a player looking at two
     ---unengaged allies half an inch apart to go and find two unengaged allies
-    ---within 1". Built out of the same helpers _get_swap_partners uses, minus
-    ---the caps test, so it cannot drift away from the check it explains.
+    ---within 1". Built out of the same helpers _get_swap_partners uses, split
+    ---into the pair half and the move half, so it cannot drift away from the
+    ---check it explains.
+    ---
+    ---S234: at attachment granularity a same-kind exchange keeps both units'
+    ---counts, so with nothing spent it is always legal -- this arm is reached
+    ---only when every such neighbour is FULL for that kind and its same-kind
+    ---attachments are spent (or it has none), and the sentence says exactly that.
     ---@param uid string
     ---@return boolean
     local function capped_only(uid)
-        if not (Movement and Movement.is_within) then
-            return false
-        end
-        local a_unit = State.units[uid]
-        local give_a = _swap_eligible(pk, a_unit)
         local found = false
-        for other_id, other in pairs(State.units) do
-            if
-                other_id ~= uid
-                and other.owner == pk
-                and not _swap_engaged(other_id)
-                and not _equip_has_skill(other_id, other, "Clumsy")
-                and (Movement.is_within_distance or Movement.is_within)(uid, other_id, 1)
-            then
-                local give_b = _swap_eligible(pk, other)
-                if (#give_a + #give_b) > 0 then
-                    if _swap_caps_ok(uid, a_unit, give_a, other_id, other, give_b) then
-                        -- A fully legal partner. Unreachable while this is only
-                        -- called on an empty _get_swap_sources, but if that ever
-                        -- changes, blaming the caps here would be a flat lie.
-                        return false
-                    end
-                    found = true
+        for other_id in pairs(State.units) do
+            if _swap_pair_ok(pk, uid, other_id) then
+                if #Phases._get_swap_options(pk, uid, nil, other_id) > 0 then
+                    -- A fully legal partner. Unreachable while this is only
+                    -- called on an empty _get_swap_sources, but if that ever
+                    -- changes, blaming the caps here would be a flat lie.
+                    return false
                 end
+                found = true
             end
         end
         return found
@@ -13963,7 +14034,9 @@ function Phases._swap_refusal_reason(pk)
         return refused .. 'no ally is within 1" of a unit carrying a swappable attachment.'
     end
     if capped == #carriers then
-        return refused .. "the exchange would break an attachment limit (1 item, 1 relic) on one of them."
+        return refused
+            .. 'the allies within 1" are at their attachment limit (1 item, 1 relic) for it, with nothing of the '
+            .. "same kind free to exchange."
     end
     return refused .. 'needs two unengaged allies within 1" and something still swappable this phase.'
 end
@@ -14562,13 +14635,105 @@ function Phases._prompt_deploy_swap_source(pk)
             end
             for _, e in ipairs(sources) do
                 if e.unit_id == choice.target_id then
-                    Phases._prompt_deploy_swap_target(pk, choice.target_id)
+                    Phases._prompt_deploy_swap_attachment(pk, choice.target_id)
                     return
                 end
             end
             Phases._prompt_deploy_equip(pk, { after_action = true })
         end,
     })
+end
+
+---Raise one of the swap flow's two named-option picks through the engine's
+---generic `ability_choice` (Templates.ability_choice: labelled buttons, a
+---refused answer re-asked, `{ auto = true }` -> `default`). `options[1]` is
+---the default, so a bot seat's generic answer (bot.lua M5.ability_choice: the
+---default first) makes a move rather than backing out; the "Back" option is
+---flagged `decline` and listed last.
+---
+---Without Templates loaded (a partial spec load) the default is taken at
+---once, so the flow can never stall on a prompt nothing can raise.
+---@param pk string
+---@param unit_id string the source unit (the prompt's unit)
+---@param title string
+---@param text string
+---@param options table[] { key, label }; the Back option is appended here
+---@param data table plain facts for readers (agent view, reload notice)
+---@param on_key fun(key: string|nil)
+function Phases._swap_choice(pk, unit_id, title, text, options, data, on_key)
+    local rows = {}
+    for _, o in ipairs(options) do
+        table.insert(rows, { key = o.key, label = o.label })
+    end
+    table.insert(rows, { key = "back", label = "Back", decline = true })
+    if not (Templates and Templates.ability_choice) then
+        on_key(rows[1].key)
+        return
+    end
+    local unit = State.units[unit_id]
+    Templates.ability_choice({
+        player_key = pk,
+        unit_id = unit_id,
+        source = Phases.SWAP_CHOICE_SOURCE,
+        card_name = unit and unit.card_name or nil,
+        title = title,
+        text = text,
+        options = rows,
+        default = rows[1].key,
+        data = data,
+        on_choice = on_key,
+    })
+end
+
+---S234 step 2: which of `source_id`'s attachments moves. Only attachments with
+---a legal move are listed (Phases._get_swap_attachments); one candidate skips
+---the prompt. Back returns to the source picker.
+---
+---Refreshes Engagement first: the source button was painted a click ago and
+---the board keeps moving (see Phases._prompt_deploy_swap_source).
+---@param pk string
+---@param source_id string
+function Phases._prompt_deploy_swap_attachment(pk, source_id)
+    if Engagement and Engagement.update then
+        Engagement.update()
+    end
+    local atts = Phases._get_swap_attachments(pk, source_id)
+    if #atts == 0 then
+        if printToAll then
+            printToAll("No legal swap for that unit.", REFUSAL_AMBER)
+        end
+        Phases._prompt_deploy_swap_source(pk)
+        return
+    end
+    if #atts == 1 then
+        Phases._prompt_deploy_swap_target(pk, source_id, atts[1].index)
+        return
+    end
+    local unit = State.units[source_id]
+    local uname = (unit and unit.card_name) or source_id
+    local options = {}
+    for _, a in ipairs(atts) do
+        table.insert(options, { key = "att" .. a.index, label = a.name .. " (" .. a.kind .. ")" })
+    end
+    Phases._swap_choice(
+        pk,
+        source_id,
+        "Swap: which attachment moves from " .. uname .. "?",
+        "Choose one of "
+            .. uname
+            .. "'s attachments; you then pick the ally within 1\" that takes it (or exchanges one of the same "
+            .. "kind for it). Each attachment may be swapped once per deploy phase.",
+        options,
+        { step = "attachment", source_id = source_id },
+        function(key)
+            local want = type(key) == "string" and tonumber(key:match("^att(%d+)$")) or nil
+            if want == nil then
+                Phases._prompt_deploy_swap_source(pk)
+                return
+            end
+            Phases._prompt_deploy_swap_target(pk, source_id, want)
+        end
+    )
 end
 
 ---D7 step 2: pick the partner. Cancel steps back to the source picker rather
@@ -14582,13 +14747,28 @@ end
 ---_swap_engaged on both sides, and _swap_engaged reads the CACHE — so without
 ---this the partner list is derived from the board as it stood one click ago,
 ---and stale-says-free paints buttons for a swap game_rules.md:139 forbids.
+---
+---S234: the partner is picked FOR ONE ATTACHMENT (`give_index`, the
+---source's attachment chosen at step 2), so the list holds only allies that
+---can take it or exchange one of the same kind for it. Called without
+---`give_index` (an older caller), it resolves the attachment itself: the only
+---candidate, or the attachment pick when there are several.
 ---@param pk string
 ---@param source_id string
-function Phases._prompt_deploy_swap_target(pk, source_id)
+---@param give_index integer|nil
+function Phases._prompt_deploy_swap_target(pk, source_id, give_index)
     if Engagement and Engagement.update then
         Engagement.update()
     end
-    local partners = Phases._get_swap_partners(pk, source_id)
+    if give_index == nil then
+        local atts = Phases._get_swap_attachments(pk, source_id)
+        if #atts > 1 then
+            Phases._prompt_deploy_swap_attachment(pk, source_id)
+            return
+        end
+        give_index = atts[1] and atts[1].index or nil
+    end
+    local partners = give_index and Phases._get_swap_partners(pk, source_id, give_index) or {}
     if #partners == 0 then
         if printToAll then
             printToAll("No legal swap partner for that unit.", REFUSAL_AMBER)
@@ -14602,12 +14782,16 @@ function Phases._prompt_deploy_swap_target(pk, source_id)
     end
 
     local source_unit = State.units[source_id]
+    local give_name = source_unit and source_unit.attachments and source_unit.attachments[give_index] or nil
     State.set_pending_decision({
         type = "deploy_swap_target",
         player_key = pk,
         context = {
             source_id = source_id,
             source_name = source_unit and source_unit.card_name or source_id,
+            -- S234: the attachment this partner pick is for.
+            attachment_index = give_index,
+            attachment_name = give_name,
             valid_targets = partners,
             sub_phase = "item_equip",
         },
@@ -14621,7 +14805,7 @@ function Phases._prompt_deploy_swap_target(pk, source_id)
             end
             for _, e in ipairs(partners) do
                 if e.unit_id == choice.target_id then
-                    Phases._deploy_swap_execute(pk, source_id, choice.target_id)
+                    Phases._prompt_deploy_swap_mode(pk, source_id, give_index, choice.target_id)
                     return
                 end
             end
@@ -14630,10 +14814,97 @@ function Phases._prompt_deploy_swap_target(pk, source_id)
     })
 end
 
----Commit a swap: exchange the two units' still-swappable attachment sets, carry
----both physical cards across to the far standee, mark both sets spent for the
----rest of the deploy phase, then re-prompt deploy_equip_select. No echo is
----debited — no card is played.
+---S234 step 4: hand the attachment over, or exchange it for one of the
+---partner's attachments of the same kind. Asked only when there is more than
+---one legal move (room AND an exchange, or several exchanges); a single move
+---commits at once. Back returns to the partner picker for the same
+---attachment. No legal move left (the board moved) goes to the executor's own
+---refusal, so the sentence comes from one place.
+---@param pk string
+---@param a_id string
+---@param give_index integer
+---@param b_id string
+function Phases._prompt_deploy_swap_mode(pk, a_id, give_index, b_id)
+    if Engagement and Engagement.update then
+        Engagement.update()
+    end
+    local moves = Phases._get_swap_options(pk, a_id, give_index, b_id)
+    if #moves <= 1 then
+        local a_unit = State.units[a_id]
+        local fallback = {
+            give = give_index,
+            give_name = a_unit and a_unit.attachments and a_unit.attachments[give_index] or nil,
+        }
+        Phases._deploy_swap_execute(pk, a_id, b_id, moves[1] or fallback)
+        return
+    end
+    local b_unit = State.units[b_id]
+    local bname = (b_unit and b_unit.card_name) or b_id
+    local give_name = moves[1].give_name
+    local options = {}
+    local by_key = {}
+    local can_give = false
+    for _, m in ipairs(moves) do
+        local key, label
+        if m.take then
+            key = "take" .. m.take
+            label = "Exchange for " .. m.take_name
+        else
+            key = "give"
+            label = "Hand over " .. give_name .. " only"
+            can_give = true
+        end
+        by_key[key] = m
+        table.insert(options, { key = key, label = label })
+    end
+    local title, text
+    if can_give then
+        title = "Swap: give " .. give_name .. " to " .. bname .. ", or exchange?"
+        text = "Hand "
+            .. give_name
+            .. " over to "
+            .. bname
+            .. " (it has room), or exchange it for one of "
+            .. bname
+            .. "'s attachments of the same kind."
+    else
+        title = "Swap: exchange " .. give_name .. " for which of " .. bname .. "'s?"
+        text = bname
+            .. " has no room for "
+            .. give_name
+            .. ": choose which of its attachments of the same kind comes back in exchange."
+    end
+    Phases._swap_choice(
+        pk,
+        a_id,
+        title,
+        text,
+        options,
+        { step = "mode", source_id = a_id, partner_id = b_id, attachment = give_name },
+        function(key)
+            local m = type(key) == "string" and by_key[key] or nil
+            if m == nil then
+                Phases._prompt_deploy_swap_target(pk, a_id, give_index)
+                return
+            end
+            Phases._deploy_swap_execute(pk, a_id, b_id, m)
+        end
+    )
+end
+
+---Commit ONE move (S234): `move = { give = <index on A>, give_name, take =
+---<index on B> | nil, take_name }` -- a hand-over of A's attachment to B, or
+---(with `take`) its exchange for B's attachment of the same kind. Carries
+---every moved physical card to the standee it now belongs to, marks every
+---moved card spent for the rest of the deploy phase, then re-prompts
+---deploy_equip_select. No echo is debited — no card is played.
+---
+---The move is re-validated here against the moves legal NOW (caps + ledger,
+---Phases._swap_moves_for; the names at both indices must still match), so a
+---board that changed under the prompts refuses instead of moving the wrong
+---card. `move` nil (spec / harness callers that name only the pair) takes the
+---first legal move in the order the prompts list them -- what the default
+---answer to every swap prompt would have made.
 ---
 ---S27 B4: the physical half is new. This used to move nothing, because an
 ---equipped attachment was only a name and the engine had never recorded which
@@ -14664,7 +14935,8 @@ end
 ---@param pk string
 ---@param a_id string
 ---@param b_id string
-function Phases._deploy_swap_execute(pk, a_id, b_id)
+---@param move table|nil { give, give_name?, take?, take_name? }
+function Phases._deploy_swap_execute(pk, a_id, b_id, move)
     local a_unit = State.units[a_id]
     local b_unit = State.units[b_id]
     if not a_unit or not b_unit then
@@ -14687,15 +14959,42 @@ function Phases._deploy_swap_execute(pk, a_id, b_id)
         return
     end
 
-    local give_a = _swap_eligible(pk, a_unit)
-    local give_b = _swap_eligible(pk, b_unit)
-    if (#give_a + #give_b) == 0 or not _swap_caps_ok(a_id, a_unit, give_a, b_id, b_unit, give_b) then
+    -- S234: the moves legal NOW. Caps and ledger only, exactly the scope the
+    -- unit-granularity executor re-checked (engagement above; never range or
+    -- Clumsy -- the pickers own those, and the rollback specs rely on reaching
+    -- the equip with a partner that drifted out of the 1").
+    local chosen = nil
+    for _, g in ipairs(_swap_eligible_at(pk, a_unit)) do
+        for _, m in ipairs(Phases._swap_moves_for(pk, a_id, a_unit, g, b_id, b_unit)) do
+            if chosen == nil then
+                if type(move) ~= "table" then
+                    chosen = m
+                elseif
+                    m.give == move.give
+                    and m.take == move.take
+                    and (move.give_name == nil or move.give_name == m.give_name)
+                    and (move.take_name == nil or move.take_name == m.take_name)
+                then
+                    chosen = m
+                end
+            end
+        end
+    end
+    if chosen == nil then
         if printToAll then
-            printToAll("That swap would break an attachment limit.", REFUSAL_AMBER)
+            printToAll(
+                "That swap is off — it would break an attachment limit, or that attachment was already swapped "
+                    .. "this deploy phase.",
+                REFUSAL_AMBER
+            )
         end
         Phases._prompt_deploy_equip(pk, { after_action = true })
         return
     end
+    -- One name each way (none back for a hand-over), so the placement,
+    -- rollback and ledger loops below keep their list shape.
+    local give_a = { chosen.give_name }
+    local give_b = chosen.take and { chosen.take_name } or {}
 
     -- Unequip both sides FIRST, capturing each card's GUID as it comes off.
     -- EffectRegistry.unequip_attachment's additive second return (S27 B1) is
@@ -14726,13 +15025,25 @@ function Phases._deploy_swap_execute(pk, a_id, b_id)
     -- AFTER both sides moved (RB p27 Health), so the lost-+HP defeat is held
     -- until the swap (or its rollback) is complete. Released on both exits below.
     EffectRegistry.hold_hp_defeats()
-    for i, name in ipairs(give_a) do
-        local _, removed_guid = EffectRegistry.unequip_attachment(a_id, name, nil, swap_opts)
-        guids_a[i] = removed_guid or ""
+    -- S234: BY POSITION, so of two copies of one card the one the player
+    -- picked is the one that moves. EffectRegistry.unequip_attachment's
+    -- `index` selector removes exactly that entry when the name there still
+    -- matches (Phases._swap_moves_for read both off the live list this
+    -- frame), else degrades to the first name match. Deliberately NOT
+    -- unequip_attachment_at: that is the rollback's primitive, and
+    -- spec/s43_ca50_combat_spec.lua counts its calls as "the entries the
+    -- rollback took off".
+    ---@param uid string
+    ---@param index integer
+    ---@param name string
+    ---@return string guid "" when unbound
+    local function _off(uid, index, name)
+        local _, guid = EffectRegistry.unequip_attachment(uid, name, index, swap_opts)
+        return guid or ""
     end
-    for i, name in ipairs(give_b) do
-        local _, removed_guid = EffectRegistry.unequip_attachment(b_id, name, nil, swap_opts)
-        guids_b[i] = removed_guid or ""
+    guids_a[1] = _off(a_id, chosen.give, chosen.give_name)
+    if chosen.take then
+        guids_b[1] = _off(b_id, chosen.take, chosen.take_name)
     end
 
     local moved = {}
@@ -14926,10 +15237,23 @@ function Phases._deploy_swap_execute(pk, a_id, b_id)
     end
 
     if printToAll then
-        printToAll(
-            pk .. " swaps attachments between " .. (a_unit.card_name or a_id) .. " and " .. (b_unit.card_name or b_id),
-            { r = 0.6, g = 1, b = 0.6 }
-        )
+        local a_name = a_unit.card_name or a_id
+        local b_name = b_unit.card_name or b_id
+        local line
+        if chosen.take then
+            line = pk
+                .. " swaps attachments: "
+                .. a_name
+                .. "'s "
+                .. chosen.give_name
+                .. " for "
+                .. b_name
+                .. "'s "
+                .. chosen.take_name
+        else
+            line = pk .. " swaps attachments: " .. a_name .. " hands " .. chosen.give_name .. " to " .. b_name
+        end
+        printToAll(line, { r = 0.6, g = 1, b = 0.6 })
     end
 
     if UI_Engine and UI_Engine.update then

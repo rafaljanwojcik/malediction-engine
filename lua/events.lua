@@ -594,6 +594,28 @@ function Events._bot_side_order(owner, event_name, list)
     return out
 end
 
+---S236 (owner's ruling 2026-12-10): the triggers that are queued only when a
+---HIDDEN card allows them -- a card in their owner's hand or deck -- keyed by the
+---handler's description: Soul Tethering (a basic Fallen unit in hand), Liastrum
+---Transmuter (a spell in hand), Call the Fallen (a basic / elite Fallen unit in
+---the deck), Convoke Fallen (an eligible unit card). Their presence in a 14.4
+---order tells that card, so the other side is never shown one: its label is not
+---listed and a side whose only triggers are hidden raises no side question
+---(agent_view.lua AB.HAND_GATED is the same set for the agent's journal).
+Events.HIDDEN_TRIGGERS = {
+    ["Soul Tethering"] = true,
+    ["Liastrum Transmuter"] = true,
+    ["Call the Fallen"] = true,
+    ["Convoke Fallen"] = true,
+}
+
+---S236: is captured trigger `t` (or a handler entry) a hidden-gated one?
+---@param t table { description = string }
+---@return boolean
+function Events.trigger_hidden(t)
+    return type(t) == "table" and type(t.description) == "string" and Events.HIDDEN_TRIGGERS[t.description] == true
+end
+
 ---Raise the section 14.4 prompts for a set of concurrent triggers and hand
 ---back their work in the chosen order. "Different owners -> the initiative
 ---player chooses WHICH PLAYER resolves all theirs first" is one
@@ -635,10 +657,13 @@ function Events._choose_concurrent_order(event_name, triggers, on_ordered)
         local list = by[t.owner] or by[other]
         table.insert(list, t)
     end
+    -- S236: the labels any seat may see -- a hidden-gated trigger is never listed (Events.trigger_hidden)
     local function labels_of(list)
         local out = {}
         for _, t in ipairs(list) do
-            out[#out + 1] = t.label
+            if not Events.trigger_hidden(t) then
+                out[#out + 1] = t.label
+            end
         end
         return out
     end
@@ -723,7 +748,10 @@ function Events._choose_concurrent_order(event_name, triggers, on_ordered)
         ask()
     end
 
-    if #by[init] > 0 and #by[other] > 0 and not is_bot(init) then
+    -- S236: the side question is asked only when BOTH sides hold a public trigger. A side whose only triggers are
+    -- hidden-gated would be told by the question itself (its seat's prompt, the waiting line, the agent's journal),
+    -- so the order is then the default one: the initiative side first.
+    if #labels_of(by[init]) > 0 and #labels_of(by[other]) > 0 and not is_bot(init) then
         local answered = false
         local function answer(choice)
             if answered then
@@ -744,6 +772,8 @@ function Events._choose_concurrent_order(event_name, triggers, on_ordered)
                 initiative_player = init,
                 other_player = other,
                 sides = {
+                    -- S236: public labels only, on both sides -- the context rides the prompt the other seat's
+                    -- chat line and agent see; the asking seat's own hidden ones are listed by its order prompt
                     { player_key = init, labels = labels_of(by[init]) },
                     { player_key = other, labels = labels_of(by[other]) },
                 },

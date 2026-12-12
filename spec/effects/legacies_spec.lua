@@ -200,7 +200,9 @@ describe("Legacies", function()
         -- played spell) with no rule cited. Rulebook p27: "Discard a card:
         -- Whenever an effect orders a player to discard a card ..."; a played
         -- spell going to the pile (game_rules.md 7.3 step 8) is not a discard.
-        it("does not trigger when a played or cancelled spell reaches the discard (W1)", function()
+        -- S236 (owner's ruling 2026-12-12): only the RESOLVED half stands -- a cancelled spell's card pays
+        -- (spec/s236_legacy_rulings_spec.lua C1-C5); these events carry no `cancelled` mark.
+        it("does not trigger when a played spell that resolved reaches the discard (W1)", function()
             State.players.player1.echo = 3
             for _, src in ipairs({ "spell_played", "reactive_swift" }) do
                 Events.fire("on_card_discarded", {
@@ -7731,57 +7733,37 @@ describe("Legacies", function()
             State._on_pending_decision = nil
         end)
 
-        it('ally within 3" of bearer heals +2 on own activation', function()
-            make_unit("bearer", "player1", "TestUnit", {
-                position = { x = 0, y = 0, z = 0 },
-                health = 10,
-                max_health = 10,
-                attachments = { "Martyr's Vexillum" },
-            })
-            make_unit("ally", "player1", "TestUnit", {
-                position = { x = 2, y = 0, z = 0 },
-                health = 4,
-                max_health = 10,
-            })
-
-            Events.fire("on_activation_start", { unit_id = "ally" })
-            assert.are.equal(6, State.units.ally.health)
-        end)
-
-        it('ally outside 3" of bearer does not heal', function()
-            make_unit("bearer", "player1", "TestUnit", {
-                position = { x = 0, y = 0, z = 0 },
-                health = 10,
-                max_health = 10,
-                attachments = { "Martyr's Vexillum" },
-            })
-            make_unit("far_ally", "player1", "TestUnit", {
-                position = { x = 5, y = 0, z = 0 },
-                health = 4,
-                max_health = 10,
-            })
-
-            Events.fire("on_activation_start", { unit_id = "far_ally" })
-            assert.are.equal(4, State.units.far_ally.health)
-        end)
-
-        it("bearer's own Regeneration self-heal is suppressed", function()
-            make_unit("bearer", "player1", "TestUnit", {
+        -- Owner's reading, 2026-12-12: the BEARER regenerates, only while another ally is within 3".
+        local function vex_bearer(id, ally_id, ally_x)
+            make_unit(id, "player1", "TestUnit", {
                 position = { x = 0, y = 0, z = 0 },
                 health = 5,
                 max_health = 10,
-                attachments = { "Martyr's Vexillum" },
-                skills = { { name = "Regeneration", level = 2 } },
             })
-            EffectRegistry.register_unit_skills("bearer")
-            make_unit("ally", "player1", "TestUnit", {
-                position = { x = 2, y = 0, z = 0 },
-                health = 10,
+            -- Through the real equip: the relic's Regeneration 2 must be the RELIC's effect.
+            assert.is_true(EffectRegistry.equip_attachment(id, "Martyr's Vexillum"))
+            make_unit(ally_id, "player1", "TestUnit", {
+                position = { x = ally_x, y = 0, z = 0 },
+                health = 4,
                 max_health = 10,
             })
+        end
 
+        it('an ally within 3" of the bearer gets no heal from the relic', function()
+            vex_bearer("bearer", "ally", 2)
+            Events.fire("on_activation_start", { unit_id = "ally" })
+            assert.are.equal(4, State.units.ally.health)
+        end)
+
+        it('the bearer regenerates 2 with another ally within 3"', function()
+            vex_bearer("bearer", "ally", 2)
             Events.fire("on_activation_start", { unit_id = "bearer" })
-            -- Bearer stays at 5 (self-Regen suppressed; aura doesn't target bearer)
+            assert.are.equal(7, State.units.bearer.health)
+        end)
+
+        it('the bearer does not regenerate with no other ally within 3"', function()
+            vex_bearer("bearer", "far_ally", 6)
+            Events.fire("on_activation_start", { unit_id = "bearer" })
             assert.are.equal(5, State.units.bearer.health)
         end)
 
@@ -7888,40 +7870,16 @@ describe("Legacies", function()
                 assert.are.equal(5, State.units.rim_far.health)
             end)
 
-            it('Regeneration aura reaches an ally within 3" rim-to-rim but outside it centre-to-centre', function()
-                make_unit("rim_bearer", "player1", "TestUnit", {
-                    position = { x = 0, y = 0, z = 0 },
-                    health = 10,
-                    max_health = 10,
-                    attachments = { "Martyr's Vexillum" },
-                })
-                make_unit("rim_ally", "player1", "TestUnit", {
-                    position = { x = 4.4, y = 0, z = 0 },
-                    health = 4,
-                    max_health = 10,
-                })
-
-                Events.fire("on_activation_start", { unit_id = "rim_ally" })
-
-                assert.are.equal(6, State.units.rim_ally.health, 'rim distance is 2.9" — the aura must reach')
+            it('the bearer regenerates with an ally within 3" rim-to-rim but outside it centre-to-centre', function()
+                vex_bearer("rim_bearer", "rim_ally", 4.4)
+                Events.fire("on_activation_start", { unit_id = "rim_bearer" })
+                assert.are.equal(7, State.units.rim_bearer.health, 'rim distance is 2.9": the ally counts')
             end)
 
-            it('Regeneration aura still stops at an ally genuinely outside 3" rim-to-rim', function()
-                make_unit("rim_bearer", "player1", "TestUnit", {
-                    position = { x = 0, y = 0, z = 0 },
-                    health = 10,
-                    max_health = 10,
-                    attachments = { "Martyr's Vexillum" },
-                })
-                make_unit("rim_far", "player1", "TestUnit", {
-                    position = { x = 6, y = 0, z = 0 },
-                    health = 4,
-                    max_health = 10,
-                })
-
-                Events.fire("on_activation_start", { unit_id = "rim_far" })
-
-                assert.are.equal(4, State.units.rim_far.health)
+            it('the bearer does not regenerate with the ally genuinely outside 3" rim-to-rim', function()
+                vex_bearer("rim_bearer", "rim_far", 6)
+                Events.fire("on_activation_start", { unit_id = "rim_bearer" })
+                assert.are.equal(5, State.units.rim_bearer.health)
             end)
         end)
     end)

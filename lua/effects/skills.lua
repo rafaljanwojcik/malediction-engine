@@ -75,6 +75,9 @@ APSkills.DEFINITIONS = {
         effect = "swap_spellbound",
         target_filter = "spellbound_allies",
         range = 10,
+        -- S235 (owner ruling 2026-12-10, the card wins): "within 10 inches, ignoring obstacles" -- the 10 inch
+        -- check needs no line of effect (Movement.is_within_distance), not RB p11's measurement-with-LoE.
+        range_ignores_loe = true,
     },
     ["Onslaught"] = {
         ap_cost = 2,
@@ -1076,7 +1079,9 @@ function APSkills.is_valid_target(unit_id, skill_name, target_id)
     -- The healer itself is always in its own reach (FAQ July 2026 HEAL: a
     -- unit with this ability can target itself) -- no self-distance / self-LoE
     -- trace.
-    if range and target_id ~= unit_id and not Movement.is_within(unit_id, target_id, range) then
+    -- S235: `range_ignores_loe` (Swap Spellbound, "ignoring obstacles") measures the distance only.
+    local within = def.range_ignores_loe and Movement.is_within_distance or Movement.is_within
+    if range and target_id ~= unit_id and not within(unit_id, target_id, range) then
         return false
     end
 

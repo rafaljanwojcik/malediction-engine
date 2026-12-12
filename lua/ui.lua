@@ -3621,6 +3621,10 @@ function UI_Decision.waiting_text(owner_pk)
             doing = "choosing which ally attacks with Bloodboil"
         elseif actx.source == "Stone's Dominance" then
             doing = "deciding whether to draw a card (Stone's Dominance)"
+        elseif actx.source == "Swap attachments" then
+            -- S234: the deploy swap's two named picks (Phases.SWAP_CHOICE_SOURCE)
+            -- read like its pickers
+            doing = "deploying"
         elseif actx.source == "Salvage the Flesh" then
             doing = "choosing which ally recovers 2 health (Salvage the Flesh)"
         elseif actx.source == "Whispers from the Epitaph" and adata.step == "keep" then
@@ -6455,7 +6459,7 @@ end
 function UI_Decision._show_deploy_swap_source(d)
     local ctx = d.context or {}
     local count = ctx.valid_targets and #ctx.valid_targets or 0
-    local text = "SWAP ATTACHMENTS — Click the unit to swap FROM (" .. count .. " can), or Cancel"
+    local text = "SWAP ATTACHMENTS — Click the unit to move an attachment FROM (" .. count .. " can), or Cancel"
     _show_hud_prompt(text, "Cancel", nil)
 end
 
@@ -6463,7 +6467,19 @@ end
 function UI_Decision._show_deploy_swap_target(d)
     local ctx = d.context or {}
     local source = ctx.source_name or ctx.source_id or "that unit"
-    local text = 'SWAP PARTNER — Click the ally within 1" to exchange attachments with ' .. source .. ", or Cancel"
+    -- S234: the partner is picked for ONE attachment of the source (it takes
+    -- it, or exchanges one of the same kind for it); a context without one
+    -- (an older raise) keeps the unit-level sentence.
+    local text
+    if ctx.attachment_name then
+        text = 'SWAP PARTNER — Click the ally within 1" to take '
+            .. ctx.attachment_name
+            .. " from "
+            .. source
+            .. ", or Cancel"
+    else
+        text = 'SWAP PARTNER — Click the ally within 1" to exchange attachments with ' .. source .. ", or Cancel"
+    end
     _show_hud_prompt(text, "Cancel", nil)
 end
 

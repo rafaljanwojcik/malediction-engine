@@ -2749,6 +2749,8 @@ function Setup.commit_start_game()
             pcall(Setup.lay_out_imported_standees, seat[2])
         end
     end
+    -- S236: a Seeker box's deck list is public (the AI agent may read it); never an imported deck's.
+    pcall(Setup.record_standard_lists, selection)
     -- (S51 CA-36: the Initiative token re-sync for a reloaded game lives in
     -- main.lua's onLoad rehydration block, not here -- this runs pre-bid only.)
     -- Guarded-terminal rule, CONTINUE variant -- deliberately the opposite
@@ -2782,6 +2784,35 @@ function Setup.commit_start_game()
     end
     if Phases and Phases.start_game then
         Phases.start_game()
+    end
+end
+
+---S236 (owner's ruling 2026-12-10; delegated ruling 24): a STANDARD Seeker
+---deck's list is public, an imported deck's is not. Records, per seat whose
+---selection named a Seeker box (not "none", the Deck Importer path), a copy of
+---the deck the start's scan just read (Setup.populate_decks_from_table: the box's
+---cards, before any draw) as `State.players[pk].standard_list`; clears it for
+---every other seat. Rides the save inside State.players. Read only by the agent
+---view (AgentView.standard_deck): the list's card names, never the deck's
+---current contents or order. After a reload mid-setup the selection is gone (a
+---file local) and nothing is recorded: the agent is then told no list.
+---@param selection table { red = key|"none"|nil, blue = key|"none"|nil }
+function Setup.record_standard_lists(selection)
+    selection = type(selection) == "table" and selection or {}
+    for _, seat in ipairs({ { "red", "player1" }, { "blue", "player2" } }) do
+        local p = State.players and State.players[seat[2]]
+        if p then
+            local key = selection[seat[1]]
+            if type(key) == "string" and key ~= "none" and type(p.deck) == "table" and #p.deck > 0 then
+                local copy = {}
+                for i, c in ipairs(p.deck) do
+                    copy[i] = c
+                end
+                p.standard_list = copy
+            else
+                p.standard_list = nil
+            end
+        end
     end
 end
 

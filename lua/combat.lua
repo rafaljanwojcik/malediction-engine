@@ -11,6 +11,34 @@ Combat._die_override_persist = false
 -- S132: unit_id -> the damage context that last took that unit to 0 health
 -- (written at Combat.apply_damage's health write, taken by process_defeat).
 Combat._lethal_ctx = {}
+-- S236 (owner's ruling 2026-12-10): unit_id -> the seat whose SPELL took that
+-- unit to 0 health (the casting seat). process_defeat reads it as the defeat's
+-- `killer_owner` when no unit is the killer, so "whenever you defeat an enemy"
+-- (Call the Fallen, Liastrum Transmuter) fires after a spell kill. No unit is
+-- named the killer: `killer_id` stays nil.
+Combat._lethal_caster = {}
+
+---S236: the seat that cast the spell dealing `context`'s damage: the caster a
+---payload names (Retribution: `source_context.caster`), else the resolving
+---spell frame's seat (the frame _record_spell_effect wrote to). nil for damage
+---that is not a spell's.
+---@param context table
+---@param frame table|nil
+---@return string|nil
+function Combat.spell_caster_of(context, frame)
+    if type(context) ~= "table" or context.source ~= "spell" then
+        return nil
+    end
+    local sc = context.source_context
+    if type(sc) == "table" and (sc.caster == "player1" or sc.caster == "player2") then
+        return sc.caster
+    end
+    local fc = type(frame) == "table" and type(frame.context) == "table" and frame.context.player_key or nil
+    if fc == "player1" or fc == "player2" then
+        return fc
+    end
+    return nil
+end
 
 -- =========================================================
 -- POW parsing
@@ -1836,6 +1864,7 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                 -- by process_defeat into the defeat payload's `lethal_context`;
                 -- Hit and Run tells an attack's kill from an ability's by it).
                 Combat._lethal_ctx[target_id] = (cur.health <= 0) and context or nil
+                Combat._lethal_caster[target_id] = nil -- S236
                 _tally(amount) -- S126 (Trial of Stone)
                 -- S73: THE one place damage lands, so the one place a spell's
                 -- damage is recorded on the resolving frame (sync and async
@@ -1843,7 +1872,11 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                 -- The DEALT amount, overkill included -- the number
                 -- on_damage_dealt carries.
                 if context.source == "spell" then
-                    Combat._record_spell_effect(target_id, "damage", amount)
+                    local spell_frame = Combat._record_spell_effect(target_id, "damage", amount)
+                    -- S236: the casting seat of a lethal spell hit (process_defeat's killer_owner)
+                    if cur.health <= 0 then
+                        Combat._lethal_caster[target_id] = Combat.spell_caster_of(context, spell_frame)
+                    end
                 end
 
                 -- S126: the `damage_suffered` reactive window -- the damage has
@@ -2891,6 +2924,23 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- handlers fire). killer_id is nil for an environmental/terrain death,
     -- in which case killer_owner stays nil -- callers must not throw on that.
     local killer_owner = killer_id and State.units[killer_id] and State.units[killer_id].owner or nil
+    -- S236 (owner's ruling 2026-12-10): a SPELL kill with no unit as the
+    -- killer -- the casting seat defeated it (Combat._lethal_caster). Only the
+    -- seat: killer_id stays nil, so mastery (always the defeated unit's
+    -- opponent), Reaper's Edge and every "this unit defeats" trigger, which
+    -- read killer_id, are unchanged.
+    local spell_caster = Combat._lethal_caster[unit_id]
+    Combat._lethal_caster[unit_id] = nil
+    local lethal_peek = Combat._lethal_ctx[unit_id]
+    if
+        killer_id == nil
+        and killer_owner == nil
+        and not reload_settle
+        and type(lethal_peek) == "table"
+        and lethal_peek.source == "spell"
+    then
+        killer_owner = spell_caster
+    end
 
     -- Track defeated allies for Death Undone spell
     local already_listed = false
@@ -4234,6 +4284,7 @@ function Combat.reset()
     Combat._die_override = nil
     Combat._die_override_persist = false
     Combat._lethal_ctx = {} -- S132
+    Combat._lethal_caster = {} -- S236
     -- S34 fix round [4]: a leftover physical-roll waiter is a live callback
     -- into a dead flow -- it must not survive into the next scenario.
     Combat._roll_waiters = {}

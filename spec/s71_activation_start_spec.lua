@@ -670,26 +670,68 @@ describe("S71 Stage 3: on_activation_start drains and orders its triggers", func
             State.units.Bearer.attachments = { "Martyr's Vexillum" }
         end
 
-        it("S14. queues one thunk under fire_ordered and heals only when drained", function()
+        -- Owner's reading, 2026-12-12 (player report): the BEARER regenerates, and only
+        -- while another ally is within 3 inches. Its neighbours get nothing from the relic.
+        it("S14. an ally beside the bearer queues nothing and heals nothing", function()
             vexillum(false)
             State.current_activation = { unit_id = "Ally", ap = 2, hazardous_applied = {}, skill_usage = {} }
             local payload = { unit_id = "Ally", continuations = {} }
             Events.fire_ordered("on_activation_start", payload)
-            assert.are.equal(1, #payload.continuations)
-            assert.are.equal(4, State.units.Ally.health, "not during the fire")
-            Events.drain_continuations(payload.continuations, function() end)
-            assert.are.equal(6, State.units.Ally.health)
+            assert.are.equal(0, #payload.continuations)
+            assert.are.equal(4, State.units.Ally.health)
         end)
 
-        it("S14. Vexillum + Regeneration on the activating ally: an order prompt labelled Martyr's Vexillum", function()
+        it("S14. Regeneration on the activating ally beside a bearer: its own heal only, no order prompt", function()
             vexillum(true)
             local raised = record()
             activate("Ally")
-            assert.are.equal("concurrent_trigger_order", types_of(raised))
-            assert.are.equal("Martyr's Vexillum | Regeneration — Ally", option_labels(raised[1]))
-            State.resolve_decision(pick(raised[1], "Martyr's Vexillum"))
-            assert.are.equal(7, State.units.Ally.health, "4 + 2 + 1")
-            assert.are.equal(1, menus)
+            assert.are.equal("", types_of(raised))
+            assert.are.equal(5, State.units.Ally.health, "4 + 1")
+        end)
+
+        local function bearer_regen(ally_at)
+            Legacies.register("player1", "Martyr's Vexillum")
+            unit("Ally", "player1", { position = ally_at, card_name = "Ally" })
+            unit("Bearer", "player1", { health = 4, position = { 0, 1, 0 }, card_name = "Bearer" })
+            EffectRegistry.equip_attachment("Bearer", "Martyr's Vexillum")
+            State.current_activation = { unit_id = "Bearer", ap = 2, hazardous_applied = {}, skill_usage = {} }
+            local payload = { unit_id = "Bearer", continuations = {} }
+            Events.fire_ordered("on_activation_start", payload)
+            local queued = #payload.continuations
+            Events.drain_continuations(payload.continuations, function() end)
+            return queued
+        end
+
+        it("S14b. the bearer heals 2 at its activation start with another ally within 3 inches", function()
+            assert.are.equal(1, bearer_regen({ 1.5, 1, 0 }))
+            assert.are.equal(6, State.units.Bearer.health)
+        end)
+
+        it("S14b. with no other ally within 3 inches the bearer's Regeneration is not even queued", function()
+            assert.are.equal(0, bearer_regen({ 9, 1, 0 }))
+            assert.are.equal(4, State.units.Bearer.health)
+        end)
+
+        it("S14b. the bearer's PRINTED Regeneration still heals with no ally near (review finding)", function()
+            Legacies.register("player1", "Martyr's Vexillum")
+            unit("Bearer", "player1", {
+                health = 4,
+                position = { 0, 1, 0 },
+                card_name = "Bearer",
+                skills = { { name = "Regeneration", level = 3 } },
+            })
+            EffectRegistry.register_unit_skills("Bearer")
+            EffectRegistry.equip_attachment("Bearer", "Martyr's Vexillum")
+            State.current_activation = { unit_id = "Bearer", ap = 2, hazardous_applied = {}, skill_usage = {} }
+            local payload = { unit_id = "Bearer", continuations = {} }
+            Events.fire_ordered("on_activation_start", payload)
+            Events.drain_continuations(payload.continuations, function() end)
+            assert.are.equal(7, State.units.Bearer.health, "4 + its own 3; the relic's 2 is off")
+        end)
+
+        it("S14b. an enemy within 3 inches does not switch it on", function()
+            unit("Foe", "player2", { position = { 1.5, 1, 1 }, card_name = "Foe" })
+            assert.are.equal(0, bearer_regen({ 9, 1, 0 }))
         end)
     end)
 
@@ -1034,11 +1076,13 @@ describe("S71 Stage 3: on_activation_start drains and orders its triggers", func
             })
             local sent = sentinel()
             local raised = record()
+            -- S236 (owner's ruling 2026-12-10, deliberately changed): Soul Tethering is hand-gated, so no side
+            -- question is asked (it would tell the hand); the default order puts the initiative side first, so
+            -- player2 holds the initiative here and its Fumes resolves first, as the side answer used to choose
+            State.initiative = "player2"
             activate("activator")
-            assert.are.equal("concurrent_trigger_side", pending_type())
-            State.resolve_decision({ player_key = "player2" })
             assert.is_nil(State.units.activator)
-            assert.are.equal("concurrent_trigger_side", types_of(raised), "no tether prompt for a dead activator")
+            assert.are.equal("", types_of(raised), "no side question, and no tether prompt for a dead activator")
             assert.are.equal(1, sent.runs, "the drain finished: the thunk after Soul Tethering's ran")
             assert.are.equal(1, handoffs)
             assert.are.equal(0, menus)

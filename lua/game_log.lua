@@ -47,7 +47,8 @@
 -- peeks, staged cards and the relic inside a husk are never named; nor is a
 -- card discarded from the hand to pay an effect (Andravon's Protection,
 -- Relentless Surge, Soul Tethering). A card an effect REVEALS is named (Call
--- the Fallen, Ark's Vision, Molech's Augury, Chaotic Impulse), as is one played
+-- the Fallen, Ark's Vision, Molech's Augury, Chaotic Impulse; S235: Barter's
+-- found item, at its resolution, spells.lua), as is one played
 -- from the discard pile (Runefold Acquisition).
 --
 -- STORAGE. `State.game_log`, an array of { round, phase, text }, bounded to

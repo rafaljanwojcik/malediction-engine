@@ -3519,9 +3519,10 @@ describe("S37 CA-44: the physical primitives and the last three tutors", functio
                 )
                 -- S193 (online fix 6.6): every cast now prints "<Seat> casts <Card>.";
                 -- that public line is not the arm speaking, so it is left out here.
+                -- S235: nor is Barter's public reveal ("[Barter] <Seat> reveals <item> from the deck.").
                 local arm_lines = {}
                 for _, l in ipairs(lines) do
-                    if not string.find(l, " casts ", 1, true) then
+                    if not string.find(l, " casts ", 1, true) and not string.find(l, " reveals ", 1, true) then
                         arm_lines[#arm_lines + 1] = l
                     end
                 end

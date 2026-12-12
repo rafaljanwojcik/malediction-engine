@@ -60,7 +60,7 @@ Ranks limit deck copies:
 
 **Clarification (FAQ)**: A unit leaving the battlefield and its card going to discard does NOT count as "discarding a card." Banishing a unit (without defeating) or returning it to hand does NOT grant the opponent mastery.
 
-**Discard a card** (July 2026 RB p27, glossary; was missing here, rules_july2026_diff.md row 36): "Whenever an effect orders a player to discard a card, they must place that card on their discard pile without resolving its effects." A spell that is played (7.3 step 8, "Place spell on owner's discard pile") is therefore not discarded, so "whenever you discard a card" (Cursed Resolve) does not trigger on it (S160, delegated ruling 25; a spell cancelled by a counter is the less certain half, open for the owner).
+**Discard a card** (July 2026 RB p27, glossary; was missing here, rules_july2026_diff.md row 36): "Whenever an effect orders a player to discard a card, they must place that card on their discard pile without resolving its effects." A spell that is played (7.3 step 8, "Place spell on owner's discard pile") is therefore not discarded, so "whenever you discard a card" (Cursed Resolve) does not trigger on it (S160, delegated ruling 25; owner, 2026-12-12). A spell cancelled by a counter IS discarded: Cursed Resolve pays for its card (owner, 2026-12-10, "any discarded card, whatever the reason or context"; S236).
 
 ---
 

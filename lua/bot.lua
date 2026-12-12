@@ -15984,10 +15984,10 @@ do
     ---heal of the drain comes first. The engine's handlers (templates.lua):
     ---its own Regeneration (_create_on_activate_handler), each other own
     ---unit's Bestow Regeneration within the aura's range
-    ---(_create_on_activate_aura_handler: Movement.is_within source -> it),
-    ---and a Martyr's Vexillum on another own unit within 3" (the legacy's
-    ---2, legacies.lua; counted whenever the relic is there -- an overcount
-    ---only ever means "not doomed"). Amounts before Empower Healing.
+    ---(_create_on_activate_aura_handler: Movement.is_within source -> it).
+    ---A Martyr's Vexillum bearer's own Regeneration counts only with another
+    ---ally within 3" (Legacies.vexillum_regen_off, the owner's reading of
+    ---2026-12-12). Amounts before Empower Healing.
     ---@return number[]
     function M7.activation_heals(aid)
         local out = {}
@@ -15996,12 +15996,18 @@ do
             return out
         end
         local regen = _live_level(aid, "Regeneration")
-        if regen > 0 then
+        -- The relic's own Regeneration is off with no ally near; a lower one under
+        -- it is then not counted either (an undercount: the cautious side).
+        local vex_gated = regen > 0
+            and Legacies
+            and Legacies.vexillum_regen_off
+            and Legacies.vexillum_regen_off(aid)
+            and Legacies.is_vexillum_source(EffectRegistry.primary_source(aid, "Regeneration"))
+        if regen > 0 and not vex_gated then
             table.insert(out, regen)
         end
         local bdef = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["Bestow Regeneration"]
         local range = (bdef and bdef.range) or 6
-        local vex = false
         for _, oid in ipairs(_m7_own_units(u.owner)) do
             if oid ~= aid then
                 local b = _live_level(oid, "Bestow Regeneration")
@@ -16009,15 +16015,6 @@ do
                     local ok, within = pcall(Movement.is_within, oid, aid, range)
                     if ok and within then
                         table.insert(out, b)
-                    end
-                end
-                for _, att in ipairs(State.units[oid].attachments or {}) do
-                    if att == "Martyr's Vexillum" and not vex then
-                        local ok, within = pcall(Movement.is_within, aid, oid, 3)
-                        if ok and within then
-                            vex = true
-                            table.insert(out, 2)
-                        end
                     end
                 end
             end
@@ -21050,9 +21047,32 @@ do
         local t = ctx.target_id and State.units[ctx.target_id]
         local p = ctx.bearer_id and State.units[ctx.bearer_id]
         local dmg = tonumber(ctx.damage) or 0
-        if t and p and ctx.bearer_id ~= ctx.target_id and dmg >= (t.health or 0) and (p.health or 0) > dmg then
+        -- S236: what the protector would SUFFER, as the engine absorbs it for both raisers (Protection and,
+        -- since the owner's ruling 2026-12-10, Martyr's Vexillum; FAQ p34): the damage before the target's
+        -- own reductions (`reduced_by`), capped at the protector's health, less the protector's own reductions.
+        local suffered, overflow = dmg, 0
+        if p then
+            local rb = tonumber(ctx.reduced_by) or 0
+            local absorb = math.min(dmg + rb, tonumber(p.health) or 0)
+            suffered = absorb
+            overflow = math.max(0, dmg + rb - absorb - rb)
+            if Templates and Templates.reduced_for then
+                local okr, r = pcall(Templates.reduced_for, ctx.bearer_id, absorb)
+                if okr and type(r) == "number" then
+                    suffered = r
+                end
+            end
+        end
+        if
+            t
+            and p
+            and ctx.bearer_id ~= ctx.target_id
+            and dmg >= (t.health or 0)
+            and (p.health or 0) > suffered
+            and overflow < (t.health or 0)
+        then
             -- S106 (key "self_harm"): only when the ward is worth the risk.
-            if Bot.tuned(p.owner, "self_harm") and not Bot._PP.absorb_ok(ctx.bearer_id, ctx.target_id, dmg) then
+            if Bot.tuned(p.owner, "self_harm") and not Bot._PP.absorb_ok(ctx.bearer_id, ctx.target_id, suffered) then
                 return {}
             end
             return M5.easy(d, "damage_absorb", { M5.a({ absorb = true }, "absorb", "damage_absorb") })
@@ -21368,7 +21388,8 @@ do
                     return false
                 end
                 for _, att in ipairs(u.attachments or {}) do
-                    if att == "Martyr's Vexillum" then
+                    -- S236: the Vexillum's own reach ("an ally within 3 inches"), as its absorb is offered
+                    if att == "Martyr's Vexillum" and Movement and Movement.is_within(uid, tid, 3) then
                         return false
                     end
                 end
@@ -21859,7 +21880,11 @@ do
     ---(`context.can_swap`, Phases._get_swap_sources); `deploy_swap_source` /
     ---`deploy_swap_target` -> one `{ target_id }` per listed unit (the Target
     ---click), after the generic Cancel. Plain bot play never reaches them: every
-    ---one sits behind an answer the bot takes first.
+    ---one sits behind an answer the bot takes first. S234: between them the swap
+    ---raises two generic `ability_choice` picks (source "Swap attachments":
+    ---which attachment, then hand over / exchange for which); M5.ability_choice
+    ---answers each with its `default` (the first move listed, never Back), so a
+    ---seat driven into the swap always completes a move.
     local function _swap_target_rows(d, out)
         local seen = {}
         for _, a in ipairs(out) do

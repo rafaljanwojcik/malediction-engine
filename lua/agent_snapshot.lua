@@ -57,6 +57,7 @@ do
         -- rehydrate, which resets some of them (EffectRegistry._suspended / _open_loans)
         "Combat._penance",
         "Combat._lethal_ctx",
+        "Combat._lethal_caster", -- S236: the casting seat of a lethal spell hit
         "Combat._die_override",
         "Combat._die_override_persist",
         "Spells._open_tails",
