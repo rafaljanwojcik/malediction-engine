@@ -1174,6 +1174,92 @@ Mad Jonru deck stage 13, 2026-12-09 (the deck is selectable). Code: the `SEEKER_
 - **The harness's use counters** also book `deploy:<card>` and `equip:<item>` (`scripts/bot_match/usage.lua`), so a
   unit or item the bot never plays shows up as missing.
 
+### Owner rulings built 2026-12-12 (spells)
+
+The owner's answers of 2026-12-10 (`docs/TODO.md`). Guarded by `spec/s235_spell_rulings_spec.lua`.
+- **Swap Spellbound and Amblis Transposition need no line of effect for their 10 inches.** Both cards say "ignoring
+  obstacles", and the card wins over RB p11 (every measurement needs line of effect). The 10 inches are measured
+  rim to rim as before, without line of effect: Swap Spellbound's definition carries `range_ignores_loe`
+  (`APSkills.is_valid_target`, and the agent view's "NOT OFFERED" line no longer blames line of effect); Amblis
+  Transposition's second slot and its resolver use `Movement.is_within_distance`. Room to swap and Heavy are
+  unchanged.
+- **Spell Immunity is offered in four more cases** (the owner: "Why wouldn't they?"). Fortune's Favor asks an immune
+  attacker, as Brewing Fate does; an ignore means the original roll stands. Disembody also asks the ally that was hit
+  (after the attacker), even though it is the caster's own unit; an ignore means the hit stays a hit and no move.
+  Thunderous Devastation asks an immune defender before the push; an ignore means no push (the upgrade to a
+  critical hit is the attacker's and stays). Rites of Might asks an immune defender about its extra damage when the
+  attack's damage is about to be dealt (the bonus is read inside the attack roll, where no prompt can be raised);
+  an ignore takes the extra damage off. Code: `_ATTACKER_IMMUNE_EFFECTS` / `_DEFENDER_IMMUNE_EFFECTS`
+  (`lua/effects/spells_swift.lua`), the two builders in `lua/effects/spells.lua`. Warana and Break the Striga, which
+  read as Rites of Might, are not changed by this ruling (not named; ask before extending).
+- **Barter's found item is public.** "Search your deck for an item and reveal it": when Barter resolves, the item is
+  named to the whole table and in the game log ("[Barter] Red reveals X from the deck."). The AI agent's view already
+  showed the pick to the other seat (`AB.REVEALED_PICKS`).
+- **Liastrum Transmuter's spell does not count as Dual Spell's channel from the hand.** The hand's channel, the
+  Transmuter's spell and Dual Spell's second channel are all allowed in one activation, in any order (owner, from the
+  Seeker rulings page). Before, the Transmuter's cast left Dual Spell's count at 2, so a hand channel then the
+  Transmuter's spell left no second Dual Spell channel. The Transmuter's door now restores
+  `channels_played_from_hand` with `channel_played` after its cast (also on a reload inside it).
+
+### Owner rulings built 2026-12-12 (legacies and triggers)
+
+The owner's answers of 2026-12-10 and 2026-12-12 (`docs/TODO.md`). Guarded by `spec/s236_legacy_rulings_spec.lua`.
+- **A spell kill is defeated by the seat that cast the spell.** Call the Fallen and Liastrum Transmuter ("whenever
+  you defeat an enemy") now fire when your spell's damage defeats an enemy. The engine records the casting seat at
+  the lethal spell hit (`Combat._lethal_caster`, from the resolving spell frame or Retribution's `caster`) and
+  `Combat.process_defeat` passes it as the defeat's `killer_owner`. No unit becomes the killer (`killer_id` stays
+  nil), so nothing else changes: mastery still goes to the defeated unit's opponent, Reaper's Edge does not banish a
+  spell kill, and the "whenever this unit defeats an enemy" skills (Reap, Triumphant, Hit and Run, Alekia's
+  Transmuter) and Protection's "defeated nearby the attacker" still need an attack or the unit's own ability. A
+  spell that kills its caster's own unit is not defeating an enemy. Defeats without damage (a sacrifice) and hazard
+  damage during a spell are not spell kills. The agent's journal now also names the mastery on a spell kill.
+- **Cursed Resolve pays for a cancelled spell's card** (reverses the cancelled half of delegated ruling 25). "Whenever
+  you discard a card" now covers every discard whatever the reason, and a countered spell's card is one: it pays 2
+  echo once. A spell that is played and resolves is not a discard (owner, 2026-12-12), and nor is a spell voided by
+  Spell Immunity (it was played and resolved with no effect). A cancelled card played from somewhere other than its
+  caster's hand (Runefold Acquisition, Reclaim / cast from a discard, Spell Plunder, Expropriate's replay, Spell
+  Recall) goes back where it came from and does not pay. Units dying, items falling off or destroyed, and Soul
+  Mimicry's shed item are not discards (no card text says "discard"). Every effect's discard already paid once
+  (costs such as Syphon, Harvest, Soul Tethering and Andravon's Protection, Jinx, Enforce Balance, Drown in
+  Oblivion, Feverish Study, the deck discards of Chaotic Impulse, Molech's Augury and Salvage). Code: the three cast
+  doors mark `on_card_discarded` with `cancelled`, read by `Legacies._register_cursed_resolve`.
+- **Martyr's Vexillum absorbs as Protection does** (FAQ p34, both points): it absorbs the damage before the target's
+  own reductions, up to the bearer's health, and the bearer's own Resistance (Shielded, the Aegis aura) reduces what
+  it suffers; the rest goes on to the target with the target's reductions. A bearer with Resistance therefore
+  cannot be defeated by an absorb. The prompt carries `reduced_by`; the agent view (`AB.absorb_result`) and the bot
+  (`M5.damage_absorb`, for Protection too: it now checks what the protector would suffer and that the rest does
+  not kill) use the same numbers, and the bot's Caldera's Fist check counts a Vexillum bearer only within 3 inches.
+- **The trigger-order prompts never show the other side's hand-gated trigger.** Soul Tethering, Liastrum
+  Transmuter, Call the Fallen and Convoke Fallen are queued only when a hidden card (hand or deck) allows them
+  (`Events.HIDDEN_TRIGGERS`). The "which side resolves first" question lists only public triggers (its chat line, the
+  HUD and the agent's text), and it is not asked at all unless both sides hold a public trigger, since asking would
+  tell that the other side holds one; the order is then the default (the initiative side first). Each side's own
+  order prompt still lists its own triggers, and the agent's journal already hid an order with a hidden trigger.
+- **The AI agent may read the enemy's standard deck list.** When the game starts, a seat that unpacked a Seeker box
+  gets a copy of its deck list (`State.players[pk].standard_list`, `Setup.record_standard_lists`); an imported deck
+  (the Deck Importer) gets none. The agent view's `deck enemy` query and its list-based facts read it in the mod; it
+  is the list of card names, never what is left in the deck, the hand or the order. A reload during setup loses the
+  seat's selection, so such a game records no list.
+
+### Player reports built 2026-12-12 (attachment swap, Martyr's Vexillum Regeneration)
+
+- **The deploy-phase attachment swap moves one attachment at a time.** Three players reported the old swap, which
+  exchanged everything both units carried: a player who wanted to move only a relic also lost the item, and no pair
+  with Auric (two items and a relic) was offered at all because a whole exchange broke the other unit's limit. Now
+  the player picks the unit, then one attachment (asked only when more than one can move), then the ally. The ally
+  takes it when it has a free slot. With no free slot it gives one of the same kind back (item for item, relic for
+  relic). When both are possible the player chooses. Each attachment still moves once per deploy phase. Two copies
+  of one card on one unit are told apart by their bound card; unbound copies still share one ledger entry.
+- **Martyr's Vexillum: the bearer regenerates.** The card: "Regeneration skill is active only when other allies are
+  within 3 inches of the unit." Owner, 2026-12-12: the Regeneration 2 the relic grants works for the BEARER, and only
+  while another ally of its seat is within 3 inches (rim to rim). Before, the engine healed the other allies near
+  the bearer and never the bearer, and still listed the bearer's dead Regeneration in the trigger-order prompt
+  (player report). Only the relic's own Regeneration is switched off: a bearer's printed Regeneration, another
+  item's, or a Bestow Regeneration in range still heals (the highest one, as for any unit). With the relic's
+  Regeneration off it is not queued, so no order prompt is raised for it.
+- **Cursed Resolve and a played spell** (owner, 2026-12-12): a spell that is played and resolves is not a discard and
+  pays nothing. Details under "Owner rulings built 2026-12-12 (legacies and triggers)".
+
 ## Design calls
 
 At the table:

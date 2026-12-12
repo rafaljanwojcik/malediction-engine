@@ -411,7 +411,7 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
                 end
             end
             assert.are.same({
-                ["lua/phases.lua"] = 10,
+                ["lua/phases.lua"] = 9, -- S234: the swap unequips through one helper (one attachment each way)
                 ["lua/endgame.lua"] = 1,
                 ["lua/effects/spells.lua"] = 14,
                 ["lua/effects/spells_swift.lua"] = 2,
@@ -522,7 +522,7 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
                 -- S78: + Ymirian Rage's relic swap pair (effects/pack_spells_a.lua).
                 transfer = 12,
                 -- The deploy swap's two unequips and its equip (phases).
-                swap = 3,
+                swap = 2, -- S234
                 -- Call to Arms, Barter x3 (spells) and the deploy swap's four
                 -- rollback arms (phases).
                 rollback = 8,
@@ -568,7 +568,7 @@ describe("S43 / CA-50: the source-scan fence on item-event reasons", function()
             -- { reason = "rollback" }` serves its four rollback arms. Both are
             -- file-local literals declared above every call that reads them, so
             -- the fence resolves them rather than exempting them.
-            assert.are.equal(7, #shared, "the shared-opts set moved: " .. table.concat(shared, ", "))
+            assert.are.equal(6, #shared, "the shared-opts set moved: " .. table.concat(shared, ", "))
             for _, entry in ipairs(shared) do
                 assert.is_true(
                     entry:sub(1, #"lua/phases.lua:") == "lua/phases.lua:",

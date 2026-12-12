@@ -1349,16 +1349,27 @@ describe("S102 fix round -- the cover the mutations asked for", function()
         assert.is_nil(trial_plan())
     end)
 
-    it("a Martyr's Vexillum on another own unit within 3 inches heals 2 first: no doom", function()
+    it("a Martyr's Vexillum on the unit itself heals 2 first while another ally is within 3 inches: no doom", function()
         bargain_board(PENITENT, 2, false)
         State.players.player2.hand = { DB, GREED }
-        card_unit("vex", "player2", { 2.5, 1, 0 }, RAIDER)
-        EffectRegistry.equip_attachment("vex", "Martyr's Vexillum")
-        assert.are.equal(1, count(State.units.vex.attachments, "Martyr's Vexillum"), "fixture: carried")
+        card_unit("near", "player2", { 2.5, 1, 0 }, RAIDER)
+        EffectRegistry.equip_attachment("price", "Martyr's Vexillum")
+        assert.are.equal(1, count(State.units.price.attachments, "Martyr's Vexillum"), "fixture: carried")
         assert.are.equal(0, Bot._M7.bargain_doom("price"))
-        State.units.vex.position = { 9, 1, 0 }
-        assert.are.equal(1, Bot._M7.bargain_doom("price"), "out of its 3 inches")
+        State.units.near.position = { 9, 1, 0 }
+        assert.are.equal(1, Bot._M7.bargain_doom("price"), "no other ally within its 3 inches: no Regeneration")
     end)
+
+    it(
+        "a Martyr's Vexillum on ANOTHER own unit heals this one nothing (the bearer regenerates, not its neighbours)",
+        function()
+            bargain_board(PENITENT, 2, false)
+            State.players.player2.hand = { DB, GREED }
+            card_unit("vex", "player2", { 2.5, 1, 0 }, RAIDER)
+            EffectRegistry.equip_attachment("vex", "Martyr's Vexillum")
+            assert.are.equal(1, Bot._M7.bargain_doom("price"))
+        end
+    )
 
     it(
         "a Guardian's Aegis aura (Resistance 1, adjacent) leaves Decaying 2 only 1: a 2-health Penitent lives",

@@ -3,7 +3,8 @@
 --
 --   T2  the attack reaction windows (attack_declared / after_attack_roll / hit_scored) open for a retaliation, a
 --       free hit, a free attack and a granted attack too, not only inside Actions.perform_attack (review10a)
---   W1  Cursed Resolve: a played or cancelled spell reaching the discard is not "discarding a card" (review10c,
+--   W1  Cursed Resolve: a played spell reaching the discard is not "discarding a card" (S236: a cancelled one
+--       is) (review10c,
 --       delegated ruling 25)
 --   W2  a grant channel played outside the caster's own activation (Chaotic Impulse) is driven at once for the
 --       caster's unit, not parked on the enemy's activation (review10c)
@@ -284,7 +285,8 @@ describe("S160 W1 -- Cursed Resolve pays only for a discard an effect orders", f
     end
 
     for _, src in ipairs(PLAYED) do
-        it("W1b. a played spell reaching the pile (" .. src .. ") gains nothing", function()
+        -- S236 (owner's ruling 2026-12-12): a RESOLVED played spell; a cancelled one now pays (spec/s236 C1-C5)
+        it("W1b. a played spell that resolved reaching the pile (" .. src .. ") gains nothing", function()
             State.players.player1.echo = 4
             Events.fire("on_card_discarded", { player_key = "player1", card_name = "X", source = src })
             -- catches: the listener without a source filter (review10c W1)

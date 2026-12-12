@@ -538,8 +538,16 @@ end
 ---@return string|nil bestower the winning Bestow Regeneration bearer's unit id otherwise
 local function _regeneration_winner(unit_id)
     local level, own_source, bestower = 0, nil, nil
+    -- Martyr's Vexillum: the Regeneration the RELIC grants is off with no other
+    -- ally within 3" of its bearer (Legacies.vexillum_regen_off), so it is not a
+    -- candidate then. The unit's other Regeneration (printed, another item's, a
+    -- Bestow Regeneration in range) still counts.
+    local vex_off = Legacies and Legacies.vexillum_regen_off and Legacies.vexillum_regen_off(unit_id) or false
     for _, sid in ipairs((EffectRegistry._by_unit and EffectRegistry._by_unit[unit_id]) or {}) do
         local eff = EffectRegistry._effects and EffectRegistry._effects[sid]
+        if vex_off and eff and Legacies.is_vexillum_source(eff.source_id) then
+            eff = nil
+        end
         if eff and eff.skill_name == "Regeneration" and (eff.level or 0) > level then
             level, own_source = eff.level, eff.source_id
         end

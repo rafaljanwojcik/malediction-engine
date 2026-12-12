@@ -1661,7 +1661,7 @@ Spells.DEFINITIONS = {
                 --
                 -- Anchored on answers[1], NOT on the caster. Measuring from the
                 -- caster would offer pairs the resolver's own
-                -- `Movement.is_within(unit_a, unit_b, 10)` then refuses -- 4 echo
+                -- `Movement.is_within_distance(unit_a, unit_b, 10)` then refuses -- 4 echo
                 -- for nothing, nothing printed. Rim-to-rim, matching it exactly.
                 candidate_filter = function(unit_id, answers, _per_slot, pk)
                     local anchor = answers and answers[1]
@@ -1674,7 +1674,9 @@ Spells.DEFINITIONS = {
                     if not State.units[anchor] or not State.units[unit_id] then
                         return false
                     end
-                    if not Movement.is_within(anchor, unit_id, 10) then
+                    -- S235 (owner ruling 2026-12-10, the card wins): "ignoring obstacles" -- distance only, no
+                    -- line of effect, exactly as the resolver measures.
+                    if not Movement.is_within_distance(anchor, unit_id, 10) then
                         return false
                     end
                     -- S62 (CA-17), §14.5 Swap: room for EACH base at the
@@ -5450,7 +5452,9 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key)
     -- Rim-to-rim (G6) -- both operands are real units, and the old
     -- centre-to-centre form under-reached by the two base radii (~1.5"),
     -- rejecting pairs the card allows.
-    if not Movement.is_within(unit_a, unit_b, 10) then
+    -- S235 (owner ruling 2026-12-10): "within 10 inches from each other ignoring obstacles" -- the distance only,
+    -- no line of effect (Movement.is_within_distance), against RB p11's default.
+    if not Movement.is_within_distance(unit_a, unit_b, 10) then
         return
     end
 
@@ -10142,6 +10146,15 @@ _resolvers["barter"] = function(_def, targets, player_key)
         return
     end
 
+    -- S235 (owner ruling 2026-12-10): "Search your deck for an item and reveal it" -- the found item is public,
+    -- named to the whole table and in the game log (the cast line never names a card-name target).
+    local seat_word = (GameLog and GameLog.seat) and GameLog.seat(player_key) or tostring(player_key)
+    local reveal = "[Barter] " .. seat_word .. " reveals " .. item_name .. " from the deck."
+    printToAll(reveal, { r = 0.7, g = 0.9, b = 1 })
+    if GameLog and GameLog.note then
+        GameLog.note(reveal)
+    end
+
     -- S56 / CA-38 (G24): a DEAD item -- every printed skill without engine code.
     -- Post-charge, as the five arms around it are: slot 1's `card_filter` is the
     -- only pre-charge point and a scripted cast that names a dead item has
@@ -10656,11 +10669,70 @@ Spells._effect_builders["rites_of_might"] = function(rec)
             -- conditional.
             if not (payload.context and payload.context.preview) then
                 d.used = true
+                -- S235: the defender this extra damage lands on, for its Spell Immunity (below).
+                local defender = payload.context and payload.context.defender_id
+                if type(defender) == "string" and (tonumber(engaged_count) or 0) > 0 then
+                    d.ignorable = { defender = defender, amount = engaged_count }
+                end
             end
         end
     end, {
         source_id = rec.sid,
         priority = 3,
+    })
+
+    -- S235 (owner ruling 2026-12-10): the extra damage affects the DEFENDER, so a defender with Spell Immunity may
+    -- ignore it ("Whenever a spell would affect this unit, it may ignore that spell"). The bonus is read inside the
+    -- synchronous Combat.resolve_attack, where no prompt can be raised, so the question is asked where the attack's
+    -- damage is about to be dealt (the on_damage_about_to_be_dealt continuations, as Protection's prompt): an ignore
+    -- takes the extra damage back off. Matched on the attack that spent the latch: this ally's attack damage, on that
+    -- defender, carrying a bonus at least this large. Asked once (two casts on one ally: the larger X, as applied).
+    Events.on("on_damage_about_to_be_dealt", function(payload)
+        local d = Spells._live_effect_record(rec).data
+        local ign = d.ignorable
+        if type(ign) ~= "table" or payload.source ~= "attack" or payload.source_unit_id ~= target_id then
+            return
+        end
+        if payload.target_id ~= ign.defender then
+            return
+        end
+        local sc = type(payload.source_context) == "table" and payload.source_context or {}
+        local atk = type(sc.attack) == "table" and sc.attack or nil
+        if atk and (tonumber(atk.bonus_damage) or 0) < (tonumber(ign.amount) or 0) then
+            return
+        end
+        d.ignorable = nil
+        if not payload.continuations then
+            return -- a bare caller cannot wait for a prompt: the extra damage stands
+        end
+        if not (EffectRegistry and EffectRegistry.has_skill(ign.defender, "Spell Immunity")) then
+            return
+        end
+        local shared = payload._s235_rites
+        if type(shared) == "table" then
+            shared.amount = math.max(shared.amount, tonumber(ign.amount) or 0)
+            return
+        end
+        shared = { amount = tonumber(ign.amount) or 0 }
+        payload._s235_rites = shared
+        local defender = ign.defender
+        table.insert(payload.continuations, function(done)
+            local answered = false
+            Spells.check_spell_immunity(defender, "Rites of Might", function(immune)
+                if answered then
+                    return
+                end
+                answered = true
+                if immune then
+                    Spells._announce_ignorers({ defender }, "Rites of Might")
+                    payload.amount = math.max(0, (tonumber(payload.amount) or 0) - shared.amount)
+                end
+                done()
+            end)
+        end)
+    end, {
+        source_id = rec.sid,
+        priority = 1,
     })
 end
 
@@ -10830,24 +10902,46 @@ Spells._effect_builders["thunderous_devastation"] = function(rec)
             return
         end
         table.insert(data.continuations, function(done)
-            if UI_Decision and UI_Decision.show_knockback_prompt then
-                UI_Decision.show_knockback_prompt({
-                    attacker_id = target_id,
-                    target_id = defender_id,
-                    max_inches = max_push,
-                    on_resolve = function(distance)
-                        if distance and distance > 0 and State.units[defender_id] then
-                            Movement.force_push(defender_id, attacker_pos, distance, { by = by })
-                        end
-                        done()
-                    end,
-                })
-            else
-                -- No UI bound (unit tests without the UI layer): apply the
-                -- full push so the engine behaves predictably.
-                Movement.force_push(defender_id, attacker_pos, max_push, { by = by })
-                done()
+            local function offer_push()
+                if UI_Decision and UI_Decision.show_knockback_prompt then
+                    UI_Decision.show_knockback_prompt({
+                        attacker_id = target_id,
+                        target_id = defender_id,
+                        max_inches = max_push,
+                        on_resolve = function(distance)
+                            if distance and distance > 0 and State.units[defender_id] then
+                                Movement.force_push(defender_id, attacker_pos, distance, { by = by })
+                            end
+                            done()
+                        end,
+                    })
+                else
+                    -- No UI bound (unit tests without the UI layer): apply the
+                    -- full push so the engine behaves predictably.
+                    Movement.force_push(defender_id, attacker_pos, max_push, { by = by })
+                    done()
+                end
             end
+            -- S235 (owner ruling 2026-12-10): the push affects the defender, so a defender with Spell Immunity is
+            -- asked first (Spells.check_spell_immunity: no prompt without the skill); an ignore means no push. The
+            -- upgrade itself is the attacker's and stands.
+            if not State.units[defender_id] then
+                done()
+                return
+            end
+            local answered = false
+            Spells.check_spell_immunity(defender_id, "Thunderous Devastation", function(immune)
+                if answered then
+                    return
+                end
+                answered = true
+                if immune then
+                    Spells._announce_ignorers({ defender_id }, "Thunderous Devastation")
+                    done()
+                    return
+                end
+                offer_push()
+            end)
         end)
     end, {
         source_id = source_id,
@@ -14140,6 +14234,8 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                     player_key = player_key,
                     card_name = card_name,
                     source = "spell_played",
+                    -- S236 (owner's ruling): a cancelled spell's card is discarded (Cursed Resolve pays)
+                    cancelled = spell_cancelled and true or nil,
                 })
 
                 -- `cancelled` is ADDITIVE (S28 Stage E fix round). A countered

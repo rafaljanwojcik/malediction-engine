@@ -7,7 +7,8 @@
 --       first step: a cancel at the picker leaves no trace (console and journal); a skill that casts nothing is public
 --   X3  the pickers list the engine's own entries (Spell Recall's valid_spells, Necromancy's valid_cards, Spelleater's
 --       valid_spells, Liastrum Transmuter's playable), not the bot's cancel alone
---   W1  a Martyr's Vexillum absorb is printed as the engine does it (no reductions), with the defeat and its price
+--   W1  a Martyr's Vexillum absorb is printed as the engine does it (S236: as Protection, FAQ p34), with the defeat
+--       and its price
 
 local Game = dofile("scripts/bot_match/game.lua")
 Game.load_engine(".")
@@ -615,7 +616,8 @@ describe("S172 agent bridge round 18c (Lua)", function()
     -- W1 -----------------------------------------------------------------------------------------------------------
     local function vex_board()
         base()
-        -- the absorber has Resistance 1 (Akhenzan Shieldmage, as in v43): the engine's Vexillum path ignores it
+        -- the absorber has Resistance 1 (Akhenzan Shieldmage, as in v43). S236 (owner's ruling 2026-12-10): the
+        -- Vexillum absorbs as Protection does (FAQ p34), so that Resistance now counts
         card_unit("T", "player1", { 0, 1, 0 }, MAULER, 7)
         card_unit("M", "player1", { 1.6, 1, 0 }, "Akhenzan Shieldmage", 1)
         State.units.M.attachments = { "Martyr's Vexillum" }
@@ -623,8 +625,11 @@ describe("S172 agent bridge round 18c (Lua)", function()
         return board("player1")
     end
 
+    -- S236 (owner's ruling 2026-12-10, deliberately changed): this example pinned the old Vexillum path ("min(damage,
+    -- hp), no Resistance"); the Vexillum now absorbs as Protection does (FAQ p34): the unreduced damage, capped at the
+    -- bearer's health, less the bearer's own Resistance.
     it(
-        "W1 a Vexillum absorb (v43 #247): the absorber takes min(damage, hp), no Resistance: DEFEATED and its price",
+        "W1 a Vexillum absorb (v43 #247, S236): the absorber's Resistance counts; a bearer without it is DEFEATED",
         function()
             local AV = vex_board()
             local st = AV.prompt_stakes({
@@ -632,25 +637,36 @@ describe("S172 agent bridge round 18c (Lua)", function()
                 player_key = "player1",
                 context = { bearer_id = "M", target_id = "T", damage = 3, source_label = "Martyr's Vexillum" },
             })
-            assert.are.equal(1, st.absorbed)
-            assert.are.equal(0, st.absorber_hp_after)
+            -- absorb min(3, 1) = 1, suffered 1 - 1 = 0 (Resistance); 3 - 1 = 2 goes on to T
+            assert.are.equal(0, st.absorbed)
+            assert.are.equal(1, st.absorber_hp_after)
             assert.are.equal(5, st.protected_hp_after)
-            local worth = Combat.defeat_mastery("Akhenzan Shieldmage")
-            assert.truthy(
-                st.attacks_note:find("hp 1 -> 0 (DEFEATED: the enemy +" .. worth .. ", you -10)", 1, true),
-                st.attacks_note
-            )
             assert.truthy(st.protected_text:find("2 goes past " .. AV.code("M"), 1, true), st.protected_text)
-            -- a bigger absorber: the whole hit, unreduced
+            -- a bigger absorber: the whole hit, less its Resistance
             State.units.M.health = 12
             st = AV.prompt_stakes({
                 type = "damage_absorb",
                 player_key = "player1",
                 context = { bearer_id = "M", target_id = "T", damage = 6, source_label = "Martyr's Vexillum" },
             })
-            assert.are.equal(6, st.absorbed)
-            assert.are.equal(6, st.absorber_hp_after)
+            assert.are.equal(5, st.absorbed)
+            assert.are.equal(7, st.absorber_hp_after)
             assert.are.equal(7, st.protected_hp_after)
+            -- a bearer without Resistance at 1 health: DEFEATED and its price
+            card_unit("N", "player1", { -1.6, 1, 0 }, MAULER, 1)
+            State.units.N.attachments = { "Martyr's Vexillum" }
+            st = AV.prompt_stakes({
+                type = "damage_absorb",
+                player_key = "player1",
+                context = { bearer_id = "N", target_id = "T", damage = 3, source_label = "Martyr's Vexillum" },
+            })
+            assert.are.equal(1, st.absorbed)
+            assert.are.equal(0, st.absorber_hp_after)
+            local worth = Combat.defeat_mastery(MAULER)
+            assert.truthy(
+                st.attacks_note:find("hp 1 -> 0 (DEFEATED: the enemy +" .. worth .. ", you -10)", 1, true),
+                st.attacks_note
+            )
         end
     )
 
@@ -695,13 +711,14 @@ describe("S172 agent bridge round 18c (Lua)", function()
             player_key = "player1",
             context = { bearer_id = "M", target_id = "T", damage = 3, source_label = "Martyr's Vexillum" },
         }, "me", { absorb = true }, "me {..}")
-        assert.truthy(w:find("absorbs 1 damage", 1, true), w)
+        -- S236: the bearer's Resistance 1 counts (was "absorbs 1" / "absorbs 6" on the old Vexillum path)
+        assert.truthy(w:find("absorbs 0 damage", 1, true), w)
         State.units.M.health = 12
         w = AV.opp_answer_text({
             type = "damage_absorb",
             player_key = "player1",
             context = { bearer_id = "M", target_id = "T", damage = 6, source_label = "Martyr's Vexillum" },
         }, "me", { absorb = true }, "me {..}")
-        assert.truthy(w:find("absorbs 6 damage", 1, true), w)
+        assert.truthy(w:find("absorbs 5 damage", 1, true), w)
     end)
 end)

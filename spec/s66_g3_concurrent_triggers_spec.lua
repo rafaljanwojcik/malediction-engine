@@ -329,7 +329,9 @@ describe("S66 G3 -- concurrent triggers", function()
             end
             -- S220: 27 -- the Everlasting Heart's on_lethal_damage registration is gone (its carrier is defeated by
             -- Combat.process_defeat).
-            assert.is_true(legacy >= 27, "the scan found " .. legacy .. " legacy registrations")
+            -- 2026-12-12: 25 -- Martyr's Vexillum registers no Regeneration handlers
+            -- (Legacies.vexillum_regen_off).
+            assert.is_true(legacy >= 25, "the scan found " .. legacy .. " legacy registrations")
             assert.are.equal("", table.concat(missing, ","), "legacy registrations without an owner at lines")
         end)
 
@@ -851,7 +853,7 @@ describe("S66 G3 -- concurrent triggers", function()
         end)
 
         it(
-            "C4. on_unit_defeated: Death Throes (the dying seat) vs Call the Fallen (the killer) -> the side prompt",
+            "C4. on_unit_defeated: Death Throes (the dying seat) vs Call the Fallen (the killer): no side prompt",
             function()
                 unit("K", "player1", { position = { 0, 1, 0 }, stats = { def = 16 } })
                 unit("D", "player2", {
@@ -876,15 +878,19 @@ describe("S66 G3 -- concurrent triggers", function()
                         Combat.process_defeat("D", "K", function() end)
                     end
                 end)
-                local side
+                local side, ctf
                 for _, e in ipairs(seen) do
                     if e.type == "concurrent_trigger_side" then
                         side = e
+                    elseif e.type == "call_the_fallen" then
+                        ctf = e
                     end
                 end
-                assert.is_truthy(side, "the side prompt was raised (the review: no escape hatch)")
-                assert.are.equal("on_unit_defeated", side.context.event)
-                assert.are.equal("player1", side.player_key)
+                -- S236 (owner's ruling 2026-12-10, deliberately changed from "the side prompt was raised"): Call the
+                -- Fallen is queued only when the deck holds a match (a hidden card), so the side question would tell
+                -- it; with one side holding only hidden triggers no question is asked and the default order runs
+                assert.is_nil(side, "no side prompt for a side whose only trigger is hidden")
+                assert.is_truthy(ctf, "Call the Fallen still offered its search")
                 assert.is_true(State.units.K.health < 10, "Death Throes landed")
             end
         )

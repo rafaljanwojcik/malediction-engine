@@ -282,17 +282,44 @@ end
 -- played spell, so the sources of a PLAYED spell are named here and refused;
 -- every other source is an effect's discard (the table in
 -- docs/progress/phase_4i.md).
+--
+-- S236 (owner's rulings 2026-12-10 and 2026-12-12; reverses the cancelled half
+-- of ruling 25): "any discarded card, whatever the reason or context, a
+-- cancelled spell's card included". A played spell that resolves is still NOT
+-- a discard. A CANCELLED one (countered: the cast doors mark the event
+-- `cancelled`) is, once, when its card came from its caster's own hand: a card
+-- played from elsewhere (Runefold's or Reclaim's discard, Spell Plunder's or
+-- Expropriate's other seat -- an open nested cast names it) goes back where it
+-- came from and is not discarded from anywhere.
 Legacies.PLAYED_SPELL_DISCARD_SOURCES = {
-    spell_played = true, -- a channel or a proactive swift, resolved or cancelled
-    reactive_swift = true, -- a reaction swift, resolved or cancelled
+    spell_played = true, -- a channel or a proactive swift: pays only when cancelled
+    reactive_swift = true, -- a reaction swift: pays only when cancelled
 }
+
+---S236: is `card_name` being cast by `pk` from somewhere other than `pk`'s
+---own hand? An open nested-cast record names the card (Runefold, Reclaim /
+---Spells.cast_from_discard, Spell Plunder, Expropriate's replay).
+---@param pk string
+---@param card_name string
+---@return boolean
+function Legacies.cast_from_elsewhere(pk, card_name)
+    for _, e in ipairs((Spells and Spells._open_tails) or {}) do
+        if type(e) == "table" and e.kind == "nested" and e.player_key == pk and e.plunder_card == card_name then
+            return true
+        end
+    end
+    return false
+end
+
 function Legacies._register_cursed_resolve(player_key)
     Events.on("on_card_discarded", function(data)
         if data.player_key ~= player_key then
             return
         end
         if Legacies.PLAYED_SPELL_DISCARD_SOURCES[data.source] then
-            return
+            if data.cancelled ~= true or Legacies.cast_from_elsewhere(player_key, data.card_name) then
+                return
+            end
         end
         State.players[player_key].echo = State.players[player_key].echo + 2
         glog("Cursed Resolve: " .. gseat(player_key) .. " gains 2 Echo")
@@ -1688,6 +1715,10 @@ function Legacies._register_liastrum_transmuter(player_key)
                         glog("Liastrum Transmuter: " .. gseat(player_key) .. " plays a spell for 2 Echo less")
                         State.players[player_key].echo = State.players[player_key].echo - charged
                         local saved_channel = activation_ref.channel_played
+                        -- S235 (owner ruling 2026-12-10): nor is it a channel "from your hand" for Dual
+                        -- Spell's count -- the hand's channel, this one and Dual Spell's second are all
+                        -- allowed in one activation, in any order. Restored with `channel_played` below.
+                        local saved_hand_count = activation_ref.channels_played_from_hand
                         -- Fix round 1, finding 4: this free cast is not the
                         -- player's normal per-activation channel -- clear
                         -- the flag before the real cast (find_playable
@@ -1715,9 +1746,17 @@ function Legacies._register_liastrum_transmuter(player_key)
                         local nested_rec = Spells.open_nested_cast(
                             activation_ref,
                             player_key,
-                            { _free_next_spell = false, channel_played = saved_channel },
+                            {
+                                _free_next_spell = false,
+                                channel_played = saved_channel,
+                                channels_played_from_hand = saved_hand_count,
+                            },
                             nil,
-                            { "_free_next_spell", "channel_played" }
+                            {
+                                "_free_next_spell",
+                                "channel_played",
+                                "channels_played_from_hand",
+                            }
                         )
                         -- S204 fix round (F2): the accepted reducers (Catalyst's
                         -- exhaust, Syphon / Harvest's discards) are made when
@@ -1730,6 +1769,7 @@ function Legacies._register_liastrum_transmuter(player_key)
                             if State.current_activation == activation_ref then
                                 activation_ref._free_next_spell = false
                                 activation_ref.channel_played = saved_channel
+                                activation_ref.channels_played_from_hand = saved_hand_count
                             end
                             if result and result.valid == false then
                                 -- play_spell rejected the cast without
@@ -6989,6 +7029,9 @@ function Legacies._register_martyrs_vexillum(player_key)
                                 bearer_id = bearer_id,
                                 target_id = payload.target_id,
                                 damage = payload.amount,
+                                -- S236: the target's own reductions already taken off `damage`; the
+                                -- absorb takes the figure before them (FAQ p34, as Protection does)
+                                reduced_by = payload.reduced_by or 0,
                             },
                             revalidate = function(entry)
                                 if not still_offerable() then
@@ -6998,6 +7041,7 @@ function Legacies._register_martyrs_vexillum(player_key)
                                     return false
                                 end
                                 entry.context.damage = payload.amount
+                                entry.context.reduced_by = payload.reduced_by or 0
                                 return true
                             end,
                             -- 2026-08-03 second re-audit Item 1 Part B: same
@@ -7019,36 +7063,51 @@ function Legacies._register_martyrs_vexillum(player_key)
                                     local b = choice and choice.absorb and State.units[bearer_id]
                                     if b then
                                         absorbed = true
-                                        local absorb = math.min(payload.amount, b.health)
+                                        -- S236 (owner's ruling 2026-12-10: the Protection answer,
+                                        -- FAQ p34, on both points): the absorb takes the damage
+                                        -- BEFORE the target's own reductions (`reduced_by`), capped
+                                        -- at the bearer's health ("Damage exceeding this unit's
+                                        -- health is dealt to the original target"), and the bearer
+                                        -- suffers it after ITS own reductions (Templates.reduced_for:
+                                        -- Resistance, Shielded, the Aegis aura). The overflow keeps
+                                        -- the target's reductions. The same arithmetic as the
+                                        -- Protection skill (effects/templates.lua).
+                                        local target_reduction = payload.reduced_by or 0
+                                        local unreduced = payload.amount + target_reduction
+                                        local absorb = math.min(unreduced, b.health)
+                                        local suffered = absorb
+                                        if Templates and Templates.reduced_for then
+                                            suffered = Templates.reduced_for(bearer_id, absorb)
+                                        end
                                         local bearer_before = b.health
-                                        b.health = math.max(0, b.health - absorb)
+                                        b.health = math.max(0, b.health - suffered)
                                         -- S194: written here, not in Combat.apply_damage
                                         if GameLog and GameLog.absorb then
                                             pcall(
                                                 GameLog.absorb,
                                                 bearer_id,
                                                 payload.target_id,
-                                                absorb,
+                                                suffered,
                                                 bearer_before,
                                                 b.health,
                                                 "Martyr's Vexillum"
                                             )
                                         end
-                                        local overflow = payload.amount - absorb
+                                        local overflow = math.max(0, unreduced - absorb - target_reduction)
                                         payload.amount = overflow
                                         -- S126: an absorb counts as dealt (FAQ p24
                                         -- TRIAL OF STONE; apply_damage's tally).
-                                        payload.absorbed_amount = (payload.absorbed_amount or 0) + absorb
+                                        payload.absorbed_amount = (payload.absorbed_amount or 0) + suffered
                                         -- S125: absorbed (Divine Retribution reads it).
                                         payload.absorbed = true
                                         local obj = getObjectFromGUID(b.guid)
-                                        if obj and absorb > 0 then
-                                            HudCompat.modify_health(obj, -absorb)
+                                        if obj and suffered > 0 then
+                                            HudCompat.modify_health(obj, -suffered)
                                         end
                                         if b.health <= 0 then
                                             Events.fire("on_lethal_damage", {
                                                 target_id = bearer_id,
-                                                amount = absorb,
+                                                amount = suffered,
                                                 context = { source = "vexillum_redirect" },
                                             })
                                         end
@@ -7093,100 +7152,61 @@ function Legacies._register_martyrs_vexillum(player_key)
         relentless_beaten = true, -- owner's ruling 2026-12-10 (Combat.relentless_lost)
     })
 
-    -- Regeneration aura. Per card text ("Regeneration skill is active only
-    -- when other allies are within 3 inches of the unit"), Vexillum projects
-    -- Regeneration 2 onto OTHER allies within 3" of the bearer; they get +2
-    -- HP at their own activation start. The bearer itself does NOT self-heal
-    -- — the Regeneration skill the CARD_DB grants on equip is conceptually
-    -- the aura source, not a self-buff. We suppress the auto-registered self
-    -- -heal via the on_heal_amount pipeline.
-    Events.on("on_heal_amount", function(payload)
-        if payload.source ~= "skill" or payload.skill_name ~= "Regeneration" then
-            return
-        end
-        local bearer = State.units[payload.unit_id]
-        if not bearer or bearer.owner ~= player_key then
-            return
-        end
-        local has_vex = false
-        if bearer.attachments then
-            for _, att in ipairs(bearer.attachments) do
-                if att == "Martyr's Vexillum" then
-                    has_vex = true
-                    break
-                end
-            end
-        end
-        if not has_vex then
-            return
-        end
-        payload.amount = 0
-    end, {
-        source_id = "legacy:martyrs_vexillum_self_regen_suppress:" .. player_key,
-        owner = player_key,
-        priority = 3,
-    })
-
-    Events.on("on_activation_start", function(data)
-        local activator = State.units[data.unit_id]
-        if not activator or activator.owner ~= player_key then
-            return
-        end
-        if activator.attachments then
-            for _, att in ipairs(activator.attachments) do
-                if att == "Martyr's Vexillum" then
-                    -- Bearer doesn't benefit from its own aura.
-                    return
-                end
-            end
-        end
-        local bearer_id = nil
-        for uid, u in pairs(State.units) do
-            if u.owner == player_key and u.attachments then
-                for _, att in ipairs(u.attachments) do
-                    if att == "Martyr's Vexillum" then
-                        -- "other allies are within 3 inches of the unit" is
-                        -- rim-to-rim (G6), same correction as the absorb range
-                        -- above: raw Movement.distance is centre-to-centre and
-                        -- unconverted from TTS units.
-                        if Movement.is_within(data.unit_id, uid, 3) then
-                            bearer_id = uid
-                        end
-                        break
-                    end
-                end
-                if bearer_id then
-                    break
-                end
-            end
-        end
-        if not bearer_id then
-            return
-        end
-        -- S71 (register D-22, section 14.4): the gate above ran at fire time;
-        -- with a continuations table (Actions.begin_activation's async arm) the
-        -- heal QUEUES so fire_ordered can offer its order against the
-        -- activating ally's own triggers (Regeneration, Decaying). A bearer
-        -- killed earlier in the drain does not cancel it (the trigger fired at
-        -- declaration); recover_health no-ops on a missing target.
-        local uid = data.unit_id
-        local ctx = { source = "relic", source_unit_id = bearer_id }
-        if type(data.continuations) == "table" then
-            table.insert(data.continuations, function(done)
-                Combat.recover_health(uid, 2, ctx)
-                done()
-            end)
-        else
-            Combat.recover_health(uid, 2, ctx)
-        end
-    end, {
-        source_id = "legacy:martyrs_vexillum_aura:" .. player_key,
-        owner = player_key,
-        -- the order prompt's label; without it the player reads the raw id
-        description = "Martyr's Vexillum",
-        priority = 3,
-    })
+    -- The Regeneration half is not registered here: the relic grants the
+    -- bearer Regeneration 2 (CARD_DB skills), and Legacies.vexillum_regen_off
+    -- below gates it in the skill's own handler (effects/templates.lua).
 end
+
+---Martyr's Vexillum: "Regeneration skill is active only when other allies are
+---within 3 inches of the unit." Owner's reading, 2026-12-12 (player report): the
+---BEARER regenerates, and only while another ally its seat owns is within 3"
+---(rim to rim, Movement.is_within). Before that day the engine healed the other
+---allies near the bearer and never the bearer. True when `unit_id` bears the
+---relic and no such ally is near: its Regeneration does nothing and is not
+---queued as a trigger (no order prompt for it).
+---Only the Regeneration the relic itself grants is gated: see
+---Legacies.is_vexillum_source and Templates' Regeneration winner.
+---@param unit_id string
+---@return boolean
+function Legacies.vexillum_regen_off(unit_id)
+    local bearer = State.units and State.units[unit_id]
+    if not bearer then
+        return false
+    end
+    local has_vex = false
+    for _, att in ipairs(bearer.attachments or {}) do
+        if att == "Martyr's Vexillum" then
+            has_vex = true
+            break
+        end
+    end
+    if not has_vex then
+        return false
+    end
+    for uid, u in pairs(State.units) do
+        if
+            uid ~= unit_id
+            and u.owner == bearer.owner
+            and not u._defeating
+            and (u.health or 0) > 0
+            and Movement
+            and Movement.is_within
+            and Movement.is_within(unit_id, uid, 3)
+        then
+            return false
+        end
+    end
+    return true
+end
+---Is `source_id` an effect the Martyr's Vexillum attachment granted (its
+---Regeneration)? An attachment's effects carry the attachment's name in their
+---source id (EffectRegistry.equip_attachment's id prefix).
+---@param source_id string|nil
+---@return boolean
+function Legacies.is_vexillum_source(source_id)
+    return type(source_id) == "string" and source_id:find("Martyr's Vexillum", 1, true) ~= nil
+end
+
 Legacies._handlers["Martyr's Vexillum"] = Legacies._register_martyrs_vexillum
 
 -- 20. Everkeep Reliquary: handled as an ACTIVE relic — see

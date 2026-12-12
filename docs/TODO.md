@@ -77,6 +77,11 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
+**Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
+player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
+MCP server packaged for the Claude app), whether a local one is accepted or only one reached over the network, and
+what the install would look like for a player. Nothing built.
+
 **Windows helper: its launch step is not tested.** The packaged Windows Claude app (6.x) registers no file type,
 so `malediction.mcpb` does not open by double-click there (macOS does). `packaging/windows/Install-on-Windows.cmd`
 (owner's decision, 2026-12-07; copied to `dist/` by `build_mcpb.py`) runs `claude-desktop.exe "<the .mcpb beside
@@ -349,8 +354,6 @@ fix).
 ## Rule questions open for the owner
 
 Standing behaviour is kept on each until answered (see decisions.md for the authority order).
-- Liastrum Transmuter's extra channel and Dual Spell: today a hand channel then a Transmuter channel leaves no Dual
-  Spell second cast. (Asked again in plain words on the Seeker rulings page, 2026-12-10.)
 - Brewing Fate / Fortune's Favor say "a player", but only the defender's seat is asked.
 - Reaper's Edge ("banished") against an Everlasting Heart carrier ("return it to its owner's hand"): today the
   card returns to hand (standing behaviour, decisions.md).
@@ -359,33 +362,23 @@ Standing behaviour is kept on each until answered (see decisions.md for the auth
 - Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
   retaliation-provoked free hit is the uncertain half) and Warding Insight's placement being public. Listed in
   `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
-- May the AI agent read the enemy Seeker's standard deck list (never an imported deck)?
 
-### Answered by the owner on 2026-12-10: the round of fixes after the two-Seeker release
+### Built on 2026-12-12, not yet on the Workshop
 
-Not in the release with Nar'Tak and Mad Jonru; built as the next update. Each changes cards already in the game, so
-each needs its own specs and a bot-game check.
-- **Swap Spellbound and Amblis Transposition:** the card wins. "Ignoring obstacles" waives line of effect for the
-  10 inch check.
-- **Spell Immunity** is also offered in the four cases left out before: Fortune's Favor against an immune attacker,
-  Thunderous Devastation's push, Rites of Might's extra damage, Disembody on the caster's own immune unit. (The
-  owner: "Why wouldn't they?") Retribution, Curse of Lethargy and Dreadheart's Presence are confirmed.
-- **Call the Fallen and Liastrum Transmuter fire after a spell kill.** Pass the caster as the killer for spell
-  damage; touches every spell kill.
-- **Cursed Resolve pays for any discarded card, whatever the reason or context**, a cancelled spell's card included.
-  This reverses the delegated ruling that only an ordered discard pays; check a played spell going to the discard
-  pile against this wording before building, and ask if unsure.
-- **Martyr's Vexillum follows the Protection answer** (FAQ p34) on both points: it absorbs the unreduced damage, and
-  Resistance reduces what it absorbs.
-- **Barter's picked card is public** ("reveal it").
-- **The trigger-ordering prompt must not show that the other side holds Soul Tethering** (a lone hand-gated trigger).
-- **Liastrum Transmuter with Dual Spell: allow all three channels** (the hand's channel, the Transmuter's extra
-  one and Dual Spell's second), from the Seeker rulings page.
-- **The AI agent may read the enemy Seeker's standard deck list** (public knowledge for a standard deck; not for an
-  imported one).
-- **Left as they are:** a cancelled cast stays private; two Andravon seats answering each other's Divine Retribution
-  stays uncapped.
-- **Confirmed as built, nothing to do:** Entrap; Warding Insight.
+The owner's answers of 2026-12-10 and the player reports of 2026-12-12 are built (decisions.md, the three sections
+dated 2026-12-12). Open from that round:
+- **Warana and Break the Striga have no Spell Immunity question.** They add damage the way Rites of Might does, and
+  Rites of Might now asks an immune defender. Not named in the owner's ruling; ask.
+- **Rites of Might's Spell Immunity question is asked late**, when the damage is about to land, so an ignore takes the
+  bonus off after Resistance. A redirected attack (Shifting Winds) does not ask the new target.
+- **Player reports not reproduced:** Ritual of the Bloodfruit's +1 POW missing on a bot's granted attack (the log
+  showed neither the +3 ACC nor the +1 POW on that attack); the relic display not refilled after a claim; Bloodboil
+  never offered to the owner (it is offered only when an ally can make a melee attack on the active enemy).
+- **Charge aid (player idea):** show the swept band of a charge and name the unit that blocks it. Not built.
+- **Connector text:** `scripts/agent_bridge/core.py` still describes `deploy_swap_target` as "choose the unit that
+  swaps with it"; reword with the next connector release.
+- **The standard deck list the agent reads** is the seat's deck as it stood at the start, so a box deck altered by
+  hand before the start is shown as altered.
 
 ## Release routine and checks
 

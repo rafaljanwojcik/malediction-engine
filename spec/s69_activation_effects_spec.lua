@@ -1478,8 +1478,9 @@ describe("S69 verifier: duplicate records survive a reload as distinct handlers"
         assert.are_not.equal(s[1], s[2])
         assert.are.equal(2, stat("C", "bonus_damage", { preview = true }), "live: by name, the higher X")
         reload()
-        assert.are.equal(1, handlers(s[1]))
-        assert.are.equal(1, handlers(s[2]))
+        -- S235: two handlers per record -- the bonus_damage latch and the defender's Spell Immunity question
+        assert.are.equal(2, handlers(s[1]))
+        assert.are.equal(2, handlers(s[2]))
         assert.are.equal(2, stat("C", "bonus_damage"), "after a reload: still the higher X")
     end)
 

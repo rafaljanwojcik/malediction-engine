@@ -9283,7 +9283,8 @@ do
     ---Round 9 (review6 c15): at a skill's target prompt, the own units a Spellbound-ally skill (Swap Spellbound: the
     ---engine's target filter "spellbound_allies", APSkills.is_valid_target) does not offer, each with the term that
     ---fails: not Spellbound (EffectRegistry.card_has_subtype), out of the skill's range or no line of effect
-    ---(Movement.is_within_distance, then Movement.is_within: every measurement needs line of effect, RB p11), or no
+    ---(Movement.is_within_distance, then Movement.is_within: every measurement needs line of effect, RB p11, unless the
+    ---definition's `range_ignores_loe` says the card ignores obstacles -- Swap Spellbound, S235), or no
     ---room
     ---to swap (Movement.swap_fit_ok). nil for any other skill or when every candidate is offered.
     function AB.skill_target_gaps(ctx, opts)
@@ -9319,7 +9320,8 @@ do
                     why = within and "not a Spellbound unit (its subtypes)" or nil
                 elseif not within then
                     why = string.format('%.1f" away, beyond %g"', rim(u, t) or 0, range)
-                elseif not Movement.is_within(uid, tid, range) then
+                elseif not def.range_ignores_loe and not Movement.is_within(uid, tid, range) then
+                    -- S235: Swap Spellbound ignores obstacles (`range_ignores_loe`), so this arm is for none today
                     why = "no line of effect (the engine's range check needs it)"
                 elseif Movement.swap_fit_ok and not Movement.swap_fit_ok(uid, tid) then
                     why = "no room to swap"
@@ -9407,23 +9409,33 @@ do
         retribution = "the attacker",
         curse_of_lethargy = "the activating enemy",
         dreadheart_presence = "the activating enemy",
+        fortunes_favor = "the attacker", -- S235 (owner ruling 2026-12-10)
     }
 
     ---Round 17 (J4): before the seat pays, the unit a swift in this window would affect without targeting it, when that
-    ---unit has Spell Immunity (the engine's own SpellsSwift._affected_unit). { unit, text } or nil.
+    ---unit has Spell Immunity (the engine's own SpellsSwift._affected_unit). { unit, text } or nil. S235: Disembody's
+    ---ally (the window's defender) is asked after the attacker, so it is named when the attacker is not immune.
     function AB.swift_immune_note(n, ctx)
         local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[n]
         local who = def and AB.SWIFT_AFFECTS[def.effect]
         if not (who and SpellsSwift and SpellsSwift._affected_unit) then
             return nil
         end
-        local oku, uid = pcall(SpellsSwift._affected_unit, def, ctx.trigger_context)
-        if not (oku and type(uid) == "string" and State.units[uid]) then
-            return nil
+        local function immune(id)
+            if type(id) ~= "string" or not State.units[id] then
+                return false
+            end
+            local ok, has = pcall(EffectRegistry.has_skill, id, "Spell Immunity")
+            return ok and has and true or false
         end
-        local ok, has = pcall(EffectRegistry.has_skill, uid, "Spell Immunity")
-        if not (ok and has) then
-            return nil
+        local oku, uid = pcall(SpellsSwift._affected_unit, def, ctx.trigger_context)
+        if not (oku and immune(uid)) then
+            local tc = type(ctx.trigger_context) == "table" and ctx.trigger_context or {}
+            if def.effect == "graze_and_move" and immune(tc.target_id) then
+                uid, who = tc.target_id, "the ally hit"
+            else
+                return nil
+            end
         end
         local on_act = def.effect == "curse_of_lethargy" or def.effect == "dreadheart_presence"
         local keep = (def.effect == "graze_and_move") and ": if it does, the hit stays a hit"
@@ -9534,7 +9546,20 @@ do
             local tid = type(t) == "table" and (t.unit_id or t.target_id) or t
             if type(tid) == "string" and State.units[tid] then
                 local lab
-                if src and State.units[src] then
+                if src and State.units[src] and type(ctx.attachment_name) == "string" then
+                    -- S234: the partner pick is for ONE attachment of the source
+                    lab = "give "
+                        .. tostring(ctx.attachment_name)
+                        .. " from "
+                        .. AB.code(src)
+                        .. " to "
+                        .. AB.code(tid)
+                        .. " ("
+                        .. tostring(State.units[tid].card_name)
+                        .. "; carries "
+                        .. attachments_of(tid)
+                        .. "): it takes it, or exchanges one of the same kind for it"
+                elseif src and State.units[src] then
                     lab = "swap with "
                         .. AB.code(tid)
                         .. " ("
@@ -14536,16 +14561,13 @@ do
     ---raisers): `{ suffered (the absorber's loss), overflow (what the original target still takes) }`.
     ---  Protection (effects/templates.lua _create_protection_handler): absorb = min(damage + reduced_by, hp), the
     ---    absorber suffers Templates.reduced_for(absorb), the target max(0, damage + reduced_by - absorb - reduced_by).
-    ---  Martyr's Vexillum (effects/legacies.lua, its callback): absorb = min(damage, hp), suffered as is (no reduction),
-    ---    the target damage - absorb.
+    ---  Martyr's Vexillum (effects/legacies.lua, its callback): the same since S236 (owner's ruling 2026-12-10: it
+    ---    follows the Protection answer, FAQ p34, on both points). `source_label` is kept for the callers.
     function AB.absorb_result(b, dmg, reduced_by, source_label)
+        local _ = source_label
         local bu = State.units[b]
         local hp = tonumber(bu and bu.health) or 0
         local d0 = tonumber(dmg) or 0
-        if source_label == "Martyr's Vexillum" then
-            local absorb = math.min(d0, hp)
-            return { suffered = absorb, overflow = d0 - absorb }
-        end
         local rb = tonumber(reduced_by) or 0
         local absorb = math.min(d0 + rb, hp)
         local okr, r = pcall(Templates.reduced_for, b, absorb)
@@ -14817,8 +14839,8 @@ do
             local hp0 = tonumber(bu.health) or 0
             -- round 17 (review14c L2): as the engine absorbs it (templates.lua, FAQ p34): the damage BEFORE the target's
             -- own reductions, up to the absorber's health, then the absorber's own reductions
-            -- round 18c (review16c W1): per source, as its engine path does it (AB.absorb_result: Martyr's Vexillum
-            -- takes no reductions)
+            -- round 18c (review16c W1): as its engine path does it (AB.absorb_result; S236: Martyr's Vexillum
+            -- absorbs as Protection does)
             local ar = AB.absorb_result(b, dmg, ctx.reduced_by, ctx.source_label)
             local got = ar.suffered
             st.absorbed = got
@@ -14845,8 +14867,10 @@ do
                 .. hp0
                 .. " -> "
                 .. after
-                .. ((after <= 0) and (" (DEFEATED: the enemy +" .. tostring(okw and worth or "?") .. pen_txt .. ")") or "")
-                .. ((ctx.source_label == "Martyr's Vexillum") and " (Martyr's Vexillum: no reductions apply)" or "")
+                .. (
+                    (after <= 0) and (" (DEFEATED: the enemy +" .. tostring(okw and worth or "?") .. pen_txt .. ")")
+                    or ""
+                )
             st.attacks_note = st.attacks_note and (st.attacks_note .. "; " .. line) or line
             -- round 18 (review15b R3): what the protected unit ends on. The damage past the absorber's health goes on
             -- to it (SKILL_DB Protection: "Damage exceeding this unit's health is dealt to the original target"), as
@@ -17439,6 +17463,37 @@ do
                 .. tostring(ctx.data.spell or "the spell")
                 .. " is cancelled. You may play it now without spending echo, with your own choices (a channel does "
                 .. "not use your channel limit); it then goes back to its owner's discard pile. Choose replay or decline"
+        end
+        if ctx.source == "Swap attachments" and type(ctx.data) == "table" then
+            -- S234: the deploy swap's two named picks (Phases.SWAP_CHOICE_SOURCE)
+            local names = {}
+            local can_give = false
+            for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+                if type(o) == "table" then
+                    names[#names + 1] = tostring(o.label or o.key)
+                    can_give = can_give or o.key == "give"
+                end
+            end
+            if ctx.data.step == "attachment" then
+                return "SWAP ATTACHMENTS (rules 4.2, "
+                    .. unit_tag(ctx.data.source_id)
+                    .. "): which attachment moves (each may be swapped once per deploy phase); you then pick the "
+                    .. 'ally within 1" that takes it or exchanges one of the same kind. Choose one: '
+                    .. table.concat(names, " / ")
+            end
+            local how = ": the partner has no room, so exchange it for one of the partner's of "
+            if can_give then
+                how = ": hand it over (the partner has room) or exchange it for one of the partner's of "
+            end
+            return "SWAP ATTACHMENTS (rules 4.2): "
+                .. tostring(ctx.data.attachment or "the attachment")
+                .. " from "
+                .. unit_tag(ctx.data.source_id)
+                .. " to "
+                .. unit_tag(ctx.data.partner_id)
+                .. how
+                .. "the same kind. Choose one: "
+                .. table.concat(names, " / ")
         end
         if ctx.source == "Bloodboil" and type(ctx.data) == "table" then
             -- S207: the card is discarded; which ally makes the free melee attack
@@ -22085,12 +22140,21 @@ do
     ---Round 13 (delegated ruling 24, scripts/cache/bridge_games/RULINGS_LOG.md: "The pre-built Seeker decks are
     ---printed, public lists ... yes for a standard deck; never for a custom (imported) deck"): the host's answer for
     ---seat `pk`: the standard deck's card names (its printed list) and the Seeker's name, or nil and the reason. The
-    ---console (scripts/agent_bridge/bridge.lua) sets it from the harness's standard boxes; the mod has no record of
-    ---which seat unpacked a standard box, so it refuses.
+    ---console (scripts/agent_bridge/bridge.lua) sets it from the harness's standard boxes. S236 (owner's ruling
+    ---2026-12-10): in the mod, the list the start recorded for a seat that unpacked a Seeker box
+    ---(Setup.record_standard_lists: `State.players[pk].standard_list`); an imported deck has none and is refused.
     AB.standard_deck = AB.standard_deck
-        or function()
-            return nil,
-                "this game does not record whether the enemy plays a standard Seeker deck (a custom deck's list is hidden)"
+        or function(pk)
+            local p = State.players and State.players[pk]
+            local list = type(p) == "table" and p.standard_list or nil
+            if type(list) == "table" and #list > 0 then
+                local out = {}
+                for i, c in ipairs(list) do
+                    out[i] = c
+                end
+                return out
+            end
+            return nil, "the enemy does not play a standard Seeker deck (a custom deck's list is hidden)"
         end
 
     ---`deck enemy`: the enemy Seeker's standard deck list as a multiset of names (the printed list: never what is
