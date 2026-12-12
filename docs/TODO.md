@@ -31,6 +31,12 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   level, and its pairing panel has the "Need help?" block. No connector change (v0.2.0 stays). Before it: the full
   suite 17,230/0 and the in-game suite 190/190. After it: loaded from the Workshop list, Nar'Tak against Mad Jonru,
   both decks ready, "Setup ready". Not checked: copying an address out of the help block's text fields.
+- The Workshop item was uploaded again on 2026-12-12 at 01:10 (built from main `25d7b46`): the landing menu (Learn to
+  play, Play vs Friend, Play vs Bot; level cards) with its music. No connector change (v0.2.0 stays). Before it: CI
+  17/17 and the in-game suite 190/190. After it: loaded from the Workshop list, Play vs Friend by real clicks,
+  Nar'Tak against Mad Jonru, both decks ready, "Setup ready", music paused. Seen during the upload: Tabletop
+  Simulator's own windows (Games, Workshop) open behind the landing menu, which is 1180 wide. Open: let the
+  player move or close the menu (a plain drag was tried live and shows the mod's old menu underneath).
 - GitHub release `v0.1.0` (2026-12-07) carries the Hard opponent's installer: `malediction.mcpb` and
   `Install-on-Windows.cmd`.
 - The release trailer, the release overview and the bots trailer were re-cut on 2026-12-07 (online 1v1, the Hard
