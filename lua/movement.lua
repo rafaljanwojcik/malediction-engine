@@ -3794,14 +3794,15 @@ end
 ---(a spec that never loads it) the predicate's landing stands.
 ---@param unit_id string
 ---@param target_id string
+---@param gaps number[]|nil the rim gaps to try (Movement.charge_landing_point; nil = its own)
 ---@return table|nil dest {x, y, z}
 ---@return string|nil reason
-function Movement.charge_door_landing(unit_id, target_id)
+function Movement.charge_door_landing(unit_id, target_id, gaps)
     local check = Movement.validate_charge(unit_id, target_id)
     if not check.valid then
         return nil, check.reason
     end
-    local dest, why = Movement.charge_landing_point(unit_id, target_id)
+    local dest, why = Movement.charge_landing_point(unit_id, target_id, gaps)
     if not dest then
         return nil, why
     end
@@ -3828,12 +3829,46 @@ end
 ---compulsion (can_charge_any), a compelled bot's charges and the agent bridge
 ---read it. Returns dest, flank (true when it is not the straight-in landing),
 ---reason.
+---S237 round 5 (owner, 2026-12-13: a click-charge stopped 1" short of
+---Thundersteps): `opts.prefer_contact` -- the HUMAN click-to-charge only --
+---returns the same verdict (a landing exists iff the default search finds
+---one) but prefers a BASE-CONTACT landing when any is accepted: the default
+---landing when it is already contact (the straight-in contact point comes
+---first there), else the contact ring nearest the charger first; else the
+---landing the default search found (a melee-reach stop). The fourth
+---return says whether the landing is base contact (prefer_contact only).
+---Every other caller (the bot, the agent, Frenzied, the reactive and granted
+---charges) passes no opts and gets exactly the old order.
 ---@param unit_id string
 ---@param target_id string
+---@param opts table|nil { prefer_contact = true }
 ---@return table|nil dest
 ---@return boolean|nil flank
 ---@return string|nil reason
-function Movement.charge_door_landing_any(unit_id, target_id)
+---@return boolean|nil contact
+function Movement.charge_door_landing_any(unit_id, target_id, opts)
+    if opts and opts.prefer_contact then
+        local d0, flank0, why0 = Movement.charge_door_landing_any(unit_id, target_id)
+        if not d0 then
+            return nil, nil, why0, nil
+        end
+        -- Already base contact (rim gap 0.01 straight in, 0.05 round the side):
+        -- nothing to prefer. Otherwise the straight-in contact point was already
+        -- refused (charge_landing_point tries it before the reach stop), so only
+        -- the contact ring is left to search.
+        local u, e = State.units[unit_id], State.units[target_id]
+        local rim = Movement.to_inches(Movement.distance(d0, e.position))
+            - Movement.base_radius_of(u)
+            - Movement.base_radius_of(e)
+        if rim <= 0.05 + 0.01 then
+            return d0, flank0, nil, true
+        end
+        local pr = Movement._charge_ring_landing(unit_id, target_id, { 0.05 })
+        if pr then
+            return pr, true, nil, true
+        end
+        return d0, flank0, nil, false
+    end
     local dest, why = Movement.charge_door_landing(unit_id, target_id)
     if dest then
         return dest, nil, nil
@@ -3845,6 +3880,28 @@ function Movement.charge_door_landing_any(unit_id, target_id)
     if not Movement.validate_charge(unit_id, target_id).valid then
         return nil, nil, why
     end
+    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
+    local p = Movement._charge_ring_landing(unit_id, target_id, { 0.05, reach * 0.9 })
+    if p then
+        return p, true, nil
+    end
+    return nil, nil, why
+end
+
+---The landing search round the target shared by Movement.charge_door_landing_any
+---(S172; S237 round 5 factored it out, unchanged): points at each rim `gap`,
+---16 directions, within 2xSPD, nearest the charger first (then by direction),
+---not on a base, passing the landing predicate and the charge door. The
+---caller has already run the per-target gate.
+---@param unit_id string
+---@param target_id string
+---@param gaps number[] rim gaps (inches)
+---@return table|nil dest
+function Movement._charge_ring_landing(unit_id, target_id, gaps)
+    local u, e = State.units[unit_id], State.units[target_id]
+    if not (u and e and u.position and e.position and Phases and Phases._charge_landing) then
+        return nil
+    end
     local ux, _, uz = Movement.xyz(u.position)
     local ex, _, ez = Movement.xyz(e.position)
     local ru = Movement.base_radius_of(u) or 0.75
@@ -3853,10 +3910,9 @@ function Movement.charge_door_landing_any(unit_id, target_id)
         or (u.stats and u.stats.spd)
         or 0
     local max_run = spd * (Config.CHARGE_SPEED_MULTIPLIER or 2)
-    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
     local y = u.position[2] or u.position.y or 1.1
     local cands = {}
-    for _, gap in ipairs({ 0.05, reach * 0.9 }) do
+    for _, gap in ipairs(gaps) do
         local ring = Movement.to_tts(ru + re + gap)
         for k = 0, 15 do
             local a = 2 * math.pi * k / 16
@@ -3881,12 +3937,12 @@ function Movement.charge_door_landing_any(unit_id, target_id)
             if okl and type(land) == "table" and land.valid then
                 local okc, c = pcall(Phases._charge_landing, unit_id, target_id, p)
                 if okc and type(c) == "table" and c.valid then
-                    return p, true, nil
+                    return p
                 end
             end
         end
     end
-    return nil, nil, why
+    return nil
 end
 
 ---The gap left between the bases at a computed CONTACT landing (inches): the
@@ -3906,9 +3962,11 @@ Movement.CHARGE_CONTACT_GAP = 0.01
 ---can_charge_any: no flank is searched.
 ---@param unit_id string the charger
 ---@param target_id string the charge target
+---@param gaps number[]|nil the rim gaps to try, in order (S237 round 5; nil =
+---  contact, then the melee-reach stop)
 ---@return table|nil dest {x, y, z}
 ---@return string|nil reason why no point is legal
-function Movement.charge_landing_point(unit_id, target_id)
+function Movement.charge_landing_point(unit_id, target_id, gaps)
     local unit = State.units[unit_id]
     local target = State.units[target_id]
     if not unit or not unit.position or not target or not target.position then
@@ -3938,7 +3996,7 @@ function Movement.charge_landing_point(unit_id, target_id)
     -- 1", or its Reach) -- RB p22 step 4 "to become in reach of performing a
     -- melee attack against the target of the charge".
     local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
-    for _, gap in ipairs({ Movement.CHARGE_CONTACT_GAP, reach }) do
+    for _, gap in ipairs(gaps or { Movement.CHARGE_CONTACT_GAP, reach }) do
         local travel = center - rc - rt - gap
         local stop
         if travel <= 0 then
@@ -4147,7 +4205,8 @@ end
 ---measures), sorted by id; enemies beyond it are not listed:
 ---  { target_id, status = "ok", landing = {x,y,z} } -- a landing the charge
 ---    door accepts exists (Movement.charge_door_landing_any: the straight-in one,
----    else one round the target -- the set a drag can land in);
+---    else one round the target -- the set a drag can land in); round 5: the
+---    landing kept is a base-contact one whenever any is accepted (prefer_contact);
 ---  { target_id, status = "blocked", reason, blocker_name? } -- the charge
 ---    door's pre-target refusal (Phases.charge_door_refusal, round 2), the
 ---    per-target gate (validate_charge: LoS, Obscuring, already engaged, cannot
@@ -4197,7 +4256,10 @@ function Movement.charge_targets(unit_id)
                     entry.reason = Movement.plain_charge_reason(Movement.charge_refusal_text(check) or "refused")
                     entry.blocker_name = check.blocked_by
                 else
-                    local ok, dest, _, why = pcall(Movement.charge_door_landing_any, unit_id, eid)
+                    -- S237 round 5: the click's landing prefers base contact
+                    -- (same verdict as the default search; only WHICH landing).
+                    local ok, dest, _, why =
+                        pcall(Movement.charge_door_landing_any, unit_id, eid, { prefer_contact = true })
                     -- S237 round 3 (R3): "ok" only when the click's own check
                     -- (Phases.charge_landing_accepts: the drag door's verdict
                     -- on that landing names this enemy) accepts it, so a green

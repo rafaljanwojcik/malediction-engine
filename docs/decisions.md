@@ -1551,7 +1551,10 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
   the new landing, or refuses. The armed state lives in the running script only and is never saved. The other seat
   can neither arm, confirm nor cancel. The charge uses the engine's landing: the straight-in one, else one round
   the target -- the landing the ring was worked out with, checked again at Confirm (and worked out once more if the
-  board moved). A ring or button is green only when that same check accepts its landing, so the two cannot
+  board moved). Round 5 (owner, seen live: a click-charge stopped 1" short of Thundersteps): the click
+  prefers base contact -- the straight-in contact point, then a contact point round the target nearest the charger
+  -- and stops in melee reach only when no contact landing is accepted. Which enemies are green does not change, and
+  the bot, the agent, Frenzied, the reactive and granted charges and the drag keep the old order. A ring or button is green only when that same check accepts its landing, so the two cannot
   disagree. It answers the menu exactly as a drag dropped on that landing, through the same checks. The standee
   glides along the straight line (the bot's glide, 1.5 s), and the green lane and landing ring appear when it starts
   to move, after any free hits from engaged enemies; a free hit that pushes the charger interrupts the charge with
