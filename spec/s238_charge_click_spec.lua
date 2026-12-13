@@ -160,7 +160,8 @@ local function card_unit(id, owner, card_name, pos, with_skills)
     end
     obj.setLock = function() end
     obj.createButton = function(b)
-        buttons[#buttons + 1] = { guid = "standee_" .. id, label = b.label, tooltip = b.tooltip, color = b.color }
+        buttons[#buttons + 1] =
+            { guid = "standee_" .. id, label = b.label, tooltip = b.tooltip, color = b.color, scale = b.scale }
     end
     obj.clearButtons = function()
         for i = #buttons, 1, -1 do
@@ -188,6 +189,20 @@ local function charge_menu(ap)
     Phases._action_mode = "charge"
     Bridge._movement_range = { unit_id = uid }
     return uid, obj
+end
+
+local function square_terrain(card_name, cx, cz, half, kind)
+    local poly =
+        { { cx - half, cz - half }, { cx + half, cz - half }, { cx + half, cz + half }, { cx - half, cz + half } }
+    Terrain.register_terrain({
+        guid = "t_" .. card_name,
+        card_name = card_name,
+        position = { cx, 0, cz },
+        footprint = Geometry.make_footprint({ poly }, { cx, 0 }, 0),
+        regions = { { kind = kind, polygon = poly } },
+        skills = {},
+    })
+    return poly
 end
 
 local function last_lines()
@@ -259,6 +274,13 @@ local function charge_buttons()
     return out
 end
 
+---Round 4 (P4): a green Charge button arms on the first click and charges on
+---the second (its "Confirm").
+local function confirm_click(obj)
+    onUnitTargetClick(obj, "Red")
+    onUnitTargetClick(obj, "Red")
+end
+
 ---Let every parked pause elapse (the glide's ticks and the lane's timer).
 local function flush()
     for _ = 1, 5000 do
@@ -324,12 +346,12 @@ describe("S238 F. review fixes", function()
         assert.truthy(chat():find(r.text, 1, true), chat())
     end)
 
-    it("F4c. one AP: red 'Charge failed: insufficient AP'; the drop refused with that line", function()
+    it("F4c. one AP: red 'Not enough AP'; the drop refused with the door's line", function()
         local _, obj = charge_menu(1)
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
         assert.are.equal("refused", r.state)
-        assert.are.equal("Charge failed: insufficient AP", r.text)
+        assert.are.equal("Not enough AP", r.text)
         assert.are.equal("blocked", by_target(Movement.charge_targets("A")).T.status)
         drop(obj, 5.9, 0)
         assert.are.equal(0, #runs)
@@ -405,7 +427,7 @@ describe("S238 F. review fixes", function()
         State.husks = { h1 = { position = { 2.5, 1, 0.3 }, active = true } }
         local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
         assert.are.equal("refused", r.state, tostring(r.text))
-        assert.are.equal("Charge lane blocked by a husk", r.text)
+        assert.are.equal("Path blocked by a husk", r.text)
         Bridge._move_preview = { uid = "A", result = r }
         local lines = Bridge._move_preview_lines()
         Bridge._move_preview = nil
@@ -452,7 +474,7 @@ describe("S238 C. click-to-charge", function()
         board()
         Phases.paint_action_targets("A")
         local landing = by_target(Bridge._charge_aid_entries("A")).B.landing
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         assert.are.equal(1, #runs)
         assert.are.equal("B", runs[1].target_id)
         assert.is_near(landing[1], runs[1].dest[1], 1e-9)
@@ -473,7 +495,7 @@ describe("S238 C. click-to-charge", function()
             Phases.paint_action_targets("A")
             local landing = by_target(Bridge._charge_aid_entries("A")).B.landing
             if by_click then
-                onUnitTargetClick(objects.standee_B, "Red")
+                confirm_click(objects.standee_B)
             else
                 drop(obj, landing[1], landing[3])
             end
@@ -505,7 +527,7 @@ describe("S238 C. click-to-charge", function()
         Phases.paint_action_targets("A")
         local e = by_target(Bridge._charge_aid_entries("A")).T2
         e.landing = { 5.9, 1, 0 } -- in reach of both, valid for both
-        onUnitTargetClick(objects.standee_T2, "Red")
+        confirm_click(objects.standee_T2)
         assert.are.equal(1, #runs)
         assert.are.equal("T2", runs[1].target_id)
     end)
@@ -515,7 +537,7 @@ describe("S238 C. click-to-charge", function()
         Combat._die_override = 1
         Combat._die_override_persist = true
         board()
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         assert.truthy(Bridge._charge_flash and Bridge._charge_flash.state == "ok")
         assert.truthy(Bridge._standee_walks.standee_A, "the glide is running")
         local ls = lanes(Bridge._charge_flash_lines(nil))
@@ -536,18 +558,7 @@ describe("S238 C. click-to-charge", function()
         assert.are.equal(ap_before, State.current_activation.ap)
         assert.are.same({ 0, 1, 0 }, State.units.A.position)
         assert.are.equal("charge", Phases._action_mode)
-        assert.truthy(
-            chat():find(
-                "Cannot charge "
-                    .. FOE
-                    .. ": could not draw straight line to the point you chose (blocked by "
-                    .. SCREEN
-                    .. ")",
-                1,
-                true
-            ),
-            chat()
-        )
+        assert.truthy(chat():find("Cannot charge " .. FOE .. ": path blocked by " .. SCREEN, 1, true), chat())
         local ls = lanes(last_lines())
         assert.are.equal(2, #ls)
         assert.is_true(is_red(ls[1].color))
@@ -572,7 +583,7 @@ describe("S238 C. click-to-charge", function()
         local e = by_target(Bridge._charge_aid_entries("A")).B
         local good = e.landing
         e.landing = { 0, 1, -6 } -- no enemy in reach there
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         assert.are.equal(1, #runs, "recomputed and charged")
         assert.is_near(good[1], runs[1].dest[1], 1e-9)
     end)
@@ -694,7 +705,7 @@ describe("S238 R. round 3 (the independent review)", function()
         Combat._die_override_persist = true
         board()
         local held = one_retaliator()
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         assert.is_function(held.cb, "the free hit is pending")
         assert.is_nil(Bridge._charge_flash, "no lane before the standee moves")
         assert.is_nil(Bridge._standee_walks.standee_A)
@@ -709,7 +720,7 @@ describe("S238 R. round 3 (the independent review)", function()
         local held = one_retaliator(function()
             State.units.A.position = { -1, 1, 0 }
         end)
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         held.cb()
         assert.is_nil(Bridge._charge_flash)
         assert.are.equal(0, #lanes(last_lines()))
@@ -862,7 +873,7 @@ describe("S238 R. round 3 (the independent review)", function()
             execs = execs + 1
             return orig_exec(...)
         end
-        onUnitTargetClick(objects.standee_B, "Red")
+        confirm_click(objects.standee_B)
         State.pending_decision = { type = "die_roll", player_key = "player1", context = {} }
         onUnitTargetClick(objects.standee_B, "Red")
         onUnitTargetClick(objects.standee_T, "Red")
@@ -886,10 +897,413 @@ describe("S238 R. round 3 (the independent review)", function()
             used[#used + 1] = p.skill_name
         end)
         assert.are.equal("ok", by_target(Bridge._charge_aid_entries("A")).T.status, chat())
-        onUnitTargetClick(objects.standee_T, "Red")
+        confirm_click(objects.standee_T)
         assert.are.equal(1, #runs)
         assert.are.same({ "Rushdown" }, used)
         assert.is_nil(Phases._charge_skill_armed)
         assert.truthy(chat():find("uses Rushdown", 1, true))
+    end)
+end)
+
+-- ======================================================================
+describe("S238 P. polish (round 4)", function()
+    local function board()
+        local uid, obj = charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        return uid, obj
+    end
+
+    ---The red closed polyline tracing `poly` (corner for corner), or nil.
+    local function outline_of(lines, poly)
+        for _, ln in ipairs(lines) do
+            local pts = ln.points
+            if type(pts) == "table" and #pts == #poly + 1 and is_red(ln.color) then
+                local same = true
+                for i, v in ipairs(poly) do
+                    if math.abs(pts[i][1] - v[1]) > 1e-6 or math.abs(pts[i][3] - v[2]) > 1e-6 then
+                        same = false
+                    end
+                end
+                if same then
+                    return ln
+                end
+            end
+        end
+        return nil
+    end
+
+    it("P1a. the player-facing charge reasons are short and plain", function()
+        board()
+        local cases = {
+            {
+                "could not draw straight line to the point you chose (blocked by B)",
+                "path blocked by " .. SCREEN,
+            },
+            {
+                "could not draw straight line to the point you chose (blocked by Astarian Pathways)",
+                "path blocked by Astarian Pathways",
+            },
+            { "could not draw straight line to the point you chose", "path blocked" },
+            {
+                "no line of sight to target (blocked by Astarian Pathways)",
+                "no line of sight (Astarian Pathways in the way)",
+            },
+            { "no line of sight to target (blocked by B)", "no line of sight (" .. SCREEN .. " in the way)" },
+            { "no line of sight to target", "no line of sight" },
+            { "obscured by terrain", "no line of sight (Obscuring terrain)" },
+            { "destination overlaps obstacle Astarian Pathways", "no room to land (Astarian Pathways)" },
+            { "destination overlaps B", "no room to land (" .. SCREEN .. ")" },
+            { "would stack on another unit", "no room to land" },
+            { "no landing the charge accepts", "no room to land" },
+            { "destination off the battlefield", "no room to land (table edge)" },
+            { "Charge failed: insufficient AP", "not enough AP" },
+            { "insufficient AP", "not enough AP" },
+            { "cannot charge: unit can only perform ranged attacks", "ranged attacks only" },
+            { "cannot charge: unit has no melee stats", "no melee attack" },
+            { "already engaged with target", "already engaged with it" },
+            { "target out of charge range", "out of charge range" },
+            { 'the landing exceeds 2xSPD (10.40" > 10.00")', "out of charge range" },
+            { "Single Minded: may only move or attack", "Single Minded: may only move or attack" },
+            { "Rushdown: something", "Rushdown: something" },
+            { "a reason nobody mapped", "a reason nobody mapped" },
+        }
+        for _, c in ipairs(cases) do
+            assert.are.equal(c[2], (Movement.plain_charge_reason(c[1])), c[1])
+        end
+    end)
+
+    it("P1b. the click line, the tooltip and the drag hint use the plain reason", function()
+        local _, obj = board()
+        Phases.paint_action_targets("A")
+        onUnitTargetClick(objects.standee_T, "Red")
+        assert.truthy(chat():find("Cannot charge " .. FOE .. ": path blocked by " .. SCREEN, 1, true), chat())
+        local tip = nil
+        for _, b in ipairs(buttons) do
+            if b.guid == "standee_T" then
+                tip = b.tooltip
+            end
+        end
+        assert.are.equal("Cannot charge " .. FOE .. ": path blocked by " .. SCREEN, tip)
+        local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
+        assert.are.equal("Path blocked by " .. SCREEN, r.text)
+        -- The drop's own chat line ("Invalid charge: ...") is unchanged.
+        drop(obj, 5.9, 0)
+        assert.truthy(chat():find("Invalid charge: could not draw straight line", 1, true), chat())
+        -- With the lane clear and one AP: "Not enough AP" on the hint and the ring.
+        State.units.B = nil
+        State.current_activation.ap = 1
+        Bridge._charge_aid = nil
+        assert.are.equal("Not enough AP", Bridge.charge_preview_compute("A", { 5.9, 1, 0 }).text)
+        assert.are.equal("not enough AP", by_target(Bridge._charge_aid_entries("A")).T.reason)
+    end)
+
+    it("P2. Charge buttons are one size on every base; the attack Target is untouched", function()
+        Bridge.get_base_radius = function(guid)
+            return guid == "standee_T" and 1.182 or 0.591
+        end
+        Bridge._base_radius_cache = {}
+        charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        card_unit("S", "player2", FOE, { 0, 1, 6 })
+        State.units.T.base_radius, State.units.S.base_radius, State.units.A.base_radius = nil, nil, nil
+        Phases.paint_action_targets("A")
+        local by = {}
+        for _, b in ipairs(buttons) do
+            by[b.guid] = b
+        end
+        assert.is_table(by.standee_T and by.standee_T.scale, "the big base's button is scaled")
+        assert.is_near(0.5, by.standee_T.scale[1], 1e-3)
+        assert.is_near(0.5, by.standee_T.scale[3], 1e-3)
+        assert.is_near(1, by.standee_S.scale[1], 1e-3)
+        -- The attack Target buttons carry no scale (as before).
+        buttons = {}
+        Bridge.show_attack_target_buttons({ { unit_id = "T", attack_type = "melee" } }, "attack")
+        assert.is_nil(buttons[1].scale)
+    end)
+
+    it("P3a. a refused click blocked by tall terrain outlines that piece", function()
+        charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        local poly = square_terrain("Tall Rock", 3.5, 0, 0.6, "tall")
+        onUnitTargetClick(objects.standee_T, "Red")
+        assert.truthy(
+            chat():find("Cannot charge " .. FOE .. ": no line of sight (Tall Rock in the way)", 1, true),
+            chat()
+        )
+        assert.are.equal("t_Tall Rock", Bridge._charge_flash and Bridge._charge_flash.terrain_id)
+        assert.truthy(outline_of(last_lines(), poly), "the piece is outlined in red")
+        -- The drag lane too: the per-target gate's line-of-sight refusal names the piece.
+        local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
+        assert.are.equal("No line of sight (Tall Rock in the way)", r.text)
+        assert.are.equal("t_Tall Rock", r.terrain_id)
+    end)
+
+    it("P3b. a drag whose landing overlaps terrain outlines that piece", function()
+        charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        local poly = square_terrain("Low Wall", 5.9, 1.2, 0.5, "short")
+        local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0.3 })
+        assert.are.equal("refused", r.state)
+        assert.are.equal("No room to land (Low Wall)", r.text)
+        assert.are.equal("t_Low Wall", r.terrain_id)
+        Bridge._move_preview = { uid = "A", result = r }
+        local lines = Bridge._move_preview_lines()
+        Bridge._move_preview = nil
+        assert.truthy(outline_of(lines, poly))
+    end)
+
+    it("P3c. a drag whose lane crosses short terrain outlines that piece", function()
+        charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        local poly = square_terrain("Low Wall", 3, 0, 0.4, "short")
+        local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
+        assert.are.equal("refused", r.state)
+        assert.are.equal("Path blocked by Low Wall", r.text)
+        assert.are.equal("t_Low Wall", r.terrain_id)
+        Bridge._move_preview = { uid = "A", result = r }
+        local lines = Bridge._move_preview_lines()
+        Bridge._move_preview = nil
+        assert.truthy(outline_of(lines, poly))
+    end)
+end)
+
+-- ======================================================================
+describe("S238 Q. arm, then confirm (round 4, P4)", function()
+    local attrs
+    before_each(function()
+        attrs = {}
+        _G.UI.setAttribute = function(id, attr, value)
+            attrs[id .. "." .. attr] = value
+        end
+    end)
+    after_each(function()
+        State.hot_seat = nil
+        _G.Player = nil
+    end)
+
+    local function board()
+        local uid, obj = charge_menu()
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        State.pending_decision.context.mode = "charge" -- as the Charge toggle writes it
+        Phases.paint_action_targets("A")
+        return uid, obj
+    end
+
+    local function labels()
+        local out = {}
+        for _, b in ipairs(buttons) do
+            out[b.guid] = b.label -- the latest painted on each standee
+        end
+        return out
+    end
+
+    local function restored()
+        assert.is_nil(Bridge._charge_armed, "disarmed")
+        assert.is_nil(Bridge._charge_flash, "the held lane is gone")
+        assert.are.same({ T = true, B = true }, charge_buttons(), "the normal Charge buttons")
+    end
+
+    it(
+        "Q1. the first click arms: nothing spent or moved; lane held; only Confirm on the target; the row asks",
+        function()
+            board()
+            local d = State.pending_decision
+            onUnitTargetClick(objects.standee_B, "Red")
+            assert.are.equal(0, #runs)
+            assert.are.equal(2, State.current_activation.ap)
+            assert.are.same({ 0, 1, 0 }, State.units.A.position)
+            assert.are.equal(d, State.pending_decision)
+            assert.are.equal("B", Bridge._charge_armed and Bridge._charge_armed.target_id)
+            assert.are.same({ B = true }, charge_buttons(), "only the armed target keeps a button")
+            assert.are.equal("Confirm", labels().standee_B)
+            assert.are.equal("[CHARGE MODE] | Charge " .. SCREEN .. "?", attrs["enginePromptText.text"])
+            assert.are.equal("Confirm", attrs["enginePromptBtn1.text"])
+            assert.are.equal("Cancel", attrs["enginePromptBtn2.text"])
+            local ls = lanes(last_lines())
+            assert.are.equal(2, #ls)
+            assert.is_true(is_green(ls[1].color))
+            assert.truthy(ring_at(last_lines(), 7, 0, is_red), "the rings stay")
+            flush()
+            assert.truthy(Bridge._charge_flash and Bridge._charge_flash.state == "armed", "held: no timer")
+        end
+    )
+
+    it("Q2. the HUD Confirm equals the standee Confirm (the real run)", function()
+        Phases._charge_run = orig_charge_run
+        Combat._die_override = 1
+        Combat._die_override_persist = true
+        local function run(hud)
+            reset_all()
+            said, vector_calls, buttons = {}, {}, {}
+            board()
+            onUnitTargetClick(objects.standee_B, "Red")
+            if hud then
+                onDecisionBtn1({ color = "Red" })
+            else
+                onUnitTargetClick(objects.standee_B, "Red")
+            end
+            local u = State.units.A
+            local d = State.pending_decision
+            return {
+                x = u.position[1],
+                z = u.position[3],
+                ap = State.current_activation and State.current_activation.ap,
+                engaged = Engagement.is_engaged_with("A", "B"),
+                decision = d and d.type,
+                charged = State.current_activation and State.current_activation.charged_this_activation,
+            }
+        end
+        local by_standee = run(false)
+        local by_hud = run(true)
+        assert.are.same(by_standee, by_hud)
+        assert.is_true(by_hud.charged)
+    end)
+
+    it("Q2b. a second confirm after the first is a no-op", function()
+        board()
+        onUnitTargetClick(objects.standee_B, "Red")
+        onDecisionBtn1({ color = "Red" })
+        onDecisionBtn1({ color = "Red" })
+        assert.is_false(Phases.charge_confirm())
+        onUnitTargetClick(objects.standee_B, "Red")
+        assert.are.equal(1, #runs)
+    end)
+
+    it("Q3. online: the other colour neither arms nor confirms nor cancels (standee and HUD)", function()
+        board()
+        State.hot_seat = false
+        _G.Player = { Red = { color = "Red", seated = true }, Blue = { color = "Blue", seated = true } }
+        State.players.player1.color = "Red"
+        onUnitTargetClick(objects.standee_B, "Blue")
+        assert.is_nil(Bridge._charge_armed, "Blue does not arm")
+        onUnitTargetClick(objects.standee_B, "Red")
+        assert.truthy(Bridge._charge_armed)
+        onUnitTargetClick(objects.standee_B, "Blue")
+        onDecisionBtn1({ color = "Blue" })
+        onDecisionBtn2({ color = "Blue" })
+        assert.are.equal(0, #runs)
+        assert.truthy(Bridge._charge_armed, "Blue does not cancel")
+        onDecisionBtn2({ color = "Red" })
+        restored()
+        onUnitTargetClick(objects.standee_B, "Red")
+        onDecisionBtn1({ color = "Red" })
+        assert.are.equal(1, #runs)
+    end)
+
+    describe("Q4. every cancel path restores the buttons, the row and clears the lane", function()
+        local function armed_board()
+            board()
+            onUnitTargetClick(objects.standee_B, "Red")
+            assert.truthy(Bridge._charge_armed, "PRECONDITION: armed")
+        end
+
+        it("the HUD Cancel", function()
+            armed_board()
+            onDecisionBtn2({ color = "Red" })
+            restored()
+            assert.are.equal(2, State.current_activation.ap)
+            assert.are.equal("End Activation", attrs["enginePromptBtn1.text"])
+            assert.truthy(tostring(attrs["enginePromptText.text"]):find("Drop unit=Move", 1, true))
+        end)
+
+        it("toggling Charge mode off", function()
+            armed_board()
+            onToggleChargeMode({ color = "Red" })
+            assert.is_nil(Bridge._charge_armed)
+            assert.is_nil(Bridge._charge_flash)
+            assert.are.same({}, charge_buttons())
+            assert.are.equal("End Activation", attrs["enginePromptBtn1.text"])
+        end)
+
+        it("toggling Shift mode", function()
+            armed_board()
+            onToggleShiftMode({ color = "Red" })
+            assert.is_nil(Bridge._charge_armed)
+            assert.is_nil(Bridge._charge_flash)
+            assert.are.same({}, charge_buttons())
+            assert.are.equal("End Activation", attrs["enginePromptBtn1.text"])
+        end)
+
+        it("End Activation", function()
+            armed_board()
+            UI_Decision.resolve({ action = "end" })
+            Bridge._render_overlays()
+            assert.is_nil(Bridge._charge_armed)
+            assert.is_nil(Bridge._charge_flash)
+            assert.are.same({}, charge_buttons())
+            assert.are.equal(0, #runs)
+        end)
+
+        it("Undo (a new menu decision)", function()
+            armed_board()
+            State.pending_decision = { type = "action_choose_action", player_key = "player1", context = {} }
+            Bridge._render_overlays()
+            restored()
+        end)
+
+        it("another pending decision appearing", function()
+            armed_board()
+            State.pending_decision = { type = "die_roll", player_key = "player2", context = {} }
+            Bridge._render_overlays()
+            assert.is_nil(Bridge._charge_armed)
+            assert.is_nil(Bridge._charge_flash)
+            assert.are.same({}, charge_buttons())
+        end)
+
+        it("picking the charger's standee up", function()
+            armed_board()
+            Bridge.move_preview_start("standee_A", "A", nil, "charge")
+            Bridge.move_preview_stop()
+            restored()
+        end)
+
+        it("the board changing so the armed landing is no longer accepted", function()
+            armed_board()
+            local landing = Bridge._charge_armed.landing
+            card_unit("X", "player2", SCREEN, { landing[1], 1, landing[3] })
+            Bridge._render_overlays()
+            assert.is_nil(Bridge._charge_armed)
+            assert.is_nil(Bridge._charge_flash)
+            assert.truthy(charge_buttons().T, "the normal buttons are back")
+            assert.are_not.equal("Confirm", labels().standee_B)
+        end)
+    end)
+
+    it("Q5a. confirm after the board moved and the target is now refused: nothing spent, disarmed, why", function()
+        board()
+        onUnitTargetClick(objects.standee_B, "Red")
+        local first = Bridge._charge_armed.landing
+        -- The board moves without a render: a unit stands on the armed point.
+        card_unit("X", "player2", SCREEN, { first[1], 1, first[3] })
+        onUnitTargetClick(objects.standee_B, "Red")
+        assert.are.equal(0, #runs)
+        assert.are.equal(2, State.current_activation.ap)
+        assert.is_nil(Bridge._charge_armed)
+        assert.truthy(chat():find("Cannot charge " .. SCREEN .. ": ", 1, true), chat())
+    end)
+
+    it("Q5b. confirm when the engine's landing has changed: armed again on it, nothing spent", function()
+        board()
+        onUnitTargetClick(objects.standee_B, "Red")
+        local a = Bridge._charge_armed
+        local now = by_target(Bridge._charge_aid_entries("A")).B.landing
+        a.landing = { now[1] - 0.3, now[2], now[3] } -- what an older classification showed
+        onUnitTargetClick(objects.standee_B, "Red")
+        assert.are.equal(0, #runs)
+        assert.truthy(Bridge._charge_armed, "armed again")
+        assert.is_near(now[1], Bridge._charge_armed.landing[1], 1e-9)
+        onDecisionBtn1({ color = "Red" })
+        assert.are.equal(1, #runs)
+        assert.is_near(now[1], runs[1].dest[1], 1e-9)
+    end)
+
+    it("Q6. the armed state is never saved", function()
+        board()
+        onUnitTargetClick(objects.standee_B, "Red")
+        local ok, saved = pcall(onSave)
+        assert.is_true(ok, tostring(saved))
+        assert.is_nil(tostring(saved):find("charge_armed", 1, true))
     end)
 end)

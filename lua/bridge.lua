@@ -6810,6 +6810,9 @@ function Bridge._render_overlays()
         pcall(Bridge._charge_buttons_sync, aid_uid)
     else
         Bridge._charge_aid = nil
+        -- Round 4: an armed charge ends with the charge aid (a mode toggle,
+        -- the activation's end, another prompt).
+        pcall(Bridge.charge_disarm, { no_render = true })
         -- Round 2: the Charge buttons go wherever the rings go.
         pcall(Bridge.clear_charge_buttons)
     end
@@ -7184,6 +7187,16 @@ end
 
 ---Inches as the hint line prints them (the move preview's rounding; its own
 ---formatter is declared further down this file).
+---The first letter upper-cased (a hint line starts with a capital).
+---@param text string|nil
+---@return string|nil
+local function _aid_cap(text)
+    if type(text) ~= "string" then
+        return text
+    end
+    return (text:gsub("^%l", string.upper))
+end
+
 local function _aid_fmt(n)
     if type(n) ~= "number" or n ~= n then
         return "?"
@@ -7236,7 +7249,7 @@ function Bridge.charge_preview_compute(uid, dest)
     end
     if v.door then
         out.reason = v.door
-        out.text = v.door
+        out.text = _aid_cap(Movement.plain_charge_reason(v.door))
     elseif v.stage == "no_speed" then
         out.reason = v.message
         out.text = v.message
@@ -7258,7 +7271,7 @@ function Bridge.charge_preview_compute(uid, dest)
             if not act or (tonumber(act.ap) or 0) < (Config.AP_COST_SHIFT or 2) then
                 out.state = "refused"
                 out.reason = "insufficient AP"
-                out.text = "Charge failed: insufficient AP"
+                out.text = "Not enough AP"
             end
         else
             local land = v.land
@@ -7272,14 +7285,16 @@ function Bridge.charge_preview_compute(uid, dest)
             end
             land = land or { reason = "refused" }
             out.reason = land.reason
+            -- Round 4: the plain wording, and a blocking terrain piece's guid.
+            out.terrain_id = land.terrain_blocker
             if land.path_blocked and land.blocker ~= nil then
-                out.text = "Charge lane blocked by " .. tostring(Movement.display_name_of(land.blocker))
+                out.text = "Path blocked by " .. tostring(Movement.display_name_of(land.blocker))
                 local id = land.blocker
                 if (State.units and State.units[id]) or (State.husks and State.husks[id]) then
                     out.blocker_id = id
                 end
             else
-                out.text = "Charge refused: " .. tostring(Movement.readable_charge_reason(land.reason))
+                out.text = _aid_cap(Movement.plain_charge_reason(land.reason))
             end
         end
     end
@@ -7297,7 +7312,8 @@ end
 ---@param r table its result
 ---@return table[]
 local function _charge_lane_lines(p, r)
-    local color = (r.state == "ok") and Bridge.MOVE_PREVIEW_COLORS.ok or Bridge.MOVE_PREVIEW_COLORS.refused
+    -- Round 4: an armed click's held lane ("armed") is green too.
+    local color = (r.state ~= "refused") and Bridge.MOVE_PREVIEW_COLORS.ok or Bridge.MOVE_PREVIEW_COLORS.refused
     local y = Bridge.MOVE_PREVIEW_Y
     local unit = State.units and State.units[p.uid]
     local rt = Movement.to_tts(unit and Movement.base_radius_of(unit) or 0.75)
@@ -7338,6 +7354,30 @@ local function _charge_lane_lines(p, r)
             )
         )
     end
+    -- Round 4: a blocking terrain piece -- its footprint, one red outline.
+    if r.terrain_id ~= nil and Terrain and Terrain._ensure_footprint then
+        for _, entry in ipairs(State.terrain_pieces or {}) do
+            if entry.guid == r.terrain_id then
+                local fp = Terrain._ensure_footprint(entry)
+                for _, poly in ipairs((fp and fp.polygons) or {}) do
+                    if #poly >= 3 then
+                        local pts = {}
+                        for _, v in ipairs(poly) do
+                            pts[#pts + 1] = { v[1], y, v[2] }
+                        end
+                        pts[#pts + 1] = { poly[1][1], y, poly[1][2] }
+                        table.insert(lines, {
+                            points = pts,
+                            color = Bridge.MOVE_PREVIEW_COLORS.refused,
+                            thickness = Bridge.CHARGE_AID_THICKNESS,
+                            rotation = { 0, 0, 0 },
+                        })
+                    end
+                end
+                break
+            end
+        end
+    end
     return lines
 end
 
@@ -7354,7 +7394,7 @@ Bridge.CHARGE_FLASH_REFUSED_S = 4
 --- Extra seconds the glide's green lane outlives the glide itself.
 Bridge.CHARGE_FLASH_TAIL_S = 0.25
 
---- The click-to-charge lane: { uid, origin, dest, state, blocker_id, gen } or nil.
+--- The click-to-charge lane: { uid, origin, dest, state, blocker_id, terrain_id, gen } or nil.
 Bridge._charge_flash = nil
 Bridge._charge_flash_gen = 0
 
@@ -7370,6 +7410,25 @@ function Bridge.clear_charge_buttons()
             return
         end
     end
+end
+
+--- S237 round 4: the base radius (inches) whose standee's Charge button keeps
+--- today's size -- the common small base (0.591", measured live: the bounds of
+--- the pool's seeker-deck standees). A button lives in the standee's own frame,
+--- so it grows with the base; the Charge buttons are scaled back by
+--- REF / radius to one on-screen size (a 1.18" Thundersteps base: half).
+Bridge.CHARGE_BUTTON_REF_RADIUS = 0.591
+
+---The Charge button's scale on `unit`'s standee (see CHARGE_BUTTON_REF_RADIUS),
+---clamped to [0.25, 2] so a bad measurement cannot make it vanish or explode.
+---@param unit table
+---@return number
+function Bridge.charge_button_scale(unit)
+    local r = Movement.base_radius_of(unit)
+    if type(r) ~= "number" or r <= 0 then
+        return 1
+    end
+    return math.max(0.25, math.min(2, Bridge.CHARGE_BUTTON_REF_RADIUS / r))
 end
 
 --- Which classification the painted Charge buttons show: { uid, list } (the
@@ -7391,9 +7450,18 @@ function Bridge.show_charge_buttons(uid)
     end
     local list = {}
     local entries = Bridge._charge_aid_entries(uid)
+    -- Round 4 (P4): while a charge is armed only its target keeps a button,
+    -- "Confirm" (green, the same size); the rings stay.
+    local armed = Bridge._charge_armed
+    if armed and armed.uid ~= uid then
+        armed = nil
+    end
     do
         for _, e in ipairs(entries) do
             local u = State.units and State.units[e.target_id]
+            if armed and e.target_id ~= armed.target_id then
+                u = nil
+            end
             if u then
                 local name = tostring(u.card_name or e.target_id)
                 local ok = e.status == "ok"
@@ -7401,15 +7469,111 @@ function Bridge.show_charge_buttons(uid)
                     unit_id = e.target_id,
                     card_name = name,
                     attack_type = "melee",
-                    label = "Charge",
+                    label = armed and "Confirm" or "Charge",
                     button_color = ok and Bridge.CHARGE_BUTTON_OK_COLOR or Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
-                    tooltip = ok and ("Charge " .. name) or ("Cannot charge " .. name .. ": " .. tostring(e.reason)),
+                    button_scale = Bridge.charge_button_scale(u),
+                    tooltip = armed and ("Confirm the charge on " .. name)
+                        or (ok and ("Charge " .. name) or ("Cannot charge " .. name .. ": " .. tostring(e.reason))),
                 }
             end
         end
     end
     Bridge.show_attack_target_buttons(list, "charge")
     Bridge._charge_buttons_key = { uid = uid, list = entries }
+end
+
+-- ---------------------------------------------------------
+-- S237 round 4 (P4, owner): a green click ARMS the charge; Confirm runs it
+-- ---------------------------------------------------------
+
+--- The armed click-to-charge: { uid, target_id, landing, decision, list } or
+--- nil. Transient UI state (VM only, never saved: a reload starts with none).
+--- `decision` is the action menu it was armed on (any other prompt cancels),
+--- `list` the classification it was checked against (a recompute re-checks).
+Bridge._charge_armed = nil
+
+---Repaint the action menu's prompt row (its text and buttons follow the arm).
+function Bridge._charge_prompt_refresh()
+    local d = State.pending_decision
+    if type(d) == "table" and d.type == "action_choose_action" and UI_Decision and UI_Decision.show then
+        pcall(UI_Decision.show, d)
+    end
+end
+
+---Arm a click-to-charge on `target_id`: nothing is spent and nothing moves.
+---The green lane and landing ring are held (no timer) at `landing`, only the
+---target keeps a button ("Confirm"), and the prompt row reads "Charge
+---<name>?" with Confirm and Cancel (UI_Decision._show_action_choose_action).
+---@param uid string
+---@param target_id string
+---@param landing table
+function Bridge.charge_arm(uid, target_id, landing)
+    Bridge._charge_armed = {
+        uid = uid,
+        target_id = target_id,
+        landing = Movement.copy_xyz(landing),
+        decision = State.pending_decision,
+        list = Bridge._charge_aid_entries(uid),
+    }
+    Bridge.charge_flash(uid, landing, "armed", nil)
+    pcall(Bridge.show_charge_buttons, uid)
+    Bridge._charge_prompt_refresh()
+end
+
+---Cancel an armed charge: the held lane goes, the normal Charge buttons and
+---the prompt row come back. A no-op (false) when none is armed.
+---@param opts table|nil { no_render = true } from inside a render
+---@return boolean cancelled
+function Bridge.charge_disarm(opts)
+    local a = Bridge._charge_armed
+    if not a then
+        return false
+    end
+    Bridge._charge_armed = nil
+    local f = Bridge._charge_flash
+    if f and f.state == "armed" then
+        Bridge._charge_flash = nil
+    end
+    if Bridge.charge_aid_unit() == a.uid then
+        pcall(Bridge.show_charge_buttons, a.uid)
+    end
+    Bridge._charge_prompt_refresh()
+    if not (opts and opts.no_render) then
+        pcall(Bridge._render_overlays)
+    end
+    return true
+end
+
+---Keep an armed charge honest (every render while the charge aid is on):
+---cancelled when the live decision is no longer the menu it was armed on
+---(Undo, End Activation, any other prompt), or when the board changed and its
+---landing is no longer accepted (the buttons then repaint, red if refused).
+---@param uid string the charge aid's unit
+function Bridge._charge_arm_check(uid)
+    local a = Bridge._charge_armed
+    if not a then
+        return
+    end
+    if a.uid ~= uid or State.pending_decision ~= a.decision then
+        Bridge.charge_disarm({ no_render = true })
+        return
+    end
+    local entries = Bridge._charge_aid_entries(uid)
+    if entries == a.list then
+        return
+    end
+    local still = false
+    for _, e in ipairs(entries) do
+        if e.target_id == a.target_id and e.status == "ok" then
+            local ok, acc = Movement.pure_query(Phases.charge_landing_accepts, uid, a.target_id, a.landing)
+            still = ok and acc == true
+        end
+    end
+    if still then
+        a.list = entries
+    else
+        Bridge.charge_disarm({ no_render = true })
+    end
 end
 
 ---Round 3 (R2, R5): keep the Charge buttons on the classification the rings
@@ -7419,6 +7583,7 @@ end
 ---while the charge aid is on.
 ---@param uid string
 function Bridge._charge_buttons_sync(uid)
+    Bridge._charge_arm_check(uid)
     local entries = Bridge._charge_aid_entries(uid)
     local k = Bridge._charge_buttons_key
     if k and k.uid == uid and k.list == entries then
@@ -7440,9 +7605,10 @@ end
 ---on for `uid`). A newer flash replaces it; Bridge.charge_flash_clear ends it.
 ---@param uid string
 ---@param dest table {x, y, z}
----@param state string "ok" | "refused"
+---@param state string "ok" | "refused" | "armed" (round 4: held, no timer, while the aid is on)
 ---@param blocker_id string|nil a unit / husk id to outline
-function Bridge.charge_flash(uid, dest, state, blocker_id)
+---@param terrain_id string|nil a terrain piece's guid to outline (round 4)
+function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id)
     local unit = State.units and State.units[uid]
     if not (unit and unit.position and dest) then
         return
@@ -7455,15 +7621,18 @@ function Bridge.charge_flash(uid, dest, state, blocker_id)
         dest = Movement.copy_xyz(dest),
         state = state,
         blocker_id = blocker_id,
+        terrain_id = terrain_id,
         gen = gen,
     }
     local secs = Bridge.CHARGE_FLASH_REFUSED_S
-    if state == "ok" then
+    if state == "armed" then
+        secs = nil -- held while armed (round 4)
+    elseif state == "ok" then
         secs = Bridge._glide_positive(Bridge.PATH_GLIDE_START_PAUSE_S, 0)
             + Bridge._glide_positive(Bridge.PATH_GLIDE_DURATION_S, 1.5)
             + Bridge.CHARGE_FLASH_TAIL_S
     end
-    if Wait and Wait.time then
+    if secs and Wait and Wait.time then
         pcall(Wait.time, function()
             local f = Bridge._charge_flash
             if f and f.gen == gen then
@@ -7504,11 +7673,14 @@ end
 ---Where a refused click's red lane ends, and what to outline: the straight-in
 ---landing on `target_id` (Movement.charge_landing_point) when there is one,
 ---else the point where the bases touch along the centre line; the blocker is
----the first unit or husk the swept base meets on the way (terrain: none).
+---the first unit or husk the swept base meets on the way. Round 4: the
+---blocking terrain piece too (its guid) -- the swept lane's, else the one in
+---the line of sight, else the one the landing overlaps.
 ---@param uid string
 ---@param target_id string
 ---@return table|nil dest
 ---@return string|nil blocker_id
+---@return string|nil terrain_id
 function Bridge.charge_refused_lane(uid, target_id)
     local unit = State.units and State.units[uid]
     local target = State.units and State.units[target_id]
@@ -7528,8 +7700,8 @@ function Bridge.charge_refused_lane(uid, target_id)
         local f = (center > 1e-6) and math.max(0, center - touch) / center or 0
         dest = { ox + dx * f, oy or 1, oz + dz * f }
     end
-    local blocker = nil
-    local okb, clear, who = pcall(
+    local blocker, terrain = nil, nil
+    local okb, clear, who, piece = pcall(
         Movement.has_clear_charge_path,
         unit.position,
         dest,
@@ -7539,9 +7711,22 @@ function Bridge.charge_refused_lane(uid, target_id)
     if okb and clear == false and who ~= nil then
         if (State.units and State.units[who]) or (State.husks and State.husks[who]) then
             blocker = who
+        else
+            terrain = piece
         end
     end
-    return dest, blocker
+    if not blocker and not terrain then
+        local okv, check = Movement.pure_query(Movement.validate_charge, uid, target_id)
+        if okv and type(check) == "table" and check.blocked_by_terrain then
+            terrain = check.blocked_by_terrain
+        else
+            local okl, land = Movement.pure_query(Movement.validate_charge_destination, uid, target_id, dest)
+            if okl and type(land) == "table" and land.terrain_blocker then
+                terrain = land.terrain_blocker
+            end
+        end
+    end
+    return dest, blocker, terrain
 end
 
 --- The live preview, or nil: { gen, guid, uid, cap, kind, ticks, max_ticks,
@@ -8151,7 +8336,9 @@ end
 ---@param kind string|nil "active" | "granted" | "charge" (the gate's 3rd; S237:
 ---  "charge" draws the charge lane, Bridge.charge_preview_compute); nil = "active"
 function Bridge.move_preview_start(guid, uid, cap, kind)
-    -- S237 round 2: a drag ends a click-to-charge's red lane.
+    -- S237 round 2: a drag ends a click-to-charge's red lane; round 4: and
+    -- cancels an armed one (picking the charger up).
+    pcall(Bridge.charge_disarm, { no_render = true })
     if Bridge._charge_flash and Bridge._charge_flash.state ~= "ok" then
         Bridge._charge_flash = nil
     end
@@ -14637,7 +14824,7 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                 if obj then
                     local facing = Bridge.button_facing(obj, nil)
                     local name = entry.card_name or entry.unit_id
-                    local function paint(label, fn, x, width, font, tip, color, z)
+                    local function paint(label, fn, x, width, font, tip, color, z, scale)
                         obj.createButton({
                             click_function = fn,
                             function_owner = Global,
@@ -14650,6 +14837,9 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                             color = color or { 0.7, 0.1, 0.1, 0.9 },
                             font_color = { 1, 1, 1 },
                             tooltip = tip,
+                            -- S237 round 4: nil (the button scales with the
+                            -- standee, as ever) except the Charge buttons.
+                            scale = scale,
                         })
                     end
                     if entry.also_ranged then
@@ -14690,7 +14880,8 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                             150,
                             entry.tooltip or ((btn_type or "Attack") .. " " .. name),
                             entry.button_color,
-                            Bridge._spread_button_z(obj, placed)
+                            Bridge._spread_button_z(obj, placed),
+                            entry.button_scale and { entry.button_scale, 1, entry.button_scale } or nil
                         )
                     end
                     table.insert(Bridge._unit_buttons, {
