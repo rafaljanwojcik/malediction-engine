@@ -852,16 +852,16 @@ describe("Action Phase UI", function()
             assert.are.equal("e1", resolved_choice.target_id)
         end)
 
-        -- Target-button charge was removed in Phase 2H-17: charge is now
-        -- drag-only. Clicking a Target button always resolves as an attack,
-        -- even when charge mode is active (in practice _prompt_action hides
-        -- the buttons in charge mode, but the click handler itself must not
-        -- branch on mode).
-        it("onUnitTargetClick always resolves as attack, even in charge mode", function()
+        -- Target-button charge was removed in Phase 2H-17 (charge drag-only)
+        -- and came back in S237 round 2 as click-to-charge: in Charge mode a
+        -- standee button never resolves an attack -- it goes to
+        -- Phases.charge_click (spec/s238_charge_click_spec.lua).
+        it("onUnitTargetClick in charge mode never resolves an attack; it goes to Phases.charge_click", function()
             make_unit("u1", "player1")
             make_unit("e1", "player2", { guid = "tg2" })
+            State.current_activation = { unit_id = "u1", player_key = "player1", ap = 2 }
             Bridge._unit_buttons = {
-                { guid = "tg2", unit_id = "e1", attack_type = "melee", btn_type = "attack" },
+                { guid = "tg2", unit_id = "e1", attack_type = "melee", btn_type = "charge" },
             }
             Phases._action_mode = "charge"
 
@@ -874,6 +874,11 @@ describe("Action Phase UI", function()
                     resolved_choice = choice
                 end,
             }
+            local clicked = nil
+            local orig_click = Phases.charge_click
+            Phases.charge_click = function(uid, tid)
+                clicked = { uid, tid }
+            end
 
             local mock_obj = _tts_mock.make_object({ guid = "tg2" })
             mock_obj.getGUID = function()
@@ -881,8 +886,10 @@ describe("Action Phase UI", function()
             end
 
             onUnitTargetClick(mock_obj, "Red", false)
-            assert.are.equal("attack", resolved_choice.action)
+            Phases.charge_click = orig_click
             Phases._action_mode = nil
+            assert.is_nil(resolved_choice, "no attack resolved")
+            assert.are.same({ "u1", "e1" }, clicked)
         end)
 
         it("onUnitTargetClick resolves a granted attack with target_id + attack_type", function()
@@ -3199,9 +3206,12 @@ describe("Action Phase UI", function()
 
         it("prompts target pick when multiple enemies are adjacent", function()
             make_unit("u1", "player1", { position = { 0, 1, 0 }, stats = default_stats })
-            -- Two enemies flanking the drop point (10,1,0), both within 1" rim.
-            make_unit("e1", "player2", { position = { 11.5, 1, 0 }, stats = default_stats })
-            make_unit("e2", "player2", { position = { 8.5, 1, 0 }, stats = default_stats })
+            -- Two enemies side by side ahead of the drop point (10,1,0), both
+            -- within 1" rim and both on the traced line of sight. (S237 round 2:
+            -- the pick offers only enemies whose landing the door accepts -- e2
+            -- used to sit at 8.5, in the lane, and is no longer offered.)
+            make_unit("e1", "player2", { position = { 11.2, 1, 0.6 }, stats = default_stats })
+            make_unit("e2", "player2", { position = { 11.2, 1, -0.6 }, stats = default_stats })
             Actions.begin_activation("u1")
 
             local exec_called = false

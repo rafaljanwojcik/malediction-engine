@@ -3550,7 +3550,9 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
         if blocker then
             reason = reason .. " (blocked by " .. tostring(blocker) .. ")"
         end
-        return { valid = false, reason = reason, blocker = blocker }
+        -- S237: `path_blocked` marks the swept-lane clause (the charge aid
+        -- outlines a blocking unit / husk only for this one).
+        return { valid = false, reason = reason, blocker = blocker, path_blocked = true }
     end
     -- Clause 3: never through or past the target, for any charger.
     local target = target_id and State.units[target_id]
@@ -3943,6 +3945,195 @@ function Movement.charge_landing_point(unit_id, target_id)
         end
     end
     return nil, last_reason or "no legal landing point"
+end
+
+-- =========================================================
+-- S237: the charge aid's oracles (pure)
+-- =========================================================
+
+---S237: run `fn(...)` as a QUERY: inside an engagement quiet section (an
+---Engagement.update in it fires no event, and the pairs are put back as they
+---were) and the per-query memo (Movement.query_memo_open: repeated
+---validate_charge answers are shared). Both are closed whatever `fn` does.
+---Returns pcall's results: ok, then fn's first two returns (or the error).
+---@param fn function
+---@return boolean ok
+---@return any a
+---@return any b
+function Movement.pure_query(fn, ...)
+    local saved = nil
+    if Engagement and Engagement.quiet_begin then
+        saved = Engagement.quiet_begin()
+    end
+    local opened = Movement.query_memo_open and Movement.query_memo_open() or false
+    local ok, a, b = pcall(fn, ...)
+    if opened then
+        Movement.query_memo_close()
+    end
+    if Engagement and Engagement.quiet_end then
+        Engagement.quiet_end(saved)
+    end
+    return ok, a, b
+end
+
+---S237: a blocker id (a unit id, a husk id, or already a terrain name) as a
+---player reads it: a unit's card name, "a husk", anything else as it is.
+---@param id any
+---@return string|nil
+function Movement.display_name_of(id)
+    if id == nil then
+        return nil
+    end
+    local u = State.units and State.units[id]
+    if type(u) == "table" then
+        return tostring(u.card_name or id)
+    end
+    if State.husks and State.husks[id] then
+        return "a husk"
+    end
+    return tostring(id)
+end
+
+---S237: a charge door refusal with the raw unit / husk id it ends on replaced
+---by the name a player reads -- "(blocked by <id>)", "crosses <id>)" (the
+---target clause) and "overlaps <id>" (a flyer's landing). Only those exact
+---endings are rewritten, so a reason that merely CONTAINS the id's letters is
+---never touched. Returns the text and the name it put in (nil when none).
+---@param reason string|nil
+---@return string|nil text
+---@return string|nil name
+function Movement.readable_charge_reason(reason)
+    if type(reason) ~= "string" then
+        return reason, nil
+    end
+    local shapes = {
+        { "^(.*%(blocked by )(.-)(%))$" },
+        { "^(.*crosses )(.-)(%))$" },
+        { "^(.*overlaps )([^%s]+)()$" },
+    }
+    for _, s in ipairs(shapes) do
+        local head, id, tail = reason:match(s[1])
+        if head and id and id ~= "" then
+            if type(tail) ~= "string" then
+                tail = ""
+            end
+            local is_model = (State.units and State.units[id]) or (State.husks and State.husks[id])
+            if is_model then
+                local name = Movement.display_name_of(id)
+                return head .. name .. tail, name
+            end
+            -- "(blocked by <terrain name>)" already reads well.
+            if s[1]:find("blocked by", 1, true) then
+                return reason, id
+            end
+        end
+    end
+    return reason, nil
+end
+
+---S237: the charge range of `unit_id` in inches (rim to rim: 2x effective SPD
+---plus its melee reach), the bound Movement._validate_charge_raw refuses past
+---("target out of charge range"); nil for a unit with no speed.
+---@param unit_id string
+---@return number|nil
+function Movement.charge_range_inches(unit_id)
+    local unit = State.units and State.units[unit_id]
+    local base_spd = unit and unit.stats and unit.stats.spd
+    if type(base_spd) ~= "number" then
+        return nil
+    end
+    local spd = Combat and Combat.effective_stat and Combat.effective_stat(unit_id, "spd") or base_spd
+    if type(spd) ~= "number" then
+        return nil
+    end
+    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
+    return spd * Config.CHARGE_SPEED_MULTIPLIER + reach
+end
+
+---S237 (the charge aid's rings): every enemy `unit_id` could charge by range,
+---and whether it can actually charge it now. One entry per enemy within
+---charge range (Movement.charge_range_inches, measured as validate_charge
+---measures), sorted by id; enemies beyond it are not listed:
+---  { target_id, status = "ok", landing = {x,y,z} } -- a landing the charge
+---    door accepts exists (Movement.charge_door_landing_any: the straight-in one,
+---    else one round the target -- the set a drag can land in);
+---  { target_id, status = "blocked", reason, blocker_name? } -- the charge
+---    door's pre-target refusal (Phases.charge_door_refusal, round 2), the
+---    per-target gate (validate_charge: LoS, Obscuring, already engaged, cannot
+---    melee) or the door refused every landing. `reason` names units by card name.
+---Pure (Movement.pure_query): no engagement write survives, no event, no line.
+---Cost per enemy in range: one validate_charge (memoised); when it passes, the
+---straight-in landing = up to 2 + 1 landing checks (validate_charge_destination)
+---and one Phases._charge_landing (an Engagement.update inside); only when that
+---fails, the 32-point ring search (each point: a model-overlap test, a landing
+---check and, if it passes, one more door check).
+---@param unit_id string
+---@return table[] entries
+function Movement.charge_targets(unit_id)
+    local out = {}
+    local unit = State.units and State.units[unit_id]
+    if not (unit and unit.position) then
+        return out
+    end
+    local max_range = Movement.charge_range_inches(unit_id)
+    if not max_range then
+        return out
+    end
+    local ids = {}
+    for eid, enemy in pairs(State.units) do
+        if eid ~= unit_id and Movement.is_charge_enemy(unit, enemy) then
+            ids[#ids + 1] = eid
+        end
+    end
+    table.sort(ids)
+    Movement.pure_query(function()
+        if Engagement and Engagement.update then
+            Engagement.update()
+        end
+        -- Round 2 (F2): the charge door's refusal before any target (Single
+        -- Minded's lock, an armed Rushdown it cannot use, too little AP) makes
+        -- every enemy in range red with that line -- the drop refuses them all.
+        local door = Phases and Phases.charge_door_refusal and Phases.charge_door_refusal(unit_id, { ap = true })
+        for _, eid in ipairs(ids) do
+            local dist = (Bridge and Bridge.rim_distance_inches) and Bridge.rim_distance_inches(unit_id, eid)
+                or Movement.to_inches(Movement.distance(unit.position, State.units[eid].position))
+            if type(dist) == "number" and dist <= max_range + 0.001 then
+                local entry = { target_id = eid }
+                local check = door and { valid = false, reason = door } or Movement.validate_charge(unit_id, eid)
+                if not check.valid then
+                    entry.status = "blocked"
+                    entry.reason = Movement.charge_refusal_text(check) or "refused"
+                    entry.blocker_name = check.blocked_by
+                else
+                    local ok, dest, _, why = pcall(Movement.charge_door_landing_any, unit_id, eid)
+                    -- S237 round 3 (R3): "ok" only when the click's own check
+                    -- (Phases.charge_landing_accepts: the drag door's verdict
+                    -- on that landing names this enemy) accepts it, so a green
+                    -- ring / Charge button and the click cannot disagree.
+                    if
+                        ok
+                        and dest
+                        and Phases
+                        and Phases.charge_landing_accepts
+                        and not Phases.charge_landing_accepts(unit_id, eid, dest)
+                    then
+                        ok, dest, why = true, nil, "no landing the charge accepts"
+                    end
+                    if ok and dest then
+                        entry.status = "ok"
+                        entry.landing = dest
+                    else
+                        entry.status = "blocked"
+                        local text, name = Movement.readable_charge_reason(ok and why or tostring(dest))
+                        entry.reason = text or "no legal landing"
+                        entry.blocker_name = name
+                    end
+                end
+                out[#out + 1] = entry
+            end
+        end
+    end)
+    return out
 end
 
 -- =========================================================

@@ -2255,7 +2255,8 @@ function onObjectPickUp(player_color, picked_obj)
     end
     -- S97: the live move path preview. Started only for the standee the live
     -- action-phase door would MOVE on its drop (Bridge.move_preview_gate: the
-    -- active unit on a plain move, or the granted ally) and only for a seat
+    -- active unit on a plain move or in Charge mode -- S237's charge lane --
+    -- or the granted ally) and only for a seat
     -- the drop's own seat gate accepts -- a wrong seat gets no preview. Any
     -- other pickup changes nothing. pcall'd: the preview must never break the
     -- pickup.
@@ -2868,6 +2869,17 @@ function onUnitTargetClick(obj, color, _alt, ranged)
         return
     end
 
+    -- S237 round 3 (R5): a "Charge" button answers only its own menu in Charge
+    -- mode (the branch below). Never a Cleave / granted-attack / skill picker
+    -- that matches any painted button: a leftover one is ignored.
+    if not (d.type == "action_choose_action" and Phases._action_mode == "charge") then
+        for _, entry in ipairs(Bridge._unit_buttons or {}) do
+            if entry.guid == guid and entry.btn_type == "charge" then
+                return
+            end
+        end
+    end
+
     -- Phase 2H-45: deploy item-equip target picker. Only listed entries
     -- in valid_targets resolve; clicks on other standees are ignored.
     -- The Target click must NOT resolve the pending decision here —
@@ -3176,6 +3188,18 @@ function onUnitTargetClick(obj, color, _alt, ranged)
         return
     end
 
+    -- S237 round 2 (Part C): in Charge mode the standee buttons are the charge
+    -- aid's "Charge" buttons (Phases.paint_action_targets paints no attack
+    -- Target then): the click charges with the engine's landing, or says why
+    -- it cannot (Phases.charge_click). Never an attack.
+    if Phases._action_mode == "charge" then
+        local act = State.current_activation
+        if act and act.unit_id and Phases.charge_click then
+            Phases.charge_click(act.unit_id, uid)
+        end
+        return
+    end
+
     -- Determine attack type from button metadata
     local attack_type = "melee"
     for _, entry in ipairs(Bridge._unit_buttons) do
@@ -3352,6 +3376,12 @@ function onToggleChargeMode(player)
         State.pending_decision.context.mode = Phases._action_mode
         State.pending_decision.context.charge_skill = nil
         UI_Decision.show(State.pending_decision)
+        -- S237 round 2: the standee buttons follow the mode -- Charge buttons
+        -- in Charge mode, the attack Target buttons back when it is left.
+        if Bridge and Bridge.clear_unit_buttons and Phases.paint_action_targets then
+            pcall(Bridge.clear_unit_buttons)
+            pcall(Phases.paint_action_targets, State.current_activation.unit_id)
+        end
     end
     -- Range circle doubles in charge mode; re-render so the visual matches
     -- the mode immediately.
@@ -3495,6 +3525,11 @@ function onToggleShiftMode(player)
         )
         return
     end
+    local left_charge = Phases._action_mode == "charge"
+    if left_charge then
+        -- As leaving Charge mode by its own toggle: an armed Rushdown is dropped.
+        Phases._charge_skill_armed = nil
+    end
     if Phases._action_mode == "shift" then
         Phases._action_mode = nil
     else
@@ -3508,6 +3543,12 @@ function onToggleShiftMode(player)
     then
         State.pending_decision.context.mode = Phases._action_mode
         UI_Decision.show(State.pending_decision)
+        -- S237 round 3 (R4): Charge -> Shift takes the Charge buttons away
+        -- and puts the attack Target buttons back, as the Charge toggle does.
+        if left_charge and Bridge and Bridge.clear_unit_buttons and Phases.paint_action_targets then
+            pcall(Bridge.clear_unit_buttons)
+            pcall(Phases.paint_action_targets, State.current_activation.unit_id)
+        end
     end
     if Bridge and Bridge._render_overlays then
         Bridge._render_overlays()

@@ -1802,6 +1802,49 @@ function Phases._yield_after_move(continuation, opts)
     return true
 end
 
+---The standee buttons of the active unit's action menu. In Charge mode (S237
+---round 2): a "Charge" button on every enemy the charge aid rings
+---(Bridge.show_charge_buttons -- none for a bot seat), and NO attack Target
+---button, so one standee never carries both. Otherwise the attack Target
+---buttons: suppressed under a Single Minded move lock (dead clicks), and
+---painted only when the menu's attack could be paid for (S193 item 6.2 / R14:
+---the AP an attack costs, or Single Minded's free attack). Called by
+---Phases._prompt_action and by the Charge toggle (main.lua), which clears
+---first, so leaving Charge mode puts the Target buttons back.
+---@param uid string
+---@param targets table[]|nil Phases._get_valid_attack_targets(uid) (computed when nil)
+function Phases.paint_action_targets(uid, targets)
+    local act = State.current_activation
+    if not act or act.unit_id ~= uid or not Bridge then
+        return
+    end
+    if Phases._action_mode == "charge" then
+        -- Round 3 (R5): Bridge.show_charge_buttons paints only while the live
+        -- decision is this unit's own menu (Bridge.charge_aid_unit); a menu
+        -- queued behind another prompt gets them when it is promoted (the
+        -- render repaints them).
+        if Bridge.show_charge_buttons then
+            pcall(Bridge.show_charge_buttons, uid)
+        end
+        return
+    end
+    targets = targets or Phases._get_valid_attack_targets(uid)
+    local sm_move_locked = act.single_minded and act.sm_choice == "move"
+    local attack_affordable = (tonumber(act.ap) or 0) >= (Config.AP_COST_ATTACK or 1)
+        or (Actions and Actions.sm_free_attack_available and Actions.sm_free_attack_available(uid))
+    if not sm_move_locked and attack_affordable and Bridge.show_attack_target_buttons and #targets > 0 then
+        -- S135 fix round: painted through the pair-aware list, so a button
+        -- whose enemy can ALSO be shot carries `also_ranged` (the
+        -- split "Melee" / "Ranged" button, S139; main.lua onUnitTargetRangedClick).
+        -- Only the PAINT changes: context.targets stays the menu's own
+        -- list. pcall'd: the extra ranged checks reach LoS / standee reads.
+        local ok_paint, paint = pcall(function()
+            return Phases._paint_targets(Phases._get_granted_attack_targets(uid))
+        end)
+        Bridge.show_attack_target_buttons((ok_paint and type(paint) == "table") and paint or targets, "attack")
+    end
+end
+
 ---Show an informational prompt for the currently activated unit's actions.
 ---Displays AP, and target buttons on enemies for attack selection.
 ---
@@ -1958,40 +2001,8 @@ function Phases._prompt_action(opts)
         return
     end
 
-    -- Show attack target buttons on valid enemies. Suppressed in charge
-    -- mode: charge is drag-only, so the red Target buttons would be dead
-    -- clicks — entering charge mode should only surface the 2xSPD circle
-    -- and the drag interaction.
-    -- Single Minded committed to move-kind: the unit can no longer attack this
-    -- activation, so the red Target buttons would be dead clicks — suppress them.
-    local sm_move_locked = act.single_minded and act.sm_choice == "move"
     local targets = Phases._get_valid_attack_targets(uid)
-    -- S193 (online test, item 6.2 / R14): a Target button is a click that
-    -- attacks, so it is painted only when the menu's attack could be paid
-    -- for: the AP an attack costs, or Single Minded's free attack (the one
-    -- free attack the menu's own door, Phases._action_attack, honours --
-    -- Cleave's free swing is offered by its own prompt). The menu's
-    -- context.targets below is unchanged.
-    local attack_affordable = (tonumber(act.ap) or 0) >= (Config.AP_COST_ATTACK or 1)
-        or (Actions and Actions.sm_free_attack_available and Actions.sm_free_attack_available(uid))
-    if
-        Phases._action_mode ~= "charge"
-        and not sm_move_locked
-        and attack_affordable
-        and Bridge
-        and Bridge.show_attack_target_buttons
-        and #targets > 0
-    then
-        -- S135 fix round: painted through the pair-aware list, so a button
-        -- whose enemy can ALSO be shot carries `also_ranged` (the
-        -- split "Melee" / "Ranged" button, S139; main.lua onUnitTargetRangedClick).
-        -- Only the PAINT changes: context.targets below stays the menu's own
-        -- list. pcall'd: the extra ranged checks reach LoS / standee reads.
-        local ok_paint, paint = pcall(function()
-            return Phases._paint_targets(Phases._get_granted_attack_targets(uid))
-        end)
-        Bridge.show_attack_target_buttons((ok_paint and type(paint) == "table") and paint or targets, "attack")
-    end
+    Phases.paint_action_targets(uid, targets)
 
     -- Compute the unit's currently-usable AP-skills. Surfaced via the
     -- engineSkills HUD panel by UI_Decision._show_action_choose_action.
@@ -2495,7 +2506,13 @@ function Phases._action_execute(choice)
                     return
                 end
             end
-            Phases._action_charge_drag(act.unit_id, choice.destination, skill and { skill_name = skill } or nil)
+            -- S237 round 2: `click_target` comes only from the click-to-charge
+            -- door (Phases.charge_click); it is not part of any bot / agent answer.
+            local charge_opts = nil
+            if skill or choice.click_target then
+                charge_opts = { skill_name = skill, click_target = choice.click_target }
+            end
+            Phases._action_charge_drag(act.unit_id, choice.destination, charge_opts)
         else
             -- A RECOGNISED verb whose payload is one field short. Every sibling
             -- guards this — _action_move opens with `if not dest then
@@ -3348,7 +3365,9 @@ end
 ---  * 0 candidates: reject + snap standee back.
 ---  * 1 candidate: run charge to that target, using the drop point as
 ---    the destination (so the charger lands where the player placed it).
----  * 2+ candidates: prompt a pick.
+---  * 2+ candidates: only those whose landing the door accepts are kept
+---    (S237 round 2): one -> charged at once; several -> a pick; none ->
+---    refused (Phases.charge_drop_verdict).
 ---Small 2xSPD overshoots are clamped onto the 2xSPD circle using the
 ---same tolerance Movement.clamp_to_speed uses for move / shift.
 ---S201: `opts.skill_name` -- the charge is that skill's (Rushdown), carried
@@ -3362,91 +3381,55 @@ function Phases._action_charge_drag(uid, dest, opts)
         return
     end
     local unit = State.units[uid]
-    if not unit or not unit.stats or type(unit.stats.spd) ~= "number" then
+    -- S237: the drop's verdict is Phases.charge_drop_verdict -- the ONE pure
+    -- core the live charge lane (Bridge.charge_preview_compute) reads too, so
+    -- a green lane is a drop this door accepts and a red one a drop it refuses.
+    -- This door only prints the verdict's lines and acts on it.
+    local v = Phases.charge_drop_verdict(uid, dest)
+    if v.stage == "no_speed" then
         if printToAll then
-            printToAll("Invalid charge: null speed stat", { r = 1, g = 0.4, b = 0.4 })
+            printToAll(v.message, { r = 1, g = 0.4, b = 0.4 })
         end
         Phases._prompt_action()
         return
     end
-
-    local eff_spd = Combat and Combat.effective_stat(uid, "spd") or unit.stats.spd
-    local max_inches = eff_spd * Config.CHARGE_SPEED_MULTIPLIER
-
-    -- Clamp tiny overshoots onto the 2xSPD circle. Mirrors move / shift.
-    local clamped, was_clamped = Movement.clamp_to_speed(unit.position, dest, max_inches)
-    if was_clamped and clamped then
-        dest = clamped
-        if printToAll then
-            printToAll("Charge clamped to 2xSPD limit", { r = 0.7, g = 0.9, b = 1 })
-        end
+    if v.clamped and printToAll then
+        printToAll("Charge clamped to 2xSPD limit", { r = 0.7, g = 0.9, b = 1 })
     end
+    dest = v.dest
 
     local function _snap_back()
         local standee = unit.guid and getObjectFromGUID and getObjectFromGUID(unit.guid)
         Phases._snap_standee_to(standee, unit.position)
     end
 
-    local dist_inches = Movement.to_inches(Movement.distance(unit.position, dest))
-    if dist_inches > max_inches + 0.001 then
+    if v.stage == "too_far" or v.stage == "no_candidate" then
         if printToAll then
-            printToAll(
-                string.format('Invalid charge: exceeds 2xSPD (%.2f" > %d")', dist_inches, max_inches),
-                { r = 1, g = 0.4, b = 0.4 }
-            )
+            printToAll(v.message, { r = 1, g = 0.4, b = 0.4 })
         end
         _snap_back()
         Phases._prompt_action()
         return
     end
 
-    -- Find enemies adjacent (rim <= MELEE_RANGE) to the drop point.
-    local candidates = {}
-    local charger_radius = Movement.base_radius_of(unit)
-    -- S128: within the charger's melee reach (Combat.melee_reach), RB p22 step 4.
-    local drop_reach = (Combat and Combat.melee_reach and Combat.melee_reach(uid)) or Config.MELEE_RANGE
-    for enemy_id, enemy in pairs(State.units) do
-        if enemy.owner and enemy.owner ~= unit.owner and enemy.position then
-            local center = Movement.to_inches(Movement.distance(dest, enemy.position))
-            local enemy_radius = Movement.base_radius_of(enemy)
-            local rim = math.max(0, center - charger_radius - enemy_radius)
-            if rim <= drop_reach + 0.001 then
-                table.insert(candidates, enemy_id)
-            end
-        end
-    end
-    table.sort(candidates)
-
-    if #candidates == 0 then
-        if printToAll then
-            printToAll("Invalid charge: must land adjacent to an enemy", { r = 1, g = 0.4, b = 0.4 })
-        end
-        _snap_back()
-        Phases._prompt_action()
-        return
-    end
-
-    -- S92 (fix round m3): never offer a pick the door would refuse for line of
-    -- effect -- the same pure check _action_charge_execute runs. One survivor
-    -- is charged directly; none -> the first goes through the executor's own
-    -- refusal arm (the LoE line, no AP, snap back, re-prompt).
-    if #candidates > 1 then
-        local kept = {}
-        for _, cid in ipairs(candidates) do
-            local land = Phases._charge_landing(uid, cid, dest)
-            if land.valid or not land.no_loe then
-                kept[#kept + 1] = cid
-            end
-        end
-        if #kept == 0 then
-            kept = { candidates[1] }
-        end
-        candidates = kept
-    end
+    local candidates = v.candidates
 
     if #candidates == 1 then
         Phases._action_charge_execute(uid, candidates[1], dest, opts)
         return
+    end
+    -- S237 round 2: a click-to-charge (Phases.charge_click) names its target;
+    -- when the landing it chose also reaches other enemies, that target is
+    -- charged without a pick. Only that door sets `click_target` (a bot's or
+    -- the agent's `target_id` is NOT read here, as before).
+    local clicked = opts and opts.click_target
+    if clicked then
+        for _, cid in ipairs(candidates) do
+            if cid == clicked then
+                Phases._action_charge_execute(uid, cid, dest, opts)
+                return
+            end
+        end
     end
 
     -- Multiple candidates: ask the player which to charge.
@@ -3470,6 +3453,266 @@ function Phases._action_charge_drag(uid, dest, opts)
             end
         end,
     })
+end
+
+---S237: what a charge DROP of `uid` at `dest` would do, decided without a
+---side effect -- the pure core of Phases._action_charge_drag, which prints and
+---acts on this verdict, and of the live charge lane
+---(Bridge.charge_preview_compute), which draws it. In the drag door's order:
+---the speed stat, the 2xSPD clamp of a small overshoot, the 2xSPD bound, the
+---enemies within the charger's melee reach of the drop, the line-of-effect
+---filter of several, then (one candidate) Phases._charge_landing -- the
+---executor's own landing door. Nothing is printed, spent or moved.
+---`stage`:
+---  "no_speed" | "too_far" | "no_candidate" -- refused before any target (the
+---    door prints `message` and snaps back);
+---  "landing"  -- one candidate: `land` is Phases._charge_landing's answer,
+---    which _action_charge_execute re-runs on the same point;
+---  "pick"     -- several: the door raises the pick; `lands` holds each kept
+---    candidate's landing answer, `ok` is true when any of them is valid.
+---`ok` is the drop's outcome for the lane: true exactly when the door accepts
+---the drop (or offers a pick with a landing it accepts).
+---@param uid string
+---@param dest table {x, y, z}
+---@return table { stage, ok, dest, clamped, message, candidates, target_id, land, lands }
+function Phases.charge_drop_verdict(uid, dest)
+    local unit = State.units[uid]
+    if not unit or not unit.stats or type(unit.stats.spd) ~= "number" or not unit.position then
+        return { stage = "no_speed", ok = false, dest = dest, message = "Invalid charge: null speed stat" }
+    end
+    local eff_spd = Combat and Combat.effective_stat(uid, "spd") or unit.stats.spd
+    local max_inches = eff_spd * Config.CHARGE_SPEED_MULTIPLIER
+    local v = { ok = false, clamped = false, max_inches = max_inches }
+
+    -- Clamp tiny overshoots onto the 2xSPD circle. Mirrors move / shift.
+    local clamped, was_clamped = Movement.clamp_to_speed(unit.position, dest, max_inches)
+    if was_clamped and clamped then
+        dest = clamped
+        v.clamped = true
+    end
+    v.dest = dest
+
+    local dist_inches = Movement.to_inches(Movement.distance(unit.position, dest))
+    v.dist_inches = dist_inches
+    if dist_inches > max_inches + 0.001 then
+        v.stage = "too_far"
+        v.message = string.format('Invalid charge: exceeds 2xSPD (%.2f" > %d")', dist_inches, max_inches)
+        return v
+    end
+
+    -- Find enemies adjacent (rim <= MELEE_RANGE) to the drop point.
+    local candidates = {}
+    local charger_radius = Movement.base_radius_of(unit)
+    -- S128: within the charger's melee reach (Combat.melee_reach), RB p22 step 4.
+    local drop_reach = (Combat and Combat.melee_reach and Combat.melee_reach(uid)) or Config.MELEE_RANGE
+    for enemy_id, enemy in pairs(State.units) do
+        if enemy.owner and enemy.owner ~= unit.owner and enemy.position then
+            local center = Movement.to_inches(Movement.distance(dest, enemy.position))
+            local enemy_radius = Movement.base_radius_of(enemy)
+            local rim = math.max(0, center - charger_radius - enemy_radius)
+            if rim <= drop_reach + 0.001 then
+                table.insert(candidates, enemy_id)
+            end
+        end
+    end
+    table.sort(candidates)
+
+    if #candidates == 0 then
+        v.stage = "no_candidate"
+        v.message = "Invalid charge: must land adjacent to an enemy"
+        v.candidates = candidates
+        return v
+    end
+
+    -- S92 (fix round m3): never offer a pick the door would refuse for line of
+    -- effect -- the same pure check _action_charge_execute runs. One survivor
+    -- is charged directly; none -> the first goes through the executor's own
+    -- refusal arm (the LoE line, no AP, snap back, re-prompt).
+    --
+    -- S237 round 2 (F3, a behaviour change): of several candidates only those
+    -- whose landing the door ACCEPTS are kept. Before, every candidate not
+    -- refused for line of effect was offered, so a pick could offer a target
+    -- the executor then refused (2 AP not spent, but the drop wasted). Now:
+    -- several valid -> the pick offers exactly those; one valid -> it is
+    -- charged without a pick; none -> the executor's refusal arm on the first
+    -- candidate refused for a reason other than line of effect (else the
+    -- first), so the line printed is the most telling one.
+    local lands = {}
+    if #candidates > 1 then
+        local valid, first_other = {}, nil
+        for _, cid in ipairs(candidates) do
+            local land = Phases._charge_landing(uid, cid, dest)
+            lands[cid] = land
+            if land.valid then
+                valid[#valid + 1] = cid
+            elseif first_other == nil and not land.no_loe then
+                first_other = cid
+            end
+        end
+        if #valid == 0 then
+            candidates = { first_other or candidates[1] }
+        else
+            candidates = valid
+        end
+    end
+    v.candidates = candidates
+
+    if #candidates == 1 then
+        v.stage = "landing"
+        v.target_id = candidates[1]
+        v.land = lands[candidates[1]] or Phases._charge_landing(uid, candidates[1], dest)
+        v.ok = v.land.valid == true
+        return v
+    end
+    -- Several valid landings: the pick (every offered target is accepted).
+    v.stage = "pick"
+    v.lands = lands
+    v.ok = true
+    v.target_id = candidates[1]
+    return v
+end
+
+---S237 round 2: why the charge DOOR refuses `uid` a charge before any target
+---is looked at, as the line the door prints -- the activation gate
+---(Phases.action_gate_refusal for "charge": Single Minded's lock, ...), then an
+---armed charge skill's own check (Rushdown) -- or nil. With `opts.ap` the AP the
+---executor spends is checked last ("Charge failed: insufficient AP"). The
+---charge aid's rings and buttons read it, so a unit that may not charge at all
+---shows every enemy red with this reason. Pure.
+---@param uid string
+---@param opts table|nil { ap = boolean }
+---@return string|nil
+function Phases.charge_door_refusal(uid, opts)
+    if Phases.action_gate_refusal then
+        local why = Phases.action_gate_refusal(uid, "charge")
+        if why then
+            return why
+        end
+    end
+    local skill = Phases.armed_charge_skill and Phases.armed_charge_skill(uid)
+    if skill and Phases._charge_skill_refusal then
+        local why = Phases._charge_skill_refusal(uid, skill)
+        if why then
+            return tostring(skill) .. ": " .. why
+        end
+    end
+    if opts and opts.ap then
+        local act = State.current_activation
+        if not act or (tonumber(act.ap) or 0) < (Config.AP_COST_SHIFT or 2) then
+            return "Charge failed: insufficient AP"
+        end
+    end
+    return nil
+end
+
+---S237 round 2 (Part C, owner 2026-12-13): a click on an enemy's "Charge"
+---button in Charge mode. The landing is the engine's -- the one the charge
+---aid's classification found (Movement.charge_door_landing_any, cached in
+---Bridge._charge_aid), re-checked now through the drag door's pure core; when
+---it no longer passes, the classification is recomputed once. A chargeable
+---target: the green lane is drawn (Bridge.charge_flash) and the click answers
+---the menu exactly as a drag dropped on that landing does --
+---`{ action = "charge", destination = landing, click_target = target_id }`
+---through UI_Decision.resolve, so Phases._action_execute's gates, the drag
+---door and Phases._action_charge_execute run as for a drag; the standee then
+---glides there through Bridge.move_unit like a bot's charge (it is still at
+---the start, so the glide is the whole run). Anything else: nothing is spent
+---and no prompt changes; the red lane is drawn toward the target, its blocker
+---outlined, and the chat says "Cannot charge <name>: <reason>".
+---@param uid string the active unit
+---@param target_id string the clicked enemy
+---@return boolean charged true when the charge was sent to the door
+---S237 round 3 (R3): would a click-to-charge on `target_id` landing at
+---`dest` be accepted? The drag door's own verdict (Phases.charge_drop_verdict)
+---on `dest` is ok AND names `target_id` among its candidates -- exactly what
+---Phases._action_charge_drag needs to charge that target with `click_target`.
+---The charge aid's classification (Movement.charge_targets) marks an enemy
+---"ok" only through this check, and Phases.charge_click re-runs it at the
+---click, so a green ring / button and the click cannot disagree. Not pure on
+---its own (it reads the engagement): callers wrap it in Movement.pure_query.
+---@param uid string
+---@param target_id string
+---@param dest table|nil
+---@return boolean
+function Phases.charge_landing_accepts(uid, target_id, dest)
+    if type(dest) ~= "table" then
+        return false
+    end
+    local v = Phases.charge_drop_verdict(uid, dest)
+    if type(v) ~= "table" or not v.ok then
+        return false
+    end
+    for _, cid in ipairs(v.candidates or {}) do
+        if cid == target_id then
+            return true
+        end
+    end
+    return false
+end
+
+function Phases.charge_click(uid, target_id)
+    local act = State.current_activation
+    local d = State.pending_decision
+    if
+        not (act and act.unit_id == uid and d and d.type == "action_choose_action")
+        or Phases._action_mode ~= "charge"
+        or not (Bridge and Bridge._charge_aid_entries)
+    then
+        return false
+    end
+    local target = State.units[target_id]
+    if not (State.units[uid] and target) then
+        return false
+    end
+    local function entry_for()
+        for _, e in ipairs(Bridge._charge_aid_entries(uid)) do
+            if e.target_id == target_id then
+                return e
+            end
+        end
+        return nil
+    end
+    local function landing_ok(dest)
+        local ok, accepted = Movement.pure_query(Phases.charge_landing_accepts, uid, target_id, dest)
+        return ok and accepted == true
+    end
+    local e = entry_for()
+    if e and e.status == "ok" and not landing_ok(e.landing) then
+        -- Stale: recompute once. The recomputed list is a new table, so the
+        -- next render repaints the Charge buttons from it (round 3, R2).
+        Bridge._charge_aid = nil
+        e = entry_for()
+        if e and e.status == "ok" and not landing_ok(e.landing) then
+            -- Unreachable by construction (the classification marks "ok"
+            -- through the same check on the same board); kept so the ring,
+            -- the button and the click still agree if it ever happens.
+            e.status, e.reason, e.landing = "blocked", "no landing the charge accepts", nil
+        end
+        if Bridge.show_charge_buttons then
+            pcall(Bridge.show_charge_buttons, uid)
+        end
+    end
+    if e and e.status == "ok" then
+        -- Round 3 (R1): the green lane is drawn when the standee starts to
+        -- move (the `before_move` hook of Phases._action_charge_execute), not
+        -- here -- free hits from engaged enemies come first.
+        UI_Decision.resolve({ action = "charge", destination = e.landing, click_target = target_id })
+        return true
+    end
+    local reason = (e and e.reason) or "target out of charge range"
+    if printToAll then
+        printToAll(
+            "Cannot charge " .. tostring(target.card_name or target_id) .. ": " .. tostring(reason),
+            { r = 1, g = 0.4, b = 0.4 }
+        )
+    end
+    if Bridge.charge_refused_lane and Bridge.charge_flash then
+        local dest, blocker = Bridge.charge_refused_lane(uid, target_id)
+        if dest then
+            Bridge.charge_flash(uid, dest, "refused", blocker)
+        end
+    end
+    return false
 end
 
 ---The charge's landing checks, shared by the drag charge
@@ -3560,6 +3803,11 @@ function Phases._charge_landing(uid, target_id, dest)
                 valid = false,
                 reason = tostring(landing.reason or "illegal landing point"),
                 no_loe = landing.no_loe,
+                -- S237: the landing clause's blocker (a unit / husk id, or a
+                -- terrain name) and whether it was the swept lane's, for the
+                -- charge aid's outline and the readable chat line.
+                blocker = landing.blocker,
+                path_blocked = landing.path_blocked,
             }
         end
     end
@@ -3649,7 +3897,13 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
     local land = Phases._charge_landing(uid, target_id, dest)
     if not land.valid then
         if printToAll then
-            printToAll("Invalid charge: " .. tostring(land.reason), { r = 1, g = 0.4, b = 0.4 })
+            -- S237: a blocking unit is named by its card name, not its id
+            -- (Movement.readable_charge_reason; `land.reason` itself unchanged).
+            local text = land.reason
+            if Movement.readable_charge_reason then
+                text = Movement.readable_charge_reason(land.reason)
+            end
+            printToAll("Invalid charge: " .. tostring(text), { r = 1, g = 0.4, b = 0.4 })
         end
         local unit = State.units[uid]
         if unit and unit.guid and unit.position and getObjectFromGUID then
@@ -3695,6 +3949,14 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
             State.current_activation.sm_choice = "attack"
         end
     end
+    -- S237: the charge is committed (is_charging): the charge aid's rings go,
+    -- and (round 2) its Charge buttons with them; the next menu repaints.
+    if Phases._action_mode == "charge" and Bridge and Bridge.clear_unit_buttons then
+        pcall(Bridge.clear_unit_buttons)
+    end
+    if Bridge and Bridge._render_overlays then
+        pcall(Bridge._render_overlays)
+    end
 
     -- S201: the charge skill is used now (its AP is the charge's, spent
     -- above): the arm is spent, and the line and the game log name it.
@@ -3720,10 +3982,24 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
         })
     end
 
+    -- S237 round 3 (R1): a click-to-charge's green lane runs on the glide's
+    -- clock -- drawn when the standee starts to move, after any free hits.
+    local clicked = opts and opts.click_target
+    local function lane_clear()
+        if clicked and Bridge and Bridge.charge_flash_clear then
+            pcall(Bridge.charge_flash_clear)
+        end
+    end
     Phases._charge_run(uid, target_id, dest, {
+        before_move = clicked and function(landing)
+            if Bridge and Bridge.charge_flash then
+                pcall(Bridge.charge_flash, uid, landing, "ok", nil)
+            end
+        end or nil,
         -- The charger died to a free hit: the activation is already gone, hand
         -- the seat over once with the owner captured before the chain.
         dead = function(charging_owner)
+            lane_clear()
             Actions.end_activation()
             if charging_owner then
                 Phases._action_after_activation(charging_owner, { queue = true })
@@ -3731,6 +4007,7 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
         end,
         -- Ruling R-S52-1: a pushed charger's charge is interrupted; the menu returns.
         interrupted = function()
+            lane_clear()
             if State.current_activation then
                 State.current_activation.is_charging = false
             end
@@ -3898,7 +4175,9 @@ end
 ---  * `h.aborted()` -- the charger or the target is gone after the move;
 ---  * `h.attack(on_result)` -- run the bundled melee attack, then `on_result`;
 ---  * `h.after_attack(result)` -- the terminal;
----  * `h.reactive` -- the activation's `_action_mode` is not this charge's to reset.
+---  * `h.reactive` -- the activation's `_action_mode` is not this charge's to reset;
+---  * `h.before_move(dest)` -- optional, just before the standee moves (S237
+---    round 3: a click-to-charge's green lane starts on the glide's clock).
 ---@param uid string
 ---@param target_id string
 ---@param dest table|nil the final landing point
@@ -4030,6 +4309,10 @@ function Phases._charge_run(uid, target_id, dest, h)
             -- handler can judge the swept chord (the free-hit arm above already
             -- returned if a push moved the charger).
             local run_origin = _origin_copy(State.units[uid].position)
+            -- S237 round 3: the move starts now (a click-to-charge draws its lane).
+            if h.before_move then
+                h.before_move(dest)
+            end
             if Bridge and Bridge.move_unit then
                 Bridge.move_unit(uid, dest)
             else
@@ -4317,13 +4600,18 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
         return
     end
     local dest, why = Movement.charge_landing_point(uid, target_id)
+    -- S237: the printed line names a blocking unit by its card name; the
+    -- result's `reason` stays the raw text.
+    local readable = Movement.readable_charge_reason or function(t)
+        return t
+    end
     if not dest then
-        refuse(why or "no legal landing point")
+        refuse(why or "no legal landing point", readable(why))
         return
     end
     local land = Phases._charge_landing(uid, target_id, dest)
     if not land.valid then
-        refuse(land.reason)
+        refuse(land.reason, readable(land.reason))
         return
     end
     Phases._charge_announce_landing(uid, land)

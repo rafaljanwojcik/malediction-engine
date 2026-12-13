@@ -128,14 +128,18 @@ describe("S165 agent bridge round 15b (Lua view)", function()
                 not lc.valid and tostring(lc.reason):find("cannot flank", 1, true),
                 "fixture: " .. tostring(lc.reason)
             )
-            Phases._action_charge_drag("A", dest)
-            local d = State.pending_decision
-            assert(
-                d and d.type == "action_charge_pick_target",
-                "fixture: the engine asks which: " .. tostring(d and d.type)
-            )
-            -- the engine's own prompt lists C (phases.lua _action_charge_drag keeps a non-LoE refusal)
-            assert.are.same({ "B", "C" }, d.context.candidates)
+            -- S237 round 2 (F3): the drag door itself now keeps only the candidates
+            -- whose landing it accepts, so this drop charges B with no pick at all.
+            local v = Phases.charge_drop_verdict("A", dest)
+            assert.are.same({ "B" }, v.candidates)
+            assert.are.equal("landing", v.stage)
+            -- The view's filter stays as defence in depth (and for the granted pick
+            -- below, a different door): a pick listing the flank, built by hand.
+            local d = {
+                type = "action_charge_pick_target",
+                player_key = "player1",
+                context = { unit_id = "A", destination = dest, candidates = { "B", "C" } },
+            }
             local opts = AV.options({ pk = "player1", kind = "decision", decision = d })
             local codes = {}
             for _, o in ipairs(opts) do

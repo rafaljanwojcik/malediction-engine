@@ -1513,6 +1513,51 @@ itself (the mod's cached card images). Settled this way:
 (2026-12-08, the owner may overturn): an unrecorded errata could explain the builder's 9, and none is known, so the
 printed card stands.
 
+### Charge aid (2026-12-13)
+
+Owner, 2026-12-13: show who a unit can charge and why, without loading the HUD. Two overlays, no new button or panel:
+- **Rings while Charge mode is on.** Every enemy within charge range (2x SPD plus melee reach, rim to rim) gets a
+  ring just outside its base: green when the charge door would accept a landing on it, red when it would not (no
+  line of sight, already engaged, the lane is blocked for every landing ...). Enemies out of range get none.
+  Shown only for a human seat's active unit, while its range circle is up; gone when the mode is left, the
+  activation ends or the charge is committed. Worked out once per board position, not every frame.
+- **The lane while the charger is held in Charge mode.** Two lines a base radius either side of the straight line
+  from the unit to the held point, and a ring at the landing. Green exactly when the drop would be accepted, red
+  when it would be refused; a blocking unit or husk gets a red ring, terrain only turns the lane red. A red lane
+  puts one short reason on the hint line ("Charge lane blocked by Helena, Battle Sister", "No enemy in reach at
+  this landing"); a green one adds nothing. The answer comes from the same check the drop runs, so the two cannot
+  disagree.
+- **Limits.** The lines are seen by every seat (vector lines are table-wide, like the range circle). The granted
+  charge (a "Charge (n)" button) has no lane and no rings. A green ring means some landing works, not the one the
+  player is about to pick. Colours and thickness: the move preview's green and red, 0.08.
+- **The same gate as the drop.** A unit that may not charge at all (Single Minded, an armed Rushdown it cannot use,
+  under 2 AP) gets every ring red with that one reason, and a red lane saying it. Frenzied never blocks a charge.
+- **Several enemies in reach of one landing.** The drop offers only the enemies whose landing the door accepts:
+  several -> the pick, one -> charged at once, none -> refused with the reason. The lane is green when at least
+  one remains. (This changed the drop: before, the pick could offer an enemy the charge then refused. The bot's and
+  the agent's charges go through the same drop, so an agent seat that would have cancelled the pick now charges when
+  exactly one enemy is valid. Accepted.)
+
+The refused-charge chat line now names a blocking unit by its card name instead of its internal id.
+
+**Click to charge** (owner, same day). In Charge mode every ringed enemy gets a "Charge" button (green or red, the
+tooltip saying why) in place of the attack Target button; leaving the mode brings the Target buttons back.
+- **A green click charges** at once, no confirm, with the engine's landing: the straight-in one, else one round the
+  target -- the landing the ring was worked out with, checked again at the click (and worked out once more if the
+  board moved). A ring or button is green only when that same check accepts its landing, so the two cannot
+  disagree. It answers the menu exactly as a drag dropped on that landing, through the same checks. The standee
+  glides along the straight line (the bot's glide, 1.5 s), and the green lane and landing ring appear when it starts
+  to move, after any free hits from engaged enemies; a free hit that pushes the charger interrupts the charge with
+  no lane. The attack follows as it does for a bot's charge. Dragging still works and is how to choose the exact
+  landing.
+- **A red click** spends nothing and leaves the prompt as it was: a red lane toward the enemy (to the straight-in
+  landing, else to where the bases would touch), the blocking unit or husk outlined, and the chat line "Cannot
+  charge <name>: <reason>". The red lane lasts 4 s, or until the next click, a pickup, or leaving Charge mode.
+- The Charge buttons follow the rings: repainted when the classification changes, gone when Charge mode is left
+  (by the Charge or the Shift toggle) and never painted while the menu waits behind another prompt. A Charge button
+  is never read as a target by any other picker.
+- A bot's or the agent's charge is unchanged: no buttons for a bot seat, and their `target_id` is still not read.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to
