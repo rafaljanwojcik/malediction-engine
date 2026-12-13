@@ -6,7 +6,7 @@
 --      included), and NO side effects: no chat line, no standee snap.
 --   V. Movement.validate_move's opts.node_cap reaches find_move_path.
 --   G. The start gate (onObjectPickUp): the active unit on a plain move yes;
---      shift / charge mode no; another unit no; a wrong seat no; the granted
+--      shift mode no (charge mode: S237's charge lane); another unit no; a wrong seat no; the granted
 --      ally yes, held to the grant's cap.
 --   C. The three result states, their colours and their HUD text: OK (green),
 --      REFUSED (red), UNKNOWN (amber -- the preview's own smaller search cap
@@ -317,8 +317,10 @@ describe("S97 G. the start gate", function()
         assert.is_true(Bridge.move_preview_active())
     end)
 
-    it("G2. shift and charge mode do not", function()
-        for _, mode in ipairs({ "shift", "charge", "skill_pick_position" }) do
+    -- S237: charge mode now starts the live CHARGE lane (kind "charge"),
+    -- spec/s237_charge_aid_spec.lua C0; shift and a position pick still do not.
+    it("G2. shift mode and a position pick do not", function()
+        for _, mode in ipairs({ "shift", "skill_pick_position" }) do
             reset_all()
             local _, obj = active_menu()
             Phases._action_mode = mode

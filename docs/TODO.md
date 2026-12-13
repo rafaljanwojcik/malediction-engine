@@ -55,6 +55,12 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
+- Charge aid (2026-12-13, not on the Workshop yet): in Charge mode each enemy in charge range has a ring and a
+  Charge button, green or red; a green click charges with the engine's landing and the standee glides there; a red
+  click spends nothing, prints the reason and shows the red lane; a drag shows the lane and the reason as it moves.
+  Design in `docs/decisions.md` ("Charge aid"). Seen live: rings and buttons, both click outcomes, both drag lane
+  colours. Open: the refusal wording "could not draw straight line to the point you chose" reads oddly after a
+  click; a large standee gets a very large Charge button; terrain that blocks is named but not outlined.
 - The dev save "first game" has no Nar'Tak or Mad Jonru deck box: choosing either there starts a seat with no
   deck. Use the save "Malediction + Rules Engine" for those two Seekers.
 

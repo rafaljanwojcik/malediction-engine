@@ -6788,6 +6788,39 @@ function Bridge._render_overlays()
             table.insert(lines, _circle_outline(cx, cz, radius, DEPLOY_ZONE_OUTLINE_Y, { 1, 1, 1, 0.5 }, 0.08))
         end
     end
+    -- S237: the charge aid's rings -- green round each enemy the human's
+    -- active unit can charge, red round each one in charge range it cannot
+    -- (Bridge.charge_aid_unit says when; Movement.charge_targets says who, once
+    -- per board -- Bridge._charge_aid_entries).
+    local aid_uid = nil
+    local ok_aid, aid_res = pcall(function()
+        return Bridge.charge_aid_unit()
+    end)
+    if ok_aid then
+        aid_uid = aid_res
+    end
+    if aid_uid then
+        local ok_rings, rings = pcall(Bridge._charge_aid_lines, aid_uid)
+        if ok_rings and type(rings) == "table" then
+            for _, ln in ipairs(rings) do
+                table.insert(lines, ln)
+            end
+        end
+        -- Round 3: the Charge buttons follow the rings' classification.
+        pcall(Bridge._charge_buttons_sync, aid_uid)
+    else
+        Bridge._charge_aid = nil
+        -- Round 2: the Charge buttons go wherever the rings go.
+        pcall(Bridge.clear_charge_buttons)
+    end
+    -- S237 round 2: a click-to-charge's lane (the glide's, or a refused
+    -- click's red one) -- Bridge.charge_flash.
+    local ok_flash, flash_lines = pcall(Bridge._charge_flash_lines, aid_uid)
+    if ok_flash and type(flash_lines) == "table" then
+        for _, ln in ipairs(flash_lines) do
+            table.insert(lines, ln)
+        end
+    end
     -- S97: the live move preview -- the route the drop would execute, and a
     -- base-sized ring at its end (Bridge.move_preview_*). Empty unless a
     -- player is holding the unit they are about to move.
@@ -6969,6 +7002,10 @@ end
 ---call this, so the preview cannot outlive the move it was showing.
 function Bridge.hide_movement_range()
     Bridge._movement_range = nil
+    -- S237 round 2: the activation's teardown takes the Charge buttons too.
+    if Bridge.clear_charge_buttons then
+        pcall(Bridge.clear_charge_buttons)
+    end
     local had_text = Bridge._move_preview_clear()
     Bridge._render_overlays()
     if had_text then
@@ -7035,6 +7072,478 @@ Bridge.MOVE_PREVIEW_COLORS = {
 --- number it would otherwise show.
 Bridge.MOVE_PREVIEW_BEYOND_INCHES = 0.05
 
+-- =========================================================
+-- S237: the CHARGE AID (owner, 2026-12-13)
+-- =========================================================
+--
+-- Two overlays, no button, no panel. (1) While the HUMAN's active unit is in
+-- Charge mode, a ring round every enemy within charge range: green when the
+-- charge door would accept a landing on it, red when it would not
+-- (Movement.charge_targets). Drawn by Bridge._render_overlays, so every seat
+-- sees them (vector lines are global, like the range circle). Computed once
+-- per board (Movement._board_snapshot / _board_same), not per render. (2)
+-- While that unit is held in Charge mode, the live move preview draws the
+-- swept lane instead of a route (Bridge.charge_preview_compute): green
+-- exactly when the drop would be accepted, red when refused, with the reason
+-- on the hint line and a blocking unit or husk outlined.
+
+--- Ring / outline thickness of the charge aid.
+Bridge.CHARGE_AID_THICKNESS = 0.08
+--- How far (inches) outside an enemy's base its ring sits, so it shows past the base.
+Bridge.CHARGE_AID_RING_GAP = 0.15
+
+--- The classification cache: { uid, gate, board, list } or nil.
+Bridge._charge_aid = nil
+
+---The unit whose charge targets are ringed now, or nil: the active unit, in
+---Charge mode (the plain toggle or an armed Rushdown), while its range circle
+---is up (so every teardown that clears the circle clears the rings), before
+---its charge is committed (`is_charging`), while the live decision is its
+---action menu (round 3: not while the menu waits in the queue), and only for
+---a human seat.
+---@return string|nil
+function Bridge.charge_aid_unit()
+    if State.current_phase ~= "action" or not Phases or Phases._action_mode ~= "charge" then
+        return nil
+    end
+    local act = State.current_activation
+    local mr = Bridge._movement_range
+    if type(act) ~= "table" or not act.unit_id or type(mr) ~= "table" or mr.unit_id ~= act.unit_id then
+        return nil
+    end
+    if act.is_charging then
+        return nil
+    end
+    -- Round 3 (R5): only while the live decision is the unit's own menu -- not
+    -- while it is queued behind another prompt (a reaction, a Cleave pick).
+    local d = State.pending_decision
+    if type(d) ~= "table" or d.type ~= "action_choose_action" then
+        return nil
+    end
+    local unit = State.units and State.units[act.unit_id]
+    if type(unit) ~= "table" or not unit.position then
+        return nil
+    end
+    if State.is_bot and State.is_bot(unit.owner) then
+        return nil
+    end
+    return act.unit_id
+end
+
+---Movement.charge_targets for `uid`, recomputed only when the board changed
+---since the cached answer (positions, health, the activation and its AP, the
+---effect store, terrain -- Movement._board_same).
+---@param uid string
+---@return table[]
+function Bridge._charge_aid_entries(uid)
+    -- Round 2 (F2): the door's pre-target refusal (Single Minded, an armed
+    -- Rushdown that cannot be used, AP) is part of the key -- the board
+    -- snapshot does not see Single Minded's choice or the arm.
+    local okg, gate = pcall(function()
+        return Phases and Phases.charge_door_refusal and Phases.charge_door_refusal(uid, { ap = true }) or nil
+    end)
+    local gate_key = okg and tostring(gate) or "?"
+    local c = Bridge._charge_aid
+    if
+        type(c) == "table"
+        and c.uid == uid
+        and c.gate == gate_key
+        and c.board
+        and Movement._board_same
+        and Movement._board_same(c.board)
+    then
+        return c.list
+    end
+    local ok, list = pcall(Movement.charge_targets, uid)
+    if not ok or type(list) ~= "table" then
+        list = {}
+    end
+    local board = Movement._board_snapshot and Movement._board_snapshot() or false
+    Bridge._charge_aid = { uid = uid, gate = gate_key, board = board, list = list }
+    return list
+end
+
+---The rings for `uid`'s charge targets.
+---@param uid string
+---@return table[] lines
+function Bridge._charge_aid_lines(uid)
+    local lines = {}
+    for _, e in ipairs(Bridge._charge_aid_entries(uid)) do
+        local enemy = State.units and State.units[e.target_id]
+        if type(enemy) == "table" and enemy.position then
+            local x, _, z = Movement.xyz(enemy.position)
+            if type(x) == "number" and type(z) == "number" then
+                local color = (e.status == "ok") and Bridge.MOVE_PREVIEW_COLORS.ok or Bridge.MOVE_PREVIEW_COLORS.refused
+                local r = Movement.to_tts(Movement.base_radius_of(enemy) + Bridge.CHARGE_AID_RING_GAP)
+                table.insert(lines, _circle_outline(x, z, r, Bridge.MOVE_PREVIEW_Y, color, Bridge.CHARGE_AID_THICKNESS))
+            end
+        end
+    end
+    return lines
+end
+
+---Inches as the hint line prints them (the move preview's rounding; its own
+---formatter is declared further down this file).
+local function _aid_fmt(n)
+    if type(n) ~= "number" or n ~= n then
+        return "?"
+    end
+    local rounded = math.floor(n + 0.5)
+    if math.abs(n - rounded) < 0.05 then
+        return tostring(rounded)
+    end
+    return string.format("%.1f", n)
+end
+
+---`out.text` fitted to the hint line's budget (nil stays nil). The caller
+---drops it for a green lane, so the line keeps its usual text.
+---@param out table the compute's result
+---@return string|nil
+local function _charge_lane_text(out)
+    local text = out.text
+    if type(text) == "string" and UI_Engine and UI_Engine._fit and UI_Engine.ATTENTION_HINT_MAX then
+        text = UI_Engine._fit(text, UI_Engine.ATTENTION_HINT_MAX)
+    end
+    return text
+end
+
+---S237: what a charge drop of `uid` at `dest` would do, for the live lane. The
+---charge door's own checks in its order -- the activation gate
+---(Phases.action_gate_refusal, "charge"), an armed charge skill's check, then
+---Phases.charge_drop_verdict (the drag door's pure core, which runs
+---Phases._charge_landing), then the AP the executor spends -- all inside
+---Movement.pure_query, so nothing is written.
+---@param uid string
+---@param dest table {x, y, z}
+---@return table|nil { kind = "charge", state = "ok"|"refused", origin, dest, path, reason, text, blocker_id }
+function Bridge.charge_preview_compute(uid, dest)
+    local unit = State.units and State.units[uid]
+    if not (unit and unit.position and dest and Phases and Phases.charge_drop_verdict) then
+        return nil
+    end
+    local origin = Movement.copy_xyz(unit.position)
+    local out = { kind = "charge", state = "refused", origin = origin, dest = Movement.copy_xyz(dest) }
+    local ok, v = Movement.pure_query(function()
+        -- Round 2: the door's pre-target refusal, shared with the rings.
+        local why = Phases.charge_door_refusal and Phases.charge_door_refusal(uid)
+        if why then
+            return { door = why }
+        end
+        return Phases.charge_drop_verdict(uid, dest)
+    end)
+    if not ok or type(v) ~= "table" then
+        return nil
+    end
+    if v.door then
+        out.reason = v.door
+        out.text = v.door
+    elseif v.stage == "no_speed" then
+        out.reason = v.message
+        out.text = v.message
+    else
+        out.dest = Movement.copy_xyz(v.dest or dest)
+        if v.stage == "too_far" then
+            out.reason = v.message
+            out.text = "Too far: " .. _aid_fmt(v.dist_inches) .. '" of ' .. _aid_fmt(v.max_inches) .. '"'
+        elseif v.stage == "no_candidate" then
+            out.reason = v.message
+            out.text = "No enemy in reach at this landing"
+        elseif v.ok then
+            out.state = "ok"
+            out.target_id = v.target_id
+            if v.stage == "landing" and v.land and v.land.dest then
+                out.dest = Movement.copy_xyz(v.land.dest)
+            end
+            local act = State.current_activation
+            if not act or (tonumber(act.ap) or 0) < (Config.AP_COST_SHIFT or 2) then
+                out.state = "refused"
+                out.reason = "insufficient AP"
+                out.text = "Charge failed: insufficient AP"
+            end
+        else
+            local land = v.land
+            if not land and v.lands then
+                for _, cid in ipairs(v.candidates or {}) do
+                    if v.lands[cid] then
+                        land = v.lands[cid]
+                        break
+                    end
+                end
+            end
+            land = land or { reason = "refused" }
+            out.reason = land.reason
+            if land.path_blocked and land.blocker ~= nil then
+                out.text = "Charge lane blocked by " .. tostring(Movement.display_name_of(land.blocker))
+                local id = land.blocker
+                if (State.units and State.units[id]) or (State.husks and State.husks[id]) then
+                    out.blocker_id = id
+                end
+            else
+                out.text = "Charge refused: " .. tostring(Movement.readable_charge_reason(land.reason))
+            end
+        end
+    end
+    out.path = { origin, out.dest }
+    out.text = _charge_lane_text(out)
+    if out.state == "ok" then
+        out.text = nil
+    end
+    return out
+end
+
+---The lane layer: two lines a base radius either side of the straight line,
+---a base-sized ring at the landing, and a blocking unit / husk outlined.
+---@param p table the live preview
+---@param r table its result
+---@return table[]
+local function _charge_lane_lines(p, r)
+    local color = (r.state == "ok") and Bridge.MOVE_PREVIEW_COLORS.ok or Bridge.MOVE_PREVIEW_COLORS.refused
+    local y = Bridge.MOVE_PREVIEW_Y
+    local unit = State.units and State.units[p.uid]
+    local rt = Movement.to_tts(unit and Movement.base_radius_of(unit) or 0.75)
+    local ox, _, oz = Movement.xyz(r.origin)
+    local dx, _, dz = Movement.xyz(r.dest)
+    local lines = {}
+    local vx, vz = dx - ox, dz - oz
+    local len = math.sqrt(vx * vx + vz * vz)
+    if len > 1e-6 then
+        local nx, nz = -vz / len * rt, vx / len * rt
+        for _, s in ipairs({ 1, -1 }) do
+            table.insert(lines, {
+                points = { { ox + s * nx, y, oz + s * nz }, { dx + s * nx, y, dz + s * nz } },
+                color = color,
+                thickness = Bridge.MOVE_PREVIEW_THICKNESS,
+                rotation = { 0, 0, 0 },
+            })
+        end
+    end
+    table.insert(lines, _circle_outline(dx, dz, rt, y, color, Bridge.MOVE_PREVIEW_THICKNESS * 0.6))
+    local id = r.blocker_id
+    local ent = id ~= nil and ((State.units and State.units[id]) or (State.husks and State.husks[id])) or nil
+    if type(ent) == "table" and ent.position then
+        local bx, _, bz = Movement.xyz(ent.position)
+        -- A unit, or a husk with a standee: its measured base; a standee-less
+        -- husk: the logical 0.4" has_clear_charge_path sweeps it with.
+        local measured = (State.units and State.units[id]) or (ent.guid and ent.guid ~= "")
+        local br = measured and Movement.base_radius_of(ent) or ((Placement and Placement.HUSK_BASE_RADIUS) or 0.4)
+        table.insert(
+            lines,
+            _circle_outline(
+                bx,
+                bz,
+                Movement.to_tts(br + Bridge.CHARGE_AID_RING_GAP),
+                y,
+                Bridge.MOVE_PREVIEW_COLORS.refused,
+                Bridge.CHARGE_AID_THICKNESS
+            )
+        )
+    end
+    return lines
+end
+
+-- ---------------------------------------------------------
+-- S237 round 2 (Part C): the Charge buttons and click-to-charge's lane
+-- ---------------------------------------------------------
+
+--- The Charge buttons' colours: green for a chargeable enemy, the attack Target red otherwise.
+Bridge.CHARGE_BUTTON_OK_COLOR = { 0.15, 0.55, 0.2, 0.9 }
+Bridge.CHARGE_BUTTON_BLOCKED_COLOR = { 0.7, 0.1, 0.1, 0.9 }
+--- Seconds a refused click's red lane stays up (a newer click, a pickup or
+--- leaving Charge mode clears it sooner).
+Bridge.CHARGE_FLASH_REFUSED_S = 4
+--- Extra seconds the glide's green lane outlives the glide itself.
+Bridge.CHARGE_FLASH_TAIL_S = 0.25
+
+--- The click-to-charge lane: { uid, origin, dest, state, blocker_id, gen } or nil.
+Bridge._charge_flash = nil
+Bridge._charge_flash_gen = 0
+
+---Clear the standee buttons when any of them is a Charge button (in Charge
+---mode they are the only ones painted: Bridge.show_attack_target_buttons
+---clears before it paints). A no-op otherwise, so no other picker's buttons
+---are touched.
+function Bridge.clear_charge_buttons()
+    Bridge._charge_buttons_key = nil
+    for _, e in ipairs(Bridge._unit_buttons or {}) do
+        if e.btn_type == "charge" then
+            Bridge.clear_unit_buttons()
+            return
+        end
+    end
+end
+
+--- Which classification the painted Charge buttons show: { uid, list } (the
+--- Bridge._charge_aid_entries table they were painted from) or nil.
+Bridge._charge_buttons_key = nil
+
+---A "Charge" button on every enemy the charge aid rings for `uid` (the same
+---list: Bridge._charge_aid_entries): green on a chargeable one, red on one
+---that is not, the tooltip saying why. When the charge aid is off for `uid`
+---(a bot seat, no Charge mode, or -- round 3, R5 -- the live decision is not
+---this unit's menu) only old Charge buttons are cleared: another picker's
+---buttons are never touched.
+---@param uid string
+function Bridge.show_charge_buttons(uid)
+    if Bridge.charge_aid_unit() ~= uid then
+        Bridge._charge_buttons_key = nil
+        Bridge.clear_charge_buttons()
+        return
+    end
+    local list = {}
+    local entries = Bridge._charge_aid_entries(uid)
+    do
+        for _, e in ipairs(entries) do
+            local u = State.units and State.units[e.target_id]
+            if u then
+                local name = tostring(u.card_name or e.target_id)
+                local ok = e.status == "ok"
+                list[#list + 1] = {
+                    unit_id = e.target_id,
+                    card_name = name,
+                    attack_type = "melee",
+                    label = "Charge",
+                    button_color = ok and Bridge.CHARGE_BUTTON_OK_COLOR or Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
+                    tooltip = ok and ("Charge " .. name) or ("Cannot charge " .. name .. ": " .. tostring(e.reason)),
+                }
+            end
+        end
+    end
+    Bridge.show_attack_target_buttons(list, "charge")
+    Bridge._charge_buttons_key = { uid = uid, list = entries }
+end
+
+---Round 3 (R2, R5): keep the Charge buttons on the classification the rings
+---show -- repainted when it was recomputed (a new list), or when the buttons
+---are missing (a menu promoted from the queue, another picker's clear). One
+---table compare and one short scan on a hit. Called by Bridge._render_overlays
+---while the charge aid is on.
+---@param uid string
+function Bridge._charge_buttons_sync(uid)
+    local entries = Bridge._charge_aid_entries(uid)
+    local k = Bridge._charge_buttons_key
+    if k and k.uid == uid and k.list == entries then
+        if #entries == 0 then
+            return
+        end
+        for _, e in ipairs(Bridge._unit_buttons or {}) do
+            if e.btn_type == "charge" then
+                return
+            end
+        end
+    end
+    Bridge.show_charge_buttons(uid)
+end
+
+---Show a click-to-charge lane from `uid`'s position to `dest`: "ok" (green,
+---while the standee glides there; it outlives the glide by CHARGE_FLASH_TAIL_S)
+---or "refused" (red, CHARGE_FLASH_REFUSED_S, and only while the charge aid is
+---on for `uid`). A newer flash replaces it; Bridge.charge_flash_clear ends it.
+---@param uid string
+---@param dest table {x, y, z}
+---@param state string "ok" | "refused"
+---@param blocker_id string|nil a unit / husk id to outline
+function Bridge.charge_flash(uid, dest, state, blocker_id)
+    local unit = State.units and State.units[uid]
+    if not (unit and unit.position and dest) then
+        return
+    end
+    Bridge._charge_flash_gen = Bridge._charge_flash_gen + 1
+    local gen = Bridge._charge_flash_gen
+    Bridge._charge_flash = {
+        uid = uid,
+        origin = Movement.copy_xyz(unit.position),
+        dest = Movement.copy_xyz(dest),
+        state = state,
+        blocker_id = blocker_id,
+        gen = gen,
+    }
+    local secs = Bridge.CHARGE_FLASH_REFUSED_S
+    if state == "ok" then
+        secs = Bridge._glide_positive(Bridge.PATH_GLIDE_START_PAUSE_S, 0)
+            + Bridge._glide_positive(Bridge.PATH_GLIDE_DURATION_S, 1.5)
+            + Bridge.CHARGE_FLASH_TAIL_S
+    end
+    if Wait and Wait.time then
+        pcall(Wait.time, function()
+            local f = Bridge._charge_flash
+            if f and f.gen == gen then
+                Bridge.charge_flash_clear()
+            end
+        end, secs)
+    end
+    pcall(Bridge._render_overlays)
+end
+
+---End the click-to-charge lane (a no-op, no render, when none is up).
+function Bridge.charge_flash_clear()
+    if Bridge._charge_flash == nil then
+        return
+    end
+    Bridge._charge_flash = nil
+    Bridge._charge_flash_gen = Bridge._charge_flash_gen + 1
+    pcall(Bridge._render_overlays)
+end
+
+---The click-to-charge lane's lines (Bridge._render_overlays). A red lane
+---whose unit is no longer the charge aid's (`aid_uid`: the mode was left, the
+---activation ended) is dropped here.
+---@param aid_uid string|nil Bridge.charge_aid_unit() of this render
+---@return table[]
+function Bridge._charge_flash_lines(aid_uid)
+    local f = Bridge._charge_flash
+    if type(f) ~= "table" then
+        return {}
+    end
+    if f.state ~= "ok" and aid_uid ~= f.uid then
+        Bridge._charge_flash = nil
+        return {}
+    end
+    return _charge_lane_lines({ uid = f.uid }, f)
+end
+
+---Where a refused click's red lane ends, and what to outline: the straight-in
+---landing on `target_id` (Movement.charge_landing_point) when there is one,
+---else the point where the bases touch along the centre line; the blocker is
+---the first unit or husk the swept base meets on the way (terrain: none).
+---@param uid string
+---@param target_id string
+---@return table|nil dest
+---@return string|nil blocker_id
+function Bridge.charge_refused_lane(uid, target_id)
+    local unit = State.units and State.units[uid]
+    local target = State.units and State.units[target_id]
+    if not (unit and unit.position and target and target.position) then
+        return nil, nil
+    end
+    local dest
+    local okp, p = Movement.pure_query(Movement.charge_landing_point, uid, target_id)
+    if okp and type(p) == "table" then
+        dest = p
+    else
+        local ox, oy, oz = Movement.xyz(unit.position)
+        local tx, _, tz = Movement.xyz(target.position)
+        local dx, dz = tx - ox, tz - oz
+        local center = math.sqrt(dx * dx + dz * dz)
+        local touch = Movement.to_tts(Movement.base_radius_of(unit) + Movement.base_radius_of(target))
+        local f = (center > 1e-6) and math.max(0, center - touch) / center or 0
+        dest = { ox + dx * f, oy or 1, oz + dz * f }
+    end
+    local blocker = nil
+    local okb, clear, who = pcall(
+        Movement.has_clear_charge_path,
+        unit.position,
+        dest,
+        Movement.base_radius_of(unit),
+        { [uid] = true, [target_id] = true }
+    )
+    if okb and clear == false and who ~= nil then
+        if (State.units and State.units[who]) or (State.husks and State.husks[who]) then
+            blocker = who
+        end
+    end
+    return dest, blocker
+end
+
 --- The live preview, or nil: { gen, guid, uid, cap, kind, ticks, max_ticks,
 --- last, tick_point, sig, final, result, text }.
 Bridge._move_preview = nil
@@ -7053,15 +7562,17 @@ end
 ---The ONE unit-and-decision gate (the seat gate is main.lua's, which owns
 ---`_drop_owner_ok`). True when `uid` is the standee the live action-phase
 ---door would MOVE on its drop: the active unit at its action menu on a plain
----move (`_action_mode` nil or "move" -- never shift, charge, or a skill /
----spell position pick), or the granted ally of a granted move / granted AP
----move. The second return is the grant's hard cap (nil for a plain move), the
----third which door it is: "active" (the menu's move door, with its own
----pre-checks) or "granted" (the grant pays; no AP or activation gate).
+---move (`_action_mode` nil or "move" -- never shift or a skill / spell
+---position pick), the active unit at its menu in Charge mode (S237: the charge
+---lane; not the granted charge), or the granted ally of a granted move /
+---granted AP move. The second return is the grant's hard cap (nil otherwise),
+---the third which door it is: "active" (the menu's move door, with its own
+---pre-checks), "charge" (the menu's charge door) or "granted" (the grant pays;
+---no AP or activation gate).
 ---@param uid string|nil
 ---@return boolean ok
 ---@return number|nil cap
----@return string|nil kind "active" | "granted"
+---@return string|nil kind "active" | "charge" | "granted"
 function Bridge.move_preview_gate(uid)
     if not uid or State.current_phase ~= "action" or not (State.units and State.units[uid]) then
         return false, nil, nil
@@ -7080,6 +7591,16 @@ function Bridge.move_preview_gate(uid)
             -- doors pass nil to Phases._granted_destination.
             local cap = (d.type == "action_granted_move") and d.context.max_inches or nil
             return true, (type(cap) == "number") and cap or nil, "granted"
+        end
+        return false, nil, nil
+    end
+    -- S237: the active unit in Charge mode at its menu: the live charge lane
+    -- (Bridge.charge_preview_compute). The granted charge (granted_ap_charge)
+    -- is not previewed.
+    if mode == "charge" then
+        local act_c = State.current_activation
+        if d.type == "action_choose_action" and act_c and act_c.unit_id == uid then
+            return true, nil, "charge"
         end
         return false, nil, nil
     end
@@ -7326,6 +7847,9 @@ function Bridge._move_preview_lines()
     if not (r and r.path and #r.path >= 2) then
         return {}
     end
+    if r.kind == "charge" then
+        return _charge_lane_lines(p, r)
+    end
     local color = Bridge.MOVE_PREVIEW_COLORS[r.state] or Bridge.MOVE_PREVIEW_COLORS.refused
     if r.state == "ok" and type(r.hazard) == "number" and r.hazard > 0 and Bridge.MOVE_PREVIEW_COLORS.hazard then
         color = Bridge.MOVE_PREVIEW_COLORS.hazard
@@ -7468,6 +7992,14 @@ end
 
 ---Run one compute (no paint). nil when it threw or had no answer.
 local function _preview_run(p, point, full)
+    if p.kind == "charge" then
+        -- S237: a charge is a straight line: every compute is final (no search).
+        local okc, res = pcall(Bridge.charge_preview_compute, p.uid, point)
+        if okc and res then
+            return res
+        end
+        return nil
+    end
     local ok, result =
         pcall(Bridge.move_preview_compute, p.uid, point, p.cap, { search = full, door = p.kind == "active" })
     if ok and result then
@@ -7486,7 +8018,11 @@ local function _preview_show(p, point, sig, result, final)
         return
     end
     p.result = result
-    p.text = Bridge.move_preview_text(result)
+    if result.kind == "charge" then
+        p.text = result.text
+    else
+        p.text = Bridge.move_preview_text(result)
+    end
     pcall(Bridge._render_overlays)
     Bridge._move_preview_paint_hint()
 end
@@ -7612,8 +8148,13 @@ end
 ---@param guid string
 ---@param uid string
 ---@param cap number|nil the grant's hard cap (Bridge.move_preview_gate's 2nd)
----@param kind string|nil "active" | "granted" (the gate's 3rd); nil = "active"
+---@param kind string|nil "active" | "granted" | "charge" (the gate's 3rd; S237:
+---  "charge" draws the charge lane, Bridge.charge_preview_compute); nil = "active"
 function Bridge.move_preview_start(guid, uid, cap, kind)
+    -- S237 round 2: a drag ends a click-to-charge's red lane.
+    if Bridge._charge_flash and Bridge._charge_flash.state ~= "ok" then
+        Bridge._charge_flash = nil
+    end
     Bridge._move_preview_clear()
     Bridge._move_preview_gen = Bridge._move_preview_gen + 1
     local gen = Bridge._move_preview_gen
@@ -14083,8 +14624,8 @@ Bridge.SPLIT_BUTTON_Z = 0.8
 
 ---Show "Target" buttons (red) on enemy units for attack targeting. An entry marked
 ---`also_ranged` gets two buttons, "Melee" and "Ranged" (S139).
----@param list table[] Array of {unit_id, card_name, attack_type}
----@param btn_type string "attack" or "charge"
+---@param list table[] Array of {unit_id, card_name, attack_type, label?, button_color?, tooltip?}
+---@param btn_type string "attack", "charge" (S237 round 2: the charge aid's buttons), "charge_pick", a skill name ...
 function Bridge.show_attack_target_buttons(list, btn_type)
     local released = Bridge._clear_for_repaint()
     local ok_paint, paint_err = pcall(function()
@@ -14139,14 +14680,16 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                             table.insert(placed, { x = p.x, z = p.z })
                         end)
                     else
+                        -- S237 round 2: an entry may carry its own label, colour
+                        -- and tooltip (the charge aid's "Charge" buttons).
                         paint(
-                            "Target",
+                            entry.label or "Target",
                             "onUnitTargetClick",
                             0,
                             800,
                             150,
-                            (btn_type or "Attack") .. " " .. name,
-                            nil,
+                            entry.tooltip or ((btn_type or "Attack") .. " " .. name),
+                            entry.button_color,
                             Bridge._spread_button_z(obj, placed)
                         )
                     end

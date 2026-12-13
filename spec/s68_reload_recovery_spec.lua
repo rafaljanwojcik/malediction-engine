@@ -1655,8 +1655,11 @@ describe("S68 G36 -- mid-game reload recovery", function()
 
         it("G9. action_charge_pick_target (A*, Q9): only the charger's standee snaps back", function()
             unit("C", "player1", { position = { 0, 1, 0 }, guid = "cguid" })
-            unit("V1", "player2", { position = { 6, 1, 0.9 }, guid = "v1guid" })
-            unit("V2", "player2", { position = { 6, 1, -0.9 }, guid = "v2guid" })
+            -- S237 round 2 (F3): both targets on the traced line, so both landings are
+            -- accepted and the pick is raised (at z = +-0.9 both were flanks: the pick
+            -- offered two targets the charge then refused; the drop now refuses).
+            unit("V1", "player2", { position = { 6, 1, 0.6 }, guid = "v1guid" })
+            unit("V2", "player2", { position = { 6, 1, -0.6 }, guid = "v2guid" })
             activation("C")
             Phases._action_charge_drag("C", { 4.6, 1, 0 })
             assert.are.equal("action_charge_pick_target", pending_type())
