@@ -1344,6 +1344,8 @@ do
             _charge_aid = "cache",
             -- (S237 round 3) which classification the painted Charge buttons show (VM only)
             _charge_buttons_key = "cache",
+            -- (S237 round 4) an armed click-to-charge awaiting Confirm (VM only, never saved)
+            _charge_armed = "cache",
             -- (S237 round 2) a click-to-charge's lane on the table (both seats see it) and its timer generation
             _charge_flash = "public",
             _charge_flash_gen = "public",

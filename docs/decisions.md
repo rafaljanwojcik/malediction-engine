@@ -1542,8 +1542,15 @@ The refused-charge chat line now names a blocking unit by its card name instead 
 
 **Click to charge** (owner, same day). In Charge mode every ringed enemy gets a "Charge" button (green or red, the
 tooltip saying why) in place of the attack Target button; leaving the mode brings the Target buttons back.
-- **A green click charges** at once, no confirm, with the engine's landing: the straight-in one, else one round the
-  target -- the landing the ring was worked out with, checked again at the click (and worked out once more if the
+- **A green click arms; Confirm charges** (owner, round 4: a charge cannot be undone). The first click spends
+  nothing and moves nothing: the green lane and landing ring are held, only that target keeps a button, now
+  "Confirm" (green), and the prompt row reads "Charge <name>?" with Confirm and Cancel in place of End Activation
+  and Undo. Either Confirm runs the same path; a second confirm does nothing. Cancel, a Charge or Shift toggle, the
+  end of the activation, another prompt, picking the charger up, or the board changing so the landing is no longer
+  accepted all cancel and bring back the normal buttons and row. A board change seen only at Confirm arms again on
+  the new landing, or refuses. The armed state lives in the running script only and is never saved. The other seat
+  can neither arm, confirm nor cancel. The charge uses the engine's landing: the straight-in one, else one round
+  the target -- the landing the ring was worked out with, checked again at Confirm (and worked out once more if the
   board moved). A ring or button is green only when that same check accepts its landing, so the two cannot
   disagree. It answers the menu exactly as a drag dropped on that landing, through the same checks. The standee
   glides along the straight line (the bot's glide, 1.5 s), and the green lane and landing ring appear when it starts
@@ -1553,6 +1560,15 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
 - **A red click** spends nothing and leaves the prompt as it was: a red lane toward the enemy (to the straight-in
   landing, else to where the bases would touch), the blocking unit or husk outlined, and the chat line "Cannot
   charge <name>: <reason>". The red lane lasts 4 s, or until the next click, a pickup, or leaving Charge mode.
+- **Plain reasons** (round 4). The ring and button tooltip, the click line and the drag hint say it short: "path
+  blocked by Dead-at-Arms", "no line of sight (Astarian Pathways in the way)", "no room to land (Astarian
+  Pathways)", "already engaged with it", "not enough AP", "out of charge range", "ranged attacks only". The drop's
+  own "Invalid charge: ..." line and the reasons the bot and the agent read are unchanged.
+- **Blockers outlined.** A blocking unit or husk gets a red ring; a blocking terrain piece (in the lane, in the line
+  of sight, or under the landing) gets its footprint outlined in red, in the drag lane and the refused click's lane.
+  Obscuring terrain is named but not outlined (its check does not say which piece).
+- **One button size.** A Charge button is scaled to the size a 0.591" base standee gets, whatever the base (a
+  Thundersteps base: half). The attack Target buttons still grow with the standee.
 - The Charge buttons follow the rings: repainted when the classification changes, gone when Charge mode is left
   (by the Charge or the Shift toggle) and never painted while the menu waits behind another prompt. A Charge button
   is never read as a target by any other picker.

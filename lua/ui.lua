@@ -6547,7 +6547,17 @@ function UI_Decision._show_action_choose_action(d)
     -- Show "Undo Last" only when an undo snapshot is available — saves the
     -- player a click in the common case where there's nothing to revert.
     local undo_label = State.undo_available and "Undo Last" or nil
-    _show_hud_prompt(text, "End Activation", undo_label)
+    -- S237 round 4 (P4): an armed click-to-charge (Bridge.charge_arm) asks
+    -- "Charge <name>?" with Confirm and Cancel in place of End / Undo
+    -- (onDecisionBtn1 / onDecisionBtn2 answer them, seat-gated).
+    local armed = Bridge and Bridge._charge_armed
+    if type(armed) == "table" and armed.decision == d then
+        local t = State.units and State.units[armed.target_id]
+        text = sm_prefix .. mode_prefix .. "Charge " .. tostring(t and t.card_name or armed.target_id) .. "?"
+        _show_hud_prompt(text, "Confirm", "Cancel")
+    else
+        _show_hud_prompt(text, "End Activation", undo_label)
+    end
     -- Show the two mode-toggle buttons. Highlight the active one so the
     -- player can tell which mode their next Drop / Click will use. Hide
     -- them entirely when the unit can't afford the 2-AP cost — entering
@@ -9736,6 +9746,15 @@ function onDecisionBtn1(player)
         return
     end
 
+    -- S237 round 4 (P4): an armed click-to-charge -- btn1 is its Confirm (the
+    -- one confirm path, Phases.charge_confirm), never End Activation.
+    if d.type == "action_choose_action" and Bridge and Bridge._charge_armed and Bridge._charge_armed.decision == d then
+        if Phases and Phases.charge_confirm then
+            Phases.charge_confirm()
+        end
+        return
+    end
+
     -- S151: inside a granted charge / shift mode btn1 reads "Back" -- it
     -- returns to the plain granted prompt (nothing spent), never End.
     if d.type == "action_granted_ap_choose" and d.context and (d.context.charge_mode or d.context.shift_mode) then
@@ -9780,6 +9799,12 @@ function onDecisionBtn2(player)
     end
     local d = State.pending_decision
     if not d then
+        return
+    end
+
+    -- S237 round 4 (P4): an armed click-to-charge -- btn2 is its Cancel, never Undo.
+    if d.type == "action_choose_action" and Bridge and Bridge._charge_armed and Bridge._charge_armed.decision == d then
+        Bridge.charge_disarm()
         return
     end
 

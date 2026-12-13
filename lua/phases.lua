@@ -3622,6 +3622,20 @@ end
 ---@param uid string the active unit
 ---@param target_id string the clicked enemy
 ---@return boolean charged true when the charge was sent to the door
+---S237 round 4 (P4): confirm the armed click-to-charge -- the ONE confirm
+---path, shared by the armed target's "Confirm" standee button (which reaches
+---it through Phases.charge_click) and the prompt row's Confirm (ui.lua
+---onDecisionBtn1). The landing is re-validated now; a confirm with nothing
+---armed (a second confirm after the first) is a no-op.
+---@return boolean charged
+function Phases.charge_confirm()
+    local a = Bridge and Bridge._charge_armed
+    if not a or State.pending_decision ~= a.decision then
+        return false
+    end
+    return Phases.charge_click(a.uid, a.target_id)
+end
+
 ---S237 round 3 (R3): would a click-to-charge on `target_id` landing at
 ---`dest` be accepted? The drag door's own verdict (Phases.charge_drop_verdict)
 ---on `dest` is ok AND names `target_id` among its candidates -- exactly what
@@ -3686,20 +3700,45 @@ function Phases.charge_click(uid, target_id)
             -- Unreachable by construction (the classification marks "ok"
             -- through the same check on the same board); kept so the ring,
             -- the button and the click still agree if it ever happens.
-            e.status, e.reason, e.landing = "blocked", "no landing the charge accepts", nil
+            e.status, e.reason, e.landing = "blocked", "no room to land", nil
         end
         if Bridge.show_charge_buttons then
             pcall(Bridge.show_charge_buttons, uid)
         end
     end
     if e and e.status == "ok" then
+        -- Round 4 (P4, owner: a charge cannot be undone): the first click
+        -- ARMS (nothing spent, the lane held, the button reads "Confirm");
+        -- a click on the armed target (its "Confirm") or the prompt row's
+        -- Confirm (Phases.charge_confirm) runs it. Armed on another landing
+        -- (the board moved and the landing was recomputed): armed again, so
+        -- the lane the player confirms is the one the charge takes.
+        local a = Bridge._charge_armed
+        local same = a
+            and a.uid == uid
+            and a.target_id == target_id
+            and a.decision == d
+            and Movement.distance(a.landing, e.landing) < 1e-6
+        if not same then
+            Bridge.charge_arm(uid, target_id, e.landing)
+            return false
+        end
+        Bridge._charge_armed = nil
+        if Bridge._charge_flash and Bridge._charge_flash.state == "armed" then
+            Bridge._charge_flash = nil
+        end
         -- Round 3 (R1): the green lane is drawn when the standee starts to
         -- move (the `before_move` hook of Phases._action_charge_execute), not
         -- here -- free hits from engaged enemies come first.
         UI_Decision.resolve({ action = "charge", destination = e.landing, click_target = target_id })
         return true
     end
-    local reason = (e and e.reason) or "target out of charge range"
+    -- A refused click cancels an armed charge first (round 4).
+    if Bridge.charge_disarm then
+        Bridge.charge_disarm({ no_render = true })
+    end
+    -- Round 4: the plain wording (the classification's reasons already are).
+    local reason = (e and e.reason) or "out of charge range"
     if printToAll then
         printToAll(
             "Cannot charge " .. tostring(target.card_name or target_id) .. ": " .. tostring(reason),
@@ -3707,9 +3746,9 @@ function Phases.charge_click(uid, target_id)
         )
     end
     if Bridge.charge_refused_lane and Bridge.charge_flash then
-        local dest, blocker = Bridge.charge_refused_lane(uid, target_id)
+        local dest, blocker, terrain = Bridge.charge_refused_lane(uid, target_id)
         if dest then
-            Bridge.charge_flash(uid, dest, "refused", blocker)
+            Bridge.charge_flash(uid, dest, "refused", blocker, terrain)
         end
     end
     return false
@@ -3740,7 +3779,8 @@ function Phases._charge_landing(uid, target_id, dest)
         if Movement.charge_refusal_text then
             why = Movement.charge_refusal_text(validation)
         end
-        return { valid = false, reason = why or "unknown" }
+        -- S237 round 4: a blocking terrain piece's guid, for the charge aid's outline.
+        return { valid = false, reason = why or "unknown", terrain_blocker = validation.blocked_by_terrain }
     end
 
     -- Final-position overlap NUDGE first. Rules §6.4 requires the charger to
@@ -3808,6 +3848,7 @@ function Phases._charge_landing(uid, target_id, dest)
                 -- charge aid's outline and the readable chat line.
                 blocker = landing.blocker,
                 path_blocked = landing.path_blocked,
+                terrain_blocker = landing.terrain_blocker,
             }
         end
     end

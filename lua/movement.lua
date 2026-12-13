@@ -2266,6 +2266,7 @@ end
 ---@param opts table|nil { fly = bool, ignore_units = bool }
 ---@return boolean clear
 ---@return string|nil blocker Unit / husk id, or the terrain card name
+---@return string|nil terrain_guid the blocking terrain piece's guid (S237 round 4)
 function Movement.has_clear_charge_path(origin, dest, charger_radius, exclude_uids, opts)
     exclude_uids = exclude_uids or {}
     local fly = opts and opts.fly or false
@@ -2366,7 +2367,8 @@ function Movement.has_clear_charge_path(origin, dest, charger_radius, exclude_ui
             KIND_TALL_OR_SHORT
         )
         if blocked and entry then
-            return false, entry.card_name or entry.guid
+            -- S237 round 4: the piece's guid rides third (the charge aid's outline).
+            return false, entry.card_name or entry.guid, entry.guid
         end
     end
     return true, nil
@@ -3419,10 +3421,13 @@ function Movement._validate_charge_raw(unit_id, target_id)
         -- S193 (online test, item 4.2): `reason` stays the exact text every
         -- reader matches on; the first blocker of the centre line rides beside
         -- it, and Movement.charge_refusal_text puts it in the player's line.
+        local first = los.blockers and los.blockers[1]
         return {
             valid = false,
             reason = "no line of sight to target",
-            blocked_by = Movement.blocker_name(los.blockers and los.blockers[1]),
+            blocked_by = Movement.blocker_name(first),
+            -- S237 round 4: a terrain piece's guid, for the charge aid's outline.
+            blocked_by_terrain = (type(first) == "table" and first.kind == nil and first.guid) or nil,
         }
     end
 
@@ -3525,6 +3530,7 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
                 valid = false,
                 reason = "destination overlaps obstacle " .. tostring(entry and entry.card_name or ""),
                 blocker = entry and entry.guid or nil,
+                terrain_blocker = entry and entry.guid or nil,
             }
         end
     end
@@ -3536,7 +3542,7 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
         exclude[target_id] = true
     end
     local spotted = (not fly) and target_id ~= nil and Movement.spotter_covers(unit_id, target_id) or false
-    local clear, blocker = Movement.has_clear_charge_path(
+    local clear, blocker, terrain_guid = Movement.has_clear_charge_path(
         unit.position,
         dest,
         charger_radius,
@@ -3552,7 +3558,14 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
         end
         -- S237: `path_blocked` marks the swept-lane clause (the charge aid
         -- outlines a blocking unit / husk only for this one).
-        return { valid = false, reason = reason, blocker = blocker, path_blocked = true }
+        -- Round 4: `terrain_blocker` is the blocking piece's guid (the outline).
+        return {
+            valid = false,
+            reason = reason,
+            blocker = blocker,
+            path_blocked = true,
+            terrain_blocker = terrain_guid,
+        }
     end
     -- Clause 3: never through or past the target, for any charger.
     local target = target_id and State.units[target_id]
@@ -4031,6 +4044,84 @@ function Movement.readable_charge_reason(reason)
     return reason, nil
 end
 
+---S237 round 4 (owner, 2026-12-13): a charge refusal as the player reads it
+----- short and plain, e.g. "path blocked by Dead-at-Arms", "no line of sight
+---(Astarian Pathways in the way)", "no room to land (Astarian Pathways)", "not
+---enough AP". Display only: the charge aid's ring / button tooltip, the
+---click's "Cannot charge <name>: <reason>" line and the drag hint use it. The
+---engine's `reason` fields, the drop's own "Invalid charge: ..." chat line and
+---everything the bot / agent seats read are untouched. A reason not listed
+---here (a skill's own line: "Single Minded: ...", "Rushdown: ...") is shown
+---as it is. Unit / husk ids become card names (Movement.display_name_of).
+---@param reason string|nil
+---@return string|nil text
+---@return string|nil blocker_name the unit / husk / terrain named, if any
+function Movement.plain_charge_reason(reason)
+    if type(reason) ~= "string" then
+        return reason, nil
+    end
+    local function name_of(id)
+        if (State.units and State.units[id]) or (State.husks and State.husks[id]) then
+            return Movement.display_name_of(id)
+        end
+        return id
+    end
+    local r = reason:gsub("^Charge failed: ", ""):gsub("^cannot charge: ", "")
+    local who = r:match("^could not draw straight line to the point you chose %(blocked by (.-)%)$")
+    if who then
+        local n = name_of(who)
+        return "path blocked by " .. n, n
+    end
+    if r == "could not draw straight line to the point you chose" then
+        return "path blocked", nil
+    end
+    who = r:match("^no line of sight to target %(blocked by (.-)%)$")
+    if who then
+        local n = name_of(who)
+        return "no line of sight (" .. n .. " in the way)", n
+    end
+    who = r:match("^destination overlaps obstacle ?(.*)$") or r:match("^destination overlaps (.+)$")
+    if who == "" then
+        return "no room to land", nil
+    end
+    if who then
+        local n = name_of(who)
+        return "no room to land (" .. n .. ")", n
+    end
+    local fixed = {
+        ["no line of sight to target"] = "no line of sight",
+        ["obscured by terrain"] = "no line of sight (Obscuring terrain)",
+        ["would stack on another unit"] = "no room to land",
+        ["no landing the charge accepts"] = "no room to land",
+        ["no legal landing point"] = "no room to land",
+        ["destination off the battlefield"] = "no room to land (table edge)",
+        ["insufficient AP"] = "not enough AP",
+        ["unit can only perform ranged attacks"] = "ranged attacks only",
+        ["unit has no melee stats"] = "no melee attack",
+        ["already engaged with target"] = "already engaged with it",
+        ["target out of charge range"] = "out of charge range",
+    }
+    if fixed[r] then
+        return fixed[r], nil
+    end
+    if r:find("^the landing exceeds 2xSPD") then
+        return "out of charge range", nil
+    end
+    if r:find("^cannot end a charge through or behind the target") then
+        return "would end through or behind it", nil
+    end
+    if r:find("^the landing leaves the traced line of sight") then
+        return "no straight-in landing (a charge cannot flank)", nil
+    end
+    if r:find("^no line of effect to .* from the landing") then
+        return "no line of effect from the landing", nil
+    end
+    if r:find("^the landing is out of melee reach") then
+        return "no landing in reach", nil
+    end
+    return reason, nil
+end
+
 ---S237: the charge range of `unit_id` in inches (rim to rim: 2x effective SPD
 ---plus its melee reach), the bound Movement._validate_charge_raw refuses past
 ---("target out of charge range"); nil for a unit with no speed.
@@ -4102,7 +4193,8 @@ function Movement.charge_targets(unit_id)
                 local check = door and { valid = false, reason = door } or Movement.validate_charge(unit_id, eid)
                 if not check.valid then
                     entry.status = "blocked"
-                    entry.reason = Movement.charge_refusal_text(check) or "refused"
+                    -- Round 4: the plain wording (Movement.plain_charge_reason).
+                    entry.reason = Movement.plain_charge_reason(Movement.charge_refusal_text(check) or "refused")
                     entry.blocker_name = check.blocked_by
                 else
                     local ok, dest, _, why = pcall(Movement.charge_door_landing_any, unit_id, eid)
@@ -4124,7 +4216,7 @@ function Movement.charge_targets(unit_id)
                         entry.landing = dest
                     else
                         entry.status = "blocked"
-                        local text, name = Movement.readable_charge_reason(ok and why or tostring(dest))
+                        local text, name = Movement.plain_charge_reason(ok and why or tostring(dest))
                         entry.reason = text or "no legal landing"
                         entry.blocker_name = name
                     end
