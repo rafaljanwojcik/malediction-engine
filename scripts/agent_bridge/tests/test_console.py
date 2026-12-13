@@ -369,7 +369,8 @@ class TestConsoleRound4(unittest.TestCase):
 
     def test_setup_terrain_and_husk_placement_are_the_agents(self):
         self.assertIn("terrain at", self.opts("turn:placement:terrain_1"))
-        self.assertIn("skip terrain", self.opts("turn:placement:terrain_1"))
+        # S239 (rules 3.2: terrain ends early only by agreement): "skip terrain" only when no legal point exists
+        self.assertNotIn("skip terrain", self.opts("turn:placement:terrain_1"))
         self.assertIn("husk at", self.opts("turn:placement:husks"))
 
     def test_mulligan_and_the_setup_bid_list_every_answer(self):

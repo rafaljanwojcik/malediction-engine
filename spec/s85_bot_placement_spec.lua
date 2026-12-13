@@ -12,7 +12,8 @@
 --           of its pieces are down.
 --   BOT3-p  Terrain policy: spread -- the smallest estimated rim gap to placed
 --           terrain (capped at TERRAIN_GAP_CAP) minus a mild centre pull.
---           "skip terrain" is always the LAST answer.
+--           "skip terrain" is always the LAST answer. (S239: a proposal now;
+--           terrain ends early only by agreement.)
 --   BOT3-q  Husk policy: a planned corner fixed at the bot's first placement
 --           turn (its home side); legal husk points nearest that corner, the
 --           jitters legal too. Corner choice (overturns BOT-j's "the first
@@ -700,6 +701,8 @@ describe("S85 BOT3-o -- which piece", function()
         assert.is_nil(got)
     end)
 
+    -- S239: skip stays last -- under the agreement rule it is a proposal the
+    -- human can cancel by placing (spec/s239_terrain_skip_agreement_spec.lua).
     it("the answers carry the size-order piece, and skip is last", function()
         terrain_turn()
         local answers = Bot.answers(Bot.next_item())
@@ -905,6 +908,9 @@ describe("S85 BOT3-r -- the carry", function()
         assert.is_true(objs.BIG.locked)
     end)
 
+    -- S239: the skip after every refused carry is a PROPOSAL now (rules §3.2:
+    -- terrain ends early only by agreement); the sequence that follows it is in
+    -- spec/s239_terrain_skip_agreement_spec.lua.
     it("F9: every candidate is tried before the bot skips", function()
         terrain_turn()
         local answers = Bot.answers(Bot.next_item())

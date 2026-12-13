@@ -206,6 +206,10 @@ function Placement.reset()
         turn = 1,
         pending_drop = nil,
         skip_request = { p1 = false, p2 = false },
+        -- S239: terrain pieces a seat placed ahead of the sub-stage count
+        -- (answering a skip proposal after it had already placed this
+        -- sub-stage's piece); see Placement._advance_turn.
+        banked = { p1 = 0, p2 = 0 },
         _stage_placements = 0,
         -- Explicit rather than merely absent: `completed` is the reload guard
         -- in Placement.activate, so if reset() ever stopped clearing it a
@@ -329,6 +333,7 @@ function Placement.start()
     State.placement.turn = _first_turn()
     State.placement.pending_drop = nil
     State.placement.skip_request = { p1 = false, p2 = false }
+    State.placement.banked = { p1 = 0, p2 = 0 }
     State.placement._stage_placements = 0
     Placement._set_tts_turn_indicator()
     -- Raise Bridge's four-corner keep-out arcs for the whole placement window
@@ -1174,44 +1179,106 @@ function Placement._stage_index()
     return 1
 end
 
----Number of placements that complete the current stage. For terrain stages
----this is the count of non-skipped players (2 normally, 1 when one player
----has already skipped, 0 when both — though "both skipped" jumps directly to
----husks via request_skip and never reaches this code path).
+---Number of placements that complete the current stage: 4 husks, or one
+---terrain piece per seat. S239: a skip no longer takes a seat out of terrain
+---placement (it is only a proposal, see Placement.request_skip), so a terrain
+---sub-stage always needs both seats' pieces.
 ---@return number
 function Placement._placements_needed_in_stage()
     local stage = State.placement.stage
     if stage == "husks" then
         return 4
     end
-    local sk = State.placement and State.placement.skip_request or {}
-    local active = (sk.p1 and 0 or 1) + (sk.p2 and 0 or 1)
-    return active
+    return 2
 end
 
----Skip past players who have requested to end terrain placement. If the
----given turn-holder has a pending skip flag, return the other player's
----turn number; otherwise return turn unchanged. Caller must independently
----handle the both-skipped case (which advances the stage entirely).
----@param turn number 1 or 2
+---"p1" / "p2" for a turn number or a player key.
+local function _seat_key(x)
+    return (x == 2 or x == "player2" or x == "p2") and "p2" or "p1"
+end
+
+local function _other_key(k)
+    return (k == "p1") and "p2" or "p1"
+end
+
+---Is `stage` one of the terrain sub-stages (not husks, not done, not nil)?
+local function _is_terrain_stage(stage)
+    return type(stage) == "string" and stage ~= "husks" and stage ~= "done"
+end
+
+---How many terrain sub-stages this game has (each seat places one piece per
+---sub-stage): the STAGES entries before "husks".
 ---@return number
-local function _skip_past_skipped(turn)
-    local sk = State.placement and State.placement.skip_request or {}
-    local key = (turn == 2) and "p2" or "p1"
-    if sk[key] then
-        local other = (turn == 1) and 2 or 1
-        local other_key = (other == 2) and "p2" or "p1"
-        if not sk[other_key] then
-            return other
+function Placement._terrain_stage_count()
+    local n = 0
+    for _, s in ipairs(Placement.STAGES) do
+        if s == "husks" or s == "done" then
+            break
         end
+        n = n + 1
     end
-    return turn
+    return n
+end
+
+---S239: has seat `k` ("p1"/"p2") already placed its piece of the current
+---terrain sub-stage? Derived, not stored. With one placement counted, the
+---filled seat is the one NOT holding the turn -- except while the turn holder
+---is answering the other seat's skip proposal: a proposal is made only by the
+---turn holder before it places (its slot open), so then the filled seat is the
+---one answering. (A sub-stage entered with a banked piece counts that piece as
+---the banked seat's, and hands the turn to the other seat: the same shape.)
+---@param k string "p1"|"p2"
+---@return boolean
+function Placement._filled_this_stage(k)
+    local pl = State.placement
+    if (pl._stage_placements or 0) < 1 then
+        return false
+    end
+    local holder = _seat_key(pl.turn)
+    local sk = pl.skip_request or {}
+    local answering = sk[_other_key(holder)] == true
+    if k == holder then
+        return answering
+    end
+    return not answering
+end
+
+---S239: how many terrain pieces seat `pk` has placed so far: one per earlier
+---sub-stage, this sub-stage's if placed, and any piece banked ahead (placed
+---while answering a skip proposal, see Placement._advance_turn).
+---@param pk string "player1"|"player2"
+---@return number
+function Placement.seat_placed(pk)
+    local pl = State.placement
+    local k = _seat_key(pk)
+    local total = Placement._terrain_stage_count()
+    if not (pl and _is_terrain_stage(pl.stage)) then
+        return total
+    end
+    local idx = math.min(Placement._stage_index(), total)
+    local banked = (pl.banked and pl.banked[k]) or 0
+    return (idx - 1) + (Placement._filled_this_stage(k) and 1 or 0) + banked
+end
+
+---S239: may seat `pk` place another terrain piece? False once it has placed
+---one per terrain sub-stage (rules §3.2: "until each player has placed 4
+---pieces") -- reachable only by answering skip proposals with pieces, after
+---which Skip rest is all that seat has left. Husks and everything outside
+---terrain placement: true (no cap here).
+---@param pk string "player1"|"player2"
+---@return boolean
+function Placement.seat_may_place(pk)
+    local pl = State.placement
+    if not (pl and _is_terrain_stage(pl.stage)) then
+        return true
+    end
+    return Placement.seat_placed(pk) < Placement._terrain_stage_count()
 end
 
 ---Advance to the next stage. The roll-off winner starts each terrain
 ---sub-stage; the player who placed *second* in terrain leads the husk stage.
----Skip flags persist across terrain sub-stages — they only reset on the
----terrain → husks transition (where skip semantics no longer apply).
+---S239: a piece banked ahead (Placement._advance_turn) counts as its seat's
+---piece of the new sub-stage, and the turn goes to the seat still owing one.
 function Placement._enter_next_stage()
     local idx = Placement._stage_index()
     local next_stage = Placement.STAGES[idx + 1]
@@ -1219,6 +1286,7 @@ function Placement._enter_next_stage()
     if next_stage == "husks" then
         State.placement.stage = "husks"
         State.placement.skip_request = { p1 = false, p2 = false }
+        State.placement.banked = { p1 = 0, p2 = 0 }
         local first_terrain_turn = _first_turn()
         State.placement.turn = (first_terrain_turn == 1) and 2 or 1
         Placement._set_tts_turn_indicator()
@@ -1230,26 +1298,86 @@ function Placement._enter_next_stage()
         Placement.complete()
     else
         State.placement.stage = next_stage
-        State.placement.turn = _skip_past_skipped(_first_turn())
+        local turn = _first_turn()
+        local banked = State.placement.banked
+        if type(banked) == "table" then
+            local filled = {}
+            for _, k in ipairs({ "p1", "p2" }) do
+                if (banked[k] or 0) > 0 then
+                    banked[k] = banked[k] - 1
+                    filled[k] = true
+                    State.placement._stage_placements = State.placement._stage_placements + 1
+                end
+            end
+            if filled.p1 and filled.p2 then
+                -- Both seats' pieces of this sub-stage are already down.
+                return Placement._enter_next_stage()
+            end
+            if filled[_seat_key(turn)] then
+                turn = (turn == 1) and 2 or 1
+            end
+        end
+        State.placement.turn = turn
         Placement._set_tts_turn_indicator()
         Events.fire("on_placement_stage_change", { stage = next_stage })
     end
 end
 
----Within a stage, has each non-skipped player placed once? Tracked via a
----per-stage counter. Skip flags persist across stages (rules §3.3
----intent: a skip is "I'm done with terrain placement"), so a placement by
----the still-active player does NOT undo the other's skip — the previous
----design reset the flag and re-prompted a player who'd already opted out.
+---S239: a terrain piece placed while the OTHER seat's skip proposal is open
+---cancels the proposal (rules §3.2: terrain ends early only if both players
+---agree) and says so. Returns true when the piece is banked ahead -- the
+---placer had already placed this sub-stage's piece, so this one is its next
+---sub-stage's, and the proposer (who has not placed here yet) gets the turn.
+---@return boolean banked
+---@return boolean cancelled
+local function _cancel_open_proposal()
+    local pl = State.placement
+    if not _is_terrain_stage(pl.stage) then
+        return false, false
+    end
+    local placer = _seat_key(pl.turn)
+    local proposer = _other_key(placer)
+    local sk = pl.skip_request or {}
+    if not sk[proposer] then
+        return false, false
+    end
+    -- Read before the flag is cleared: _filled_this_stage reads the proposal.
+    local placer_filled = Placement._filled_this_stage(placer)
+    pl.skip_request = { p1 = false, p2 = false }
+    if printToAll then
+        local label = (placer == "p1") and "Player 1 (Red)" or "Player 2 (Blue)"
+        printToAll(label .. " placed a piece: terrain placement continues.", { r = 1, g = 1, b = 0.6 })
+    end
+    if not placer_filled then
+        return false, true
+    end
+    pl.banked = type(pl.banked) == "table" and pl.banked or { p1 = 0, p2 = 0 }
+    pl.banked[placer] = (pl.banked[placer] or 0) + 1
+    pl.turn = (pl.turn == 1) and 2 or 1
+    Placement._set_tts_turn_indicator()
+    return true, true
+end
+
+---Within a stage, has each player placed once? Tracked via a per-stage
+---counter. S239 (owner ruling, rules §3.2): a skip is a proposal, never "I'm
+---done" -- the S2x reading that kept a skipper out of every later sub-stage
+---is overruled. A placement answering the other seat's proposal cancels it
+---(_cancel_open_proposal) and alternation goes on as if no skip was asked.
 function Placement._advance_turn()
-    State.placement._stage_placements = (State.placement._stage_placements or 0) + 1
-    local needed = Placement._placements_needed_in_stage()
-    if State.placement._stage_placements < needed then
-        local nxt = (State.placement.turn == 1) and 2 or 1
-        State.placement.turn = _skip_past_skipped(nxt)
-        Placement._set_tts_turn_indicator()
-    else
-        Placement._enter_next_stage()
+    local banked, cancelled = _cancel_open_proposal()
+    if not banked then
+        State.placement._stage_placements = (State.placement._stage_placements or 0) + 1
+        local needed = Placement._placements_needed_in_stage()
+        if State.placement._stage_placements < needed then
+            State.placement.turn = (State.placement.turn == 1) and 2 or 1
+            Placement._set_tts_turn_indicator()
+        else
+            Placement._enter_next_stage()
+        end
+    end
+    if cancelled then
+        -- The banner read the proposal ("... asks to end terrain placement"): repaint it.
+        Events.fire("on_placement_stage_change", { stage = State.placement.stage })
     end
 end
 
@@ -2051,6 +2179,19 @@ function Placement._handle_drop(dropped_obj, player_color)
                     Placement._hide_keepout_lines()
                 end
                 return true
+            end
+            -- S239: a seat that answered skip proposals with pieces until it
+            -- has placed one per sub-stage has no piece left to place (rules
+            -- §3.2: "until each player has placed 4 pieces"), even when its
+            -- tray holds a spare.
+            if not Placement.seat_may_place(current_player) then
+                return Placement._refuse_drop(
+                    guid,
+                    tray_entry.tray_pos,
+                    "You have placed all your terrain pieces. Click Skip rest to end terrain placement.",
+                    Placement._rings_owned_elsewhere(),
+                    player_color
+                )
             end
         end
         -- S85 F6: one pending drop at a time, on any turn. AFTER the ownership
@@ -2885,9 +3026,12 @@ end
 -- Skip on agreement
 -- =========================================================
 
----Request to skip remaining terrain placements. The first skip switches the
----turn so the other player can decide; the second (matching) skip jumps to
----the husks stage. Idempotent on repeat calls from the same player.
+---Request to skip remaining terrain placements (rules §3.2: "If both players
+---agree a piece won't fit, terrain placement ends early"). The first skip is a
+---PROPOSAL: it hands the turn to the other player, who confirms with their own
+---skip (-> husks) or places a piece, which cancels the proposal and play goes
+---on as if it had not been made (S239; Placement._advance_turn). Idempotent on
+---repeat calls from the same player.
 ---@param player "player1"|"player2"
 function Placement.request_skip(player)
     local key = (player == "player2") and "p2" or "p1"
@@ -2900,6 +3044,7 @@ function Placement.request_skip(player)
         State.placement.stage = "husks"
         State.placement._stage_placements = 0
         State.placement.skip_request = { p1 = false, p2 = false }
+        State.placement.banked = { p1 = 0, p2 = 0 }
         -- Duplicate of the terrain → husks transition in _enter_next_stage.
         -- Both writers must read the SAME turn source or they drift.
         local first_terrain = _first_turn()

@@ -749,7 +749,9 @@ PROMPT_HELP = {
     "that unit (no POW bonus; the ally is not exhausted; the spell is not cancelled). Once per enemy activation, used "
     "only by a discard. Send a listed card, or decline (free; 'end all!' declines it)",
     "turn:placement": "place a piece of setup terrain or a husk: a listed point, or any point 'X,Z' (terrain: "
-    "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3), or skip a terrain piece",
+    "'X,Z yaw N'; the engine's placement check judges it, rules 3.2-3.3). Each player places 4 terrain pieces; "
+    "'skip terrain' is listed only when no piece of yours fits, and only proposes to end terrain placement early: "
+    "the opponent must agree (rules 3.2)",
 }
 
 

@@ -17,6 +17,18 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Terrain placement ends early only by agreement** (rules §3.2: "If both players agree a piece won't fit, terrain
+  placement ends early"). Owner, 2026-12-13, after a Hard agent seat skipped after its second piece and sat out
+  while the human placed four: "follow the rulebook". A skip is a proposal: the other seat confirms with its own
+  skip (-> husks) or places a piece, which cancels the proposal ("<seat> placed a piece: terrain placement
+  continues.") and alternation goes on; no seat is ever passed over. A piece placed in answer by a seat that had
+  already placed this sub-stage's piece is banked into the next sub-stage (`State.placement.banked`), so each seat
+  still places one per sub-stage; a seat with all its pieces down has only Skip rest left (the drop is refused).
+  A bot seat proposes only when it has no legal point or every carry it tried was refused at the drop ("skip
+  terrain" stays its last answer, `_placement_answers`, bot.lua); it cannot loop without progress, since the other
+  seat's answering piece changes the board (a fresh search next turn) and a seat with all pieces down can only
+  confirm. An agent seat is offered "skip terrain" only when no point is listed (`AB.options`, agent_view.lua).
+  Overrules the S2x reading "a skip is I'm done" (placement.lua `_advance_turn`).
 - **Online, a reaction window shows the waiting player "Waiting for the other player".** Owner, 2026-12-06, after
   the online test: with no line "it seems as if engine is broken for the player who is waiting". Replaces the S193
   rule that painted nothing (so as not to reveal that a reaction is open). The line is the same for every reaction
@@ -1576,6 +1588,26 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
   (by the Charge or the Shift toggle) and never painted while the menu waits behind another prompt. A Charge button
   is never read as a target by any other picker.
 - A bot's or the agent's charge is unchanged: no buttons for a bot seat, and their `target_id` is still not read.
+
+### Equip aid (2026-12-13)
+
+Owner's request: when a seat picks which unit takes an item, show which units can and why the others cannot.
+
+- **Where.** The two pickers where a human picks the bearer by clicking a unit: the deploy equip picker and
+  Reforge's ally pick. Not Barter or Call to Arms (spell target slots, their own candidate filter and buttons), not
+  the relic claim (its own claim buttons and list), not the attachment swap.
+- **One classification.** `Phases.equip_targets_verdict` gives every own unit a row, "ok" or "blocked" with a plain
+  reason: "engaged with <enemy>", "Clumsy", "already carries <item or relic>". `Phases._get_equip_targets` is built
+  on it and returns the same list as before, so the bot and the agent are unchanged. Reforge adds "more than 6"
+  from <caster>" and "<item> is above <caster>'s rank" (`Phases.reforge_targets_verdict`).
+- **On the table** (human seats only): a green ring and the Target button on each unit that can take it; a red ring
+  and a small red "Why?" button on each one that cannot. "Why?" spends nothing and keeps the prompt; only that seat
+  reads "Cannot equip <item> to <unit>: <reason>", and the enemy a unit is engaged with is outlined in red for 4 s.
+  A bot or agent seat gets the Target buttons only, as before.
+- **Prompt.** "EQUIP — Click a highlighted friendly unit to equip <item> (<n> of <m> can take it), or Cancel";
+  Reforge: "Reforge — equip <item> onto an ally (<n> of <m> can take it)".
+- Rings and buttons go when the prompt is answered, cancelled, or the equip-confirm dialog opens. That dialog's
+  Cancel still returns the card to the hand (deploy) or reopens Reforge's item pick, as before.
 
 ## Dead ends worth not repeating
 

@@ -215,8 +215,8 @@
    "update": 80
   },
   "turn:placement": {
-   "full": 4895,
-   "update": 4895
+   "full": 5053,
+   "update": 5053
   },
   "warding_insight": {
    "full": 11023,
@@ -225,22 +225,22 @@
  },
  "sequences": {
   "v43-player2": {
-   "chars": 353916,
+   "chars": 354089,
    "measured": {
-    "chars": 321741,
-    "per_step": 1961.8,
+    "chars": 321899,
+    "per_step": 1962.8,
     "steps": 164
    },
-   "per_step": 2158.0
+   "per_step": 2159.1
   },
   "v44-player1": {
-   "chars": 130188,
+   "chars": 130361,
    "measured": {
-    "chars": 118352,
-    "per_step": 1643.8,
+    "chars": 118510,
+    "per_step": 1646.0,
     "steps": 72
    },
-   "per_step": 1808.2
+   "per_step": 1810.6
   }
  },
  "types": {
@@ -457,8 +457,8 @@
    "update": 88
   },
   "turn:placement": {
-   "full": 5385,
-   "update": 5385
+   "full": 5559,
+   "update": 5559
   },
   "warding_insight": {
    "full": 12126,
