@@ -6816,6 +6816,19 @@ function Bridge._render_overlays()
         -- Round 2: the Charge buttons go wherever the rings go.
         pcall(Bridge.clear_charge_buttons)
     end
+    -- S240: the equip aid's rings (a human seat's bearer picker) and a "Why?"
+    -- click's outline of an enemy; both end with the picker.
+    local ok_eq, equip_d = pcall(Bridge.equip_aid_decision)
+    if ok_eq and equip_d then
+        local ok_el, eq_lines = pcall(Bridge._equip_aid_lines, equip_d)
+        if ok_el and type(eq_lines) == "table" then
+            for _, ln in ipairs(eq_lines) do
+                table.insert(lines, ln)
+            end
+        end
+    else
+        Bridge._equip_flash = nil
+    end
     -- S237 round 2: a click-to-charge's lane (the glide's, or a refused
     -- click's red one) -- Bridge.charge_flash.
     local ok_flash, flash_lines = pcall(Bridge._charge_flash_lines, aid_uid)
@@ -7727,6 +7740,169 @@ function Bridge.charge_refused_lane(uid, target_id)
         end
     end
     return dest, blocker, terrain
+end
+
+-- ---------------------------------------------------------
+-- S240: the equip aid (owner, 2026-12-13) -- the bearer pickers
+-- ---------------------------------------------------------
+
+--- The decisions whose bearer is picked by clicking a unit, and whose context
+--- carries `equip_aid` rows (Phases.equip_aid_rows).
+Bridge.EQUIP_AID_TYPES = {
+    deploy_equip_target = true,
+    action_select_skill_reforge_target = true,
+}
+--- The "Why?" button: the Charge button's size (Bridge.charge_button_scale) times this.
+Bridge.EQUIP_WHY_SCALE = 0.7
+
+--- A "Why?" click's outline of the enemy a unit is engaged with: { blocker_id, gen } or nil.
+Bridge._equip_flash = nil
+Bridge._equip_flash_gen = 0
+
+---The live bearer picker the equip aid draws for, or nil: the pending decision
+---is one of EQUIP_AID_TYPES with `equip_aid` rows, its equip-confirm dialog is
+---not up (the click that opens it clears the buttons), and the seat is a human
+---one (Charge's gate: not State.is_bot, which an agent seat also is).
+---@return table|nil
+function Bridge.equip_aid_decision()
+    local d = State.pending_decision
+    if type(d) ~= "table" or not Bridge.EQUIP_AID_TYPES[d.type] then
+        return nil
+    end
+    if type(d.context) ~= "table" or type(d.context.equip_aid) ~= "table" then
+        return nil
+    end
+    if UI_Decision and UI_Decision.is_equip_confirm_active and UI_Decision.is_equip_confirm_active() then
+        return nil
+    end
+    if State.is_bot and State.is_bot(d.player_key) then
+        return nil
+    end
+    return d
+end
+
+---Paint a bearer picker's buttons. A human seat: the Target button on each
+---offered unit (`valid`, unchanged) and a small red "Why?" on each blocked row.
+---A bot or agent seat: the offered units' Target buttons only, as before.
+---@param pk string the picking seat
+---@param valid table[] the offered list (the click's own check)
+---@param rows table[] Phases.equip_aid_rows
+---@param btn_type string "equip" | "reforge"
+function Bridge.show_equip_buttons(pk, valid, rows, btn_type)
+    if State.is_bot and State.is_bot(pk) then
+        Bridge.show_attack_target_buttons(valid, btn_type)
+        return
+    end
+    local list = {}
+    for _, e in ipairs(valid or {}) do
+        list[#list + 1] = e
+    end
+    for _, r in ipairs(rows or {}) do
+        local u = State.units and State.units[r.unit_id]
+        if r.status == "blocked" and u then
+            local name = tostring(u.card_name or r.unit_id)
+            list[#list + 1] = {
+                unit_id = r.unit_id,
+                card_name = name,
+                attack_type = "equip_why",
+                label = "Why?",
+                button_color = Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
+                button_scale = Bridge.charge_button_scale(u) * Bridge.EQUIP_WHY_SCALE,
+                tooltip = "Cannot take it: " .. tostring(r.reason),
+            }
+        end
+    end
+    Bridge.show_attack_target_buttons(list, btn_type)
+end
+
+---Redraw the overlays (the rings follow Bridge.equip_aid_decision). Never throws.
+function Bridge.equip_aid_refresh()
+    pcall(Bridge._render_overlays)
+end
+
+---The rings: green round each offered unit, red round each blocked one, and
+---the "Why?" click's outline of an enemy while it lasts.
+---@param d table Bridge.equip_aid_decision()
+---@return table[] lines
+function Bridge._equip_aid_lines(d)
+    local lines = {}
+    local function ring(id, color)
+        local u = State.units and State.units[id]
+        if type(u) == "table" and u.position then
+            local x, _, z = Movement.xyz(u.position)
+            if type(x) == "number" and type(z) == "number" then
+                local r = Movement.to_tts(Movement.base_radius_of(u) + Bridge.CHARGE_AID_RING_GAP)
+                table.insert(lines, _circle_outline(x, z, r, Bridge.MOVE_PREVIEW_Y, color, Bridge.CHARGE_AID_THICKNESS))
+            end
+        end
+    end
+    for _, row in ipairs(d.context.equip_aid) do
+        if type(row) == "table" then
+            ring(
+                row.unit_id,
+                (row.status == "ok") and Bridge.MOVE_PREVIEW_COLORS.ok or Bridge.MOVE_PREVIEW_COLORS.refused
+            )
+        end
+    end
+    local f = Bridge._equip_flash
+    if type(f) == "table" and f.blocker_id then
+        ring(f.blocker_id, Bridge.MOVE_PREVIEW_COLORS.refused)
+    end
+    return lines
+end
+
+---Outline `blocker_id` red for Bridge.CHARGE_FLASH_REFUSED_S (the refused
+---charge click's timer); a newer outline replaces it, the picker's end drops it.
+---@param blocker_id string
+function Bridge.equip_flash(blocker_id)
+    Bridge._equip_flash_gen = Bridge._equip_flash_gen + 1
+    local gen = Bridge._equip_flash_gen
+    Bridge._equip_flash = { blocker_id = blocker_id, gen = gen }
+    if Wait and Wait.time then
+        pcall(Wait.time, function()
+            local f = Bridge._equip_flash
+            if f and f.gen == gen then
+                Bridge._equip_flash = nil
+                Bridge._equip_flash_gen = Bridge._equip_flash_gen + 1
+                pcall(Bridge._render_overlays)
+            end
+        end, Bridge.CHARGE_FLASH_REFUSED_S)
+    end
+    pcall(Bridge._render_overlays)
+end
+
+---A click on a blocked unit's "Why?" button in a bearer picker: nothing is
+---spent and the decision stays pending; the picking seat alone is told why
+---(Bridge.tell), and the enemy a unit is engaged with is outlined a while.
+---@param d table the pending decision
+---@param uid string the clicked unit
+---@return boolean handled true when `uid` is a blocked row of a live equip aid
+function Bridge.equip_why(d, uid)
+    if Bridge.equip_aid_decision() ~= d then
+        return false
+    end
+    for _, e in ipairs((d.context and d.context.valid_targets) or {}) do
+        if type(e) == "table" and e.unit_id == uid then
+            return false
+        end
+    end
+    for _, row in ipairs(d.context.equip_aid) do
+        if type(row) == "table" and row.unit_id == uid and row.status == "blocked" then
+            local u = State.units and State.units[uid]
+            local msg = "Cannot equip "
+                .. tostring(d.context.item_name or "the item")
+                .. " to "
+                .. tostring((u and u.card_name) or row.card_name or uid)
+                .. ": "
+                .. tostring(row.reason)
+            pcall(Bridge.tell, d.player_key, msg, { r = 1, g = 0.7, b = 0.4 })
+            if row.blocker_id then
+                Bridge.equip_flash(row.blocker_id)
+            end
+            return true
+        end
+    end
+    return false
 end
 
 --- The live preview, or nil: { gen, guid, uid, cap, kind, ticks, max_ticks,
@@ -14825,7 +15001,7 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                     local facing = Bridge.button_facing(obj, nil)
                     local name = entry.card_name or entry.unit_id
                     local function paint(label, fn, x, width, font, tip, color, z, scale)
-                        obj.createButton({
+                        local params = {
                             click_function = fn,
                             function_owner = Global,
                             label = label,
@@ -14837,10 +15013,19 @@ function Bridge.show_attack_target_buttons(list, btn_type)
                             color = color or { 0.7, 0.1, 0.1, 0.9 },
                             font_color = { 1, 1, 1 },
                             tooltip = tip,
-                            -- S237 round 4: nil (the button scales with the
-                            -- standee, as ever) except the Charge buttons.
-                            scale = scale,
-                        })
+                        }
+                        -- S237 round 4: only the Charge and "Why?" buttons carry
+                        -- a scale; the rest scale with the standee, as ever.
+                        -- 🔴 LIVE 2026-12-13: `scale = scale` with a nil `scale`
+                        -- inside the constructor reached TTS as a ZERO scale
+                        -- (MoonSharp passes the key), so every Target button
+                        -- was created invisible. Busted cannot see this: in
+                        -- plain Lua a nil field is simply absent. Set the key
+                        -- only when there is a value.
+                        if scale ~= nil then
+                            params.scale = scale
+                        end
+                        obj.createButton(params)
                     end
                     if entry.also_ranged then
                         -- S139 (owner, 2026-11-16): "the button split in two

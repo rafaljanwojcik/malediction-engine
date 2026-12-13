@@ -11967,6 +11967,21 @@ do
                     at = at + 1
                 end
             end
+            -- S239 (owner ruling, rules §3.2: terrain ends early only when both players agree a piece won't fit):
+            -- "skip terrain" only when no legal point is offered (the bot's own or the spread's)
+            local has_point = false
+            for _, a in ipairs(list) do
+                if type(a) == "table" and type(a.point) == "table" then
+                    has_point = true
+                end
+            end
+            if has_point then
+                for i = #list, 1, -1 do
+                    if type(list[i]) == "table" and list[i].label == "skip terrain" then
+                        table.remove(list, i)
+                    end
+                end
+            end
         end
         AB.C.answers = list
         AB.cur.list = list

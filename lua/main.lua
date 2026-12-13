@@ -2890,6 +2890,10 @@ function onUnitTargetClick(obj, color, _alt, ranged)
     -- UI_Decision.resolve_equip_confirm is what eventually resolves it
     -- with {target_id, confirmed=true} or "cancel".
     if d.type == "deploy_equip_target" then
+        -- S240 (equip aid): a blocked unit's "Why?" says why and spends nothing.
+        if Bridge and Bridge.equip_why and Bridge.equip_why(d, uid) then
+            return
+        end
         local valid = (d.context and d.context.valid_targets) or {}
         for _, entry in ipairs(valid) do
             if entry.unit_id == uid then
@@ -2898,6 +2902,10 @@ function onUnitTargetClick(obj, color, _alt, ranged)
                 end
                 if UI_Decision and UI_Decision.show_equip_confirm then
                     UI_Decision.show_equip_confirm(d.player_key, d.context.item_name, uid, d.context.card_obj)
+                    -- S240: the rings go with the buttons while the dialog is up.
+                    if Bridge and Bridge.equip_aid_refresh then
+                        Bridge.equip_aid_refresh()
+                    end
                 else
                     UI_Decision.resolve({ target_id = uid, confirmed = true })
                 end
@@ -3106,6 +3114,10 @@ function onUnitTargetClick(obj, color, _alt, ranged)
     -- decision stays alive (§51 pattern; resolving early clears
     -- pending_decision and freezes the confirm dialog).
     if d.type == "action_select_skill_reforge_target" then
+        -- S240 (equip aid): a blocked unit's "Why?" says why and spends nothing.
+        if Bridge and Bridge.equip_why and Bridge.equip_why(d, uid) then
+            return
+        end
         local valid = (d.context and d.context.valid_targets) or {}
         for _, entry in ipairs(valid) do
             if entry.unit_id == uid then
@@ -3114,6 +3126,10 @@ function onUnitTargetClick(obj, color, _alt, ranged)
                 end
                 if UI_Decision and UI_Decision.show_equip_confirm then
                     UI_Decision.show_equip_confirm(d.player_key, d.context.item_name, uid, nil)
+                    -- S240: the rings go with the buttons while the dialog is up.
+                    if Bridge and Bridge.equip_aid_refresh then
+                        Bridge.equip_aid_refresh()
+                    end
                 else
                     UI_Decision.resolve({ target_id = uid, confirmed = true })
                 end

@@ -750,36 +750,43 @@ describe("Placement", function()
             assert.is_true(fired)
         end)
 
-        it("skip persists across terrain stages — the skipped player is not re-prompted", function()
+        -- S239 FLIPPED (owner ruling, rules §3.2: terrain ends early only by
+        -- agreement): a skip is a proposal. The three examples below pinned the
+        -- overruled "a skip is I'm done" reading (the skipper passed over for the
+        -- rest of terrain); they now pin the agreement rule.
+        -- spec/s239_terrain_skip_agreement_spec.lua covers the rest.
+        it("a placement answering a skip cancels it — the proposer is prompted again", function()
             State.placement.stage = "terrain_size_large"
             State.initiative = "player1" -- S66 (G8): the alias is gone
             State.placement.turn = 1
             State.placement._stage_placements = 0
-            Placement.request_skip("player1") -- p1 flagged, turn → 2
+            Placement.request_skip("player1") -- p1 proposes, turn → 2
             assert.is_true(State.placement.skip_request.p1)
-            -- p2 places (alone): turn should NOT bounce back to p1.
+            -- p2 places instead of confirming: the turn comes back to p1.
             Placement._advance_turn()
-            assert.is_true(State.placement.skip_request.p1, "p1 skip flag should persist")
-            assert.are.equal(2, State.placement.turn, "turn stays with p2 — p1 has skipped")
+            assert.is_false(State.placement.skip_request.p1, "the placement cancelled the proposal")
+            assert.are.equal(1, State.placement.turn, "p1 places its piece of this sub-stage")
         end)
 
-        it("placement does not undo a pending skip-rest", function()
+        it("placement undoes a pending skip-rest", function()
             State.placement.stage = "terrain_size_large"
             State.placement.turn = 1
             Placement.request_skip("player1") -- p1 flagged, turn → 2
             assert.is_true(State.placement.skip_request.p1)
             Placement._advance_turn() -- p2 places
-            assert.is_true(State.placement.skip_request.p1, "skip persists")
+            assert.is_false(State.placement.skip_request.p1, "no skip survives the other seat's placement")
         end)
 
-        it("when only one player skipped, each terrain stage needs only one placement", function()
+        it("after a cancelled skip, each terrain stage still needs both players' pieces", function()
             local first_stage = Placement.STAGES[1]
             State.placement.stage = first_stage
             State.placement.turn = 1
-            Placement.request_skip("player1") -- p1 done with terrain
-            -- Now p2 places at stage 1 → stage should advance to whatever STAGES[2] is.
+            Placement.request_skip("player1") -- p1 proposes
+            -- p2 places at stage 1: the stage stays until p1 has placed too.
             Placement._advance_turn()
-            assert.are_not_equal(first_stage, State.placement.stage)
+            assert.are.equal(first_stage, State.placement.stage)
+            Placement._advance_turn() -- p1 places
+            assert.are.equal(Placement.STAGES[2], State.placement.stage)
         end)
     end)
 

@@ -6438,6 +6438,16 @@ function UI_Decision._show_deploy_equip_select(d)
     _show_hud_prompt(text, "Done Equipping", btn2)
 end
 
+---S240: the bearer pickers' counts -- the offered units, and every row the
+---equip aid shows (at least the offered ones).
+---@param ctx table the decision's context
+---@return integer n, integer m
+function UI_Decision._equip_aid_counts(ctx)
+    local n = type(ctx.valid_targets) == "table" and #ctx.valid_targets or 0
+    local m = type(ctx.equip_aid) == "table" and #ctx.equip_aid or 0
+    return n, math.max(n, m)
+end
+
 function UI_Decision._show_deploy_equip_target(d)
     local ctx = d.context or {}
     local item = ctx.item_name or "item"
@@ -6446,7 +6456,18 @@ function UI_Decision._show_deploy_equip_target(d)
     -- which units qualify.
     -- C#7 took the "(P1)" with the parentheses: unlike the DEPLOY prompts they
     -- held nothing but the seat, so what is left is the bare screaming name.
-    local text = "EQUIP — Click a highlighted friendly unit to equip " .. item .. ", or Cancel"
+    -- S240 (equip aid): "(n of m can take it)" -- n the offered units, m every
+    -- own unit the aid rings (blocked ones carry a "Why?" button). Widest item
+    -- name (Vengeance and Retribution) at "10 of 10": 2 lines at 426px
+    -- (410.1 / 266.9px, ui_spec's Arial metrics).
+    local n, m = UI_Decision._equip_aid_counts(ctx)
+    local text = "EQUIP — Click a highlighted friendly unit to equip "
+        .. item
+        .. " ("
+        .. n
+        .. " of "
+        .. m
+        .. " can take it), or Cancel"
     _show_hud_prompt(text, "Cancel", nil)
 end
 
@@ -7102,8 +7123,14 @@ function UI_Decision._show_action_select_skill_reforge_target(d)
     local ctx = d.context or {}
     local skill_name = ctx.skill_name or "Reforge"
     local item_name = ctx.item_name or "?"
-    local count = ctx.valid_targets and #ctx.valid_targets or 0
-    _show_hud_prompt(skill_name .. " — equip " .. item_name .. " onto an ally (" .. count .. " valid)", "Cancel", nil)
+    -- S240 (equip aid): counted as the deploy equip picker counts. Widest item
+    -- name at "10 of 10": 2 lines at 426px (414.0 / 68.5px).
+    local n, m = UI_Decision._equip_aid_counts(ctx)
+    _show_hud_prompt(
+        skill_name .. " — equip " .. item_name .. " onto an ally (" .. n .. " of " .. m .. " can take it)",
+        "Cancel",
+        nil
+    )
 end
 
 ---HUD prompt + picker popup for Necromancy's card pick (S24 Stage 7). Lists
@@ -10381,6 +10408,19 @@ function UI_Decision._show_placement_stage_banner()
         local k = (Placement and Placement._stage_index and Placement._stage_index()) or 1
         local total = (Placement and Placement._terrain_count) or 4
         label = "Place a terrain piece (" .. k .. " of " .. total .. ")"
+        -- S239: the other seat's skip is a proposal this seat answers (rules
+        -- §3.2: terrain ends early only by agreement).
+        local sk = State.placement.skip_request or {}
+        local other_key = (turn == 2) and "p1" or "p2"
+        if sk[other_key] then
+            local may = not (Placement and Placement.seat_may_place) or Placement.seat_may_place(_current_prompt_owner)
+            if may then
+                label = "Your opponent asks to end terrain placement: click Skip rest to agree, or place a piece"
+            else
+                label =
+                    "Your opponent asks to end terrain placement and you have placed all your pieces: click Skip rest"
+            end
+        end
         _show_hud_prompt(label, "Skip rest", nil)
     end
     -- S193 (2.3): the turn strip follows the placing seat

@@ -10978,6 +10978,11 @@ do
         if n_placed >= ((Placement and Placement.PIECES_PER_PLAYER) or 4) then
             return nil
         end
+        -- S239: the engine's own count (pieces answering a skip proposal are banked ahead): none once the seat has
+        -- placed one per terrain sub-stage
+        if Placement and Placement.seat_may_place and not Placement.seat_may_place(pk) then
+            return nil
+        end
         table.sort(list, function(a, b)
             local sa, sb = a.size_area or -1, b.size_area or -1
             if sa ~= sb then
@@ -22663,9 +22668,18 @@ do
         end
         if item.stage ~= "husks" then
             -- S85 BOT3-n/o/p (overturns BOT-j's "the bot skips"): carry the
-            -- size-order piece to the best spread points; "skip terrain" is the
-            -- LAST answer, reached only when every carry was refused or no
-            -- piece / point exists, so the bot never sticks on terrain.
+            -- size-order piece to the best spread points.
+            -- S239 (owner ruling, rules §3.2: terrain ends early only when both
+            -- players agree a piece won't fit): "skip terrain" -- a proposal,
+            -- or the agreement to the other seat's -- stays the LAST answer: the
+            -- driver reaches it only when no piece / legal point exists or every
+            -- carry was refused at the drop, never while an untried point is
+            -- left. With a point, the bot places first, which also cancels an
+            -- open proposal of the other seat's. A proposal costs the other seat
+            -- nothing: its placement cancels it, and the next bot turn is a new
+            -- item (one more terrain piece in the key) with a fresh search.
+            -- (The agent seat's option list drops it while any point is
+            -- offered: agent_view.lua AB.options.)
             local out = {}
             local guid = Bot.terrain_piece(pk)
             if guid then

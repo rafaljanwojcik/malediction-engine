@@ -6449,6 +6449,24 @@ end
 ---@param range_inches number|nil Defaults to 6
 ---@return table[] Array of {unit_id, card_name, attack_type = "reforge"}
 function Phases._get_reforge_targets(caster_id, item_name, range_inches)
+    local out = {}
+    for _, row in ipairs(Phases.reforge_targets_verdict(caster_id, item_name, range_inches)) do
+        if row.status == "ok" then
+            table.insert(out, { unit_id = row.unit_id, card_name = row.card_name, attack_type = "reforge" })
+        end
+    end
+    return out
+end
+
+---S240 (equip aid): Phases.equip_targets_verdict's rows for Reforge -- its
+---"ok" rows are exactly Phases._get_reforge_targets' list (built on this). Two
+---more reasons on top of the equip ones: out of Reforge's range of the caster,
+---and an item above the caster's rank.
+---@param caster_id string
+---@param item_name string
+---@param range_inches number|nil Defaults to 6
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?}
+function Phases.reforge_targets_verdict(caster_id, item_name, range_inches)
     range_inches = range_inches or 6
     local caster = State.units[caster_id]
     if not caster then
@@ -6456,14 +6474,32 @@ function Phases._get_reforge_targets(caster_id, item_name, range_inches)
     end
     local item_card = CARD_DB and CARD_DB[item_name]
     local item_rank = item_card and _EQUIP_RANK_ORDER[item_card.rank]
+    local caster_name = tostring(caster.card_name or caster_id)
+    local range_text = (range_inches == math.floor(range_inches)) and tostring(math.floor(range_inches))
+        or tostring(range_inches)
     -- No opts.deploy_phase (D6). Reforge is an ACTION-phase skill, and
     -- `deployed_this_round` is still true for everything deployed this round —
     -- passing the flag here would let Reforge equip engaged units, which the
     -- FAQ allows only for an attachment played during the deploy phase itself.
-    local base = Phases._get_equip_targets(caster.owner, item_name)
+    local base = Phases.equip_targets_verdict(caster.owner, item_name)
     local out = {}
     for _, entry in ipairs(base) do
-        if Movement and Movement.is_within and Movement.is_within(caster_id, entry.unit_id, range_inches) then
+        local row = {
+            unit_id = entry.unit_id,
+            card_name = entry.card_name,
+            status = entry.status,
+            reason = entry.reason,
+            blocker_id = entry.blocker_id,
+        }
+        table.insert(out, row)
+        local within = row.status == "ok"
+            and Movement
+            and Movement.is_within
+            and Movement.is_within(caster_id, entry.unit_id, range_inches)
+        if row.status == "ok" and not within then
+            row.status = "blocked"
+            row.reason = "more than " .. range_text .. '" from ' .. caster_name
+        elseif row.status == "ok" then
             -- Reforge's rank rule (skills.lua:967): item_rank ≤ unit_rank.
             -- Only enforced when BOTH cards map into Config.RANK_ORDER — a
             -- missing or unrecognised rank skips the check (the shape the
@@ -6484,8 +6520,9 @@ function Phases._get_reforge_targets(caster_id, item_name, range_inches)
             if item_rank and unit_rank then
                 allow = unit_rank >= item_rank
             end
-            if allow then
-                table.insert(out, { unit_id = entry.unit_id, card_name = entry.card_name, attack_type = "reforge" })
+            if not allow then
+                row.status = "blocked"
+                row.reason = tostring(item_name) .. " is above " .. caster_name .. "'s rank"
             end
         end
     end
@@ -6611,7 +6648,12 @@ function Phases._prompt_skill_reforge_target(uid, skill_name, item_name)
         return
     end
 
-    if Bridge and Bridge.show_attack_target_buttons then
+    -- S240 (equip aid): the same rings and "Why?" buttons as the deploy equip
+    -- picker, with Reforge's own reasons (range, rank).
+    local aid_rows = Phases.equip_aid_rows(valid_targets, Phases.reforge_targets_verdict(uid, item_name, range))
+    if Bridge and Bridge.show_equip_buttons then
+        Bridge.show_equip_buttons(owner, valid_targets, aid_rows, "reforge")
+    elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(valid_targets, "reforge")
     end
 
@@ -6624,10 +6666,15 @@ function Phases._prompt_skill_reforge_target(uid, skill_name, item_name)
             skill_name = skill_name,
             item_name = item_name,
             valid_targets = valid_targets,
+            equip_aid = aid_rows,
         },
         callback = function(choice)
             if Bridge and Bridge.clear_unit_buttons then
                 Bridge.clear_unit_buttons()
+            end
+            -- S240: the rings and an enemy's outline go with the prompt.
+            if Bridge and Bridge.equip_aid_refresh then
+                Bridge.equip_aid_refresh()
             end
             if choice == "cancel" or not choice then
                 Phases._action_mode = nil
@@ -6879,6 +6926,9 @@ function Phases._prompt_skill_reforge_target(uid, skill_name, item_name)
             end)
         end,
     })
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
+    end
 end
 
 -- =========================================================
@@ -13835,12 +13885,74 @@ end
 ---@return string|nil reason why the list is empty, when the ITEM is the reason
 function Phases._get_equip_targets(pk, item_name, opts)
     local out = {}
+    local rows, reason = Phases.equip_targets_verdict(pk, item_name, opts)
+    for _, row in ipairs(rows) do
+        if row.status == "ok" then
+            table.insert(out, { unit_id = row.unit_id, card_name = row.card_name, attack_type = "equip" })
+        end
+    end
+    return out, reason
+end
+
+---The attachments on `list` that fill the slot `item_name` needs (the relic
+---slot for a relic, the item slot otherwise), named for "already carries".
+---Split exactly the way _slot_counts splits them.
+---@param item_name string
+---@param list string[]|nil
+---@return string
+local function _slot_holder_names(item_name, list)
+    local card = CARD_DB and CARD_DB[item_name]
+    local want_relic = ((card and card.card_type) or "attachment") == "relic"
+    local names = {}
+    for _, att_name in ipairs(list or {}) do
+        local att = CARD_DB and CARD_DB[att_name]
+        local is_relic = (att and att.card_type == "relic") and true or false
+        if is_relic == want_relic then
+            names[#names + 1] = tostring(att_name)
+        end
+    end
+    if #names == 0 then
+        return "as much as it can hold"
+    end
+    return table.concat(names, " and ")
+end
+
+---The enemy `uid` is engaged with (the first, by id) and its card name, or nil.
+---@param uid string
+---@return string|nil blocker_id
+---@return string|nil name
+local function _equip_engaged_blocker(uid)
+    if not (Engagement and Engagement.get_engaged_enemies) then
+        return nil, nil
+    end
+    local ok, list = pcall(Engagement.get_engaged_enemies, uid)
+    if not ok or type(list) ~= "table" or list[1] == nil then
+        return nil, nil
+    end
+    local enemy = State.units and State.units[list[1]]
+    return list[1], tostring((enemy and enemy.card_name) or list[1])
+end
+
+---S240 (equip aid, owner 2026-12-13): every own unit on the battlefield as a
+---row for the bearer picker -- `status` "ok" (Phases._get_equip_targets lists
+---it) or "blocked" with a plain `reason` the seat reads: "engaged with <enemy>"
+---(`blocker_id` = that enemy), "Clumsy", "already carries <item or relic>".
+---The checks are _get_equip_targets' own (that function is built on this one),
+---in its order, so the "ok" rows are exactly the list it has always returned.
+---A dead item returns no rows and the reason, as _get_equip_targets does.
+---@param pk string
+---@param item_name string
+---@param opts table|nil { deploy_phase = boolean } -- see _get_equip_targets
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?}
+---@return string|nil reason why there are no rows, when the ITEM is the reason
+function Phases.equip_targets_verdict(pk, item_name, opts)
+    local rows = {}
     local item_card = CARD_DB and CARD_DB[item_name]
     if not item_card then
-        return out
+        return rows
     end
     if _dead_attachment(item_name) then
-        return out, UNIMPLEMENTED_REASON
+        return rows, UNIMPLEMENTED_REASON
     end
     local deploy_phase = (opts and opts.deploy_phase) == true
 
@@ -13852,12 +13964,60 @@ function Phases._get_equip_targets(pk, item_name, opts)
                 engaged = Engagement.is_engaged(uid) and true or false
             end
             local engagement_ok = (not engaged) or (deploy_phase and unit.deployed_this_round == true)
-            if engagement_ok and not _equip_has_skill(uid, unit, "Clumsy") and _has_slot_for(uid, unit, item_name) then
-                table.insert(out, { unit_id = uid, card_name = unit.card_name, attack_type = "equip" })
+            local row = { unit_id = uid, card_name = unit.card_name, status = "ok" }
+            if not engagement_ok then
+                local blocker_id, blocker_name = _equip_engaged_blocker(uid)
+                row.status = "blocked"
+                row.reason = "engaged with " .. (blocker_name or "an enemy")
+                row.blocker_id = blocker_id
+            elseif _equip_has_skill(uid, unit, "Clumsy") then
+                row.status = "blocked"
+                row.reason = "Clumsy"
+            elseif not _has_slot_for(uid, unit, item_name) then
+                row.status = "blocked"
+                row.reason = "already carries " .. _slot_holder_names(item_name, unit.attachments)
             end
+            table.insert(rows, row)
         end
     end
-    return out
+    return rows
+end
+
+---S240: the rows a bearer picker shows -- every verdict row, its status taken
+---from the list the picker actually offers (`valid`: a unit on it is "ok", any
+---other is "blocked" with the verdict's reason). Built from `valid` so the
+---Target buttons and the click's own check never disagree.
+---@param valid table[] the offered list ({unit_id, ...})
+---@param verdict table[] Phases.equip_targets_verdict / reforge_targets_verdict rows
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?}
+function Phases.equip_aid_rows(valid, verdict)
+    local offered = {}
+    for _, e in ipairs(valid or {}) do
+        if type(e) == "table" and e.unit_id ~= nil then
+            offered[e.unit_id] = true
+        end
+    end
+    local rows = {}
+    local seen = {}
+    for _, e in ipairs(valid or {}) do
+        if type(e) == "table" and e.unit_id ~= nil and not seen[e.unit_id] then
+            seen[e.unit_id] = true
+            rows[#rows + 1] = { unit_id = e.unit_id, card_name = e.card_name, status = "ok" }
+        end
+    end
+    for _, r in ipairs(verdict or {}) do
+        if type(r) == "table" and r.unit_id ~= nil and not seen[r.unit_id] and not offered[r.unit_id] then
+            seen[r.unit_id] = true
+            rows[#rows + 1] = {
+                unit_id = r.unit_id,
+                card_name = r.card_name,
+                status = "blocked",
+                reason = r.reason or "cannot take it",
+                blocker_id = r.blocker_id,
+            }
+        end
+    end
+    return rows
 end
 
 -- =========================================================
@@ -14690,7 +14850,14 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
         return
     end
 
-    if Bridge and Bridge.show_attack_target_buttons then
+    -- S240 (equip aid): every own unit as a row -- the offered ones "ok", the
+    -- rest "blocked" with the reason -- for a human seat's rings and "Why?"
+    -- buttons (Bridge.show_equip_buttons paints only `valid` for a bot seat).
+    local aid_rows =
+        Phases.equip_aid_rows(valid, (Phases.equip_targets_verdict(pk, item_name, { deploy_phase = true })))
+    if Bridge and Bridge.show_equip_buttons then
+        Bridge.show_equip_buttons(pk, valid, aid_rows, "equip")
+    elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(valid, "equip")
     end
 
@@ -14701,10 +14868,15 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
             item_name = item_name,
             valid_targets = valid,
             card_obj = card_obj,
+            equip_aid = aid_rows,
         },
         callback = function(choice)
             if Bridge and Bridge.clear_unit_buttons then
                 Bridge.clear_unit_buttons()
+            end
+            -- S240: the rings and an enemy's outline go with the prompt.
+            if Bridge and Bridge.equip_aid_refresh then
+                Bridge.equip_aid_refresh()
             end
             if choice == "cancel" or not choice then
                 _return_attachment_to_hand(pk, card_obj)
@@ -14745,6 +14917,9 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
             Phases._prompt_deploy_equip(pk)
         end,
     })
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
+    end
 end
 
 ---Commit an equip: remove from hand, debit echo, equip via EffectRegistry,
