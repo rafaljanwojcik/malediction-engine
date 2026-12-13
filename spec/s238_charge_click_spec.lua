@@ -1307,3 +1307,115 @@ describe("S238 Q. arm, then confirm (round 4, P4)", function()
         assert.is_nil(tostring(saved):find("charge_armed", 1, true))
     end)
 end)
+
+-- ======================================================================
+describe("S238 L. the click prefers base contact (round 5)", function()
+    local function rim_gap(p, tid)
+        local t = State.units[tid]
+        local dx, dz = p[1] - t.position[1], p[3] - t.position[3]
+        return Movement.to_inches(math.sqrt(dx * dx + dz * dz)) - 0.5 - 0.5
+    end
+
+    it(
+        "L1. contact blocked straight in, reachable round the side: the click arms contact; the bot path is unchanged",
+        function()
+            charge_menu()
+            card_unit("T", "player2", FOE, { 7, 1, 0 })
+            -- An ally of the charger stands where the straight-in contact landing would be.
+            card_unit("Y", "player1", SCREEN, { 6.2, 1, 0.95 })
+            local _, d0, flank0 = Movement.pure_query(function()
+                return Movement.charge_door_landing_any("A", "T")
+            end)
+            assert.is_table(d0, "PRECONDITION: the default search finds a landing")
+            local default_gap = rim_gap(d0, "T")
+            assert.is_true(
+                default_gap > 0.5,
+                "PRECONDITION: the default (bot) landing is a reach stop: " .. default_gap
+            )
+            assert.is_nil(flank0, "the default stays the straight-in reach stop")
+            local e = by_target(Bridge._charge_aid_entries("A")).T
+            assert.are.equal("ok", e.status)
+            assert.is_true(
+                rim_gap(e.landing, "T") <= 0.06,
+                "the click's landing is base contact: " .. rim_gap(e.landing, "T")
+            )
+            onUnitTargetClick(objects.standee_T, "Red")
+            local a = Bridge._charge_armed
+            assert.truthy(a, "armed")
+            assert.is_true(rim_gap(a.landing, "T") <= 0.06)
+            onUnitTargetClick(objects.standee_T, "Red")
+            assert.are.equal(1, #runs)
+            assert.is_true(rim_gap(runs[1].dest, "T") <= 0.06)
+            -- The bot's function, called as the bot calls it, still returns the reach stop.
+            local _, d1 = Movement.pure_query(function()
+                return Movement.charge_door_landing_any("A", "T")
+            end)
+            assert.is_near(d0[1], d1[1], 1e-9)
+            assert.is_near(d0[3], d1[3], 1e-9)
+        end
+    )
+
+    it("L2. no base contact anywhere: armed on the reach stop; the prompt stays 'Charge <name>?'", function()
+        local attrs = {}
+        _G.UI.setAttribute = function(id, attr, value)
+            attrs[id .. "." .. attr] = value
+        end
+        charge_menu()
+        State.pending_decision.context.mode = "charge"
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        -- Six allies of the charger ring the target: every contact point is taken.
+        for k, deg in ipairs({ 30, 90, 150, 210, 270, 330 }) do
+            local a = math.rad(deg)
+            card_unit("R" .. k, "player1", SCREEN, { 7 + math.cos(a) * 1.6, 1, math.sin(a) * 1.6 })
+        end
+        local e = by_target(Bridge._charge_aid_entries("A")).T
+        assert.are.equal("ok", e.status, tostring(e.reason))
+        assert.is_true(rim_gap(e.landing, "T") > 0.5, "a reach stop: " .. rim_gap(e.landing, "T"))
+        onUnitTargetClick(objects.standee_T, "Red")
+        assert.truthy(Bridge._charge_armed)
+        assert.are.equal("[CHARGE MODE] | Charge " .. FOE .. "?", attrs["enginePromptText.text"])
+    end)
+
+    it("L3. the verdicts do not change: ok iff the default search finds an accepted landing (a sweep)", function()
+        local seed = 777
+        local function rnd()
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            return seed / 2147483648
+        end
+        local seen_ok, seen_red, contact_moved = 0, 0, 0
+        for layout = 1, 40 do
+            reset_all()
+            charge_menu()
+            local tx, tz = 2 + rnd() * 9, (rnd() - 0.5) * 8
+            card_unit("T", "player2", FOE, { tx, 1, tz })
+            for k = 1, math.floor(rnd() * 4) do
+                local f = 0.5 + rnd() * 0.6
+                card_unit("S" .. k, (k % 2 == 0) and "player2" or "player1", SCREEN, {
+                    tx * f + (rnd() - 0.5) * 1.5,
+                    1,
+                    tz * f + (rnd() - 0.5) * 2.5,
+                })
+            end
+            local entries = by_target(Bridge._charge_aid_entries("A"))
+            for eid, e in pairs(entries) do
+                local ok_d, d0 = Movement.pure_query(Movement.charge_door_landing_any, "A", eid)
+                local expect = false
+                if ok_d and d0 then
+                    local ok_a, acc = Movement.pure_query(Phases.charge_landing_accepts, "A", eid, d0)
+                    expect = ok_a and acc == true
+                end
+                assert.are.equal(expect, e.status == "ok", "layout " .. layout .. " " .. eid)
+                if e.status == "ok" then
+                    seen_ok = seen_ok + 1
+                    if math.abs(e.landing[1] - d0[1]) + math.abs(e.landing[3] - d0[3]) > 1e-6 then
+                        contact_moved = contact_moved + 1
+                    end
+                else
+                    seen_red = seen_red + 1
+                end
+            end
+        end
+        assert.is_true(seen_ok >= 10 and seen_red >= 3, seen_ok .. " ok / " .. seen_red .. " red")
+        assert.is_true(contact_moved >= 1, "some click landing moved to base contact")
+    end)
+end)
