@@ -45,12 +45,16 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - This repo and the research repo are public (2026-12-04). Development happens here, by pull request.
 - The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
 - The player-report and rulings round was merged on 2026-12-13 (main `69cd85e`, PR #93): the one-attachment swap,
-  Martyr's Vexillum, spell kills, the Spell Immunity cases, hidden triggers. It is NOT on the Workshop and no
-  connector release was made (the owner's call). Checked live on the dev build: a relic-for-relic exchange and a
+  Martyr's Vexillum, spell kills, the Spell Immunity cases, hidden triggers. It went to the Workshop on 2026-12-13 at 01:08
+  (built from main `d4d15aa`; in-game suite 190 of 190 on that build; the item loaded from the Workshop list and a
+  Clash game started with both decks and four display relics). No connector release was made. Checked live on the dev build: a relic-for-relic exchange and a
   one-item hand-over through the real prompts; Bloodboil offered and its attack raised when the opponent played
   Barter with Nar'Tak beside the active enemy; the Vexillum gate off for a lone bearer and on with an ally 1.3"
   away. Not checked live: the bearer's heal at activation start, Bloodfruit Ritual on a granted attack, several
   relic claims in a row, the Spell Immunity prompts, Swap Spellbound behind a wall.
+- Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
+  save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
+  claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
 - The dev save "first game" has no Nar'Tak or Mad Jonru deck box: choosing either there starts a seat with no
   deck. Use the save "Malediction + Rules Engine" for those two Seekers.
 
