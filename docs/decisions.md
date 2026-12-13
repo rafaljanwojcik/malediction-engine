@@ -1593,9 +1593,9 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
 
 Owner's request: when a seat picks which unit takes an item, show which units can and why the others cannot.
 
-- **Where.** The two pickers where a human picks the bearer by clicking a unit: the deploy equip picker and
-  Reforge's ally pick. Not Barter or Call to Arms (spell target slots, their own candidate filter and buttons), not
-  the relic claim (its own claim buttons and list), not the attachment swap.
+- **Where.** Every picker where a human clicks a friendly unit to receive, give or claim an attachment: the deploy
+  equip picker and Reforge's ally pick (first round), then Barter's and Call to Arms' ally slot, the attachment
+  swap's source and partner pickers, and the relic claim's unit pick (second round, below).
 - **One classification.** `Phases.equip_targets_verdict` gives every own unit a row, "ok" or "blocked" with a plain
   reason: "engaged with <enemy>", "Clumsy", "already carries <item or relic>". `Phases._get_equip_targets` is built
   on it and returns the same list as before, so the bot and the agent are unchanged. Reforge adds "more than 6"
@@ -1608,6 +1608,36 @@ Owner's request: when a seat picks which unit takes an item, show which units ca
   Reforge: "Reforge — equip <item> onto an ally (<n> of <m> can take it)".
 - Rings and buttons go when the prompt is answered, cancelled, or the equip-confirm dialog opens. That dialog's
   Cancel still returns the card to the hand (deploy) or reopens Reforge's item pick, as before.
+- **Second round (same day): four more pickers**, same rings, same "Why?" (it answers through `onUnitTargetClick`
+  whatever the picker's own buttons are, spends nothing, keeps the prompt), same bot/agent rule. Each list is read
+  off one verdict that also gives the reasons; the old list functions are built on it, and
+  `spec/s241_equip_aid_more_pickers_spec.lua` checks them against the old code on swept boards.
+  - *Call to Arms' ally slot*: its `candidate_filter` (`Spells.call_to_arms_bearer_verdict`) returns the reason with
+    the refusal: "engaged with <enemy>" (FAQ: no engaged bearer), "Clumsy", "already carries <items>". Line:
+    "Cannot equip the revealed item to <unit>: <reason>".
+  - *Barter's ally slot*: "Clumsy", "already carries <items>" (an engaged ally may take it, FAQ). Line names the
+    revealed item. The spell picker gets the aid only when the slot names its item (`equip_aid` slot field);
+    `Phases._get_valid_spell_targets` hands back the refused units with their reasons as a second value.
+    Prompt: "SELECT TARGET for <slot prompt> (<n> of <m> can take it)".
+  - *Swap source* (`Phases.swap_sources_verdict`): "carries no attachment", "already swapped <names> this deploy
+    phase", "engaged with <enemy>", "Clumsy", 'no ally within 1"', 'every ally within 1" is engaged or Clumsy',
+    'no ally within 1" has room for <names>, or one of the same kind it may still swap'. Line: "Cannot swap from
+    <unit>: <reason>". Prompt "(<n> of <m> can)".
+  - *Swap partner* (`Phases.swap_partners_verdict`): "engaged with <enemy>", "Clumsy", 'more than 1" from
+    <source>', "already carries <names> and has nothing of the same kind it may still swap". Line: "Cannot swap
+    <attachment> with <unit>: <reason>". Prompt "(<n> of <m> can)". Called with no attachment picked
+    (`give_index` nil), the last reason reads "has no room for anything <source> may still swap"; the prompt never
+    does that (it resolves the attachment first), so no seat sees it.
+  - On the swap and claim pickers the "Why?" button's tooltip is that picker's own line (as the click prints); the
+    equip pickers (deploy, Reforge, Barter, Call to Arms) keep "Cannot take it: <reason>". A "Why?" never counts as
+    a painted button for the mandatory-slot freeze guard: a compelled slot whose Targets cannot paint still offers
+    Cancel.
+  - *Relic claim* (`Endgame.claim_verdict`): units that can claim, plus each unit within 2" of a husk that cannot,
+    with the end phase's own words (the private lines are built on the same verdict): "it is engaged", 'an enemy
+    is within 1" of the husk' (that enemy is outlined), "it already carries a relic", "it has Clumsy", 'too far:
+    <x>" from the husk, the limit is 1"', "no line of effect to the husk (tall terrain in the way)". Line: "<unit>
+    cannot claim a relic: <reason>." Prompt "(<n> of <m> can claim)", counting units (it counted unit + husk
+    pairs). The rings go when the claimant is picked.
 
 ## Dead ends worth not repeating
 

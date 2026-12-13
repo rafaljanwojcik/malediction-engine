@@ -462,60 +462,120 @@ end
 ---seat to be told why it cannot claim (rim to rim, inches).
 Endgame.CLAIM_HINT_RANGE = 2
 
+---S241: the seat's words for a refused claim (`check` = can_claim_relic's
+---answer, `rim` = the unit's rim distance to that husk) -- the S193 private
+---line's wording, moved here so the claim picker's "Why?" says the same.
+---@param check table {valid=false, reason, no_loe?}
+---@param rim number|nil
+---@return string
+function Endgame.claim_reason_text(check, rim)
+    local reason = check and check.reason
+    if reason == "unit too far from husk" then
+        if check.no_loe then
+            return "no line of effect to the husk (tall terrain in the way)"
+        end
+        return string.format(
+            'too far: %.2f" from the husk, the limit is %s"',
+            rim or 0,
+            tostring(Config.HUSK_CLAIM_RANGE)
+        )
+    elseif reason == "unit is engaged" then
+        return "it is engaged"
+    elseif reason == "enemy unit near husk" then
+        return 'an enemy is within 1" of the husk'
+    elseif reason == "unit already has a relic" then
+        return "it already carries a relic"
+    elseif reason == "unit has Clumsy" then
+        return "it has Clumsy"
+    end
+    return tostring(reason)
+end
+
+---S241: "<unit> cannot claim a relic: <reason>." (the S193 private line).
+---@param unit_id string
+---@param reason string Endgame.claim_reason_text
+---@return string
+function Endgame.claim_line(unit_id, reason)
+    return Endgame._unit_word(unit_id) .. " cannot claim a relic: " .. tostring(reason) .. "."
+end
+
+---S241 (equip aid): the relic claim's verdict for one seat, the SINGLE source
+---of the claim picker's list and of its reasons.
+---
+---`claims` is every valid (unit, husk) pair, Endgame.can_claim_relic per pair,
+---in the order _find_valid_claims has always produced (that function is built
+---on this one). `rows` (sorted by unit id): each own unit with a claim "ok"
+---(its first husk as `husk_id`); each own, living unit with no claim that
+---stands within Endgame.CLAIM_HINT_RANGE of an active husk "blocked", with the
+---nearest such husk's refusal in the seat's words (Endgame.claim_reason_text)
+---and `blocker_id` = the enemy it is engaged with, or the enemy near that husk.
+---Units far from every husk are not rows (nothing to explain).
+---@param player_key string
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?, husk_id?}
+---@return table[] claims {unit_id, husk_id}
+function Endgame.claim_verdict(player_key)
+    local rows, claims = {}, {}
+    for unit_id, unit in pairs(State.units) do
+        if unit.owner == player_key then
+            local first_husk = nil
+            for husk_id, _ in pairs(State.husks) do
+                local check = Endgame.can_claim_relic(unit_id, husk_id)
+                if check.valid then
+                    table.insert(claims, { unit_id = unit_id, husk_id = husk_id })
+                    first_husk = first_husk or husk_id
+                end
+            end
+            if first_husk then
+                table.insert(
+                    rows,
+                    { unit_id = unit_id, card_name = unit.card_name, status = "ok", husk_id = first_husk }
+                )
+            elseif not (unit.health and unit.health <= 0) then
+                local best, best_rim = nil, nil
+                for husk_id, husk in pairs(State.husks) do
+                    if husk.active then
+                        local rim = Movement.rim_distance_position(unit_id, husk.position, Endgame.husk_radius(husk))
+                        if rim and rim <= Endgame.CLAIM_HINT_RANGE + 0.001 and (not best_rim or rim < best_rim) then
+                            best, best_rim = Endgame.can_claim_relic(unit_id, husk_id), rim
+                        end
+                    end
+                end
+                if best then
+                    local blocker_id = best.blocker_id
+                    if best.reason == "unit is engaged" and Phases and Phases.equip_engaged_blocker then
+                        blocker_id = Phases.equip_engaged_blocker(unit_id)
+                    end
+                    table.insert(rows, {
+                        unit_id = unit_id,
+                        card_name = unit.card_name,
+                        status = "blocked",
+                        reason = Endgame.claim_reason_text(best, best_rim),
+                        blocker_id = blocker_id,
+                    })
+                end
+            end
+        end
+    end
+    table.sort(rows, function(a, b)
+        return tostring(a.unit_id) < tostring(b.unit_id)
+    end)
+    return rows, claims
+end
+
 ---S193 (online fix 6.8): tell each seat, privately, why its own units that
 ---stand near a husk cannot claim. One line per unit, about the nearest husk
 ---it is near; a unit with any valid claim is not mentioned, nor is a bot
 ---seat. "Too far" carries the gap in inches (the same rim the verdict reads).
 function Endgame.tell_failed_claims()
     local rows = {}
-    for unit_id, unit in pairs(State.units) do
-        local pk = unit.owner
-        if
-            (pk == "player1" or pk == "player2")
-            and not (State.is_bot and State.is_bot(pk))
-            and not (unit.health and unit.health <= 0)
-        then
-            local best, best_rim, can_claim = nil, nil, false
-            for husk_id, husk in pairs(State.husks) do
-                if husk.active then
-                    local check = Endgame.can_claim_relic(unit_id, husk_id)
-                    if check.valid then
-                        can_claim = true
-                        break
-                    end
-                    local rim = Movement.rim_distance_position(unit_id, husk.position, Endgame.husk_radius(husk))
-                    if rim and rim <= Endgame.CLAIM_HINT_RANGE + 0.001 and (not best_rim or rim < best_rim) then
-                        best, best_rim = check, rim
-                    end
+    -- S241: built on Endgame.claim_verdict, whose blocked rows are exactly the
+    -- units this used to find (alive, near an active husk, no valid claim).
+    for _, pk in ipairs({ "player1", "player2" }) do
+        if not (State.is_bot and State.is_bot(pk)) then
+            for _, row in ipairs((Endgame.claim_verdict(pk))) do
+                if row.status == "blocked" then
+                    table.insert(rows, { pk = pk, msg = Endgame.claim_line(row.unit_id, row.reason) })
                 end
-            end
-            if best and not can_claim then
-                local why
-                if best.reason == "unit too far from husk" then
-                    if best.no_loe then
-                        why = "no line of effect to the husk (tall terrain in the way)"
-                    else
-                        why = string.format(
-                            'too far: %.2f" from the husk, the limit is %s"',
-                            best_rim,
-                            tostring(Config.HUSK_CLAIM_RANGE)
-                        )
-                    end
-                elseif best.reason == "unit is engaged" then
-                    why = "it is engaged"
-                elseif best.reason == "enemy unit near husk" then
-                    why = 'an enemy is within 1" of the husk'
-                elseif best.reason == "unit already has a relic" then
-                    why = "it already carries a relic"
-                elseif best.reason == "unit has Clumsy" then
-                    why = "it has Clumsy"
-                else
-                    why = tostring(best.reason)
-                end
-                table.insert(
-                    rows,
-                    { pk = pk, msg = Endgame._unit_word(unit_id) .. " cannot claim a relic: " .. why .. "." }
-                )
             end
         end
     end
@@ -579,7 +639,9 @@ function Endgame.can_claim_relic(unit_id, husk_id)
         if other_id ~= unit_id and other_unit.owner ~= unit.owner then
             if other_unit.health and other_unit.health > 0 then
                 if _unit_nearby_husk(other_id, husk) then
-                    return { valid = false, reason = "enemy unit near husk" }
+                    -- S241: `blocker_id` names that enemy (the claim picker's
+                    -- "Why?" outlines it); the reason string is unchanged.
+                    return { valid = false, reason = "enemy unit near husk", blocker_id = other_id }
                 end
             end
         end
@@ -1054,17 +1116,8 @@ end
 ---@param player_key string
 ---@return table[] Array of {unit_id, husk_id}
 function Endgame._find_valid_claims(player_key)
-    local claims = {}
-    for unit_id, unit in pairs(State.units) do
-        if unit.owner == player_key then
-            for husk_id, _ in pairs(State.husks) do
-                local check = Endgame.can_claim_relic(unit_id, husk_id)
-                if check.valid then
-                    table.insert(claims, { unit_id = unit_id, husk_id = husk_id })
-                end
-            end
-        end
-    end
+    -- S241: built on Endgame.claim_verdict (its pairs, in the same order).
+    local _, claims = Endgame.claim_verdict(player_key)
     return claims
 end
 
@@ -1199,7 +1252,8 @@ function Endgame._claiming_round(current_claimer, other_claimer, current_passed,
         return
     end
 
-    local claims = Endgame._find_valid_claims(current_claimer)
+    -- S241 (equip aid): the list and the picker's reasons from one verdict.
+    local aid_rows, claims = Endgame.claim_verdict(current_claimer)
 
     if #claims == 0 then
         -- Current player can't claim
@@ -1248,6 +1302,10 @@ function Endgame._claiming_round(current_claimer, other_claimer, current_passed,
             claimable = claims,
             available_relics = offered_relics,
             deck_has_cards = #State.relic_deck > 0,
+            -- S241 (equip aid): every own unit that can claim ("ok") and each
+            -- one near a husk that cannot ("blocked", with why) -- a human
+            -- seat's rings and "Why?" buttons (ui.lua paints them).
+            equip_aid = aid_rows,
         },
         -- S68 (D-21 / G36, ruling Q10): plain data a mid-game reload reads to
         -- re-enter THIS round (flow.lua -> Endgame._claiming_round) instead of

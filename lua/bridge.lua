@@ -7751,6 +7751,27 @@ end
 Bridge.EQUIP_AID_TYPES = {
     deploy_equip_target = true,
     action_select_skill_reforge_target = true,
+    -- S241: Barter's and Call to Arms' ally slot (only a raise that carries
+    -- `equip_aid`: every other spell's unit picker has none), the attachment
+    -- swap's source and partner pickers, and the relic claim's unit pick.
+    action_select_spell_target = true,
+    deploy_swap_source = true,
+    deploy_swap_target = true,
+    relic_claim = true,
+}
+
+---S241: the "Why?" line per picker -- `(ctx, unit name, reason)` -> text. A
+---type not listed reads "Cannot equip <item> to <unit>: <reason>".
+Bridge.EQUIP_AID_WHY = {
+    deploy_swap_source = function(_ctx, uname, reason)
+        return "Cannot swap from " .. uname .. ": " .. reason
+    end,
+    deploy_swap_target = function(ctx, uname, reason)
+        return "Cannot swap " .. tostring(ctx.attachment_name or "an attachment") .. " with " .. uname .. ": " .. reason
+    end,
+    relic_claim = function(_ctx, uname, reason)
+        return uname .. " cannot claim a relic: " .. reason .. "."
+    end,
 }
 --- The "Why?" button: the Charge button's size (Bridge.charge_button_scale) times this.
 Bridge.EQUIP_WHY_SCALE = 0.7
@@ -7775,10 +7796,104 @@ function Bridge.equip_aid_decision()
     if UI_Decision and UI_Decision.is_equip_confirm_active and UI_Decision.is_equip_confirm_active() then
         return nil
     end
+    -- S241: the relic claim's second step (which relic) has no unit to pick.
+    if
+        d.type == "relic_claim"
+        and UI_Decision
+        and UI_Decision.get_relic_claim_sub_step
+        and UI_Decision.get_relic_claim_sub_step() ~= nil
+    then
+        return nil
+    end
     if State.is_bot and State.is_bot(d.player_key) then
         return nil
     end
     return d
+end
+
+---S241: the "Why?" entries for a picker's blocked rows -- none for a bot or
+---agent seat. Each paints as a small red button that answers through
+---onUnitTargetClick (Bridge.equip_why), whatever the picker's own buttons are.
+---
+---The tooltip is the picker's own "Why?" line (Bridge.EQUIP_AID_WHY for the
+---swap and claim pickers: "Cannot swap from <unit>: carries no attachment");
+---an equip picker (deploy, Reforge, Barter, Call to Arms) keeps "Cannot take
+---it: <reason>".
+---@param pk string the picking seat
+---@param rows table[]|nil Phases.equip_aid_rows (or a verdict's rows)
+---@param dtype string|nil the picker's decision type (selects the wording)
+---@param ctx table|nil the context that line reads (the swap partner's `attachment_name`)
+---@return table[] entries {unit_id, card_name, attack_type="equip_why", label, button_color, button_scale, tooltip}
+function Bridge.equip_why_entries(pk, rows, dtype, ctx)
+    local out = {}
+    if State.is_bot and State.is_bot(pk) then
+        return out
+    end
+    local say = dtype and Bridge.EQUIP_AID_WHY[dtype] or nil
+    for _, r in ipairs(rows or {}) do
+        local u = type(r) == "table" and State.units and State.units[r.unit_id]
+        if u and r.status == "blocked" then
+            local uname = tostring(u.card_name or r.unit_id)
+            local tip = "Cannot take it: " .. tostring(r.reason)
+            if say then
+                tip = say(ctx or {}, uname, tostring(r.reason))
+            end
+            out[#out + 1] = {
+                unit_id = r.unit_id,
+                card_name = tostring(u.card_name or r.unit_id),
+                attack_type = "equip_why",
+                label = "Why?",
+                button_color = Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
+                button_scale = Bridge.charge_button_scale(u) * Bridge.EQUIP_WHY_SCALE,
+                tooltip = tip,
+            }
+        end
+    end
+    return out
+end
+
+---S241: paint one Bridge.equip_why_entries entry on its unit's standee, for a
+---painter whose own buttons are not show_attack_target_buttons' (the spell
+---picker's purple Target, the claim's gold Claim). Call it inside that
+---painter's repaint bracket, with its `placed` list. Never writes a nil-valued
+---key into createButton (TTS reads a nil `scale` as a zero scale).
+---@param entry table
+---@param placed table the painter's spread list (Bridge._spread_button_z)
+---@param facing_pk string|nil passed to Bridge.button_facing
+---@return boolean painted
+function Bridge._paint_why(entry, placed, facing_pk)
+    local unit = State.units and State.units[entry.unit_id]
+    local obj = unit and getObjectFromGUID(unit.guid)
+    if not obj then
+        return false
+    end
+    local params = {
+        click_function = "onUnitTargetClick",
+        function_owner = Global,
+        label = entry.label or "Why?",
+        position = { 0, 2, Bridge._spread_button_z(obj, placed) },
+        rotation = Bridge.button_facing(obj, facing_pk),
+        width = 800,
+        height = 300,
+        font_size = 150,
+        color = entry.button_color or Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
+        font_color = { 1, 1, 1 },
+    }
+    if entry.tooltip ~= nil then
+        params.tooltip = entry.tooltip
+    end
+    if entry.button_scale ~= nil then
+        params.scale = { entry.button_scale, 1, entry.button_scale }
+    end
+    obj.createButton(params)
+    table.insert(Bridge._unit_buttons, {
+        guid = unit.guid,
+        unit_id = entry.unit_id,
+        attack_type = "equip_why",
+        btn_type = "equip_why",
+    })
+    Bridge._hold_marker(obj)
+    return true
 end
 
 ---Paint a bearer picker's buttons. A human seat: the Target button on each
@@ -7787,8 +7902,10 @@ end
 ---@param pk string the picking seat
 ---@param valid table[] the offered list (the click's own check)
 ---@param rows table[] Phases.equip_aid_rows
----@param btn_type string "equip" | "reforge"
-function Bridge.show_equip_buttons(pk, valid, rows, btn_type)
+---@param btn_type string "equip" | "reforge" | "swap"
+---@param dtype string|nil S241: the decision type, for the "Why?" tooltips (Bridge.equip_why_entries)
+---@param ctx table|nil S241: the context those tooltips read
+function Bridge.show_equip_buttons(pk, valid, rows, btn_type, dtype, ctx)
     if State.is_bot and State.is_bot(pk) then
         Bridge.show_attack_target_buttons(valid, btn_type)
         return
@@ -7797,20 +7914,8 @@ function Bridge.show_equip_buttons(pk, valid, rows, btn_type)
     for _, e in ipairs(valid or {}) do
         list[#list + 1] = e
     end
-    for _, r in ipairs(rows or {}) do
-        local u = State.units and State.units[r.unit_id]
-        if r.status == "blocked" and u then
-            local name = tostring(u.card_name or r.unit_id)
-            list[#list + 1] = {
-                unit_id = r.unit_id,
-                card_name = name,
-                attack_type = "equip_why",
-                label = "Why?",
-                button_color = Bridge.CHARGE_BUTTON_BLOCKED_COLOR,
-                button_scale = Bridge.charge_button_scale(u) * Bridge.EQUIP_WHY_SCALE,
-                tooltip = "Cannot take it: " .. tostring(r.reason),
-            }
-        end
+    for _, e in ipairs(Bridge.equip_why_entries(pk, rows, dtype, ctx)) do
+        list[#list + 1] = e
     end
     Bridge.show_attack_target_buttons(list, btn_type)
 end
@@ -7889,12 +7994,20 @@ function Bridge.equip_why(d, uid)
     for _, row in ipairs(d.context.equip_aid) do
         if type(row) == "table" and row.unit_id == uid and row.status == "blocked" then
             local u = State.units and State.units[uid]
-            local msg = "Cannot equip "
-                .. tostring(d.context.item_name or "the item")
-                .. " to "
-                .. tostring((u and u.card_name) or row.card_name or uid)
-                .. ": "
-                .. tostring(row.reason)
+            local uname = tostring((u and u.card_name) or row.card_name or uid)
+            local reason = tostring(row.reason)
+            local say = Bridge.EQUIP_AID_WHY[d.type]
+            local msg
+            if say then
+                msg = say(d.context, uname, reason)
+            else
+                msg = "Cannot equip "
+                    .. tostring(d.context.item_name or d.context.equip_aid_item or "the item")
+                    .. " to "
+                    .. uname
+                    .. ": "
+                    .. reason
+            end
             pcall(Bridge.tell, d.player_key, msg, { r = 1, g = 0.7, b = 0.4 })
             if row.blocker_id then
                 Bridge.equip_flash(row.blocker_id)
@@ -15100,8 +15213,11 @@ end
 ---un-compels itself when it is 0, so a pcall success flag is NOT enough to
 ---conclude the picker is answerable.
 ---@param list table[] Array of {unit_id, card_name}
+---@param why table[]|nil S241: Bridge.equip_why_entries for a bearer slot's
+---  refused units (Barter / Call to Arms), painted after the Target buttons;
+---  never counted in `painted` (they answer nothing).
 ---@return integer painted How many Target buttons were actually created
-function Bridge.show_spell_target_buttons(list)
+function Bridge.show_spell_target_buttons(list, why)
     local released = Bridge._clear_for_repaint()
     local painted = 0
     local ok_paint, paint_err = pcall(function()
@@ -15134,6 +15250,9 @@ function Bridge.show_spell_target_buttons(list)
                 end
             end
         end
+        for _, entry in ipairs(why or {}) do
+            Bridge._paint_why(entry, placed, nil)
+        end
     end)
     Bridge._end_repaint(released)
     if not ok_paint then
@@ -15146,7 +15265,9 @@ end
 ---Deduplicates by unit_id (a unit may be near multiple husks).
 ---@param pk string Player key
 ---@param claimable table[] Array of {unit_id, husk_id}
-function Bridge.show_claim_buttons(pk, claimable)
+---@param why table[]|nil S241: Bridge.equip_why_entries for the units near a
+---  husk that cannot claim, painted after the Claim buttons
+function Bridge.show_claim_buttons(pk, claimable, why)
     local released = Bridge._clear_for_repaint()
     local ok_paint, paint_err = pcall(function()
         -- Deduplicate by unit_id
@@ -15180,6 +15301,12 @@ function Bridge.show_claim_buttons(pk, claimable)
                         Bridge._hold_marker(obj)
                     end
                 end
+            end
+        end
+        for _, entry in ipairs(why or {}) do
+            local unit = State.units[entry.unit_id]
+            if unit and unit.owner == pk and not seen[entry.unit_id] then
+                Bridge._paint_why(entry, placed, pk)
             end
         end
     end)
