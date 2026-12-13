@@ -55,7 +55,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
-- Charge aid (2026-12-13, not on the Workshop yet): in Charge mode each enemy in charge range has a ring and a
+- Charge aid (2026-12-13; on the Workshop since 2026-12-13 15:46, built from main `62cde6a`, with the confirm step and the base-contact landing for a click; in-game suite 190 of 190 on that build; the item loaded from the Workshop list and a Nar'Tak against Mad Jonru bot game played through setup into the action phase with four display relics): in Charge mode each enemy in charge range has a ring and a
   Charge button, green or red; a green click arms the charge (lane held, Confirm on the target and in the prompt
   row) and Confirm charges with the engine's landing, the standee gliding there; a red click spends nothing, prints
   the reason and shows the red lane; a drag shows the lane and the reason as it moves. Design in
