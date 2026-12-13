@@ -55,6 +55,23 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
+- Hotfix (2026-12-13; on the Workshop since 2026-12-13 19:56, built from main `6f45914`). Three changes:
+  - Target buttons: since the 15:46 build every unit Target button was created at zero scale (invisible), because a
+    nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
+  - Terrain skip by agreement (rules 3.2): a skip only proposes; the other seat's placement cancels it. Bot and agent
+    seats are offered it only when no piece fits. Seen on the Workshop copy and against the Hard seat.
+  - Equip aid: rings, a Why? button with the reason, the count in the prompt (deploy equip and Reforge). Seen on the dev
+    build with real clicks; opened by a direct call, so the card-drag path is covered by specs only.
+  - Checks: suite 17,405 / 0; in-game suite 190 of 190; a full game with an Opus pilot on the Hard seat through the
+    connector (won 43-18 in round 5, 80 decisions, no stall, no error).
+  - Later, new scope (owner, 2026-12-13): the equip aid on Barter, Call to Arms, the relic claim and the swap pickers.
+  - Connector, next release: the terrain prompt wording (a skip only proposes) is in `core.py`; players' installed
+    connectors still print the old sentence, which is harmless now that the option is not offered.
+  - From the pilot's game, not fixed (agent interface, none new today): the exposure guard missed a `move to reach`
+    that expanded into Dash plus a move (carrier at 94% kill, sent without `!`); `move to reach` gives up after one
+    blocked destination; a plan stops when the enemy activates between its steps; `summary` reports 0 refusals
+    beside NOT CARRIED OUT replies; a `?` for an arrow in a standing-order line; a stale piece label at terrain_2;
+    duplicate cleave options; husk options marked "not evaluated" inside the listed 14.
 - Charge aid (2026-12-13; on the Workshop since 2026-12-13 15:46, built from main `62cde6a`, with the confirm step and the base-contact landing for a click; in-game suite 190 of 190 on that build; the item loaded from the Workshop list and a Nar'Tak against Mad Jonru bot game played through setup into the action phase with four display relics): in Charge mode each enemy in charge range has a ring and a
   Charge button, green or red; a green click arms the charge (lane held, Confirm on the target and in the prompt
   row) and Confirm charges with the engine's landing, the standee gliding there; a red click spends nothing, prints
