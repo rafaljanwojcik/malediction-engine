@@ -6457,7 +6457,7 @@ function UI_Decision._show_deploy_equip_target(d)
     -- C#7 took the "(P1)" with the parentheses: unlike the DEPLOY prompts they
     -- held nothing but the seat, so what is left is the bare screaming name.
     -- S240 (equip aid): "(n of m can take it)" -- n the offered units, m every
-    -- own unit the aid rings (blocked ones carry a "Why?" button). Widest item
+    -- own unit the aid rings (blocked ones show why on hover). Widest item
     -- name (Vengeance and Retribution) at "10 of 10": 2 lines at 426px
     -- (410.1 / 266.9px, ui_spec's Arial metrics).
     local n, m = UI_Decision._equip_aid_counts(ctx)
@@ -6480,7 +6480,13 @@ end
 function UI_Decision._show_deploy_swap_source(d)
     local ctx = d.context or {}
     local count = ctx.valid_targets and #ctx.valid_targets or 0
-    local text = "SWAP ATTACHMENTS — Click the unit to move an attachment FROM (" .. count .. " can), or Cancel"
+    -- S241 (equip aid): "(n of m can)" -- m every own unit the aid rings.
+    local can = tostring(count)
+    if type(ctx.equip_aid) == "table" then
+        local n, m = UI_Decision._equip_aid_counts(ctx)
+        can = n .. " of " .. m
+    end
+    local text = "SWAP ATTACHMENTS — Click the unit to move an attachment FROM (" .. can .. " can), or Cancel"
     _show_hud_prompt(text, "Cancel", nil)
 end
 
@@ -6491,15 +6497,25 @@ function UI_Decision._show_deploy_swap_target(d)
     -- S234: the partner is picked for ONE attachment of the source (it takes
     -- it, or exchanges one of the same kind for it); a context without one
     -- (an older raise) keeps the unit-level sentence.
+    -- S241 (equip aid): " (n of m can)" before ", or Cancel".
+    local can = ""
+    if type(ctx.equip_aid) == "table" then
+        local n, m = UI_Decision._equip_aid_counts(ctx)
+        can = " (" .. n .. " of " .. m .. " can)"
+    end
     local text
     if ctx.attachment_name then
         text = 'SWAP PARTNER — Click the ally within 1" to take '
             .. ctx.attachment_name
             .. " from "
             .. source
+            .. can
             .. ", or Cancel"
     else
-        text = 'SWAP PARTNER — Click the ally within 1" to exchange attachments with ' .. source .. ", or Cancel"
+        text = 'SWAP PARTNER — Click the ally within 1" to exchange attachments with '
+            .. source
+            .. can
+            .. ", or Cancel"
     end
     _show_hud_prompt(text, "Cancel", nil)
 end
@@ -6713,6 +6729,12 @@ function UI_Decision._show_action_select_spell_target(d)
         _show_hud_prompt(_compelled_text(ctx, text), "Done (" .. picked .. ")", cancel_label)
     else
         local text = "SELECT TARGET for " .. card_name .. " (" .. count .. " valid)"
+        -- S241 (equip aid): a bearer slot (Barter, Call to Arms) counts as the
+        -- equip pickers do.
+        if type(ctx.equip_aid) == "table" then
+            local n, m = UI_Decision._equip_aid_counts(ctx)
+            text = "SELECT TARGET for " .. card_name .. " (" .. n .. " of " .. m .. " can take it)"
+        end
         _show_hud_prompt(_compelled_text(ctx, text), cancel_label, nil)
     end
 end
@@ -9576,14 +9598,35 @@ function UI_Decision._show_relic_claim_prompt(d)
     local ctx = d.context or {}
     local count = ctx.claimable and #ctx.claimable or 0
 
+    -- S241 (equip aid): a hover area (S242) on each own unit near a husk that
+    -- cannot claim (none for a bot or agent seat), and the rings.
+    local why = nil
+    if type(ctx.equip_aid) == "table" and Bridge and Bridge.equip_why_entries then
+        why = Bridge.equip_why_entries(d.player_key, ctx.equip_aid, d.type, ctx)
+    end
     if Bridge and Bridge.show_claim_buttons then
-        Bridge.show_claim_buttons(d.player_key, ctx.claimable or {})
+        Bridge.show_claim_buttons(d.player_key, ctx.claimable or {}, why)
+    end
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
     end
 
     -- S121: no Pass button. July 2026 rulebook p16: "A unit must claim a
     -- relic if all four of these conditions are true"; FAQ p14 RELICS: "Can a
     -- unit intentionally not claim a relic even though it is able to? A: No."
-    _show_hud_prompt("RELIC CLAIM — a unit must claim: click one (" .. count .. " eligible)", nil, nil)
+    -- S241: "(n of m can claim)" counts UNITS (the aid's rows); without rows
+    -- the old count of claimable (unit, husk) pairs.
+    local tally = count .. " eligible"
+    if type(ctx.equip_aid) == "table" then
+        local n = 0
+        for _, row in ipairs(ctx.equip_aid) do
+            if type(row) == "table" and row.status == "ok" then
+                n = n + 1
+            end
+        end
+        tally = n .. " of " .. #ctx.equip_aid .. " can claim"
+    end
+    _show_hud_prompt("RELIC CLAIM — a unit must claim: click one (" .. tally .. ")", nil, nil)
 end
 
 ---Step 2: After unit selected, show relic source selection.
@@ -9593,6 +9636,10 @@ function UI_Decision._show_relic_source_prompt(d)
 
     if Bridge and Bridge.clear_unit_buttons then
         Bridge.clear_unit_buttons()
+    end
+    -- S241: the claim picker's rings go once the claimant is picked.
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
     end
 
     local ctx = d.context or {}

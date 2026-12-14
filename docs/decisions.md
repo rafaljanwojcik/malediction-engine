@@ -1593,21 +1593,67 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
 
 Owner's request: when a seat picks which unit takes an item, show which units can and why the others cannot.
 
-- **Where.** The two pickers where a human picks the bearer by clicking a unit: the deploy equip picker and
-  Reforge's ally pick. Not Barter or Call to Arms (spell target slots, their own candidate filter and buttons), not
-  the relic claim (its own claim buttons and list), not the attachment swap.
+- **Where.** Every picker where a human clicks a friendly unit to receive, give or claim an attachment: the deploy
+  equip picker and Reforge's ally pick (first round), then Barter's and Call to Arms' ally slot, the attachment
+  swap's source and partner pickers, and the relic claim's unit pick (second round, below).
 - **One classification.** `Phases.equip_targets_verdict` gives every own unit a row, "ok" or "blocked" with a plain
   reason: "engaged with <enemy>", "Clumsy", "already carries <item or relic>". `Phases._get_equip_targets` is built
   on it and returns the same list as before, so the bot and the agent are unchanged. Reforge adds "more than 6"
   from <caster>" and "<item> is above <caster>'s rank" (`Phases.reforge_targets_verdict`).
 - **On the table** (human seats only): a green ring and the Target button on each unit that can take it; a red ring
-  and a small red "Why?" button on each one that cannot. "Why?" spends nothing and keeps the prompt; only that seat
+  and a small red hover area on each one that cannot. "Why?" spends nothing and keeps the prompt; only that seat
   reads "Cannot equip <item> to <unit>: <reason>", and the enemy a unit is engaged with is outlined in red for 4 s.
   A bot or agent seat gets the Target buttons only, as before.
 - **Prompt.** "EQUIP — Click a highlighted friendly unit to equip <item> (<n> of <m> can take it), or Cancel";
   Reforge: "Reforge — equip <item> onto an ally (<n> of <m> can take it)".
 - Rings and buttons go when the prompt is answered, cancelled, or the equip-confirm dialog opens. That dialog's
   Cancel still returns the card to the hand (deploy) or reopens Reforge's item pick, as before.
+- **Second round (same day): four more pickers**, same rings, same "Why?" (it answers through `onUnitTargetClick`
+  whatever the picker's own buttons are, spends nothing, keeps the prompt), same bot/agent rule. Each list is read
+  off one verdict that also gives the reasons; the old list functions are built on it, and
+  `spec/s241_equip_aid_more_pickers_spec.lua` checks them against the old code on swept boards.
+  - *Call to Arms' ally slot*: its `candidate_filter` (`Spells.call_to_arms_bearer_verdict`) returns the reason with
+    the refusal: "engaged with <enemy>" (FAQ: no engaged bearer), "Clumsy", "already carries <items>". Line:
+    "Cannot equip the revealed item to <unit>: <reason>".
+  - *Barter's ally slot*: "Clumsy", "already carries <items>" (an engaged ally may take it, FAQ). Line names the
+    revealed item. The spell picker gets the aid only when the slot names its item (`equip_aid` slot field);
+    `Phases._get_valid_spell_targets` hands back the refused units with their reasons as a second value.
+    Prompt: "SELECT TARGET for <slot prompt> (<n> of <m> can take it)".
+  - *Swap source* (`Phases.swap_sources_verdict`): "carries no attachment", "already swapped <names> this deploy
+    phase", "engaged with <enemy>", "Clumsy", 'no ally within 1"', 'every ally within 1" is engaged or Clumsy',
+    'no ally within 1" has room for <names>, or one of the same kind it may still swap'. Line: "Cannot swap from
+    <unit>: <reason>". Prompt "(<n> of <m> can)".
+  - *Swap partner* (`Phases.swap_partners_verdict`): "engaged with <enemy>", "Clumsy", 'more than 1" from
+    <source>', "already carries <names> and has nothing of the same kind it may still swap". Line: "Cannot swap
+    <attachment> with <unit>: <reason>". Prompt "(<n> of <m> can)". Called with no attachment picked
+    (`give_index` nil), the last reason reads "has no room for anything <source> may still swap"; the prompt never
+    does that (it resolves the attachment first), so no seat sees it.
+  - On the swap and claim pickers the hover area's tooltip is that picker's own line (as the click prints); the
+    equip pickers (deploy, Reforge, Barter, Call to Arms) kept "Cannot take it: <reason>" (S242 replaced both the button and this wording: see the S242 entry). A "Why?" never counts as
+    a painted button for the mandatory-slot freeze guard: a compelled slot whose Targets cannot paint still offers
+    Cancel.
+  - *Relic claim* (`Endgame.claim_verdict`): units that can claim, plus each unit within 2" of a husk that cannot,
+    with the end phase's own words (the private lines are built on the same verdict): "it is engaged", 'an enemy
+    is within 1" of the husk' (that enemy is outlined), "it already carries a relic", "it has Clumsy", 'too far:
+    <x>" from the husk, the limit is 1"', "no line of effect to the husk (tall terrain in the way)". Line: "<unit>
+    cannot claim a relic: <reason>." Prompt "(<n> of <m> can claim)", counting units (it counted unit + husk
+    pairs). The rings go when the claimant is picked.
+- **S242 (2026-12-14, owner reviewed the design): the red ring is the hover area.** The hover area is gone (it
+  sat over the Claim button of a neighbour). Each blocked row gets an invisible button on its standee (label "",
+  colour and font alpha 0) whose tooltip is the reason; a click still tells only that seat and outlines the enemy,
+  spends nothing. Tooltip and click line come from one function (`Bridge.equip_why_line`), so the equip pickers'
+  tooltip now names the item too ("Cannot equip <item> to <unit>: <reason>"). The area is centred on the unit at
+  y = 0.1 (`Bridge.EQUIP_WHY_Y`), square, as wide as the red ring: width = floor(2 * ring radius * 416 / scale.x),
+  because a button of width W on an object of scale.x s spans about W * s / 416 world units (measured live,
+  `Bridge.BUTTON_UNITS_PER_WORLD`). It is never spread and takes no spot from the painter's real buttons. All
+  three painters paint it through `Bridge._paint_why`. Two facts measured live in TTS decide the shape:
+  - on the SAME object a large invisible button takes the click from any other button on that object, whatever
+    their heights or creation order -- so a unit that has a Target / Claim button never also gets an area;
+  - across DIFFERENT objects the higher button wins -- so an area at y = 0.1 loses to a neighbour's Target or Claim
+    at y = 2 where they overlap, which is what we want.
+  - *Swap source*: a unit that carries no attachment is no longer a row (no ring, no area, not counted); the verdict
+    still lists it, marked `no_attachment = true`, and the offered list is unchanged.
+  - *Swap partner*: the chosen source gets an amber ring (`Bridge.EQUIP_AID_CHOSEN_COLOR`) and no area.
 
 ## Dead ends worth not repeating
 

@@ -60,7 +60,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
     nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
   - Terrain skip by agreement (rules 3.2): a skip only proposes; the other seat's placement cancels it. Bot and agent
     seats are offered it only when no piece fits. Seen on the Workshop copy and against the Hard seat.
-  - Equip aid: rings, a Why? button with the reason, the count in the prompt (deploy equip and Reforge). Seen on the dev
+  - Equip aid: rings, the reason on hover or click, the count in the prompt (deploy equip and Reforge). Seen on the dev
     build with real clicks; opened by a direct call, so the card-drag path is covered by specs only.
   - Checks: suite 17,405 / 0; in-game suite 190 of 190; a full game with an Opus pilot on the Hard seat through the
     connector (won 43-18 in round 5, 80 decisions, no stall, no error).
@@ -111,6 +111,10 @@ build, a person following the README on a machine that never had Python or the c
 step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
+
+- **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
+  seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
+  combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
 
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
@@ -256,6 +260,9 @@ return (and its re-play echo) is a tuning change: ask the owner. Source: 2026-12
 built-in bot (see decisions.md, dead ends). Data and code are in the research repo. Pick up only with the owner.
 
 ## Engine and table behaviour
+
+- **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
+  animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
 
 **Everlasting Heart's defeat: partly looked at live.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
 defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Seen live

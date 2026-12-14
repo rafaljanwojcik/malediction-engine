@@ -19804,6 +19804,136 @@ if Phases and Events and State then
     -- no seat hand-off), Events is reset (no physical listeners), and the four
     -- Bridge painters are no-ops -- the units have no standees. Phases.advance
     -- is a call counter: it is the phase-end emitter, and the pre-fix failure.
+    -- 2026-12-13: every unit button the painter creates on a REAL object is
+    -- visible. A nil `scale` field in createButton reaches Tabletop Simulator
+    -- as a zero vector (the button exists and cannot be seen); busted cannot
+    -- see that, and a check that the button exists passes. This reads the
+    -- scale TTS stored, for each shape of entry the painter knows.
+    TestRunner.register("ui.unit_buttons_visible", function(ctx)
+        local snap = State.snapshot()
+        local hosts = {}
+        for _, o in ipairs(getAllObjects()) do
+            local ok, btns = pcall(function()
+                return o.getButtons()
+            end)
+            if ok and (btns == nil or #btns == 0) and o.createButton and #hosts < 3 then
+                hosts[#hosts + 1] = o
+            end
+        end
+        ctx.assert_eq(#hosts, 3, "three real objects without buttons to paint on")
+        local saved_buttons = Bridge._unit_buttons
+        local ok_run, err = pcall(function()
+            local list = {
+                { unit_id = "ubv_plain", card_name = "Plain", attack_type = "melee" },
+                { unit_id = "ubv_scaled", card_name = "Scaled", attack_type = "melee", button_scale = 0.5 },
+                { unit_id = "ubv_both", card_name = "Both", attack_type = "melee", also_ranged = true },
+            }
+            for i, e in ipairs(list) do
+                local p = hosts[i].getPosition()
+                State.units[e.unit_id] = {
+                    unit_id = e.unit_id,
+                    owner = "player2",
+                    card_name = e.card_name,
+                    guid = hosts[i].getGUID(),
+                    position = { p.x, p.y, p.z },
+                }
+            end
+            Bridge.show_attack_target_buttons(list, "Attack")
+            local expect = { 1, 1, 2 }
+            for i, host in ipairs(hosts) do
+                local btns = host.getButtons() or {}
+                ctx.assert_eq(#btns, expect[i], "button count on host " .. i)
+                for _, b in ipairs(btns) do
+                    ctx.assert_true(
+                        b.scale.x > 0.01 and b.scale.z > 0.01,
+                        "button '" .. tostring(b.label) .. "' on host " .. i .. " has a visible scale"
+                    )
+                end
+            end
+            local scaled = (hosts[2].getButtons() or {})[1]
+            ctx.assert_true(
+                scaled ~= nil and math.abs(scaled.scale.x - 0.5) < 0.01,
+                "an entry's own button_scale is applied"
+            )
+        end)
+        pcall(Bridge.clear_unit_buttons)
+        for _, host in ipairs(hosts) do
+            pcall(function()
+                host.clearButtons()
+            end)
+        end
+        Bridge._unit_buttons = saved_buttons or {}
+        State.restore_snapshot(snap)
+        if not ok_run then
+            error(err, 0)
+        end
+    end, { tags = { "ui" }, description = "Unit buttons on a real object are created with a visible scale" })
+
+    -- S242: the equip aid's hover area (Bridge._paint_why) on a REAL object.
+    -- It must be invisible yet clickable and hoverable: label "", colour alpha
+    -- 0, a tooltip, a positive width, and no zero scale (a nil `scale` key
+    -- reaches TTS as a zero vector -- busted cannot see that). Painted through
+    -- the real attack painter, the path a bearer picker takes.
+    TestRunner.register(
+        "ui.equip_hover_area",
+        function(ctx)
+            local snap = State.snapshot()
+            local host = nil
+            for _, o in ipairs(getAllObjects()) do
+                local ok, btns = pcall(function()
+                    return o.getButtons()
+                end)
+                if ok and (btns == nil or #btns == 0) and o.createButton and host == nil then
+                    host = o
+                end
+            end
+            ctx.assert_true(host ~= nil, "a real object without buttons to paint on")
+            local saved_buttons = Bridge._unit_buttons
+            local ok_run, err = pcall(function()
+                local p = host.getPosition()
+                State.units.eha_unit = {
+                    unit_id = "eha_unit",
+                    owner = "player1",
+                    card_name = "Hover",
+                    guid = host.getGUID(),
+                    position = { p.x, p.y, p.z },
+                    base_radius = 0.5,
+                }
+                Bridge.show_attack_target_buttons({
+                    {
+                        unit_id = "eha_unit",
+                        card_name = "Hover",
+                        attack_type = "equip_why",
+                        tooltip = "Cannot equip Great Shield to Hover: Clumsy",
+                    },
+                }, "equip")
+                local btns = host.getButtons() or {}
+                ctx.assert_eq(#btns, 1, "one hover area on the host")
+                local b = btns[1] or {}
+                ctx.assert_eq(b.label, "", "no label")
+                local alpha = b.color and (b.color.a or b.color[4]) or nil
+                ctx.assert_true(alpha ~= nil and alpha < 0.01, "colour alpha 0, read " .. tostring(alpha))
+                ctx.assert_true(type(b.tooltip) == "string" and #b.tooltip > 0, "a tooltip")
+                ctx.assert_true((tonumber(b.width) or 0) > 0, "width > 0, read " .. tostring(b.width))
+                local sc = b.scale or {}
+                ctx.assert_true(
+                    (tonumber(sc.x) or 0) > 0.01 and (tonumber(sc.y) or 0) > 0.01 and (tonumber(sc.z) or 0) > 0.01,
+                    "no scale component <= 0.01"
+                )
+            end)
+            pcall(Bridge.clear_unit_buttons)
+            pcall(function()
+                host.clearButtons()
+            end)
+            Bridge._unit_buttons = saved_buttons or {}
+            State.restore_snapshot(snap)
+            if not ok_run then
+                error(err, 0)
+            end
+        end,
+        { tags = { "ui" }, description = "The equip aid's hover area on a real object is invisible, sized, tooltipped" }
+    )
+
     TestRunner.register("s51.endless_rage_reactivates", function(ctx)
         local snap = State.snapshot()
         local saved_hook = State._on_pending_decision

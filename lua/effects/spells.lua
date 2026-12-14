@@ -109,28 +109,58 @@ end
 ---the card it is about to equip is never a relic.
 ---
 ---Pure, and false for a missing unit.
+---
+---S241 (equip aid): a refusal carries the seat's reason as a second value --
+---"Clumsy", or "already carries <its items>".
 ---@param unit_id string
 ---@return boolean
+---@return string|nil reason
 local function _can_equip_item(unit_id)
     local unit = State.units and State.units[unit_id]
     if not unit then
         return false
     end
     if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Clumsy") then
-        return false
+        return false, "Clumsy"
     end
     local item_count = 0
+    local items = {}
     for _, name in ipairs(unit.attachments or {}) do
         local card = CARD_DB and CARD_DB[name]
         if not (card and card.card_type == "relic") then
             item_count = item_count + 1
+            table.insert(items, tostring(name))
         end
     end
     local max_items = 1
     if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Man-at-Arms") then
         max_items = 2
     end
-    return item_count < max_items
+    if item_count < max_items then
+        return true
+    end
+    return false, "already carries " .. table.concat(items, " and ")
+end
+
+---S241 (equip aid): Call to Arms' bearer, the ally slot's candidate_filter --
+---true, or false with the reason and the unit behind it: "engaged with
+---<enemy>" (that enemy; FAQ July 2026 CALL TO ARMS: "Can this spell equip an
+---item to a unit that is engaged? A: No."), then _can_equip_item's "Clumsy" /
+---"already carries <items>". The picker's list and its hover text reasons are both
+---read off this one function.
+---@param unit_id string
+---@return boolean ok
+---@return string|nil reason
+---@return string|nil blocker_id
+function Spells.call_to_arms_bearer_verdict(unit_id)
+    if Engagement and Engagement.is_engaged and Engagement.is_engaged(unit_id) then
+        local blocker_id, blocker_name = nil, nil
+        if Phases and Phases.equip_engaged_blocker then
+            blocker_id, blocker_name = Phases.equip_engaged_blocker(unit_id)
+        end
+        return false, "engaged with " .. (blocker_name or "an enemy"), blocker_id
+    end
+    return _can_equip_item(unit_id)
 end
 
 ---S130 (item B): Barter, by its card text and the FAQ -- the S31 automatic swap
@@ -166,23 +196,29 @@ function Spells.barter_parse_return(value)
 end
 
 ---May `ally_id` take `found_name` once `returned` comes off `holder_id`?
+---
+---S241 (equip aid): a third value is the seat's reason for the ally picker's
+---hover text -- "Clumsy", or "already carries <its items>".
 ---@param ally_id string
 ---@param holder_id string|nil
 ---@return boolean ok
 ---@return string|nil why
+---@return string|nil aid_reason
 local function _barter_ally_can_take(ally_id, holder_id)
     local unit = State.units and State.units[ally_id]
     if not unit then
         return false, "no such unit"
     end
     if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(ally_id, "Clumsy") then
-        return false, "it cannot equip attachments"
+        return false, "it cannot equip attachments", "Clumsy"
     end
     local item_count = 0
+    local items = {}
     for _, name in ipairs(unit.attachments or {}) do
         local card = CARD_DB and CARD_DB[name]
         if not (card and card.card_type == "relic") then
             item_count = item_count + 1
+            table.insert(items, tostring(name))
         end
     end
     if holder_id == ally_id then
@@ -193,7 +229,7 @@ local function _barter_ally_can_take(ally_id, holder_id)
         max_items = 2
     end
     if item_count >= max_items then
-        return false, "its item slot is full"
+        return false, "its item slot is full", "already carries " .. table.concat(items, " and ")
     end
     return true, nil
 end
@@ -3051,12 +3087,13 @@ Spells.DEFINITIONS = {
                 -- it to your hand" allows. It does NOT abort the cast.
                 -- S125 (FAQ July 2026 CALL TO ARMS): "Q: Can this spell equip an
                 -- item to a unit that is engaged? A: No." (Barter's answer is Yes.)
+                -- S241 (equip aid): the refusal's reason rides along (second and
+                -- third values), for the seat's hover text -- the same function.
                 candidate_filter = function(unit_id)
-                    if Engagement and Engagement.is_engaged and Engagement.is_engaged(unit_id) then
-                        return false
-                    end
-                    return _can_equip_item(unit_id)
+                    return Spells.call_to_arms_bearer_verdict(unit_id)
                 end,
+                -- S241: the item the hover text line names (unknown until revealed).
+                equip_aid = "the revealed item",
             },
         },
     },
@@ -3139,9 +3176,16 @@ Spells.DEFINITIONS = {
                 optional = true,
                 mandatory = true,
                 prompt = "Barter -- equip the item to which ally?",
+                -- S241 (equip aid): the refusal's seat reason rides along as the
+                -- second value, for the hover text -- the same check the list uses.
                 candidate_filter = function(unit_id, answers)
                     local holder_id = Spells.barter_parse_return(answers and answers[2])
-                    return (_barter_ally_can_take(unit_id, holder_id))
+                    local ok, _, aid_reason = _barter_ally_can_take(unit_id, holder_id)
+                    return ok, aid_reason
+                end,
+                -- S241: the revealed item, named by the hover text line.
+                equip_aid = function(answers)
+                    return answers and answers[1]
                 end,
             },
         },

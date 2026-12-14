@@ -6648,11 +6648,19 @@ function Phases._prompt_skill_reforge_target(uid, skill_name, item_name)
         return
     end
 
-    -- S240 (equip aid): the same rings and "Why?" buttons as the deploy equip
-    -- picker, with Reforge's own reasons (range, rank).
+    -- S240 (equip aid): the same rings and hover areas (S242) as the deploy
+    -- equip picker, with Reforge's own reasons (range, rank).
     local aid_rows = Phases.equip_aid_rows(valid_targets, Phases.reforge_targets_verdict(uid, item_name, range))
     if Bridge and Bridge.show_equip_buttons then
-        Bridge.show_equip_buttons(owner, valid_targets, aid_rows, "reforge")
+        -- S242: the decision type and item, so a hover area's tooltip is its click's line.
+        Bridge.show_equip_buttons(
+            owner,
+            valid_targets,
+            aid_rows,
+            "reforge",
+            "action_select_skill_reforge_target",
+            { item_name = item_name }
+        )
     elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(valid_targets, "reforge")
     end
@@ -8016,15 +8024,42 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
     -- drain: a silent freeze with nothing printed. pcall-wrapped with a safe
     -- fallback, matching _run_granted_ap_action's own hardening, so
     -- set_pending_decision is ALWAYS reached.
-    local ok_targets, valid_targets = pcall(Phases._get_valid_spell_targets, pk, def)
+    local ok_targets, valid_targets, refused_rows = pcall(Phases._get_valid_spell_targets, pk, def)
     if not ok_targets then
         valid_targets = {}
+        refused_rows = nil
     end
     if #valid_targets == 0 then
         -- S193 (R-H2): the cast never happened; the card stays hidden.
         Phases._tell_seat(pk, "No valid targets for " .. tostring(card_name), { r = 1, g = 0.4, b = 0.4 })
         on_cancel()
         return
+    end
+
+    -- S241 (equip aid): a bearer slot (the synth names its item: Barter's,
+    -- Call to Arms') gets the rows -- the offered units "ok", the ones its
+    -- candidate_filter refused "blocked" with that filter's own reason -- for
+    -- a human seat's rings and hover areas. Every other picker: nil, as before.
+    local aid_rows = nil
+    local why_entries = nil
+    -- Both pcall'd with a nil fallback, for the reason the scan above is: a
+    -- fault here must never skip set_pending_decision (the picker then shows
+    -- its Target buttons without the aid).
+    if type(def.equip_aid_item) == "string" then
+        local ok_rows, rows = pcall(Phases.equip_aid_rows, valid_targets, refused_rows or {})
+        aid_rows = (ok_rows and type(rows) == "table") and rows or nil
+        if aid_rows and Bridge and Bridge.equip_why_entries then
+            -- S242: the decision type and item, so a hover area's tooltip is
+            -- the line its click prints (Bridge.equip_why_line).
+            local ok_why, entries = pcall(
+                Bridge.equip_why_entries,
+                pk,
+                aid_rows,
+                "action_select_spell_target",
+                { equip_aid_item = def.equip_aid_item }
+            )
+            why_entries = (ok_why and type(entries) == "table") and entries or nil
+        end
     end
 
     if Bridge and Bridge.show_spell_target_buttons then
@@ -8059,7 +8094,7 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
         -- prompt with no live control at all: the exact freeze `mandatory` was
         -- built not to cause. It returns the count for this reason; a truthy
         -- pcall is not evidence that the picker is answerable.
-        local ok, painted = pcall(Bridge.show_spell_target_buttons, valid_targets)
+        local ok, painted = pcall(Bridge.show_spell_target_buttons, valid_targets, why_entries)
         if not ok or (type(painted) == "number" and painted == 0) then
             compelled = nil
         end
@@ -8098,6 +8133,10 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
             -- S202: an order pick that is not a spell's (Tremor), named for
             -- the bot and the agent view: { source, damage }. Absent otherwise.
             order_pick = opts.order_pick,
+            -- S241 (equip aid): a bearer slot's rows and the item its reason
+            -- line names. Absent on every other picker.
+            equip_aid = aid_rows,
+            equip_aid_item = aid_rows and def.equip_aid_item or nil,
         },
         -- 2026-08-04 Phase C Task 4 fix round 1, finding 1 (G1): a caller
         -- running this picker as a continuation under an advance-on-failure
@@ -8113,6 +8152,10 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
         callback = function(choice)
             if Bridge and Bridge.clear_unit_buttons then
                 Bridge.clear_unit_buttons()
+            end
+            -- S241: a bearer slot's rings and an enemy's outline go with it.
+            if aid_rows and Bridge and Bridge.equip_aid_refresh then
+                Bridge.equip_aid_refresh()
             end
             -- S31: the ONE decline teardown for this picker, so a compelled
             -- slot's re-raise and an ordinary cancel can never drift apart.
@@ -8238,6 +8281,9 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
             end
         end,
     })
+    if aid_rows and Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
+    end
 end
 
 -- =========================================================
@@ -8438,11 +8484,19 @@ function Phases._unit_slot_synth(card_name, def, slot, i, answers, per_slot, tri
             -- S33 Stage F: `trigger_context` fifth. Optional by
             -- construction -- every existing predicate declares four
             -- parameters and simply ignores it.
-            if def_cf and not def_cf(unit_id, answers, per_slot, pk, trigger_context) then
-                return false
+            -- S241 (equip aid): a refusal's reason (second value) and the
+            -- unit behind it (third) pass through to _get_valid_spell_targets.
+            if def_cf then
+                local keep, why, blocker_id = def_cf(unit_id, answers, per_slot, pk, trigger_context)
+                if not keep then
+                    return false, why, blocker_id
+                end
             end
-            if slot_cf and not slot_cf(unit_id, answers, per_slot, pk, trigger_context) then
-                return false
+            if slot_cf then
+                local keep, why, blocker_id = slot_cf(unit_id, answers, per_slot, pk, trigger_context)
+                if not keep then
+                    return false, why, blocker_id
+                end
             end
             return true
         end
@@ -8465,6 +8519,10 @@ function Phases._unit_slot_synth(card_name, def, slot, i, answers, per_slot, tri
     local s_exclude, exclude_faulted = resolve_field(slot.card_type_exclude)
     if filter_faulted or faction_faulted or rank_faulted or exclude_faulted then
         return nil, ("Could not compute the target filters for " .. tostring(card_name))
+    end
+    local equip_aid_item = resolve_field(slot.equip_aid)
+    if type(equip_aid_item) ~= "string" or equip_aid_item == "" then
+        equip_aid_item = nil
     end
     local synth = {
         target_filter = s_filter,
@@ -8506,6 +8564,12 @@ function Phases._unit_slot_synth(card_name, def, slot, i, answers, per_slot, tri
         -- -- which "slot first, def as the fallback" invites -- silently
         -- handed it a nil `answers`, and the index threw for every unit.
         candidate_filter = composed_cf,
+        -- S241 (equip aid): a slot whose pick is the bearer of an item names
+        -- that item (`equip_aid`, a literal or a function of the answers so
+        -- far: Barter's revealed item, Call to Arms' "the revealed item").
+        -- Phases._prompt_spell_target then rings the units, paints a hover area on
+        -- the refused ones and counts them. A fault or a non-string is no aid.
+        equip_aid_item = equip_aid_item,
     }
     return synth
 end
@@ -13356,6 +13420,9 @@ end
 ---@param pk string Caster's player key
 ---@param def table Spell definition
 ---@return table[] Array of {unit_id, card_name}
+---@return table[] blocked S241: the units every other filter accepted and the
+---  candidate_filter refused WITH a reason string: {unit_id, card_name,
+---  status = "blocked", reason, blocker_id?} (the equip aid's rows)
 ---@param trigger_context? table S33 Stage F: the reaction trigger, forwarded to
 ---  `candidate_filter` as its fifth argument. nil for every proactive cast.
 function Phases._get_valid_spell_targets(pk, def, trigger_context)
@@ -13385,6 +13452,7 @@ function Phases._get_valid_spell_targets(pk, def, trigger_context)
     end
 
     local targets = {}
+    local blocked = {}
     for uid, unit in pairs(State.units) do
         local ok = false
         if filter == "enemies" then
@@ -13504,14 +13572,27 @@ function Phases._get_valid_spell_targets(pk, def, trigger_context)
         -- spell -- which is why the walk type-checks before the scan and aborts
         -- with the authoring mistake by name.
         if ok and candidate_filter then
-            local ok_cf, keep = pcall(candidate_filter, uid, nil, nil, pk, trigger_context)
+            -- S241 (equip aid): a predicate may give its refusal's reason
+            -- (and the unit behind it) as a second and third value; those
+            -- units come back as the second return, so a picker's reasons are
+            -- read off the very call that built its list.
+            local ok_cf, keep, why, blocker_id = pcall(candidate_filter, uid, nil, nil, pk, trigger_context)
             ok = (ok_cf and keep) and true or false
+            if not ok and ok_cf and type(why) == "string" then
+                table.insert(blocked, {
+                    unit_id = uid,
+                    card_name = unit.card_name,
+                    status = "blocked",
+                    reason = why,
+                    blocker_id = blocker_id,
+                })
+            end
         end
         if ok then
             table.insert(targets, { unit_id = uid, card_name = unit.card_name })
         end
     end
-    return targets
+    return targets, blocked
 end
 
 -- =========================================================
@@ -13932,6 +14013,9 @@ local function _equip_engaged_blocker(uid)
     local enemy = State.units and State.units[list[1]]
     return list[1], tostring((enemy and enemy.card_name) or list[1])
 end
+---S241: the same lookup for the other bearer pickers (Call to Arms' ally slot,
+---the relic claim) -- the enemy a reason click outlines.
+Phases.equip_engaged_blocker = _equip_engaged_blocker
 
 ---S240 (equip aid, owner 2026-12-13): every own unit on the battlefield as a
 ---row for the bearer picker -- `status` "ok" (Phases._get_equip_targets lists
@@ -14315,25 +14399,6 @@ function Phases._get_swap_options(pk, a_id, give_index, b_id)
     return out
 end
 
----Unit ids sorted, so every list the swap flow paints (and the bot's first
----answer) is the same on every run rather than `pairs` order.
----@param pred fun(uid: string, unit: table): boolean
----@return table[] Array of {unit_id, card_name, attack_type = "swap"}
-function Phases._swap_unit_rows(pred)
-    local ids = {}
-    for uid, unit in pairs(State.units) do
-        if pred(uid, unit) then
-            table.insert(ids, uid)
-        end
-    end
-    table.sort(ids)
-    local out = {}
-    for _, uid in ipairs(ids) do
-        table.insert(out, { unit_id = uid, card_name = State.units[uid].card_name, attack_type = "swap" })
-    end
-    return out
-end
-
 ---Every ally that may legally take part in a move of `source_id`'s attachment
 ---at `give_index` (any still-swappable attachment of the source when nil):
 ---the pair test (own, unengaged on BOTH sides, not Clumsy, within 1"
@@ -14345,6 +14410,52 @@ end
 ---@param give_index integer|nil
 ---@return table[] Array of {unit_id, card_name, attack_type = "swap"}
 function Phases._get_swap_partners(pk, source_id, give_index)
+    return Phases._swap_ok_list(Phases.swap_partners_verdict(pk, source_id, give_index))
+end
+
+---S241: a swap verdict's "ok" rows as the painted list, in the verdict's
+---(sorted) order: {unit_id, card_name, attack_type = "swap"}.
+---@param rows table[]
+---@return table[]
+function Phases._swap_ok_list(rows)
+    local out = {}
+    for _, row in ipairs(rows) do
+        if row.status == "ok" then
+            table.insert(out, { unit_id = row.unit_id, card_name = row.card_name, attack_type = "swap" })
+        end
+    end
+    return out
+end
+
+---S241: own unit ids but `skip`, sorted (the swap lists' order).
+---@param pk string
+---@param skip string|nil
+---@return string[]
+function Phases._swap_own_ids(pk, skip)
+    local ids = {}
+    for uid, unit in pairs(State.units) do
+        if unit.owner == pk and uid ~= skip then
+            table.insert(ids, uid)
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+---S241 (equip aid): every own unit but the source as a row for the swap
+---PARTNER picker -- "ok" (Phases._get_swap_partners lists it; that function is
+---built on this one) or "blocked" with the reason, in the pair test's order
+---(_swap_pair_ok): "engaged with <enemy>" (`blocker_id`), "Clumsy",
+---'more than 1" from <source>', then no move (Phases._swap_moves_for):
+---"already carries <names> and has nothing of the same kind it may still swap".
+---An "ok" row is exactly a unit with a legal move (Phases._get_swap_options),
+---which is the list this picker has always offered. No rows when the source
+---itself cannot swap (not own, engaged, Clumsy), as before.
+---@param pk string
+---@param source_id string
+---@param give_index integer|nil
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?}
+function Phases.swap_partners_verdict(pk, source_id, give_index)
     local a_unit = State.units[source_id]
     if not a_unit or a_unit.owner ~= pk then
         return {}
@@ -14352,9 +14463,42 @@ function Phases._get_swap_partners(pk, source_id, give_index)
     if _swap_engaged(source_id) or _equip_has_skill(source_id, a_unit, "Clumsy") then
         return {}
     end
-    return Phases._swap_unit_rows(function(uid)
-        return uid ~= source_id and #Phases._get_swap_options(pk, source_id, give_index, uid) > 0
-    end)
+    local source_name = tostring(a_unit.card_name or source_id)
+    local give_name = give_index and a_unit.attachments and a_unit.attachments[give_index] or nil
+    local rows = {}
+    for _, uid in ipairs(Phases._swap_own_ids(pk, source_id)) do
+        local unit = State.units[uid]
+        local row = { unit_id = uid, card_name = unit.card_name, status = "ok" }
+        if _swap_engaged(uid) then
+            local blocker_id, blocker_name = _equip_engaged_blocker(uid)
+            row.status = "blocked"
+            row.reason = "engaged with " .. (blocker_name or "an enemy")
+            row.blocker_id = blocker_id
+        elseif _equip_has_skill(uid, unit, "Clumsy") then
+            row.status = "blocked"
+            row.reason = "Clumsy"
+        elseif
+            not (
+                Movement
+                and Movement.is_within
+                and (Movement.is_within_distance or Movement.is_within)(source_id, uid, 1)
+            )
+        then
+            row.status = "blocked"
+            row.reason = 'more than 1" from ' .. source_name
+        elseif #Phases._get_swap_options(pk, source_id, give_index, uid) == 0 then
+            row.status = "blocked"
+            if give_name then
+                row.reason = "already carries "
+                    .. _slot_holder_names(give_name, unit.attachments)
+                    .. " and has nothing of the same kind it may still swap"
+            else
+                row.reason = "has no room for anything " .. source_name .. " may still swap"
+            end
+        end
+        table.insert(rows, row)
+    end
+    return rows
 end
 
 ---The attachments of `source_id` that have at least one legal move right now,
@@ -14385,9 +14529,77 @@ end
 ---@param pk string
 ---@return table[] Array of {unit_id, card_name, attack_type = "swap"}
 function Phases._get_swap_sources(pk)
-    return Phases._swap_unit_rows(function(uid, unit)
-        return unit.owner == pk and #Phases._get_swap_attachments(pk, uid) > 0
-    end)
+    return Phases._swap_ok_list(Phases.swap_sources_verdict(pk))
+end
+
+---S241 (equip aid): every own unit as a row for the swap SOURCE picker -- "ok"
+---(Phases._get_swap_sources lists it; that function is built on this one) or
+---"blocked" with the reason: "carries no attachment", "already swapped <names>
+---this deploy phase" (the ledger), "engaged with <enemy>" (`blocker_id`),
+---"Clumsy", then why no partner exists: 'no ally within 1"', 'every ally
+---within 1" is engaged or Clumsy', 'no ally within 1" has room for <names>, or
+---one of the same kind it may still swap'. An "ok" row is exactly a unit with
+---an attachment that has a legal move (Phases._get_swap_attachments), the list
+---this picker has always offered. Sorted by unit id. S242: a unit that
+---carries nothing also has `no_attachment = true` -- the human picker's aid
+---leaves it out (Phases._prompt_deploy_swap_source); the verdict keeps it.
+---@param pk string
+---@return table[] rows {unit_id, card_name, status, reason?, blocker_id?, no_attachment?}
+function Phases.swap_sources_verdict(pk)
+    local rows = {}
+    for _, uid in ipairs(Phases._swap_own_ids(pk, nil)) do
+        local unit = State.units[uid]
+        local row = { unit_id = uid, card_name = unit.card_name, status = "ok" }
+        local atts = unit.attachments or {}
+        local eligible = _swap_eligible_at(pk, unit)
+        local function block(reason, blocker_id)
+            row.status = "blocked"
+            row.reason = reason
+            row.blocker_id = blocker_id
+        end
+        if #atts == 0 then
+            block("carries no attachment")
+            row.no_attachment = true
+        elseif #eligible == 0 then
+            block("already swapped " .. table.concat(atts, " and ") .. " this deploy phase")
+        elseif _swap_engaged(uid) then
+            local blocker_id, blocker_name = _equip_engaged_blocker(uid)
+            block("engaged with " .. (blocker_name or "an enemy"), blocker_id)
+        elseif _equip_has_skill(uid, unit, "Clumsy") then
+            block("Clumsy")
+        elseif #Phases._get_swap_attachments(pk, uid) == 0 then
+            local near, pair = false, false
+            for other_id, other in pairs(State.units) do
+                if
+                    other_id ~= uid
+                    and other.owner == pk
+                    and Movement
+                    and Movement.is_within
+                    and (Movement.is_within_distance or Movement.is_within)(uid, other_id, 1)
+                then
+                    near = true
+                    pair = pair or _swap_pair_ok(pk, uid, other_id)
+                end
+            end
+            if not near then
+                block('no ally within 1"')
+            elseif not pair then
+                block('every ally within 1" is engaged or Clumsy')
+            else
+                local names = {}
+                for _, g in ipairs(eligible) do
+                    table.insert(names, tostring(g.name))
+                end
+                block(
+                    'no ally within 1" has room for '
+                        .. table.concat(names, " and ")
+                        .. ", or one of the same kind it may still swap"
+                )
+            end
+        end
+        table.insert(rows, row)
+    end
+    return rows
 end
 
 ---Why `pk` cannot open an attachment swap right now, as a sentence to print.
@@ -14851,12 +15063,13 @@ function Phases._prompt_deploy_equip_target(pk, item_name, card_obj)
     end
 
     -- S240 (equip aid): every own unit as a row -- the offered ones "ok", the
-    -- rest "blocked" with the reason -- for a human seat's rings and "Why?"
-    -- buttons (Bridge.show_equip_buttons paints only `valid` for a bot seat).
+    -- rest "blocked" with the reason -- for a human seat's rings and hover
+    -- areas (Bridge.show_equip_buttons paints only `valid` for a bot seat).
     local aid_rows =
         Phases.equip_aid_rows(valid, (Phases.equip_targets_verdict(pk, item_name, { deploy_phase = true })))
     if Bridge and Bridge.show_equip_buttons then
-        Bridge.show_equip_buttons(pk, valid, aid_rows, "equip")
+        -- S242: the decision type and item, so a hover area's tooltip is its click's line.
+        Bridge.show_equip_buttons(pk, valid, aid_rows, "equip", "deploy_equip_target", { item_name = item_name })
     elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(valid, "equip")
     end
@@ -15098,7 +15311,9 @@ function Phases._prompt_deploy_swap_source(pk)
     if Engagement and Engagement.update then
         Engagement.update()
     end
-    local sources = Phases._get_swap_sources(pk)
+    -- S241: one verdict gives both the offered list and the aid's rows.
+    local source_verdict = Phases.swap_sources_verdict(pk)
+    local sources = Phases._swap_ok_list(source_verdict)
     if #sources == 0 then
         if printToAll then
             printToAll(Phases._swap_refusal_reason(pk), REFUSAL_AMBER)
@@ -15114,17 +15329,36 @@ function Phases._prompt_deploy_swap_source(pk)
         return
     end
 
-    if Bridge and Bridge.show_attack_target_buttons then
+    -- S241 (equip aid): every own unit as a row -- the offered ones "ok", the
+    -- rest "blocked" with the reason -- for a human seat's rings and hover
+    -- areas (Bridge.show_equip_buttons paints only `sources` for a bot seat).
+    -- S242 (owner): a unit that carries no attachment is no row at all -- no
+    -- ring, no hover area, not counted -- decided by the verdict's
+    -- `no_attachment` field. The offered list (`sources`) is untouched.
+    local aid_verdict = {}
+    for _, row in ipairs(source_verdict) do
+        if not row.no_attachment then
+            aid_verdict[#aid_verdict + 1] = row
+        end
+    end
+    local aid_rows = Phases.equip_aid_rows(sources, aid_verdict)
+    if Bridge and Bridge.show_equip_buttons then
+        Bridge.show_equip_buttons(pk, sources, aid_rows, "swap", "deploy_swap_source", nil)
+    elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(sources, "swap")
     end
 
     State.set_pending_decision({
         type = "deploy_swap_source",
         player_key = pk,
-        context = { valid_targets = sources, sub_phase = "item_equip" },
+        context = { valid_targets = sources, sub_phase = "item_equip", equip_aid = aid_rows },
         callback = function(choice)
             if Bridge and Bridge.clear_unit_buttons then
                 Bridge.clear_unit_buttons()
+            end
+            -- S241: the rings and an enemy's outline go with the prompt.
+            if Bridge and Bridge.equip_aid_refresh then
+                Bridge.equip_aid_refresh()
             end
             -- Test the FIELD (G4). The Cancel button's envelope is
             -- `{ cancel = true }`; a Target click arrives as `{ target_id }`.
@@ -15146,6 +15380,9 @@ function Phases._prompt_deploy_swap_source(pk)
             Phases._prompt_deploy_equip(pk, { after_action = true })
         end,
     })
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
+    end
 end
 
 ---Raise one of the swap flow's two named-option picks through the engine's
@@ -15272,7 +15509,9 @@ function Phases._prompt_deploy_swap_target(pk, source_id, give_index)
         end
         give_index = atts[1] and atts[1].index or nil
     end
-    local partners = give_index and Phases._get_swap_partners(pk, source_id, give_index) or {}
+    -- S241: one verdict gives both the offered list and the aid's rows.
+    local partner_verdict = give_index and Phases.swap_partners_verdict(pk, source_id, give_index) or {}
+    local partners = Phases._swap_ok_list(partner_verdict)
     if #partners == 0 then
         if printToAll then
             printToAll("No legal swap partner for that unit.", REFUSAL_AMBER)
@@ -15281,12 +15520,24 @@ function Phases._prompt_deploy_swap_target(pk, source_id, give_index)
         return
     end
 
-    if Bridge and Bridge.show_attack_target_buttons then
+    local source_unit = State.units[source_id]
+    local give_name = source_unit and source_unit.attachments and source_unit.attachments[give_index] or nil
+    -- S241 (equip aid): the partner rows, as the source picker's.
+    local aid_rows = Phases.equip_aid_rows(partners, partner_verdict)
+    if Bridge and Bridge.show_equip_buttons then
+        -- S242: `source_id` -- the chosen source gets no hover area (its ring is amber).
+        Bridge.show_equip_buttons(
+            pk,
+            partners,
+            aid_rows,
+            "swap",
+            "deploy_swap_target",
+            { attachment_name = give_name, source_id = source_id }
+        )
+    elseif Bridge and Bridge.show_attack_target_buttons then
         Bridge.show_attack_target_buttons(partners, "swap")
     end
 
-    local source_unit = State.units[source_id]
-    local give_name = source_unit and source_unit.attachments and source_unit.attachments[give_index] or nil
     State.set_pending_decision({
         type = "deploy_swap_target",
         player_key = pk,
@@ -15298,10 +15549,15 @@ function Phases._prompt_deploy_swap_target(pk, source_id, give_index)
             attachment_name = give_name,
             valid_targets = partners,
             sub_phase = "item_equip",
+            equip_aid = aid_rows,
         },
         callback = function(choice)
             if Bridge and Bridge.clear_unit_buttons then
                 Bridge.clear_unit_buttons()
+            end
+            -- S241: the rings and an enemy's outline go with the prompt.
+            if Bridge and Bridge.equip_aid_refresh then
+                Bridge.equip_aid_refresh()
             end
             if type(choice) ~= "table" or choice.cancel or not choice.target_id then
                 Phases._prompt_deploy_swap_source(pk)
@@ -15316,6 +15572,9 @@ function Phases._prompt_deploy_swap_target(pk, source_id, give_index)
             Phases._prompt_deploy_swap_source(pk)
         end,
     })
+    if Bridge and Bridge.equip_aid_refresh then
+        Bridge.equip_aid_refresh()
+    end
 end
 
 ---S234 step 4: hand the attachment over, or exchange it for one of the

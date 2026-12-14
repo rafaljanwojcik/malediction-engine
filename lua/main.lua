@@ -2880,6 +2880,21 @@ function onUnitTargetClick(obj, color, _alt, ranged)
         end
     end
 
+    -- S240 / S241 (equip aid): a blocked unit's hover area (S242) in any bearer picker
+    -- (deploy equip, Reforge, Barter / Call to Arms' ally, the swap's source
+    -- and partner, the relic claim) says why and spends nothing: the decision
+    -- stays pending. Above the phase guards: the swap is a deploy picker, the
+    -- claim an end-phase one. Bridge.equip_why answers false for anything else.
+    if
+        Bridge
+        and Bridge.EQUIP_AID_TYPES
+        and Bridge.EQUIP_AID_TYPES[d.type]
+        and Bridge.equip_why
+        and Bridge.equip_why(d, uid)
+    then
+        return
+    end
+
     -- Phase 2H-45: deploy item-equip target picker. Only listed entries
     -- in valid_targets resolve; clicks on other standees are ignored.
     -- The Target click must NOT resolve the pending decision here —
@@ -2890,10 +2905,7 @@ function onUnitTargetClick(obj, color, _alt, ranged)
     -- UI_Decision.resolve_equip_confirm is what eventually resolves it
     -- with {target_id, confirmed=true} or "cancel".
     if d.type == "deploy_equip_target" then
-        -- S240 (equip aid): a blocked unit's "Why?" says why and spends nothing.
-        if Bridge and Bridge.equip_why and Bridge.equip_why(d, uid) then
-            return
-        end
+        -- S240 (equip aid): a blocked unit's hover area is answered above.
         local valid = (d.context and d.context.valid_targets) or {}
         for _, entry in ipairs(valid) do
             if entry.unit_id == uid then
@@ -3114,10 +3126,7 @@ function onUnitTargetClick(obj, color, _alt, ranged)
     -- decision stays alive (§51 pattern; resolving early clears
     -- pending_decision and freezes the confirm dialog).
     if d.type == "action_select_skill_reforge_target" then
-        -- S240 (equip aid): a blocked unit's "Why?" says why and spends nothing.
-        if Bridge and Bridge.equip_why and Bridge.equip_why(d, uid) then
-            return
-        end
+        -- S240 (equip aid): a blocked unit's hover area is answered above.
         local valid = (d.context and d.context.valid_targets) or {}
         for _, entry in ipairs(valid) do
             if entry.unit_id == uid then
