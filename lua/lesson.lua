@@ -364,7 +364,21 @@ do
     end
 
     ---Call global `name` as the lesson (a button / drop handler).
+    Lesson.trace = {}
     function Lesson.call(name, ...)
+        local tr = Lesson.trace
+        local d = State and State.pending_decision
+        local cur = Lesson._cur
+        tr[#tr + 1] = tostring(name)
+            .. " on "
+            .. tostring(d and d.type)
+            .. "/"
+            .. tostring(d and d.player_key)
+            .. " in "
+            .. tostring(cur and cur.step and cur.step.id)
+        if #tr > 60 then
+            table.remove(tr, 1)
+        end
         return Lesson._drive(rawget(_G, name), ...)
     end
 
@@ -1081,6 +1095,12 @@ do
             end
             if word then
                 Lesson.answer(d, word, paced)
+            elseif Lesson.mode == "teach" and Lesson.humans_to_answer(d) then
+                -- The human's own prompt, of a kind this chapter teaches: it
+                -- waits for the human (or Skip step). Live 2026-12-14: with a
+                -- 1.2 s default answer here the lesson staged cards and bid
+                -- for a player who was still reading the caption.
+                return
             else
                 -- A prompt nothing in the script answers: said once, then the
                 -- engine's own safe answer (Lesson.safe_answer).
@@ -1088,6 +1108,21 @@ do
             end
         end
         Lesson._after(delay, try)
+    end
+
+    ---Is `d` the human seat's prompt of a type the current chapter lists in
+    ---`expects`? Such a prompt is never answered for the human while teaching.
+    function Lesson.humans_to_answer(d)
+        if d == nil or Lesson.decision_seat(d) ~= Lesson.SEAT then
+            return false
+        end
+        local ch = Lesson.CHAPTERS[Lesson.chapter]
+        for _, t in ipairs((ch and ch.expects) or {}) do
+            if Lesson.claim_matches(t, d) then
+                return true
+            end
+        end
+        return false
     end
 
     ---Seconds a fast-forward leaves an unscripted prompt to its drivers before
