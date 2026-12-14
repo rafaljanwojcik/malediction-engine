@@ -550,7 +550,14 @@ do
                 end,
                 lock = true,
                 allow = { { kind = "activate", test = H.guid_of(H.knight) } },
-                expect = { decision = "action_select_unit", seat = L.SEAT },
+                -- Complete on the state too (round C): an activation answered
+                -- a moment before this step opened is not missed.
+                expect = {
+                    any = {
+                        { decision = "action_select_unit", seat = L.SEAT },
+                        { check = knight_menu },
+                    },
+                },
                 when = function()
                     return selecting(3, L.SEAT)
                 end,

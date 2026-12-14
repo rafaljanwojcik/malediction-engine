@@ -377,7 +377,14 @@ do
                 end,
                 lock = true,
                 allow = { { kind = "activate", test = H.guid_of(H.sigrith) } },
-                expect = { decision = "action_select_unit", seat = L.SEAT },
+                -- Complete on the state too (round C): an activation answered
+                -- a moment before this step opened is not missed.
+                expect = {
+                    any = {
+                        { decision = "action_select_unit", seat = L.SEAT },
+                        { check = sig_menu },
+                    },
+                },
                 when = function()
                     return H.pending("action_select_unit", L.SEAT) ~= nil and H.calm()
                 end,

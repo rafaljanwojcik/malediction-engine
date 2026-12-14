@@ -1665,7 +1665,8 @@ do
             Lesson._ptr("clear")
             Lesson.hud_tag(nil)
             Lesson.paint()
-            Lesson.show_offer("end", i)
+            local done_ch = Lesson.CHAPTERS[i]
+            Lesson.show_offer((done_ch and done_ch.final_offer) or "end", i)
             return
         end
         -- Fast-forward: on to the next chapter; the target one is taught.
@@ -1769,6 +1770,13 @@ do
             pcall(UI_Engine.toggle_swift_prompts, Lesson.SEAT)
             Lesson._prompts_were = true
         end
+        -- Round C: what the human had, whatever a chapter switches later
+        -- (chapter 5 turns them on for its reaction); _teardown restores it.
+        if Lesson._prompts_were then
+            Lesson._prompts_initial = true
+        elseif Lesson._prompts_initial == nil and State.swift_prompts_on then
+            Lesson._prompts_initial = State.swift_prompts_on(Lesson.SEAT)
+        end
     end
 
     ---Undo everything the lesson set (no panel change).
@@ -1778,12 +1786,17 @@ do
         Lesson._unlock_pieces()
         Lesson._ptr("clear")
         Lesson.hud_tag(nil)
-        if Lesson._prompts_were and State.swift_prompts_on and not State.swift_prompts_on(Lesson.SEAT) then
+        local want = Lesson._prompts_initial
+        if want == nil and Lesson._prompts_were then
+            want = true
+        end
+        if want ~= nil and State.swift_prompts_on and State.swift_prompts_on(Lesson.SEAT) ~= want then
             if UI_Engine and UI_Engine.toggle_swift_prompts then
                 pcall(UI_Engine.toggle_swift_prompts, Lesson.SEAT)
             end
         end
         Lesson._prompts_were = nil
+        Lesson._prompts_initial = nil
         Lesson.hud_tag(nil)
         if Lesson._flash then
             Lesson._set(Lesson._flash.id, "outline", Lesson._flash.outline or "#4a4a6a")
@@ -2174,7 +2187,9 @@ do
             body = cur.step.caption or ""
         elseif Lesson.mode == "end" then
             title = "Lesson complete"
-            body = "That is all the lessons written so far.\nPlay on, or replay a chapter."
+            local done_ch = Lesson.CHAPTERS[Lesson.chapter or -1]
+            body = (done_ch and done_ch.end_text)
+                or "That is all the lessons written so far.\nPlay on, or replay a chapter."
         end
         if text then
             body = text
@@ -2384,7 +2399,13 @@ do
             return
         end
         local text, b1
-        if kind == "resume" then
+        local b2 = "Play on"
+        -- Round C: an offer kind a chapter defines (Lesson.OFFERS, e.g.
+        -- chapter 7's "final"): its own text and both button labels.
+        local custom = Lesson.OFFERS and Lesson.OFFERS[kind]
+        if custom then
+            text, b1, b2 = custom.text, custom.b1, custom.b2 or b2
+        elseif kind == "resume" then
             text = "You were in lesson chapter " .. tostring(chapter) .. ". Continue it?"
             b1 = "Continue chapter " .. tostring(chapter)
         else
@@ -2393,7 +2414,7 @@ do
         end
         Lesson._set("engineLessonOfferText", "text", text)
         Lesson._set("engineLessonOfferBtn1", "text", b1)
-        Lesson._set("engineLessonOfferBtn2", "text", "Play on")
+        Lesson._set("engineLessonOfferBtn2", "text", b2)
         Lesson._set("engineLessonOffer", "active", "true")
     end
 
@@ -2464,6 +2485,11 @@ do
     function Lesson.on_offer(btn)
         local kind, offer = Lesson._offer_kind, Lesson._offer
         Lesson.show_offer(nil)
+        local custom = Lesson.OFFERS and Lesson.OFFERS[kind]
+        if custom and custom.on then
+            custom.on(btn) -- round C: a chapter-defined offer
+            return
+        end
         if btn == 1 then
             local i = (kind == "resume") and offer or (Lesson.chapter or 0)
             Lesson._offer = nil

@@ -20472,10 +20472,22 @@ do
         local E = {
             [3] = { sig = 15, aur = 15, red = 13, blue = 10, round = 2 },
             [5] = { sig = 18, aur = 6, kni = 12, mau = 2, red = 14, blue = 16, round = 3 },
+            -- Round C: the end of round 4 (ch6_end_round.lua): the Priest
+            -- (4 echo) claimed a relic; round 5 has begun (its refresh added
+            -- below); chapter 7 holds Blue's bid.
+            [7] = { sig = 18, aur = 6, kni = 12, mau = 2, red = 18, blue = 24, round = 5, husks = 3 },
         }
         local e = E[rec.target] or E[3]
         local p1, p2 = State.players.player1, State.players.player2
         local refresh = (e.round == 3 and (State.round or 0) >= 4) and Config.ECHO_FORMULA(4) or 0
+        if e.round == 5 then
+            refresh = Config.ECHO_FORMULA(5)
+            local pri = H.priest and H.priest()
+            check(pri ~= nil and H.ch6_has_relic(), "the Priest carries a relic")
+            check(p1.mastery == 10 and p2.mastery == 0, "mastery 10 - 0")
+            check(State.initiative == "player1", "Red holds the initiative (Blue forfeited)")
+            check(Lesson._offer_kind == "final", "the final offer is up")
+        end
         check(su ~= nil and su.health == e.sig, "Sigrith " .. e.sig .. " (" .. tostring(su and su.health) .. ")")
         check(au ~= nil and au.health == e.aur, "Auric " .. e.aur .. " (" .. tostring(au and au.health) .. ")")
         check(sig ~= nil and aur ~= nil and H.in_reach(sig, aur), "Sigrith beside Auric")
@@ -20500,7 +20512,7 @@ do
             #(State.terrain_pieces or {}) == 2,
             "two terrain pieces (" .. tostring(#(State.terrain_pieces or {})) .. ")"
         )
-        check(H.husks_placed() == 4, "four husks")
+        check(H.husks_placed() == (e.husks or 4), (e.husks or 4) .. " husks (" .. H.husks_placed() .. ")")
         check(
             State.round == e.round or (e.round == 3 and State.round == 4),
             "round " .. e.round .. " (" .. tostring(State.round) .. ")"
