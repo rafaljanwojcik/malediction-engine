@@ -17090,6 +17090,10 @@ end
 ---  otherwise indistinguishable from each other in a chat log.
 ---@return boolean shuffled
 function Phases.shuffle_deck_if_synced(player_key, why)
+    -- S244: a lesson plays from decks in their printed order (deterministic).
+    if why == "[Setup] opening shuffle" and rawget(_G, "Lesson") and Lesson.on then
+        return true
+    end
     local deck_obj
     if Bridge and Bridge._resolve_deck then
         local ok_deck, resolved = pcall(Bridge._resolve_deck, player_key)

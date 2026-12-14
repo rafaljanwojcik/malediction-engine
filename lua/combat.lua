@@ -1421,7 +1421,13 @@ function Combat._on_die_settled(die_obj, player_color)
             return
         end
         if Combat._roll_waiters and Combat._roll_waiters[owner] then
-            waiter(die_obj.getValue())
+            local value = die_obj.getValue()
+            -- S244: a lesson's step forces this roll's result (the die is turned to it).
+            local lesson = rawget(_G, "Lesson")
+            if lesson and lesson.on and lesson.die_result then
+                value = lesson.die_result(owner, value, die_obj)
+            end
+            waiter(value)
         end
     end, function()
         if cancelled() or gone() then

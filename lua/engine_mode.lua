@@ -129,6 +129,7 @@ do
         setupVsBotEasy = "engine_on",
         setupVsBotHard = "engine_on",
         setupTutorial = "engine_on",
+        setupLessons = "engine_on", -- S244
     }
 
     ---Keys whose presence marks a decoded save as the official mod's own state

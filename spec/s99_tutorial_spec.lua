@@ -422,6 +422,9 @@ describe("S99 Tutorial", function()
             assert.are.equal(n + 1, #waits)
         end)
 
+        -- S244 (intended change): the old line named a "Tutorial button on the
+        -- main menu" that is not on screen during a game; it now names the real
+        -- way back (Learn to Play on the menu, a new guided game).
         it("Hide tips stops it and says how to get the tips back", function()
             local said = {}
             _G.printToAll = function(m)
@@ -430,7 +433,8 @@ describe("S99 Tutorial", function()
             Tutorial.start(nil)
             Tutorial.on_hide_click()
             assert.is_false(Tutorial.on)
-            assert.is_truthy(said[1]:find("Tutorial button", 1, true))
+            assert.is_truthy(said[1]:find("Learn to Play", 1, true))
+            assert.is_falsy(said[1]:find("brings them back", 1, true))
         end)
     end)
 end)

@@ -108,6 +108,10 @@ globals = {
     "SetupEval",
     -- S99: lua/tutorial.lua, the guided first game (tips panel).
     "Tutorial",
+    -- S243: lua/pointer.lua, the tutorial's visual devices (arrow, drag cue, pop, HUD pulse).
+    "Pointer",
+    -- S244: lua/lesson.lua (+ lua/lessons/*.lua), the scripted lessons.
+    "Lesson",
     -- S154 (agent connector S-C): lua/agent_view.lua, the agent seat's view, options and journal.
     "AgentView",
     -- S156 (agent connector S-D): lua/agent_link.lua, the mod's link to the agent bridge.
@@ -210,6 +214,23 @@ globals = {
     "setupVsBotHard",
     "setupTutorial",
     "onTutorialHide",
+    -- S244: the Lessons start, their panel buttons, and the hover event.
+    "setupLessons",
+    "onLessonSkip",
+    "onLessonReplay",
+    "onLessonVoice",
+    "onLessonFold",
+    "onLessonExit",
+    "onLessonOffer1",
+    "onLessonOffer2",
+    "onLessonCh0",
+    "onLessonCh1",
+    "onLessonCh2",
+    "onLessonCh3",
+    "onLessonCh4",
+    "onLessonCh5",
+    "onLessonCh6",
+    "onLessonCh7",
     -- S81 (BOT-f): the HUD's Blue Human / Bot toggle.
     "onBotSeatToggle",
     "setupAllegiance",

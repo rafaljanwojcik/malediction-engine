@@ -211,8 +211,8 @@ Tutorial.LESSONS = {
         title = "Spend the action points",
         body = "Move: pick the unit up. A line shows its route: green fits its speed, red does not. Drop it to walk.\n"
             .. "Attack: click Target on an enemy in reach, then roll your die.\n"
-            .. "Charge: press Charge, then carry the unit straight at an enemy up to twice its speed; it attacks on "
-            .. "arrival.\n"
+            .. "Charge: press Charge. Enemies it can reach (up to twice its speed) get a green button: click one, "
+            .. "then Confirm. It runs in and attacks.\n"
             .. "Spell: drag a channel card from your hand onto the table.\n"
             .. "Skills and Relics open lists on the prompt. Press End Activation when you are done.",
     },
@@ -579,7 +579,9 @@ end
 function Tutorial.on_hide_click()
     Tutorial.stop()
     if printToAll then
-        printToAll("[Tutorial] Tips hidden. The game goes on; the Tutorial button on the main menu brings them back.", {
+        -- S244: no menu button brings the tips back mid-game (the menu is closed
+        -- while a game runs); a new guided game does.
+        printToAll("[Tutorial] Tips hidden. The game goes on. Learn to Play on the menu starts a new guided game.", {
             0.6,
             0.85,
             1,

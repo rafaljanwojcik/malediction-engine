@@ -3403,7 +3403,10 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                             end
                         end
                         if #to_extract == 0 then
-                            deck_obj.shuffle()
+                            -- S244: a lesson keeps the deck in its printed order (deterministic).
+                            if not (rawget(_G, "Lesson") and Lesson.on) then
+                                deck_obj.shuffle()
+                            end
                             finalize_item()
                             return
                         end
@@ -3413,7 +3416,9 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                         local seeker_stack = 0
                         local function extract_next()
                             if idx > #to_extract then
-                                deck_obj.shuffle()
+                                if not (rawget(_G, "Lesson") and Lesson.on) then
+                                    deck_obj.shuffle() -- S244: not in a lesson
+                                end
                                 finalize_item()
                                 return
                             end
