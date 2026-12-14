@@ -20450,7 +20450,7 @@ do
         return last
     end
 
-    ---What the end of chapter 3 must show (the scripted game, see
+    ---What the end of the taught chapter must show (the scripted game, see
     ---lua/lessons/drive_setup.lua and ch3_activation.lua).
     local function judge(rec)
         local H = Lesson.H
@@ -20466,12 +20466,30 @@ do
             #(Lesson.unplanned_log or {}) == 0,
             "no unplanned prompt: " .. table.concat(Lesson.unplanned_log or {}, ", ")
         )
-        check(su ~= nil and su.health == 15, "Sigrith 18 - 3 (graze) = 15 (" .. tostring(su and su.health) .. ")")
-        check(au ~= nil and au.health == 15, "Auric 20 - 5 (hit) = 15 (" .. tostring(au and au.health) .. ")")
-        check(sig ~= nil and aur ~= nil and H.in_reach(sig, aur), "Sigrith beside Auric")
+        -- Round B: the numbers per taught chapter (3: the end of round 2's
+        -- seeker fight; 5: round 3, see lua/lessons/ch4_charge.lua and
+        -- ch5_cards.lua). The round-4 refresh is added once round 4 began.
+        local E = {
+            [3] = { sig = 15, aur = 15, red = 13, blue = 10, round = 2 },
+            [5] = { sig = 18, aur = 6, kni = 12, mau = 2, red = 14, blue = 16, round = 3 },
+        }
+        local e = E[rec.target] or E[3]
         local p1, p2 = State.players.player1, State.players.player2
-        check(p1.echo == 13, "Red echo 25 - 16 + 4 = 13 (" .. tostring(p1.echo) .. ")")
-        check(p2.echo == 10, "Blue echo 20 - 14 + 4 = 10 (" .. tostring(p2.echo) .. ")")
+        local refresh = (e.round == 3 and (State.round or 0) >= 4) and Config.ECHO_FORMULA(4) or 0
+        check(su ~= nil and su.health == e.sig, "Sigrith " .. e.sig .. " (" .. tostring(su and su.health) .. ")")
+        check(au ~= nil and au.health == e.aur, "Auric " .. e.aur .. " (" .. tostring(au and au.health) .. ")")
+        check(sig ~= nil and aur ~= nil and H.in_reach(sig, aur), "Sigrith beside Auric")
+        if e.kni then
+            local kni = H.unit_named("player1", Lesson.CARDS.red_unit)
+            local mau = H.unit_named("player2", Lesson.CARDS.blue_unit)
+            local ku, mu = kni and State.units[kni], mau and State.units[mau]
+            check(ku ~= nil and ku.health == e.kni, "Knight " .. e.kni .. " (" .. tostring(ku and ku.health) .. ")")
+            check(mu ~= nil and mu.health == e.mau, "Mauler " .. e.mau .. " (" .. tostring(mu and mu.health) .. ")")
+            check(kni ~= nil and aur ~= nil and H.in_reach(kni, aur), "the Knight charged into contact with Auric")
+            check(mau ~= nil and sig ~= nil and H.in_reach(mau, sig), "the Mauler charged into contact with Sigrith")
+        end
+        check(p1.echo == e.red + refresh, "Red echo " .. (e.red + refresh) .. " (" .. tostring(p1.echo) .. ")")
+        check(p2.echo == e.blue + refresh, "Blue echo " .. (e.blue + refresh) .. " (" .. tostring(p2.echo) .. ")")
         check(H.unit_down("player1", Lesson.CARDS.red_unit), "the Knight is on the table")
         check(H.unit_down("player2", Lesson.CARDS.blue_unit), "the Mauler is on the table")
         check(
@@ -20483,7 +20501,10 @@ do
             "two terrain pieces (" .. tostring(#(State.terrain_pieces or {})) .. ")"
         )
         check(H.husks_placed() == 4, "four husks")
-        check(State.round == 2, "round 2 (" .. tostring(State.round) .. ")")
+        check(
+            State.round == e.round or (e.round == 3 and State.round == 4),
+            "round " .. e.round .. " (" .. tostring(State.round) .. ")"
+        )
         rec.info = "mastery Red " .. tostring(p1.mastery) .. ", Blue " .. tostring(p2.mastery)
         return out
     end
