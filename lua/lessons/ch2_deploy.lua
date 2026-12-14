@@ -306,17 +306,36 @@ do
                 caption = "Your deployment is complete.\nPress Done.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("deploy_equip_select", false) } },
+                -- Complete on the STATE, not only on the answer event: live
+                -- 2026-12-14 the Done was answered a moment before this step
+                -- was entered (fast-forward), the event was missed, and the
+                -- step waited for ever while Blue's prompts got default answers.
                 expect = {
-                    decision = "deploy_equip_select",
-                    seat = L.SEAT,
-                    value = function(choice)
-                        return choice == "done"
-                    end,
+                    any = {
+                        {
+                            decision = "deploy_equip_select",
+                            seat = L.SEAT,
+                            value = function(choice)
+                                return choice == "done"
+                            end,
+                        },
+                        {
+                            check = function()
+                                local ds = State.deploy_state
+                                return State.current_phase ~= "deploy"
+                                    or (ds ~= nil and ds.done ~= nil and ds.done[L.SEAT] == true)
+                            end,
+                        },
+                    },
                 },
                 when = function()
                     return H.pending("deploy_equip_select", L.SEAT) ~= nil
                 end,
-                do_it = L.btn1,
+                do_it = function()
+                    if H.pending("deploy_equip_select", L.SEAT) ~= nil then
+                        L.btn1()
+                    end
+                end,
             },
             {
                 id = "opp_deploy",

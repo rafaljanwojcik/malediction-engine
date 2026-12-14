@@ -123,13 +123,18 @@ do
         andravons_protection = "btn1", -- decline (chapter 3 teaches it)
         die_roll = "roll",
         setup_bid_tiebreak_roll = "roll",
-        -- deploy_order's buttons name a SEAT: btn1 = Red (player1) deploys
-        -- first, btn2 = Blue. The initiative holder (Blue, the bid loser)
-        -- lets the human deploy first.
-        deploy_order = "btn1",
-        -- action_first_activator: btn2 = Blue (player2) activates first, in
-        -- every round of the scripted game (chapter 3 opens on Blue's turn).
-        action_first_activator = "btn2",
+        -- Both turn-order prompts are remapped at render time
+        -- (UI_Decision._show_deploy_order / _show_action_first_activator):
+        -- btn1 = the initiative HOLDER goes first, btn2 = the other seat.
+        -- Measured live 2026-12-14: a fixed "btn1" made Blue deploy first.
+        -- The human (Red) deploys first; Blue activates first in every round
+        -- of the scripted game (chapter 3 opens on Blue's turn).
+        deploy_order = function(d)
+            return (d.player_key == Lesson.SEAT) and "btn1" or "btn2"
+        end,
+        action_first_activator = function(d)
+            return (d.player_key == Lesson.OPP) and "btn1" or "btn2"
+        end,
         -- The setup bid's winner (the human, chapter 1) takes the corner.
         setup_bid_choice = "btn1",
         deployment_zone_choice = function(d)
