@@ -275,6 +275,19 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
   animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
+  Repeated by the owner on 2026-12-14: a sound and an animation per effect type (channels, swifts, attacks, charges
+  and so on).
+- **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
+  against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
+- **Tutorial revamp (owner's request, 2026-12-14). Not built.** The owner's friend played the Tutorial on
+  2026-12-14 knowing neither TTS, Malediction nor the mod: he could not follow it, clicked everywhere but the
+  intended place, and did not understand what was happening. The goal is a tutorial a new player follows step by
+  step, not "listen to the narration and try to repeat it". Asked for:
+  - highlight the button the player should click next, with an arrow pointing at it;
+  - show the motion the player should make as an animation to follow;
+  - show each kind of action played out first, so the player sees how it goes before doing it.
+
+  The session that builds this is asked to add its own ideas for making the tutorial useful to a new player.
 
 **Everlasting Heart's defeat: partly looked at live.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
 defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Seen live
