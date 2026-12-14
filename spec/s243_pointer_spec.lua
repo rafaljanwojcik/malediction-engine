@@ -205,8 +205,8 @@ describe("S243 Pointer", function()
         end)
 
         it("faces the text to the viewing seat", function()
-            assert.are.equal(180, Pointer.text_yaw("player1"))
-            assert.are.equal(0, Pointer.text_yaw("player2"))
+            assert.are.equal(0, Pointer.text_yaw("player1"))
+            assert.are.equal(180, Pointer.text_yaw("player2"))
         end)
     end)
 
@@ -332,7 +332,7 @@ describe("S243 Pointer", function()
             local tx = spawned[1]
             assert.are.equal("3DText", tx.params.type)
             assert.are.equal("-3", tx.text)
-            assert.are.equal(180, tx.params.rotation[2])
+            assert.are.equal(0, tx.params.rotation[2])
             local y0 = tx.pos.y
             tick_at(0.6)
             assert.is_true(near(tx.pos.y - y0, 0.7))

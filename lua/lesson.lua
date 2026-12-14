@@ -468,7 +468,9 @@ do
         if type(y) ~= "number" then
             return nil
         end
-        return (y + 180) % 360
+        -- Measured live 2026-12-14: Red's hand is at z = -28 with rotation.y 0 and
+        -- Red's natural view is camera yaw 0 (yaw 180 looks from Blue's side).
+        return y % 360
     end
 
     ---A camera framing the table from the human's side.
@@ -1037,7 +1039,11 @@ do
         end
         if Lesson.mode == "teach" then
             Lesson.paint()
-            Lesson._camera(step.camera, cur.ctx)
+            if step.camera ~= nil then
+                Lesson._camera(step.camera, cur.ctx)
+            else
+                Lesson._auto_camera(cur)
+            end
             if step.lock then
                 Lesson._lock_pieces(step.movable and Lesson._v(step.movable, cur.ctx) or {})
             end
@@ -1479,7 +1485,17 @@ do
             end
         end
         local ok, spec = pcall(Lesson._v, step.point, cur.ctx)
-        if ok and type(spec) == "table" then
+        -- A drag step's arrow marks the PIECE to grab; the ghost base and the
+        -- green ring already mark where it goes (live 2026-12-14: an arrow on
+        -- the destination left the piece itself unmarked).
+        local piece = nil
+        if step.drag then
+            local okd, dr = pcall(Lesson._v, step.drag, cur.ctx)
+            piece = okd and type(dr) == "table" and Lesson._v(dr.piece, cur.ctx) or nil
+        end
+        if piece and not (ok and type(spec) == "table" and spec.kind ~= "point") then
+            Lesson._ptr("at_object", piece)
+        elseif ok and type(spec) == "table" then
             Lesson._apply_point(spec, cur.ctx)
         end
     end
@@ -1555,6 +1571,9 @@ do
 
     function Lesson.show_panels(on)
         Lesson._set("engineLessonCaption", "active", on and "true" or "false")
+        if not on then
+            Lesson._set("engineLessonInput", "active", "false")
+        end
         Lesson._set("engineLessonPanel", "active", on and "true" or "false")
         if on then
             Lesson.paint_fold()
@@ -1581,8 +1600,121 @@ do
         end
         Lesson._set("engineLessonCaptionTitle", "text", title)
         Lesson._set("engineLessonCaptionBody", "text", body)
+        Lesson.paint_input(cur and Lesson.mode == "teach" and Lesson.input_of(cur) or nil)
         Lesson.paint_list()
     end
+
+    ---The kind of input a step asks for, for the picture beside the caption:
+    ---"lclick" | "ldrag" | "rdrag" | "wheel" | "hover" | "watch" | "key:<cap>".
+    ---A step may name it (`input`); otherwise it follows from its pointer.
+    ---@return string|nil
+    function Lesson.input_of(cur)
+        local step = cur.step
+        if step.watch and not cur.watch_done then
+            return "watch"
+        end
+        if step.input then
+            return step.input
+        end
+        if step.drag then
+            return "ldrag"
+        end
+        if step.point then
+            return "lclick"
+        end
+        return nil
+    end
+
+    Lesson.INPUT_LABEL = {
+        lclick = "CLICK",
+        ldrag = "DRAG",
+        rdrag = "HOLD + MOVE",
+        wheel = "WHEEL",
+        hover = "POINT AT IT",
+        watch = "WATCH",
+    }
+
+    ---Paint the input picture: the mouse with its active part gold, or a key
+    ---cap. nil hides it.
+    function Lesson.paint_input(kind)
+        if kind == nil then
+            Lesson._set("engineLessonInput", "active", "false")
+            return
+        end
+        local key = string.match(kind, "^key:(.+)$")
+        local gold, idle = "#F0C85A", "#7A7476"
+        Lesson._set("engineLessonInput", "active", "true")
+        Lesson._set("engineLessonKeyBox", "active", key and "true" or "false")
+        Lesson._set("engineLessonMouse", "active", (key or kind == "watch") and "false" or "true")
+        if key then
+            Lesson._set("engineLessonKey", "text", key)
+        end
+        Lesson._set("engineLessonMouseL", "color", (kind == "lclick" or kind == "ldrag") and gold or idle)
+        Lesson._set("engineLessonMouseR", "color", (kind == "rdrag") and gold or idle)
+        Lesson._set("engineLessonMouseW", "color", (kind == "wheel") and gold or "#141012")
+        Lesson._set("engineLessonInputLabel", "text", key and "PRESS" or (Lesson.INPUT_LABEL[kind] or ""))
+    end
+
+    ---Frame a step that names no camera: look at what its pointer marks, from
+    ---the human's side. A HUD target or no target leaves the view alone.
+    function Lesson._auto_camera(cur)
+        local step = cur.step
+        local ok, spec = pcall(Lesson._v, step.point, cur.ctx)
+        if not ok or type(spec) ~= "table" then
+            return
+        end
+        local x, z = nil, nil
+        pcall(function()
+            local g = nil
+            if spec.kind == "unit" then
+                g = Lesson.H.guid(Lesson._v(spec.unit, cur.ctx))
+            elseif spec.kind == "object" or spec.kind == "hand_card" then
+                g = Lesson._v(spec.guid, cur.ctx)
+            elseif spec.kind == "die" then
+                g = Lesson.H.die_guid(spec.seat or Lesson.SEAT)
+            elseif spec.kind == "point" then
+                local at = Lesson._v(spec.at, cur.ctx)
+                x, z = at and at[1], at and at[2]
+            end
+            if g and spec.kind ~= "hand_card" then
+                local p = getObjectFromGUID(g).getPosition()
+                x, z = p.x, p.z
+            end
+        end)
+        local span = 0
+        if step.drag then
+            local okd, dr = pcall(Lesson._v, step.drag, cur.ctx)
+            local to = okd and type(dr) == "table" and Lesson._v(dr.to, cur.ctx) or nil
+            local pg = okd and type(dr) == "table" and Lesson._v(dr.piece, cur.ctx) or nil
+            pcall(function()
+                local p = getObjectFromGUID(pg).getPosition()
+                x, z = p.x, p.z
+            end)
+            if to and x and z then
+                span = math.sqrt((to[1] - x) ^ 2 + (to[2] - z) ^ 2)
+                x, z = (x + to[1]) / 2, (z + to[2]) / 2
+            end
+        end
+        if x == nil or z == nil then
+            return
+        end
+        -- The caption bar covers the lower middle of the screen, so the view
+        -- aims a little nearer the viewer than the target: the target then
+        -- sits in the upper half, clear of the bar (live 2026-12-14: a piece
+        -- under the bar could not be grabbed).
+        local yaw = Lesson.H.seat_yaw() or 0
+        local back = Lesson.AUTO_CAMERA_BACK
+        x = x - math.sin(math.rad(yaw)) * back
+        z = z - math.cos(math.rad(yaw)) * back
+        Lesson._camera({
+            position = { x = x, y = 1, z = z },
+            pitch = 55,
+            yaw = yaw,
+            distance = Lesson.AUTO_CAMERA_DISTANCE + span * 1.2,
+        }, cur.ctx)
+    end
+    Lesson.AUTO_CAMERA_DISTANCE = 16
+    Lesson.AUTO_CAMERA_BACK = 3.5
 
     ---The step list of the current chapter: ticks, the marker, the rest.
     ---@return string

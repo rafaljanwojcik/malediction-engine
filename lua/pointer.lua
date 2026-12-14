@@ -209,8 +209,9 @@ do
         return slot * Pointer.POP_STACK_STEP
     end
 
-    ---The yaw a 3DText needs to read upright for `seat` (Red looks from the south,
-    ---camera yaw 180; Blue from the north). Measured for Red: {55, 180, 0}.
+    ---The yaw a 3DText needs to read upright for `seat`: the same as that seat's
+    ---camera yaw. Measured live 2026-12-14: a camera at yaw 180 (Blue's side)
+    ---reads {55, 180, 0}; Red's natural view is yaw 0.
     ---@param seat string|nil "player1" | "player2"; nil = the viewing seat
     ---@return number
     function Pointer.text_yaw(seat)
@@ -223,7 +224,7 @@ do
                 end
             end
         end
-        return (seat == "player2") and 0 or 180
+        return (seat == "player2") and 180 or 0
     end
 
     -- =========================================================

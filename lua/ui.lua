@@ -1197,6 +1197,35 @@ local ENGINE_XML = [[
         textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="15" />
 </Panel>
 
+<!-- S244: the input picture beside the caption: a drawn mouse whose active
+     part is gold, or a key cap, with one word under it. It tells the kind of
+     input (click, drag, turn the view, wheel, a key) without any reading. -->
+<Panel id="engineLessonInput"
+    width="150"
+    height="128"
+    rectAlignment="LowerCenter"
+    offsetXY="-530 250"
+    color="#141012EE"
+    outline="#F0C85A"
+    outlineSize="2 2"
+    active="false">
+    <Panel id="engineLessonMouse" rectAlignment="UpperCenter" offsetXY="0 -10" width="56" height="78"
+        color="#2A2628" outline="#E8E0D0" outlineSize="2 2">
+        <Panel id="engineLessonMouseL" rectAlignment="UpperLeft" offsetXY="3 -3" width="23" height="32"
+            color="#7A7476" />
+        <Panel id="engineLessonMouseR" rectAlignment="UpperRight" offsetXY="-3 -3" width="23" height="32"
+            color="#7A7476" />
+        <Panel id="engineLessonMouseW" rectAlignment="UpperCenter" offsetXY="0 -8" width="8" height="20"
+            color="#141012" />
+    </Panel>
+    <Panel id="engineLessonKeyBox" rectAlignment="UpperCenter" offsetXY="0 -14" width="84" height="66"
+        color="#F0C85A" outline="#E8E0D0" outlineSize="2 2" active="false">
+        <Text id="engineLessonKey" text="R" color="#141012" fontStyle="Bold" fontSize="36" />
+    </Panel>
+    <Text id="engineLessonInputLabel" text="" color="#F0C85A" fontStyle="Bold" fontSize="17"
+        rectAlignment="LowerCenter" offsetXY="0 6" width="146" height="30" alignment="MiddleCenter" />
+</Panel>
+
 <Panel id="engineLessonPanel"
     width="330"
     height="470"

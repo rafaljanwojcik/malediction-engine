@@ -91,6 +91,10 @@ do
                 caption = "Hold the right mouse button and move the mouse to turn the view.\n"
                     .. "Move the pointer across the table.",
                 ff = false,
+                input = "rdrag",
+                camera = function()
+                    return H.overview(34, 60)
+                end,
                 expect = {
                     any = {
                         {
@@ -113,6 +117,7 @@ do
                 title = "Zoom",
                 caption = "Roll the mouse wheel to zoom in and out.",
                 ff = false,
+                input = "wheel",
                 expect = { dwell = L.ZOOM_DWELL_S },
                 do_it = function(ctx)
                     local cur = L._cur
@@ -126,10 +131,7 @@ do
                 title = "Pick up a piece",
                 caption = "Drag your die onto the marked spot.\nPieces move by dragging them with the left button.",
                 ff = false,
-                point = function(ctx)
-                    local spot = H.die_spot(ctx)
-                    return spot and { kind = "point", at = spot } or nil
-                end,
+                point = { kind = "die", seat = L.SEAT },
                 drag = function(ctx)
                     return { piece = H.die_guid(L.SEAT), to = H.die_spot(ctx) }
                 end,
@@ -153,6 +155,7 @@ do
                 title = "Read a card",
                 caption = "Rest the pointer on your seeker card. Hold Alt to see it large.",
                 ff = false,
+                input = "key:Alt",
                 point = function()
                     local g = H.seeker_card_guid()
                     return g and { kind = "object", guid = g } or nil
@@ -173,6 +176,7 @@ do
                 title = "Roll the die",
                 caption = "Point at your die and press R to roll it.",
                 ff = false,
+                input = "key:R",
                 die = L.PRACTICE_ROLL,
                 point = { kind = "die", seat = L.SEAT },
                 allow = {
