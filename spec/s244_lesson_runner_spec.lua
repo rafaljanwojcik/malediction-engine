@@ -13,6 +13,8 @@ require("lua.events")
 require("lua.lesson")
 require("lua.lessons.ch0_table")
 require("lua.lessons.drive_setup")
+require("lua.lessons.ch1_setup")
+require("lua.lessons.ch2_deploy")
 require("lua.lessons.ch3_activation")
 
 describe("S244 Lesson runner", function()
@@ -525,21 +527,59 @@ describe("S244 Lesson runner", function()
             assert.is_nil(text:find("[<>&]"), where .. " has no XML metacharacter")
         end
 
-        it("0 and 3 are taught, 1 and 2 are drivers, 4 to 7 are not written yet", function()
-            assert.is_true(Lesson.CHAPTERS[0].written)
-            assert.is_true(Lesson.CHAPTERS[3].written)
-            assert.is_false(Lesson.CHAPTERS[1].written)
-            assert.is_false(Lesson.CHAPTERS[2].written)
+        it("0 to 3 are taught, 4 to 7 are planned (data) but not written", function()
+            for i = 0, 3 do
+                assert.is_true(Lesson.CHAPTERS[i].written, "chapter " .. i)
+            end
             for i = 4, 7 do
                 assert.is_nil(Lesson.CHAPTERS[i], "chapter " .. i)
+                assert.is_table(Lesson.PLAN[i], "chapter " .. i .. " is planned")
             end
-            assert.are.equal(3, Lesson.next_written(1))
+            assert.are.equal(1, Lesson.next_written(1))
             assert.is_nil(Lesson.next_written(4))
+        end)
+
+        it("every decision type a chapter answers or claims is in its expects list (or a scripted answer)", function()
+            for i = 0, 3 do
+                local ch = Lesson.CHAPTERS[i]
+                assert.is_table(ch.expects, "chapter " .. i .. " lists the prompts it expects")
+                local listed = {}
+                for _, t in ipairs(ch.expects) do
+                    listed[t] = true
+                end
+                local function known(t, where)
+                    local ty, seat = string.match(t, "^(.-)@(.+)$")
+                    ty = ty or t
+                    if seat == "player2" then
+                        return -- the scripted opponent's own prompt
+                    end
+                    assert.is_true(
+                        listed[ty] == true or Lesson.INCIDENTAL[ty] ~= nil,
+                        where .. ": " .. ty .. " is neither expected nor scripted"
+                    )
+                end
+                for _, s in ipairs(ch.steps) do
+                    local where = "chapter " .. i .. " step " .. s.id
+                    local e = s.expect or {}
+                    if e.decision and e.seat ~= Lesson.OPP then
+                        known(e.decision, where)
+                    end
+                    for _, alt in ipairs(e.any or {}) do
+                        if alt.decision then
+                            known(alt.decision, where)
+                        end
+                    end
+                    for _, t in ipairs(s.claims or {}) do
+                        known(t, where)
+                    end
+                end
+            end
         end)
 
         it("every step has a unique id, a short ASCII caption, an expect, a driver and known point kinds", function()
             for i = 0, 3 do
                 local ch = Lesson.CHAPTERS[i]
+                assert.is_true(#ch.steps <= 20, "chapter " .. i .. " has " .. #ch.steps .. " steps")
                 local ids = {}
                 for _, s in ipairs(ch.steps) do
                     local where = "chapter " .. i .. " step " .. tostring(s.id)

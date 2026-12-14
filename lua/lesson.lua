@@ -113,26 +113,25 @@ do
         mulligan = "btn1", -- keep
         end_phase_claim_order = "btn1",
         initiative_bid_challenger = "btn1", -- pass
+        initiative_bid_holder = "btn1", -- forfeit (never raised: the challenger passes)
         deploy_equip_select = "btn1", -- done
         concurrent_trigger_side = "btn1",
         concurrent_trigger_order = "btn1",
         retaliation_offer = "btn1", -- retaliate
         swift_reaction = "btn2", -- pass
         proactive_swift_window = "btn2", -- pass
+        andravons_protection = "btn1", -- decline (chapter 3 teaches it)
         die_roll = "roll",
         setup_bid_tiebreak_roll = "roll",
-        -- The initiative holder (the opponent, see drive_setup) goes first.
-        deploy_order = function(d)
-            return (d.player_key == Lesson.OPP) and "btn1" or "btn2"
-        end,
-        action_first_activator = function(d)
-            return (d.player_key == Lesson.OPP) and "btn1" or "btn2"
-        end,
-        -- The setup bid's winner (the opponent, see drive_setup) takes the
-        -- initiative; the other seat then picks its corner.
-        setup_bid_choice = function(d)
-            return (d.player_key == Lesson.OPP) and "btn2" or "btn1"
-        end,
+        -- deploy_order's buttons name a SEAT: btn1 = Red (player1) deploys
+        -- first, btn2 = Blue. The initiative holder (Blue, the bid loser)
+        -- lets the human deploy first.
+        deploy_order = "btn1",
+        -- action_first_activator: btn2 = Blue (player2) activates first, in
+        -- every round of the scripted game (chapter 3 opens on Blue's turn).
+        action_first_activator = "btn2",
+        -- The setup bid's winner (the human, chapter 1) takes the corner.
+        setup_bid_choice = "btn1",
         deployment_zone_choice = function(d)
             return function()
                 local pk = d.player_key
@@ -158,12 +157,92 @@ do
     Lesson.ZONES = { player1 = 4, player2 = 1 }
 
     ---The forced d20 results of the incidental rolls: [type or label][seat].
-    ---TERRAIN ORDER: Red places first. A setup-bid tie: Blue wins it.
+    ---TERRAIN ORDER: Red places first. A setup-bid tie (never: Red bids
+    ---dearer): Red wins it.
     Lesson.DICE = {
         ["TERRAIN ORDER"] = { player1 = 20, player2 = 1 },
-        setup_bid_tiebreak_roll = { player1 = 1, player2 = 20 },
+        setup_bid_tiebreak_roll = { player1 = 20, player2 = 1 },
         die_roll = { player1 = 10, player2 = 10 },
     }
+
+    ---The scripted game's cards: at the opening shuffle (which a lesson skips,
+    ---phases.lua) each seat's LOGICAL deck gets these on top, in this order.
+    ---The physical draw finds each card by name (Bridge.draw_card), so the
+    ---physical deck's order does not matter. 7 make the opening hand; the rest
+    ---are the round-2 and round-3 draws (2 a round). Names from CARD_DB, each
+    ---in that seeker's deck box (scripts/bot_match/seeker_decks.lua).
+    Lesson.DECK_TOPS = {
+        player1 = { -- Sigrith: opening hand
+            "Knight of Astaris", -- ch2: the second unit (cost 5, melee, Speed 5)
+            "Great Shield", -- ch2: the item (cost 1), on the Knight
+            "Answer the Call", -- ch1: the bid (printed cost 2 beats Blue's 1)
+            "Healing Light", -- ch5 (planned): the channel spell
+            "Ward of Valcaris", -- ch5 (planned): the swift reaction
+            "Citadel Crossbowman",
+            "Rites of Might",
+            -- round 2 draws
+            "Healing Light",
+            "Shield of Andravos",
+            -- round 3 draws
+            "Valcarist Priest",
+            "Answer the Call",
+        },
+        player2 = { -- Auric: opening hand (no swift: the bot seat answers none)
+            "Cabra Mauler", -- ch2: the second unit (cost 4, melee)
+            "Barter", -- ch1: the bid (printed cost 1)
+            "Horned Helmet",
+            "Rebounding Throw",
+            "Call to Arms",
+            "Twinblades Skirmisher",
+            "Valorous Command",
+            -- round 2 draws
+            "Primal Totem",
+            "Feral Gauntlets",
+            -- round 3 draws
+            "Barter",
+            "Call to Arms",
+        },
+    }
+
+    ---phases.lua's opening-shuffle hook: no shuffle; DECK_TOPS on top of the
+    ---logical deck instead (one copy each, by name; a name the deck lacks is
+    ---said and skipped). Returns true (the shuffle is "done").
+    ---@param pk string
+    ---@return boolean
+    function Lesson.on_opening_shuffle(pk)
+        local p = State.players and State.players[pk]
+        local tops = Lesson.DECK_TOPS[pk]
+        if not (p and type(p.deck) == "table" and tops) then
+            return true
+        end
+        local rest = {}
+        for i = 1, #p.deck do
+            rest[i] = p.deck[i]
+        end
+        local top = {}
+        for _, name in ipairs(tops) do
+            local found = nil
+            for i = 1, #rest do
+                if rest[i] == name then
+                    found = i
+                    break
+                end
+            end
+            if found then
+                top[#top + 1] = name
+                table.remove(rest, found)
+            else
+                Lesson._say("[Lesson] " .. tostring(pk) .. "'s deck has no " .. tostring(name) .. ".")
+            end
+        end
+        for _, name in ipairs(rest) do
+            top[#top + 1] = name
+        end
+        for i = 1, #top do
+            p.deck[i] = top[i]
+        end
+        return true
+    end
 
     -- =====================================================================
     -- Session state (never saved except the chapter index, see save_fields)
@@ -185,6 +264,8 @@ do
         Lesson._hover = nil
         Lesson._ptr_travel = 0
         Lesson._ptr_last = nil
+        Lesson.unplanned_log = {}
+        Lesson._carrying = 0
     end
     Lesson._reset_run()
     Lesson._run = Lesson._run or 0
@@ -410,20 +491,149 @@ do
         return { a[1] + dx / len * dist, a[2] + dz / len * dist }
     end
 
-    ---The point on the line target -> mover, `gap` inches rim to rim from the
-    ---target (where a mover ends in base contact, short of overlapping).
-    function Lesson.H.contact_spot(mover_uid, target_uid, gap)
+    ---Where a mover ends in base contact with the target, `gap` inches rim to
+    ---rim (short of overlapping). `side` nil: on the line target -> mover.
+    ---`side` "left" / "right": beside the target AS SEEN FROM THE HUMAN'S SEAT
+    ---(same depth), so the mover's health bar never covers the target's
+    ---buttons; "side" picks the one of the two nearer the mover.
+    function Lesson.H.contact_spot(mover_uid, target_uid, gap, side)
         local t, m = Lesson.H.xz(target_uid), Lesson.H.xz(mover_uid)
         if not (t and m) then
             return nil
+        end
+        local off = Lesson.H.radius(mover_uid) + Lesson.H.radius(target_uid) + (gap or 0.2)
+        if side ~= nil then
+            local r = Lesson.H.right_vec()
+            local right = { t[1] + r[1] * off, t[2] + r[2] * off }
+            local left = { t[1] - r[1] * off, t[2] - r[2] * off }
+            if side == "right" then
+                return right
+            elseif side == "left" then
+                return left
+            end
+            return (Lesson.H.dist(right, m) <= Lesson.H.dist(left, m)) and right or left
         end
         local dx, dz = m[1] - t[1], m[2] - t[2]
         local len = math.sqrt(dx * dx + dz * dz)
         if len < 1e-6 then
             return nil
         end
-        local off = Lesson.H.radius(mover_uid) + Lesson.H.radius(target_uid) + (gap or 0.2)
         return { t[1] + dx / len * off, t[2] + dz / len * off }
+    end
+
+    ---The viewer's forward {x, z} (away from the human's seat, across the
+    ---table) and right vectors, from the seat's camera yaw.
+    function Lesson.H.forward_vec()
+        local y = math.rad(Lesson.H.seat_yaw() or 0)
+        return { math.sin(y), math.cos(y) }
+    end
+    function Lesson.H.right_vec()
+        local y = math.rad(Lesson.H.seat_yaw() or 0)
+        return { math.cos(y), -math.sin(y) }
+    end
+
+    ---Is a point clear of every unit's base by `clear` inches (and on the mat)?
+    function Lesson.H.spot_free(p, clear)
+        local bb = Config and Config.BATTLEFIELD_BOUNDS
+        if bb and (p[1] < bb.min_x + 1 or p[1] > bb.max_x - 1 or p[2] < bb.min_z + 1 or p[2] > bb.max_z - 1) then
+            return false
+        end
+        for uid, _ in pairs(State.units or {}) do
+            local q = Lesson.H.xz(uid)
+            if q and Lesson.H.dist(p, q) < Lesson.H.radius(uid) + (clear or 1) then
+                return false
+            end
+        end
+        return true
+    end
+
+    ---A free spot about `dist` inches from point `at` on the viewer's side
+    ---(toward the human's seat), turning left / right until one is free.
+    function Lesson.H.near_spot(at, dist)
+        local f = Lesson.H.forward_vec()
+        for _, deg in ipairs({ 0, 35, -35, 70, -70, 110, -110 }) do
+            local a = math.rad(deg)
+            local bx, bz = -f[1], -f[2]
+            local x = bx * math.cos(a) - bz * math.sin(a)
+            local z = bx * math.sin(a) + bz * math.cos(a)
+            local p = { at[1] + x * dist, at[2] + z * dist }
+            if Lesson.H.spot_free(p, 1) then
+                return p
+            end
+        end
+        return { at[1] - f[1] * dist, at[2] - f[2] * dist }
+    end
+
+    ---Frame a few points {x, z} from the human's side: aimed between them, a
+    ---little nearer the viewer (the caption bar covers the lower middle), far
+    ---enough for all of them.
+    function Lesson.H.frame(points, ctx)
+        local n, sx, sz = 0, 0, 0
+        for _, p in ipairs(points or {}) do
+            if p then
+                n = n + 1
+                sx, sz = sx + p[1], sz + p[2]
+            end
+        end
+        if n == 0 then
+            return false
+        end
+        local cx, cz = sx / n, sz / n
+        local span = 0
+        for _, p in ipairs(points) do
+            if p then
+                span = math.max(span, Lesson.H.dist(p, { cx, cz }) * 2)
+            end
+        end
+        local f = Lesson.H.forward_vec()
+        local back = Lesson.AUTO_CAMERA_BACK or 3.5
+        Lesson._camera({
+            position = { x = cx - f[1] * back, y = 1, z = cz - f[2] * back },
+            pitch = 55,
+            yaw = Lesson.H.seat_yaw() or 0,
+            distance = (Lesson.AUTO_CAMERA_DISTANCE or 16) + span * 1.2,
+        }, ctx)
+        return true
+    end
+
+    ---A roll step (`roll_at = fn(ctx) -> attacker_uid, target_uid`, and an
+    ---optional `roll_seat`): the seat's die glides to a free spot about
+    ---DIE_NEAR inches from the attacker on the viewer's side, and the view
+    ---frames attacker, target and die.
+    Lesson.DIE_NEAR = 2.5
+    function Lesson.die_to_action(cur, pk)
+        local step = cur.step
+        local ok, a, t = pcall(step.roll_at, cur.ctx)
+        if not ok then
+            return false
+        end
+        pk = pk or step.roll_seat or Lesson.SEAT
+        local pa, pt = Lesson.H.xz(a), Lesson.H.xz(t)
+        if not pa then
+            return false
+        end
+        local spot = Lesson.H.near_spot(pa, Lesson.H.radius(a) + Lesson.DIE_NEAR)
+        local die = Lesson.H.die(pk)
+        if die ~= nil then
+            pcall(function()
+                die.setPositionSmooth({ spot[1], 2, spot[2] }, false, true)
+            end)
+        end
+        return Lesson.H.frame({ pa, pt, spot }, cur.ctx)
+    end
+
+    ---Instantly put seat `pk`'s die beside unit `uid` (a watched roll).
+    function Lesson.H.die_beside(pk, uid)
+        local p = Lesson.H.xz(uid)
+        local die = Lesson.H.die(pk)
+        if not (p and die) then
+            return nil
+        end
+        local spot = Lesson.H.near_spot(p, Lesson.H.radius(uid) + Lesson.DIE_NEAR)
+        pcall(function()
+            die.setPosition({ spot[1], 2, spot[2] })
+        end)
+        return spot
     end
 
     ---Rim-to-rim distance between two units (inches).
@@ -526,12 +736,18 @@ do
         end
         local pos = { x, y or 1.1, z }
         local function release()
+            if smooth then
+                Lesson._carrying = math.max((Lesson._carrying or 1) - 1, 0)
+            end
             Lesson.call("onObjectDrop", nil, obj)
             if after then
                 after()
             end
         end
         if smooth then
+            -- A glide in progress: the self-repeating drivers wait for it
+            -- (Lesson.keep_driving), or they would carry the piece twice.
+            Lesson._carrying = (Lesson._carrying or 0) + 1
             pcall(function()
                 obj.setPositionSmooth(pos, false, false)
             end)
@@ -763,6 +979,15 @@ do
     -- The scripted opponent and the incidental prompts
     -- =====================================================================
 
+    ---A `claims` entry: "type" (either seat) or "type@player1" (one seat).
+    function Lesson.claim_matches(t, d)
+        if t == d.type then
+            return true
+        end
+        local ty, seat = string.match(t, "^(.-)@(.+)$")
+        return ty == d.type and seat == Lesson.decision_seat(d)
+    end
+
     ---Does the current step (or its watch beat) answer `d` itself?
     function Lesson._claims(cur, d)
         if cur == nil or d == nil then
@@ -774,13 +999,13 @@ do
             return true
         end
         for _, t in ipairs(step.claims or {}) do
-            if t == d.type then
+            if Lesson.claim_matches(t, d) then
                 return true
             end
         end
         local b = cur.beat and step.watch and step.watch[cur.beat]
         for _, t in ipairs((b and b.claims) or {}) do
-            if t == d.type then
+            if Lesson.claim_matches(t, d) then
                 return true
             end
         end
@@ -832,13 +1057,85 @@ do
             return
         end
         local word = Lesson._incidental(d)
-        if not word then
+        local paced = Lesson.mode == "teach"
+        local delay = paced and Lesson.PACE_S or (word and Lesson.FF_STEP_S or Lesson.UNPLANNED_FF_S)
+        local tries = 0
+        local function try()
+            if State.pending_decision ~= d or (Lesson.mode ~= "teach" and Lesson.mode ~= "ff") then
+                return
+            end
+            -- Between two chapters (the table settling) no step is current:
+            -- the next chapter's first step may claim it, so wait.
+            if Lesson._cur == nil and tries < 30 then
+                tries = tries + 1
+                Lesson._after(0.3, try)
+                return
+            end
+            if Lesson._claims(Lesson._cur, d) then
+                return
+            end
+            if word then
+                Lesson.answer(d, word, paced)
+            else
+                -- A prompt nothing in the script answers: said once, then the
+                -- engine's own safe answer (Lesson.safe_answer).
+                Lesson.unplanned(d)
+            end
+        end
+        Lesson._after(delay, try)
+    end
+
+    ---Seconds a fast-forward leaves an unscripted prompt to its drivers before
+    ---the safe answer.
+    Lesson.UNPLANNED_FF_S = 2
+
+    ---The seat a decision belongs to (a roll's roller).
+    function Lesson.decision_seat(d)
+        return (d and d.context and d.context.roll_for) or (d and d.player_key)
+    end
+
+    ---An unscripted prompt: one chat line (the human seat's: "[Lesson]
+    ---unplanned prompt: <type>", which the self-playing test looks for), then
+    ---the safe answer. Answered once per decision.
+    function Lesson.unplanned(d)
+        if Lesson._unplanned_done == d then
             return
         end
-        local paced = Lesson.mode == "teach"
-        Lesson._after(paced and Lesson.PACE_S or Lesson.FF_STEP_S, function()
-            if State.pending_decision == d and not Lesson._claims(Lesson._cur, d) then
-                Lesson.answer(d, word, paced)
+        Lesson._unplanned_done = d
+        local who = Lesson.decision_seat(d)
+        if who == Lesson.SEAT then
+            Lesson.unplanned_log = Lesson.unplanned_log or {}
+            table.insert(Lesson.unplanned_log, tostring(d.type))
+            Lesson._say("[Lesson] unplanned prompt: " .. tostring(d.type), { r = 1, g = 0.6, b = 0.3 })
+        else
+            Lesson._say("[Lesson] opponent default for: " .. tostring(d.type), { r = 0.7, g = 0.7, b = 0.7 })
+        end
+        Lesson.safe_answer(d)
+    end
+
+    ---The engine's own safe answer for `d`: the bot's choice (decline / pass /
+    ---end first, Bot.GENERIC), through the HUD's resolve as a bot answers.
+    ---A roll is rolled. Nothing found: nothing done (the step's timeout says it).
+    function Lesson.safe_answer(d)
+        if State.pending_decision ~= d then
+            return false
+        end
+        if d.type == "die_roll" or d.type == "setup_bid_tiebreak_roll" then
+            return Lesson.answer(d, "roll", Lesson.mode == "teach")
+        end
+        local bot = rawget(_G, "Bot")
+        if bot == nil or bot.choose == nil then
+            return false
+        end
+        local ok, value = pcall(bot.choose, d)
+        if not ok or value == nil then
+            return false
+        end
+        return Lesson._drive(function()
+            if bot._resolve then
+                bot._resolve(value)
+            else
+                State.resolve_decision(value)
             end
         end)
     end
@@ -969,7 +1266,7 @@ do
     ---Advance when the current step is done.
     function Lesson._check()
         local cur = Lesson._cur
-        if not Lesson.on or cur == nil or cur.leaving then
+        if not Lesson.on or cur == nil or cur.leaving or cur.held then
             return
         end
         if Lesson._satisfied(cur) then
@@ -1002,6 +1299,7 @@ do
         Lesson._forced = {}
         Lesson._unlock_pieces()
         Lesson._ptr("clear")
+        Lesson.hud_tag(nil)
         Lesson._cur = nil
         -- At once: a decision raised by the answer that ended this step must
         -- meet the NEXT step (which may claim it), not this one.
@@ -1014,7 +1312,7 @@ do
         local ch = Lesson.CHAPTERS[Lesson.chapter]
         local step = ch and ch.steps[Lesson.step_i]
         if step == nil then
-            Lesson._chapter_done()
+            Lesson._finish_chapter()
             return
         end
         local cur = { ch = ch, step = step, elapsed = 0, did = false }
@@ -1024,13 +1322,54 @@ do
             Lesson._leave(cur)
             return
         end
+        Lesson._open(cur)
+    end
+
+    ---Is a decision of the human seat pending that no step of this chapter
+    ---from `from_i` on, and no incidental answer, deals with? (skip_if must
+    ---not step over it; a chapter must not end on it.)
+    function Lesson.human_owes(ch, from_i)
+        local d = State.pending_decision
+        if type(d) ~= "table" or Lesson.decision_seat(d) ~= Lesson.SEAT then
+            return false
+        end
+        if Lesson._incidental(d) then
+            return false
+        end
+        for i = from_i or 1, #((ch and ch.steps) or {}) do
+            local s = ch.steps[i]
+            local e = s.expect or {}
+            if e.decision == d.type then
+                return false
+            end
+            for _, t in ipairs(s.claims or {}) do
+                if Lesson.claim_matches(t, d) then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+
+    ---Open the step: its skip_if (held while the human still owes an answer
+    ---the rest of the chapter does not deal with), then paint, point, watch.
+    function Lesson._open(cur)
+        local step = cur.step
         if step.skip_if then
             local ok, yes = pcall(step.skip_if, cur.ctx)
             if ok and yes then
+                if Lesson.human_owes(cur.ch, Lesson.step_i + 1) or not Lesson.H.calm() then
+                    -- Held: _tick re-opens it once the prompt is answered
+                    -- (the unplanned prompt's safe answer, at worst).
+                    cur.held = true
+                    return
+                end
+                cur.held = false
                 Lesson._leave(cur)
                 return
             end
         end
+        cur.held = false
         if step.die ~= nil then
             Lesson._forced[Lesson.SEAT] = Lesson._v(step.die, cur.ctx)
         end
@@ -1039,7 +1378,11 @@ do
         end
         if Lesson.mode == "teach" then
             Lesson.paint()
-            if step.camera ~= nil then
+            if step.roll_at ~= nil then
+                -- A roll: the die comes next to the action, and the view
+                -- frames the two units and the die (the result stays framed).
+                Lesson.die_to_action(cur)
+            elseif step.camera ~= nil then
                 Lesson._camera(step.camera, cur.ctx)
             else
                 Lesson._auto_camera(cur)
@@ -1072,6 +1415,16 @@ do
             cur.fast = true
             return true
         end
+        -- A step whose moment has not come (its prompt is not up yet) is
+        -- skipped as soon as it comes (_tick), never early.
+        if cur.step.when then
+            local okw, ready = pcall(cur.step.when, cur.ctx)
+            if not (okw and ready) then
+                cur.skip_wanted = true
+                return true
+            end
+        end
+        cur.skip_wanted = false
         cur.did = true
         local ok = Lesson._drive(cur.step.do_it, cur.ctx)
         Lesson._check()
@@ -1103,7 +1456,8 @@ do
             end
             Lesson._camera(b.camera, cur.ctx)
         end
-        local timeout = fast and Lesson.FF_STEP_TIMEOUT_S or (b.timeout or Lesson.BEAT_TIMEOUT_S)
+        local timeout = fast and math.max(Lesson.FF_STEP_TIMEOUT_S, b.timeout or 0)
+            or (b.timeout or Lesson.BEAT_TIMEOUT_S)
         local function finish()
             if b.after then
                 pcall(b.after, cur.ctx)
@@ -1183,8 +1537,69 @@ do
         elseif Lesson.mode ~= "ff" then
             Lesson.mode = "ff"
         end
+        if Lesson.mode == "ff" then
+            -- The whole table while it is prepared (live 2026-12-14: the view
+            -- stayed wherever the last step had left it).
+            Lesson._camera(Lesson.H.overview(40, 65))
+        end
         Lesson.paint()
         Lesson._enter()
+    end
+
+    ---Seconds the end of a chapter waits for the table to settle before it
+    ---ends anyway (teaching) or fails (fast-forward).
+    Lesson.SETTLE_TIMEOUT_S = 20
+
+    ---May the chapter end now? Nothing in motion, and no prompt of the human
+    ---seat pending that the next chapter does not expect.
+    function Lesson.settled_for_end(i)
+        if not Lesson.H.calm() then
+            return false
+        end
+        local d = State.pending_decision
+        if type(d) ~= "table" or Lesson.decision_seat(d) ~= Lesson.SEAT then
+            return true
+        end
+        if Lesson._incidental(d) then
+            return true
+        end
+        local nxt = Lesson.CHAPTERS[(i or Lesson.chapter or 0) + 1]
+        for _, t in ipairs((nxt and nxt.expects) or {}) do
+            if t == d.type then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---The last step is done: end the chapter once the table has settled
+    ---(a counterattack's damage prompt, a model still gliding...).
+    function Lesson._finish_chapter()
+        local i = Lesson.chapter
+        local run = Lesson._run
+        Lesson._cur = nil
+        Lesson._await(
+            function()
+                return Lesson.settled_for_end(i)
+            end,
+            function()
+                if Lesson._run == run and Lesson.chapter == i then
+                    Lesson._chapter_done()
+                end
+            end,
+            Lesson.SETTLE_TIMEOUT_S,
+            function()
+                if Lesson._run ~= run or Lesson.chapter ~= i then
+                    return
+                end
+                if Lesson.mode == "ff" then
+                    Lesson._fail("the end of chapter " .. tostring(i) .. " (the table did not settle)")
+                    return
+                end
+                Lesson._say("[Lesson] the table did not settle; going on.", { r = 1, g = 0.7, b = 0.4 })
+                Lesson._chapter_done()
+            end
+        )
     end
 
     ---The current chapter's last step is done.
@@ -1208,6 +1623,7 @@ do
             Lesson.mode = "end"
             Lesson._cur = nil
             Lesson._ptr("clear")
+            Lesson.hud_tag(nil)
             Lesson.paint()
             Lesson.show_offer("end", i)
             return
@@ -1227,6 +1643,7 @@ do
         Lesson.mode = "failed"
         Lesson._cur = nil
         Lesson._ptr("clear")
+        Lesson.hud_tag(nil)
         Lesson._say("[Lesson] Could not prepare the table: " .. tostring(where) .. ".", { r = 1, g = 0.5, b = 0.4 })
         Lesson.paint("The table could not be prepared.\nPress Replay chapter to try again.")
     end
@@ -1320,12 +1737,18 @@ do
         Lesson._forced = {}
         Lesson._unlock_pieces()
         Lesson._ptr("clear")
+        Lesson.hud_tag(nil)
         if Lesson._prompts_were and State.swift_prompts_on and not State.swift_prompts_on(Lesson.SEAT) then
             if UI_Engine and UI_Engine.toggle_swift_prompts then
                 pcall(UI_Engine.toggle_swift_prompts, Lesson.SEAT)
             end
         end
         Lesson._prompts_were = nil
+        Lesson.hud_tag(nil)
+        if Lesson._flash then
+            Lesson._set(Lesson._flash.id, "outline", Lesson._flash.outline or "#4a4a6a")
+            Lesson._flash = nil
+        end
         -- A practice waiter of chapter 0 must not answer a later roll.
         if Lesson._practice_waiter and Combat and Combat._roll_waiters then
             if Combat._roll_waiters[Lesson.SEAT] == Lesson._practice_waiter then
@@ -1374,8 +1797,20 @@ do
             return
         end
         cur.elapsed = (cur.elapsed or 0) + dt
+        if cur.held then
+            if Lesson.mode == "ff" and cur.elapsed > (cur.step.timeout or Lesson.FF_STEP_TIMEOUT_S) then
+                Lesson._fail("step " .. tostring(cur.step.id) .. " of chapter " .. tostring(cur.ch.index))
+                return
+            end
+            Lesson._open(cur)
+            return
+        end
         if Lesson.mode == "teach" then
             Lesson._sample_pointer()
+            Lesson._pulse_tick()
+            if cur.skip_wanted then
+                Lesson.skip()
+            end
         end
         local again = cur.step.again
         if Lesson.mode == "ff" and cur.did and again and (cur.elapsed - (cur.did_at or 0)) >= again then
@@ -1474,6 +1909,14 @@ do
         Lesson._ptr("clear", "hud")
         Lesson._ptr("clear", "highlight")
         Lesson._ptr("clear", "drag")
+        Lesson.hud_tag(nil)
+        if step.highlight then
+            -- A glow on one more object (a hand card to drag) beside the point.
+            local okh, hg = pcall(Lesson._v, step.highlight, cur.ctx)
+            if okh and hg then
+                Lesson._ptr("highlight", hg)
+            end
+        end
         if step.drag then
             local ok, dr = pcall(Lesson._v, step.drag, cur.ctx)
             if ok and type(dr) == "table" then
@@ -1519,7 +1962,9 @@ do
                 Lesson._ptr("at_object", g, spec.opts)
             end
         elseif kind == "hud" then
-            Lesson._ptr("hud", Lesson._v(spec.id, ctx), spec.opts)
+            local id = Lesson._v(spec.id, ctx)
+            Lesson._ptr("hud", id, spec.opts)
+            Lesson.hud_tag(id, spec.tag)
         elseif kind == "hand_card" then
             local g = Lesson._v(spec.guid, ctx)
             if g then
@@ -1531,6 +1976,102 @@ do
                 Lesson._ptr("at_point", at[1], at[2], spec.opts)
             end
         end
+    end
+
+    ---The ">>> CLICK" tag (engineLessonClickTag, a child of engineHud, ui.lua)
+    ---beside the HUD panel holding the pointed button, and the gold outline
+    ---pulse on that panel: [panel id] = tag offsetXY inside engineHud. A
+    ---button id maps to its panel by prefix (Lesson.hud_panel_of).
+    Lesson.HUD_TAG_AT = {
+        enginePrompt = "-686 -150",
+        engineSkills = "-686 -206",
+        engineSpellPick = "-336 -302",
+        engineDiscardPick = "-336 -302",
+        engineSwiftReaction = "-336 -302",
+        enginePlayerInfo = "-526 -76",
+    }
+    Lesson.HUD_PULSE_COLORS = { "#FFD700", "#FFFFFF" }
+
+    ---The HUD panel an element id belongs to (the longest prefix that names a
+    ---panel of HUD_TAG_AT), or nil.
+    function Lesson.hud_panel_of(id)
+        if type(id) ~= "string" then
+            return nil
+        end
+        local best = nil
+        for panel, _ in pairs(Lesson.HUD_TAG_AT) do
+            if string.sub(id, 1, #panel) == panel and (best == nil or #panel > #best) then
+                best = panel
+            end
+        end
+        return best
+    end
+
+    ---Show the tag (">>> " and `label`, default "CLICK": the arrows are
+    ---static XML, no ">" is ever written at run time) beside `id`'s panel and
+    ---pulse that panel's outline; nil hides the tag and gives the panel its
+    ---outline back.
+    function Lesson.hud_tag(id, label)
+        local panel = Lesson.hud_panel_of(id)
+        local was = Lesson._tag_panel
+        if was and was.id ~= panel then
+            Lesson._set(was.id, "outline", was.outline or "#4a4a6a")
+            Lesson._tag_panel = nil
+        end
+        if panel == nil then
+            Lesson._set("engineLessonClickTag", "active", "false")
+            return
+        end
+        if Lesson._tag_panel == nil then
+            local outline = nil
+            pcall(function()
+                outline = UI.getAttribute(panel, "outline")
+            end)
+            Lesson._tag_panel = { id = panel, outline = outline, phase = 0 }
+        end
+        Lesson._set("engineLessonClickTag", "offsetXY", Lesson.HUD_TAG_AT[panel])
+        Lesson._set("engineLessonClickTagText", "text", label or "CLICK")
+        Lesson._set("engineLessonClickTag", "active", "true")
+        Lesson._set(panel, "outline", Lesson.HUD_PULSE_COLORS[1])
+    end
+
+    ---The poll's pulse: the tagged panel's outline alternates gold / white;
+    ---a flashed panel (Lesson.hud_flash) alternates a few times, then gets
+    ---its outline back.
+    function Lesson._pulse_tick()
+        local t = Lesson._tag_panel
+        if t ~= nil then
+            t.phase = (t.phase or 0) + 1
+            Lesson._set(t.id, "outline", Lesson.HUD_PULSE_COLORS[(t.phase % 2) + 1])
+        end
+        local f = Lesson._flash
+        if f ~= nil then
+            f.left = f.left - 1
+            if f.left <= 0 then
+                Lesson._set(f.id, "outline", f.outline or "#4a4a6a")
+                Lesson._flash = nil
+            else
+                Lesson._set(f.id, "outline", Lesson.HUD_PULSE_COLORS[(f.left % 2) + 1])
+            end
+        end
+    end
+
+    ---Flash a HUD panel's outline for a few poll ticks (the echo readout when
+    ---echo is spent). Not a pointer: nothing to click.
+    function Lesson.hud_flash(id)
+        if Lesson._flash and Lesson._flash.id ~= id then
+            Lesson._set(Lesson._flash.id, "outline", Lesson._flash.outline or "#4a4a6a")
+            Lesson._flash = nil
+        end
+        if Lesson._flash == nil then
+            local outline = nil
+            pcall(function()
+                outline = UI.getAttribute(id, "outline")
+            end)
+            Lesson._flash = { id = id, outline = outline }
+        end
+        Lesson._flash.left = 6
+        Lesson._set(id, "outline", Lesson.HUD_PULSE_COLORS[1])
     end
 
     ---Frame the step: Player.lookAt on the human's seat. A camera that does not
@@ -1567,7 +2108,7 @@ do
     -- engineLessonOffer)
     -- =====================================================================
 
-    Lesson.MAX_LIST_STEPS = 12
+    Lesson.MAX_LIST_STEPS = 10
 
     function Lesson.show_panels(on)
         Lesson._set("engineLessonCaption", "active", on and "true" or "false")
@@ -1719,13 +2260,17 @@ do
     ---The step list of the current chapter: ticks, the marker, the rest.
     ---@return string
     function Lesson.list_text()
+        if Lesson.mode == "boot" or Lesson.mode == "ff" then
+            return "Preparing..."
+        end
         local i = (Lesson.mode == "teach" or Lesson.mode == "end") and Lesson.chapter or Lesson.target
         local ch = i and Lesson.CHAPTERS[i]
         if ch == nil then
             return ""
         end
         local done = Lesson._done[i] or {}
-        local lines = {}
+        local all = {}
+        local at = 1
         local cur = Lesson._cur
         for _, s in ipairs(ch.steps) do
             if s.ff ~= false or ch.written then
@@ -1734,18 +2279,35 @@ do
                     mark = "[x] "
                 elseif cur and cur.step == s then
                     mark = ">  "
+                    at = #all + 1
                 end
-                lines[#lines + 1] = mark .. tostring(s.title or s.id)
-                if #lines >= Lesson.MAX_LIST_STEPS then
-                    break
-                end
+                all[#all + 1] = mark .. tostring(s.title or s.id)
             end
+        end
+        -- A long chapter shows a window around the current step.
+        local max = Lesson.MAX_LIST_STEPS
+        local first = 1
+        if #all > max then
+            first = math.max(1, math.min(at - 3, #all - max + 1))
+        end
+        local lines = {}
+        if first > 1 then
+            lines[#lines + 1] = "   ..."
+        end
+        for k = first, math.min(#all, first + max - 1) do
+            lines[#lines + 1] = all[k]
+        end
+        if first + max - 1 < #all then
+            lines[#lines + 1] = "   ..."
         end
         return table.concat(lines, "\n")
     end
 
     function Lesson.paint_list()
         local i = Lesson.chapter or Lesson.target
+        if Lesson.mode == "boot" or Lesson.mode == "ff" then
+            i = Lesson.target or i
+        end
         Lesson._set(
             "engineLessonChapterTitle",
             "text",
@@ -1875,30 +2437,69 @@ do
 end
 
 -- XmlUI / TTS globals (the start handler, setupLessons, is in setup_compat.lua).
-function onLessonSkip(_player)
-    Lesson.on_skip()
+-- Each takes a click from the lesson's human seat only: a coloured click of
+-- another seat (a spectator, the other player online) changes nothing. A
+-- click with no colour (a script, the bridge) passes, as
+-- UI_Engine.manual_click_allowed and _prompt_owner_ok do.
+
+---@param player any a Player (userdata in TTS: no type() test), a colour
+---  string, or nil
+---@return boolean
+function Lesson.click_ok(player)
+    local colour = nil
+    if type(player) == "string" then
+        colour = player
+    else
+        pcall(function()
+            colour = player and player.color
+        end)
+    end
+    if colour == nil or colour == "" then
+        return true
+    end
+    return colour == Lesson.human_color()
 end
-function onLessonReplay(_player)
-    Lesson.on_replay()
+
+function onLessonSkip(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_skip()
+    end
 end
-function onLessonVoice(_player)
-    Lesson.on_voice()
+function onLessonReplay(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_replay()
+    end
 end
-function onLessonFold(_player)
-    Lesson.on_fold()
+function onLessonVoice(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_voice()
+    end
 end
-function onLessonExit(_player)
-    Lesson.stop()
+function onLessonFold(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_fold()
+    end
 end
-function onLessonOffer1(_player)
-    Lesson.on_offer(1)
+function onLessonExit(player)
+    if Lesson.click_ok(player) then
+        Lesson.stop()
+    end
 end
-function onLessonOffer2(_player)
-    Lesson.on_offer(2)
+function onLessonOffer1(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_offer(1)
+    end
+end
+function onLessonOffer2(player)
+    if Lesson.click_ok(player) then
+        Lesson.on_offer(2)
+    end
 end
 for k = 0, Lesson.LAST_CHAPTER do
-    _G["onLessonCh" .. k] = function(_player)
-        Lesson.on_chapter(k)
+    _G["onLessonCh" .. k] = function(player)
+        if Lesson.click_ok(player) then
+            Lesson.on_chapter(k)
+        end
     end
 end
 

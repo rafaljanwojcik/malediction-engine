@@ -293,6 +293,25 @@ local ENGINE_XML = [[
         </HorizontalLayout>
     </Panel>
 
+    <!-- S244: the lesson's click tag, beside the HUD panel holding the button
+         the lesson points at (Lesson.hud_tag moves it by offsetXY). A child
+         of engineHud so it moves with the HUD. -->
+    <Panel id="engineLessonClickTag"
+        height="42"
+        width="132"
+        rectAlignment="UpperRight"
+        offsetXY="-686 -150"
+        color="#F0C85A"
+        outline="#141012"
+        active="false">
+        <HorizontalLayout spacing="4" padding="6 6 2 2">
+            <Text id="engineLessonClickTagArrows" text="&gt;&gt;&gt;" color="#141012" fontStyle="Bold"
+                fontSize="18" alignment="MiddleRight" preferredWidth="40" />
+            <Text id="engineLessonClickTagText" text="CLICK" color="#141012" fontStyle="Bold"
+                fontSize="18" alignment="MiddleLeft" flexibleWidth="1" />
+        </HorizontalLayout>
+    </Panel>
+
     <!-- S193 (2.2 / 6.12): the waiting line. Online only, painted for the
          seat that does NOT own the prompt on screen (its visibility names that
          seat), saying what the owner is doing: Blue is bidding, Blue is

@@ -84,6 +84,7 @@ do
     L.define_chapter({
         index = 0,
         written = true,
+        expects = { "setup_ready" },
         steps = {
             {
                 id = "look",

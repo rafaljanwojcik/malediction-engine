@@ -17090,8 +17090,11 @@ end
 ---  otherwise indistinguishable from each other in a chat log.
 ---@return boolean shuffled
 function Phases.shuffle_deck_if_synced(player_key, why)
-    -- S244: a lesson plays from decks in their printed order (deterministic).
+    -- S244: a lesson plays a fixed hand: no shuffle, its cards on top instead.
     if why == "[Setup] opening shuffle" and rawget(_G, "Lesson") and Lesson.on then
+        if Lesson.on_opening_shuffle then
+            return Lesson.on_opening_shuffle(player_key)
+        end
         return true
     end
     local deck_obj

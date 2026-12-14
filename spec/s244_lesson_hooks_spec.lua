@@ -6,7 +6,8 @@
 --   ui.lua       the HUD prompt buttons' guard (_prompt_owner_ok), the
 --                corrected action hint, the lesson panels
 --   combat.lua   a settled die reads the lesson's forced result
---   phases.lua   no opening shuffle in a lesson
+--   phases.lua   no opening shuffle in a lesson: the lesson's cards on top
+--   setup.lua    the corner buttons: big in a lesson, and only the pointed one
 --   bot.lua      Bot.tick holds while a lesson runs
 --   setup_compat setupLessons; confirmPlayAgain ends a lesson
 --   engine_mode  setupLessons is an engine-on start
@@ -44,6 +45,8 @@ require("tutorial")
 require("lesson")
 require("lessons.ch0_table")
 require("lessons.drive_setup")
+require("lessons.ch1_setup")
+require("lessons.ch2_deploy")
 require("lessons.ch3_activation")
 require("main")
 require("bot")
@@ -382,6 +385,88 @@ describe("S244 Lesson hooks", function()
             assert.are.equal(2, shuffled)
             Phases._shuffle_deck = real
             Bridge._resolve_deck = real_resolve
+        end)
+
+        it("in a lesson, the lesson's cards go on top of the logical deck instead", function()
+            local real_resolve = Bridge._resolve_deck
+            Bridge._resolve_deck = function()
+                return { fake = true } -- a physical deck: the guarded path would run
+            end
+            State.players.player1.deck = { "Rites of Might", "Great Shield", "Knight of Astaris", "Answer the Call" }
+            Lesson.on = true
+            assert.is_true(Phases.shuffle_deck_if_synced("player1", "[Setup] opening shuffle"))
+            Lesson.on = false
+            assert.are.same(
+                { "Knight of Astaris", "Great Shield", "Answer the Call", "Rites of Might" },
+                State.players.player1.deck
+            )
+            Bridge._resolve_deck = real_resolve
+        end)
+    end)
+
+    describe("setup.lua: the corner buttons", function()
+        local function corner_chapter()
+            lesson_with({
+                {
+                    kind = "zone_pick",
+                    test = function(detail)
+                        return detail.zone == 4
+                    end,
+                },
+            })
+        end
+
+        it("in a lesson only the corner the step allows answers; outside one any corner does", function()
+            local got = {}
+            local function ask()
+                got = {}
+                State.set_pending_decision({
+                    type = "deployment_zone_choice",
+                    player_key = "player1",
+                    context = {},
+                    callback = function(v)
+                        table.insert(got, v)
+                    end,
+                })
+            end
+            local real_get = getObjectFromGUID
+            _G.getObjectFromGUID = function()
+                return nil
+            end
+            corner_chapter()
+            ask()
+            onChooseDeploymentZone_1(nil, "Red")
+            assert.are.same({}, got, "a corner the step does not point at")
+            onChooseDeploymentZone_4(nil, "Red")
+            assert.are.same({ 4 }, got)
+            Lesson._teardown()
+            ask()
+            onChooseDeploymentZone_1(nil, "Red")
+            assert.are.same({ 1 }, got, "outside a lesson")
+            _G.getObjectFromGUID = real_get
+        end)
+
+        it("are big labelled X buttons in a lesson, the plain small x outside one", function()
+            local made = {}
+            local real = getObjectFromGUID
+            _G.getObjectFromGUID = function()
+                return {
+                    createButton = function(b)
+                        table.insert(made, b)
+                    end,
+                }
+            end
+            Lesson.on = true
+            Setup.create_deployment_buttons()
+            Lesson.on = false
+            assert.are.equal(4, #made)
+            assert.are.equal("X", made[1].label)
+            assert.is_true(made[1].width >= 200)
+            made = {}
+            Setup.create_deployment_buttons()
+            assert.are.equal("x", made[1].label)
+            assert.are.equal(80, made[1].width)
+            _G.getObjectFromGUID = real
         end)
     end)
 
