@@ -64,7 +64,19 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
     build with real clicks; opened by a direct call, so the card-drag path is covered by specs only.
   - Checks: suite 17,405 / 0; in-game suite 190 of 190; a full game with an Opus pilot on the Hard seat through the
     connector (won 43-18 in round 5, 80 decisions, no stall, no error).
-  - Later, new scope (owner, 2026-12-13): the equip aid on Barter, Call to Arms, the relic claim and the swap pickers.
+  - Done 2026-12-14 (was: later, new scope): the equip aid on Barter, Call to Arms, the relic claim and the swap
+    pickers. See the next entry.
+- Equip aid, second round (2026-12-14; on the Workshop since 2026-12-14 13:58, built from main `f0a3fcb`):
+  - The aid covers the swap source and partner pickers, the relic claim, Barter and Call to Arms.
+  - After the owner's review: no "Why?" button. A blocked unit carries an invisible area the size of its red ring;
+    hovering shows the reason, a click prints it. Swap source marks only units that carry an attachment; swap partner
+    rings the chosen unit amber.
+  - Checks: suite 17,446 / 0 plain and shuffled; in-game suite 192 of 192; real mouse clicks on the dev build (ring
+    click changed nothing, the Target beside it swapped). On the Workshop copy: the area was read back on a blocked
+    unit (alpha 0, the reason as tooltip, no other button on that unit); the blocked row there was seeded by script.
+  - Not captured live this round: Reforge, Barter and Call to Arms (same painter; specs only).
+  - Known limits: the area is as wide as the ring, so a click just outside a blocked unit's base still shows its
+    reason; a blocked standee cannot be picked up by its base while the picker is open.
   - Connector, next release: the terrain prompt wording (a skip only proposes) is in `core.py`; players' installed
     connectors still print the old sentence, which is harmless now that the option is not offered.
   - From the pilot's game, not fixed (agent interface, none new today): the exposure guard missed a `move to reach`
