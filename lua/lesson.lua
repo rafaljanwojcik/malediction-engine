@@ -1028,7 +1028,13 @@ do
                 return true
             end
         end
-        if Lesson.mode == "ff" and step.when and not cur.did then
+        -- The step's own prompt (its `when` holds): in a fast-forward until
+        -- the step has acted; while teaching, the human's prompt of a
+        -- hands-on step always (live 2026-12-15: the incidental "Done" was
+        -- pressed on the equip prompt while the player was to drag the item).
+        local own = (Lesson.mode == "ff" and not cur.did)
+            or (Lesson.mode == "teach" and step.watch == nil and Lesson.decision_seat(d) == Lesson.SEAT)
+        if own and step.when then
             local ok, yes = pcall(step.when, cur.ctx)
             if ok and yes then
                 return true
