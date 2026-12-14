@@ -19869,6 +19869,71 @@ if Phases and Events and State then
         end
     end, { tags = { "ui" }, description = "Unit buttons on a real object are created with a visible scale" })
 
+    -- S242: the equip aid's hover area (Bridge._paint_why) on a REAL object.
+    -- It must be invisible yet clickable and hoverable: label "", colour alpha
+    -- 0, a tooltip, a positive width, and no zero scale (a nil `scale` key
+    -- reaches TTS as a zero vector -- busted cannot see that). Painted through
+    -- the real attack painter, the path a bearer picker takes.
+    TestRunner.register(
+        "ui.equip_hover_area",
+        function(ctx)
+            local snap = State.snapshot()
+            local host = nil
+            for _, o in ipairs(getAllObjects()) do
+                local ok, btns = pcall(function()
+                    return o.getButtons()
+                end)
+                if ok and (btns == nil or #btns == 0) and o.createButton and host == nil then
+                    host = o
+                end
+            end
+            ctx.assert_true(host ~= nil, "a real object without buttons to paint on")
+            local saved_buttons = Bridge._unit_buttons
+            local ok_run, err = pcall(function()
+                local p = host.getPosition()
+                State.units.eha_unit = {
+                    unit_id = "eha_unit",
+                    owner = "player1",
+                    card_name = "Hover",
+                    guid = host.getGUID(),
+                    position = { p.x, p.y, p.z },
+                    base_radius = 0.5,
+                }
+                Bridge.show_attack_target_buttons({
+                    {
+                        unit_id = "eha_unit",
+                        card_name = "Hover",
+                        attack_type = "equip_why",
+                        tooltip = "Cannot equip Great Shield to Hover: Clumsy",
+                    },
+                }, "equip")
+                local btns = host.getButtons() or {}
+                ctx.assert_eq(#btns, 1, "one hover area on the host")
+                local b = btns[1] or {}
+                ctx.assert_eq(b.label, "", "no label")
+                local alpha = b.color and (b.color.a or b.color[4]) or nil
+                ctx.assert_true(alpha ~= nil and alpha < 0.01, "colour alpha 0, read " .. tostring(alpha))
+                ctx.assert_true(type(b.tooltip) == "string" and #b.tooltip > 0, "a tooltip")
+                ctx.assert_true((tonumber(b.width) or 0) > 0, "width > 0, read " .. tostring(b.width))
+                local sc = b.scale or {}
+                ctx.assert_true(
+                    (tonumber(sc.x) or 0) > 0.01 and (tonumber(sc.y) or 0) > 0.01 and (tonumber(sc.z) or 0) > 0.01,
+                    "no scale component <= 0.01"
+                )
+            end)
+            pcall(Bridge.clear_unit_buttons)
+            pcall(function()
+                host.clearButtons()
+            end)
+            Bridge._unit_buttons = saved_buttons or {}
+            State.restore_snapshot(snap)
+            if not ok_run then
+                error(err, 0)
+            end
+        end,
+        { tags = { "ui" }, description = "The equip aid's hover area on a real object is invisible, sized, tooltipped" }
+    )
+
     TestRunner.register("s51.endless_rage_reactivates", function(ctx)
         local snap = State.snapshot()
         local saved_hook = State._on_pending_decision

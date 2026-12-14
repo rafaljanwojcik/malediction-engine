@@ -146,7 +146,7 @@ end
 ---true, or false with the reason and the unit behind it: "engaged with
 ---<enemy>" (that enemy; FAQ July 2026 CALL TO ARMS: "Can this spell equip an
 ---item to a unit that is engaged? A: No."), then _can_equip_item's "Clumsy" /
----"already carries <items>". The picker's list and its "Why?" reasons are both
+---"already carries <items>". The picker's list and its hover text reasons are both
 ---read off this one function.
 ---@param unit_id string
 ---@return boolean ok
@@ -198,7 +198,7 @@ end
 ---May `ally_id` take `found_name` once `returned` comes off `holder_id`?
 ---
 ---S241 (equip aid): a third value is the seat's reason for the ally picker's
----"Why?" -- "Clumsy", or "already carries <its items>".
+---hover text -- "Clumsy", or "already carries <its items>".
 ---@param ally_id string
 ---@param holder_id string|nil
 ---@return boolean ok
@@ -3088,11 +3088,11 @@ Spells.DEFINITIONS = {
                 -- S125 (FAQ July 2026 CALL TO ARMS): "Q: Can this spell equip an
                 -- item to a unit that is engaged? A: No." (Barter's answer is Yes.)
                 -- S241 (equip aid): the refusal's reason rides along (second and
-                -- third values), for the seat's "Why?" -- the same function.
+                -- third values), for the seat's hover text -- the same function.
                 candidate_filter = function(unit_id)
                     return Spells.call_to_arms_bearer_verdict(unit_id)
                 end,
-                -- S241: the item the "Why?" line names (unknown until revealed).
+                -- S241: the item the hover text line names (unknown until revealed).
                 equip_aid = "the revealed item",
             },
         },
@@ -3177,13 +3177,13 @@ Spells.DEFINITIONS = {
                 mandatory = true,
                 prompt = "Barter -- equip the item to which ally?",
                 -- S241 (equip aid): the refusal's seat reason rides along as the
-                -- second value, for the "Why?" -- the same check the list uses.
+                -- second value, for the hover text -- the same check the list uses.
                 candidate_filter = function(unit_id, answers)
                     local holder_id = Spells.barter_parse_return(answers and answers[2])
                     local ok, _, aid_reason = _barter_ally_can_take(unit_id, holder_id)
                     return ok, aid_reason
                 end,
-                -- S241: the revealed item, named by the "Why?" line.
+                -- S241: the revealed item, named by the hover text line.
                 equip_aid = function(answers)
                     return answers and answers[1]
                 end,

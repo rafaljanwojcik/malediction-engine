@@ -24,9 +24,11 @@
 --       bearer), "Clumsy", "already carries <items>". Barter: "Clumsy",
 --       "already carries <items>" (FAQ: an engaged ally may take it).
 --   UI. Each picker, for a human seat: green ring + its own button on an able
---       unit, red ring + a small red "Why?" on a blocked one, a count in the
---       prompt. "Why?" spends nothing, keeps the prompt, tells only that seat.
---       A bot or agent seat: no Why?, no rings.
+--       unit, red ring + a hover area (S242: an invisible button, the reason as
+--       its tooltip) on a blocked one, a count in the prompt. Its click spends
+--       nothing, keeps the prompt, tells only that seat. A bot or agent seat:
+--       no hover areas, no rings. S242: the swap source picker leaves out a
+--       unit that carries nothing.
 
 require("config")
 require("cards")
@@ -350,10 +352,11 @@ end
 local function assert_why(id)
     local b = buttons_on(id)
     assert.are.equal(1, #b, id .. " has one button")
-    assert.are.equal("Why?", b[1].label, id)
+    -- S242: the hover area -- no label, invisible, no scale key
+    assert.are.equal("", b[1].label, id)
     assert.are.equal("onUnitTargetClick", b[1].click_function, id)
-    assert.is_true(b[1].color[1] > 0.6 and b[1].color[2] < 0.3, id .. " is red")
-    assert.is_table(b[1].scale, id .. ": a Why? button is scaled like the Charge button")
+    assert.are.equal(0, b[1].color[4], id .. " is invisible")
+    assert.is_nil(b[1].scale, id .. ": a hover area carries no scale")
 end
 
 -- ======================================================================
@@ -741,7 +744,7 @@ end)
 -- ======================================================================
 
 describe("S241 UI. the pickers get the equip aid", function()
-    it("UI1. swap source: Target + green ring on the able, Why? + red ring on the rest; Why? spends nothing", function()
+    it("UI1. swap source: Target + green ring on the able, hover area + red ring on the rest", function()
         online()
         swap_board()
         Phases._prompt_deploy_swap_source("player1")
@@ -749,16 +752,18 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal("deploy_swap_source", d.type)
         UI_Decision.show(d)
         assert.are.equal("Target", buttons_on("A")[1].label)
-        for _, id in ipairs({ "B", "C", "D", "G" }) do
+        for _, id in ipairs({ "D", "G" }) do
             assert_why(id)
         end
+        -- S242: B and C carry nothing -- no row at all
+        assert.are.equal(0, #buttons_on("B"))
+        assert.are.equal(0, #buttons_on("C"))
         -- the tooltip is the picker's own line, as the click's
         assert.are.equal("Cannot swap from " .. FREE .. ": engaged with " .. FOE, buttons_on("D")[1].tooltip)
-        assert.are.equal("Cannot swap from " .. FREE .. ": carries no attachment", buttons_on("B")[1].tooltip)
         assert.are.equal(0, #buttons_on("E"))
         assert.is_not_nil(ring_at(last_lines(), 0, 0, is_green))
         assert.is_not_nil(ring_at(last_lines(), 1.5, 1.5, is_red))
-        assert.truthy(prompt_text:find("(1 of 5 can)", 1, true), prompt_text)
+        assert.truthy(prompt_text:find("(1 of 3 can)", 1, true), prompt_text)
         told = {}
         onUnitTargetClick(objects.standee_D, "Red")
         assert.are.equal(d, State.pending_decision, "the decision stays pending")
@@ -801,7 +806,7 @@ describe("S241 UI. the pickers get the equip aid", function()
             last.msg
         )
         UI_Decision.resolve({ cancel = true })
-        -- back on the source picker: its own rings, no partner Why? left on F
+        -- back on the source picker: its own rings, no partner hover area left on F
         assert.are.equal("deploy_swap_source", State.pending_decision.type)
         UI_Decision.resolve({ cancel = true })
         assert.are.equal(0, #circles(last_lines()), "no rings once the swap flow is left")
@@ -817,7 +822,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal(0, #circles(last_lines()), "no rings after the swap")
     end)
 
-    it("UI3. relic claim: Claim on the able, Why? on the blocked; Why? keeps the prompt; the rings go after", function()
+    it("UI3. relic claim: Claim on the able, hover areas on the blocked; a click keeps the prompt", function()
         online()
         claim_board()
         Endgame._claiming_round("player1", "player2", false, false, function() end)
@@ -845,7 +850,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal(0, #circles(last_lines()), "the rings go once the claimant is picked")
     end)
 
-    it("UI4. Barter's ally slot: Target on the able, Why? on the rest; Why? spends nothing; prompt counts", function()
+    it("UI4. Barter's ally slot: Target on the able, hover areas on the rest; spends nothing; prompt counts", function()
         State.current_phase = "action"
         card_unit("c1", "player1", RAIDER, { 0, 1, 0 }, { attachments = { GAUNTLETS } })
         card_unit("a2", "player1", RAIDER, { 3, 1, 0 })
@@ -864,8 +869,12 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal("Target", buttons_on("c1")[1].label)
         assert_why("K")
         assert_why("W")
-        assert.are.equal("Cannot take it: already carries " .. AXE, buttons_on("W")[1].tooltip)
-        assert.are.equal("Cannot take it: Clumsy", buttons_on("K")[1].tooltip)
+        -- S242: the tooltip is the click's own line
+        assert.are.equal(
+            "Cannot equip " .. HELMET .. " to " .. FREE .. ": already carries " .. AXE,
+            buttons_on("W")[1].tooltip
+        )
+        assert.are.equal("Cannot equip " .. HELMET .. " to " .. CLUMSY .. ": Clumsy", buttons_on("K")[1].tooltip)
         assert.is_true(d.context.mandatory == true, "the slot is compelled while its buttons paint")
         assert.truthy(prompt_text:find("(2 of 4 can take it)", 1, true), prompt_text)
         assert.is_not_nil(ring_at(last_lines(), 3, 0, is_green))
@@ -886,7 +895,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.is_nil(ring_at(last_lines(), 3, 0, is_green))
     end)
 
-    it("UI5. Call to Arms' ally slot: the engaged ally's Why? names the enemy and outlines it", function()
+    it("UI5. Call to Arms' ally slot: the engaged ally's hover area names the enemy and outlines it", function()
         online()
         State.current_phase = "action"
         card_unit("A", "player1", FREE, { 0, 1, 0 })
@@ -902,7 +911,10 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal("action_select_spell_target", d.type)
         UI_Decision.show(d)
         assert_why("B")
-        assert.are.equal("Cannot take it: engaged with " .. FOE, buttons_on("B")[1].tooltip)
+        assert.are.equal(
+            "Cannot equip the revealed item to " .. FREE .. ": engaged with " .. FOE,
+            buttons_on("B")[1].tooltip
+        )
         assert.truthy(prompt_text:find("(1 of 2 can take it)", 1, true), prompt_text)
         told = {}
         onUnitTargetClick(objects.standee_B, "Red")
@@ -911,7 +923,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.is_not_nil(ring_at(last_lines(), 10, 1, is_red))
     end)
 
-    it("UI6. other spells' unit pickers are untouched (no Why?, no aid in the context)", function()
+    it("UI6. other spells' unit pickers are untouched (no hover areas, no aid in the context)", function()
         State.current_phase = "action"
         card_unit("A", "player1", FREE, { 0, 1, 0 })
         card_unit("K", "player1", CLUMSY, { 6, 1, 0 })
@@ -954,7 +966,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal(0, #circles(last_lines()), "the rings go with the answer")
     end)
 
-    it("UI7. a bot seat: own buttons only, no Why?, no rings, on every new picker", function()
+    it("UI7. a bot seat: own buttons only, no hover areas, no rings, on every new picker", function()
         bot_p1()
         swap_board()
         Phases._prompt_deploy_swap_source("player1")
@@ -974,13 +986,13 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.is_nil(Bridge.equip_aid_decision())
     end)
 
-    it("UI8. the Why? params constructor names no key that may be nil (the TTS zero-scale trap)", function()
+    it("UI8. the hover area's params constructor names no key that may be nil (the TTS zero-scale trap)", function()
         -- MoonSharp turns a nil-valued constructor key (`scale = nil`) into a
         -- zero vector -- an invisible button. Plain Lua cannot see such a key
         -- (the table simply has none), so no createButton capture in busted can
         -- tell `{ scale = x or nil }` from a conditional assignment. This reads
-        -- the source instead: in Bridge._paint_why the optional keys (tooltip,
-        -- scale) are set after the constructor, under `~= nil` guards.
+        -- the source instead: in Bridge._paint_why the optional tooltip is set
+        -- after the constructor, under a `~= nil` guard; S242: no scale key at all.
         local f = assert(io.open("lua/bridge.lua", "r"))
         local src = f:read("*a")
         f:close()
@@ -990,7 +1002,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.is_string(ctor, "it builds `local params = { ... }`")
         assert.is_nil(ctor:find("[%s{,]scale%s*="), "no scale key in the constructor")
         assert.is_nil(ctor:find("[%s{,]tooltip%s*="), "no tooltip key in the constructor")
-        assert.truthy(body:find("if entry.button_scale ~= nil then%s+params.scale ="), "scale set under a guard")
+        assert.is_nil(body:find("scale%s*="), "S242: a hover area sets no scale at all")
         assert.truthy(body:find("if entry.tooltip ~= nil then%s+params.tooltip ="), "tooltip set under a guard")
         assert.truthy(body:find("obj.createButton(params)", 1, true))
     end)
@@ -1012,9 +1024,9 @@ describe("S241 UI. the pickers get the equip aid", function()
         return State.pending_decision
     end
 
-    it("UI9. Why? buttons never count as painted: a compelled slot whose Targets cannot paint offers Cancel", function()
+    it("UI9. hover areas never count as painted: a compelled slot whose Targets cannot paint offers Cancel", function()
         -- The offered units' standees are gone; the blocked ones are still on
-        -- the table, so only Why? buttons can paint. Those answer nothing, so
+        -- the table, so only hover areas can paint. Those answer nothing, so
         -- the mandatory-slot freeze guard must still see zero painted.
         _G.getObjectFromGUID = function(guid)
             if guid == "standee_c1" or guid == "standee_a2" then
@@ -1033,7 +1045,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         assert.are.equal("Cancel", btn1_text, "and the prompt offers Cancel")
     end)
 
-    it("UI10. a throw in the aid's rows or its Why? entries still raises the picker", function()
+    it("UI10. a throw in the aid's rows or its hover-area entries still raises the picker", function()
         local orig_rows, orig_why = Phases.equip_aid_rows, Bridge.equip_why_entries
         finally(function()
             Phases.equip_aid_rows, Bridge.equip_why_entries = orig_rows, orig_why
@@ -1044,7 +1056,7 @@ describe("S241 UI. the pickers get the equip aid", function()
         local d = barter_to_ally_slot()
         assert.are.equal("action_select_spell_target", d.type, "the rows' fault skips no raise")
         assert.are.equal("Target", buttons_on("a2")[1].label)
-        assert.are.equal(0, #buttons_on("W"), "no Why? without rows")
+        assert.are.equal(0, #buttons_on("W"), "no hover area without rows")
         assert.is_nil(d.context.equip_aid)
         assert.is_true(d.context.mandatory == true)
 
@@ -1057,9 +1069,9 @@ describe("S241 UI. the pickers get the equip aid", function()
             error("why fault")
         end
         d = barter_to_ally_slot()
-        assert.are.equal("action_select_spell_target", d.type, "the Why? entries' fault skips no raise")
+        assert.are.equal("action_select_spell_target", d.type, "the hover-area entries' fault skips no raise")
         assert.are.equal("Target", buttons_on("a2")[1].label)
-        assert.are.equal(0, #buttons_on("W"), "no Why? when its entries fault")
+        assert.are.equal(0, #buttons_on("W"), "no hover area when its entries fault")
         assert.is_table(d.context.equip_aid, "the rows (and the rings) still stand")
     end)
 end)

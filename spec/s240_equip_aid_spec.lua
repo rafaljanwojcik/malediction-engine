@@ -8,7 +8,8 @@
 --      Phases._get_equip_targets returns exactly the "ok" rows it always did.
 --   U. The picker (deploy equip, Reforge): for a human seat, a green ring and
 --      the Target button on each unit that can take the item, a red ring and a
---      small red "Why?" button on each one that cannot. "Why?" spends nothing,
+--      hover area (S242: an invisible button the ring's size, the reason as its
+--      tooltip) on each one that cannot. Its click spends nothing,
 --      keeps the prompt and tells only that seat why (and outlines the enemy it
 --      is engaged with for a few seconds). Rings and buttons go with the
 --      prompt. A bot or agent seat gets neither. The prompt counts them.
@@ -457,16 +458,18 @@ end)
 
 -- ======================================================================
 describe("S240 U. the equip picker", function()
-    it("U1. human seat: Target + green ring on the able, Why? + red ring on the rest", function()
+    it("U1. human seat: Target + green ring on the able, hover area + red ring on the rest", function()
         board()
         open_picker()
         assert.are.equal("Target", buttons_on("A")[1].label)
         for _, id in ipairs({ "B", "C", "D" }) do
             local b = buttons_on(id)
             assert.are.equal(1, #b, id)
-            assert.are.equal("Why?", b[1].label, id)
-            assert.truthy(is_red({ b[1].color[1], b[1].color[2], b[1].color[3] }) or b[1].color[1] > 0.6, id)
-            assert.is_table(b[1].scale, "a Why? button is scaled like the Charge button")
+            -- S242: the hover area -- no label, invisible, no scale key
+            assert.are.equal("", b[1].label, id)
+            assert.are.equal(0, b[1].color[4], id .. " is invisible")
+            assert.is_nil(b[1].scale, "a hover area carries no scale")
+            assert.is_string(b[1].tooltip, id)
         end
         assert.are.equal(0, #buttons_on("E"), "no button on the enemy")
         local lines = last_lines()
@@ -486,7 +489,7 @@ describe("S240 U. the equip picker", function()
         )
     end)
 
-    it("U3. Why? spends nothing, keeps the prompt, tells only the owner, outlines the enemy a while", function()
+    it("U3. a hover-area click spends nothing, keeps the prompt, tells only the owner, outlines the enemy", function()
         online()
         board()
         local d = open_picker()
@@ -504,7 +507,7 @@ describe("S240 U. the equip picker", function()
             assert.is_nil(m:find("Cannot equip", 1, true), "never to every seat online: " .. m)
         end
         assert.is_not_nil(ring_at(last_lines(), 10, 1, is_red), "the enemy outlined")
-        assert.are.equal("Why?", buttons_on("B")[1].label, "the buttons stay")
+        assert.are.equal("", buttons_on("B")[1].label, "the buttons stay")
         assert.are.equal("Target", buttons_on("A")[1].label)
         local asked = {}
         for i = 1, _tts_mock.wait_time_pending() do
@@ -560,7 +563,7 @@ describe("S240 U. the equip picker", function()
         assert.is_true(wears, "the confirmed equip happened")
     end)
 
-    it("U6. a bot or agent seat: Target buttons only, no Why?, no rings, Why clicks do nothing", function()
+    it("U6. a bot or agent seat: Target buttons only, no hover areas, no rings", function()
         State.is_bot = function(pk)
             return pk == "player1"
         end
@@ -584,7 +587,7 @@ describe("S240 U. the equip picker", function()
         assert.are.equal("action_select_skill_reforge_target", d.type)
         UI_Decision.show(d)
         assert.truthy(prompt_text:find("(2 of 3 can take it)", 1, true), prompt_text)
-        assert.are.equal("Why?", buttons_on("F")[1].label)
+        assert.are.equal("", buttons_on("F")[1].label)
         assert.is_not_nil(ring_at(last_lines(), 60, 0, is_red))
         onUnitTargetClick(objects.standee_F, "Red")
         assert.are.equal(d, State.pending_decision)

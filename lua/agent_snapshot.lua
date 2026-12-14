@@ -1349,7 +1349,7 @@ do
             -- (S237 round 2) a click-to-charge's lane on the table (both seats see it) and its timer generation
             _charge_flash = "public",
             _charge_flash_gen = "public",
-            -- (S240) the equip aid's outline of an enemy after a "Why?" click (both seats see it) and its timer
+            -- (S240) the equip aid's outline of an enemy after a red-ring click (both seats see it), its timer
             -- generation (VM only, never saved: a reload re-raises the picker's parent prompt)
             _equip_flash = "public",
             _equip_flash_gen = "public",

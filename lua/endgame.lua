@@ -464,7 +464,7 @@ Endgame.CLAIM_HINT_RANGE = 2
 
 ---S241: the seat's words for a refused claim (`check` = can_claim_relic's
 ---answer, `rim` = the unit's rim distance to that husk) -- the S193 private
----line's wording, moved here so the claim picker's "Why?" says the same.
+---line's wording, moved here so the claim picker's hover text says the same.
 ---@param check table {valid=false, reason, no_loe?}
 ---@param rim number|nil
 ---@return string
@@ -640,7 +640,7 @@ function Endgame.can_claim_relic(unit_id, husk_id)
             if other_unit.health and other_unit.health > 0 then
                 if _unit_nearby_husk(other_id, husk) then
                     -- S241: `blocker_id` names that enemy (the claim picker's
-                    -- "Why?" outlines it); the reason string is unchanged.
+                    -- hover text outlines it); the reason string is unchanged.
                     return { valid = false, reason = "enemy unit near husk", blocker_id = other_id }
                 end
             end
@@ -1304,7 +1304,7 @@ function Endgame._claiming_round(current_claimer, other_claimer, current_passed,
             deck_has_cards = #State.relic_deck > 0,
             -- S241 (equip aid): every own unit that can claim ("ok") and each
             -- one near a husk that cannot ("blocked", with why) -- a human
-            -- seat's rings and "Why?" buttons (ui.lua paints them).
+            -- seat's rings and hover areas (ui.lua paints them).
             equip_aid = aid_rows,
         },
         -- S68 (D-21 / G36, ruling Q10): plain data a mid-game reload reads to

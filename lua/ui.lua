@@ -6457,7 +6457,7 @@ function UI_Decision._show_deploy_equip_target(d)
     -- C#7 took the "(P1)" with the parentheses: unlike the DEPLOY prompts they
     -- held nothing but the seat, so what is left is the bare screaming name.
     -- S240 (equip aid): "(n of m can take it)" -- n the offered units, m every
-    -- own unit the aid rings (blocked ones carry a "Why?" button). Widest item
+    -- own unit the aid rings (blocked ones show why on hover). Widest item
     -- name (Vengeance and Retribution) at "10 of 10": 2 lines at 426px
     -- (410.1 / 266.9px, ui_spec's Arial metrics).
     local n, m = UI_Decision._equip_aid_counts(ctx)
@@ -9598,8 +9598,8 @@ function UI_Decision._show_relic_claim_prompt(d)
     local ctx = d.context or {}
     local count = ctx.claimable and #ctx.claimable or 0
 
-    -- S241 (equip aid): a "Why?" on each own unit near a husk that cannot
-    -- claim (none for a bot or agent seat), and the rings.
+    -- S241 (equip aid): a hover area (S242) on each own unit near a husk that
+    -- cannot claim (none for a bot or agent seat), and the rings.
     local why = nil
     if type(ctx.equip_aid) == "table" and Bridge and Bridge.equip_why_entries then
         why = Bridge.equip_why_entries(d.player_key, ctx.equip_aid, d.type, ctx)

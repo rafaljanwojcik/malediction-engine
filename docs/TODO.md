@@ -60,7 +60,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
     nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
   - Terrain skip by agreement (rules 3.2): a skip only proposes; the other seat's placement cancels it. Bot and agent
     seats are offered it only when no piece fits. Seen on the Workshop copy and against the Hard seat.
-  - Equip aid: rings, a Why? button with the reason, the count in the prompt (deploy equip and Reforge). Seen on the dev
+  - Equip aid: rings, the reason on hover or click, the count in the prompt (deploy equip and Reforge). Seen on the dev
     build with real clicks; opened by a direct call, so the card-drag path is covered by specs only.
   - Checks: suite 17,405 / 0; in-game suite 190 of 190; a full game with an Opus pilot on the Hard seat through the
     connector (won 43-18 in round 5, 80 decisions, no stall, no error).
