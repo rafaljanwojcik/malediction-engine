@@ -547,6 +547,15 @@ function onLoad(saved_data)
         -- do in setup (class C), so drop the record now.
         Flow.load_record(nil)
     end
+    -- S244: a lesson's "continue?" offer is painted once the XML above is in
+    -- (after_load only recorded it; painted earlier it would be hidden by the
+    -- XML's own declaration while the bot waits on it). After the 5-frame
+    -- restore block.
+    if engine_on and Lesson and Lesson.repaint_after_load and Wait and Wait.frames then
+        Wait.frames(function()
+            pcall(Lesson.repaint_after_load)
+        end, 6)
+    end
     -- Armed after the deferred work is scheduled: a load that finished inline
     -- (no deferral) arms nothing.
     if loading and loading.arm_on_load then
@@ -2236,7 +2245,7 @@ function onObjectPickUp(player_color, picked_obj)
     end
     -- S244: in a lesson only the piece the step names may be picked up; a
     -- refused piece is put back where it was when it is dropped.
-    if Lesson and Lesson.on and Lesson.refuse_pickup(guid) then
+    if Lesson and Lesson.on and Lesson.refuse_pickup(guid, player_color) then
         return
     end
     -- S193 review R-S2: online, the other seat grabbing a d20 whose owner's
@@ -2542,7 +2551,12 @@ function onObjectDrop(player_color, dropped_obj)
             _snap_back(dropped_obj)
             return
         end
-        Lesson.notify("object_dropped", { guid = lesson_guid, color = player_color })
+        -- A throw in a step's code must not lose the drop: one line, and the
+        -- engine handles the drop as usual.
+        local ok_n, err_n = pcall(Lesson.notify, "object_dropped", { guid = lesson_guid, color = player_color })
+        if not ok_n then
+            printToAll("[Lesson] a step failed on a drop: " .. tostring(err_n), { r = 1, g = 0.6, b = 0.3 })
+        end
     end
     -- S97: the live move preview of THIS standee ends before the drop is
     -- handled (its lines and hint go; the drop then decides exactly as it

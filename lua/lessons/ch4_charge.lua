@@ -347,7 +347,7 @@ do
                         end,
                     },
                     opp_walk_beat(
-                        "A charge reaches twice a unit's Speed: 12 inches here.\n"
+                        "A charge reaches 2x Speed (12 here) plus melee reach.\n"
                             .. "Sigrith is further: the Mauler walks instead."
                     ),
                     opp_walk_beat("It walks again. Next round Sigrith is in its reach."),
@@ -373,13 +373,19 @@ do
                 timeout = 90,
             },
             {
-                id = "knight_waits",
-                title = "Your Knight waits",
+                -- One watched step (fix round: knight_waits and new_round
+                -- merged): the lesson activates the Knight and ends its turn,
+                -- the round ends, round 3's refresh, Blue first. Who activates
+                -- first is answered here, by seat (not by button: the
+                -- prompt's buttons are ordered by who holds the initiative,
+                -- see H.blue_first).
+                id = "round_ends",
+                title = "The round ends",
                 caption = "The Knight cannot reach a fight this round.",
                 camera = function()
-                    return H.overview(36, 62)
+                    return H.overview(38, 63)
                 end,
-                claims = { "action_select_unit@player1", "action_choose_action@player1" },
+                claims = { "action_select_unit@player1", "action_choose_action@player1", "action_first_activator" },
                 watch = {
                     {
                         caption = "Your Knight is far from the fight. This turn the lesson\n"
@@ -396,7 +402,6 @@ do
                         end,
                     },
                     {
-                        caption = "Next round it charges.",
                         pace = 1.5,
                         act = function()
                             if H.pending("action_choose_action", L.SEAT) then
@@ -405,33 +410,12 @@ do
                         end,
                         done = function()
                             return H.pending("action_choose_action", L.SEAT) == nil
+                                and H.pending("action_select_unit", L.SEAT) == nil
                         end,
                     },
-                },
-                expect = {
-                    check = function()
-                        return H.pending("action_choose_action", L.SEAT) == nil
-                            and H.pending("action_select_unit", L.SEAT) == nil
-                    end,
-                },
-                do_it = function() end,
-                timeout = 60,
-            },
-            {
-                id = "new_round",
-                title = "Round 3",
-                caption = "Every unit has acted: the round ends.",
-                camera = function()
-                    return H.overview(40, 65)
-                end,
-                -- Who activates first is answered here, by seat (not by
-                -- button: the prompt's buttons are ordered by who holds the
-                -- initiative, see H.blue_first).
-                claims = { "action_first_activator" },
-                watch = {
                     {
-                        caption = "A new round: both players draw 2 cards and gain 6 echo.\n"
-                            .. "Blue activates first.",
+                        caption = "Every unit has acted: a new round. Both draw 2 cards and\n"
+                            .. "gain 6 echo. Blue activates first; next, your Knight charges.",
                         pace = 2.0,
                         done = function()
                             H.blue_first()
@@ -446,7 +430,7 @@ do
                     end,
                 },
                 do_it = function() end,
-                timeout = 120,
+                timeout = 150,
             },
             {
                 id = "opp_charge",
@@ -471,8 +455,8 @@ do
                         end,
                     },
                     {
-                        caption = "It chooses Charge and clicks Sigrith: it runs in a straight\n"
-                            .. "line, up to 12 inches, and attacks. A charge costs 2 points.",
+                        caption = "Charge on Sigrith: a straight run, up to 2x Speed plus\n"
+                            .. "melee reach, then an attack. A charge costs 2 points.",
                         pace = 2.5,
                         act = function(ctx)
                             ctx.landing = H.charge_landing(H.mauler(), H.sigrith())
@@ -705,8 +689,8 @@ do
                         end,
                     },
                     {
-                        caption = "Units in base contact are engaged: they cannot simply walk\n"
-                            .. "away. A Shift (2 points) steps away safely.",
+                        caption = "Within 1 inch of an enemy it can see, a unit is engaged.\n"
+                            .. "Walking off gives a free strike; a Shift (2 points) is safe.",
                         pace = 4.5,
                     },
                 },

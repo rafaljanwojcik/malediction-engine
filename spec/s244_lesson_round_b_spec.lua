@@ -54,7 +54,7 @@ local function lines_ok(where, text)
     local n = 0
     for line in (text .. "\n"):gmatch("(.-)\n") do
         n = n + 1
-        assert.is_true(#line <= 70, where .. ": a line of " .. #line .. " characters: " .. line)
+        assert.is_true(#line <= 62, where .. ": a line of " .. #line .. " characters: " .. line)
     end
     assert.is_true(n <= 2, where .. ": " .. n .. " lines")
     assert.is_nil(text:find("[\128-\255]"), where .. " is ASCII")

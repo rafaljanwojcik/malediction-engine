@@ -887,6 +887,9 @@ do
         if (Lesson._driving or 0) > 0 or Lesson.ALWAYS[kind] then
             return true
         end
+        if Lesson.other_colour(detail) then
+            return false -- only the lesson's human acts on the table
+        end
         local cur = Lesson._cur
         if Lesson.mode ~= "teach" or cur == nil then
             return false
@@ -916,7 +919,7 @@ do
         if Lesson.permits(kind, detail) then
             return false
         end
-        if Lesson.mode == "teach" and not Lesson.SILENT[kind] then
+        if Lesson.mode == "teach" and not Lesson.SILENT[kind] and not Lesson.other_colour(detail) then
             Lesson._ptr("pulse")
             local t = Lesson._clock or 0
             if Lesson._last_refusal_t == nil or t - Lesson._last_refusal_t >= Lesson.REFUSE_LINE_GAP_S then
@@ -933,13 +936,54 @@ do
     end
 
     ---onObjectPickUp's call: refuse, and remember the piece so its drop puts it back.
-    function Lesson.refuse_pickup(guid)
-        if Lesson.refuse("pickup", { guid = guid }) then
-            Lesson._refused_pick[guid] = true
+    ---@param guid string
+    ---@param color string|nil the picking seat's colour (nil: a script)
+    function Lesson.refuse_pickup(guid, color)
+        if Lesson.refuse("pickup", { guid = guid, color = color }) then
+            if guid then
+                Lesson._refused_pick[guid] = Lesson._clock or 0
+            end
             return true
         end
-        Lesson.notify("object_picked", { guid = guid })
+        Lesson.notify("object_picked", { guid = guid, color = color })
         return false
+    end
+
+    ---Seconds a refused pickup's mark outlives its piece being put down.
+    Lesson.REFUSED_PICK_S = 5
+
+    ---Forget refused-pickup marks whose drop never came (TTS fires no drop for
+    ---a piece a script moved, or one that was destroyed): a mark older than
+    ---REFUSED_PICK_S (or any, `all`) whose piece is not in a hand right now.
+    ---A piece still held keeps its mark, so its drop is still put back.
+    ---@param all boolean
+    function Lesson._expire_refused(all)
+        local now = Lesson._clock or 0
+        for guid, t in pairs(Lesson._refused_pick or {}) do
+            if all or type(t) ~= "number" or now - t >= Lesson.REFUSED_PICK_S then
+                local held = false
+                local o = getObjectFromGUID and getObjectFromGUID(guid)
+                if o then
+                    pcall(function()
+                        local c = o.held_by_color
+                        held = c ~= nil and c ~= ""
+                    end)
+                end
+                if not held then
+                    Lesson._refused_pick[guid] = nil
+                end
+            end
+        end
+    end
+
+    ---Is this input from a seat other than the lesson's human? (A coloured
+    ---input only; a script's call carries no colour and is never "other".)
+    function Lesson.other_colour(detail)
+        local c = type(detail) == "table" and detail.color or nil
+        if c == nil or c == "" or (Lesson._driving or 0) > 0 then
+            return false
+        end
+        return c ~= Lesson.human_color()
     end
 
     ---onObjectDrop's call: true when the drop must be undone (the caller puts
@@ -947,7 +991,7 @@ do
     ---a piece the guard let the player lift may be dropped (the step's own
     ---check then judges where), a refused one goes back.
     function Lesson.refuse_drop(guid)
-        if guid and Lesson._refused_pick[guid] then
+        if guid and Lesson._refused_pick[guid] ~= nil then
             Lesson._refused_pick[guid] = nil
             return true
         end
@@ -1190,7 +1234,10 @@ do
     ---while the "continue the lesson?" offer is up after a reload.
     ---@return boolean
     function Lesson.bot_must_wait()
-        return Lesson.on == true or Lesson._offer ~= nil
+        -- An offer only holds the bot once it is on screen: after a reload the
+        -- engine XML (declaring the panel hidden) goes in after onLoad's
+        -- after_load, and an unseen offer would freeze the game for good.
+        return Lesson.on == true or (Lesson._offer ~= nil and Lesson._offer_painted == true)
     end
 
     -- =====================================================================
@@ -1344,6 +1391,7 @@ do
         end
         Lesson._forced = {}
         Lesson._unlock_pieces()
+        Lesson._expire_refused(true)
         Lesson._ptr("clear")
         Lesson.hud_tag(nil)
         Lesson._cur = nil
@@ -1714,6 +1762,9 @@ do
         if Lesson.on then
             Lesson._teardown()
         end
+        -- What a reloaded lesson left on the table (its save carried them).
+        Lesson._unlock_pieces()
+        Lesson.sweep_residue()
         Lesson._offer = nil
         Lesson.show_offer(nil)
         if Bot and Bot.setup_vs_bot then
@@ -1767,21 +1818,16 @@ do
     ---question no step teaches). Through the HUD toggle's own engine entry
     ---point; put back at stop.
     function Lesson._swift_prompts_off()
-        if
-            State.swift_prompts_on
-            and State.swift_prompts_on(Lesson.SEAT)
-            and UI_Engine
-            and UI_Engine.toggle_swift_prompts
-        then
+        local on_now = State.swift_prompts_on and State.swift_prompts_on(Lesson.SEAT) or false
+        -- What the human had before the lesson, recorded once (a resumed
+        -- lesson keeps the value its save carried); _teardown restores it,
+        -- whatever a chapter switched later (chapter 5 turns them on).
+        if Lesson._prompts_initial == nil and State.swift_prompts_on then
+            Lesson._prompts_initial = on_now and true or false
+        end
+        if on_now and UI_Engine and UI_Engine.toggle_swift_prompts then
             pcall(UI_Engine.toggle_swift_prompts, Lesson.SEAT)
             Lesson._prompts_were = true
-        end
-        -- Round C: what the human had, whatever a chapter switches later
-        -- (chapter 5 turns them on for its reaction); _teardown restores it.
-        if Lesson._prompts_were then
-            Lesson._prompts_initial = true
-        elseif Lesson._prompts_initial == nil and State.swift_prompts_on then
-            Lesson._prompts_initial = State.swift_prompts_on(Lesson.SEAT)
         end
     end
 
@@ -1822,15 +1868,37 @@ do
 
     ---Leave the lesson: everything restored, the panels hidden. The game in
     ---progress goes on against the Easy bot (its hold ends).
-    function Lesson.stop()
+    ---@param opts table|nil { new_game = true }: a new game follows (no line)
+    function Lesson.stop(opts)
         if not Lesson.on and Lesson._offer == nil then
             return
         end
-        Lesson._teardown()
+        Lesson._teardown() -- unlocks a resumed save's locks too
         Lesson._offer = nil
         Lesson.show_panels(false)
         Lesson.show_offer(nil)
+        -- The corner picker painted big for the lesson goes back to normal.
+        if Lesson.H.pending("deployment_zone_choice") and Setup and Setup.create_deployment_buttons then
+            pcall(function()
+                local bf = getObjectFromGUID(Config.GUIDS.battlefield)
+                if bf then
+                    bf.clearButtons()
+                    local dbg = rawget(_G, "create_battlefield_debug_buttons")
+                    if dbg then
+                        dbg()
+                    end
+                end
+                Setup.create_deployment_buttons()
+            end)
+        end
+        local in_game = State.setup_started == true or (State.current_phase ~= nil and State.current_phase ~= "setup")
+        if not (opts and opts.new_game) and in_game then
+            Lesson._say(Lesson.LEAVE_LINE, { r = 0.95, g = 0.85, b = 0.5 })
+        end
     end
+
+    Lesson.LEAVE_LINE = "[Lesson] The game goes on against the Easy bot. "
+        .. "Both decks are still in the lesson's order (not shuffled)."
 
     ---The poll: the clock of the dwell steps, the pointer-travel sampler of
     ---chapter 0, the fast-forward's do_it and timeout, and the safety re-check.
@@ -1851,6 +1919,7 @@ do
     ---One poll tick of `dt` seconds.
     function Lesson._tick(dt)
         Lesson._clock = (Lesson._clock or 0) + dt
+        Lesson._expire_refused(false)
         local cur = Lesson._cur
         if cur == nil then
             return
@@ -2400,6 +2469,7 @@ do
     ---a reload: Continue chapter N / Play on), nil hides it.
     function Lesson.show_offer(kind, chapter)
         Lesson._offer_kind = kind
+        Lesson._offer_painted = (kind ~= nil)
         if kind == nil then
             Lesson._set("engineLessonOffer", "active", "false")
             return
@@ -2430,24 +2500,88 @@ do
 
     ---@return table|nil
     function Lesson.save_fields()
+        local rec = nil
         if Lesson.on and (Lesson.chapter or Lesson.target) then
-            return { chapter = (Lesson.mode == "teach") and Lesson.chapter or Lesson.target }
+            rec = { chapter = (Lesson.mode == "teach") and Lesson.chapter or Lesson.target }
+        elseif Lesson._offer ~= nil then
+            rec = { chapter = Lesson._offer }
         end
-        if Lesson._offer ~= nil then
-            return { chapter = Lesson._offer }
+        if rec == nil then
+            return nil
         end
-        return nil
+        -- What a reload must still undo on Leave / Play on (fix round): the
+        -- human's reaction setting, the locked pieces, the objects the
+        -- pointer drew on (TTS saves their lines; the pointer's state dies).
+        if Lesson._prompts_initial ~= nil then
+            rec.prompts_initial = Lesson._prompts_initial
+        end
+        if Lesson._prompts_were then
+            rec.prompts_were = true
+        end
+        if next(Lesson._locked or {}) ~= nil then
+            rec.locked = {}
+            for g, was in pairs(Lesson._locked) do
+                rec.locked[g] = was
+            end
+        end
+        local hosts = {}
+        for g, lines in pairs(Lesson._saved_hosts or {}) do
+            hosts[g] = lines
+        end
+        for g, lines in pairs(Lesson._ptr("host_record") or {}) do
+            hosts[g] = lines
+        end
+        if next(hosts) ~= nil then
+            rec.hosts = hosts
+        end
+        return rec
     end
 
     ---A reloaded save that was in a lesson: offer to continue it (a restart and
-    ---a fast-forward to that chapter); the bot holds meanwhile.
+    ---a fast-forward to that chapter). Only recorded here: onLoad runs this
+    ---before the engine XML goes in, so the offer is painted (and the bot held)
+    ---by repaint_after_load, a few frames later.
     function Lesson.after_load(rec)
         if type(rec) ~= "table" or type(rec.chapter) ~= "number" then
             return false
         end
         Lesson._offer = rec.chapter
-        Lesson.show_offer("resume", rec.chapter)
+        Lesson._offer_painted = false
+        if type(rec.prompts_initial) == "boolean" then
+            Lesson._prompts_initial = rec.prompts_initial
+        end
+        if rec.prompts_were == true then
+            Lesson._prompts_were = true
+        end
+        for g, was in pairs(type(rec.locked) == "table" and rec.locked or {}) do
+            if type(g) == "string" then
+                Lesson._locked[g] = (was ~= false)
+            end
+        end
+        Lesson._saved_hosts = type(rec.hosts) == "table" and rec.hosts or nil
         return true
+    end
+
+    ---Destroy the pointer's leftover pops and give the objects it drew on their
+    ---own lines back (a reload keeps both; the pointer's memory of them is gone).
+    function Lesson.sweep_residue()
+        Lesson._ptr("sweep_pops")
+        if Lesson._saved_hosts then
+            Lesson._ptr("restore_hosts", Lesson._saved_hosts)
+            Lesson._saved_hosts = nil
+        end
+    end
+
+    ---onLoad's deferred call, once the engine XML is in: the residue swept and
+    ---the "continue the lesson?" offer painted (from then on the bot holds).
+    function Lesson.repaint_after_load()
+        if Lesson.on then
+            return
+        end
+        Lesson.sweep_residue()
+        if Lesson._offer ~= nil then
+            Lesson.show_offer("resume", Lesson._offer)
+        end
     end
 
     -- =====================================================================
@@ -2503,7 +2637,8 @@ do
             return
         end
         -- Play on: the lesson ends, the game goes on against the Easy bot.
-        Lesson._offer = nil
+        -- (stop clears the offer itself: cleared first, a reloaded offer --
+        -- the lesson not on -- made stop return before restoring anything.)
         Lesson.stop()
     end
 end

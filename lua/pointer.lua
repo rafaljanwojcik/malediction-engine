@@ -802,6 +802,11 @@ do
         pcall(function()
             obj.interactable = false
         end)
+        -- The mark a later sweep knows it by (a reload keeps the text and
+        -- forgets this list).
+        pcall(function()
+            obj.setGMNotes(Pointer.POP_MARK)
+        end)
         S.pops[#S.pops + 1] = {
             text = guid,
             target = follow,
@@ -916,6 +921,89 @@ do
         else
             pcall(flush, {})
             stop_loop()
+        end
+    end
+
+    ---The GM note every pop carries (Pointer.sweep_pops finds leftovers by it).
+    Pointer.POP_MARK = "lesson_pointer_pop"
+
+    ---Destroy every pop text this pointer does not know (a reload's leftovers),
+    ---found by POP_MARK. Never throws.
+    ---@return integer destroyed
+    function Pointer.sweep_pops()
+        local live = {}
+        for _, pp in ipairs(S.pops) do
+            live[pp.text] = true
+        end
+        local ok, all = pcall(getAllObjects)
+        local n = 0
+        for _, o in ipairs((ok and type(all) == "table") and all or {}) do
+            local ok_n, notes = pcall(function()
+                return o.getGMNotes()
+            end)
+            if ok_n and notes == Pointer.POP_MARK then
+                local ok_g, g = pcall(function()
+                    return o.getGUID()
+                end)
+                if not (ok_g and live[g]) then
+                    pcall(function()
+                        o.destruct()
+                    end)
+                    n = n + 1
+                end
+            end
+        end
+        return n
+    end
+
+    local function plain_vec(p)
+        return { tonumber(p.x or p[1]) or 0, tonumber(p.y or p[2]) or 0, tonumber(p.z or p[3]) or 0 }
+    end
+
+    ---The objects drawn on now and their own lines (plain tables, for a save):
+    ---{ [guid] = { {points = {{x,y,z}...}, color = {r,g,b,a}, thickness, loop, square}, ... } }.
+    ---@return table
+    function Pointer.host_record()
+        local out = {}
+        for guid, h in pairs(S.hosts) do
+            local lines = {}
+            for i, l in ipairs(h.orig or {}) do
+                local pts = {}
+                for j, p in ipairs(l.points or {}) do
+                    pts[j] = plain_vec(p)
+                end
+                local c = l.color
+                local col = nil
+                if c ~= nil then
+                    pcall(function()
+                        col = { c.r or c[1] or 1, c.g or c[2] or 1, c.b or c[3] or 1, c.a or c[4] or 1 }
+                    end)
+                end
+                lines[i] = { points = pts, color = col, thickness = l.thickness, loop = l.loop, square = l.square }
+            end
+            out[guid] = lines
+        end
+        return out
+    end
+
+    ---After a reload: give each recorded object its own lines back (what
+    ---host_record saved), dropping the pointer's drawings saved with it.
+    ---@param rec table
+    function Pointer.restore_hosts(rec)
+        for guid, lines in pairs(type(rec) == "table" and rec or {}) do
+            local o = fetch(guid)
+            if o then
+                local out = {}
+                for i, l in ipairs(type(lines) == "table" and lines or {}) do
+                    local pts = {}
+                    for j, p in ipairs(l.points or {}) do
+                        pts[j] = Vector and Vector(p[1], p[2], p[3]) or p
+                    end
+                    out[i] =
+                        { points = pts, color = l.color, thickness = l.thickness, loop = l.loop, square = l.square }
+                end
+                pcall(o.setVectorLines, out)
+            end
         end
     end
 

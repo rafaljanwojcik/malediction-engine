@@ -245,7 +245,7 @@ do
             {
                 id = "ward",
                 title = "React with a card",
-                caption = "Swift cards are played in the other player's turn.\n"
+                caption = "Swift cards: any time in the Action phase, even Blue's turn.\n"
                     .. "Click Ward of Valcaris (3 echo): it stops 5 damage.",
                 point = function()
                     local i = H.swift_slot(L.CH5_CARDS.swift) or 1
@@ -395,8 +395,8 @@ do
             {
                 id = "spell",
                 title = "Cast a spell",
-                caption = "Healing Light (2 echo): an ally recovers 5 health.\n"
-                    .. "Drag the glowing card onto the table.",
+                caption = "Spells cost echo, not action points. Healing Light (2 echo)\n"
+                    .. "heals an ally 5. Drag the glowing card onto the ring.",
                 input = "ldrag",
                 highlight = spell_card,
                 -- The arrow marks the card, the ring the drop spot (as the

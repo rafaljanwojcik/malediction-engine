@@ -245,7 +245,8 @@ do
             {
                 id = "target",
                 title = "Attack Auric",
-                caption = "Click Target above Auric to attack it.\nAn attack costs 1 action point.",
+                caption = "Click Target above Auric to attack it (1 action point).\n"
+                    .. "The bar over a unit shows its Health.",
                 point = function()
                     return { kind = "unit", unit = auric() }
                 end,
@@ -308,8 +309,8 @@ do
                 claims = { "andravons_protection@player1" },
                 watch = {
                     {
-                        caption = "15 + 5 = 20: a hit for 5. Auric has Counterattack:\n"
-                            .. "when it is hit, it may strike back.",
+                        caption = "15 + 5 = 20: a hit deals Sigrith's Power, 5 damage.\n"
+                            .. "Auric has Counterattack: when hit, it may strike back.",
                         claims = { "retaliation_offer", "die_roll" },
                         pace = 2.5,
                         timeout = 8,
@@ -354,7 +355,8 @@ do
             {
                 id = "protect",
                 title = "Sigrith's legacy",
-                caption = "Your legacy can stop 3 damage if you discard a card.\nKeep your cards: press Decline.",
+                caption = "Your legacy card, always active, can stop 3 damage if you\n"
+                    .. "discard a card. Keep your cards: press Decline.",
                 point = { kind = "hud", id = "enginePromptBtn1" },
                 skip_if = function()
                     return H.pending("andravons_protection", L.SEAT) == nil

@@ -66,8 +66,7 @@ do
         ---@param btn integer 1 or 2
         on = function(btn)
             local player = L.human_player and L.human_player() or nil
-            L._offer = nil
-            L.stop()
+            L.stop({ new_game = btn == 1 })
             if btn == 1 then
                 local start = rawget(_G, "onLandingGuided")
                 if start then
@@ -106,21 +105,21 @@ do
             look_step(
                 "hint",
                 "The hint line",
-                "This line always says what the game waits for,\nand whose turn it is.",
+                "Rest the pointer on the hint line: it always says what\nthe game waits for, and whose turn it is.",
                 "engineHint"
             ),
             look_step(
                 "reactions",
                 "Reactions",
-                "ON: in the enemy's turn the game offers your swift cards.\n"
-                    .. "OFF: it never asks. Click it to switch.",
+                "Rest the pointer on Reactions. ON: in the enemy's turn the\n"
+                    .. "game offers your swift cards. OFF: it never asks.",
                 "engineReactionToggleBtn"
             ),
             look_step(
                 "info",
                 "Echo and mastery",
-                "Your echo, cards and mastery. Skills open from the prompt\n"
-                    .. "when a unit is active, as in chapter 5.",
+                "Rest the pointer on your info: echo, cards and mastery.\n"
+                    .. "Skills open from the prompt when a unit is active.",
                 "enginePlayerInfo"
             ),
         },

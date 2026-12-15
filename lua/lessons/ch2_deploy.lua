@@ -168,7 +168,8 @@ do
             stage_step(
                 "stage_seeker",
                 "Pay for your seeker",
-                "Units cost echo. You have 25 (top of the screen).\nDrag your seeker's card onto the marked spot.",
+                "Blue holds the initiative and lets you deploy first. Units\n"
+                    .. "cost echo, what you pay with. Drag your seeker's card.",
                 seeker_name,
                 seeker_card,
                 {
@@ -386,6 +387,11 @@ do
                 end,
                 claims = { "action_select_unit", "action_choose_action" },
                 watch = {
+                    {
+                        caption = "Every round: Refresh (draw 2, gain echo), Deploy, Action\n"
+                            .. "(each unit acts once), End (claim relics).",
+                        pace = 4.0,
+                    },
                     {
                         caption = "Round 1. Each unit acts once a round. Blue goes first.\n"
                             .. "This time the lesson moves your units too.",

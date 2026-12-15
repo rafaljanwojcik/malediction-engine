@@ -63,8 +63,8 @@ do
             {
                 id = "terrain_roll",
                 title = "Roll for terrain",
-                caption = "Both players roll a d20. The higher roll places terrain first.\n"
-                    .. "Point at your die and press R.",
+                caption = "Both players roll a 20-sided die: the higher places terrain\n"
+                    .. "first. Point at your die and press R.",
                 input = "key:R",
                 die = L.CH1_TERRAIN_ROLL,
                 point = { kind = "die", seat = L.SEAT },
@@ -197,7 +197,7 @@ do
             {
                 id = "skip_rest",
                 title = "Skip rest",
-                caption = "There is more terrain, but this lesson uses two pieces.\nPress Skip rest.",
+                caption = "A real game places 4 pieces each; this lesson uses one.\nPress Skip rest.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, false) } },
                 expect = {
@@ -225,8 +225,8 @@ do
                         end,
                     },
                     {
-                        caption = "Next, the husks. A unit beside a husk at the end\n"
-                            .. "of a round can claim it, for points.",
+                        caption = "Next, the husks (relic markers). A unit beside one at a\n"
+                            .. "round's end claims a relic, worth 10 mastery: the score.",
                         pace = 1.0,
                         ready = function()
                             return H.placement_seat() == L.OPP and not H.placement_pending()
@@ -237,7 +237,7 @@ do
                         done = H.placement_pending,
                     },
                     {
-                        caption = "Blue places the first husk.",
+                        -- no caption: the husk beat above still reads
                         pace = 1.0,
                         act = L.confirm_placement,
                         done = function()
@@ -288,11 +288,11 @@ do
             {
                 id = "husks_rest",
                 title = "The last two husks",
-                caption = "The last two husks go down.",
+                caption = "Blue places its second husk, then the lesson places yours.",
                 claims = { "mulligan@player1" },
                 watch = {
                     {
-                        caption = "Blue places its second husk.",
+                        caption = "Blue places its second husk, then the lesson places yours.",
                         ready = function()
                             return H.placement_seat() == L.OPP and not H.placement_pending()
                         end,
@@ -302,7 +302,6 @@ do
                         done = H.placement_pending,
                     },
                     {
-                        caption = "Blue places its second husk.",
                         pace = 0.8,
                         act = L.confirm_placement,
                         done = function()
@@ -310,7 +309,6 @@ do
                         end,
                     },
                     {
-                        caption = "The lesson places your second husk.",
                         ready = function()
                             return H.placement_seat() == L.SEAT and not H.placement_pending()
                         end,
@@ -320,7 +318,6 @@ do
                         done = H.placement_pending,
                     },
                     {
-                        caption = "The lesson places your second husk.",
                         pace = 0.8,
                         act = L.confirm_placement,
                         done = function()
@@ -341,7 +338,8 @@ do
             {
                 id = "keep",
                 title = "Keep your hand",
-                caption = "These 7 cards are your hand. You may redraw once.\nThis hand is good: press Keep.",
+                caption = "These 7 cards at the bottom are your hand. You may redraw,\n"
+                    .. "one card fewer each time. This hand is good: press Keep.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("mulligan") } },
                 expect = {
@@ -443,8 +441,8 @@ do
             {
                 id = "reward",
                 title = "Take the corner choice",
-                caption = "The winner picks: the first turn, or the corner.\n"
-                    .. "Press Deployment zone. Blue gets the first turn.",
+                caption = "The winner picks: the initiative (who goes first), or the\n"
+                    .. "corner. Press Deployment zone; Blue takes the initiative.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("setup_bid_choice") } },
                 expect = { decision = "setup_bid_choice", seat = L.SEAT },

@@ -481,8 +481,12 @@ describe("S244 Lesson hooks", function()
             assert.are.equal("idle", Bot.tick())
             Lesson.on = false
             Lesson._offer = 3
+            Lesson._offer_painted = false
+            assert.are.equal("rolling", Bot.tick(), "an offer not on screen holds nothing")
+            Lesson._offer_painted = true
             assert.are.equal("idle", Bot.tick())
             Lesson._offer = nil
+            Lesson._offer_painted = nil
             Bot._rolling = nil
         end)
     end)

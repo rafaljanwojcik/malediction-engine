@@ -468,6 +468,11 @@ describe("S244 Lesson runner", function()
             Lesson._teardown()
             assert.is_false(Lesson.after_load(nil))
             assert.is_true(Lesson.after_load({ chapter = 3 }))
+            -- onLoad runs after_load before the engine XML goes in: only
+            -- recorded, and the bot is not held by an offer nobody can see
+            assert.is_nil(attrs["engineLessonOffer.active"])
+            assert.is_false(Lesson.bot_must_wait())
+            Lesson.repaint_after_load() -- main.lua's deferred call
             assert.are.equal("true", attrs["engineLessonOffer.active"])
             assert.is_truthy(attrs["engineLessonOfferBtn1.text"]:find("3", 1, true))
             assert.is_true(Lesson.bot_must_wait(), "the bot waits on the offer")
@@ -520,7 +525,7 @@ describe("S244 Lesson runner", function()
             local n = 0
             for line in (text .. "\n"):gmatch("(.-)\n") do
                 n = n + 1
-                assert.is_true(#line <= 70, where .. ": a line of " .. #line .. " characters: " .. line)
+                assert.is_true(#line <= 62, where .. ": a line of " .. #line .. " characters: " .. line)
             end
             assert.is_true(n <= 2, where .. ": " .. n .. " lines")
             assert.is_nil(text:find("[\128-\255]"), where .. " is ASCII")

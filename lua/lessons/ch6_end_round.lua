@@ -309,7 +309,7 @@ do
                 end,
             },
             {
-                caption = caption,
+                -- (the caption above stays up)
                 pace = 1.0,
                 act = function()
                     if H.pending("action_choose_action", pk) then
@@ -477,9 +477,9 @@ do
             },
             {
                 id = "stage_priest",
-                title = "Reinforcements",
-                caption = "From round 2 new units arrive in your corner.\n"
-                    .. "Drag Valcarist Priest (cost 4) onto the spot.",
+                title = "Deploy a new unit",
+                caption = "New units deploy in your corner (later also beside your\n"
+                    .. "units). Drag Valcarist Priest (cost 4) onto the spot.",
                 input = "ldrag",
                 camera = corner_view,
                 highlight = priest_card,
@@ -506,98 +506,74 @@ do
                 timeout = 60,
             },
             {
-                id = "confirm_priest",
-                title = "Confirm",
-                caption = "Press Confirm to pay for it.",
-                point = PROMPT_BTN1,
-                allow = { { kind = "hud", test = L.btn1_on("deploy_select", "deploy_confirm") } },
-                claims = DEPLOY_CLAIMS,
-                skip_if = function()
-                    return H.is_staged(L.SEAT, L.CH6_UNIT) and not H.deploy_confirm_up()
-                end,
-                expect = {
-                    check = function()
-                        return H.is_staged(L.SEAT, L.CH6_UNIT) and not H.deploy_confirm_up()
-                    end,
-                },
-                on_exit = function(ctx)
-                    if ctx.mode == "teach" then
-                        L.hud_flash("enginePlayerInfo")
-                    end
-                end,
-                when = H.deploy_confirm_up,
-                do_it = L.btn1,
-            },
-            {
-                id = "done_staging",
-                title = "Done paying",
-                caption = "That is all you buy this round.\nPress Done staging.",
-                point = PROMPT_BTN1,
-                allow = { { kind = "hud", test = L.btn1_on("deploy_select", false) } },
-                claims = DEPLOY_CLAIMS,
-                expect = {
-                    any = {
-                        {
-                            decision = "deploy_select",
-                            seat = L.SEAT,
-                            value = function(choice)
-                                return choice == "done_staging"
-                            end,
-                        },
-                        {
-                            check = function()
-                                return H.pending("deploy_place", L.SEAT) ~= nil
-                            end,
-                        },
+                -- Fix round: the deploy was taught in chapter 2; here the
+                -- lesson presses its buttons and places the model (watched).
+                id = "priest_down",
+                title = "The Priest arrives",
+                caption = "The lesson does the rest of the deploy for you.",
+                camera = corner_view,
+                claims = { "deploy_select@player1", "deploy_place@player1" },
+                watch = {
+                    {
+                        caption = "The lesson does the rest, as in chapter 2: Confirm (pay 4),\n"
+                            .. "Done staging, then the model goes on the spot.",
+                        pace = 2.5,
+                        ready = H.deploy_confirm_up,
+                        act = L.btn1, -- Confirm: pay for it
+                        done = function()
+                            return H.is_staged(L.SEAT, L.CH6_UNIT) and not H.deploy_confirm_up()
+                        end,
+                        after = function(ctx)
+                            if ctx.paced then
+                                L.hud_flash("enginePlayerInfo")
+                            end
+                        end,
+                    },
+                    {
+                        pace = 1.0,
+                        ready = function()
+                            return H.pending("deploy_select", L.SEAT) ~= nil and not H.deploy_confirm_up()
+                        end,
+                        act = L.btn1, -- Done staging
+                        done = function()
+                            return H.pending("deploy_place", L.SEAT) ~= nil
+                        end,
+                    },
+                    {
+                        pace = 1.0,
+                        ready = function()
+                            return H.pending("deploy_place", L.SEAT) ~= nil and not H.place_confirm_up()
+                        end,
+                        act = function(ctx)
+                            local at = H.ch6_deploy_point()
+                            local g = priest_model()
+                            if at and g then
+                                L.carry(g, { at[1], at[3] }, 1.1, ctx.paced)
+                                return
+                            end
+                            L.place_model(L.SEAT, L.CH6_UNIT, ctx.paced)
+                        end,
+                        done = H.place_confirm_up,
+                    },
+                    {
+                        pace = 1.0,
+                        act = function()
+                            if H.place_confirm_up() then
+                                L.btn1() -- Confirm placement
+                            end
+                        end,
+                        done = function()
+                            return H.unit_down(L.SEAT, L.CH6_UNIT) and not H.place_confirm_up() and H.calm()
+                        end,
                     },
                 },
-                when = function()
-                    return H.pending("deploy_select", L.SEAT) ~= nil and not H.deploy_confirm_up()
-                end,
-                do_it = L.btn1,
-            },
-            {
-                id = "place_priest",
-                title = "Place the Priest",
-                caption = "Drag the Priest's model from your tray\nonto the marked spot.",
-                camera = corner_view,
-                point = function()
-                    return point_at3(H.ch6_deploy_point())
-                end,
-                drag = function()
-                    local p = H.ch6_deploy_point()
-                    return { piece = priest_model(), to = p and { p[1], p[3] } }
-                end,
-                allow = { { kind = "pickup", test = is_guid(priest_model) } },
-                expect = { check = H.place_confirm_up },
-                when = function()
-                    return H.pending("deploy_place", L.SEAT) ~= nil and not H.place_confirm_up()
-                end,
-                do_it = function()
-                    local at = H.ch6_deploy_point()
-                    local g = priest_model()
-                    if at and g then
-                        L.carry(g, { at[1], at[3] }, 1.1, false)
-                        return
-                    end
-                    L.place_model(L.SEAT, L.CH6_UNIT, false)
-                end,
-                again = 2,
-                timeout = 60,
-            },
-            {
-                id = "confirm_place",
-                title = "Confirm",
-                caption = "Press Confirm placement.",
-                point = PROMPT_BTN1,
-                allow = { { kind = "hud", test = L.btn1_on("deploy_place", "place_confirm") } },
                 expect = {
                     check = function()
-                        return H.unit_down(L.SEAT, L.CH6_UNIT) and not H.place_confirm_up() and H.calm()
+                        return H.unit_down(L.SEAT, L.CH6_UNIT) and not H.place_confirm_up()
                     end,
                 },
-                when = H.place_confirm_up,
-                do_it = L.btn1,
+                do_it = function() end,
+                timeout = 90,
             },
             {
                 id = "opp_turn",
@@ -617,7 +593,7 @@ do
                         end,
                         timeout = 60,
                     },
-                }, wait_beats(L.OPP, H.auric, "Auric is held in the fight: it ends its turn.")),
+                }, wait_beats(L.OPP, H.auric, "Blue chooses to end Auric's turn.")),
                 expect = {
                     check = function()
                         return H.pending("action_select_unit", L.SEAT) ~= nil and H.calm()
@@ -801,8 +777,8 @@ do
                 claims = { "initiative_bid_challenger@player2" },
                 watch = {
                     {
-                        caption = "A claimed relic is worth 10 mastery. Defeating an enemy\n"
-                            .. "scores its cost. The first to 40 mastery wins.",
+                        caption = "A relic is worth 10 mastery, a defeated enemy its cost.\n"
+                            .. "At a round's end, 40 or more wins (the higher score if both).",
                         pace = 4.5,
                         act = function(ctx)
                             if ctx.paced then

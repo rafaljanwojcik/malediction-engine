@@ -55,7 +55,7 @@ local function lines_ok(where, text)
     local n = 0
     for line in (text .. "\n"):gmatch("(.-)\n") do
         n = n + 1
-        assert.is_true(#line <= 70, where .. ": a line of " .. #line .. " characters: " .. line)
+        assert.is_true(#line <= 62, where .. ": a line of " .. #line .. " characters: " .. line)
     end
     assert.is_true(n <= 2, where .. ": " .. n .. " lines")
     assert.is_nil(text:find("[\128-\255]"), where .. " is ASCII")
@@ -144,9 +144,10 @@ describe("S244 Lesson round C", function()
             for _, id in ipairs({ "round_over", "bid_card", "confirm_bid" }) do
                 assert.is_true(claimed(id, "initiative_bid_challenger@player1"), id)
             end
-            for _, id in ipairs({ "opp_forfeits", "stage_priest", "confirm_priest", "done_staging" }) do
+            for _, id in ipairs({ "opp_forfeits", "stage_priest", "priest_down" }) do
                 assert.is_true(claimed(id, "deploy_select@player1"), id)
             end
+            assert.is_true(claimed("priest_down", "deploy_place@player1"))
             -- chapter 7 holds Blue's round-5 bid on every step
             for _, s in ipairs(Lesson.CHAPTERS[7].steps) do
                 local held = false
@@ -309,7 +310,15 @@ describe("S244 Lesson round C", function()
             Lesson.mode = "end"
             Lesson.chapter = 7
             Lesson.show_offer("final", 7)
+            State.setup_started = true
+            local lines = {}
+            local real_say = Lesson._say
+            Lesson._say = function(m)
+                lines[#lines + 1] = m
+            end
             onLessonOffer1(nil)
+            Lesson._say = real_say
+            assert.are.same({}, lines, "no 'game goes on' line: a new game follows")
             assert.are.same({ "guided" }, order)
             assert.is_false(Lesson.on)
             assert.is_false(Lesson.bot_must_wait())
@@ -325,7 +334,15 @@ describe("S244 Lesson round C", function()
             Lesson.mode = "end"
             Lesson.chapter = 7
             Lesson.show_offer("final", 7)
+            State.setup_started = true
+            local lines = {}
+            local real_say = Lesson._say
+            Lesson._say = function(m)
+                lines[#lines + 1] = m
+            end
             onLessonOffer2(nil)
+            Lesson._say = real_say
+            assert.are.same({ Lesson.LEAVE_LINE }, lines, "the game goes on: one line")
             assert.is_false(started)
             assert.is_false(Lesson.on)
             assert.is_false(Lesson.bot_must_wait())
@@ -683,10 +700,7 @@ describe("S244 Lesson round C", function()
                 "6:round_over",
                 "6:bid_card",
                 "6:stage_priest",
-                "6:confirm_priest",
-                "6:done_staging",
-                "6:place_priest",
-                "6:confirm_place",
+                "6:priest_down",
                 "6:activate_priest",
                 "6:walk1",
                 "6:walk2",

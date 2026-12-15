@@ -1425,7 +1425,14 @@ function Combat._on_die_settled(die_obj, player_color)
             -- S244: a lesson's step forces this roll's result (the die is turned to it).
             local lesson = rawget(_G, "Lesson")
             if lesson and lesson.on and lesson.die_result then
-                value = lesson.die_result(owner, value, die_obj)
+                -- A throw in a step's code must not hang the roll: one line,
+                -- and the die's own value stands.
+                local ok_l, v_l = pcall(lesson.die_result, owner, value, die_obj)
+                if ok_l and v_l ~= nil then
+                    value = v_l
+                elseif not ok_l then
+                    printToAll("[Lesson] a step failed on a roll: " .. tostring(v_l), { r = 1, g = 0.6, b = 0.3 })
+                end
             end
             waiter(value)
         end

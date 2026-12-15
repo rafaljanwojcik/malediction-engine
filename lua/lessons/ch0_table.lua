@@ -89,8 +89,8 @@ do
             {
                 id = "look",
                 title = "Look around",
-                caption = "Hold the right mouse button and move the mouse to turn the view.\n"
-                    .. "Move the pointer across the table.",
+                caption = "Move the mouse pointer across the table to look around.\n"
+                    .. "Hold the right button as you move it to turn the view.",
                 ff = false,
                 input = "rdrag",
                 camera = function()
@@ -154,7 +154,7 @@ do
             {
                 id = "read_card",
                 title = "Read a card",
-                caption = "Rest the pointer on your seeker card. Hold Alt to see it large.",
+                caption = "Rest the pointer on your seeker card: your leader.\nHold Alt to see it large.",
                 ff = false,
                 input = "key:Alt",
                 point = function()
