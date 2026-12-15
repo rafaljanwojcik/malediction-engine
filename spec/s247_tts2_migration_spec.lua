@@ -61,7 +61,7 @@ describe("S247 T2: the Lesson panel clears the 2.0 tool column", function()
 end)
 
 describe("S247 T3: the setup prompt's button is not squeezed", function()
-    it("ends with a minimum width that fits 'Start the Game', and the next prompt resets it", function()
+    it("has a minimum width that fits its label, on every prompt", function()
         local saved = UI.setAttribute
         local last = {}
         rawset(UI, "setAttribute", function(id, key, value)
@@ -75,6 +75,12 @@ describe("S247 T3: the setup prompt's button is not squeezed", function()
         rawset(UI, "setAttribute", saved)
         assert.are.equal("Start the Game", label)
         assert.is_true(at_ready ~= nil and at_ready >= 120, "minWidth = " .. tostring(at_ready))
-        assert.are.equal(0, after)
+        -- S248: every prompt's floor comes from its own label
+        assert.are.equal(UI_Decision.prompt_button_min_width(last["enginePromptBtn1.text"]), after)
+        assert.are.equal(0, UI_Decision.prompt_button_min_width(nil))
+        assert.is_true(UI_Decision.prompt_button_min_width("Confirm Placement") >= 140)
+        assert.is_true(UI_Decision.prompt_button_min_width("Done Equipping") >= 120)
+        assert.is_true(UI_Decision.prompt_button_min_width(string.rep("x", 60)) <= 160)
+        assert.is_true(UI_Decision.prompt_button_min_width("OK") < 40)
     end)
 end)

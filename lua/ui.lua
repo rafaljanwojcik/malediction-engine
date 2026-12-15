@@ -4703,6 +4703,18 @@ end
 -- Shared helpers
 -- ============================================================
 
+---S248: the least width (px) a prompt button needs to show `label` whole at
+---its 14 px bold font: 7.5 px a character plus the button's own margins,
+---never over 160. 0 for no label. Measured: "Start the Game" fits 120.
+---@param label string|nil
+---@return integer
+function UI_Decision.prompt_button_min_width(label)
+    if type(label) ~= "string" or label == "" then
+        return 0
+    end
+    return math.min(160, math.ceil(7.5 * #label) + 18)
+end
+
 local function _show_hud_prompt(text, btn1_label, btn2_label)
     -- S81 (BOT-l): a bot seat's prompt shows who is deciding, and no buttons.
     local absent = false
@@ -4738,7 +4750,11 @@ local function _show_hud_prompt(text, btn1_label, btn2_label)
     UI.setAttribute("enginePromptModeCharge", "preferredWidth", "80")
     UI.setAttribute("enginePromptModeShift", "minWidth", "0")
     UI.setAttribute("enginePromptBtn1", "preferredWidth", "140")
-    UI.setAttribute("enginePromptBtn1", "minWidth", "0")
+    -- S248: a floor from the label's length. A long prompt text squeezed the
+    -- buttons below their labels ("Confirm Placement", "Done Equipping",
+    -- "Start the Game": cut on both sides on TTS v20.0.6).
+    UI.setAttribute("enginePromptBtn1", "minWidth", tostring(UI_Decision.prompt_button_min_width(btn1_label)))
+    UI.setAttribute("enginePromptBtn2", "minWidth", tostring(UI_Decision.prompt_button_min_width(btn2_label)))
     UI.setAttribute("enginePrompt", "active", "true")
     -- Task B4: per-player visibility. A RESTRICTION (a seat colour) is only
     -- ever painted in online play (State.hot_seat == false) -- in hot-seat
@@ -6396,9 +6412,6 @@ function UI_Decision._show_setup_ready(_d)
         "Start the Game",
         nil
     )
-    -- S247: the two-line text squeezed the button to about 80 px and cut its
-    -- label on both sides (captured on TTS v20.0.6); a floor keeps it whole.
-    UI.setAttribute("enginePromptBtn1", "minWidth", "120")
 end
 
 function UI_Decision._show_mulligan(d)
