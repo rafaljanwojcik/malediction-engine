@@ -1234,6 +1234,9 @@ describe("S63 CA-22 F: source fences", function()
                 "lua/main.lua",
                 "lua/mod_integrity.lua",
                 "lua/agent_view.lua", -- S155: the agent view's trial-point probes (pcall'd, position restored, no move)
+                -- S244: the lesson's H.with_position trial-point probe (pcall'd,
+                -- position restored in the same call, no move)
+                "lua/lessons/ch4_charge.lua",
             }
             local unexpected = {}
             for _, w in ipairs(writers) do

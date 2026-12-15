@@ -73,6 +73,12 @@ function setupTutorial(player)
     Tutorial.start(player)
 end
 
+---S244: Learn to Play -> Lessons (start here). The scripted lessons
+---(lua/lesson.lua): an Easy vs-Bot start with fixed seekers, then chapter 0.
+function setupLessons(player)
+    Lesson.start(player, 0)
+end
+
 ---S99: the tips panel's "Hide tips" button.
 function onTutorialHide(_player)
     Tutorial.on_hide_click()
@@ -142,6 +148,10 @@ end
 ---cards, held eight husks and absorbed game 1's piles into game 2's decks (CA-7).
 function confirmPlayAgain()
     UI.hide("playAgainConfirm")
+    -- S244: a new game ends a running lesson (its holds and pointers go).
+    if Lesson and Lesson.stop then
+        Lesson.stop()
+    end
 
     Setup.reset_for_new_game()
 

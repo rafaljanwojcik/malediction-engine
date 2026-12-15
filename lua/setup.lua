@@ -1822,15 +1822,18 @@ function Setup.create_deployment_buttons()
     -- Blue player chooses zone by default (initiative winner picks who chooses)
     local button_rotation = { 0, 0, 0 }
 
+    -- S244: in a lesson the corners are big labelled X buttons (the plain
+    -- 80x80 grey "x" is hard to find for a new player).
+    local big = rawget(_G, "Lesson") ~= nil and Lesson.on == true
     for i, pos in ipairs(ZONE_BUTTON_POSITIONS) do
         battlefield.createButton({
             click_function = "onChooseDeploymentZone_" .. i,
             function_owner = Global,
-            label = "x",
+            label = big and "X" or "x",
             position = pos,
-            width = 80,
-            height = 80,
-            font_size = 36,
+            width = big and 220 or 80,
+            height = big and 220 or 80,
+            font_size = big and 150 or 36,
             font_color = { 0, 0, 0, 1 },
             color = { 0.7, 0.7, 0.7, 0.7 },
             tooltip = "Choose Deployment Zone " .. i,
@@ -3403,7 +3406,10 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                             end
                         end
                         if #to_extract == 0 then
-                            deck_obj.shuffle()
+                            -- S244: a lesson keeps the deck in its printed order (deterministic).
+                            if not (rawget(_G, "Lesson") and Lesson.on) then
+                                deck_obj.shuffle()
+                            end
                             finalize_item()
                             return
                         end
@@ -3413,7 +3419,9 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                         local seeker_stack = 0
                         local function extract_next()
                             if idx > #to_extract then
-                                deck_obj.shuffle()
+                                if not (rawget(_G, "Lesson") and Lesson.on) then
+                                    deck_obj.shuffle() -- S244: not in a lesson
+                                end
                                 finalize_item()
                                 return
                             end
@@ -3913,6 +3921,10 @@ end
 ---@param zone_id integer 1-4
 ---@param player_color string "Red"|"Blue"
 local function _route_deployment_zone_click(zone_id, player_color)
+    -- S244: in a lesson only the corner the step points at may be clicked.
+    if rawget(_G, "Lesson") and Lesson.on and Lesson.refuse("zone_pick", { zone = zone_id }) then
+        return
+    end
     -- Seat gate before either branch. Folding a non-seat colour into a player
     -- key let a White click ANSWER the decision that belonged to Blue (the old
     -- `not-Red -> player2` read), and on the fall-through path record as Red.

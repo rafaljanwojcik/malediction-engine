@@ -50,5 +50,16 @@ bot.lua
 agent_view.lua
 agent_snapshot.lua
 agent_link.lua
+pointer.lua
+lesson.lua
+lessons/ch0_table.lua
+lessons/drive_setup.lua
+lessons/ch1_setup.lua
+lessons/ch2_deploy.lua
+lessons/ch3_activation.lua
+lessons/ch4_charge.lua
+lessons/ch5_cards.lua
+lessons/ch6_end_round.lua
+lessons/ch7_first_game.lua
 tutorial.lua
 main.lua

@@ -293,6 +293,25 @@ local ENGINE_XML = [[
         </HorizontalLayout>
     </Panel>
 
+    <!-- S244: the lesson's click tag, beside the HUD panel holding the button
+         the lesson points at (Lesson.hud_tag moves it by offsetXY). A child
+         of engineHud so it moves with the HUD. -->
+    <Panel id="engineLessonClickTag"
+        height="42"
+        width="132"
+        rectAlignment="UpperRight"
+        offsetXY="-686 -150"
+        color="#F0C85A"
+        outline="#141012"
+        active="false">
+        <HorizontalLayout spacing="4" padding="6 6 2 2">
+            <Text id="engineLessonClickTagArrows" text="&gt;&gt;&gt;" color="#141012" fontStyle="Bold"
+                fontSize="18" alignment="MiddleRight" preferredWidth="40" />
+            <Text id="engineLessonClickTagText" text="CLICK" color="#141012" fontStyle="Bold"
+                fontSize="18" alignment="MiddleLeft" flexibleWidth="1" />
+        </HorizontalLayout>
+    </Panel>
+
     <!-- S193 (2.2 / 6.12): the waiting line. Online only, painted for the
          seat that does NOT own the prompt on screen (its visibility names that
          seat), saying what the owner is doing: Blue is bidding, Blue is
@@ -998,11 +1017,11 @@ local ENGINE_XML = [[
                 raycastTarget="false">
                 <Text text="LEARN TO PLAY" color="#F0C85A" fontStyle="Bold" fontSize="27"
                     rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
-                <Text text="A guided first game with a tip for every step" color="#E8E0D0" fontSize="15"
+                <Text text="Step-by-step lessons, or a guided first game" color="#E8E0D0" fontSize="15"
                     rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
             </Panel>
             <Button id="engineLandingLearnBtn" onClick="onLandingLearn"
-                tooltip="A game against the Easy bot with a tip for every step"
+                tooltip="Lessons that show you each step, or a guided game against the Easy bot"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
         <Panel id="engineLandingFriend" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="0 -20">
@@ -1078,6 +1097,42 @@ local ENGINE_XML = [[
             rectAlignment="UpperLeft" offsetXY="24 -24" width="110" height="40"
             textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="18" />
     </Panel>
+    <!-- S244: the Learn page. Two text cards (no pictures) and Back. -->
+    <Panel id="engineLandingLearnPage" active="false">
+        <Panel id="engineLandingLessons" width="420" height="300" rectAlignment="MiddleCenter" offsetXY="-230 -20"
+            color="#2A2416F2" outline="#F0C85A" outlineSize="3 3">
+            <Text text="LESSONS" color="#F0C85A" fontStyle="Bold" fontSize="30"
+                rectAlignment="UpperCenter" offsetXY="0 -34" height="40" alignment="MiddleCenter"
+                raycastTarget="false" />
+            <Text text="Start here" color="#F0C85A" fontSize="18"
+                rectAlignment="UpperCenter" offsetXY="0 -76" height="26" alignment="MiddleCenter"
+                raycastTarget="false" />
+            <Text text="Short chapters on a prepared table. An arrow shows what to do next, one step at a time."
+                color="#E8E0D0" fontSize="17" rectAlignment="LowerCenter" offsetXY="0 40" width="360" height="110"
+                alignment="MiddleCenter" horizontalOverflow="Wrap" raycastTarget="false" />
+            <Button id="engineLandingLessonsBtn" onClick="onLandingLessons"
+                tooltip="Learn the table and the game in short chapters"
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
+        </Panel>
+        <Panel id="engineLandingGuided" width="420" height="300" rectAlignment="MiddleCenter" offsetXY="230 -20"
+            color="#1E191BF2" outline="#5b4f52" outlineSize="2 2">
+            <Text text="GUIDED FIRST GAME" color="#F0C85A" fontStyle="Bold" fontSize="30"
+                rectAlignment="UpperCenter" offsetXY="0 -34" height="40" alignment="MiddleCenter"
+                raycastTarget="false" />
+            <Text text="For players who know the basics" color="#A09890" fontSize="18"
+                rectAlignment="UpperCenter" offsetXY="0 -76" height="26" alignment="MiddleCenter"
+                raycastTarget="false" />
+            <Text text="A whole game against the Easy bot, with a tip for every step."
+                color="#E8E0D0" fontSize="17" rectAlignment="LowerCenter" offsetXY="0 40" width="360" height="110"
+                alignment="MiddleCenter" horizontalOverflow="Wrap" raycastTarget="false" />
+            <Button id="engineLandingGuidedBtn" onClick="onLandingGuided"
+                tooltip="A game against the Easy bot with a tip for every step"
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
+        </Panel>
+        <Button id="engineLandingLearnBackBtn" text="Back" onClick="onLandingHome"
+            rectAlignment="UpperLeft" offsetXY="24 -24" width="110" height="40"
+            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="18" />
+    </Panel>
     <Text id="engineLandingFoot" text="New: Nar'Tak Bluebane and Mad Jonru, Starving Maw" color="#A09890"
         fontSize="15" rectAlignment="LowerCenter" offsetXY="0 22" height="24" alignment="MiddleCenter" />
     <Button id="engineLandingMusicBtn" text="Music: on" onClick="onLandingMusic"
@@ -1131,6 +1186,132 @@ local ENGINE_XML = [[
             verticalOverflow="Overflow"
             preferredHeight="270" />
     </VerticalLayout>
+</Panel>
+
+<!-- S244: the Lesson's caption bar (bottom centre, above the hand), its
+     foldable step list (left) and its offer box (centre). Hidden until a
+     lesson starts; Lesson.paint writes the texts. ASCII only, and no double
+     hyphen in this comment. -->
+<Panel id="engineLessonCaption"
+    width="900"
+    height="128"
+    rectAlignment="LowerCenter"
+    offsetXY="0 250"
+    color="#141012EE"
+    outline="#F0C85A"
+    outlineSize="2 2"
+    active="false">
+    <Text id="engineLessonCaptionTitle" text="Lesson" color="#F0C85A" fontStyle="Bold" fontSize="24"
+        rectAlignment="UpperLeft" offsetXY="20 -10" width="640" height="34" alignment="MiddleLeft" />
+    <Text id="engineLessonCaptionBody" text="" color="#F4EEE2" fontSize="22"
+        rectAlignment="LowerLeft" offsetXY="20 10" width="700" height="72" alignment="MiddleLeft"
+        horizontalOverflow="Wrap" verticalOverflow="Overflow" />
+    <Button id="engineLessonSkipBtn" text="Skip step" onClick="onLessonSkip"
+        tooltip="Do this step for me and go on"
+        rectAlignment="UpperRight" offsetXY="-14 -12" width="140" height="44"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="17" />
+    <Button id="engineLessonReplayBtn" text="Replay chapter" onClick="onLessonReplay"
+        tooltip="Set the table up again and start this chapter over"
+        rectAlignment="LowerRight" offsetXY="-14 12" width="140" height="44"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="15" />
+</Panel>
+
+<!-- S244: the input picture beside the caption: a drawn mouse whose active
+     part is gold, or a key cap, with one word under it. It tells the kind of
+     input (click, drag, turn the view, wheel, a key) without any reading. -->
+<Panel id="engineLessonInput"
+    width="150"
+    height="128"
+    rectAlignment="LowerCenter"
+    offsetXY="-530 250"
+    color="#141012EE"
+    outline="#F0C85A"
+    outlineSize="2 2"
+    active="false">
+    <Panel id="engineLessonMouse" rectAlignment="UpperCenter" offsetXY="0 -10" width="56" height="78"
+        color="#2A2628" outline="#E8E0D0" outlineSize="2 2">
+        <Panel id="engineLessonMouseL" rectAlignment="UpperLeft" offsetXY="3 -3" width="23" height="32"
+            color="#7A7476" />
+        <Panel id="engineLessonMouseR" rectAlignment="UpperRight" offsetXY="-3 -3" width="23" height="32"
+            color="#7A7476" />
+        <Panel id="engineLessonMouseW" rectAlignment="UpperCenter" offsetXY="0 -8" width="8" height="20"
+            color="#141012" />
+    </Panel>
+    <Panel id="engineLessonKeyBox" rectAlignment="UpperCenter" offsetXY="0 -14" width="84" height="66"
+        color="#F0C85A" outline="#E8E0D0" outlineSize="2 2" active="false">
+        <Text id="engineLessonKey" text="R" color="#141012" fontStyle="Bold" fontSize="36" />
+    </Panel>
+    <Text id="engineLessonInputLabel" text="" color="#F0C85A" fontStyle="Bold" fontSize="17"
+        rectAlignment="LowerCenter" offsetXY="0 6" width="146" height="30" alignment="MiddleCenter" />
+</Panel>
+
+<Panel id="engineLessonPanel"
+    width="330"
+    height="470"
+    rectAlignment="UpperLeft"
+    offsetXY="56 -70"
+    color="#211e1fE6"
+    outline="#F0C85A"
+    outlineSize="2 2"
+    active="false">
+    <Text text="LESSONS" color="#F0C85A" fontStyle="Bold" fontSize="19"
+        rectAlignment="UpperLeft" offsetXY="14 -8" width="120" height="28" alignment="MiddleLeft" />
+    <Button id="engineLessonFoldBtn" text="Hide" onClick="onLessonFold" tooltip="Fold or unfold the step list"
+        rectAlignment="UpperRight" offsetXY="-10 -6" width="72" height="32"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
+    <Panel id="engineLessonBody" rectAlignment="UpperLeft" offsetXY="0 -44" width="330" height="420">
+        <Text id="engineLessonChapterTitle" text="" color="#E8E0D0" fontStyle="Bold" fontSize="16"
+            rectAlignment="UpperLeft" offsetXY="14 0" width="300" height="24" alignment="MiddleLeft" />
+        <Text id="engineLessonSteps" text="" color="#E8E0D0" fontSize="15"
+            rectAlignment="UpperLeft" offsetXY="14 -28" width="300" height="200" alignment="UpperLeft"
+            horizontalOverflow="Wrap" verticalOverflow="Overflow" />
+        <VerticalLayout rectAlignment="UpperLeft" offsetXY="10 -232" width="310" height="140" spacing="1"
+            childForceExpandHeight="true">
+            <Button id="engineLessonCh0" text="0 The table" onClick="onLessonCh0" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh1" text="1 Setup" onClick="onLessonCh1" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh2" text="2 Deploy" onClick="onLessonCh2" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh3" text="3 Your activation" onClick="onLessonCh3" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh4" text="4 Charge and position" onClick="onLessonCh4" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh5" text="5 Cards" onClick="onLessonCh5" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh6" text="6 End of round" onClick="onLessonCh6" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+            <Button id="engineLessonCh7" text="7 Your first game" onClick="onLessonCh7" fontSize="13"
+                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
+        </VerticalLayout>
+        <Button id="engineLessonVoiceBtn" text="Voice: on" onClick="onLessonVoice" tooltip="The spoken captions"
+            rectAlignment="LowerLeft" offsetXY="10 6" width="120" height="34"
+            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
+        <Button id="engineLessonExitBtn" text="Leave lesson" onClick="onLessonExit"
+            tooltip="End the lesson; the game goes on against the Easy bot"
+            rectAlignment="LowerRight" offsetXY="-10 6" width="150" height="34"
+            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
+    </Panel>
+</Panel>
+
+<Panel id="engineLessonOffer"
+    width="560"
+    height="180"
+    rectAlignment="MiddleCenter"
+    offsetXY="0 120"
+    color="#141012F5"
+    outline="#F0C85A"
+    outlineSize="2 2"
+    active="false">
+    <Text id="engineLessonOfferText" text="" color="#F4EEE2" fontSize="20"
+        rectAlignment="UpperCenter" offsetXY="0 -18" width="500" height="80" alignment="MiddleCenter"
+        horizontalOverflow="Wrap" />
+    <Button id="engineLessonOfferBtn1" text="Continue" onClick="onLessonOffer1"
+        rectAlignment="LowerCenter" offsetXY="-130 18" width="230" height="46"
+        textColor="#141012" colors="#F0C85A|#F6D77E|#C9A443|#F0C85A88" fontStyle="Bold" fontSize="17" />
+    <Button id="engineLessonOfferBtn2" text="Play on" onClick="onLessonOffer2"
+        rectAlignment="LowerCenter" offsetXY="130 18" width="230" height="46"
+        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="17" />
 </Panel>
 
 <!-- S95 (release, Stage B): About the engine. A centred panel over the main
@@ -1392,7 +1573,11 @@ local HINT_TEXTS = {
     -- S193 (6.5): the steps have their own lines (UI_Engine.DEPLOY_HINTS); this
     -- one is between them (the deploy-order choice, a hand-over).
     deploy = "Deploying: stage unit cards, place their standees, then equip items",
-    action = "Click a unit button to activate it. Use Move / Attack / Charge / Shift / Spell, then End Activation",
+    -- S244: the real controls (no Move / Attack buttons exist): Activate on the
+    -- standee, drag it to move, Target on an enemy, the Charge button, cards
+    -- dragged from the hand, End Activation on the HUD.
+    action = "Click Activate on a unit. Drag it to move, click Target on an enemy to attack, "
+        .. "or press Charge; drag a card to cast. Then End Activation",
     end_phase = "End-of-round effects are resolving — the next round will begin automatically",
     game_over = "The game has ended. Dismiss the overlay to review the final board",
 }
@@ -1819,13 +2004,18 @@ end
 ---@param page string
 function UI_Engine.landing_page(page)
     local bots = page == "bots"
-    UI_Engine.menu_set_attr("engineLandingHome", "active", bots and "false" or "true")
+    local learn = page == "learn" -- S244
+    local home = not (bots or learn)
+    UI_Engine.menu_set_attr("engineLandingHome", "active", home and "true" or "false")
     UI_Engine.menu_set_attr("engineLandingBots", "active", bots and "true" or "false")
-    UI_Engine.menu_set_attr(
-        "engineLandingSub",
-        "text",
-        bots and "Play vs Bot: choose your opponent" or "Rules Engine (fanmade): choose how to play"
-    )
+    UI_Engine.menu_set_attr("engineLandingLearnPage", "active", learn and "true" or "false")
+    local sub = "Rules Engine (fanmade): choose how to play"
+    if bots then
+        sub = "Play vs Bot: choose your opponent"
+    elseif learn then
+        sub = "Learn to play: start with the lessons"
+    end
+    UI_Engine.menu_set_attr("engineLandingSub", "text", sub)
 end
 
 ---Call a global start handler by name (the mod's or the engine's), as its own button would.
@@ -1844,7 +2034,17 @@ _G.onLandingBots = function(_player)
     UI_Engine.landing_page("bots")
 end
 
-_G.onLandingLearn = function(player)
+-- S244: Learn to Play opens its own page: Lessons (start here) and the
+-- guided first game (the S99 Tutorial, unchanged).
+_G.onLandingLearn = function(_player)
+    UI_Engine.landing_page("learn")
+end
+
+_G.onLandingLessons = function(player)
+    landing_start("setupLessons", player)
+end
+
+_G.onLandingGuided = function(player)
     landing_start("setupTutorial", player)
 end
 
@@ -2058,6 +2258,9 @@ end
 ---chat line (F10).
 ---@param player table|nil
 _G.onManualPlayClick = function(player)
+    if player and Lesson and Lesson.on and Lesson.refuse("hud_toggle", { id = "manual" }) then
+        return -- S244
+    end
     if not UI_Engine.manual_click_allowed(player) then
         printToAll(UI_Engine.MANUAL_SEAT_REFUSAL, { r = 1, g = 0.7, b = 0.4 })
         return
@@ -2598,6 +2801,9 @@ end
 ---them would silently change a setting they cannot see themselves owning.
 ---@param player table|nil The clicking Player instance (has a `.color` field).
 function onSwiftPromptsToggle(player)
+    if player and Lesson and Lesson.on and Lesson.refuse("hud_toggle", { id = "swift" }) then
+        return -- S244: the lesson keeps the reaction prompts off
+    end
     local color = player and player.color or nil
     local seat = nil
     for _, pk in ipairs({ "player1", "player2" }) do
@@ -2661,6 +2867,9 @@ end
 ---Player) is the session owner's driver and is allowed.
 ---@param player table|nil the clicking Player
 function onBotSeatToggle(player)
+    if player and Lesson and Lesson.on and Lesson.refuse("hud_toggle", { id = "bot_seat" }) then
+        return -- S244: the lesson plays the opponent
+    end
     local colour = nil
     pcall(function()
         colour = player and player.color
@@ -3108,7 +3317,43 @@ end
 ---that should have answered.
 ---@param clicking_color string|nil
 ---@return boolean
+---S244: what a HUD click is, for Lesson.permits: the button ("btn1", "btn2",
+---or nil for any other prompt button), the decision type under it, and which
+---UI-local confirm (if any) that button would answer -- the same precedence
+---onDecisionBtn1 dispatches in.
+---@param button string|nil
+---@return table
+function UI_Decision.lesson_click_detail(button)
+    local d = State.pending_decision
+    local sub = nil
+    if UI_Decision._placement_pending then
+        sub = "placement_confirm"
+    elseif UI_Decision.is_bid_confirm_active and UI_Decision.is_bid_confirm_active() then
+        sub = "bid_confirm"
+    elseif UI_Decision.is_deploy_confirm_active and UI_Decision.is_deploy_confirm_active() then
+        sub = "deploy_confirm"
+    elseif UI_Decision.is_place_confirm_active and UI_Decision.is_place_confirm_active() then
+        sub = "place_confirm"
+    elseif UI_Decision.is_equip_confirm_active and UI_Decision.is_equip_confirm_active() then
+        sub = "equip_confirm"
+    elseif Bridge and Bridge._charge_armed and d and Bridge._charge_armed.decision == d then
+        sub = "charge_armed"
+    end
+    return { button = button, type = d and d.type or nil, sub = sub }
+end
+
 local function _prompt_owner_ok(clicking_color)
+    -- S244: in a lesson a player's click on a HUD prompt button is the step's
+    -- only when the step allows it (onDecisionBtn1/2 name their button and the
+    -- confirm under it first). A refused click changes nothing. Scripted calls
+    -- (no colour) and every click outside a lesson pass untouched.
+    local lesson_button = UI_Decision._lesson_button
+    UI_Decision._lesson_button = nil
+    if clicking_color and Lesson and Lesson.on then
+        if Lesson.refuse("hud", UI_Decision.lesson_click_detail(lesson_button)) then
+            return false
+        end
+    end
     -- S81 (BOT-l): a BOT seat answers its own prompts. A human's click on one
     -- is ignored with one amber line -- in hot seat too, which is the bot
     -- game's own configuration (one human at the table), so this arm runs
@@ -9740,6 +9985,7 @@ end
 ---test_harness.lua, which calls onDecisionBtn1() with no arguments.
 ---@param player table|nil The clicking Player instance (has a `.color` field).
 function onDecisionBtn1(player)
+    UI_Decision._lesson_button = "btn1" -- S244 (read once by _prompt_owner_ok)
     -- Task B4 half 2: server-side click gate. Cosmetic visibility (half 1)
     -- only hides the panel -- a client that can still see or script the
     -- button could otherwise resolve another player's decision. No-op in
@@ -9846,6 +10092,7 @@ end
 ---for the (player, value, id) XmlUI onClick signature this must match.
 ---@param player table|nil The clicking Player instance (has a `.color` field).
 function onDecisionBtn2(player)
+    UI_Decision._lesson_button = "btn2" -- S244 (read once by _prompt_owner_ok)
     -- Task B4 half 2: see onDecisionBtn1's matching comment.
     local clicking_color = player and player.color or nil
     if not _prompt_owner_ok(clicking_color) then

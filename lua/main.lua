@@ -182,6 +182,10 @@ function onLoad(saved_data)
     if engine_on and Bot and Bot.after_load then
         pcall(Bot.after_load, loaded, State.current_phase ~= "setup" or State.setup_started == true)
     end
+    -- S244: a save taken in a lesson offers to continue that chapter.
+    if engine_on and Lesson and Lesson.after_load and type(loaded) == "table" then
+        pcall(Lesson.after_load, loaded.lesson)
+    end
 
     -- Recompute hot-seat mode from the LIVE seat map, and do it HERE -- after
     -- both State.init() and State.deserialize() have had their say. Neither of
@@ -543,6 +547,15 @@ function onLoad(saved_data)
         -- do in setup (class C), so drop the record now.
         Flow.load_record(nil)
     end
+    -- S244: a lesson's "continue?" offer is painted once the XML above is in
+    -- (after_load only recorded it; painted earlier it would be hidden by the
+    -- XML's own declaration while the bot waits on it). After the 5-frame
+    -- restore block.
+    if engine_on and Lesson and Lesson.repaint_after_load and Wait and Wait.frames then
+        Wait.frames(function()
+            pcall(Lesson.repaint_after_load)
+        end, 6)
+    end
     -- Armed after the deferred work is scheduled: a load that finished inline
     -- (no deferral) arms nothing.
     if loading and loading.arm_on_load then
@@ -656,6 +669,11 @@ function onLoad(saved_data)
         -- roll and the mulligan.
         if UI_Engine and UI_Engine.update then
             UI_Engine.update()
+        end
+        -- S244: a running lesson re-points (the prompt was repainted) and
+        -- answers the scripted opponent's prompts. Inert outside a lesson.
+        if Lesson and Lesson.on and Lesson.notify then
+            pcall(Lesson.notify, "decision_set", d)
         end
     end
 
@@ -821,6 +839,13 @@ function onSave()
         local ok_g, gl = pcall(GameLog.save)
         if ok_g and type(gl) == "string" and gl ~= "" then
             data.game_log = gl
+        end
+    end
+    -- S244: the lesson chapter in progress (a reload offers to continue it).
+    if Lesson and Lesson.save_fields then
+        local ok_l, lf = pcall(Lesson.save_fields)
+        if ok_l and type(lf) == "table" then
+            data.lesson = lf
         end
     end
     -- S99: State.encode_save is JSON.encode with the terrain outlines' text
@@ -2218,6 +2243,11 @@ function onObjectPickUp(player_color, picked_obj)
     if pos then
         _pickup_state[guid] = { pos = pos, rot = rot }
     end
+    -- S244: in a lesson only the piece the step names may be picked up; a
+    -- refused piece is put back where it was when it is dropped.
+    if Lesson and Lesson.on and Lesson.refuse_pickup(guid, player_color) then
+        return
+    end
     -- S193 review R-S2: online, the other seat grabbing a d20 whose owner's
     -- roll is awaited cancels the settle in flight (the owner rolls again).
     if Combat and Combat._on_die_picked_up then
@@ -2510,6 +2540,24 @@ local function _handle_swift_reaction_card_drop(dropped_obj, d, player_color)
 end
 
 function onObjectDrop(player_color, dropped_obj)
+    -- S244: a piece the lesson refused at pickup goes back, and nothing else
+    -- happens (no roll, no move). Inert outside a lesson.
+    if Lesson and Lesson.on then
+        local lesson_guid = nil
+        pcall(function()
+            lesson_guid = dropped_obj.getGUID()
+        end)
+        if Lesson.refuse_drop(lesson_guid) then
+            _snap_back(dropped_obj)
+            return
+        end
+        -- A throw in a step's code must not lose the drop: one line, and the
+        -- engine handles the drop as usual.
+        local ok_n, err_n = pcall(Lesson.notify, "object_dropped", { guid = lesson_guid, color = player_color })
+        if not ok_n then
+            printToAll("[Lesson] a step failed on a drop: " .. tostring(err_n), { r = 1, g = 0.6, b = 0.3 })
+        end
+    end
     -- S97: the live move preview of THIS standee ends before the drop is
     -- handled (its lines and hint go; the drop then decides exactly as it
     -- always did). Any other object's drop leaves a live preview alone.
@@ -2760,6 +2808,15 @@ end
 ---2026-11-02, bot.lua Bot.DIE_SPOTS note); a direct call with no colour
 ---forwards nil, which Combat lets through.
 function onObjectRandomize(obj, player_color)
+    if Lesson and Lesson.on then
+        local lesson_guid = nil
+        pcall(function()
+            lesson_guid = obj.getGUID()
+        end)
+        if Lesson.refuse("roll", { guid = lesson_guid }) then
+            return -- S244: not this step's roll
+        end
+    end
     if Combat and Combat._on_die_settled then
         Combat._on_die_settled(obj, player_color)
     end
@@ -2800,6 +2857,9 @@ end
 function onUnitActivateClick(obj, color, _alt)
     if State.current_phase ~= "action" then
         return
+    end
+    if Lesson and Lesson.on and Lesson.refuse("activate", { guid = obj and obj.getGUID() }) then
+        return -- S244
     end
     local d = State.pending_decision
     if not d or d.type ~= "action_select_unit" then
@@ -2846,6 +2906,9 @@ function onUnitTargetClick(obj, color, _alt, ranged)
     -- and a "Ranged" button (Bridge.show_attack_target_buttons); S135's
     -- right-click is gone.
     local alt = ranged == true
+    if Lesson and Lesson.on and Lesson.refuse("target", { guid = obj and obj.getGUID(), ranged = alt }) then
+        return -- S244
+    end
     local d = State.pending_decision
     if not d then
         return
@@ -3261,6 +3324,9 @@ function onSpellTargetClick(obj, color, _alt)
     if State.current_phase ~= "action" then
         return
     end
+    if Lesson and Lesson.on and Lesson.refuse("spell_target", { guid = obj and obj.getGUID() }) then
+        return -- S244
+    end
     local d = State.pending_decision
     if not d or d.type ~= "action_select_spell_target" then
         return
@@ -3364,6 +3430,9 @@ end
 ---to enter the mode when the active unit can't afford it, otherwise the
 ---player stares at a [CHARGE MODE] HUD that can never do anything.
 function onToggleChargeMode(player)
+    if Lesson and Lesson.on and Lesson.refuse("charge_mode", {}) then
+        return -- S244
+    end
     -- S151: on a granted AP action's prompt the toggle is the granted charge's
     -- "Charge (n)" button (UI_Decision.granted_mode_click owns it, seat-gated).
     if UI_Decision and UI_Decision.granted_mode_click and UI_Decision.granted_mode_click(player, "charge") then
@@ -3427,6 +3496,9 @@ function onClaimUnitClick(obj, color, _alt)
     if State.current_phase ~= "end_phase" then
         return
     end
+    if Lesson and Lesson.on and Lesson.refuse("claim", { guid = obj and obj.getGUID() }) then
+        return -- S244
+    end
     local d = State.pending_decision
     if not d or d.type ~= "relic_claim" then
         return
@@ -3475,6 +3547,9 @@ function onRelicDisplayClick(obj, color, _alt)
     local d = State.pending_decision
     if not d then
         return
+    end
+    if Lesson and Lesson.on and Lesson.refuse("relic", { guid = obj and obj.getGUID() }) then
+        return -- S244
     end
 
     -- Look up relic_name from Bridge._unit_buttons entry (shared between
@@ -3531,6 +3606,9 @@ end
 
 ---Toggle shift mode on/off. Same 2-AP affordability check as charge.
 function onToggleShiftMode(player)
+    if Lesson and Lesson.on and Lesson.refuse("shift_mode", {}) then
+        return -- S244
+    end
     -- S151: the granted shift's "Shift" button (see onToggleChargeMode).
     if UI_Decision and UI_Decision.granted_mode_click and UI_Decision.granted_mode_click(player, "shift") then
         return
@@ -3620,6 +3698,9 @@ function onObjectEnterZone(zone, obj)
     local d = State.pending_decision
     if not d or not BID_DECISION_TYPES[d.type] then
         return
+    end
+    if Lesson and Lesson.on and Lesson.refuse("zone_enter", { zone = zone_guid }) then
+        return -- S244: the lesson places its own bid cards
     end
 
     local card_name, card_owner = Bridge.detect_zone_card(zone_guid, obj)

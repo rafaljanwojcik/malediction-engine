@@ -38327,6 +38327,11 @@ do
         if tut and tut.bot_must_wait and tut.bot_must_wait() then
             return "idle"
         end
+        -- S244: a running Lesson plays the opponent by script.
+        local lesson = rawget(_G, "Lesson")
+        if lesson and lesson.bot_must_wait and lesson.bot_must_wait() then
+            return "idle"
+        end
         -- Fix round 1 (m6): no Hard run spans two ticks.
         H.reset()
         -- S192 fix round (R3): no hypothetical setup scope outlives a tick.
@@ -38700,6 +38705,10 @@ do
         if Tutorial and Tutorial.stop then
             Tutorial.stop()
         end
+        -- S244: and a running Lesson (Lesson.start calls this while restarting).
+        if Lesson and Lesson.stop and not Lesson._restarting then
+            Lesson.stop()
+        end
         -- S-D fix round (M3): a menu start cancels an agent start still pairing.
         if AgentLink and AgentLink.cancel_pending_start then
             pcall(AgentLink.cancel_pending_start)
@@ -38734,6 +38743,9 @@ do
         -- S99: a plain Clash start ends a running Tutorial's tips.
         if Tutorial and Tutorial.stop then
             Tutorial.stop()
+        end
+        if Lesson and Lesson.stop then
+            Lesson.stop() -- S244
         end
         -- S-D fix round (M3): it also cancels an agent start still pairing.
         if AgentLink and AgentLink.cancel_pending_start then

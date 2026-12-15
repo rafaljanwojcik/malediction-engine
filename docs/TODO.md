@@ -279,15 +279,17 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
   and so on).
 - **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
   against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
-- **Tutorial revamp (owner's request, 2026-12-14). Not built.** The owner's friend played the Tutorial on
-  2026-12-14 knowing neither TTS, Malediction nor the mod: he could not follow it, clicked everywhere but the
-  intended place, and did not understand what was happening. The goal is a tutorial a new player follows step by
-  step, not "listen to the narration and try to repeat it". Asked for:
-  - highlight the button the player should click next, with an arrow pointing at it;
-  - show the motion the player should make as an animation to follow;
-  - show each kind of action played out first, so the player sees how it goes before doing it.
-
-  The session that builds this is asked to add its own ideas for making the tutorial useful to a new player.
+- **Tutorial revamp (owner's request, 2026-12-14). Built 2026-12-15 as "Lessons"; open points below.** Learn to
+  play now offers "Lessons (start here)": eight chapters on one scripted game (the table, setup, deploy, an
+  activation, charge, cards, end of round, hand-over), with a pointer, an input picture, a step list, Skip step and
+  refused wrong clicks. Design and measurements: `docs/decisions.md`, "Lessons: the scripted tutorial".
+  Still open:
+  - **Voice clips.** Captions only; no narration is recorded (`Lesson.AUDIO_BASE` is empty).
+  - **A newcomer has not played it.** Only the builder's own real-mouse run and a self-playing test exist.
+  - **Not taught:** line of sight, critical rolls (20 and 1), reinforcing beside your own units, a defeated seeker
+    returning to its zone, retaliation when walking out of engagement (said in a caption only).
+  - **Pacing** (how long a watched beat stays up) was not judged by a person.
+  - The zoom step completes on time, because TTS cannot report the camera.
 
 **Everlasting Heart's defeat: partly looked at live.** Since 2026-12-08 a Heart carrier is defeated by the ordinary
 defeat and its card returns to hand there (decisions.md; `spec/s220_everlasting_heart_defeat_spec.lua`). Seen live

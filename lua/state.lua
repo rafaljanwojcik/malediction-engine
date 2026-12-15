@@ -1774,6 +1774,16 @@ function State.resolve_decision(choice)
         -- latch of its own (State._noting_gave_up).
         State.note_decision_gave_up(decision.type, "callback_threw")
     end
+    -- S244: a running lesson advances on the answer it expects. Inert otherwise.
+    local lesson = rawget(_G, "Lesson")
+    if lesson and lesson.on and lesson.notify then
+        pcall(lesson.notify, "decision_resolved", {
+            type = decision.type,
+            player_key = decision.player_key,
+            context = decision.context,
+            choice = choice,
+        })
+    end
     State._drain_decision_queue()
 end
 

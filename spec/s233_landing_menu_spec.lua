@@ -153,18 +153,42 @@ describe("S233 landing menu", function()
         UI_Engine._menu_music_playing = false
     end)
 
-    it("L6. Learn and Friend call the same starts the old buttons did", function()
+    -- S244 (intended change): Learn to Play now opens its own page; its two
+    -- cards start the Lessons and the guided first game (the old Tutorial).
+    it("L6. Learn opens its page, whose cards start Lessons and the old Tutorial; Friend is unchanged", function()
         local calls = {}
-        local old_t, old_v = rawget(_G, "setupTutorial"), rawget(_G, "setupVeteran")
+        local old_t, old_v, old_l = rawget(_G, "setupTutorial"), rawget(_G, "setupVeteran"), rawget(_G, "setupLessons")
         _G.setupTutorial = function(p)
             calls[#calls + 1] = { "tutorial", p }
         end
         _G.setupVeteran = function(p, a, b)
             calls[#calls + 1] = { "veteran", p, a, b }
         end
+        _G.setupLessons = function(p)
+            calls[#calls + 1] = { "lessons", p }
+        end
         _G.onLandingLearn("P")
+        assert.are.same({}, calls)
+        local joined = table.concat(writes, "\n")
+        assert.is_truthy(joined:find("engineLandingLearnPage.active=true", 1, true))
+        assert.is_truthy(joined:find("engineLandingHome.active=false", 1, true))
+        _G.onLandingLessons("P")
+        _G.onLandingGuided("P")
         _G.onLandingFriend("P")
-        _G.setupTutorial, _G.setupVeteran = old_t, old_v
-        assert.are.same({ { "tutorial", "P" }, { "veteran", "P", "", "startPrecon" } }, calls)
+        _G.setupTutorial, _G.setupVeteran, _G.setupLessons = old_t, old_v, old_l
+        assert.are.same({ { "lessons", "P" }, { "tutorial", "P" }, { "veteran", "P", "", "startPrecon" } }, calls)
+        writes = {}
+        _G.onLandingHome()
+        joined = table.concat(writes, "\n")
+        assert.is_truthy(joined:find("engineLandingLearnPage.active=false", 1, true))
+        assert.is_truthy(joined:find("engineLandingHome.active=true", 1, true))
+    end)
+
+    it("L9. the Learn page names the Lessons and the guided game, each through its start handler", function()
+        local xml = landing_xml()
+        assert.is_truthy(xml:find('onClick="onLandingLessons"', 1, true))
+        assert.is_truthy(xml:find('onClick="onLandingGuided"', 1, true))
+        assert.is_truthy(xml:find('text="LESSONS"', 1, true))
+        assert.is_truthy(xml:find('text="GUIDED FIRST GAME"', 1, true))
     end)
 end)

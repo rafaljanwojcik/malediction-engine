@@ -20,6 +20,9 @@ function TestRunner.register(name, fn, opts)
         fn = fn,
         tags = opts.tags or {},
         description = opts.description or "",
+        -- S244: a scenario that replaces the live game runs by its name only
+        -- (never in "all" nor in a tag run).
+        only_by_name = opts.only_by_name == true,
     }
 end
 
@@ -280,12 +283,14 @@ function TestRunner._run_filtered(filter)
 
     if filter == "all" or filter == "" then
         for name, entry in pairs(TestRunner._tests) do
-            to_run[name] = entry
+            if not entry.only_by_name then
+                to_run[name] = entry
+            end
         end
     elseif filter:sub(1, 1) == "@" then
         local tag = filter:sub(2)
         for name, entry in pairs(TestRunner._tests) do
-            for _, t in ipairs(entry.tags) do
+            for _, t in ipairs(entry.only_by_name and {} or entry.tags) do
                 if t == tag then
                     to_run[name] = entry
                     break
@@ -20419,4 +20424,187 @@ if Phases and Events and State then
             State.restore_snapshot(snap)
         end, { tags = { "placement" }, description = "Stage progression and skip-on-agreement" })
     end
+end
+
+-- S244: the lessons play themselves. Step 1 (`lesson.plays_itself`) starts a
+-- lesson at the last written chapter -- a new game through the menu chain and
+-- a fast-forward of every chapter before it -- and then presses Skip on every
+-- step of the taught chapter (Lesson.skip: each step's own driver, the same
+-- handler the button or drop reaches; a watched step runs at full speed).
+-- Asynchronous: it returns at once; the outcome is one chat line
+-- ("[harness] lesson.plays_itself: PASSED/FAILED -- ...") and step 2
+-- (`lesson.plays_itself_result`, run a few minutes later) asserts it.
+-- 🔴 The live game is replaced by the lesson's own new game.
+do
+    TestRunner._lesson_check = TestRunner._lesson_check or nil
+
+    ---The last chapter with written steps.
+    local function last_written()
+        local last = nil
+        for k = 0, (Lesson.LAST_CHAPTER or 7) do
+            local ch = Lesson.CHAPTERS[k]
+            if ch and ch.written then
+                last = k
+            end
+        end
+        return last
+    end
+
+    ---What the end of the taught chapter must show (the scripted game, see
+    ---lua/lessons/drive_setup.lua and ch3_activation.lua).
+    local function judge(rec)
+        local H = Lesson.H
+        local out = {}
+        local function check(ok, what)
+            table.insert(out, { ok = ok and true or false, what = what })
+        end
+        local sig, aur = H.seeker_uid("player1"), H.seeker_uid("player2")
+        local su = sig and State.units[sig]
+        local au = aur and State.units[aur]
+        check(Lesson.mode == "end", "the lesson reached its end (mode " .. tostring(Lesson.mode) .. ")")
+        check(
+            #(Lesson.unplanned_log or {}) == 0,
+            "no unplanned prompt: " .. table.concat(Lesson.unplanned_log or {}, ", ")
+        )
+        -- Round B: the numbers per taught chapter (3: the end of round 2's
+        -- seeker fight; 5: round 3, see lua/lessons/ch4_charge.lua and
+        -- ch5_cards.lua). The round-4 refresh is added once round 4 began.
+        local E = {
+            [3] = { sig = 15, aur = 15, red = 13, blue = 10, round = 2 },
+            [5] = { sig = 18, aur = 6, kni = 12, mau = 2, red = 14, blue = 16, round = 3 },
+            -- Round C: the end of round 4 (ch6_end_round.lua): the Priest
+            -- (4 echo) claimed a relic; round 5 has begun (its refresh added
+            -- below); chapter 7 holds Blue's bid.
+            [7] = { sig = 18, aur = 6, kni = 12, mau = 2, red = 18, blue = 24, round = 5, husks = 3 },
+        }
+        local e = E[rec.target] or E[3]
+        local p1, p2 = State.players.player1, State.players.player2
+        local refresh = (e.round == 3 and (State.round or 0) >= 4) and Config.ECHO_FORMULA(4) or 0
+        if e.round == 5 then
+            refresh = Config.ECHO_FORMULA(5)
+            local pri = H.priest and H.priest()
+            check(pri ~= nil and H.ch6_has_relic(), "the Priest carries a relic")
+            check(p1.mastery == 10 and p2.mastery == 0, "mastery 10 - 0")
+            check(State.initiative == "player1", "Red holds the initiative (Blue forfeited)")
+            check(Lesson._offer_kind == "final", "the final offer is up")
+        end
+        check(su ~= nil and su.health == e.sig, "Sigrith " .. e.sig .. " (" .. tostring(su and su.health) .. ")")
+        check(au ~= nil and au.health == e.aur, "Auric " .. e.aur .. " (" .. tostring(au and au.health) .. ")")
+        check(sig ~= nil and aur ~= nil and H.in_reach(sig, aur), "Sigrith beside Auric")
+        if e.kni then
+            local kni = H.unit_named("player1", Lesson.CARDS.red_unit)
+            local mau = H.unit_named("player2", Lesson.CARDS.blue_unit)
+            local ku, mu = kni and State.units[kni], mau and State.units[mau]
+            check(ku ~= nil and ku.health == e.kni, "Knight " .. e.kni .. " (" .. tostring(ku and ku.health) .. ")")
+            check(mu ~= nil and mu.health == e.mau, "Mauler " .. e.mau .. " (" .. tostring(mu and mu.health) .. ")")
+            check(kni ~= nil and aur ~= nil and H.in_reach(kni, aur), "the Knight charged into contact with Auric")
+            check(mau ~= nil and sig ~= nil and H.in_reach(mau, sig), "the Mauler charged into contact with Sigrith")
+        end
+        check(p1.echo == e.red + refresh, "Red echo " .. (e.red + refresh) .. " (" .. tostring(p1.echo) .. ")")
+        check(p2.echo == e.blue + refresh, "Blue echo " .. (e.blue + refresh) .. " (" .. tostring(p2.echo) .. ")")
+        check(H.unit_down("player1", Lesson.CARDS.red_unit), "the Knight is on the table")
+        check(H.unit_down("player2", Lesson.CARDS.blue_unit), "the Mauler is on the table")
+        check(
+            H.has_item(H.unit_named("player1", Lesson.CARDS.red_unit), Lesson.CARDS.red_item),
+            "the Knight carries Great Shield"
+        )
+        check(
+            #(State.terrain_pieces or {}) == 2,
+            "two terrain pieces (" .. tostring(#(State.terrain_pieces or {})) .. ")"
+        )
+        check(H.husks_placed() == (e.husks or 4), (e.husks or 4) .. " husks (" .. H.husks_placed() .. ")")
+        check(
+            State.round == e.round or (e.round == 3 and State.round == 4),
+            "round " .. e.round .. " (" .. tostring(State.round) .. ")"
+        )
+        rec.info = "mastery Red " .. tostring(p1.mastery) .. ", Blue " .. tostring(p2.mastery)
+        return out
+    end
+
+    TestRunner.register("lesson.plays_itself", function(ctx)
+        if not (rawget(_G, "Lesson") and Lesson.start and Wait) then
+            ctx.assert_true(true, "SKIPPED: no Lesson module")
+            return
+        end
+        local target = last_written()
+        local rec = { done = false, target = target, t = 0 }
+        TestRunner._lesson_check = rec
+        local function finish(why)
+            if rec.done then
+                return
+            end
+            rec.done = true
+            rec.checks = judge(rec)
+            local bad = {}
+            for _, c in ipairs(rec.checks) do
+                if not c.ok then
+                    table.insert(bad, c.what)
+                end
+            end
+            rec.ok = #bad == 0
+            rec.detail = (why or "")
+                .. (rec.ok and "" or (" -- " .. table.concat(bad, "; ")))
+                .. " ("
+                .. tostring(rec.info)
+                .. ")"
+            printToAll(
+                "[harness] lesson.plays_itself: " .. (rec.ok and "PASSED" or "FAILED") .. " -- " .. rec.detail,
+                rec.ok and { r = 0.5, g = 1, b = 0.5 } or { r = 1, g = 0.3, b = 0.3 }
+            )
+        end
+        local function drive()
+            if rec.done then
+                return
+            end
+            rec.t = rec.t + 1
+            if Lesson.mode == "end" then
+                return finish("chapter " .. tostring(target) .. " played to its end in " .. rec.t .. " s")
+            end
+            if Lesson.mode == "failed" or not Lesson.on then
+                return finish("the lesson stopped (" .. tostring(Lesson.mode) .. ")")
+            end
+            if rec.t > 900 then
+                return finish("timed out at chapter " .. tostring(Lesson.chapter))
+            end
+            local cur = Lesson._cur
+            if Lesson.mode == "teach" and cur and not cur.held and cur ~= rec.skipped then
+                rec.skipped = cur
+                Lesson.skip()
+            elseif Lesson.mode == "teach" and cur and cur == rec.skipped and (cur.elapsed or 0) > 6 then
+                Lesson.skip() -- a driver whose action the engine set aside: again
+            end
+            Wait.time(drive, 1)
+        end
+        Wait.frames(function()
+            Lesson.start(nil, target)
+            Wait.time(drive, 1)
+        end, 2)
+        ctx.assert_true(
+            true,
+            "started: chapter " .. tostring(target) .. " (run lesson.plays_itself_result when the chat line comes)"
+        )
+    end, {
+        tags = { "lesson", "slow" },
+        description = "S244: a new lesson game, fast-forwarded to the last written chapter, every step Skipped",
+        only_by_name = true,
+    })
+
+    TestRunner.register("lesson.plays_itself_result", function(ctx)
+        local rec = TestRunner._lesson_check
+        if rec == nil then
+            ctx.assert_true(true, "SKIPPED: run lesson.plays_itself first")
+            return
+        end
+        if not rec.done then
+            ctx.assert_true(
+                true,
+                "PENDING: still playing (" .. tostring(rec.t) .. " s, chapter " .. tostring(Lesson.chapter) .. ")"
+            )
+            return
+        end
+        for _, c in ipairs(rec.checks or {}) do
+            ctx.assert_true(c.ok, c.what)
+        end
+        ctx.assert_true(rec.ok == true, tostring(rec.detail))
+    end, { tags = { "lesson" }, description = "Step 2 of lesson.plays_itself: the end state of the taught chapter" })
 end
