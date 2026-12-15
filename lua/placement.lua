@@ -279,8 +279,8 @@ end
 ---Hot-seat support: keep all "active player" indicators in sync with the
 ---engine's `State.placement.turn`. Mirrors into the canonical
 ---`State.active_player` (which the engine HUD's "P1 Turn"/"P2 Turn" indicator
----reads) and TTS's built-in `Turns.turn_color`. Single-machine hot-seat uses
----one TTS seat for both players, so the HUD label is the primary cue.
+---reads). Single-machine hot-seat uses one TTS seat for both players, so the
+---HUD label is the cue.
 ---No-op when placement isn't active or HUD isn't available (test environment).
 function Placement._set_tts_turn_indicator()
     if not State.placement or not State.placement.turn then
@@ -290,15 +290,10 @@ function Placement._set_tts_turn_indicator()
     local pk = (turn == 2) and "player2" or "player1"
     -- Mirror into the engine's canonical active-player field; HUD reads this.
     State.active_player = pk
-    -- Hot-seat: also flip TTS's built-in Turns indicator (small but useful for
-    -- highlighting whose name is "up" in the seated-players panel).
-    if Turns then
-        local color = (turn == 2) and "Blue" or "Red"
-        -- Wrap in pcall — Turns may be disabled or read-only in some sessions.
-        pcall(function()
-            Turns.turn_color = color -- luacheck: ignore
-        end)
-    end
+    -- TTS's own Turns.turn_color is NOT written (2026-12-15): on Tabletop
+    -- Simulator 2.0 a turn colour puts a large "End Turn" button over the
+    -- table although Turns are off, and a click on it does nothing the engine
+    -- knows of. The HUD names the seat.
     -- Repaint the engine HUD so the "P1 Turn"/"P2 Turn" indicator updates.
     if UI_Engine and UI_Engine.update then
         pcall(function()

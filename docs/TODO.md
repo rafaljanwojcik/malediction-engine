@@ -5,6 +5,15 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 
 ## State
 
+- **Tabletop Simulator 2.0 (v20.0, 2026-12-15): the Workshop copy does not start a game on it.** 2.0 stops the
+  Global script at setup (the standees' range ring wrote a script; decisions.md). Fixed on main, not uploaded yet:
+  the next upload carries the Lessons, the charge sidestep and the 2.0 fixes together, after the owner's online
+  test. Measured on v20.0.6 with the fixed build: Lessons, Easy, Normal, Hard through the connector and a hot-seat
+  start, all to the end with no Lua error. Not checked on 2.0: online play (the owner's test), the key names in the
+  Lessons' captions against 2.0's bindings, a human's sidestep charge (the bots made 44 without an error), and
+  whether the "Allow for This Mod" question for the connector comes back after a Workshop update. Known on 2.0 and
+  left: the main menu covers part of the game's own Permissions panel (the Allow button stays clickable); bot
+  decisions are no faster than before. The official mod has the same fault and needs the same fix from its author.
 - The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
   official mod's version of 11 November 2026 (Fury and Dread).
 - Two test games were played on the Workshop copy on 2026-12-03: bot against bot (Normal beat Easy 40-6, round 7)

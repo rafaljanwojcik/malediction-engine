@@ -364,6 +364,44 @@ Idempotent: a script that already has the line is skipped.
 
 **onLoad warning:** no (see the TODO).
 
+### `fix_aura_script_write.py` — Tabletop Simulator 2.0 stops the game's script (2026-12-15)
+
+**Symptom.** On Tabletop Simulator 2.0 (v20.0, 15 December 2026), choosing a game mode stops the Global script:
+"1 potentially unsafe script stopped. This script tried to install or copy code that could edit other scripts in
+turn." Nothing works after that (no setup, no buttons); the external editor port closes. It happens in the
+author's unmodified mod as well as ours. "Allow (Unsafe)" only covers the current table session.
+
+**Cause.** Every standee and husk script (580 scripts, 625 places; 45 scripts define `showAura` twice) spawns its
+aura ring in `showAura()` and installs a small follower script on it with `b.setLuaScript([[ ... ]])`. Game setup
+clones the husks, so the Global script copies code that can write scripts, which 2.0 refuses.
+
+**Measured** (2026-12-15, TTS v20.0.6, Windows):
+
+- The author's pristine file: the Lua environment is gone after `setupVeteran`. Our build: the same at
+  `setupVsBot`.
+- A copy with every nested `setLuaScript` call removed and nothing else changed: the author's setup runs and the
+  script stays alive.
+- The patched copy: the author's setup runs; 8 models on the table, 8 rings, 0 rings with a script, no Lua error
+  events; a husk moved by 3" has its ring on it again within 4 s (distance 0.000).
+
+**Fix.** The ring carries no script. The model does the follower's work:
+
+- `AuraFollowTick()` runs first in the model's own `onUpdate`, every third frame as the follower did, and moves
+  the ring to `AuraParent` (nil means the model itself);
+- `AuraFollowObject` / `AuraResetFollow` set `AuraParent` instead of writing the follower's `parent` variable;
+- the spawn callback switches the ring's collider off (again once the custom mesh has loaded), and marks the ring:
+  description `RSS_Aura`, GM notes = the model's GUID;
+- `AuraSweepOld()` runs before each `showAura()` call and removes a ring this model left in a save (the follower
+  used to remove itself on load; a ring without a script cannot).
+
+**Command.** `python scripts/fix_aura_script_write.py [--target PATH ...]`, default targets as above. Idempotent:
+a second run reports 0 patched.
+
+**onLoad warning:** yes (`ModIntegrity`, a script with `function showAura()` and `setLuaScript(`).
+
+**Not ours to fix.** The author's Workshop item needs the same change from the author. Players can stay on
+v14.2.2 through Steam's "legacy" branch until then.
+
 ## After a Workshop update — full reconcile runbook
 
 A Workshop re-download replaces `Mods/Workshop/3408533548.json` wholesale. That
@@ -383,6 +421,7 @@ python scripts/fix_card_name_typos.py
 python scripts/fix_pack_card_ids.py
 python scripts/fix_stray_zero_scale_object.py
 python scripts/fix_table_render_artifacts.py
+python scripts/fix_aura_script_write.py
 
 # 2. Restore the save/mod XmlUI invariant (build_lua.py never touches XmlUI).
 python scripts/sync_save_xmlui.py

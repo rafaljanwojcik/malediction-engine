@@ -1730,6 +1730,32 @@ the narration is optional, so every step must work with the sound off.
   - **Deploy.** A unit card is paid for on the card row below the battlefield; only the model goes into the zone.
   - Specs: `spec/s245_lesson_feedback_spec.lua`.
 
+- **Tabletop Simulator 2.0 (v20.0, 2026-12-15): what was changed for it.** (1) The standee and husk scripts no
+  longer install a script on their aura ring (`scripts/fix_aura_script_write.py`, a mod-side patch with an on-load
+  warning): 2.0 stops the Global script for copying code that can write scripts, at the moment a game mode is
+  chosen, in the author's own mod too. The model moves its ring itself. "Allow (Unsafe)" was not an answer: it
+  covers one table session. (2) `Placement._set_tts_turn_indicator` no longer writes `Turns.turn_color`: on 2.0 a
+  turn colour puts a large "End Turn" button over the table although Turns are off. (3) The Lesson panel starts
+  172 px from the left: 2.0's tool column is 160 px wide. (4) 2.0 holds a mod's first request to a service on the
+  same computer (the agent connector, 127.0.0.1:8766) until the player clicks "Allow for This Mod" in the game's
+  own Permissions panel; the request's callback does not run meanwhile, so the pairing panel sat on "pairing..."
+  for ever. A pairing request with no reply after 3 s now shows "Open Permissions (bottom left) and click Allow
+  for This Mod" (`AgentLink.PERMISSION_HINT`), and the panel's help has a fifth step. The permission is kept per
+  mod id, and the id changed between two builds of the same save name, so players are probably asked again after
+  an update (not measured across a Workshop update). (5) The charge dodge search (S246) is remembered in the open
+  query memo (`memo.dodge`, dropped with the other answers when the board changes): inside TTS one search costs
+  101 ms on average and 395 ms at the worst (v20.0.6, a Normal-against-Normal game: 620 searches, slowest tick
+  7.3 s, 6 of 2,082 ticks over 4.5 s), against 2 ms in plain Lua, and a bot repeats the same search within one
+  decision (headless: 1,408 searches a three-game sample without the memo, 713 with it). Coarser search settings
+  were measured and not taken: 3 traced lines with 1" steps cut the work to a quarter but lose 18% of the routes.
+  The same pairing played again in TTS with the memo: 435 searches, 272 answered from the memo, slowest tick 4.5 s
+  (a deployment, not a charge), 1 of 2,283 ticks over 4.5 s. Bot decisions on 2.0 are not faster than on the old
+  version, and the game still stops while a bot thinks. (6) The "Start the Game" button has a minimum width of
+  120 px: the two-line prompt squeezed it and cut its label on both sides.
+  Measured on v20.0.6 with the patched build: the in-game suite 193 of 193; games against Easy, Normal and Hard
+  (through the connector) and a hot-seat start with real rolls, a real terrain drag and a real Confirm click, all
+  played to the end with no Lua error; the lessons played through. Details: `docs/dev/mod_patches.md`.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

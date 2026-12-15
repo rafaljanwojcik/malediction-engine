@@ -1274,13 +1274,14 @@ local ENGINE_XML = [[
 <!-- S244 / S245: the Lesson panel, one column on the left: the current
      step (what to do, with a picture of the input and Back / Skip / Next),
      then the foldable step list, the chapters and the controls. Hidden until
-     a lesson starts; Lesson.paint writes the texts. ASCII only, and no
-     double hyphen in this comment. -->
+     a lesson starts; Lesson.paint writes the texts. It starts 172 px in:
+     the tool column of Tabletop Simulator 2.0 is 160 px wide with its
+     labels (it was 48). ASCII only, and no double hyphen in this comment. -->
 <Panel id="engineLessonPanel"
     width="370"
     height="470"
     rectAlignment="UpperLeft"
-    offsetXY="56 -66"
+    offsetXY="172 -66"
     color="#17141AF0"
     outline="#8A7440"
     outlineSize="1 1"
@@ -1535,7 +1536,7 @@ local ENGINE_XML = [[
         <VerticalLayout id="engineAgentHelp"
             spacing="5"
             childForceExpandHeight="false"
-            preferredHeight="250"
+            preferredHeight="295"
             active="false">
             <Text text="1. Download the connector. Copy this link into your browser:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
@@ -1549,6 +1550,9 @@ Install-on-Windows.cmd). Click Install, then quit Claude completely and start it
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <Text text="4. Claude writes a 6-digit code. Type it above and press Pair."
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
+            <Text text="5. If the code is not accepted: open Permissions (bottom left of the screen)
+and click Allow for This Mod. Tabletop Simulator asks this once."
+                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="40" />
             <Text text="A video of these steps:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <InputField id="engineAgentHelpVideo"
@@ -6392,6 +6396,9 @@ function UI_Decision._show_setup_ready(_d)
         "Start the Game",
         nil
     )
+    -- S247: the two-line text squeezed the button to about 80 px and cut its
+    -- label on both sides (captured on TTS v20.0.6); a floor keeps it whole.
+    UI.setAttribute("enginePromptBtn1", "minWidth", "120")
 end
 
 function UI_Decision._show_mulligan(d)
