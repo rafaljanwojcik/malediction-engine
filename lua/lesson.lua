@@ -109,6 +109,8 @@ do
     }
     Lesson.WATCH_TEXT = {
         beats = "The lesson plays this part. Your turn comes next.",
+        -- A run of watched steps that ends the chapter (no turn follows it).
+        beats_end = "The lesson plays this part. Please watch.",
         setup = "The lesson is setting up the table. Please wait.",
         auto = "The lesson answers this for you. Your turn comes next.",
         busy = "The lesson is moving things on the table. Please wait.",
@@ -118,9 +120,12 @@ do
         next = "Have a look, then press Next.",
         plain = "Read the step below and do it.",
         done = "Done. Press Next to go on.",
+        -- Folded to the header (fold 2): the step card and Next are hidden.
+        folded = "Press Show to see the step.",
+        folded_done = "Done. Press Show, then Next.",
     }
     ---The refusal line while the lesson plays a part (or sets the table up).
-    Lesson.WAIT_LINE = "Wait: the lesson is showing this part. Your turn comes next."
+    Lesson.WAIT_LINE = "Wait: the lesson is showing this part."
     Lesson.WAIT_LINE_SETUP = "Wait: the lesson is setting up the table."
 
     Lesson.CHAPTER_TITLES = {
@@ -321,6 +326,7 @@ do
         Lesson._turn_hid = nil
         Lesson._turn_painted = nil
         Lesson._auto_d = nil
+        Lesson._turn_pushed = nil
         Lesson._vo = nil
         Lesson._vo_queue = {}
     end
@@ -373,8 +379,9 @@ do
     end
 
     ---The line a step says when it opens: its own, except a watched step
-    ---whose first beat says one (the beat's caption replaces the step's at
-    ---once, Lesson._next_beat).
+    ---whose first beat says one (the beat's line is said in the step's place;
+    ---with the voice on, the beat, its caption and its line wait for a line
+    ---still being said, Lesson._next_beat).
     ---@return string|nil
     function Lesson.step_opens_voice(step)
         if step == nil then
@@ -1290,6 +1297,21 @@ do
         return false
     end
 
+    ---S251 fix round: `d` was to be answered by the lesson (Lesson._auto_d),
+    ---and a step now claims it: it is the player's. The WATCH stretch, the
+    ---note "the lesson answers for you" and its waiting line are taken back.
+    function Lesson._drop_auto(d)
+        if d == nil or Lesson._auto_d ~= d then
+            return
+        end
+        Lesson._auto_d = nil
+        local note = Lesson.AUTO_NOTE[d.type] or Lesson.AUTO_NOTE.default
+        if Lesson._note == note then
+            Lesson.note(nil)
+        end
+        Lesson._voice_unqueue(Lesson.auto_voice_key(Lesson.AUTO_NOTE[d.type] and d.type or "default"))
+    end
+
     ---A decision was raised: point again, and answer it when it is an
     ---incidental prompt no step claims (the opponent's always; the human's only
     ---the types in INCIDENTAL, which never teach anything in this slice).
@@ -1298,6 +1320,7 @@ do
             return
         end
         if Lesson._claims(Lesson._cur, d) then
+            Lesson._drop_auto(d)
             return
         end
         local word = Lesson._incidental(d)
@@ -1325,6 +1348,7 @@ do
                 return
             end
             if Lesson._claims(Lesson._cur, d) then
+                Lesson._drop_auto(d)
                 return
             end
             if word then
@@ -2731,26 +2755,43 @@ do
     ---when nothing is said (the poll starts it). Never throws.
     ---@return boolean
     function Lesson._play_voice(key, kind, defer)
+        Lesson._vo_dropped = {}
         if type(key) ~= "string" or not Lesson.voice_active() then
             return false
         end
         Lesson._vo_queue = Lesson._vo_queue or {}
         local q = Lesson._vo_queue
-        if kind == "state" then
-            for i = #q, 1, -1 do
-                q[i] = nil
-            end
-        end
         if not defer and not Lesson.voice_playing() and #q == 0 then
             return Lesson._start_voice(key)
         end
+        if kind == "state" then
+            Lesson._vo_dropped = Lesson._voice_put_state({ key = key, kind = kind })
+            return true
+        end
         local last = q[#q]
-        if kind ~= "state" and last ~= nil and last.kind ~= "state" then
+        if last ~= nil and last.kind ~= "state" then
             q[#q] = { key = key, kind = kind }
         else
             q[#q + 1] = { key = key, kind = kind }
         end
         return true
+    end
+
+    ---Queue state line `e`: the state lines still waiting are dropped (and
+    ---returned), a waiting step line is kept and goes after it (the
+    ---instruction is said after "your turn", never lost to it).
+    ---@return table[] dropped
+    function Lesson._voice_put_state(e)
+        local q = Lesson._vo_queue or {}
+        Lesson._vo_queue = q
+        local dropped = {}
+        for i = #q, 1, -1 do
+            if q[i].kind == "state" then
+                table.insert(dropped, 1, table.remove(q, i))
+            end
+        end
+        table.insert(q, 1, e)
+        return dropped
     end
 
     ---Take line `key` back out of the queue (not yet started).
@@ -2864,8 +2905,10 @@ do
         if cur.step.watch and not (cur.watch_done and cur.step.allow) then
             return "beats"
         end
+        -- A prompt the lesson was to answer, until a step claims it (it is
+        -- then the player's: Lesson._drop_auto).
         local d = Lesson._auto_d
-        if d ~= nil and State and State.pending_decision == d then
+        if d ~= nil and State and State.pending_decision == d and not Lesson._claims(cur, d) then
             return "auto"
         end
         if (Lesson._carrying or 0) > 0 or cur.skip_wanted then
@@ -2889,6 +2932,58 @@ do
         return "watch"
     end
 
+    ---S251 fix round: where a watched step stands in its run (the watched
+    ---steps back to back around it, in its chapter): `k`, the captioned beats
+    ---shown so far (at least 1), `n`, the captioned beats of the whole run,
+    ---and `follows`: a step the player acts on comes after the run in this
+    ---chapter. A beat with no caption shows nothing new, so it is not counted.
+    ---@return integer k, integer n, boolean follows
+    function Lesson.watch_run(cur)
+        local steps = (cur.ch and cur.ch.steps) or { cur.step }
+        local i = nil
+        for j, s in ipairs(steps) do
+            if s == cur.step then
+                i = j
+            end
+        end
+        if i == nil then
+            steps, i = { cur.step }, 1
+        end
+        -- A watched step that then asks for input (allow) ends a run.
+        local function joins(a, b)
+            return a ~= nil and b ~= nil and a.watch ~= nil and b.watch ~= nil and a.allow == nil
+        end
+        local function captioned(s, upto)
+            local c = 0
+            for b = 1, math.min(upto, #(s.watch or {})) do
+                if s.watch[b].caption ~= nil then
+                    c = c + 1
+                end
+            end
+            return c
+        end
+        local first, last = i, i
+        while joins(steps[first - 1], steps[first]) do
+            first = first - 1
+        end
+        while joins(steps[last], steps[last + 1]) do
+            last = last + 1
+        end
+        local n, k = 0, 0
+        for j = first, last do
+            local s = steps[j]
+            n = n + captioned(s, #s.watch)
+            if j < i then
+                k = k + captioned(s, #s.watch)
+            elseif j == i then
+                k = k + captioned(s, cur.beat or 0)
+            end
+        end
+        k = math.max(1, math.min(k, n))
+        local follows = steps[last].allow ~= nil or steps[last + 1] ~= nil
+        return k, n, follows
+    end
+
     ---What the banner shows for reason `why`: { label, text, color,
     ---text_color, outline }, or nil (hidden).
     function Lesson.turn_look(why)
@@ -2900,12 +2995,17 @@ do
             local look = Lesson.TURN_LOOK[why]
             local step = cur and cur.step or {}
             local text = Lesson.ACT_TEXT.plain
+            -- Folded to the header the step card (and Next) is hidden: only
+            -- the arrow on the table is still there to follow.
+            local folded = (Lesson.fold or 0) >= 2
             if why == "done" then
-                text = Lesson.ACT_TEXT.done
+                text = folded and Lesson.ACT_TEXT.folded_done or Lesson.ACT_TEXT.done
             elseif step.confirm == "free" then
-                text = Lesson.ACT_TEXT.next
+                text = folded and Lesson.ACT_TEXT.folded or Lesson.ACT_TEXT.next
             elseif step.point ~= nil or step.drag ~= nil then
                 text = Lesson.ACT_TEXT.point
+            elseif folded then
+                text = Lesson.ACT_TEXT.folded
             end
             return {
                 label = "YOUR TURN",
@@ -2917,14 +3017,19 @@ do
         end
         local look = Lesson.TURN_LOOK.watch
         local label = "WATCH"
+        local text = Lesson.WATCH_TEXT[why] or Lesson.WATCH_TEXT.busy
         if why == "beats" and cur ~= nil then
-            local n = #cur.step.watch
-            local k = math.max(1, math.min(cur.beat or 1, n))
-            label = "WATCH " .. tostring(k) .. " of " .. tostring(n)
+            local k, n, follows = Lesson.watch_run(cur)
+            if n > 1 then
+                label = "WATCH " .. tostring(k) .. " of " .. tostring(n)
+            end
+            if not follows then
+                text = Lesson.WATCH_TEXT.beats_end
+            end
         end
         return {
             label = label,
-            text = Lesson.WATCH_TEXT[why] or Lesson.WATCH_TEXT.busy,
+            text = text,
             color = look.color,
             text_color = look.text_color,
             outline = look.outline,
@@ -2939,8 +3044,14 @@ do
             return
         end
         Lesson._turn_painted = sig
+        -- The panel's layout follows the banner (Lesson.paint_fold).
+        local was_shown = Lesson._turn_shown == true
+        Lesson._turn_shown = look ~= nil
         if look == nil then
             Lesson._set("engineLessonTurn", "active", "false")
+            if was_shown then
+                Lesson.paint_fold()
+            end
             return
         end
         Lesson._set("engineLessonTurn", "color", look.color)
@@ -2950,6 +3061,9 @@ do
         Lesson._set("engineLessonTurnText", "color", look.text_color)
         Lesson._set("engineLessonCaption", "outline", look.outline)
         Lesson._set("engineLessonTurn", "active", "true")
+        if not was_shown then
+            Lesson.paint_fold()
+        end
     end
 
     ---Say the watch line for this stretch (once).
@@ -2988,6 +3102,12 @@ do
                     -- The hand-back did not last to a tick: the same stretch.
                     Lesson._turn_due = false
                     Lesson._voice_unqueue(Lesson.VOICE_TURN.key)
+                    -- A watch line it pushed out (still waiting) is put back.
+                    local back = Lesson._turn_pushed or {}
+                    Lesson._turn_pushed = nil
+                    if #back > 0 then
+                        Lesson._voice_put_state(back[#back])
+                    end
                 else
                     Lesson._turn_said = false
                     if why == "setup" or why == "beats" or why == "auto" then
@@ -3014,6 +3134,7 @@ do
                         -- by the poll: taken back if the watch resumes first.
                         Lesson._turn_due = true
                         Lesson._play_voice(Lesson.VOICE_TURN.key, "state", true)
+                        Lesson._turn_pushed = Lesson._vo_dropped
                     end
                     Lesson.paint_input(cur and Lesson.input_of(cur) or nil)
                 end
@@ -3026,6 +3147,7 @@ do
         end
         if turn == "act" and Lesson._turn_due and from_tick then
             Lesson._turn_due = false
+            Lesson._turn_pushed = nil
             Lesson._turn_said = false
             Lesson._ptr("pulse")
         elseif
@@ -3336,15 +3458,27 @@ do
     end
 
     ---The panel's three sizes: all of it, the current step only, the header.
+    ---S251: the turn banner (shown folded too) takes 38 px under the header
+    ---while it is shown; hidden (no lesson running, its end, a failed
+    ---table) the step card and the list move up into its place (the XML in
+    ---ui.lua is the layout with the banner).
     Lesson.fold = 0
+    Lesson.TURN_STRIP = 38
     function Lesson.paint_fold()
         local f = Lesson.fold or 0
+        local strip = Lesson._turn_shown and Lesson.TURN_STRIP or 0
         Lesson.list_open = f == 0
         Lesson._set("engineLessonBody", "active", f == 0 and "true" or "false")
         Lesson._set("engineLessonCaption", "active", f <= 1 and "true" or "false")
-        -- S251: + 38 px for the turn banner under the header (shown folded too).
-        Lesson._set("engineLessonPanel", "height", f == 0 and "508" or (f == 1 and "278" or "74"))
+        Lesson._set("engineLessonCaption", "offsetXY", "8 " .. tostring(-36 - strip))
+        Lesson._set("engineLessonBody", "offsetXY", "0 " .. tostring(-240 - strip))
+        local h = f == 0 and 470 or (f == 1 and 240 or 36)
+        Lesson._set("engineLessonPanel", "height", tostring(h + strip))
         Lesson._set("engineLessonFoldBtn", "text", f == 2 and "Show" or "Fold")
+        -- The banner's own text follows the fold (Lesson.turn_look).
+        if Lesson._turn_shown then
+            Lesson.paint_turn(Lesson.turn_reason())
+        end
     end
 
     ---The offer panel: "end" (chapter done: Play on / Replay), "resume" (after

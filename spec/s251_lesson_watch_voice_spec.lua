@@ -79,6 +79,15 @@ describe("S251 Lessons: watch / your turn, and narration", function()
         return false
     end
 
+    ---The keys of the lines waiting in the voice queue, in order.
+    local function queue_keys()
+        local out = {}
+        for _, e in ipairs(Lesson._vo_queue) do
+            out[#out + 1] = e.key
+        end
+        return out
+    end
+
     local flag
     ---A small chapter: an act step, a watched step of three beats, an act step.
     local function define_test_chapter()
@@ -131,7 +140,17 @@ describe("S251 Lessons: watch / your turn, and narration", function()
         State.init()
         State.players.player1.color = "Red"
         State.players.player2.color = "Blue"
-        saved = { chapters = {}, hook = State._on_pending_decision, base = Lesson.AUDIO_BASE }
+        saved = {
+            chapters = {},
+            hook = State._on_pending_decision,
+            base = Lesson.AUDIO_BASE,
+            bridge = rawget(_G, "Bridge"),
+            wps = Lesson.VOICE_WPS,
+            pad = Lesson.VOICE_PAD_S,
+            wait_cap = Lesson.VOICE_WAIT_CAP_S,
+            load_cap = Lesson.VOICE_LOAD_CAP_S,
+            fold = Lesson.fold,
+        }
         for k, v in pairs(Lesson.CHAPTERS) do
             saved.chapters[k] = v
         end
@@ -210,6 +229,12 @@ describe("S251 Lessons: watch / your turn, and narration", function()
         Lesson._teardown()
         Lesson._offer = nil
         Lesson.AUDIO_BASE = saved.base
+        _G.Bridge = saved.bridge
+        Lesson.VOICE_WPS = saved.wps
+        Lesson.VOICE_PAD_S = saved.pad
+        Lesson.VOICE_WAIT_CAP_S = saved.wait_cap
+        Lesson.VOICE_LOAD_CAP_S = saved.load_cap
+        Lesson.fold = saved.fold
         Lesson.CHAPTERS = {}
         for k, v in pairs(saved.chapters) do
             Lesson.CHAPTERS[k] = v
@@ -255,23 +280,105 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             assert.are.equal("act", Lesson.turn())
         end)
 
-        it("is watch between two steps, on a held step, during a glide and after an early Skip", function()
-            define_test_chapter()
-            teach(98)
-            local cur = Lesson._cur
-            Lesson._cur = nil
-            assert.are.equal("watch", Lesson.turn(), "no step current (the table settling)")
-            Lesson._cur = cur
-            cur.held = true
-            assert.are.equal("watch", Lesson.turn(), "held")
-            cur.held = false
-            Lesson._carrying = 1
-            assert.are.equal("watch", Lesson.turn(), "the lesson glides a piece")
-            Lesson._carrying = 0
-            cur.skip_wanted = true
-            assert.are.equal("watch", Lesson.turn(), "Skip pressed early: the lesson does it")
-            cur.skip_wanted = false
+        it("is watch after an early Skip, on a held step, during a glide and between chapters (runner)", function()
+            -- Every state reached by the runner itself: Skip before the
+            -- step's moment, a skip_if held while the table moves, a glide
+            -- by H.drop_at, and the chapter's end waiting for the table.
+            local moving, gate, hold, gliding, glided = false, false, true, true, false
+            _G.Bridge = {
+                any_standee_in_motion = function()
+                    return moving
+                end,
+            }
+            flag = false
+            local unit = { kind = "unit", unit = "u1" }
+            Lesson.define_chapter({
+                index = 94,
+                written = true,
+                steps = {
+                    {
+                        id = "early",
+                        title = "Early",
+                        caption = "Wait for it.",
+                        point = unit,
+                        when = function()
+                            return gate
+                        end,
+                        expect = {
+                            check = function()
+                                return flag
+                            end,
+                        },
+                        do_it = function()
+                            flag = true
+                        end,
+                    },
+                    {
+                        id = "held",
+                        title = "Held",
+                        caption = "Held.",
+                        point = unit,
+                        skip_if = function()
+                            return hold
+                        end,
+                        expect = {
+                            check = function()
+                                return false
+                            end,
+                        },
+                        do_it = function() end,
+                    },
+                    {
+                        id = "glide",
+                        title = "Glide",
+                        caption = "Glide.",
+                        point = unit,
+                        expect = {
+                            check = function()
+                                return glided
+                            end,
+                        },
+                        do_it = function() end,
+                    },
+                },
+            })
+            teach(94)
             assert.are.equal("act", Lesson.turn())
+            Lesson.skip() -- before the step's moment: the lesson does it when it comes
+            assert.is_true(Lesson._cur.skip_wanted)
+            assert.are.equal("watch", Lesson.turn(), "Skip pressed early")
+            moving = true
+            gate = true
+            Lesson._tick(0.5) -- the skip is done; the next step is held (table moving)
+            assert.are.equal("held", Lesson._cur.step.id)
+            assert.is_true(Lesson._cur.held)
+            assert.are.equal("watch", Lesson.turn(), "held")
+            moving = false
+            Lesson._tick(0.5) -- skip_if: the held step is left
+            assert.are.equal("glide", Lesson._cur.step.id)
+            assert.are.equal("act", Lesson.turn())
+            local piece = {
+                setPositionSmooth = function() end,
+                isSmoothMoving = function()
+                    return gliding
+                end,
+            }
+            Lesson.H.drop_at(piece, 1, 1, nil, nil, true)
+            step_waits()
+            assert.are.equal("watch", Lesson.turn(), "the lesson glides a piece")
+            gliding = false
+            run_waits()
+            assert.are.equal("act", Lesson.turn(), "the glide is over")
+            glided = true
+            moving = true
+            Lesson._tick(0.5) -- the last step is done; the chapter waits for the table
+            assert.is_nil(Lesson._cur)
+            assert.are.equal("teach", Lesson.mode)
+            assert.are.equal("watch", Lesson.turn(), "no step current (the table settling)")
+            moving = false
+            run_waits()
+            assert.are.equal("end", Lesson.mode)
+            assert.are.equal("idle", Lesson.turn())
         end)
 
         it("is watch while the lesson is about to answer the player's own prompt", function()
@@ -287,6 +394,133 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             assert.are.equal(d, Lesson._auto_d)
             State.pending_decision = nil
             assert.are.equal("act", Lesson.turn())
+        end)
+
+        ---Step A (the player's), then step B that claims the human's
+        ---deploy_equip_select through its `when` (the ch2 shape:
+        ---confirm_place_knight -> item). `late`: B's `when` holds only once
+        ---the returned function is called.
+        local function define_claim_chapter(late)
+            flag = false
+            local ready = not late
+            Lesson.define_chapter({
+                index = 95,
+                written = true,
+                steps = {
+                    {
+                        id = "a",
+                        title = "A",
+                        caption = "A.",
+                        point = { kind = "unit", unit = "u1" },
+                        expect = {
+                            check = function()
+                                return flag
+                            end,
+                        },
+                        do_it = function()
+                            flag = true
+                        end,
+                    },
+                    {
+                        id = "b",
+                        title = "B",
+                        caption = "Press the button.",
+                        point = { kind = "unit", unit = "u1" },
+                        allow = { { kind = "hud" } },
+                        expect = {
+                            check = function()
+                                return false
+                            end,
+                        },
+                        when = function()
+                            local d = State.pending_decision
+                            return ready and d ~= nil and d.type == "deploy_equip_select"
+                        end,
+                        do_it = function() end,
+                    },
+                },
+            })
+            return function()
+                ready = true
+            end
+        end
+
+        it("a prompt raised on one step and claimed by the next is the player's: YOUR TURN, the arrow", function()
+            Lesson.AUDIO_BASE = "https://example.invalid/"
+            define_claim_chapter(false)
+            teach(95)
+            local d = raise("deploy_equip_select", "player1")
+            assert.are.equal(d, Lesson._auto_d)
+            assert.are.equal("watch", Lesson.turn(), "on A the lesson answers it")
+            local auto_key = Lesson.auto_voice_key("deploy_equip_select")
+            local queued = false
+            for _, e in ipairs(Lesson._vo_queue) do
+                queued = queued or e.key == auto_key
+            end
+            assert.is_true(queued, "the 'answers for you' line waits behind A's line")
+            local pointed = count("at_object")
+            flag = true
+            Lesson._tick(0.5) -- A is done: B opens and claims the prompt
+            assert.are.equal("b", Lesson._cur.step.id)
+            assert.is_true(Lesson._claims(Lesson._cur, d))
+            assert.are.equal("act", Lesson.turn())
+            assert.are.equal("YOUR TURN", attrs["engineLessonTurnLabel.text"])
+            assert.are.equal(Lesson.ACT_TEXT.point, attrs["engineLessonTurnText.text"])
+            assert.is_true(count("at_object") > pointed, "B's arrow is drawn")
+            assert.is_nil(Lesson._auto_d)
+            assert.are.equal("", attrs["engineLessonNote.text"], "no 'the lesson answers for you' note")
+            for _, e in ipairs(Lesson._vo_queue) do
+                assert.are_not.equal(auto_key, e.key, "the 'answers for you' line is taken back")
+            end
+            run_waits()
+            for _ = 1, 20 do
+                Lesson._tick(0.5)
+            end
+            assert.are.equal(d, State.pending_decision, "the lesson did not answer it: the player does")
+            assert.is_true(Lesson.permits("hud", {}))
+            assert.are.equal("act", Lesson.turn())
+            for _, u in ipairs(mp.clips) do
+                assert.is_nil(u:find(auto_key, 1, true), "the 'answers for you' line is never said")
+            end
+        end)
+
+        it("a prompt the current step claims only by the time the answer timer fires is left to the player", function()
+            local ready = define_claim_chapter(true)
+            teach(95)
+            flag = true
+            Lesson._tick(0.5)
+            assert.are.equal("b", Lesson._cur.step.id)
+            local d = raise("deploy_equip_select", "player1")
+            assert.are.equal(d, Lesson._auto_d, "B does not claim it yet")
+            assert.are.equal("watch", Lesson.turn())
+            ready()
+            assert.are.equal("act", Lesson.turn(), "B claims it now")
+            run_waits()
+            assert.are.equal(d, State.pending_decision, "not answered")
+            assert.is_nil(Lesson._auto_d, "the answer timer let it go")
+            assert.are.equal("act", Lesson.turn())
+        end)
+
+        it("the 'answers for you' line is taken back at the claim, before the voice moves on", function()
+            Lesson.AUDIO_BASE = "https://example.invalid/"
+            Lesson.VOICE_WPS = 1000 -- every line lasts its pad
+            Lesson.VOICE_PAD_S = 0.4
+            local ready = define_claim_chapter(true)
+            teach(95)
+            flag = true
+            Lesson._tick(0.5) -- A's line is over: B's starts at once
+            assert.are.equal("b", Lesson._cur.step.id)
+            local d = raise("deploy_equip_select", "player1")
+            local auto_key = Lesson.auto_voice_key("deploy_equip_select")
+            assert.are.same({ auto_key }, queue_keys(), "waits behind B's line")
+            ready()
+            run_waits() -- the answer timer: B claims it
+            assert.are.same({}, queue_keys())
+            Lesson._tick(0.5) -- B's line ends inside this tick
+            for _, u in ipairs(mp.clips) do
+                assert.is_nil(u:find(auto_key, 1, true), "the 'answers for you' line is never said")
+            end
+            assert.are.equal(d, State.pending_decision)
         end)
     end)
 
@@ -323,16 +557,233 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             for _, id in ipairs({ "engineLessonTurnLabel", "engineLessonTurnText" }) do
                 assert.is_truthy(panel:find('id="' .. id .. '"', 1, true), id)
             end
-            local cap = assert(panel:match('<Panel id="engineLessonCaption"[^>]*>'))
-            local cap_top = tonumber(cap:match('offsetXY="%-?%d+ (%-?%d+)"'))
+            ---{ top, height } of a child panel, as the XML places it.
+            local function box(id)
+                local t = assert(panel:match('<Panel id="' .. id .. '"[^>]*>'), id)
+                return tonumber(t:match('offsetXY="%-?%d+ (%-?%d+)"')), tonumber(t:match('height="(%d+)"'))
+            end
+            local cap_top, cap_h = box("engineLessonCaption")
+            local body_top, body_h = box("engineLessonBody")
             assert.is_true(cap_top <= top - h, "the step card starts below the banner")
+            assert.is_true(body_top <= cap_top - cap_h, "the step list starts below the step card")
+            -- A lesson running: the banner is shown, the XML layout holds.
+            define_test_chapter()
+            teach(98)
+            assert.are.equal("true", attrs["engineLessonTurn.active"])
             for fold = 0, 2 do
                 Lesson.fold = fold
                 Lesson.paint_fold()
-                assert.is_true(tonumber(attrs["engineLessonPanel.height"]) >= -top + h, "fold " .. fold)
+                local ph = tonumber(attrs["engineLessonPanel.height"])
+                assert.is_true(ph >= -top + h, "the banner, fold " .. fold)
+                if fold <= 1 then
+                    assert.are.equal("8 " .. cap_top, attrs["engineLessonCaption.offsetXY"])
+                    assert.is_true(ph >= -cap_top + cap_h, "the step card, fold " .. fold)
+                end
+                if fold == 0 then
+                    assert.are.equal("0 " .. body_top, attrs["engineLessonBody.offsetXY"])
+                    assert.is_true(ph >= -body_top + body_h, "the step list, fold " .. fold)
+                end
             end
             Lesson.fold = 0
             Lesson.paint_fold()
+        end)
+
+        it("leaves no empty strip under the header when the banner is hidden (end, failed)", function()
+            define_test_chapter()
+            teach(98)
+            local shown = {}
+            for fold = 0, 2 do
+                Lesson.fold = fold
+                Lesson.paint_fold()
+                shown[fold] = tonumber(attrs["engineLessonPanel.height"])
+            end
+            Lesson.fold = 0
+            Lesson._chapter_done()
+            assert.are.equal("end", Lesson.mode)
+            assert.are.equal("false", attrs["engineLessonTurn.active"])
+            assert.are.equal("8 -36", attrs["engineLessonCaption.offsetXY"], "the step card moves up into the gap")
+            assert.are.equal("0 -240", attrs["engineLessonBody.offsetXY"])
+            for fold = 0, 2 do
+                Lesson.fold = fold
+                Lesson.paint_fold()
+                assert.are.equal(shown[fold] - 38, tonumber(attrs["engineLessonPanel.height"]), "fold " .. fold)
+            end
+            Lesson.fold = 0
+            teach(98)
+            Lesson._fail("test")
+            assert.are.equal("false", attrs["engineLessonTurn.active"])
+            assert.are.equal(shown[0] - 38, tonumber(attrs["engineLessonPanel.height"]), "failed")
+            teach(98)
+            assert.are.equal("true", attrs["engineLessonTurn.active"])
+            assert.are.equal(shown[0], tonumber(attrs["engineLessonPanel.height"]), "the banner back: the strip back")
+            assert.are.equal("8 -74", attrs["engineLessonCaption.offsetXY"])
+        end)
+
+        it("folded to the header, the banner does not send the player to the hidden step card", function()
+            Lesson.define_chapter({
+                index = 93,
+                written = true,
+                steps = {
+                    {
+                        id = "plain",
+                        title = "Plain",
+                        caption = "Do it.",
+                        expect = {
+                            check = function()
+                                return flag
+                            end,
+                        },
+                        do_it = function()
+                            flag = true
+                        end,
+                    },
+                    { id = "free", title = "Free", caption = "Look.", confirm = "free", do_it = function() end },
+                },
+            })
+            flag = false
+            teach(93)
+            assert.are.equal(Lesson.ACT_TEXT.plain, attrs["engineLessonTurnText.text"])
+            Lesson.fold = 2
+            Lesson.paint_fold()
+            assert.are.equal(Lesson.ACT_TEXT.folded, attrs["engineLessonTurnText.text"])
+            Lesson.fold = 1
+            Lesson.paint_fold()
+            assert.are.equal(Lesson.ACT_TEXT.plain, attrs["engineLessonTurnText.text"], "the step card is shown")
+            Lesson.fold = 2
+            Lesson.skip()
+            Lesson._tick(0.5)
+            assert.are.equal("free", Lesson._cur.step.id)
+            assert.are.equal(Lesson.ACT_TEXT.folded, attrs["engineLessonTurnText.text"], "Next is hidden too")
+            Lesson.fold = 0
+            Lesson.paint_fold()
+            assert.are.equal(Lesson.ACT_TEXT.next, attrs["engineLessonTurnText.text"])
+        end)
+
+        ---The banner labels a run shows, in order (each change once).
+        local function labels_seen(fn)
+            local seen = {}
+            local set = _G.UI.setAttribute
+            _G.UI.setAttribute = function(id, attr, value)
+                if id == "engineLessonTurnLabel" and attr == "text" and seen[#seen] ~= value then
+                    seen[#seen + 1] = value
+                end
+                set(id, attr, value)
+            end
+            fn()
+            _G.UI.setAttribute = set
+            return seen
+        end
+
+        it("counts the captioned beats over a run of watched steps, without restarting", function()
+            Lesson.define_chapter({
+                index = 92,
+                written = true,
+                steps = {
+                    { id = "first", title = "First", caption = "Look.", confirm = "free", do_it = function() end },
+                    {
+                        id = "w1",
+                        title = "W1",
+                        caption = "W1.",
+                        watch = { { caption = "One." }, {}, { caption = "Two." } },
+                        do_it = function() end,
+                    },
+                    {
+                        id = "w2",
+                        title = "W2",
+                        caption = "W2.",
+                        watch = { { caption = "Three." }, { caption = "Four." } },
+                        do_it = function() end,
+                    },
+                    {
+                        id = "last",
+                        title = "Last",
+                        caption = "Done.",
+                        expect = { dwell = 1000 },
+                        do_it = function() end,
+                    },
+                },
+            })
+            teach(92)
+            local seen = labels_seen(function()
+                Lesson.next()
+                assert.are.equal(Lesson.WATCH_TEXT.beats, attrs["engineLessonTurnText.text"], "your turn follows")
+                run_waits()
+            end)
+            assert.are.same({ "WATCH 1 of 4", "WATCH 2 of 4", "WATCH 3 of 4", "WATCH 4 of 4", "YOUR TURN" }, seen)
+            assert.are.equal("last", Lesson._cur.step.id)
+        end)
+
+        it("a run that ends the chapter does not promise a turn; one captioned beat shows no count", function()
+            Lesson.define_chapter({
+                index = 91,
+                written = true,
+                steps = {
+                    { id = "first", title = "First", caption = "Look.", confirm = "free", do_it = function() end },
+                    {
+                        id = "w1",
+                        title = "W1",
+                        caption = "W1.",
+                        watch = { {}, { caption = "One." }, {}, {} },
+                        do_it = function() end,
+                        expect = { dwell = 1000 },
+                    },
+                },
+            })
+            teach(91)
+            local seen = labels_seen(function()
+                Lesson.next()
+                step_waits()
+                step_waits()
+            end)
+            assert.are.same({ "WATCH" }, seen)
+            assert.are.equal(Lesson.WATCH_TEXT.beats_end, attrs["engineLessonTurnText.text"])
+        end)
+
+        it("the shipped chapters: ch4's opening run counts 1 to 11 of 11; lone runs show no count", function()
+            Lesson.on = true
+            Lesson.mode = "teach"
+            ---Every label and text a chapter's steps i..j show, beat by beat.
+            local function walk(ch_i, from, to)
+                local ch = Lesson.CHAPTERS[ch_i]
+                Lesson.chapter = ch_i
+                local labels, texts = {}, {}
+                for i = from, to do
+                    local s = ch.steps[i]
+                    for b = 1, #s.watch do
+                        Lesson.step_i = i
+                        Lesson._cur = { ch = ch, step = s, beat = b, ctx = {} }
+                        local look = Lesson.turn_look("beats")
+                        if labels[#labels] ~= look.label then
+                            labels[#labels + 1] = look.label
+                        end
+                        texts[look.text] = true
+                    end
+                end
+                Lesson._cur = nil
+                return labels, texts
+            end
+            local labels, texts = walk(4, 1, 3)
+            local want = {}
+            for k = 1, 11 do
+                want[k] = "WATCH " .. k .. " of 11"
+            end
+            assert.are.same(want, labels)
+            assert.are.same({ [Lesson.WATCH_TEXT.beats] = true }, texts)
+            -- ch1 husks_rest: one captioned beat of four, alone.
+            local ch1 = Lesson.CHAPTERS[1]
+            local hr = nil
+            for i, s in ipairs(ch1.steps) do
+                if s.id == "husks_rest" then
+                    hr = i
+                end
+            end
+            labels = walk(1, hr, hr)
+            assert.are.same({ "WATCH" }, labels)
+            -- ch2 opp_deploy + round1 end the chapter: no turn promised.
+            local ch2 = Lesson.CHAPTERS[2]
+            labels, texts = walk(2, #ch2.steps - 1, #ch2.steps)
+            assert.are.same({ "WATCH 1 of 3", "WATCH 2 of 3", "WATCH 3 of 3" }, labels)
+            assert.are.same({ [Lesson.WATCH_TEXT.beats_end] = true }, texts)
         end)
 
         it("says the table is being set up during a fast-forward", function()
@@ -692,17 +1143,23 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             assert.are.equal("act", Lesson.turn())
         end)
 
-        it("a clip that never loads never stalls a step or a watch", function()
+        it("a clip that never loads never stalls a step or a watch (the load cap, not the wait cap)", function()
             Lesson.AUDIO_BASE = "https://example.invalid/"
+            Lesson.VOICE_WAIT_CAP_S = 100000 -- only the load cap can free a beat
             mp.player_status = "Loading"
             define_test_chapter()
             teach(98)
             Lesson.skip()
-            for _ = 1, 80 do
+            for _ = 1, 200 do
                 Lesson._tick(0.5)
                 run_waits(3)
             end
             assert.are.equal("last", Lesson._cur.step.id, "the watch went on")
+            assert.are.equal("Loading", Lesson._voice_status())
+            for _ = 1, 40 do
+                Lesson._tick(0.5)
+            end
+            assert.is_false(Lesson.voice_busy(), "every line counted as said")
         end)
 
         it("a music player that throws changes nothing", function()
@@ -738,23 +1195,69 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             assert.are.same(
                 { Lesson.VOICE_TURN.key, "ch98_last" },
                 { Lesson._vo_queue[1].key, Lesson._vo_queue[2].key },
-                "a state line drops what waited, and the next step line goes after it"
+                "a state line goes before the waiting step line, which the newer one replaces"
             )
+            assert.are.equal(2, #Lesson._vo_queue)
         end)
 
-        it("a clip stuck loading counts as said after VOICE_LOAD_CAP_S plus its length", function()
+        it("a state line keeps a waiting step line (it goes first), and replaces only a waiting state line", function()
+            Lesson.AUDIO_BASE = "https://example.invalid/"
+            define_test_chapter()
+            teach(98) -- ch98_click is being said
+            Lesson._play_voice("ch98_last") -- the step's instruction waits
+            Lesson._play_voice(Lesson.VOICE_TURN.key, "state")
+            assert.are.same({ Lesson.VOICE_TURN.key, "ch98_last" }, queue_keys(), "step line kept, state first")
+            Lesson._play_voice(Lesson.VOICE_WATCH.key, "state")
+            assert.are.same({ Lesson.VOICE_WATCH.key, "ch98_last" }, queue_keys(), "the older state line goes")
+            -- the other order: a state line waits, then a step line
+            Lesson._vo_queue = {}
+            Lesson._play_voice(Lesson.VOICE_TURN.key, "state")
+            Lesson._play_voice("ch98_last")
+            assert.are.same({ Lesson.VOICE_TURN.key, "ch98_last" }, queue_keys())
+            -- and both are said, in that order
+            for _ = 1, 30 do
+                Lesson._tick(0.5)
+            end
+            local n = #mp.clips
+            assert.are.equal("https://example.invalid/" .. Lesson.VOICE_TURN.key .. ".mp3", mp.clips[n - 1])
+            assert.are.equal("https://example.invalid/ch98_last.mp3", mp.clips[n])
+        end)
+
+        it("a hand-back inside one call keeps the 'answers for you' line that was waiting", function()
+            Lesson.AUDIO_BASE = "https://example.invalid/"
+            define_test_chapter()
+            teach(98) -- ch98_click is being said
+            local d1 = raise("retaliation_offer", "player1")
+            local auto_key = Lesson.auto_voice_key(Lesson.AUTO_NOTE[d1.type] and d1.type or "default")
+            assert.are.same({ auto_key }, queue_keys(), "the line waits for the step's line")
+            State.pending_decision = nil
+            Lesson.notify("decision_resolved", { type = d1.type, player_key = "player1" })
+            assert.are.equal("act", Lesson.turn(), "a blip")
+            raise("swift_reaction", "player1")
+            assert.are.equal("watch", Lesson.turn())
+            assert.are.same({ auto_key }, queue_keys(), "the turn line is taken back, the waiting line kept")
+        end)
+
+        it("a clip stuck loading counts as said after VOICE_LOAD_CAP_S plus its length, not before", function()
             Lesson.AUDIO_BASE = "https://example.invalid/"
             mp.player_status = "Loading"
             define_test_chapter()
             teach(98)
             assert.is_true(Lesson.voice_busy())
-            local secs = Lesson.VOICE_LOAD_CAP_S + Lesson.voice_secs("ch98_click")
+            local len = Lesson.voice_secs("ch98_click")
+            local secs = Lesson.VOICE_LOAD_CAP_S + len
             local t = 0
+            while t < len + 1 do
+                Lesson._tick(0.5)
+                t = t + 0.5
+            end
+            assert.is_true(Lesson.voice_busy(), "still held at its length + 1 s while it loads")
             while Lesson.voice_busy() and t < 60 do
                 Lesson._tick(0.5)
                 t = t + 0.5
             end
             assert.is_true(t <= secs + 0.5, "free after " .. t .. " s (cap " .. secs .. ")")
+            assert.is_true(t >= secs - 0.5, "not before the load cap: " .. t .. " s (cap " .. secs .. ")")
         end)
 
         it("a confirm step's done caption says its own line", function()
