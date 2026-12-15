@@ -1,19 +1,24 @@
 -- S243: lua/pointer.lua, the tutorial's visual devices (the table shows what
--- to click and where to drag, with sound off and text unread). Styles chosen
--- by the owner from a live prototype on 2026-12-14:
+-- to click and where to drag, with sound off and text unread). Pointer v2
+-- (owner's playtest feedback, 2026-12-15):
 --
---   * at_object / at_point: a gold arrow bouncing over the thing + a ring
---     pulsing on the ground round it (world y 1.15, above the board).
---   * drag: a faint line piece -> target, a green ring at the target, and a
---     white double ring with a grab arrow sliding along it (smooth step).
+--   * at_object / at_point: a still gold arrow over the thing + a still ring
+--     on the ground round it (world y 1.15, above the board), drawn on the
+--     battlefield tile (a host that never moves), not on the pointed piece;
+--     hidden while the piece is held / not resting / smooth-moving; a card in
+--     a hand gets a glow only.
+--   * drag: one still line with an arrow head from where the piece last
+--     rested to a green ring at the target (no sliding ghost).
 --   * pop: a rising 3DText number, destroyed after its life; stacked upward.
---   * hud: an XmlUI button pulsing; clear restores its original attributes.
+--   * hud: a steady gold outline on an XmlUI element; clear restores it.
 --   * highlight: a steady glow, removed on clear.
 --
 -- Every device draws through per-OBJECT vector lines (never the engine's one
 -- Global.setVectorLines channel) and runs off ONE timer loop with a
--- generation counter. The specs drive the clock (Time.time) and the loop's
--- tick directly.
+-- generation counter; an unchanged drawing is not written again (only every
+-- REWRITE_S). The specs drive the clock (Time.time) and the loop's tick
+-- directly. Pointer.bounce / ring_radius / slide_* are still exported (and
+-- pinned below) though v2 no longer animates with them.
 
 require("config")
 require("pointer")
@@ -212,7 +217,32 @@ describe("S243 Pointer", function()
 
     -- ------------------------------------------------------------------
     describe("at_object", function()
-        it("draws on the object's own lines in local space, then clear restores its old lines", function()
+        it("draws on the battlefield, never on the pointed piece", function()
+            local own = { points = { { 0, 0, 0 }, { 1, 0, 0 } } }
+            local bf = fake("bf0001", 1, 0.5, -1, { lines = { own } })
+            local a = fake("aaa111", 5, 2, -3, { lines = { { points = {} } } })
+            Pointer.at_object("aaa111", { radius = 1, top = 3 })
+            tick_at(0)
+            assert.are.equal(0, a.set_calls, "no line on the pointed piece")
+            assert.are.equal(1, #a.lines)
+            assert.are.equal(own, bf.lines[1], "the battlefield keeps its own lines")
+            local ours = lines_of(bf, 1)
+            assert.are.equal(4, #ours) -- ring + shaft + two heads
+            for _, p in ipairs(ours[1].points) do
+                -- in the battlefield's local space: world (5, 1.15, -3) round the piece
+                assert.is_true(near(p.y, 1.15 - 0.5))
+                assert.is_true(near(math.sqrt((p.x - 4) ^ 2 + (p.z + 2) ^ 2), 1))
+            end
+            local tip = ours[2].points[2]
+            assert.is_true(near(tip.x, 4) and near(tip.z, -2) and near(tip.y, 2 + 3 - 0.5))
+            assert.are.equal("aaa111", Pointer.active().point.guid, "active() names the piece, not the host")
+            Pointer.clear()
+            assert.are.equal(1, #bf.lines)
+            assert.are.equal(own, bf.lines[1])
+            assert.are.equal(0, a.set_calls)
+        end)
+
+        it("with no battlefield to host them, falls back to the object's own lines and restores them", function()
             local own = { points = { { 0, 0, 0 }, { 1, 0, 0 } }, color = { 1, 0, 0 } }
             local a = fake("aaa111", 5, 2, -3, { lines = { own } })
             Pointer.at_object("aaa111", { radius = 1, top = 3 })
@@ -257,14 +287,72 @@ describe("S243 Pointer", function()
             assert.are.equal("bbb222", Pointer.active().point.guid)
         end)
 
-        it("bounces over time (the tip moves between ticks)", function()
+        it("is still: an unchanged drawing is not written again until REWRITE_S", function()
+            local bf = fake("bf0001", 0, 0, 0)
             local a = fake("aaa111", 0, 1, 0)
             Pointer.at_object("aaa111", { radius = 1, top = 3 })
             tick_at(0)
-            local y0 = lines_of(a)[2].points[2].y
-            tick_at(math.pi / 8)
-            local y1 = lines_of(a)[2].points[2].y
-            assert.is_true(near(y1 - y0, 0.35))
+            assert.are.equal(1, bf.set_calls)
+            local y0 = lines_of(bf)[2].points[2].y
+            tick_at(math.pi / 8) -- where v1's bounce peaked
+            tick_at(1)
+            a.pos = { x = 0.01, y = 1.01, z = -0.01 } -- settles by a hair: under the 0.05 grid
+            tick_at(2)
+            assert.are.equal(1, bf.set_calls, "nothing changed: no rewrite")
+            assert.are.equal(y0, lines_of(bf)[2].points[2].y)
+            tick_at(Pointer.REWRITE_S + 0.01)
+            assert.are.equal(2, bf.set_calls, "rewritten once REWRITE_S has passed")
+            a.pos = { x = 2, y = 1, z = 0 }
+            tick_at(Pointer.REWRITE_S + 0.05)
+            assert.are.equal(3, bf.set_calls, "a moved piece is redrawn at once")
+            assert.is_true(near(lines_of(bf)[2].points[2].x, 2))
+        end)
+
+        it("hides the ring and arrow while the piece is held, tumbling or gliding", function()
+            local bf = fake("bf0001", 0, 0, 0)
+            local a = fake("aaa111", 0, 1, 0)
+            Pointer.at_object("aaa111", { radius = 1, top = 3 })
+            tick_at(0)
+            assert.are.equal(4, #bf.lines)
+            a.held_by_color = "Red"
+            tick_at(0.1)
+            assert.are.equal(0, #bf.lines, "held: nothing drawn")
+            a.held_by_color = nil
+            tick_at(0.2)
+            assert.are.equal(4, #bf.lines, "back at rest: drawn again")
+            a.resting = false
+            tick_at(0.3)
+            assert.are.equal(0, #bf.lines, "tumbling: nothing drawn")
+            a.resting = true
+            a.isSmoothMoving = function()
+                return true
+            end
+            tick_at(0.4)
+            assert.are.equal(0, #bf.lines, "gliding: nothing drawn")
+            assert.are.equal("aaa111", Pointer.active().point.guid, "still the pointer's target")
+            assert.are.equal(0, a.set_calls)
+        end)
+
+        it("a card in a hand gets a glow only, no lines", function()
+            local bf = fake("bf0001", 0, 0, 0)
+            local card = fake("ccc666", 0, 3, -20)
+            local real = Player.getPlayers
+            rawset(Player, "getPlayers", function()
+                return {
+                    {
+                        getHandObjects = function()
+                            return { card }
+                        end,
+                    },
+                }
+            end)
+            Pointer.at_object("ccc666")
+            tick_at(0)
+            rawset(Player, "getPlayers", real)
+            assert.are.equal(0, #bf.lines)
+            assert.are.equal(0, bf.set_calls)
+            assert.are.equal(0, card.set_calls)
+            assert.is_not_nil(card.hl, "the card glows")
         end)
     end)
 
@@ -276,6 +364,11 @@ describe("S243 Pointer", function()
             local ring = lines_of(bf)[1]
             local p = ring.points[1]
             assert.is_true(near(math.sqrt((p.x - 3) ^ 2 + (p.z + 2) ^ 2), 0.5))
+            -- a bare spot (follow = false) is a place to put something: only a
+            -- green ring, as a drag's destination, and no arrow
+            assert.are.equal(1, #bf.lines, "the ring only: no shaft, no heads")
+            assert.are.same(Pointer.GREEN, ring.color)
+            assert.is_true(near(ring.thickness, 0.12 * 1.8), "0.12 at the standee-scale reference")
             Pointer.clear("point")
             assert.are.equal(0, #bf.lines)
         end)
@@ -292,34 +385,48 @@ describe("S243 Pointer", function()
 
     -- ------------------------------------------------------------------
     describe("drag", function()
-        it("recomputes the path from the piece's live position every tick", function()
+        it("draws a green ring at the target and one still line with an arrow head, no ghost", function()
+            local bf = fake("bf0001", 0, 0, 0)
             local piece = fake("ppp444", 0, 1, 0)
             Pointer.drag("ppp444", 6, 0, { radius = 0.6 })
             tick_at(0)
-            local path = lines_of(piece)[1]
-            assert.is_true(near(path.points[1].x, 0) and near(path.points[2].x, 6))
-            piece.pos = { x = 2, y = 1, z = 0 }
-            tick_at(0.04)
-            path = lines_of(piece)[1]
-            -- local space of the moved piece: start at its centre, end 4 ahead
-            assert.is_true(near(path.points[1].x, 0) and near(path.points[2].x, 4))
+            assert.are.equal(0, piece.set_calls, "nothing on the piece")
+            local ours = lines_of(bf)
+            assert.are.equal(3, #ours, "ring + line + head: no ghost ring, no grab arrow")
+            local ring = ours[1]
+            assert.are.same(Pointer.GREEN, ring.color)
+            for _, p in ipairs(ring.points) do
+                assert.is_true(near(math.sqrt((p.x - 6) ^ 2 + p.z ^ 2), 0.6))
+            end
+            local line = ours[2]
+            assert.are.same(Pointer.LINE, line.color)
+            assert.are.equal(2, #line.points)
+            assert.is_true(near(line.points[1].x, 0.75) and near(line.points[2].x, 5.3))
+            local head = ours[3]
+            assert.are.equal(3, #head.points)
+            assert.is_true(near(head.points[2].x, 5.3), "the head's tip ends the line")
+            assert.is_true(head.points[1].x < 5.3 and head.points[3].x < 5.3, "swept back from the tip")
+            tick_at(1.6)
+            assert.are.equal(1, bf.set_calls, "still: no rewrite over time")
+            assert.are.equal("ppp444", Pointer.active().drag.guid)
         end)
 
-        it("draws the green target ring and slides the ghost to the target", function()
+        it("the line starts where the piece last rested, not where the hand carries it", function()
+            local bf = fake("bf0001", 0, 0, 0)
             local piece = fake("ppp444", 0, 1, 0)
             Pointer.drag("ppp444", 6, 0, { radius = 0.6 })
-            tick_at(1.6)
-            local ours = lines_of(piece)
-            local target = ours[2]
-            assert.are.same(Pointer.GREEN, target.color)
-            local ghost = ours[3]
-            local cx = 0
-            for i = 1, #ghost.points - 1 do
-                cx = cx + ghost.points[i].x
-            end
-            cx = cx / (#ghost.points - 1)
-            assert.is_true(near(cx, 6, 1e-3)) -- the ghost sits on the target
-            assert.are.equal("ppp444", Pointer.active().drag.guid)
+            tick_at(0)
+            local writes = bf.set_calls
+            piece.held_by_color = "Red"
+            piece.pos = { x = 2, y = 3, z = 1 }
+            tick_at(0.04)
+            assert.are.equal(writes, bf.set_calls, "held: the drawing stays as it was")
+            assert.is_true(near(lines_of(bf)[2].points[1].x, 0.75))
+            piece.held_by_color = nil
+            piece.pos = { x = 2, y = 1, z = 0 }
+            tick_at(0.08)
+            assert.is_true(bf.set_calls > writes)
+            assert.is_true(near(lines_of(bf)[2].points[1].x, 2.75), "from the new rest spot")
         end)
     end)
 
@@ -379,18 +486,25 @@ describe("S243 Pointer", function()
 
     -- ------------------------------------------------------------------
     describe("hud", function()
-        it("pulses with its own writes and restores the declared values on clear", function()
+        it("lights a steady outline once (no blink) and restores the declared outline on clear", function()
             ui_declared["enginePromptBtn1.colors"] = "#2d5a27|#3d7a37|#1d4a17|#2d5a2788"
             ui_declared["enginePromptBtn1.outline"] = "#123456"
             ui_declared["enginePromptBtn1.outlineSize"] = "2 2"
             Pointer.hud("enginePromptBtn1")
             tick_at(0)
-            assert.is_true(#ui_writes > 0)
+            local lit = {}
+            for _, w in ipairs(ui_writes) do
+                assert.are.equal("enginePromptBtn1", w.id)
+                assert.are_not.equal("colors", w.attr, "the colours are the lesson's (hud_tag), not the pointer's")
+                lit[w.attr] = w.value
+            end
+            assert.are.equal(Pointer.HUD_GLOW, lit.outline)
+            assert.are.equal(Pointer.HUD_GLOW_SIZE, lit.outlineSize)
             local n = #ui_writes
-            tick_at(0.04) -- same phase: no rewrite
-            assert.are.equal(n, #ui_writes)
-            tick_at(Pointer.HUD_HALF_PERIOD + 0.01) -- phase flip
-            assert.is_true(#ui_writes > n)
+            tick_at(0.04)
+            tick_at(Pointer.HUD_HALF_PERIOD + 0.01) -- v1's phase flip
+            tick_at(5)
+            assert.are.equal(n, #ui_writes, "steady: no further writes")
             ui_writes = {}
             Pointer.clear("hud")
             local last = {}
@@ -398,7 +512,7 @@ describe("S243 Pointer", function()
                 assert.are.equal("enginePromptBtn1", w.id)
                 last[w.attr] = w.value
             end
-            assert.are.equal("#2d5a27|#3d7a37|#1d4a17|#2d5a2788", last.colors)
+            assert.is_nil(last.colors, "colours never written, so never restored")
             assert.are.equal("#123456", last.outline)
             assert.are.equal("2 2", last.outlineSize)
         end)
@@ -533,17 +647,34 @@ describe("S243 Pointer", function()
             assert.is_true(#a.lines > 0)
         end)
 
-        it("merges two devices drawing on the same object and restores once", function()
+        it("merges two devices drawing on the battlefield and restores its own lines once", function()
+            local own = { points = { { 0, 0, 0 }, { 1, 0, 0 } } }
+            local bf = fake("bf0001", 0, 0, 0, { lines = { own } })
+            local a = fake("aaa111", 0, 1, 0)
+            fake("ppp444", -3, 1, 0)
+            Pointer.at_object("aaa111", { radius = 1, top = 3 })
+            Pointer.drag("ppp444", 5, 0)
+            tick_at(0)
+            assert.are.equal(own, bf.lines[1])
+            assert.are.equal(1 + 4 + 3, #bf.lines, "own + ring/arrow (4) + drag ring/line/head (3)")
+            assert.are.equal(0, a.set_calls)
+            Pointer.clear("point")
+            tick_at(0.04)
+            assert.are.equal(own, bf.lines[1])
+            assert.are.equal(1 + 3, #bf.lines)
+            Pointer.clear()
+            assert.are.equal(1, #bf.lines)
+            assert.are.equal(own, bf.lines[1])
+        end)
+
+        it("with no battlefield, two devices on the same object still merge and restore once", function()
             local own = { points = { { 0, 0, 0 }, { 1, 0, 0 } } }
             local a = fake("aaa111", 0, 1, 0, { lines = { own } })
             Pointer.at_object("aaa111", { radius = 1, top = 3 })
             Pointer.drag("aaa111", 5, 0)
             tick_at(0)
             assert.are.equal(own, a.lines[1])
-            assert.is_true(#a.lines >= 1 + 4 + 6)
-            Pointer.clear("point")
-            tick_at(0.04)
-            assert.are.equal(own, a.lines[1])
+            assert.are.equal(1 + 4 + 3, #a.lines)
             Pointer.clear()
             assert.are.equal(1, #a.lines)
             assert.are.equal(own, a.lines[1])

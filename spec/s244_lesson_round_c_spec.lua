@@ -50,14 +50,16 @@ require("lessons.ch7_first_game")
 
 local PRISTINE = Events.snapshot()
 
+-- The caption wraps in the left column's step card (Lesson.paint turns "\n"
+-- into spaces): a total length cap instead of v1's 62-column bottom bar.
 local function lines_ok(where, text)
     assert.is_string(text, where)
     local n = 0
-    for line in (text .. "\n"):gmatch("(.-)\n") do
+    for _ in (text .. "\n"):gmatch("(.-)\n") do
         n = n + 1
-        assert.is_true(#line <= 62, where .. ": a line of " .. #line .. " characters: " .. line)
     end
     assert.is_true(n <= 2, where .. ": " .. n .. " lines")
+    assert.is_true(#text <= 130, where .. ": " .. #text .. " characters")
     assert.is_nil(text:find("[\128-\255]"), where .. " is ASCII")
     assert.is_nil(text:find("[<>&]"), where .. " has no XML metacharacter")
 end
@@ -90,7 +92,12 @@ describe("S244 Lesson round C", function()
                     assert.is_string(s.title, where)
                     assert.is_true(#s.title <= 30, where .. " title")
                     lines_ok(where, s.caption)
-                    assert.is_table(s.expect, where .. " has an expect")
+                    if s.confirm == "free" and s.expect == nil then
+                        -- chapter 7's "look here" steps: done by Next alone
+                        assert.are.equal(7, i, where .. ": a Next-only step")
+                    else
+                        assert.is_table(s.expect, where .. " has an expect")
+                    end
                     assert.is_function(s.do_it, where .. " has a driver")
                     assert.is_true(s.watch ~= nil or s.point ~= nil, where .. " points at something or is watched")
                     if s.watch == nil then
@@ -244,8 +251,10 @@ describe("S244 Lesson round C", function()
             assert.is_true(obj.interactable)
             assert.is_false(Lesson.on)
             assert.is_false(Lesson.bot_must_wait())
+            -- one left column: the step card lives inside engineLessonPanel
             assert.are.equal("false", saved.attr["engineLessonPanel.active"])
-            assert.are.equal("false", saved.attr["engineLessonCaption.active"])
+            assert.are.equal("false", saved.attr["engineLessonInput.active"])
+            assert.are.equal("", saved.attr["engineLessonNote.text"])
             assert.are.equal("false", saved.attr["engineLessonOffer.active"])
             assert.is_nil(Lesson._cur)
             assert.are.same({}, Lesson._forced)

@@ -1696,6 +1696,26 @@ the narration is optional, so every step must work with the sound off.
 - **The capture driver** (not in the repo's gates) plays the lessons with real mouse input. It computes the screen
   position of a table point from the framing the lesson asked for (`Lesson.last_camera`; focal length 934 px at
   1080p, a 60 degree field of view) and checks it with `Player.getPointerPosition()`.
+- **After the owner's playtest (2026-12-15).** The first build was "clunky, ugly and confusing". What changed:
+  - **Pointers stand still.** Every world line is drawn on the battlefield tile, not on the pointed piece, and is
+    rewritten only when the drawing changes. A pointer is hidden while its piece is held or moving. A drag is one
+    still line to a green ring; a card in a hand gets its glow only (a line from a hand card crossed the screen).
+    A bare spot is a green ring with no arrow.
+  - **HUD.** Only the pointed button turns gold, with a small arrow above it (a Text in a zero-size panel just
+    before the button: a child inside a `<Button>` replaces the button's label).
+  - **Panel.** One left column: the step card, the step list, the chapter buttons; it folds in three sizes. The
+    bottom caption bar is gone.
+  - **Next and Back.** A step with `confirm = "free"` waits for Next; `confirm = "after"` shows Next once the task
+    is done (the title, the list row and Next turn green). Back goes one step back: at once over a step that
+    changes nothing, otherwise the chapter is set up again and run to that step. Back is hidden, not greyed: a
+    button switched back to interactable kept its disabled look.
+  - **Scripted answers for the player's seat** wait 3 s behind a note that says what is being done for them; the
+    turned die says so too.
+  - **The view moves less.** A new framing is skipped when the current one already shows the target
+    (`Lesson.camera_covers`: within a quarter of the distance, and from 0.4 to 1.1 times as far). A hand card is
+    never framed, only where it goes. The deploy steps share one view.
+  - **Deploy.** A unit card is paid for on the card row below the battlefield; only the model goes into the zone.
+  - Specs: `spec/s245_lesson_feedback_spec.lua`.
 
 ## Dead ends worth not repeating
 

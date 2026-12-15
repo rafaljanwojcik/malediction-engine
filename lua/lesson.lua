@@ -2282,6 +2282,7 @@ do
     Lesson.HUD_TAG_AT = {
         enginePrompt = true,
         engineSkills = true,
+        engineSkillBtn = true, -- engineSkillBtn<i> does not start with "engineSkills"
         engineSpellPick = true,
         engineDiscardPick = true,
         engineSwiftReaction = true,
@@ -2406,7 +2407,7 @@ do
             end
             local dx = (op.x or op[1]) - (np.x or np[1])
             local dz = (op.z or op[3]) - (np.z or np[3])
-            return math.sqrt(dx * dx + dz * dz) <= 0.22 * od and nd <= od * 1.1 and nd >= od * 0.55
+            return math.sqrt(dx * dx + dz * dz) <= 0.25 * od and nd <= od * 1.1 and nd >= od * 0.4
         end)
         return ok and yes or false
     end
@@ -2521,7 +2522,9 @@ do
         if can_back and Lesson.chapter == 0 and Lesson.mode == "teach" and Lesson.step_i <= 1 then
             can_back = false
         end
-        Lesson._set("engineLessonBackBtn", "interactable", can_back and "true" or "false")
+        -- Shown or hidden, never greyed: a button switched back to interactable
+        -- kept its disabled look (live 2026-12-15).
+        Lesson._set("engineLessonBackBtn", "active", can_back and "true" or "false")
     end
 
     ---The kind of input a step asks for, for the picture beside the caption:
@@ -2606,10 +2609,27 @@ do
             local okd, dr = pcall(Lesson._v, step.drag, cur.ctx)
             local to = okd and type(dr) == "table" and Lesson._v(dr.to, cur.ctx) or nil
             local pg = okd and type(dr) == "table" and Lesson._v(dr.piece, cur.ctx) or nil
+            -- A card in a hand is on screen wherever the view is (the hand
+            -- strip): the view frames only where it goes. Framing the hand
+            -- itself swung the view far behind the table (live 2026-12-15).
+            local in_hand = false
             pcall(function()
-                local p = getObjectFromGUID(pg).getPosition()
-                x, z = p.x, p.z
+                for _, pl in ipairs(Player.getPlayers()) do
+                    for _, o in ipairs(pl.getHandObjects()) do
+                        if o.getGUID() == pg then
+                            in_hand = true
+                        end
+                    end
+                end
             end)
+            if in_hand and to then
+                x, z = to[1], to[2]
+            else
+                pcall(function()
+                    local p = getObjectFromGUID(pg).getPosition()
+                    x, z = p.x, p.z
+                end)
+            end
             if to and x and z then
                 span = math.sqrt((to[1] - x) ^ 2 + (to[2] - z) ^ 2)
                 x, z = (x + to[1]) / 2, (z + to[2]) / 2

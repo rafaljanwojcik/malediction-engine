@@ -536,6 +536,18 @@ do
         local tip = base_y + d.top + (pulse and Pointer.PULSE_LIFT or 0)
         local r = d.radius + (pulse and Pointer.PULSE_RING_EXTRA or 0)
         SIG[#SIG + 1] = string.format("P:%.2f,%.2f,%.2f,%.2f", x, z, tip, r)
+        if not d.follow then
+            -- A spot is always a place to put something: the same green ring
+            -- as a drag's destination, and no arrow (it reads badly on bare table).
+            add(
+                frame,
+                d.host,
+                Pointer.ring_points(x, Pointer.GROUND_Y, z, r, Pointer.RING_SEGMENTS),
+                Pointer.GREEN,
+                0.12
+            )
+            return
+        end
         add(frame, d.host, Pointer.ring_points(x, Pointer.GROUND_Y, z, r, Pointer.RING_SEGMENTS), d.color, 0.1)
         for _, ln in ipairs(Pointer.arrow_points(x, tip, z)) do
             add(frame, d.host, ln, d.color, 0.14)
