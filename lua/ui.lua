@@ -1538,21 +1538,21 @@ local ENGINE_XML = [[
             childForceExpandHeight="false"
             preferredHeight="295"
             active="false">
-            <Text text="1. Download the connector. Copy this link into your browser:"
+            <Text text="1. Allow the connection: open Permissions (bottom left),
+click Allow for This Mod. Tabletop Simulator asks once."
+                color="#F0C85A" fontStyle="Bold" fontSize="15" alignment="MiddleLeft" preferredHeight="40" />
+            <Text text="2. Download the connector. Copy this link into your browser:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <InputField id="engineAgentHelpLink"
                 text="https://github.com/rafaljanwojcik/malediction-engine/releases/latest"
                 readOnly="true" textColor="#000000" fontSize="14" preferredHeight="30" />
-            <Text text="2. Open malediction.mcpb with the Claude desktop app (on Windows: double-click
+            <Text text="3. Open malediction.mcpb with the Claude desktop app (on Windows: double-click
 Install-on-Windows.cmd). Click Install, then quit Claude completely and start it again."
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="60" />
-            <Text text="3. In Claude, write:  Play Malediction with me in Tabletop Simulator"
+            <Text text="4. In Claude, write:  Play Malediction with me in Tabletop Simulator"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
-            <Text text="4. Claude writes a 6-digit code. Type it above and press Pair."
+            <Text text="5. Claude writes a 6-digit code. Type it above and press Pair."
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
-            <Text text="5. If the code is not accepted: open Permissions (bottom left of the screen)
-and click Allow for This Mod. Tabletop Simulator asks this once."
-                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="40" />
             <Text text="A video of these steps:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <InputField id="engineAgentHelpVideo"
@@ -4703,6 +4703,18 @@ end
 -- Shared helpers
 -- ============================================================
 
+---S248: the least width (px) a prompt button needs to show `label` whole at
+---its 14 px bold font: 7.5 px a character plus the button's own margins,
+---never over 160. 0 for no label. Measured: "Start the Game" fits 120.
+---@param label string|nil
+---@return integer
+function UI_Decision.prompt_button_min_width(label)
+    if type(label) ~= "string" or label == "" then
+        return 0
+    end
+    return math.min(160, math.ceil(7.5 * #label) + 18)
+end
+
 local function _show_hud_prompt(text, btn1_label, btn2_label)
     -- S81 (BOT-l): a bot seat's prompt shows who is deciding, and no buttons.
     local absent = false
@@ -4738,7 +4750,11 @@ local function _show_hud_prompt(text, btn1_label, btn2_label)
     UI.setAttribute("enginePromptModeCharge", "preferredWidth", "80")
     UI.setAttribute("enginePromptModeShift", "minWidth", "0")
     UI.setAttribute("enginePromptBtn1", "preferredWidth", "140")
-    UI.setAttribute("enginePromptBtn1", "minWidth", "0")
+    -- S248: a floor from the label's length. A long prompt text squeezed the
+    -- buttons below their labels ("Confirm Placement", "Done Equipping",
+    -- "Start the Game": cut on both sides on TTS v20.0.6).
+    UI.setAttribute("enginePromptBtn1", "minWidth", tostring(UI_Decision.prompt_button_min_width(btn1_label)))
+    UI.setAttribute("enginePromptBtn2", "minWidth", tostring(UI_Decision.prompt_button_min_width(btn2_label)))
     UI.setAttribute("enginePrompt", "active", "true")
     -- Task B4: per-player visibility. A RESTRICTION (a seat colour) is only
     -- ever painted in online play (State.hot_seat == false) -- in hot-seat
@@ -6396,9 +6412,6 @@ function UI_Decision._show_setup_ready(_d)
         "Start the Game",
         nil
     )
-    -- S247: the two-line text squeezed the button to about 80 px and cut its
-    -- label on both sides (captured on TTS v20.0.6); a floor keeps it whole.
-    UI.setAttribute("enginePromptBtn1", "minWidth", "120")
 end
 
 function UI_Decision._show_mulligan(d)

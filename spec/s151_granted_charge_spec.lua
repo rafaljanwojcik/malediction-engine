@@ -1091,9 +1091,14 @@ end)
 local GOREHORN = "Paxos Gorehorn" -- SPD 8, Frenzied 1
 local DEAD = "Dead-at-Arms"
 local SENTINEL = "Arcane Sentinel" -- Overwatch, rng 10, no SPD
-local RADII = { guid_c = 1.18, guid_t = 0.59, guid_a = 0.59 }
+local RADII = { guid_c = 1.18, guid_t = 0.59, guid_a = 0.59, guid_a2 = 0.59 }
 local T_POS = { 2.79, 1, 0 } -- rim 1.02
 local A_POS = { 1.771 * 0.5, 1, 1.771 * math.sqrt(3) / 2 } -- touching the charger
+-- S248: its mirror at -60 degrees, as on the S93 board now: under the rulebook's
+-- landing test (the BASE stays on a traced line, Movement.charge_base_on_traced_line)
+-- the charger with one ally steps round to the free side and the charge is legal;
+-- the second ally boxes that side in too, so the door refuses every landing on t.
+local A2_POS = { 1.771 * 0.5, 1, -1.771 * math.sqrt(3) / 2 }
 
 local function s93_board(opts)
     opts = opts or {}
@@ -1101,6 +1106,7 @@ local function s93_board(opts)
     card_unit("t", "player2", { T_POS[1], T_POS[2], T_POS[3] }, DEAD)
     if not opts.no_ally then
         card_unit("a", "player1", { A_POS[1], A_POS[2], A_POS[3] }, SENTINEL)
+        card_unit("a2", "player1", { A2_POS[1], A2_POS[2], A2_POS[3] }, SENTINEL)
     end
     Engagement.update()
     activate("c")

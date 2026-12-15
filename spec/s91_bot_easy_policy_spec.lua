@@ -1257,7 +1257,8 @@ end)
 describe("S91 round 2 -- review fixes", function()
     ---The review's repro on real units: a thin TALL wall in the last inch
     ---before the target (x 6.9..7.15", |z| <= 0.55"), the target 8" off.
-    local function wall_board()
+    ---@param pens boolean|nil S248: also the two low walls of spec/s92_charge_loe_spec.lua
+    local function wall_board(pens)
         Bridge._base_radius_cache = {}
         stub(Bridge, "get_base_radius", function()
             return 0.75
@@ -1277,6 +1278,22 @@ describe("S91 round 2 -- review fixes", function()
             regions = { { kind = "tall", polygon = poly } },
             skills = {},
         })
+        if pens then
+            -- S248: low walls (movement obstacles, transparent to sight) either
+            -- side of the lane, x 4.9..7.15, |z| 0.8..2.3 -- see s92's pens()
+            for i, z in ipairs({ 1, -1 }) do
+                local z0, z1 = math.min(0.8 * z, 2.3 * z), math.max(0.8 * z, 2.3 * z)
+                local pp = { { 4.9, z0 }, { 7.15, z0 }, { 7.15, z1 }, { 4.9, z1 } }
+                Terrain.register_terrain({
+                    guid = "pen" .. i,
+                    card_name = "Pen " .. i,
+                    position = { 6.025, 0, (z0 + z1) / 2 },
+                    footprint = Geometry.make_footprint({ pp }, { 6.025, (z0 + z1) / 2 }, 0),
+                    regions = { { kind = "short", polygon = pp } },
+                    skills = {},
+                })
+            end
+        end
         Engagement.update()
         local r = Actions.begin_activation("c")
         assert(r and r.valid, "activation refused: " .. tostring(r and r.reason))
@@ -1330,7 +1347,12 @@ describe("S91 round 2 -- review fixes", function()
         -- could not End otherwise)". S92 made the compulsion LoE-aware
         -- (Movement.can_charge_any composes the landing predicate), so the
         -- exemption is gone: the unit is not compelled and the door refuses.
-        wall_board()
+        -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on a
+        -- traced line, Movement.charge_base_on_traced_line): behind the tall
+        -- wall alone a landing ~10 degrees off the lane keeps the base on the
+        -- clear line past the wall's edge and has LoE round it -- a legal
+        -- charge, so the unit IS able. The pens fill that room (s92 F1).
+        wall_board(true)
         assert.is_false(Movement.can_charge_any("c"), "S92: not able")
         assert.is_false(Actions.frenzied_charge_required("c"))
         -- even forced down the Frenzied branch, the door offers no charge

@@ -384,10 +384,24 @@ describe("S238 F. review fixes", function()
 
         it("none valid: red, no pick, the drop refused", function()
             local _, obj = charge_menu()
-            card_unit("T1", "player2", FOE, { 7, 1, 0.8 })
-            card_unit("T2", "player2", FOE, { 7, 1, -0.8 })
+            -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on
+            -- a traced line, Movement.charge_base_on_traced_line): at (7, +-0.8)
+            -- the landing's 0.5" base is 0.25" from the clear tangent line to
+            -- each -- both valid now (pinned below). The two move to (6.6,
+            -- +-1.3), rim 0.48" from the landing (in reach), the base 0.71" off
+            -- every line to either: true flanks.
+            card_unit("T1", "player2", FOE, { 6.6, 1, 1.3 })
+            card_unit("T2", "player2", FOE, { 6.6, 1, -1.3 })
             local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
             assert.are.equal("refused", r.state)
+            -- S248: the old placement is green now
+            State.units.T1.position = { 7, 1, 0.8 }
+            State.units.T2.position = { 7, 1, -0.8 }
+            Engagement.update()
+            assert.are.equal("ok", Bridge.charge_preview_compute("A", { 5.9, 1, 0 }).state)
+            State.units.T1.position = { 6.6, 1, 1.3 }
+            State.units.T2.position = { 6.6, 1, -1.3 }
+            Engagement.update()
             drop(obj, 5.9, 0)
             assert.are.equal(0, #runs)
             assert.are_not.equal("action_charge_pick_target", State.pending_decision and State.pending_decision.type)
@@ -570,9 +584,17 @@ describe("S238 C. click-to-charge", function()
         assert.are.same({ 0, 1, 0 }, State.units.A.position)
         assert.are.equal("charge", Phases._action_mode)
         assert.truthy(chat():find("Cannot charge " .. FOE .. ": path blocked by " .. SCREEN, 1, true), chat())
+        -- AMENDED S249: 2 -> 3 lines. The refusal also draws the clear line of sight there is (white), so the
+        -- player sees the line and that the base cannot follow it; the two lane edges stay red.
         local ls = lanes(last_lines())
-        assert.are.equal(2, #ls)
-        assert.is_true(is_red(ls[1].color))
+        assert.are.equal(3, #ls)
+        local red = 0
+        for _, l in ipairs(ls) do
+            if l.color[1] and is_red(l.color) then -- (the white line is keyed r, g, b)
+                red = red + 1
+            end
+        end
+        assert.are.equal(2, red)
         assert.truthy(ring_at(last_lines(), 2.5, 0.6, is_red), "the blocker is outlined")
         -- Leaving Charge mode ends the red lane.
         onToggleChargeMode({ color = "Red" })
@@ -1001,7 +1023,20 @@ describe("S238 P. polish (round 4)", function()
                 tip = b.tooltip
             end
         end
-        assert.are.equal("Cannot charge " .. FOE .. ": path blocked by " .. SCREEN, tip)
+        -- S248 (owner, 2026-12-15): the button says the way round is off the line of sight too
+        assert.are.equal(
+            "Cannot charge " .. FOE .. ": path blocked by " .. SCREEN .. Movement.CHARGE_OFF_LINE_SUFFIX,
+            tip
+        )
+        assert.truthy(Movement.CHARGE_OFF_LINE_SUFFIX:find("off the line of sight", 1, true))
+        assert.truthy(chat():find("off the line of sight", 1, true), chat())
+        -- S249: the refusal's flash carries the clear line of sight there is (drawn white beside the red lane)
+        assert.are.equal("refused", Bridge._charge_flash.state)
+        assert.is_table(Bridge._charge_flash.trace, "a line of sight exists and is shown")
+        assert.are.same(Movement.charge_clear_line("A", "T"), Bridge._charge_flash.trace)
+        local los =
+            Movement.has_los(Bridge._charge_flash.trace[1], Bridge._charge_flash.trace[2], { "standee_A", "standee_T" })
+        assert.is_true(los.clear)
         local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
         assert.are.equal("Path blocked by " .. SCREEN, r.text)
         -- The drop's own chat line ("Invalid charge: ...") is unchanged.

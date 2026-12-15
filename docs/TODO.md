@@ -214,6 +214,11 @@ charge) and the Opus against Fable comparison. Ask before running either.
 
 ## Bots and the Hard agent
 
+- **Bots do not use side landings for a charge (owner, 2026-12-15: the next step after the 2.0 release, not in
+  it).** Since the landing rule follows the rulebook (the base stays on a traced line; decisions.md), a charge may
+  land round a blocker's side. The bots still try the straight-in landing only, so they pass on charges a player
+  can make. `s114` C and `s91` "fix 1 (every level)" pass on boards that now have a legal side charge.
+
 **Setup play follow-ups** (setup play itself shipped 2026-12-06, see `decisions.md`):
 - Target aimed at the pick and sub-cell reach: shipped 2026-12-06 (see `decisions.md`). Tuning left: the corner
   pick still sometimes takes a corner with one husk at its edge over one with two husks 4-8" out (judged boards
@@ -282,12 +287,17 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Not built.** When Red picks a
+  seeker, that seeker's card is shown on the left side of the panel; Blue's pick is shown on the right.
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
   animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
   Repeated by the owner on 2026-12-14: a sound and an animation per effect type (channels, swifts, attacks, charges
   and so on).
 - **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
   against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
+- **Lessons: two additions from the owner's playtest on 2.0 (2026-12-15), for after the 2.0 release.** (1) Voice
+  narration for each lesson's description. (2) When the lesson plays something for the player, say and show it
+  clearly: the player waits until it is done and the next step is theirs.
 - **Tutorial revamp (owner's request, 2026-12-14). Built 2026-12-15 as "Lessons"; open points below.** Learn to
   play now offers "Lessons (start here)": eight chapters on one scripted game (the table, setup, deploy, an
   activation, charge, cards, end of round, hand-over), with a pointer, an input picture, a step list, Skip step and

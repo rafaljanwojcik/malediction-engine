@@ -3606,16 +3606,29 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
                         if hit == false then
                             return refusal
                         end
-                        return { valid = true, path = Movement._copy_path(hit.path), path_inches = hit.len }
+                        return {
+                            valid = true,
+                            path = Movement._copy_path(hit.path),
+                            path_inches = hit.len,
+                            trace = hit.trace and Movement._copy_path(hit.trace) or nil,
+                        }
                     end
                 end
-                local path, len =
+                local path, len, line =
                     Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, exclude, sweep_opts)
                 if key then
-                    memo.dodge[key] = path and { path = Movement._copy_path(path), len = len } or false
+                    memo.dodge[key] = path
+                            and {
+                                path = Movement._copy_path(path),
+                                len = len,
+                                trace = line and Movement._copy_path(line),
+                            }
+                        or false
                 end
                 if path then
-                    return { valid = true, path = path, path_inches = len }
+                    -- S248: `trace` is the traced line of sight the route keeps to (the
+                    -- charge's glide shows it: Bridge.charge_flash)
+                    return { valid = true, path = path, path_inches = len, trace = line }
                 end
             end
         end
@@ -3635,8 +3648,14 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
             }
         end
     end
-    return Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
-        or { valid = true }
+    local refusal, trace =
+        Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
+    if refusal then
+        return refusal
+    end
+    -- S248: `trace` only for a landing off every ray through its centre (an
+    -- adjusted charge): the traced line its base stays on.
+    return { valid = true, trace = trace }
 end
 
 ---S247: a copy of a route (a list of {x, y, z} points), so a memoised route
@@ -3669,11 +3688,15 @@ end
 ---@param spotted boolean
 ---@return table|nil refusal
 function Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
+    local trace = nil
     if target and target.position then
         -- Clause 3b (S128, owner call 2026-11-15, RB p12 and its Charge
         -- Example 2): the landing stays on the traced LoS trajectory -- no
         -- flanking landing. Movement.on_charge_trajectory.
-        if not Movement.on_charge_trajectory(unit.position, dest, target) then
+        local on_line, line =
+            Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, dest, charger_radius)
+        trace = line
+        if not on_line then
             return {
                 valid = false,
                 reason = "the landing leaves the traced line of sight to "
@@ -3717,7 +3740,7 @@ function Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, c
             }
         end
     end
-    return nil
+    return nil, trace
 end
 
 -- =========================================================
@@ -3793,6 +3816,7 @@ Movement._charge_dodge_last = nil
 ---@param sweep_opts table|nil has_clear_charge_path's opts (Spotter's ignore_units)
 ---@return table|nil path { O, waypoints..., dest } as {x, y, z}
 ---@return number|nil length inches
+---@return table|nil line S248: the traced line the route keeps to, { O, P }
 function Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, exclude, sweep_opts)
     local stats = { sweeps = 0, nodes = 0, lines = 0, los = 0, capped = false }
     Movement._charge_dodge_last = stats
@@ -3948,7 +3972,7 @@ function Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, e
     local room = Movement.to_tts(math.max(0, charger_radius - slack))
     local reach = Movement.CHARGE_DODGE_REACH
     local cu, ce = {}, {}
-    local best, best_len = nil, nil
+    local best, best_len, best_line = nil, nil, nil
 
     for _, f in ipairs(Movement.CHARGE_DODGE_POINTS) do
         if stats.capped then
@@ -4075,12 +4099,13 @@ function Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, e
                 end
                 if len <= max_run + 0.001 then
                     best, best_len = out, len
+                    best_line = { { ox, oy, oz }, { p[1], p[2], p[3] } }
                 end
             end
         end
     end
     if best then
-        return best, best_len
+        return best, best_len, best_line
     end
     return nil
 end
@@ -4164,6 +4189,177 @@ function Movement.on_charge_trajectory(origin, dest, target)
     end
     local half = math.sqrt(math.max(0, rt * rt - math.min(perp, rt) ^ 2))
     return len <= along + half + slack
+end
+
+---S248 (owner call 2026-12-15: "on par with the rulebook ... checking if the
+---base stays on LoS line"): does the charger's BASE at the landing `dest`
+---still touch a traced line of sight? July 2026 rulebook p12, Charge: "the
+---charging unit must have LoS to any point of the target's base. The charging
+---unit can slightly adjust its movement along the way to avoid obstacles as
+---long as the unit's base does not leave the traced LoS trajectory." Example 1:
+---"making sure that Sigrith's base is still inside the traced LoS trajectory."
+---Example 2: the Mauler "cannot be positioned out of the traced LoS
+---trajectory".
+---
+---The text speaks of the BASE, never of the centre. A traced line is a segment
+---from the charger's centre O to a point P of the target's base with line of
+---sight clear along it (the declaration's exclusions and opts, no Obscuring
+---piece across it: the same test as Movement.charge_dodge_route's lines). The
+---landing is on the trajectory when its centre is within the charger's base
+---radius (+ CHARGE_TRAJECTORY_SLACK) of one such segment: the same corridor a
+---dodge route's waypoints are held to, so the route and its landing are judged
+---by one rule. A landing whose base is clear of every traced line (a flank,
+---Example 2) is refused.
+---
+---This replaces S128's narrower test at the landing (the landing CENTRE on a
+---line: Movement.on_charge_trajectory), which refused landings the text
+---allows. Measured in the owner's game of 2026-12-15 (Nar'Tak on Mad Jonru, an
+---Abyssal Hybrid 0.37" in front of the target): the landings 35 to 60 degrees
+---round were 0.22" to 0.74" off the nearest clear line with a 0.886" base, and
+---all refused.
+---
+---The lines tried: the ray through `dest` when it meets the target's base (the
+---S128 case), the two tangent lines, and CHARGE_DODGE_POINTS' lines. Each only
+---when `dest` is within the radius of it, nearest first; the first with clear
+---line of sight answers.
+---@param unit_id string
+---@param unit table
+---@param target_id string
+---@param target table
+---@param dest table
+---@param charger_radius number inches
+---@return boolean
+---@return table|nil line { O, P }: the traced line, only when the centre is off every ray (an adjusted landing)
+function Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, dest, charger_radius)
+    -- The landing's centre on a traced ray (S128's test) is the common case and
+    -- stays as cheap as it was: no line of sight is traced for it here. Its
+    -- lane is swept by clause 2 (a clear swept base leaves no model on the
+    -- ray), and a dodge route checks its own line's sight.
+    if Movement.on_charge_trajectory(unit and unit.position, dest, target) then
+        return true
+    end
+    local ox, oy, oz = Movement.xyz(unit and unit.position)
+    local dx, _, dz = Movement.xyz(dest)
+    local tx, ty, tz = Movement.xyz(target and target.position)
+    if not (ox and oz and dx and dz and tx and tz) then
+        return true
+    end
+    oy = (type(oy) == "number") and oy or 1
+    ty = (type(ty) == "number") and ty or oy
+    local origin, d3 = { ox, oy, oz }, { dx, oy, dz }
+    local ax, az = tx - ox, tz - oz
+    local alen = math.sqrt(ax * ax + az * az)
+    if alen < 1e-6 then
+        return true
+    end
+    local rt = Movement.to_tts(Movement.base_radius_of(target))
+    local slack = Movement.CHARGE_TRAJECTORY_SLACK or 0.01
+    local nx, nz = -az / alen, ax / alen
+    local points = {}
+    -- the ray O -> dest, where it meets the target's base (the nearest point of
+    -- the base to that ray's line, when the ray passes within the radius)
+    do
+        local vx, vz = dx - ox, dz - oz
+        local vlen = math.sqrt(vx * vx + vz * vz)
+        if vlen < 1e-6 then
+            return true -- no move (Movement.on_charge_trajectory answers it first)
+        end
+        local ux, uz = vx / vlen, vz / vlen
+        local along = ax * ux + az * uz
+        local perp = math.abs(ax * uz - az * ux)
+        if along > 0 and perp <= rt then
+            local half = math.sqrt(math.max(0, rt * rt - perp * perp))
+            local far = along + half
+            points[#points + 1] = { ox + ux * far, ty, oz + uz * far }
+        end
+    end
+    -- the two tangent lines (the widest lines that still reach the base)
+    if alen > rt then
+        local tlen = math.sqrt(alen * alen - rt * rt)
+        local ux, uz = ax / alen, az / alen
+        local cosb, sinb = tlen / alen, rt / alen
+        for _, sgn in ipairs({ 1, -1 }) do
+            local wx = ux * cosb - sgn * uz * sinb
+            local wz = uz * cosb + sgn * ux * sinb
+            points[#points + 1] = { ox + wx * tlen, ty, oz + wz * tlen }
+        end
+    end
+    for _, f in ipairs(Movement.CHARGE_DODGE_POINTS or {}) do
+        points[#points + 1] = { tx + nx * f * rt, ty, tz + nz * f * rt }
+    end
+    local near = {}
+    for _, p in ipairs(points) do
+        local dist = Movement.segment_point_distance_inches(origin, p, d3)
+        if dist <= charger_radius + slack then
+            near[#near + 1] = { p = p, dist = dist }
+        end
+    end
+    if #near == 0 then
+        return false
+    end
+    table.sort(near, function(a, b)
+        return a.dist < b.dist
+    end)
+    local los_ex = { unit.guid, target.guid }
+    local los_opts = Movement.los_opts_for and Movement.los_opts_for(unit_id, target_id) or nil
+    for _, c in ipairs(near) do
+        local los = Movement.has_los(origin, c.p, los_ex, los_opts)
+        if los and los.clear then
+            local obscured = Terrain
+                and Terrain.obscuring_blocks_point
+                and Terrain.obscuring_blocks_point(origin, c.p, charger_radius)
+            if not obscured then
+                return true, { origin, c.p }
+            end
+        end
+    end
+    return false
+end
+
+---S249 (owner: a refused charge must show there IS a line of sight, and that
+---the base cannot follow it): one clear traced line from the charger's centre
+---to the target's base, for the refusal's display. CHARGE_DODGE_POINTS' lines
+---in their order; nil when none is clear. Never throws.
+---@param unit_id string
+---@param target_id string
+---@return table|nil line { O, P }
+function Movement.charge_clear_line(unit_id, target_id)
+    local found = nil
+    pcall(function()
+        local unit, target = State.units[unit_id], State.units[target_id]
+        local ox, oy, oz = Movement.xyz(unit and unit.position)
+        local tx, ty, tz = Movement.xyz(target and target.position)
+        if not (ox and oz and tx and tz) then
+            return
+        end
+        oy = (type(oy) == "number") and oy or 1
+        ty = (type(ty) == "number") and ty or oy
+        local ax, az = tx - ox, tz - oz
+        local alen = math.sqrt(ax * ax + az * az)
+        if alen < 1e-6 then
+            return
+        end
+        local rt = Movement.to_tts(Movement.base_radius_of(target))
+        local rc = Movement.base_radius_of(unit)
+        local nx, nz = -az / alen, ax / alen
+        local origin = { ox, oy, oz }
+        local los_ex = { unit.guid, target.guid }
+        local los_opts = Movement.los_opts_for and Movement.los_opts_for(unit_id, target_id) or nil
+        for _, f in ipairs(Movement.CHARGE_DODGE_POINTS or {}) do
+            local p = { tx + nx * f * rt, ty, tz + nz * f * rt }
+            local los = Movement.has_los(origin, p, los_ex, los_opts)
+            if los and los.clear then
+                local obscured = Terrain
+                    and Terrain.obscuring_blocks_point
+                    and Terrain.obscuring_blocks_point(origin, p, rc)
+                if not obscured then
+                    found = { origin, p }
+                    return
+                end
+            end
+        end
+    end)
+    return found
 end
 
 ---S128: float slack (inches) of Movement.on_charge_trajectory.
@@ -4642,7 +4838,8 @@ function Movement.plain_charge_reason(reason)
         return "would end through or behind it", nil
     end
     if r:find("^the landing leaves the traced line of sight") then
-        return "no straight-in landing (a charge cannot flank)", nil
+        -- S248 (owner, 2026-12-15): say WHY -- the base left the line of sight
+        return "the base would leave the line of sight (a charge cannot flank)", nil
     end
     if r:find("^no line of effect to .* from the landing") then
         return "no line of effect from the landing", nil
@@ -4671,6 +4868,10 @@ function Movement.charge_range_inches(unit_id)
     local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
     return spd * Config.CHARGE_SPEED_MULTIPLIER + reach
 end
+
+---S248: added to a "path blocked ..." reason of the Charge button when no
+---way round exists (Movement.charge_targets).
+Movement.CHARGE_OFF_LINE_SUFFIX = ", and going round it would take the base off the line of sight"
 
 ---S237 (the charge aid's rings): every enemy `unit_id` could charge by range,
 ---and whether it can actually charge it now. One entry per enemy within
@@ -4752,6 +4953,13 @@ function Movement.charge_targets(unit_id)
                     else
                         entry.status = "blocked"
                         local text, name = Movement.plain_charge_reason(ok and why or tostring(dest))
+                        -- S248 (owner, 2026-12-15: "the helper explains that the
+                        -- refused charge went off LoS line"): the straight lane is
+                        -- blocked AND no route or landing round the blocker keeps
+                        -- the base on a traced line (every landing was tried).
+                        if type(text) == "string" and text:find("^path blocked") then
+                            text = text .. Movement.CHARGE_OFF_LINE_SUFFIX
+                        end
                         entry.reason = text or "no legal landing"
                         entry.blocker_name = name
                     end

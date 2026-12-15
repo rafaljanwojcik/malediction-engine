@@ -232,6 +232,13 @@ describe("S172 Frenzied is compelled by any landing the charge door accepts", fu
         card_unit("c", "player1", "Paxos Gorehorn", 0, 0)
         card_unit("tg", "player2", "Knight of Astaris", 8, 0)
         low_wall("W", 6.0, -0.3, 6.6, 0.3)
+        -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on a
+        -- traced line, Movement.charge_base_on_traced_line): with W alone the
+        -- landings up to ~90 degrees round tg keep the base on a line and are
+        -- legal; the S129 FZ1 board now carries two more low walls filling
+        -- that room either side of the lane (see s129 FZ1).
+        low_wall("P1", 4.9, 0.8, 7.15, 2.3)
+        low_wall("P2", 4.9, -2.3, 7.15, -0.8)
         activate("c")
         assert.is_true(Movement.validate_charge("c", "tg").valid, "fixture: declarable")
         assert.is_nil(Movement.charge_door_landing_any("c", "tg"))

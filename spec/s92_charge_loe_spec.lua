@@ -95,7 +95,31 @@ local function wall()
     })
 end
 
----@param opts table|nil { charger = card, no_wall = bool, owner_active = bool }
+---S248: two LOW walls (movement obstacles, transparent to sight) either side of
+---the straight lane, x 4.9..7.15, |z| 0.8..2.3. The landing rule is now the
+---rulebook's (the charger's BASE stays on a traced line:
+---Movement.charge_base_on_traced_line), so behind the tall wall alone the
+---charger may land ~10 degrees off the lane, its base still on the clear line
+---past the wall's edge to t's rim, with line of effect round the wall -- a legal
+---charge. These pens fill that room: every landing in melee reach that keeps
+---the base on a line now overlaps a wall or (the straight-in stop) has no line
+---of effect, so "only a no-LoE charge" is again the board's truth.
+local function pens()
+    for i, z in ipairs({ 1, -1 }) do
+        local z0, z1 = math.min(0.8 * z, 2.3 * z), math.max(0.8 * z, 2.3 * z)
+        local poly = { { 4.9, z0 }, { 7.15, z0 }, { 7.15, z1 }, { 4.9, z1 } }
+        Terrain.register_terrain({
+            guid = "pen" .. i,
+            card_name = "Pen " .. i,
+            position = { 6.025, 0, (z0 + z1) / 2 },
+            footprint = Geometry.make_footprint({ poly }, { 6.025, (z0 + z1) / 2 }, 0),
+            regions = { { kind = "short", polygon = poly } },
+            skills = {},
+        })
+    end
+end
+
+---@param opts table|nil { charger = card, no_wall = bool, owner_active = bool, pens = bool }
 local function board(opts)
     opts = opts or {}
     Bridge._base_radius_cache = {}
@@ -107,7 +131,26 @@ local function board(opts)
     if not opts.no_wall then
         wall()
     end
+    if opts.pens then
+        pens()
+    end
     Engagement.update()
+end
+
+---S248: no landing within melee reach of t is legal (a sweep of the charge
+---door, Phases._charge_landing, every 5 degrees x 0.1" round t), so "not able"
+---is the board's truth and not a gap in Movement.can_charge_any's search.
+local function assert_no_landing()
+    for step = 0, 10 do
+        for deg = 0, 355, 5 do
+            local a, r = math.rad(deg), 1.501 + step * 0.0999
+            local p = { 8 + math.cos(a) * r, 1, math.sin(a) * r }
+            assert.is_false(
+                Phases._charge_landing("c", "t", p).valid,
+                ("a legal landing at %.2f, %.2f"):format(p[1], p[3])
+            )
+        end
+    end
 end
 
 local function activate(uid)
@@ -398,9 +441,12 @@ end)
 
 describe("S92 F -- Frenzied is not compelled into a refused charge", function()
     it("F1. only a no-LoE charge: not able, not compelled, may End", function()
-        board({ charger = GOREHORN })
+        -- S248: pens -- see pens(); without them a landing ~10 degrees off the
+        -- lane is legal under the rulebook's base-on-the-line test.
+        board({ charger = GOREHORN, pens = true })
         assert.is_true(EffectRegistry.has_skill("c", "Frenzied") and true, "fixture: Frenzied")
         assert.is_true(Movement.validate_charge("c", "t").valid, "fixture: the charge declares")
+        assert_no_landing()
         assert.is_false(Movement.can_charge_any("c"))
         activate("c")
         assert.is_false(State.current_activation.frenzied_must_charge)
@@ -418,7 +464,8 @@ describe("S92 F -- Frenzied is not compelled into a refused charge", function()
     end)
 
     it("F3. the snapshot holds but the wall appears mid-activation: compulsion lifts, End allowed", function()
-        board({ charger = GOREHORN, no_wall = true })
+        -- S248: pens (see F1); the straight lane between them stays open.
+        board({ charger = GOREHORN, no_wall = true, pens = true })
         activate("c")
         assert.is_true(State.current_activation.frenzied_must_charge)
         wall()
@@ -483,7 +530,8 @@ describe("S92 B -- the bot reads the engine's door", function()
     end
 
     it("B1. a Frenzied bot unit with only a no-LoE charge is offered no charge and may end", function()
-        board({ charger = GOREHORN })
+        -- S248: pens (see F1), so the only charge is the no-LoE one.
+        board({ charger = GOREHORN, pens = true })
         activate("c")
         assert.are.equal(0, #charges("c"))
         assert.is_false(Bot.frenzied("c"))

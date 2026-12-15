@@ -3436,6 +3436,7 @@ function Actions._granted_charge(unit_id, target_id, destination, refund, callba
         reactive = true,
         -- S246: the dodge route the landing was accepted on (nil = straight).
         path = land.path,
+        trace = land.trace,
         dead = function()
             finish({ valid = true, cancelled = true, reason = "charger defeated by a free hit" })
         end,

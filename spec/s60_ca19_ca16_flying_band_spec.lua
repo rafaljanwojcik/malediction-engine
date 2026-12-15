@@ -331,7 +331,26 @@ describe("S60 CA-19 F: a flyer's charge passes over everything but its target", 
             -- cannot be positioned out of the traced LoS trajectory"): a landing
             -- BESIDE the target now passes clause 3 (the slack below) and is
             -- refused by clause 3b, off the trajectory -- no flank.
-            for _, dest in ipairs({ { 7, 1, 1.5 }, { 7, 1, -1.5 }, { 8, 1, 1.6 } }) do
+            -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on
+            -- a traced line, Movement.charge_base_on_traced_line): (7, +-1.5),
+            -- base contact 90 degrees round, keeps the base 0.7586" from the
+            -- tangent line's end (radius 0.75 + 0.01) -- on it, so these two
+            -- pass clause 3 AND 3b now (S60's own verdict again). (8, 1.6),
+            -- behind F's side, is 1.34" off every line: still refused by 3b.
+            for _, dest in ipairs({ { 7, 1, 1.5 }, { 7, 1, -1.5 } }) do
+                local res = Movement.validate_charge_destination("A", "F", dest)
+                assert.is_true(
+                    res.valid,
+                    string.format(
+                        "touching landing (%s, %s) %s: %s",
+                        dest[1],
+                        dest[3],
+                        opts.skills and "flying" or "walking",
+                        tostring(res.reason)
+                    )
+                )
+            end
+            for _, dest in ipairs({ { 8, 1, 1.6 } }) do
                 local res = Movement.validate_charge_destination("A", "F", dest)
                 assert.is_false(res.valid)
                 assert.is_true(

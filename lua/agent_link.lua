@@ -3353,6 +3353,14 @@ do
         set_attr("engineAgentCodeInput", "text", "")
         AL._paint_panel()
         set_attr("engineAgentPanel", "active", "true")
+        -- S248 (owner, 2026-12-15): the landing menu (1180 px wide) covers Tabletop Simulator 2.0's
+        -- Permissions panel at the bottom left, "Allow for This Mod" included. It steps aside while the
+        -- pairing panel of a menu start is up; Cancel brings it back (AL.cancel).
+        AL._landing_hidden = false
+        if purpose == "start" and UI_Engine and UI_Engine.landing_open then
+            AL._landing_hidden = true
+            set_attr("engineLanding", "active", "false")
+        end
         -- a fresh code in the agent's chat if the last one was used or has expired (the bridge rate-limits it)
         AL._pair_request()
     end
@@ -3385,6 +3393,11 @@ do
     ---keeps waiting (the toggle reopens the panel; the 90 s popup offers the switch); a /pair in flight is dropped.
     function AL.cancel()
         AL.close_panel()
+        -- S248: back to the menu the pairing panel was opened from (still the open menu: no game started)
+        if AL._landing_hidden and UI_Engine and UI_Engine.landing_open then
+            set_attr("engineLanding", "active", "true")
+        end
+        AL._landing_hidden = false
         if AL.purpose == "start" then
             AL.disarm()
         elseif AL.state == "pairing" then

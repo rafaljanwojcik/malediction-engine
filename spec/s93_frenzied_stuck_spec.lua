@@ -56,7 +56,7 @@ local GOREHORN = "Paxos Gorehorn" -- SPD 8, Frenzied 1
 local TARGET = "Dead-at-Arms"
 local ALLY = "Arcane Sentinel"
 -- The harness's live-measured bases (game 66's claim log: Gorehorn 1.18").
-local RADII = { guid_c = 1.18, guid_t = 0.59, guid_a = 0.59, guid_t2 = 0.59 }
+local RADII = { guid_c = 1.18, guid_t = 0.59, guid_a = 0.59, guid_a2 = 0.59, guid_t2 = 0.59 }
 
 local saved = {}
 
@@ -91,6 +91,15 @@ end
 local T_POS = { 2.79, 1, 0 }
 -- the ally touching the charger at 60 degrees (centre gap 1.771 = 1.18 + 0.59 + 0.001)
 local A_POS = { 1.771 * 0.5, 1, 1.771 * math.sqrt(3) / 2 }
+-- S248: its mirror at -60 degrees. The landing rule is now the rulebook's (the
+-- charger's BASE stays on a traced line, Movement.charge_base_on_traced_line):
+-- with the 1.18" charger 1.02" from a 0.59" target, nearly every landing round
+-- the target's near side keeps the base on a line, so with one ally the charger
+-- simply steps round to the free side and the charge is legal (game 66's board
+-- is no longer a refusal). The second ally boxes the charger in on that side
+-- too, so every landing in reach is again blocked and this block still pins
+-- "if able" == the door's verdict.
+local A2_POS = { 1.771 * 0.5, 1, -1.771 * math.sqrt(3) / 2 }
 
 ---@param opts table|nil { no_ally = bool }
 local function board(opts)
@@ -103,6 +112,7 @@ local function board(opts)
     card_unit("t", "player2", { T_POS[1], T_POS[2], T_POS[3] }, TARGET)
     if not opts.no_ally then
         card_unit("a", "player1", { A_POS[1], A_POS[2], A_POS[3] }, ALLY)
+        card_unit("a2", "player1", { A2_POS[1], A2_POS[2], A2_POS[3] }, ALLY)
     end
     Engagement.update()
 end
@@ -188,21 +198,33 @@ describe("S93 FZ -- Frenzied 'if able' is the charge door's verdict", function()
         assert.is_table(dest, "fixture: a predicate-legal landing exists")
         local door = Phases._charge_landing("c", "t", dest)
         assert.is_false(door.valid, "fixture: the door refuses it")
-        -- S129 amendment (engine S128): the door's overlap nudge moves the
-        -- 0.02" stop sideways off the ally, and the landing predicate now
-        -- refuses that point BEFORE the reach re-measure: July 2026 rulebook
-        -- p12, Charge: "If the charging unit's base is unable to reach the
-        -- target without leaving the traced LoS, then the unit cannot make a
-        -- charge against that enemy." (Movement.on_charge_trajectory). Same
-        -- verdict -- refused -- with the trajectory reason; before S128 it was
-        -- "out of melee reach".
-        assert.is_truthy(string.find(door.reason, "a charge cannot flank", 1, true), tostring(door.reason))
+        -- S248: the door's overlap nudge moves the 0.02" stop a hair sideways
+        -- off the allies; that point keeps the 1.18" base on the traced line
+        -- (the rulebook's test, Movement.charge_base_on_traced_line), so the
+        -- reach re-measure answers again: "out of melee reach", game 66's own
+        -- reason. (S129..S247 refused it first as a flank under the stricter
+        -- centre-on-a-ray test.)
+        assert.is_truthy(string.find(door.reason, "out of melee reach", 1, true), tostring(door.reason))
     end)
 
     it("FZ1. can_charge_any is false when the door refuses the straight-in landing", function()
         board()
         assert.is_false(Movement.can_charge_any("c"))
         assert.is_nil((Movement.charge_door_landing("c", "t")))
+        -- S248: and no landing round the target is legal either (a sweep of
+        -- the door over every point within melee reach of t, 5 degrees x 0.1"):
+        -- the two allies box the charger in, so "not able" is the truth, not a
+        -- gap in can_charge_any's search.
+        local t = State.units.t.position
+        local near = Movement.base_radius_of(State.units.c) + Movement.base_radius_of(State.units.t)
+        for step = 0, 10 do
+            for deg = 0, 355, 5 do
+                local a, r = math.rad(deg), near + 0.001 + step * 0.0999
+                local p = { t[1] + math.cos(a) * r, 1, t[3] + math.sin(a) * r }
+                local res = Phases._charge_landing("c", "t", p)
+                assert.is_false(res.valid, ("a legal landing at %.2f, %.2f"):format(p[1], p[3]))
+            end
+        end
     end)
 
     it("FZ2. not compelled at activation; End is accepted (no soft-lock for any seat)", function()
