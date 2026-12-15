@@ -198,7 +198,10 @@ class TestConsoleRound3(unittest.TestCase):
         # attack is out of range by 2.5" at the next menu (reported, not fixed here: agent_view's reach). Seeds 2 and
         # 3 fail move_to_reach too (a stop this test has no branch for); seed 5 passes every test here, with the
         # game-over branch below
-        cls.ad = ConsoleAdapter(seed=5)
+        # AMENDED S246: seed 5 -> 3. With the charge dodge (a blocked charge may sidestep inside its traced line) the
+        # bot charges more often and the seed-5 game boxes M1 in, so 'place near M1' has no free point; a scan of
+        # seeds 1, 2, 3 and 5 found 2 and 3 passing every test here
+        cls.ad = ConsoleAdapter(seed=3)
         cls.ad.start()
         cls.core = Core(cls.ad)
         # reactions answered by standing orders, so a reaction prompt does not cut the plans this class measures
@@ -312,7 +315,7 @@ class TestRead(unittest.TestCase):
 
 
 class TestConsoleRound4(unittest.TestCase):
-    """Every decision a human seat makes reaches the agent, with every legal answer (seed 3, option 1 throughout);
+    """Every decision a human seat makes reaches the agent, with every legal answer (seed 8, option 1 throughout);
     the session records every request and reply in the game folder and flags automatic answers."""
 
     @classmethod
@@ -331,7 +334,10 @@ class TestConsoleRound4(unittest.TestCase):
         # AMENDED S194: seed 11 -> 3. With the aimed setup (the target follows the corner pick; SetupEval's sub-cells)
         # the seed-11 game raises no end_phase_claim_order (seed 1: no deploy_equip_select); seed 3 reaches every
         # decision this class checks
-        cls.s.call("start_game", {"seed": 3})
+        # AMENDED S246: seed 3 -> 8. With the charge dodge the seed-3 game raises no initiative_bid_holder; a scan of
+        # seeds 1-9 and 11 found only 8 reaching every decision checked here (six of the others raise no
+        # end_phase_claim_order, which was rare before too)
+        cls.s.call("start_game", {"seed": 8})
         cls.alarms = []
         real = cls.s.core.adapter.answer
 
