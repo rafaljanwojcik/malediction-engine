@@ -482,7 +482,12 @@ local GOLDEN = {
     -- base is unable to reach the target without leaving the traced LoS, then
     -- the unit cannot make a charge against that enemy." (the door refuses o
     -- there: Movement.validate_charge_destination, off_trajectory).
-    s81_charge_pick = "charge t|charge t|generic|first target|first target (list)[o]",
+    -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on a
+    -- traced line, Movement.charge_base_on_traced_line): at (0, 7) the
+    -- charger's base is 0.58" from the clear tangent line to o's base, so the
+    -- door accepts o again and the ORIGINAL answer is back. (The refused
+    -- version of this board, o moved to a true flank, is s129 LG4.)
+    s81_charge_pick = "charge t|charge o|charge t|generic|first target|first target (list)[o]",
     s81_deploy = "stage Knight of Astaris|stage Cursehost Boar|stage Boneclaw Raider|done staging|generic"
         .. " // place Cabra Mauler@-13.23,-13.23|place Cabra Mauler@-12.73,-13.94"
         .. "|place Cabra Mauler@-13.94,-12.73|generic",

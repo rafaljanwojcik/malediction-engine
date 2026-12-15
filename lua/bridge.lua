@@ -7325,6 +7325,11 @@ function Bridge.charge_preview_compute(uid, dest)
     return out
 end
 
+---S248: the traced line of sight of an adjusted charge (Bridge.charge_flash's
+---`trace`): white, a little heavier than the lane's edges.
+Bridge.CHARGE_TRACE_COLOR = { r = 1, g = 1, b = 1, a = 0.95 }
+Bridge.CHARGE_TRACE_THICKNESS = 0.12
+
 ---The lane layer: two lines a base radius either side of each leg of the
 ---charge's route (S246: the dodge route when the landing has one, else the
 ---straight line), a base-sized ring at the landing, and a blocking unit / husk
@@ -7359,6 +7364,20 @@ local function _charge_lane_lines(p, r)
         end
     end
     table.insert(lines, _circle_outline(dx, dz, rt, y, color, Bridge.MOVE_PREVIEW_THICKNESS * 0.6))
+    -- S248: the traced line of sight (charger's centre to a point of the
+    -- target's base) the base stays on, over the lane.
+    if type(r.trace) == "table" and r.trace[1] and r.trace[2] then
+        local ax, _, az = Movement.xyz(r.trace[1])
+        local bx, _, bz = Movement.xyz(r.trace[2])
+        if ax and az and bx and bz then
+            table.insert(lines, {
+                points = { { ax, y, az }, { bx, y, bz } },
+                color = Bridge.CHARGE_TRACE_COLOR,
+                thickness = Bridge.CHARGE_TRACE_THICKNESS,
+                rotation = { 0, 0, 0 },
+            })
+        end
+    end
     local id = r.blocker_id
     local ent = id ~= nil and ((State.units and State.units[id]) or (State.husks and State.husks[id])) or nil
     if type(ent) == "table" and ent.position then
@@ -7636,7 +7655,8 @@ end
 ---@param blocker_id string|nil a unit / husk id to outline
 ---@param terrain_id string|nil a terrain piece's guid to outline (round 4)
 ---@param path table|nil S246: the charge's dodge route (Movement.charge_route), drawn leg by leg; nil = straight
-function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id, path)
+---@param trace table|nil S248: { O, P }, the traced line of sight an adjusted charge keeps its base on
+function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id, path, trace)
     local unit = State.units and State.units[uid]
     if not (unit and unit.position and dest) then
         return
@@ -7648,6 +7668,7 @@ function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id, path)
         origin = Movement.copy_xyz(unit.position),
         dest = Movement.copy_xyz(dest),
         path = (type(path) == "table" and #path >= 2) and path or nil,
+        trace = (type(trace) == "table" and #trace == 2) and trace or nil,
         state = state,
         blocker_id = blocker_id,
         terrain_id = terrain_id,

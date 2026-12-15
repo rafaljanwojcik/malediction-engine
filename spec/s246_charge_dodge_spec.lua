@@ -697,6 +697,179 @@ describe("S246 B: the search is bounded", function()
     end)
 end)
 
+-- =========================================================================
+-- L. S248: the landing is judged by the BASE touching a traced line
+-- =========================================================================
+
+-- Owner call 2026-12-15 ("on par with the rulebook ... checking if the base
+-- stays on LoS line"): Movement.charge_base_on_traced_line replaced S128's
+-- centre-on-a-ray test at the landing. July 2026 rulebook p12, Charge: "The
+-- charging unit can slightly adjust its movement along the way to avoid
+-- obstacles as long as the unit's base does not leave the traced LoS
+-- trajectory." Charge Example 2: the Mauler "can make it to the side of the
+-- Shieldmage" but "cannot be positioned out of the traced LoS trajectory".
+
+---A point `deg` degrees round `tpos` from the direction tpos -> `from`, `dist`
+---inches from tpos (positive = counter-clockwise in x/z).
+local function round_target(tpos, from, deg, dist)
+    local a = math.atan2(from[3] - tpos[3], from[1] - tpos[1]) + math.rad(deg)
+    return { tpos[1] + math.cos(a) * dist, 1, tpos[3] + math.sin(a) * dist }
+end
+
+---S248: `res.trace` is the traced line of an adjusted charge: two points, the
+---first the charger's own position, the second on (or inside) the target's base.
+local function assert_trace(res, cid, tid)
+    assert.is_table(res.trace, "an adjusted charge carries its traced line")
+    assert.are.equal(2, #res.trace)
+    local c, t = State.units[cid], State.units[tid]
+    assert.is_near(0, Movement.to_inches(Movement.distance(res.trace[1], c.position)), 1e-9)
+    local rim = Movement.to_inches(Movement.distance(res.trace[2], t.position))
+    assert.is_true(rim <= Movement.base_radius_of(t) + 1e-6, "P on the target's base: " .. rim)
+end
+
+describe("S248 L: the landing is judged by the base touching a traced line", function()
+    local FAST = { acc = 0, pow = "2/1", rng = 0, spd = 6, def = 3, hp = 20 }
+
+    it("L0. a plain straight-in landing carries no trace", function()
+        board()
+        assert.are.same({ valid = true }, Movement.validate_charge_destination("C", "T", D))
+        local ok, line = Movement.charge_base_on_traced_line("C", State.units.C, "T", State.units.T, D, R)
+        assert.is_true(ok)
+        assert.is_nil(line)
+    end)
+
+    it("L1. a landing a little round the target's side (centre off every ray) is legal with a clear lane", function()
+        board()
+        -- 45 degrees round T, rim gap 0.01: the centre 1.22" off the ray through
+        -- T's centre, the base 0.41" from the clear tangent line
+        local dest = round_target(State.units.T.position, State.units.C.position, 45, R + R + 0.01)
+        assert.is_false(
+            Movement.on_charge_trajectory(State.units.C.position, dest, State.units.T),
+            "fixture: the centre is off every ray to T's base (S128 refused it)"
+        )
+        assert.is_true(straight_clear(dest), "fixture: the straight lane is clear")
+        local res = Movement.validate_charge_destination("C", "T", dest)
+        assert.is_true(res.valid, tostring(res.reason))
+        assert.is_nil(res.path, "the straight lane, no dodge")
+        assert_trace(res, "C", "T")
+        assert.is_true(Phases._charge_landing("C", "T", dest).valid)
+    end)
+
+    -- The owner's game of 2026-12-15 (inches, measured live): the charger and
+    -- the target, and an enemy blocker standing 0.37" in front of the target,
+    -- 0.35" off the centre line, so the straight-in landing is taken.
+    local function owner_board()
+        unit("C", "player1", { -4.82, 1, 2.89 }, { base_radius = 0.886, stats = FAST })
+        unit("T", "player2", { 3.26, 1, 7.58 }, { base_radius = 1.181 })
+        unit("B", "player2", { 1.26, 1, 6.82 }, { base_radius = 0.591 })
+        Engagement.update()
+        assert.is_true(Movement.validate_charge("C", "T").valid, "fixture: the charge is declared")
+    end
+    local OWNER_GAP = 0.886 + 1.181 + 0.01
+
+    it("L2. the owner's board: the landings 40 and 45 degrees round, beside the blocker, are legal", function()
+        owner_board()
+        local t, c = State.units.T.position, State.units.C.position
+        -- fixture: the straight-in landing overlaps the blocker
+        local straight = round_target(t, c, 0, OWNER_GAP)
+        assert.is_true(
+            Movement.to_inches(Movement.distance(straight, State.units.B.position)) < 0.886 + 0.591,
+            "fixture: B stands on the straight-in landing"
+        )
+        for _, deg in ipairs({ 40, 45 }) do
+            local dest = round_target(t, c, deg, OWNER_GAP)
+            -- the free side: the landing clear of B (gaps 0.28" and 0.45")
+            local gap = Movement.to_inches(Movement.distance(dest, State.units.B.position)) - 0.886 - 0.591
+            assert.is_true(gap > 0.2, "fixture: clear of B at " .. deg .. ": " .. gap)
+            assert.is_false(
+                Movement.on_charge_trajectory(c, dest, State.units.T),
+                "fixture: the centre is off every ray at " .. deg
+            )
+            local res = Movement.validate_charge_destination("C", "T", dest)
+            assert.is_true(res.valid, deg .. ": " .. tostring(res.reason))
+            assert_trace(res, "C", "T")
+            -- the base (0.886") touches that line
+            assert.is_true(
+                Movement.segment_point_distance_inches(res.trace[1], res.trace[2], dest) <= 0.886 + 0.01 + 1e-9
+            )
+            assert.is_true(Phases._charge_landing("C", "T", dest).valid, deg)
+        end
+        -- the other side (-40) is B's side: refused, but never as a flank
+        local other = Movement.validate_charge_destination("C", "T", round_target(t, c, -40, OWNER_GAP))
+        assert.is_false(other.valid)
+        assert.is_falsy(other.off_trajectory, tostring(other.reason))
+    end)
+
+    it(
+        "L3. a true flank (90 degrees round on the owner's board, base clear of both tangent lines) is refused",
+        function()
+            owner_board()
+            local t, c = State.units.T.position, State.units.C.position
+            local dest = round_target(t, c, 90, OWNER_GAP)
+            -- fixture: the straight lane is clear, so the refusal is the trajectory's
+            assert.is_true(
+                (Movement.has_clear_charge_path(c, dest, 0.886, { C = true, T = true })),
+                "fixture: the lane to the flank is clear"
+            )
+            local res = Movement.validate_charge_destination("C", "T", dest)
+            assert.is_false(res.valid)
+            assert.is_true(res.off_trajectory)
+            assert.are.equal("T", res.blocker)
+            assert.is_truthy(tostring(res.reason):find("(a charge cannot flank)", 1, true), tostring(res.reason))
+            -- and on the plain board: 120 degrees round in base contact
+            reset_all()
+            board()
+            local flank = round_target(State.units.T.position, State.units.C.position, 120, R + R + 0.01)
+            assert.is_true(straight_clear(flank), "fixture: the lane to the flank is clear")
+            local res2 = Movement.validate_charge_destination("C", "T", flank)
+            assert.is_false(res2.valid)
+            assert.is_true(res2.off_trajectory)
+        end
+    )
+
+    it("L4. a landing whose base only touches lines whose sight is blocked is refused", function()
+        -- L1's landing (on T's -z side), with a small unit B across every line
+        -- to T's -z half at x = 4 (z -0.75..-0.15); the lines through T's
+        -- centre and its +z side stay in sight, so the charge is still declared.
+        board()
+        local dest = round_target(State.units.T.position, State.units.C.position, 45, R + R + 0.01)
+        local c, t = State.units.C, State.units.T
+        assert.is_true((Movement.charge_base_on_traced_line("C", c, "T", t, dest, R)), "fixture: legal without B")
+        unit("B", "player1", { 4, 1, -0.45 }, { base_radius = 0.3 })
+        assert.is_true(Movement.validate_charge("C", "T").valid, "fixture: the charge is still declared")
+        assert.is_false((Movement.charge_base_on_traced_line("C", c, "T", t, dest, R)))
+        -- end to end: a flyer skips the lane sweep, so the landing check answers
+        State.units.C.skills = { { name = "Flying", level = 1 } }
+        EffectRegistry.register_unit_skills("C")
+        local res = Movement.validate_charge_destination("C", "T", dest)
+        assert.is_false(res.valid)
+        assert.is_true(res.off_trajectory, tostring(res.reason))
+        -- the same lines screened by a TALL piece instead of a unit
+        reset_all()
+        board()
+        c, t = State.units.C, State.units.T
+        rect_terrain({ guid = "post", card_name = "Post", x0 = 3.9, x1 = 4.1, z0 = -0.75, z1 = -0.15, kind = "tall" })
+        assert.is_true(Movement.validate_charge("C", "T").valid, "fixture: the charge is still declared")
+        assert.is_false((Movement.charge_base_on_traced_line("C", c, "T", t, dest, R)))
+        -- and by an Obscuring piece (no region: sight only, the S246 N4 mire)
+        reset_all()
+        board()
+        c, t = State.units.C, State.units.T
+        rect_terrain({
+            guid = "mire",
+            card_name = "Test Mire",
+            x0 = 3.9,
+            x1 = 4.1,
+            z0 = -0.75,
+            z1 = -0.15,
+            skills = { { name = "Obscuring", level = 1 } },
+        })
+        assert.is_true(Movement.validate_charge("C", "T").valid, "fixture: the charge is still declared")
+        assert.is_false((Movement.charge_base_on_traced_line("C", c, "T", t, dest, R)))
+        assert.is_false(Movement.validate_charge_destination("C", "T", dest).valid)
+    end)
+end)
+
 describe("S247 M: the dodge search's answer is remembered within one query memo", function()
     -- Inside Tabletop Simulator the search costs about 0.1 s (measured on v20.0.6)
     -- and a bot asks the same one several times in one decision.
@@ -781,5 +954,84 @@ describe("S247 M: the dodge search's answer is remembered within one query memo"
         Movement.validate_charge_destination("C", "T", D)
         Movement.validate_charge_destination("C", "T", D)
         assert.are.equal(2, n[1])
+    end)
+end)
+
+-- =========================================================================
+-- S248 V. The traced line is shown while an adjusted charge glides
+-- =========================================================================
+-- Owner, 2026-12-15: "draw LoS line, keep it and slide the unit to its target,
+-- showcasing how LoS aligns with the movement, end movement and the LoS line
+-- disappears -- this way players will see how charge was legal".
+
+describe("S248 V: an adjusted charge shows its traced line", function()
+    local function flashes()
+        local calls = {}
+        stub(Bridge, "charge_flash", function(uid, dest, state, _, _, path, trace)
+            calls[#calls + 1] = { uid = uid, dest = dest, state = state, path = path, trace = trace }
+        end)
+        stub(Bridge, "move_standee_along", function() end)
+        return calls
+    end
+
+    it("V1. a charge round a blocker flashes its lane with the route and the line (no click needed)", function()
+        board()
+        unit("B", "player1", { 4, 1, 1.3 })
+        assert.is_true(Actions.begin_activation("C").valid)
+        local want = Movement.validate_charge_destination("C", "T", D)
+        assert.is_table(want.path, "fixture: a dodge route")
+        assert.is_table(want.trace, "fixture: the route's traced line")
+        local calls = flashes()
+        local land = Phases._charge_landing("C", "T", D)
+        assert.is_table(
+            land.trace,
+            "the landing step carries the line: valid=" .. tostring(land.valid) .. " reason=" .. tostring(land.reason)
+        )
+        local res = Phases._action_charge_execute("C", "T", D)
+        assert.are.equal(1, #calls, "execute: " .. tostring(res and res.valid) .. " " .. tostring(res and res.reason))
+        assert.are.equal("C", calls[1].uid)
+        assert.are.equal("ok", calls[1].state)
+        assert.are.same(want.path, calls[1].path)
+        assert.are.same(want.trace, calls[1].trace)
+        -- the line starts at the charger's centre and ends on the target's base
+        assert.are.equal(0, calls[1].trace[1][1])
+        assert.are.equal(0, calls[1].trace[1][3])
+        local px, pz = calls[1].trace[2][1], calls[1].trace[2][3]
+        assert.is_true(math.sqrt((px - 8) ^ 2 + pz ^ 2) <= R + 1e-6)
+    end)
+
+    it("V2. a plain straight-in charge flashes nothing by itself", function()
+        board()
+        assert.is_true(Actions.begin_activation("C").valid)
+        local calls = flashes()
+        Phases._action_charge_execute("C", "T", D)
+        assert.are.equal(0, #calls)
+        assert.is_near(D[1], State.units.C.position[1], 1e-9)
+    end)
+
+    it("V3. the flash draws the line in its own colour and drops it when cleared", function()
+        _tts_mock.wait_time_defer(true) -- the flash ends on a timer; the mock would run it at once
+        board()
+        local trace = { { 0, 1, 0 }, { 8, 1, 0.7 } }
+        Bridge.charge_flash("C", D, "ok", nil, nil, nil, trace)
+        local found = 0
+        for _, ln in ipairs(Bridge._charge_flash_lines("C")) do
+            if ln.color == Bridge.CHARGE_TRACE_COLOR then
+                found = found + 1
+                assert.are.equal(0, ln.points[1][1])
+                assert.are.equal(8, ln.points[2][1])
+                assert.are.equal(0.7, ln.points[2][3])
+            end
+        end
+        assert.are.equal(1, found)
+        -- without a line: the lane only
+        Bridge.charge_flash("C", D, "ok")
+        local lane = Bridge._charge_flash_lines("C")
+        assert.is_true(#lane >= 3, "the lane is still drawn")
+        for _, ln in ipairs(lane) do
+            assert.are_not.equal(Bridge.CHARGE_TRACE_COLOR, ln.color)
+        end
+        Bridge.charge_flash_clear()
+        assert.are.same({}, Bridge._charge_flash_lines("C"))
     end)
 end)

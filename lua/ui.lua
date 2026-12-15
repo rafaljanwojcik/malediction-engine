@@ -1538,21 +1538,21 @@ local ENGINE_XML = [[
             childForceExpandHeight="false"
             preferredHeight="295"
             active="false">
-            <Text text="1. Download the connector. Copy this link into your browser:"
+            <Text text="1. Allow the connection: open Permissions (bottom left),
+click Allow for This Mod. Tabletop Simulator asks once."
+                color="#F0C85A" fontStyle="Bold" fontSize="15" alignment="MiddleLeft" preferredHeight="40" />
+            <Text text="2. Download the connector. Copy this link into your browser:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <InputField id="engineAgentHelpLink"
                 text="https://github.com/rafaljanwojcik/malediction-engine/releases/latest"
                 readOnly="true" textColor="#000000" fontSize="14" preferredHeight="30" />
-            <Text text="2. Open malediction.mcpb with the Claude desktop app (on Windows: double-click
+            <Text text="3. Open malediction.mcpb with the Claude desktop app (on Windows: double-click
 Install-on-Windows.cmd). Click Install, then quit Claude completely and start it again."
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="60" />
-            <Text text="3. In Claude, write:  Play Malediction with me in Tabletop Simulator"
+            <Text text="4. In Claude, write:  Play Malediction with me in Tabletop Simulator"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
-            <Text text="4. Claude writes a 6-digit code. Type it above and press Pair."
+            <Text text="5. Claude writes a 6-digit code. Type it above and press Pair."
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
-            <Text text="5. If the code is not accepted: open Permissions (bottom left of the screen)
-and click Allow for This Mod. Tabletop Simulator asks this once."
-                color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="40" />
             <Text text="A video of these steps:"
                 color="#E8E0D0" fontSize="15" alignment="MiddleLeft" preferredHeight="22" />
             <InputField id="engineAgentHelpVideo"

@@ -352,13 +352,28 @@ describe("S129 LG -- every charge landing the bot proposes is one the engine tak
     end
 
     it("LG4. (s89 golden s81_charge_pick) the landing on t's line does not reach o: off the trajectory", function()
+        -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on a
+        -- traced line, Movement.charge_base_on_traced_line): with the golden's
+        -- o at (1.5, 9) the landing (0, 7) keeps its base 0.58" from the clear
+        -- tangent line to o -- legal now (pinned below). o moves to (2, 8),
+        -- 2.24" from the landing (rim 0.74", in reach): the base is 1.07" off
+        -- every line to o, a true flank.
         card_unit("me", "player2", "Boneclaw Raider", 0, 0)
         card_unit("t", "player1", "Cabra Mauler", 0, 9)
-        card_unit("o", "player1", "Cabra Mauler", 1.5, 9)
+        card_unit("o", "player1", "Cabra Mauler", 2, 8)
         local res = Movement.validate_charge_destination("me", "o", { 0, 1, 7 })
         assert.is_false(res.valid)
         assert.is_true(res.off_trajectory == true, tostring(res.reason))
         assert.is_true(Movement.validate_charge_destination("me", "t", { 0, 1, 7 }).valid)
+        -- S248: the golden's own o, (1.5, 9): the landing on t's line now charges it too
+        State.units.o.position = { 1.5, 1, 9 }
+        Engagement.update()
+        local near = Movement.validate_charge_destination("me", "o", { 0, 1, 7 })
+        assert.is_true(near.valid, tostring(near.reason))
+        -- S248: an adjusted landing carries its traced line (me's centre -> o's base)
+        assert.is_table(near.trace)
+        assert.is_near(0, Movement.to_inches(Movement.distance(near.trace[1], { 0, 1, 0 })), 1e-9)
+        assert.is_true(Movement.to_inches(Movement.distance(near.trace[2], { 1.5, 1, 9 })) <= R + 1e-6)
     end)
 end)
 
@@ -368,12 +383,31 @@ describe("S129 FZ -- Frenzied with no on-trajectory landing", function()
         it("FZ1. not compelled, no charge offered, End accepted (" .. level .. ")", function()
             -- PLACED: the low wall under the straight-in landing (the S114 C
             -- board) -- the only landings left are flanks, which RB p12 forbids.
+            -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays
+            -- on a traced line, Movement.charge_base_on_traced_line): with that
+            -- wall alone, landings up to ~90 degrees round the target keep the
+            -- base on the tangent line and are legal (74 of the sweep's points
+            -- below), so two more low walls (P1, P2) fill the room either side
+            -- of the lane: every landing in reach whose base stays on a line
+            -- now overlaps a wall, and only true flanks are left.
             card_unit("c", "player1", "Paxos Gorehorn", 0, 0)
             card_unit("tg", "player2", "Knight of Astaris", 8, 0)
             low_wall("W", 6.0, -0.3, 6.6, 0.3)
+            low_wall("P1", 4.9, 0.8, 7.15, 2.3)
+            low_wall("P2", 4.9, -2.3, 7.15, -0.8)
             Bot.set_level("player1", level)
             activate("c")
             assert.is_true(Movement.validate_charge("c", "tg").valid, "fixture: declarable")
+            -- S248: no landing in melee reach of tg is legal (the charge door
+            -- over every 5 degrees x 0.1" round tg), so "not able" is the truth
+            for step = 0, 10 do
+                for deg = 0, 355, 5 do
+                    local a, r = math.rad(deg), 2 * R + 0.001 + step * 0.0999
+                    local p = { 8 + math.cos(a) * r, 1, math.sin(a) * r }
+                    local lr = Phases._charge_landing("c", "tg", p)
+                    assert.is_false(lr.valid, ("fixture: a legal landing at %.2f, %.2f"):format(p[1], p[3]))
+                end
+            end
             assert.is_false(Movement.can_charge_any("c"), "the engine's 'if able' is no")
             assert.is_false(Bot.frenzied("c"))
             H.reset()

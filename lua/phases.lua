@@ -3839,11 +3839,15 @@ function Phases._charge_landing(uid, target_id, dest)
     -- S246: a landing reached round an obstacle carries its route (the dodge
     -- the rule allows, Movement.charge_dodge_route): the run walks it and the
     -- 2xSPD re-measure below measures it.
-    local route, route_inches = nil, nil
+    local route, route_inches, trace = nil, nil, nil
     if unit_for_path and unit_for_path.position and dest then
         local landing = Movement.validate_charge_destination(uid, target_id, dest)
         if landing.valid and type(landing.path) == "table" then
             route, route_inches = landing.path, landing.path_inches
+        end
+        -- S248: the traced line of sight an adjusted charge keeps its base on
+        if landing.valid then
+            trace = landing.trace
         end
         if not landing.valid then
             return {
@@ -3914,6 +3918,7 @@ function Phases._charge_landing(uid, target_id, dest)
         nudge_standee = nudge_announce,
         path = route,
         path_inches = route_inches,
+        trace = trace,
     }
 end
 
@@ -4047,6 +4052,7 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
     end
     Phases._charge_run(uid, target_id, dest, {
         path = land.path,
+        trace = land.trace,
         before_move = clicked and function(landing, route)
             if Bridge and Bridge.charge_flash then
                 pcall(Bridge.charge_flash, uid, landing, "ok", nil, nil, route)
@@ -4377,6 +4383,13 @@ function Phases._charge_run(uid, target_id, dest, h)
             if h.before_move then
                 h.before_move(dest, route)
             end
+            -- S248 (owner, 2026-12-15): an adjusted charge (round an obstacle, or
+            -- landing off the straight-in spot) shows the traced line of sight
+            -- its base stays on while the standee glides, for every seat and
+            -- every way to charge; it goes when the glide ends.
+            if h.trace and Bridge and Bridge.charge_flash then
+                pcall(Bridge.charge_flash, uid, dest, "ok", nil, nil, route, h.trace)
+            end
             if Bridge and Bridge.move_unit then
                 Bridge.move_unit(uid, dest, route)
             else
@@ -4691,6 +4704,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
     Phases._charge_run(uid, target_id, land.dest, {
         reactive = true,
         path = land.path,
+        trace = land.trace,
         dead = function()
             finish({ valid = true, cancelled = true, reason = "charger defeated by a free hit" })
         end,

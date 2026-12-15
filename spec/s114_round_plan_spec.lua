@@ -401,15 +401,32 @@ describe("S114 C (amended S129): a charge the straight-in door refuses has no fl
         assert.is_nil((Movement.charge_door_landing("me", "tg")))
     end)
 
-    it("the old flank landing (base contact beside the target) is refused by the engine: off the trajectory", function()
+    it("S248: the old 60-degree landing keeps its base on the line; a 90-degree flank is refused", function()
         board()
-        -- a flank the S114 search tried: 60 degrees round the target from
-        -- the line to the charger, at base contact, clear of the wall
         local ru, re = Movement.base_radius_of(State.units.me), Movement.base_radius_of(State.units.tg)
-        local a = math.rad(180 - 60)
         local rr = Movement.to_tts(ru + re + 0.06)
-        local dest = { 8 + math.cos(a) * rr, 1, math.sin(a) * rr }
-        local res = Movement.validate_charge_destination("me", "tg", dest)
+        local function round_tg(deg)
+            local a = math.rad(180 - deg)
+            return { 8 + math.cos(a) * rr, 1, math.sin(a) * rr }
+        end
+        -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on
+        -- a traced line, Movement.charge_base_on_traced_line): the flank the
+        -- S114 search tried -- 60 degrees round the target from the line to
+        -- the charger, at base contact, clear of the wall -- keeps its base
+        -- 0.67" from the clear tangent line: refused S128..S247 as a flank,
+        -- on the trajectory now. (Its straight lane grazes the low wall, so
+        -- the landing as a whole is still refused -- for the path, never as a
+        -- flank. The bot proposes only the straight-in door landing, so the
+        -- "no level offers" cases below pin the bot's search, not a rule.)
+        local d60 = round_tg(60)
+        local me, tg = State.units.me, State.units.tg
+        assert.is_true((Movement.charge_base_on_traced_line("me", me, "tg", tg, d60, ru)))
+        local side = Movement.validate_charge_destination("me", "tg", d60)
+        assert.is_falsy(side.off_trajectory, tostring(side.reason))
+        assert.is_falsy(tostring(side.reason):find("cannot flank", 1, true), tostring(side.reason))
+        -- a true flank, 90 degrees round at this gap (0.06"): the base 0.82" off
+        -- every traced line, its straight lane clear of the wall
+        local res = Movement.validate_charge_destination("me", "tg", round_tg(90))
         assert.is_false(res.valid)
         assert.is_true(res.off_trajectory == true, tostring(res.reason))
     end)

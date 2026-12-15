@@ -245,14 +245,33 @@ describe("S128 item 3 -- CHARGE PATH: the base stays on the traced LoS trajector
         fixture()
         local straight = Movement.validate_charge_destination("A", "T", { 5, 1, 0 })
         assert.is_true(straight.valid, straight.reason)
-        -- (7, 1.5): base touching T's side -- in reach, clear path, off the line.
-        local flank = Movement.validate_charge_destination("A", "T", { 7, 1, 1.5 })
+        -- S248 (owner call 2026-12-15, the rulebook's test: the BASE stays on a
+        -- traced line, Movement.charge_base_on_traced_line): the old flank
+        -- (7, 1.5) -- base touching T's side, 90 degrees round -- keeps its
+        -- base 0.7586" from the tangent line's end (radius 0.75 + 0.01): now
+        -- legal by a hair, so the refused flank moves to (7.75, 1.31), 120
+        -- degrees round in base contact, 0.96" off every traced line.
+        local flank = Movement.validate_charge_destination("A", "T", { 7.75, 1, 1.31 })
         assert.is_false(flank.valid)
         assert.is_true(flank.off_trajectory)
         assert.are.equal("T", flank.blocker)
         assert.is_truthy(flank.reason:find("leaves the traced line of sight", 1, true), flank.reason)
         -- (7, 2.5): the S60 F7 flank, refused now
         assert.is_false(Movement.validate_charge_destination("A", "T", { 7, 1, 2.5 }).valid)
+        -- S248: a landing 60 degrees round in base contact, (6.25, 1.31): its
+        -- centre is off every ray to T's base (refused S128..S247) but its base
+        -- is 0.63" from the clear tangent line -- legal ("can slightly adjust
+        -- its movement ... as long as the unit's base does not leave the traced
+        -- LoS trajectory", RB p12).
+        assert.is_false(Movement.on_charge_trajectory({ 0, 1, 0 }, { 6.25, 1, 1.31 }, State.units.T))
+        local side = Movement.validate_charge_destination("A", "T", { 6.25, 1, 1.31 })
+        assert.is_true(side.valid, side.reason)
+        -- S248: an adjusted landing carries its traced line, A's centre to T's base
+        assert.is_table(side.trace)
+        assert.are.equal(2, #side.trace)
+        assert.is_near(0, Movement.to_inches(Movement.distance(side.trace[1], { 0, 1, 0 })), 1e-9)
+        assert.is_true(Movement.to_inches(Movement.distance(side.trace[2], { 7, 1, 0 })) <= R + 1e-6)
+        assert.is_nil(straight.trace, "a straight-in landing carries none")
     end)
 
     it("P2. a landing on a line traced to the EDGE of the target's base passes", function()
@@ -269,15 +288,19 @@ describe("S128 item 3 -- CHARGE PATH: the base stays on the traced LoS trajector
     it("P3. the rule binds a flyer too (the text has no exception)", function()
         fixture({ { name = "Flying", level = 1 } })
         assert.is_true(Movement.is_flying("A"))
-        assert.is_false(Movement.validate_charge_destination("A", "T", { 7, 1, 1.5 }).valid)
+        -- S248: the true flank of P1 (the old (7, 1.5) keeps its base on the line)
+        assert.is_false(Movement.validate_charge_destination("A", "T", { 7.75, 1, 1.31 }).valid)
         assert.is_true(Movement.validate_charge_destination("A", "T", { 5, 1, 0 }).valid)
+        -- S248: and a flyer's side landing on the line passes like a walker's
+        assert.is_true(Movement.validate_charge_destination("A", "T", { 6.25, 1, 1.31 }).valid)
     end)
 
     it("P4. the drag executor refuses a flank drop: no AP spent, no attack", function()
         fixture()
         activate("A")
         local ap = State.current_activation.ap
-        Phases._action_charge_execute("A", "T", { 7, 1, 1.5 })
+        -- S248: the true flank of P1 (the old (7, 1.5) keeps its base on the line)
+        Phases._action_charge_execute("A", "T", { 7.75, 1, 1.31 })
         assert.are.equal(ap, State.current_activation.ap, chat())
         assert.are.equal(0, State.units.A.position[1])
         assert.is_truthy(chat():find("leaves the traced line of sight", 1, true), chat())
