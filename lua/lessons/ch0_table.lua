@@ -90,7 +90,7 @@ do
                 id = "look",
                 title = "Look around",
                 caption = "Hold the right mouse button and move the mouse to turn the view.\n"
-                    .. "Press Next when you are ready.",
+                    .. "W, A, S and D move you across the table. Then press Next.",
                 ff = false,
                 input = "rdrag",
                 confirm = "free",
