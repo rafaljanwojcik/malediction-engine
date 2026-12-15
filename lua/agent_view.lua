@@ -3330,7 +3330,9 @@ do
         for _, e in ipairs(okl and legal or {}) do
             if e.kind == "attack" and e.target_id then
                 att[e.target_id] = e.attack_type or "attack"
-            elseif e.kind == "charge" and e.target_id and type(e.destination) == "table" then
+            elseif e.kind == "charge" and e.target_id and type(e.destination) == "table" and not e.side then
+                -- (S250: a bot entry on the charge aid's side landing is left to this view's own flank search
+                -- below, so the connector's charges and their flank mark read as before)
                 chg[e.target_id] = chg[e.target_id] or e.destination
             end
         end
@@ -12110,6 +12112,10 @@ do
                 end
                 if d and d.type == "deployment_zone_choice" and type(a.value) == "number" then
                     o.label = AB.corner_line(a.value) or o.label
+                end
+                if k == "charge" and a.side then
+                    -- S250: the bot's charge on the charge aid's side landing reads as the flank rows below do
+                    o.label = tostring(o.label) .. " (flank landing)"
                 end
                 out[#out + 1] = o
                 if not skill_t then

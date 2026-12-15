@@ -1329,11 +1329,35 @@ describe("S91 round 2 -- review fixes", function()
         local door = Phases._charge_landing("c", "t", stop)
         assert.is_false(door.valid, "S92: the charge door refuses the stop")
         assert.is_truthy(tostring(door.reason):find("no line of effect", 1, true), tostring(door.reason))
-        assert.are.equal(0, #charges("c"), "Normal offers no doomed charge")
-        Bot.set_level("player1", "easy")
-        assert.are.equal(0, #charges("c"), "nor Easy")
-        Bot.set_level("player1", "hard")
-        assert.are.equal(0, #charges("c"), "nor Hard")
+        -- AMENDED S250: was "no level offers a charge here". Since 2026-12-15 the
+        -- landing is judged by its base (Movement.charge_base_on_traced_line):
+        -- behind this tall wall alone a landing ~10 degrees off the lane keeps
+        -- its base on the clear line past the wall's edge and has LoE round it
+        -- (see the Frenzied case below) -- the click-to-charge aid offers it,
+        -- and S250 makes every level take that landing. What this case pins is
+        -- unchanged: the doomed stop is never offered; every offered landing is
+        -- one the door accepts (LoE included). With the pens filling that room
+        -- no level offers a charge at all.
+        local function offered_ok(level)
+            Bot.set_level("player1", level)
+            local c = charges("c")
+            assert.are.equal(1, #c, level)
+            assert.is_false(c[1].destination[1] == 5.5 and c[1].destination[3] == 0, level .. ": the doomed stop")
+            local door2 = Phases._charge_landing("c", "t", c[1].destination)
+            assert.is_true(door2.valid, level .. ": " .. tostring(door2.reason))
+        end
+        offered_ok("normal")
+        offered_ok("easy")
+        offered_ok("hard")
+    end)
+
+    it("fix 1 (S250): with the pens filling the room round the wall, no level offers a charge", function()
+        wall_board(true)
+        assert.is_true(Movement.validate_charge("c", "t").valid, "fixture: the charge itself validates")
+        for _, level in ipairs({ "normal", "easy", "hard" }) do
+            Bot.set_level("player1", level)
+            assert.are.equal(0, #charges("c"), level)
+        end
     end)
 
     it("fix 1: the same board without the wall offers the charge (the filter is the LoE, nothing else)", function()

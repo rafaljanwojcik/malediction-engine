@@ -5439,6 +5439,83 @@ do
         return res.valid == true
     end
 
+    ---S250: switch for the charge aid's landings (Bot.charge_landing). false =
+    ---the straight-in landing only, as before S250 (a spec replaying a game to
+    ---a board written before S250 plays it with this off).
+    Bot.SIDE_CHARGES = true
+
+    ---S250: the aid's answers, one per (charger, target) for one board: kept
+    ---with the open Movement query memo they were computed under and dropped
+    ---when it is another memo or it flushed (the board or the engaged pairs
+    ---changed). { memo, flushes, rows = { ["uid|tid"] = landing or false } }
+    Bot._side_memo = nil
+
+    ---S250: the charge aid's landing (Movement.charge_aid_landing, the one a
+    ---player's click-to-charge takes: round the target's side, or reached by a
+    ---route round a blocker) for a charge whose straight-in landing the door
+    ---refused, or nil. Only asked when the per-target gate passes; remembered
+    ---per (charger, target) within one board (Bot._side_memo).
+    ---@return table|nil
+    local function _side_landing(uid, tid)
+        if not (Movement.charge_aid_landing and Movement.validate_charge) then
+            return nil
+        end
+        local memo = Movement._query_memo_live and Movement._query_memo_live() or nil
+        local key = tostring(uid) .. "|" .. tostring(tid)
+        local sm = nil
+        if memo then
+            sm = Bot._side_memo
+            if not (sm and sm.memo == memo and sm.flushes == (memo.flushes or 0)) then
+                sm = { memo = memo, flushes = memo.flushes or 0, rows = {} }
+                Bot._side_memo = sm
+            end
+            local hit = sm.rows[key]
+            if hit ~= nil then
+                -- (a copy: a caller never holds the memo's own table)
+                return hit and { hit[1], hit[2], hit[3] } or nil
+            end
+        end
+        local okg, gate = pcall(Movement.validate_charge, uid, tid)
+        local land = nil
+        if okg and type(gate) == "table" and gate.valid then
+            local okq, ok, dest = Movement.pure_query(Movement.charge_aid_landing, uid, tid)
+            if okq and ok and type(dest) == "table" then
+                land = dest
+            end
+        end
+        -- kept only when nothing flushed the memo meanwhile (the answer then
+        -- belongs to this board for certain)
+        local after = memo and Movement._query_memo_live() or nil
+        if sm and after == memo and sm.flushes == (memo.flushes or 0) and Bot._side_memo == sm then
+            sm.rows[key] = land and { land[1], land[2], land[3] } or false
+        end
+        return land
+    end
+
+    ---S250: the landing of a charge by `uid` on `tid` the bot plays and plans
+    ---with: the straight-in one the charge door accepts
+    ---(Movement.charge_door_landing), else the charge aid's (a side landing or
+    ---a route round a blocker, _side_landing), else nil. The second return is
+    ---true for the aid's landing. Scored like any other landing by its callers.
+    ---@param uid string
+    ---@param tid string
+    ---@return table|nil dest
+    ---@return boolean|nil side
+    function Bot.charge_landing(uid, tid)
+        local okd, dest = pcall(Movement.charge_door_landing, uid, tid)
+        if okd and type(dest) == "table" then
+            return dest, false
+        end
+        if not Bot.SIDE_CHARGES then
+            return nil, nil
+        end
+        local side = _side_landing(uid, tid)
+        if side then
+            return side, true
+        end
+        return nil, nil
+    end
+
     ---S81 F-11: is the active unit compelled by Frenzied to charge first? The
     ---engine's own predicate (it also backs Actions.end_activation's refusal).
     ---@param uid string|nil
@@ -5556,10 +5633,18 @@ do
                 -- S172 (review16a U1): a compelled unit is compelled by ANY landing the door accepts
                 -- (Movement.can_charge_any reads Movement.charge_door_landing_any), so its charges come from
                 -- that set; an uncompelled unit keeps the straight-in landing (no other bot change).
-                local door = (frenzied and Movement.charge_door_landing_any) or Movement.charge_door_landing
-                local okd, dest = pcall(door, uid, eid)
+                -- S250 (owner, 2026-12-15: the bots use the side landings): an uncompelled unit whose
+                -- straight-in landing is refused takes the charge aid's landing (Bot.charge_landing), the one a
+                -- player's click takes, scored as any other.
+                local okd, dest, side
+                if frenzied and Movement.charge_door_landing_any then
+                    okd, dest = pcall(Movement.charge_door_landing_any, uid, eid)
+                else
+                    okd, dest, side = pcall(Bot.charge_landing, uid, eid)
+                end
                 if okd and type(dest) == "table" then
-                    table.insert(out, { kind = "charge", target_id = eid, destination = dest })
+                    -- (`side`: the charge aid's landing, not the straight-in one)
+                    table.insert(out, { kind = "charge", target_id = eid, destination = dest, side = side or nil })
                 end
             end
         end
@@ -7927,6 +8012,8 @@ do
         H.memo = {}
         -- S100 (sample memo): no open sample memo survives into a tick.
         Bot._sample_memo = nil
+        -- S250: nor the charge aid's answers (they belong to that memo)
+        Bot._side_memo = nil
         -- S101b: nor an open query memo (a CLR exception can bypass pcall).
         if Movement and Movement.query_memo_close then
             Movement.query_memo_close()
@@ -9735,6 +9822,8 @@ do
                     label = "charge " .. tostring(tid),
                     -- S178 phase II: a recipe (the unit and its target)
                     before = Bot.recipe("charge_before", uid, tid),
+                    -- S250: the landing is the charge aid's (round the side / a route), not the straight-in one
+                    side = c.side or nil,
                 })
             end
         end
@@ -26298,7 +26387,8 @@ do
             return false
         end
         local land = H.cached("s186:land:" .. tostring(oid) .. ":" .. tostring(tid), function()
-            local okl, l = pcall(Movement.charge_door_landing, oid, tid)
+            -- S250: the straight-in landing, else the charge aid's (Bot.charge_landing)
+            local okl, l = pcall(Bot.charge_landing, oid, tid)
             return (okl and type(l) == "table") and l or false
         end)
         if not land then
@@ -26512,7 +26602,7 @@ do
                         -- the target's; a charge: the door's landing)
                         local at = (line.kind == "shot" or (line.moves or 0) == 0) and o.rec.pos or e.pos
                         if line.kind == "charge" then
-                            local okl, land = pcall(Movement.charge_door_landing, o.rec.uid, e.uid)
+                            local okl, land = pcall(Bot.charge_landing, o.rec.uid, e.uid) -- S250
                             at = (okl and type(land) == "table") and land or nil
                             if at and not king and not PP.s186_real_strike(o.rec.uid, e.uid, "charge") then
                                 at = nil
@@ -30722,7 +30812,7 @@ do
                     return true
                 end
             else
-                local okl, land = pcall(Movement.charge_door_landing, uid, st.tid)
+                local okl, land = pcall(Bot.charge_landing, uid, st.tid) -- S250
                 if okl and type(land) == "table" then
                     local v = PP.s177_commit(uid, land, "charge", st.tid)
                     if v.ok and not PP.s177_fed(uid, st.tid, "charge") then
@@ -34513,8 +34603,9 @@ do
             local ok = true
             if l and l.kind == "charge" and Movement.charge_door_landing then
                 -- S129: the door's landing only -- no flank (RB p12 Charge
-                -- Example 2; the engine refuses one, S128).
-                local okd, dest = pcall(Movement.charge_door_landing, uid, f.target)
+                -- Example 2; the engine refuses one, S128). S250: or the
+                -- charge aid's landing (Bot.charge_landing), as the menu.
+                local okd, dest = pcall(Bot.charge_landing, uid, f.target)
                 ok = okd and type(dest) == "table"
             end
             if ok then

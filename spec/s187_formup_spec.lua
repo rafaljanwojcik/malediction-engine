@@ -499,9 +499,23 @@ describe("S187 deadline", function()
     it("R7 Berserker #16: formed in R6 with no go -- it charges in R7 (key on)", function()
         local b = L.board("R7_berserker16", { off = only("deadline") })
         formed_at(6)
+        -- AMENDED S250: was `first_action == "charge " .. X.CMD5` only. Thundersteps'
+        -- straight-in landing on the Revenant is refused on this board, but a landing
+        -- round the blocker keeps the base on a traced line (decisions.md, 2026-12-15,
+        -- "judged by its base"); the charge aid offers it, and since S250 the bots'
+        -- plans count it (Bot.charge_landing; here the S187 opening's member
+        -- landing), so the group's best target is the Revenant, with Thundersteps
+        -- as a real follower (measured: reverting that one read brings back the
+        -- Commander). What the key decides is unchanged: the group goes in (a strike).
+        Bot._H.reset()
+        local straight = Movement.charge_door_landing(X.T3, X.REV14)
+        local _, side = Bot.charge_landing(X.T3, X.REV14)
+        Bot._H.reset()
+        assert.is_nil(straight, "fixture: Thundersteps' straight-in landing on the Revenant is refused")
+        assert.is_true(side, "fixture: Thundersteps' landing there is the charge aid's")
         local res = L.play(b.active)
         assert.is_true(res.strike, L.labels(res))
-        assert.are.equal("charge " .. X.CMD5, first_action(res))
+        assert.are.equal("charge " .. X.REV14, first_action(res))
     end)
 
     it("R7 Berserker #16, key off (memory set): the old decision, no strike", function()

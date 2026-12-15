@@ -4873,6 +4873,36 @@ end
 ---way round exists (Movement.charge_targets).
 Movement.CHARGE_OFF_LINE_SUFFIX = ", and going round it would take the base off the line of sight"
 
+---S250 (factored out of Movement.charge_targets, unchanged): the landing the
+---charge aid offers for a charge by `unit_id` on `target_id` once the
+---per-target gate (Movement.validate_charge) passed -- the bots ask the same
+---question (Bot.charge_landing) when the straight-in landing is refused. S237
+---round 5: the click's landing prefers base contact (same verdict as the
+---default search, Movement.charge_door_landing_any; only WHICH landing). S237
+---round 3 (R3): kept only when the click's own check
+---(Phases.charge_landing_accepts: the drag door's verdict on that landing names
+---this enemy) accepts it, so a green ring / Charge button and the click cannot
+---disagree. Not pure on its own (the door reads the engagement): callers wrap
+---it in Movement.pure_query.
+---@param unit_id string
+---@param target_id string
+---@return boolean ok false when the search threw (then `dest` is the error)
+---@return table|nil dest the landing {x, y, z}, nil when none is accepted
+---@return string|nil why the refusal when there is no landing
+function Movement.charge_aid_landing(unit_id, target_id)
+    local ok, dest, _, why = pcall(Movement.charge_door_landing_any, unit_id, target_id, { prefer_contact = true })
+    if
+        ok
+        and dest
+        and Phases
+        and Phases.charge_landing_accepts
+        and not Phases.charge_landing_accepts(unit_id, target_id, dest)
+    then
+        ok, dest, why = true, nil, "no landing the charge accepts"
+    end
+    return ok, dest, why
+end
+
 ---S237 (the charge aid's rings): every enemy `unit_id` could charge by range,
 ---and whether it can actually charge it now. One entry per enemy within
 ---charge range (Movement.charge_range_inches, measured as validate_charge
@@ -4930,23 +4960,7 @@ function Movement.charge_targets(unit_id)
                     entry.reason = Movement.plain_charge_reason(Movement.charge_refusal_text(check) or "refused")
                     entry.blocker_name = check.blocked_by
                 else
-                    -- S237 round 5: the click's landing prefers base contact
-                    -- (same verdict as the default search; only WHICH landing).
-                    local ok, dest, _, why =
-                        pcall(Movement.charge_door_landing_any, unit_id, eid, { prefer_contact = true })
-                    -- S237 round 3 (R3): "ok" only when the click's own check
-                    -- (Phases.charge_landing_accepts: the drag door's verdict
-                    -- on that landing names this enemy) accepts it, so a green
-                    -- ring / Charge button and the click cannot disagree.
-                    if
-                        ok
-                        and dest
-                        and Phases
-                        and Phases.charge_landing_accepts
-                        and not Phases.charge_landing_accepts(unit_id, eid, dest)
-                    then
-                        ok, dest, why = true, nil, "no landing the charge accepts"
-                    end
+                    local ok, dest, why = Movement.charge_aid_landing(unit_id, eid)
                     if ok and dest then
                         entry.status = "ok"
                         entry.landing = dest
