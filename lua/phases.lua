@@ -3748,7 +3748,14 @@ function Phases.charge_click(uid, target_id)
     if Bridge.charge_refused_lane and Bridge.charge_flash then
         local dest, blocker, terrain = Bridge.charge_refused_lane(uid, target_id)
         if dest then
-            Bridge.charge_flash(uid, dest, "refused", blocker, terrain)
+            -- S249: a charge refused for leaving the line shows the line
+            -- there is (white), beside the red lane the base cannot take.
+            local line = nil
+            local suffix = Movement.CHARGE_OFF_LINE_SUFFIX
+            if suffix and Movement.charge_clear_line and tostring(reason):find(suffix, 1, true) then
+                line = Movement.charge_clear_line(uid, target_id)
+            end
+            Bridge.charge_flash(uid, dest, "refused", blocker, terrain, nil, line)
         end
     end
     return false

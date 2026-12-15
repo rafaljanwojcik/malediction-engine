@@ -14685,6 +14685,92 @@ function Bridge._walk_live_xyz(obj)
     return x, y, z
 end
 
+--- S249 (owner: "this movement shouldnt nudge the other unit, its almost
+--- falling on side"): a glide may pass another base with no gap (a charge's
+--- route round a blocker does), and standees are loose physics objects, so
+--- the passing one pushed its neighbour. While a glide runs, every other
+--- unit's standee whose base comes within this many inches of the route is
+--- held LOCKED, and released when the glide ends.
+Bridge.GLIDE_HOLD_MARGIN = 0.3
+--- Seconds after a glide's planned end at which its holds are released
+--- whatever happened to the glide (the backstop for every early exit).
+Bridge.GLIDE_HOLD_TAIL_S = 1.0
+---mover guid -> { neighbour guid, ... } this glide locked.
+Bridge._glide_holds = Bridge._glide_holds or {}
+
+---Unlock what the glide of `guid` locked (not a standee that is itself in a
+---walk or a flight now: that motion owns its lock). Never throws.
+---@param guid string
+---@param held table|nil release only when this is still the glide's hold list
+function Bridge.release_glide_holds(guid, held)
+    local list = Bridge._glide_holds[guid]
+    if not list or (held ~= nil and list ~= held) then
+        return
+    end
+    Bridge._glide_holds[guid] = nil
+    for _, g in ipairs(list) do
+        if not Bridge.standee_in_motion(g) then
+            pcall(function()
+                Bridge._walk_unlock(Bridge._walk_fetch(g))
+            end)
+        end
+    end
+end
+
+---Lock the standees beside the route `pts` ({ {x, z}, ... }) of the glide of
+---`guid`. Skips a standee that is locked already, held by a player or in
+---motion itself. Never throws.
+---@param guid string
+---@param pts table
+---@return table held the list of guids locked (also in Bridge._glide_holds)
+function Bridge.hold_glide_neighbours(guid, pts)
+    Bridge.release_glide_holds(guid)
+    local held = {}
+    pcall(function()
+        local mover = nil
+        for _, u in pairs(State.units or {}) do
+            if u.guid == guid then
+                mover = u
+            end
+        end
+        if not mover or #pts < 1 then
+            return
+        end
+        local margin = Bridge._glide_positive(Bridge.GLIDE_HOLD_MARGIN, 0.3)
+        local mr = Movement.base_radius_of(mover)
+        for _, u in pairs(State.units or {}) do
+            local g = u.guid
+            local ux, uz = Movement.xz(u.position)
+            if g and g ~= guid and ux ~= nil and not Bridge.standee_in_motion(g) then
+                local reach = mr + Movement.base_radius_of(u) + margin
+                local near = false
+                for i = 1, math.max(1, #pts - 1) do
+                    local a, b = pts[i], pts[i + 1] or pts[i]
+                    local dx, dz = b[1] - a[1], b[2] - a[2]
+                    local len2 = dx * dx + dz * dz
+                    local t = (len2 > 0) and (((ux - a[1]) * dx + (uz - a[2]) * dz) / len2) or 0
+                    t = math.max(0, math.min(1, t))
+                    local px, pz = a[1] + dx * t - ux, a[2] + dz * t - uz
+                    if px * px + pz * pz <= reach * reach then
+                        near = true
+                        break
+                    end
+                end
+                if near then
+                    local o = Bridge._walk_fetch(g)
+                    local hand = o and o.held_by_color
+                    if o and o.setLock and o.getLock and not o.getLock() and (hand == nil or hand == "") then
+                        o.setLock(true)
+                        held[#held + 1] = g
+                    end
+                end
+            end
+        end
+    end)
+    Bridge._glide_holds[guid] = held
+    return held
+end
+
 ---One walk. `w` is the walker when this walk came off a queue (nil = fresh).
 ---@param guid string
 ---@param final table
@@ -14835,6 +14921,7 @@ function Bridge._run_standee_walk(guid, final, path, w)
     -- final, start whatever is queued from here.
     local function finish(obj)
         Bridge._walk_unlock(obj)
+        Bridge.release_glide_holds(guid)
         last = nil
         put(obj, final_at)
         w.from = { final_at.x, final_at.z }
@@ -14874,6 +14961,7 @@ function Bridge._run_standee_walk(guid, final, path, w)
     local function abandon(obj, now)
         Bridge._standee_walks[guid] = nil
         Bridge._walk_unlock(obj)
+        Bridge.release_glide_holds(guid)
         if type(now) == "table" then
             local x, y, z = Movement.xyz(now)
             if x ~= nil and z ~= nil then
@@ -14960,6 +15048,14 @@ function Bridge._run_standee_walk(guid, final, path, w)
     end
     if obj.setLock then
         pcall(obj.setLock, true)
+    end
+    -- S249: the standees beside the route stay put while this one passes.
+    local held = Bridge.hold_glide_neighbours(guid, pts)
+    if #held > 0 and Wait and Wait.time then
+        local pause = queued and 0 or Bridge._glide_positive(Bridge.PATH_GLIDE_START_PAUSE_S, 0)
+        Wait.time(function()
+            Bridge.release_glide_holds(guid, held)
+        end, pause + duration + Bridge._glide_positive(Bridge.GLIDE_HOLD_TAIL_S, 1.0))
     end
     if queued then
         step(1) -- no pause: it carries on from where the last walk ended
@@ -16742,6 +16838,10 @@ end
 ---`_deck_objects` / `_deck_guids` any later would throw away the decks that had
 ---just been loaded.
 function Bridge.reset_session_caches()
+    -- S249: a reset mid-glide releases what the glide held
+    for g in pairs(Bridge._glide_holds or {}) do
+        Bridge.release_glide_holds(g)
+    end
     -- S180 fix round (Q-A): no glide of the last game is still "returning".
     Bridge.reset_returning()
     -- Physical overlays the previous game left drawn. Each of these re-renders

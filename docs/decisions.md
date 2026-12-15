@@ -93,6 +93,29 @@ From card text or the FAQ (recorded because the engine once did otherwise):
   checks at most (a safety stop at `CHARGE_DODGE_SWEEP_CAP`); measured worst 326, about 2 ms in plain Lua. A
   landing that still has no route keeps the old refusal text. The landing rule of 2026-11-15 (no flank landing) is
   unchanged. The executor walks the route, and Hazardous terrain is judged along its legs.
+- **A charge's landing is judged by its base, as the rulebook words it (owner, 2026-12-15: "on par with the
+  rulebook, not our own rulings").** RB p12: the base "does not leave the traced LoS trajectory". The landing is
+  legal when the charger's centre is within its base radius of a traced line: charger's centre to a point of the
+  target's base, with clear line of sight (`Movement.charge_base_on_traced_line`). This replaces the ruling of
+  2026-11-15 (the landing's CENTRE on such a line), which refused landings the text allows. Measured in the
+  owner's online game on 2026-12-15 (Nar'Tak on Mad Jonru, an Abyssal Hybrid 0.37" in front of the target): the
+  landings 35 to 60 degrees round were 0.22" to 0.74" off the nearest clear line with a 0.886" base, and all were
+  refused. With the rule, that position allows landings up to 80 degrees round; 85 and 90 are refused. Two equal
+  0.75" bases in contact: 90 degrees is legal by 0.0014" (the 0.01" slack), 120 is refused. A landing clear of
+  every line (Example 2's flank) is refused as before. An adjusted charge (a route round a blocker, or a landing
+  off every ray through its centre) shows its traced line in white with the lane while the standee glides, for
+  every seat (`Bridge.charge_flash`'s `trace`); the line goes when the glide ends. A refused landing reads "the
+  base would leave the line of sight (a charge cannot flank)", and a blocked Charge button adds ", and going
+  round it would take the base off the line of sight". Do not narrow the landing test back to the centre.
+- **A glide holds the standees beside its route (owner, 2026-12-15: "this movement shouldnt nudge the other
+  unit").** A route may pass another base with no gap (a charge round a blocker does), and standees are loose
+  physics objects: measured, the blocker ended 9 degrees tilted and 0.05" off. While a glide runs, every other
+  unit's standee within 0.3" of the route (rim to rim) is locked, and unlocked when the glide ends, with a timed
+  backstop and a release on session reset (`Bridge.hold_glide_neighbours`). A standee locked before, in a hand or
+  in motion itself is left alone. Measured after: 0.00" off, no tilt. The upright check of 2026-11-29 stays.
+- **A charge refused for leaving the line shows the line of sight there is (owner, 2026-12-15).** The refusal's
+  flash draws one clear traced line in white (`Movement.charge_clear_line`) beside the red lane, so the player
+  sees that sight exists and the base cannot follow it. Only for the "off the line of sight" refusal.
 - **Divine Retribution's attack is an attack** (not a retaliation): attack-damage effects, Counterattack and
   Riposte see it. Card text and FAQ.
 - **An Entrap-controlled unit is "an ally", not one "you own"**: "allies you own" effects skip it. FAQ.

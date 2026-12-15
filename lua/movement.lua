@@ -4316,6 +4316,52 @@ function Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, d
     return false
 end
 
+---S249 (owner: a refused charge must show there IS a line of sight, and that
+---the base cannot follow it): one clear traced line from the charger's centre
+---to the target's base, for the refusal's display. CHARGE_DODGE_POINTS' lines
+---in their order; nil when none is clear. Never throws.
+---@param unit_id string
+---@param target_id string
+---@return table|nil line { O, P }
+function Movement.charge_clear_line(unit_id, target_id)
+    local found = nil
+    pcall(function()
+        local unit, target = State.units[unit_id], State.units[target_id]
+        local ox, oy, oz = Movement.xyz(unit and unit.position)
+        local tx, ty, tz = Movement.xyz(target and target.position)
+        if not (ox and oz and tx and tz) then
+            return
+        end
+        oy = (type(oy) == "number") and oy or 1
+        ty = (type(ty) == "number") and ty or oy
+        local ax, az = tx - ox, tz - oz
+        local alen = math.sqrt(ax * ax + az * az)
+        if alen < 1e-6 then
+            return
+        end
+        local rt = Movement.to_tts(Movement.base_radius_of(target))
+        local rc = Movement.base_radius_of(unit)
+        local nx, nz = -az / alen, ax / alen
+        local origin = { ox, oy, oz }
+        local los_ex = { unit.guid, target.guid }
+        local los_opts = Movement.los_opts_for and Movement.los_opts_for(unit_id, target_id) or nil
+        for _, f in ipairs(Movement.CHARGE_DODGE_POINTS or {}) do
+            local p = { tx + nx * f * rt, ty, tz + nz * f * rt }
+            local los = Movement.has_los(origin, p, los_ex, los_opts)
+            if los and los.clear then
+                local obscured = Terrain
+                    and Terrain.obscuring_blocks_point
+                    and Terrain.obscuring_blocks_point(origin, p, rc)
+                if not obscured then
+                    found = { origin, p }
+                    return
+                end
+            end
+        end
+    end)
+    return found
+end
+
 ---S128: float slack (inches) of Movement.on_charge_trajectory.
 Movement.CHARGE_TRAJECTORY_SLACK = 0.01
 
