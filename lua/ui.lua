@@ -250,6 +250,12 @@ local ENGINE_XML = [[
                 fontSize="14"
                 alignment="MiddleCenter"
                 flexibleWidth="1" />
+            <Panel id="enginePromptModeChargeArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="enginePromptModeChargeArrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="enginePromptModeCharge"
                 text="Charge"
                 onClick="onToggleChargeMode"
@@ -260,6 +266,12 @@ local ENGINE_XML = [[
                 preferredWidth="80"
                 preferredHeight="32"
                 active="false" />
+            <Panel id="enginePromptModeShiftArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="enginePromptModeShiftArrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="enginePromptModeShift"
                 text="Shift"
                 onClick="onToggleShiftMode"
@@ -270,6 +282,12 @@ local ENGINE_XML = [[
                 preferredWidth="80"
                 preferredHeight="32"
                 active="false" />
+            <Panel id="enginePromptBtn1ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="enginePromptBtn1Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="enginePromptBtn1"
                 text=""
                 onClick="onDecisionBtn1"
@@ -280,6 +298,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="32"
                 active="false" />
+            <Panel id="enginePromptBtn2ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="enginePromptBtn2Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="enginePromptBtn2"
                 text=""
                 onClick="onDecisionBtn2"
@@ -290,25 +314,6 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="32"
                 active="false" />
-        </HorizontalLayout>
-    </Panel>
-
-    <!-- S244: the lesson's click tag, beside the HUD panel holding the button
-         the lesson points at (Lesson.hud_tag moves it by offsetXY). A child
-         of engineHud so it moves with the HUD. -->
-    <Panel id="engineLessonClickTag"
-        height="42"
-        width="132"
-        rectAlignment="UpperRight"
-        offsetXY="-686 -150"
-        color="#F0C85A"
-        outline="#141012"
-        active="false">
-        <HorizontalLayout spacing="4" padding="6 6 2 2">
-            <Text id="engineLessonClickTagArrows" text="&gt;&gt;&gt;" color="#141012" fontStyle="Bold"
-                fontSize="18" alignment="MiddleRight" preferredWidth="40" />
-            <Text id="engineLessonClickTagText" text="CLICK" color="#141012" fontStyle="Bold"
-                fontSize="18" alignment="MiddleLeft" flexibleWidth="1" />
         </HorizontalLayout>
     </Panel>
 
@@ -351,6 +356,12 @@ local ENGINE_XML = [[
         padding="6"
         active="false">
         <HorizontalLayout spacing="8">
+            <Panel id="engineSkillsToggleArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillsToggleArrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillsToggle"
                 text="Skills"
                 onClick="onSkillsToggle"
@@ -360,6 +371,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredWidth="140"
                 preferredHeight="30" />
+            <Panel id="engineSkillBtn1ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn1Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn1"
                 text=""
                 onClick="onSkillBtn1Click"
@@ -370,6 +387,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSkillBtn2ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn2Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn2"
                 text=""
                 onClick="onSkillBtn2Click"
@@ -380,6 +403,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSkillBtn3ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn3Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn3"
                 text=""
                 onClick="onSkillBtn3Click"
@@ -390,6 +419,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSkillBtn4ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn4Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn4"
                 text=""
                 onClick="onSkillBtn4Click"
@@ -400,6 +435,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSkillBtn5ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn5Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn5"
                 text=""
                 onClick="onSkillBtn5Click"
@@ -410,6 +451,12 @@ local ENGINE_XML = [[
                 preferredWidth="140"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSkillBtn6ArrowHost" preferredWidth="0" flexibleWidth="0" active="false">
+                <Text id="engineSkillBtn6Arrow" rectAlignment="MiddleCenter" offsetXY="38 30"
+                    text="&#9660;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSkillBtn6"
                 text=""
                 onClick="onSkillBtn6Click"
@@ -740,6 +787,12 @@ local ENGINE_XML = [[
                 fontStyle="Bold"
                 alignment="MiddleCenter"
                 preferredHeight="22" />
+            <Panel id="engineSwiftReactionBtn1ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn1Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn1"
                 text=""
                 onClick="onSwiftReactionBtn1Click"
@@ -749,6 +802,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSwiftReactionBtn2ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn2Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn2"
                 text=""
                 onClick="onSwiftReactionBtn2Click"
@@ -758,6 +817,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSwiftReactionBtn3ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn3Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn3"
                 text=""
                 onClick="onSwiftReactionBtn3Click"
@@ -767,6 +832,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSwiftReactionBtn4ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn4Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn4"
                 text=""
                 onClick="onSwiftReactionBtn4Click"
@@ -776,6 +847,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSwiftReactionBtn5ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn5Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn5"
                 text=""
                 onClick="onSwiftReactionBtn5Click"
@@ -785,6 +862,12 @@ local ENGINE_XML = [[
                 fontSize="13"
                 preferredHeight="30"
                 active="false" />
+            <Panel id="engineSwiftReactionBtn6ArrowHost" preferredHeight="0" flexibleHeight="0" active="false">
+                <Text id="engineSwiftReactionBtn6Arrow" rectAlignment="MiddleLeft" offsetXY="-34 -21"
+                    text="&#9654;" color="#FFD21A"
+                    fontSize="24" fontStyle="Bold" outline="#141012" outlineSize="2 2"
+                    width="34" height="30" alignment="MiddleCenter" raycastTarget="false" />
+            </Panel>
             <Button id="engineSwiftReactionBtn6"
                 text=""
                 onClick="onSwiftReactionBtn6Click"
@@ -1188,109 +1271,125 @@ local ENGINE_XML = [[
     </VerticalLayout>
 </Panel>
 
-<!-- S244: the Lesson's caption bar (bottom centre, above the hand), its
-     foldable step list (left) and its offer box (centre). Hidden until a
-     lesson starts; Lesson.paint writes the texts. ASCII only, and no double
-     hyphen in this comment. -->
-<Panel id="engineLessonCaption"
-    width="900"
-    height="128"
-    rectAlignment="LowerCenter"
-    offsetXY="0 250"
-    color="#141012EE"
-    outline="#F0C85A"
-    outlineSize="2 2"
-    active="false">
-    <Text id="engineLessonCaptionTitle" text="Lesson" color="#F0C85A" fontStyle="Bold" fontSize="24"
-        rectAlignment="UpperLeft" offsetXY="20 -10" width="640" height="34" alignment="MiddleLeft" />
-    <Text id="engineLessonCaptionBody" text="" color="#F4EEE2" fontSize="22"
-        rectAlignment="LowerLeft" offsetXY="20 10" width="700" height="72" alignment="MiddleLeft"
-        horizontalOverflow="Wrap" verticalOverflow="Overflow" />
-    <Button id="engineLessonSkipBtn" text="Skip step" onClick="onLessonSkip"
-        tooltip="Do this step for me and go on"
-        rectAlignment="UpperRight" offsetXY="-14 -12" width="140" height="44"
-        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="17" />
-    <Button id="engineLessonReplayBtn" text="Replay chapter" onClick="onLessonReplay"
-        tooltip="Set the table up again and start this chapter over"
-        rectAlignment="LowerRight" offsetXY="-14 12" width="140" height="44"
-        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="15" />
-</Panel>
-
-<!-- S244: the input picture beside the caption: a drawn mouse whose active
-     part is gold, or a key cap, with one word under it. It tells the kind of
-     input (click, drag, turn the view, wheel, a key) without any reading. -->
-<Panel id="engineLessonInput"
-    width="150"
-    height="128"
-    rectAlignment="LowerCenter"
-    offsetXY="-530 250"
-    color="#141012EE"
-    outline="#F0C85A"
-    outlineSize="2 2"
-    active="false">
-    <Panel id="engineLessonMouse" rectAlignment="UpperCenter" offsetXY="0 -10" width="56" height="78"
-        color="#2A2628" outline="#E8E0D0" outlineSize="2 2">
-        <Panel id="engineLessonMouseL" rectAlignment="UpperLeft" offsetXY="3 -3" width="23" height="32"
-            color="#7A7476" />
-        <Panel id="engineLessonMouseR" rectAlignment="UpperRight" offsetXY="-3 -3" width="23" height="32"
-            color="#7A7476" />
-        <Panel id="engineLessonMouseW" rectAlignment="UpperCenter" offsetXY="0 -8" width="8" height="20"
-            color="#141012" />
-    </Panel>
-    <Panel id="engineLessonKeyBox" rectAlignment="UpperCenter" offsetXY="0 -14" width="84" height="66"
-        color="#F0C85A" outline="#E8E0D0" outlineSize="2 2" active="false">
-        <Text id="engineLessonKey" text="R" color="#141012" fontStyle="Bold" fontSize="36" />
-    </Panel>
-    <Text id="engineLessonInputLabel" text="" color="#F0C85A" fontStyle="Bold" fontSize="17"
-        rectAlignment="LowerCenter" offsetXY="0 6" width="146" height="30" alignment="MiddleCenter" />
-</Panel>
-
+<!-- S244 / S245: the Lesson panel, one column on the left: the current
+     step (what to do, with a picture of the input and Back / Skip / Next),
+     then the foldable step list, the chapters and the controls. Hidden until
+     a lesson starts; Lesson.paint writes the texts. ASCII only, and no
+     double hyphen in this comment. -->
 <Panel id="engineLessonPanel"
-    width="330"
+    width="370"
     height="470"
     rectAlignment="UpperLeft"
-    offsetXY="56 -70"
-    color="#211e1fE6"
-    outline="#F0C85A"
-    outlineSize="2 2"
+    offsetXY="56 -66"
+    color="#17141AF0"
+    outline="#8A7440"
+    outlineSize="1 1"
     active="false">
-    <Text text="LESSONS" color="#F0C85A" fontStyle="Bold" fontSize="19"
-        rectAlignment="UpperLeft" offsetXY="14 -8" width="120" height="28" alignment="MiddleLeft" />
-    <Button id="engineLessonFoldBtn" text="Hide" onClick="onLessonFold" tooltip="Fold or unfold the step list"
-        rectAlignment="UpperRight" offsetXY="-10 -6" width="72" height="32"
-        textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
-    <Panel id="engineLessonBody" rectAlignment="UpperLeft" offsetXY="0 -44" width="330" height="420">
-        <Text id="engineLessonChapterTitle" text="" color="#E8E0D0" fontStyle="Bold" fontSize="16"
-            rectAlignment="UpperLeft" offsetXY="14 0" width="300" height="24" alignment="MiddleLeft" />
-        <Text id="engineLessonSteps" text="" color="#E8E0D0" fontSize="15"
-            rectAlignment="UpperLeft" offsetXY="14 -28" width="300" height="200" alignment="UpperLeft"
+    <Text text="LESSON" color="#C9A443" fontStyle="Bold" fontSize="13"
+        rectAlignment="UpperLeft" offsetXY="14 -6" width="60" height="24" alignment="MiddleLeft" />
+    <Text id="engineLessonChapterTitle" text="" color="#E8E0D0" fontStyle="Bold" fontSize="14"
+        rectAlignment="UpperLeft" offsetXY="76 -6" width="216" height="24" alignment="MiddleLeft" />
+    <Button id="engineLessonFoldBtn" text="Fold" onClick="onLessonFold" tooltip="Fold or unfold this panel"
+        tooltipPosition="Below"
+        rectAlignment="UpperRight" offsetXY="-8 -6" width="62" height="24" fontSize="12"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
+    <Panel id="engineLessonCaption" rectAlignment="UpperLeft" offsetXY="8 -36" width="354" height="196"
+        color="#231F27" outline="#F0C85A" outlineSize="1 1">
+        <Panel id="engineLessonInput" rectAlignment="UpperLeft" offsetXY="8 -8" width="62" height="74"
+            active="false">
+            <Panel id="engineLessonMouse" rectAlignment="UpperCenter" offsetXY="0 0" width="36" height="52"
+                color="#2A2628" outline="#D8D0C0" outlineSize="1 1">
+                <Panel id="engineLessonMouseL" rectAlignment="UpperLeft" offsetXY="2 -2" width="15" height="21"
+                    color="#7A7476" />
+                <Panel id="engineLessonMouseR" rectAlignment="UpperRight" offsetXY="-2 -2" width="15" height="21"
+                    color="#7A7476" />
+                <Panel id="engineLessonMouseW" rectAlignment="UpperCenter" offsetXY="0 -5" width="6" height="13"
+                    color="#141012" />
+            </Panel>
+            <Panel id="engineLessonKeyBox" rectAlignment="UpperCenter" offsetXY="0 -4" width="54" height="44"
+                color="#F0C85A" outline="#D8D0C0" outlineSize="1 1" active="false">
+                <Text id="engineLessonKey" text="R" color="#141012" fontStyle="Bold" fontSize="24" />
+            </Panel>
+            <Text id="engineLessonInputLabel" text="" color="#C9A443" fontStyle="Bold" fontSize="11"
+                rectAlignment="LowerCenter" offsetXY="0 0" width="70" height="18" alignment="MiddleCenter" />
+        </Panel>
+        <Text id="engineLessonCaptionTitle" text="Lesson" color="#F0C85A" fontStyle="Bold" fontSize="18"
+            rectAlignment="UpperLeft" offsetXY="80 -8" width="264" height="26" alignment="MiddleLeft" />
+        <Text id="engineLessonCaptionBody" text="" color="#F4EEE2" fontSize="15"
+            rectAlignment="UpperLeft" offsetXY="80 -36" width="264" height="96" alignment="UpperLeft"
             horizontalOverflow="Wrap" verticalOverflow="Overflow" />
-        <VerticalLayout rectAlignment="UpperLeft" offsetXY="10 -232" width="310" height="140" spacing="1"
-            childForceExpandHeight="true">
-            <Button id="engineLessonCh0" text="0 The table" onClick="onLessonCh0" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh1" text="1 Setup" onClick="onLessonCh1" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh2" text="2 Deploy" onClick="onLessonCh2" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh3" text="3 Your activation" onClick="onLessonCh3" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh4" text="4 Charge and position" onClick="onLessonCh4" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh5" text="5 Cards" onClick="onLessonCh5" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh6" text="6 End of round" onClick="onLessonCh6" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-            <Button id="engineLessonCh7" text="7 Your first game" onClick="onLessonCh7" fontSize="13"
-                textColor="#E8E0D0" colors="#2E2829|#4A4446|#3A3537|#2E282988" />
-        </VerticalLayout>
+        <Text id="engineLessonNote" text="" color="#9CD0FF" fontSize="13" fontStyle="Italic"
+            rectAlignment="LowerLeft" offsetXY="10 40" width="336" height="20" alignment="MiddleLeft"
+            horizontalOverflow="Wrap" verticalOverflow="Overflow" />
+        <Button id="engineLessonBackBtn" text="Back" onClick="onLessonBack"
+            tooltip="Go back one step" tooltipPosition="Below"
+            rectAlignment="LowerLeft" offsetXY="8 8" width="70" height="28" fontSize="13"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
+        <Button id="engineLessonSkipBtn" text="Skip step" onClick="onLessonSkip"
+            tooltip="Do this step for me and go on" tooltipPosition="Below"
+            rectAlignment="LowerLeft" offsetXY="84 8" width="92" height="28" fontSize="13"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
+        <Button id="engineLessonNextBtn" text="Next" onClick="onLessonNext"
+            rectAlignment="LowerRight" offsetXY="-8 8" width="150" height="28" fontSize="14" fontStyle="Bold"
+            textColor="#141012" colors="#F0C85A|#F6D77E|#C9A443|#F0C85A88" active="false" />
+    </Panel>
+    <Panel id="engineLessonBody" rectAlignment="UpperLeft" offsetXY="0 -240" width="370" height="226">
+        <Text id="engineLessonStep1" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 0" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep2" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -18" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep3" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -36" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep4" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -54" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep5" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -72" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep6" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -90" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep7" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -108" width="342" height="18" alignment="MiddleLeft" />
+        <Text id="engineLessonStep8" text="" color="#B8B0A4" fontSize="13"
+            rectAlignment="UpperLeft" offsetXY="14 -126" width="342" height="18" alignment="MiddleLeft" />
+        <HorizontalLayout rectAlignment="LowerLeft" offsetXY="10 42" width="350" height="26" spacing="3"
+            childForceExpandWidth="true">
+            <Text text="Chapter" color="#9A9288" fontSize="12" alignment="MiddleLeft" preferredWidth="58" />
+            <Button id="engineLessonCh0" text="0" onClick="onLessonCh0" fontSize="13"
+                fontStyle="Bold" tooltip="The table" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh1" text="1" onClick="onLessonCh1" fontSize="13"
+                fontStyle="Bold" tooltip="Setup" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh2" text="2" onClick="onLessonCh2" fontSize="13"
+                fontStyle="Bold" tooltip="Deploy" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh3" text="3" onClick="onLessonCh3" fontSize="13"
+                fontStyle="Bold" tooltip="Your activation" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh4" text="4" onClick="onLessonCh4" fontSize="13"
+                fontStyle="Bold" tooltip="Charge and position" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh5" text="5" onClick="onLessonCh5" fontSize="13"
+                fontStyle="Bold" tooltip="Cards" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh6" text="6" onClick="onLessonCh6" fontSize="13"
+                fontStyle="Bold" tooltip="End of round" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+            <Button id="engineLessonCh7" text="7" onClick="onLessonCh7" fontSize="13"
+                fontStyle="Bold" tooltip="Your first game" tooltipPosition="Below"
+                textColor="#D8D0C0" colors="#2A262C|#4A444E|#37323A|#2A262C88" />
+        </HorizontalLayout>
+        <Button id="engineLessonReplayBtn" text="Replay chapter" onClick="onLessonReplay"
+            tooltip="Set the table up again and start this chapter over" tooltipPosition="Above"
+            rectAlignment="LowerLeft" offsetXY="10 8" width="124" height="26" fontSize="12"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
         <Button id="engineLessonVoiceBtn" text="Voice: on" onClick="onLessonVoice" tooltip="The spoken captions"
-            rectAlignment="LowerLeft" offsetXY="10 6" width="120" height="34"
-            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
+            tooltipPosition="Above"
+            rectAlignment="LowerCenter" offsetXY="22 8" width="96" height="26" fontSize="12"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
         <Button id="engineLessonExitBtn" text="Leave lesson" onClick="onLessonExit"
-            tooltip="End the lesson; the game goes on against the Easy bot"
-            rectAlignment="LowerRight" offsetXY="-10 6" width="150" height="34"
-            textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontSize="14" />
+            tooltip="End the lesson; the game goes on against the Easy bot" tooltipPosition="Above"
+            rectAlignment="LowerRight" offsetXY="-10 8" width="114" height="26" fontSize="12"
+            textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
     </Panel>
 </Panel>
 

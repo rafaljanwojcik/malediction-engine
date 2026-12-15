@@ -419,12 +419,31 @@ do
 
     ---Stage card `name` of `pk` (a unit card or the seeker card): dropped on
     ---the table at its deploy point. The Confirm is its own action.
+    ---Where a card `pk` pays for is put down: the next free place of its card
+    ---row below the battlefield ({x, y, z}); the deploy point when the row
+    ---cannot be read.
+    function H.stage_spot(pk, card_guid, name)
+        local t = nil
+        if Bridge and Bridge._deployed_card_target then
+            local ok, r = pcall(Bridge._deployed_card_target, pk, card_guid)
+            t = ok and r or nil
+        end
+        if type(t) == "table" and t.x and t.z then
+            return { t.x, t.y or 1.1, t.z }
+        end
+        return name and H.deploy_point(pk, name) or nil
+    end
+
     function L.stage(pk, name, paced)
         if H.deploy_confirm_up() then
             return
         end
         local card = H.card_obj(pk, name)
-        local at = H.deploy_point(pk, name)
+        local guid = nil
+        pcall(function()
+            guid = card.getGUID()
+        end)
+        local at = card and H.stage_spot(pk, guid, name)
         if not (card and at) then
             return
         end

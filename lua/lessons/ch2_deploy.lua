@@ -60,14 +60,25 @@ do
         L.hud_flash("enginePlayerInfo")
     end
 
+    ---One view for the whole of paying and placing: the human's half of the
+    ---table (the corner, the card row below the battlefield, the trays).
+    local function deploy_cam()
+        local yaw = H.seat_yaw() or 0
+        local f = (yaw > 90 and yaw < 270) and 1 or -1
+        return { position = { x = 0, y = 1, z = 10 * f }, pitch = 62, yaw = yaw, distance = 34 }
+    end
+
     local function stage_step(id, title, caption, name_fn, card_fn, extra)
         local s = {
             id = id,
             title = title,
             caption = caption,
             input = "ldrag",
+            camera = deploy_cam,
+            -- The card goes on the card row BELOW the battlefield (owner,
+            -- 2026-12-15); only the model goes into the deployment zone.
             point = function()
-                return point_at(H.deploy_point(L.SEAT, name_fn()))
+                return point_at(H.stage_spot(L.SEAT, card_fn()))
             end,
             allow = { { kind = "pickup", test = guid_is(card_fn) } },
             expect = { check = H.deploy_confirm_up },
@@ -115,6 +126,7 @@ do
             id = id,
             title = title,
             caption = caption,
+            camera = deploy_cam,
             point = function()
                 return point_at(H.deploy_point(L.SEAT, name_fn()))
             end,
@@ -168,8 +180,8 @@ do
             stage_step(
                 "stage_seeker",
                 "Pay for your seeker",
-                "Blue holds the initiative and lets you deploy first. Units\n"
-                    .. "cost echo, what you pay with. Drag your seeker's card.",
+                "Units cost echo, what you pay with. Drag your seeker's card\n"
+                    .. "onto the marked spot below the battlefield.",
                 seeker_name,
                 seeker_card,
                 {
@@ -181,7 +193,7 @@ do
                     -- The seeker card lies on the table (its Seeker zone): the
                     -- arrow marks it, the ring marks where it goes.
                     drag = function()
-                        local p = H.deploy_point(L.SEAT, seeker_name())
+                        local p = H.stage_spot(L.SEAT, seeker_card())
                         return { piece = seeker_card(), to = p and { p[1], p[3] } }
                     end,
                 }
@@ -190,7 +202,8 @@ do
             stage_step(
                 "stage_knight",
                 "Pay for a unit",
-                "Now a unit from your hand: Knight of Astaris, cost 5.\nDrag the glowing card onto the marked spot.",
+                "Now a unit from your hand: Knight of Astaris, cost 5.\n"
+                    .. "Drag the glowing card onto the marked spot below the battlefield.",
                 function()
                     return L.CARDS.red_unit
                 end,

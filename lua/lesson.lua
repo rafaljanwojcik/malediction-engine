@@ -865,6 +865,9 @@ do
             pcall(function()
                 die_obj.setValue(v)
             end)
+            if owner == Lesson.SEAT and Lesson.mode == "teach" then
+                Lesson.note("Lesson die: turned to " .. tostring(v) .. ", so every lesson plays the same.", 7)
+            end
         else
             v = raw
         end
@@ -1128,6 +1131,13 @@ do
         local word = Lesson._incidental(d)
         local paced = Lesson.mode == "teach"
         local delay = paced and Lesson.PACE_S or (word and Lesson.FF_STEP_S or Lesson.UNPLANNED_FF_S)
+        if paced and word and Lesson.decision_seat(d) == Lesson.SEAT then
+            -- The lesson presses a button of the HUMAN's prompt: it says so
+            -- first and takes its time (owner, 2026-12-15: "why are buttons
+            -- being pressed for me").
+            delay = Lesson.HUMAN_PACE_S
+            Lesson.note(Lesson.AUTO_NOTE[d.type] or Lesson.AUTO_NOTE.default, delay + 2.5)
+        end
         local tries = 0
         local function try()
             if State.pending_decision ~= d or (Lesson.mode ~= "teach" and Lesson.mode ~= "ff") then
@@ -1158,6 +1168,41 @@ do
             end
         end
         Lesson._after(delay, try)
+    end
+
+    ---Seconds the human's own prompt stays up before the lesson answers it.
+    Lesson.HUMAN_PACE_S = 3
+    ---What the lesson says when it answers a prompt of the human seat.
+    Lesson.AUTO_NOTE = {
+        default = "The lesson answers this question for you.",
+        mulligan = "The lesson keeps this hand for you.",
+        deploy_order = "The lesson answers for you: you deploy first.",
+        action_first_activator = "The lesson answers for you: Blue acts first.",
+        retaliation_offer = "The lesson answers for you: strike back.",
+        swift_reaction = "The lesson passes on a reaction for you.",
+        proactive_swift_window = "The lesson passes on a reaction for you.",
+        andravons_protection = "The lesson declines this reaction for you.",
+        die_roll = "The lesson rolls this die for you.",
+        setup_bid_tiebreak_roll = "The lesson rolls this die for you.",
+        deploy_equip_select = "The lesson answers for you: done equipping.",
+        deploy_select = "The lesson answers for you: nothing more to deploy.",
+        deployment_zone_choice = "The lesson picks your corner for you.",
+        setup_bid_choice = "The lesson takes the corner choice for you.",
+    }
+
+    ---One line under the caption for `secs` seconds (what the lesson itself
+    ---just did, or is about to do).
+    function Lesson.note(text, secs)
+        Lesson._note = text
+        Lesson._set("engineLessonNote", "text", text or "")
+        if text ~= nil then
+            Lesson._after(secs or 4, function()
+                if Lesson._note == text then
+                    Lesson._note = nil
+                    Lesson._set("engineLessonNote", "text", "")
+                end
+            end)
+        end
     end
 
     ---Is `d` the human seat's prompt of a type the current chapter lists in
@@ -1343,7 +1388,7 @@ do
         end
         local e = step.expect
         if e == nil then
-            return step.watch ~= nil
+            return step.watch ~= nil or step.confirm ~= nil
         end
         if Lesson._one_met(e, cur, cur.matched) then
             return true
@@ -1362,9 +1407,103 @@ do
         if not Lesson.on or cur == nil or cur.leaving or cur.held then
             return
         end
-        if Lesson._satisfied(cur) then
+        local done = Lesson._satisfied(cur)
+        -- A step with `confirm` waits for the player's Next ("free": Next is
+        -- there from the start; "after": once the task is done). Owner,
+        -- 2026-12-15: a step that only shows something must not move on by
+        -- itself. A fast-forward and Skip step do not wait.
+        if cur.step.confirm and Lesson.mode == "teach" and not cur.confirmed then
+            if done and not cur.shown_done then
+                cur.shown_done = true
+                cur.has_task = cur.step.expect ~= nil
+                if cur.has_task then
+                    Lesson._ptr("clear", "point")
+                    Lesson._ptr("clear", "drag")
+                    Lesson._ptr("clear", "highlight")
+                    Lesson._ptr("clear", "hud")
+                    Lesson.hud_tag(nil)
+                end
+                Lesson.paint()
+            end
+            return
+        end
+        if done then
             Lesson._leave(cur)
         end
+    end
+
+    ---The Next button: go on from a `confirm` step (doing its task first, as
+    ---Skip step would, when it is not done yet).
+    function Lesson.next()
+        local cur = Lesson._cur
+        if not Lesson.on or cur == nil or Lesson.mode ~= "teach" or not cur.step.confirm then
+            return false
+        end
+        cur.confirmed = true
+        if not Lesson._satisfied(cur) then
+            cur.did = true
+            Lesson._drive(cur.step.do_it, cur.ctx)
+        end
+        Lesson._check()
+        return true
+    end
+
+    ---A step that changes nothing in the game (the table-handling steps of
+    ---chapter 0, a "look here" step): going back over it needs no new table.
+    function Lesson.stateless(step)
+        return step ~= nil and step.watch == nil and (step.ff == false or step.confirm == "free")
+    end
+
+    ---The Back button: the previous step again. Over a stateless step at
+    ---once; otherwise the table is set up again and played forward to it.
+    function Lesson.back()
+        if not Lesson.on then
+            return false
+        end
+        local ch_i = Lesson.chapter
+        local st_i
+        local ch = Lesson.CHAPTERS[ch_i or -1]
+        if ch == nil then
+            return false
+        end
+        if Lesson.mode == "end" then
+            st_i = #ch.steps
+        elseif Lesson.mode == "teach" and Lesson._cur ~= nil then
+            st_i = Lesson.step_i - 1
+        else
+            return false
+        end
+        if st_i < 1 then
+            repeat
+                ch_i = ch_i - 1
+                ch = Lesson.CHAPTERS[ch_i]
+            until ch_i < 0 or (ch ~= nil and ch.written)
+            if ch_i < 0 then
+                return false
+            end
+            st_i = #ch.steps
+        elseif Lesson.mode == "teach" and Lesson.stateless(ch.steps[st_i]) then
+            local cur = Lesson._cur
+            cur.leaving = true
+            if cur.step.on_exit then
+                pcall(cur.step.on_exit, cur.ctx)
+            end
+            Lesson._forced = {}
+            Lesson._unlock_pieces()
+            Lesson._expire_refused(true)
+            Lesson._ptr("clear")
+            Lesson.hud_tag(nil)
+            Lesson._cur = nil
+            local done = Lesson._done[ch_i]
+            if done then
+                done[ch.steps[st_i].id] = nil
+            end
+            Lesson.step_i = st_i
+            Lesson._enter()
+            return true
+        end
+        Lesson.start(Lesson.human_player(), ch_i, st_i)
+        return true
     end
 
     ---The context handed to a step's functions.
@@ -1407,6 +1546,33 @@ do
         local step = ch and ch.steps[Lesson.step_i]
         if step == nil then
             Lesson._finish_chapter()
+            return
+        end
+        if
+            Lesson.mode == "ff"
+            and Lesson.target_step
+            and Lesson.chapter == Lesson.target
+            and Lesson.step_i >= Lesson.target_step
+        then
+            -- Back's target step is reached: teach from here, once the table
+            -- has settled.
+            Lesson._cur = nil
+            local run = Lesson._run
+            local function go()
+                if Lesson._run ~= run or Lesson.mode ~= "ff" then
+                    return
+                end
+                Lesson.target_step = nil
+                Lesson.mode = "teach"
+                if ch.on_start then
+                    pcall(ch.on_start, Lesson._ctx(ch, nil))
+                end
+                Lesson.paint()
+                Lesson._enter()
+            end
+            Lesson._await(function()
+                return Lesson.H.calm()
+            end, go, Lesson.SETTLE_TIMEOUT_S, go)
             return
         end
         local cur = { ch = ch, step = step, elapsed = 0, did = false }
@@ -1520,6 +1686,7 @@ do
         end
         cur.skip_wanted = false
         cur.did = true
+        cur.confirmed = true
         local ok = Lesson._drive(cur.step.do_it, cur.ctx)
         Lesson._check()
         return ok
@@ -1623,7 +1790,7 @@ do
         end
         Lesson.chapter = i
         Lesson.step_i = 1
-        if ch.written and i == Lesson.target then
+        if ch.written and i == Lesson.target and not Lesson.target_step then
             Lesson.mode = "teach"
             if ch.on_start then
                 pcall(ch.on_start, Lesson._ctx(ch, nil))
@@ -1749,8 +1916,11 @@ do
     ---fast-forward to `chapter`.
     ---@param player userdata|nil the Player who pressed the button
     ---@param chapter integer|nil
-    function Lesson.start(player, chapter)
+    function Lesson.start(player, chapter, step)
         chapter = Lesson.next_written(chapter or 0) or 0
+        ---Back: the step of `chapter` to teach from (the steps before it are
+        ---played forward by script).
+        Lesson.target_step = (type(step) == "number" and step > 1) and step or nil
         local colour = nil
         pcall(function()
             colour = player and player.color
@@ -1773,6 +1943,7 @@ do
         Lesson._restarting = false
         Lesson._run = (Lesson._run or 0) + 1
         Lesson._reset_run()
+        Lesson.last_camera = nil
         Lesson.on = true
         Lesson.mode = "boot"
         Lesson.target = chapter
@@ -1797,7 +1968,7 @@ do
             end,
             function()
                 Lesson._swift_prompts_off()
-                Lesson.mode = (chapter == 0) and "teach" or "ff"
+                Lesson.mode = (chapter == 0 and not Lesson.target_step) and "teach" or "ff"
                 Lesson._begin_chapter(0)
             end,
             Lesson.BOOT_TIMEOUT_S,
@@ -2092,7 +2263,7 @@ do
         elseif kind == "hud" then
             local id = Lesson._v(spec.id, ctx)
             Lesson._ptr("hud", id, spec.opts)
-            Lesson.hud_tag(id, spec.tag)
+            Lesson.hud_tag(id)
         elseif kind == "hand_card" then
             local g = Lesson._v(spec.guid, ctx)
             if g then
@@ -2106,23 +2277,33 @@ do
         end
     end
 
-    ---The ">>> CLICK" tag (engineLessonClickTag, a child of engineHud, ui.lua)
-    ---beside the HUD panel holding the pointed button, and the gold outline
-    ---pulse on that panel: [panel id] = tag offsetXY inside engineHud. A
-    ---button id maps to its panel by prefix (Lesson.hud_panel_of).
+    ---The HUD panels a pointed button may sit in (a button id maps to its
+    ---panel by prefix, Lesson.hud_panel_of).
     Lesson.HUD_TAG_AT = {
-        enginePrompt = "-686 -150",
-        engineSkills = "-686 -206",
-        engineSpellPick = "-336 -302",
-        engineDiscardPick = "-336 -302",
-        engineSwiftReaction = "-336 -302",
-        enginePlayerInfo = "-526 -76",
+        enginePrompt = true,
+        engineSkills = true,
+        engineSpellPick = true,
+        engineDiscardPick = true,
+        engineSwiftReaction = true,
+        enginePlayerInfo = true,
     }
     Lesson.HUD_PULSE_COLORS = { "#FFD700", "#FFFFFF" }
-    ---The pointed button's colours (two, alternating with the pulse) and the
-    ---fallback when its own could not be read.
-    Lesson.HUD_BTN_GOLD = { "#FFD700|#FFE866|#C8A000|#FFD70088", "#FFF4B0|#FFFFFF|#C8A000|#FFF4B088" }
+    ---The pointed button's colours: two close golds, swapped slowly (owner,
+    ---2026-12-15: the gold / white blink was distracting), and the fallback
+    ---when its own could not be read.
+    Lesson.HUD_BTN_GOLD = { "#E9BE4A|#F6D77E|#C9A443|#E9BE4A88", "#F5D062|#F6D77E|#C9A443|#F5D06288" }
     Lesson.HUD_BTN_PLAIN = "#2d5a27|#3d7a37|#1d4a17|#2d5a2788"
+    ---The small arrow at the pointed button (a Text "<id>Arrow" in a zero-size
+    ---panel "<id>ArrowHost" just before the button, ui.lua): its two resting offsets, by the side it sits on.
+    Lesson.HUD_ARROW_AT = { top = { "38 30", "38 36" }, left = { "-34 -21", "-40 -21" } }
+
+    ---Which side of button `id` its arrow sits on.
+    function Lesson.hud_arrow_side(id)
+        if string.sub(id, 1, 22) == "engineSwiftReactionBtn" then
+            return "left"
+        end
+        return "top"
+    end
 
     ---The HUD panel an element id belongs to (the longest prefix that names a
     ---panel of HUD_TAG_AT), or nil.
@@ -2139,21 +2320,16 @@ do
         return best
     end
 
-    ---Show the tag (">>> " and `label`, default "CLICK": the arrows are
-    ---static XML, no ">" is ever written at run time) beside `id`'s panel and
-    ---pulse that panel's outline; nil hides the tag and gives the panel its
-    ---outline back.
-    function Lesson.hud_tag(id, label)
+    ---Mark HUD button `id` as the one to press: the button itself turns
+    ---gold and a small arrow points at it. Nothing else changes (no tag, no
+    ---panel outline). nil gives the last marked button its own look back.
+    function Lesson.hud_tag(id)
         local panel = Lesson.hud_panel_of(id)
-        local was = Lesson._tag_panel
-        -- The pointed BUTTON itself turns gold (seen live 2026-12-15: the tag
-        -- sits at the panel's left end, the button at its right end, with a
-        -- second button beside it). Its own colours come back when the
-        -- pointer leaves it.
         local wb = Lesson._tag_btn
         if wb and wb.id ~= id then
             Lesson._set(wb.id, "colors", wb.colors or Lesson.HUD_BTN_PLAIN)
             Lesson._set(wb.id, "textColor", wb.text or "#FFFFFF")
+            Lesson._set(wb.id .. "ArrowHost", "active", "false")
             Lesson._tag_btn = nil
         end
         if panel ~= nil and id ~= panel and Lesson._tag_btn == nil then
@@ -2162,42 +2338,24 @@ do
                 colors = UI.getAttribute(id, "colors")
                 text = UI.getAttribute(id, "textColor")
             end)
-            Lesson._tag_btn = { id = id, colors = colors, text = text }
+            Lesson._tag_btn = { id = id, colors = colors, text = text, phase = 0, side = Lesson.hud_arrow_side(id) }
             Lesson._set(id, "colors", Lesson.HUD_BTN_GOLD[1])
             Lesson._set(id, "textColor", "#141012")
+            Lesson._set(id .. "Arrow", "offsetXY", Lesson.HUD_ARROW_AT[Lesson._tag_btn.side][1])
+            Lesson._set(id .. "ArrowHost", "active", "true")
         end
-        if was and was.id ~= panel then
-            Lesson._set(was.id, "outline", was.outline or "#4a4a6a")
-            Lesson._tag_panel = nil
-        end
-        if panel == nil then
-            Lesson._set("engineLessonClickTag", "active", "false")
-            return
-        end
-        if Lesson._tag_panel == nil then
-            local outline = nil
-            pcall(function()
-                outline = UI.getAttribute(panel, "outline")
-            end)
-            Lesson._tag_panel = { id = panel, outline = outline, phase = 0 }
-        end
-        Lesson._set("engineLessonClickTag", "offsetXY", Lesson.HUD_TAG_AT[panel])
-        Lesson._set("engineLessonClickTagText", "text", label or "CLICK")
-        Lesson._set("engineLessonClickTag", "active", "true")
-        Lesson._set(panel, "outline", Lesson.HUD_PULSE_COLORS[1])
     end
 
-    ---The poll's pulse: the tagged panel's outline alternates gold / white;
-    ---a flashed panel (Lesson.hud_flash) alternates a few times, then gets
-    ---its outline back.
+    ---The poll's slow pulse: the arrow steps between its two offsets, the
+    ---button between two close golds at half that pace; a flashed panel
+    ---(Lesson.hud_flash) alternates a few times, then gets its outline back.
     function Lesson._pulse_tick()
-        local t = Lesson._tag_panel
-        if t ~= nil then
-            t.phase = (t.phase or 0) + 1
-            Lesson._set(t.id, "outline", Lesson.HUD_PULSE_COLORS[(t.phase % 2) + 1])
-            local tb = Lesson._tag_btn
-            if tb ~= nil then
-                Lesson._set(tb.id, "colors", Lesson.HUD_BTN_GOLD[(t.phase % 2) + 1])
+        local tb = Lesson._tag_btn
+        if tb ~= nil then
+            tb.phase = (tb.phase or 0) + 1
+            Lesson._set(tb.id .. "Arrow", "offsetXY", Lesson.HUD_ARROW_AT[tb.side][(tb.phase % 2) + 1])
+            if tb.phase % 2 == 0 then
+                Lesson._set(tb.id, "colors", Lesson.HUD_BTN_GOLD[(math.floor(tb.phase / 2) % 2) + 1])
             end
         end
         local f = Lesson._flash
@@ -2230,6 +2388,29 @@ do
         Lesson._set(id, "outline", Lesson.HUD_PULSE_COLORS[1])
     end
 
+    ---Does the framing `old` already show what `new` would frame? The same
+    ---direction, `new`'s point well inside `old`'s field, and not much closer
+    ---or wider.
+    function Lesson.camera_covers(old, new)
+        if type(old) ~= "table" or type(new) ~= "table" then
+            return false
+        end
+        local ok, yes = pcall(function()
+            local op, np = old.position, new.position
+            local od, nd = tonumber(old.distance), tonumber(new.distance)
+            if not (op and np and od and nd) then
+                return false
+            end
+            if math.abs((old.yaw or 0) - (new.yaw or 0)) > 10 or math.abs((old.pitch or 0) - (new.pitch or 0)) > 15 then
+                return false
+            end
+            local dx = (op.x or op[1]) - (np.x or np[1])
+            local dz = (op.z or op[3]) - (np.z or np[3])
+            return math.sqrt(dx * dx + dz * dz) <= 0.22 * od and nd <= od * 1.1 and nd >= od * 0.55
+        end)
+        return ok and yes or false
+    end
+
     ---Frame the step: Player.lookAt on the human's seat. A camera that does not
     ---move (the chat box has focus) is no error.
     function Lesson._camera(cam, ctx)
@@ -2239,6 +2420,11 @@ do
         local ok, c = pcall(Lesson._v, cam, ctx)
         local pl = Lesson.human_player()
         if ok and type(c) == "table" and pl ~= nil then
+            -- A view that already shows the new target stays where it is
+            -- (owner, 2026-12-15: the view jumped at every step).
+            if Lesson.camera_covers(Lesson.last_camera, c) then
+                return
+            end
             -- The last framing asked for (read by the walkthrough capture driver).
             Lesson.last_camera = c
             pcall(function()
@@ -2266,16 +2452,17 @@ do
     -- engineLessonOffer)
     -- =====================================================================
 
-    Lesson.MAX_LIST_STEPS = 10
+    Lesson.MAX_LIST_STEPS = 8
+    Lesson.GOLD = "#F0C85A"
+    Lesson.GREEN = "#7FD88A"
 
     function Lesson.show_panels(on)
-        Lesson._set("engineLessonCaption", "active", on and "true" or "false")
-        if not on then
-            Lesson._set("engineLessonInput", "active", "false")
-        end
         Lesson._set("engineLessonPanel", "active", on and "true" or "false")
         if on then
             Lesson.paint_fold()
+        else
+            Lesson._set("engineLessonInput", "active", "false")
+            Lesson.note(nil)
         end
     end
 
@@ -2289,7 +2476,7 @@ do
             body = "Setting up chapter " .. tostring(Lesson.target or 0) .. ": " .. tostring(ch and ch.title or "")
         elseif cur and Lesson.mode == "teach" then
             title = cur.step.title or ""
-            body = cur.step.caption or ""
+            body = (cur.shown_done and cur.step.done_caption) or cur.step.caption or ""
         elseif Lesson.mode == "end" then
             title = "Lesson complete"
             local done_ch = Lesson.CHAPTERS[Lesson.chapter or -1]
@@ -2299,10 +2486,42 @@ do
         if text then
             body = text
         end
+        -- The caption column is narrow: the text wraps by itself.
+        body = string.gsub(body, "\n", " ")
         Lesson._set("engineLessonCaptionTitle", "text", title)
         Lesson._set("engineLessonCaptionBody", "text", body)
         Lesson.paint_input(cur and Lesson.mode == "teach" and Lesson.input_of(cur) or nil)
+        Lesson.paint_next()
         Lesson.paint_list()
+    end
+
+    ---Is the current step's task done and waiting for Next (the green state)?
+    function Lesson.done_waiting()
+        local cur = Lesson._cur
+        return cur ~= nil and Lesson.mode == "teach" and cur.shown_done == true and cur.has_task == true
+    end
+
+    ---The Next button (only on a `confirm` step), the title's colour (gold;
+    ---green once the task is done) and Back.
+    function Lesson.paint_next()
+        local cur = Lesson._cur
+        local c = cur and Lesson.mode == "teach" and cur.step.confirm or nil
+        local green = Lesson.done_waiting()
+        local show = c == "free" or (c == "after" and cur.shown_done == true)
+        Lesson._set("engineLessonNextBtn", "active", show and "true" or "false")
+        Lesson._set(
+            "engineLessonNextBtn",
+            "colors",
+            green and "#7FD88A|#A5E8AD|#5CB868|#7FD88A88" or "#F0C85A|#F6D77E|#C9A443|#F0C85A88"
+        )
+        local hue = green and Lesson.GREEN or Lesson.GOLD
+        Lesson._set("engineLessonCaptionTitle", "color", hue)
+        Lesson._set("engineLessonCaption", "outline", hue)
+        local can_back = Lesson.mode == "end" or (Lesson.mode == "teach" and cur ~= nil)
+        if can_back and Lesson.chapter == 0 and Lesson.mode == "teach" and Lesson.step_i <= 1 then
+            can_back = false
+        end
+        Lesson._set("engineLessonBackBtn", "interactable", can_back and "true" or "false")
     end
 
     ---The kind of input a step asks for, for the picture beside the caption:
@@ -2329,9 +2548,9 @@ do
     Lesson.INPUT_LABEL = {
         lclick = "CLICK",
         ldrag = "DRAG",
-        rdrag = "HOLD + MOVE",
+        rdrag = "TURN",
         wheel = "WHEEL",
-        hover = "POINT AT IT",
+        hover = "LOOK",
         watch = "WATCH",
     }
 
@@ -2417,16 +2636,18 @@ do
     Lesson.AUTO_CAMERA_DISTANCE = 16
     Lesson.AUTO_CAMERA_BACK = 3.5
 
-    ---The step list of the current chapter: ticks, the marker, the rest.
-    ---@return string
-    function Lesson.list_text()
+    ---The step list of the current chapter, a window of MAX_LIST_STEPS rows
+    ---round the current step: { text, colour } each. Done steps are green,
+    ---the current one gold (green once its task is done), the rest grey.
+    ---@return table[]
+    function Lesson.list_rows()
         if Lesson.mode == "boot" or Lesson.mode == "ff" then
-            return "Preparing..."
+            return { { "Preparing the table...", "#B8B0A4" } }
         end
         local i = (Lesson.mode == "teach" or Lesson.mode == "end") and Lesson.chapter or Lesson.target
         local ch = i and Lesson.CHAPTERS[i]
         if ch == nil then
-            return ""
+            return {}
         end
         local done = Lesson._done[i] or {}
         local all = {}
@@ -2434,31 +2655,35 @@ do
         local cur = Lesson._cur
         for _, s in ipairs(ch.steps) do
             if s.ff ~= false or ch.written then
-                local mark = "   "
-                if done[s.id] then
-                    mark = "[x] "
-                elseif cur and cur.step == s then
-                    mark = ">  "
+                local name = tostring(s.title or s.id)
+                if cur and cur.step == s then
                     at = #all + 1
+                    all[#all + 1] = { ">  " .. name, Lesson.done_waiting() and Lesson.GREEN or Lesson.GOLD }
+                elseif done[s.id] then
+                    all[#all + 1] = { "+  " .. name, "#6FB87A" }
+                else
+                    all[#all + 1] = { "    " .. name, "#B8B0A4" }
                 end
-                all[#all + 1] = mark .. tostring(s.title or s.id)
             end
         end
-        -- A long chapter shows a window around the current step.
         local max = Lesson.MAX_LIST_STEPS
         local first = 1
         if #all > max then
             first = math.max(1, math.min(at - 3, #all - max + 1))
         end
-        local lines = {}
-        if first > 1 then
-            lines[#lines + 1] = "   ..."
-        end
+        local rows = {}
         for k = first, math.min(#all, first + max - 1) do
-            lines[#lines + 1] = all[k]
+            rows[#rows + 1] = all[k]
         end
-        if first + max - 1 < #all then
-            lines[#lines + 1] = "   ..."
+        return rows
+    end
+
+    ---The list as plain text (one row per line).
+    ---@return string
+    function Lesson.list_text()
+        local lines = {}
+        for _, r in ipairs(Lesson.list_rows()) do
+            lines[#lines + 1] = r[1]
         end
         return table.concat(lines, "\n")
     end
@@ -2471,28 +2696,37 @@ do
         Lesson._set(
             "engineLessonChapterTitle",
             "text",
-            "Chapter " .. tostring(i or 0) .. ": " .. tostring(Lesson.CHAPTER_TITLES[i or 0] or "")
+            tostring(i or 0) .. ": " .. tostring(Lesson.CHAPTER_TITLES[i or 0] or "")
         )
-        Lesson._set("engineLessonSteps", "text", Lesson.list_text())
+        local rows = Lesson.list_rows()
+        for k = 1, Lesson.MAX_LIST_STEPS do
+            local r = rows[k]
+            Lesson._set("engineLessonStep" .. k, "text", r and r[1] or "")
+            Lesson._set("engineLessonStep" .. k, "color", r and r[2] or "#B8B0A4")
+        end
         for k = 0, Lesson.LAST_CHAPTER do
             local ch = Lesson.CHAPTERS[k]
             local written = ch ~= nil and ch.written == true
-            local label = tostring(k) .. " " .. tostring(Lesson.CHAPTER_TITLES[k])
-            if not written then
-                label = label .. " (coming)"
-            elseif k == i then
-                label = "> " .. label
-            end
-            Lesson._set("engineLessonCh" .. k, "text", label)
-            Lesson._set("engineLessonCh" .. k, "textColor", written and "#E8E0D0" or "#6E6668")
+            local here = written and k == i
+            Lesson._set("engineLessonCh" .. k, "textColor", here and "#141012" or (written and "#D8D0C0" or "#6E6668"))
+            Lesson._set(
+                "engineLessonCh" .. k,
+                "colors",
+                here and "#F0C85A|#F6D77E|#C9A443|#F0C85A88" or "#2A262C|#4A444E|#37323A|#2A262C88"
+            )
         end
         Lesson._set("engineLessonVoiceBtn", "text", Lesson.voice and "Voice: on" or "Voice: off")
     end
 
+    ---The panel's three sizes: all of it, the current step only, the header.
+    Lesson.fold = 0
     function Lesson.paint_fold()
-        Lesson._set("engineLessonBody", "active", Lesson.list_open and "true" or "false")
-        Lesson._set("engineLessonPanel", "height", Lesson.list_open and "470" or "44")
-        Lesson._set("engineLessonFoldBtn", "text", Lesson.list_open and "Hide" or "Steps")
+        local f = Lesson.fold or 0
+        Lesson.list_open = f == 0
+        Lesson._set("engineLessonBody", "active", f == 0 and "true" or "false")
+        Lesson._set("engineLessonCaption", "active", f <= 1 and "true" or "false")
+        Lesson._set("engineLessonPanel", "height", f == 0 and "470" or (f == 1 and "240" or "36"))
+        Lesson._set("engineLessonFoldBtn", "text", f == 2 and "Show" or "Fold")
     end
 
     ---The offer panel: "end" (chapter done: Play on / Replay), "resume" (after
@@ -2641,7 +2875,7 @@ do
     end
 
     function Lesson.on_fold()
-        Lesson.list_open = not Lesson.list_open
+        Lesson.fold = ((Lesson.fold or 0) + 1) % 3
         Lesson.paint_fold()
     end
 
@@ -2700,6 +2934,16 @@ end
 function onLessonSkip(player)
     if Lesson.click_ok(player) then
         Lesson.on_skip()
+    end
+end
+function onLessonNext(player)
+    if Lesson.click_ok(player) then
+        Lesson.next()
+    end
+end
+function onLessonBack(player)
+    if Lesson.click_ok(player) then
+        Lesson.back()
     end
 end
 function onLessonReplay(player)

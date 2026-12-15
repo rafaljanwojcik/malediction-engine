@@ -52,6 +52,18 @@ do
     Pointer.GREEN = { 0.3, 1, 0.4, 1 }
     Pointer.WHITE = { 1, 1, 1, 0.9 }
     Pointer.FAINT = { 1, 1, 1, 0.35 }
+    ---The drag cue's line.
+    Pointer.LINE = { 1, 1, 1, 0.8 }
+    Pointer.DRAG_HEAD = 0.55
+    ---Positions are rounded to this before drawing.
+    Pointer.GRID = 0.05
+    ---Seconds between two looks at the hands.
+    Pointer.HAND_CHECK = 0.4
+    ---An unchanged drawing is still written again this often (something else
+    ---may have written the host's lines).
+    Pointer.REWRITE_S = 3
+    ---pulse(): the arrow's lift.
+    Pointer.PULSE_LIFT = 0.35
 
     Pointer.RING_SEGMENTS = 32
     Pointer.INNER_SEGMENTS = 24
@@ -367,6 +379,10 @@ do
         )
     end
 
+    ---What this tick draws, in words: flush writes a host only when it changes
+    ---(a rewrite every tick made the lines flicker).
+    local SIG = {}
+
     local function add(frame, guid, pts, color, thickness)
         local list = frame[guid]
         if not list then
@@ -385,7 +401,13 @@ do
         end
     end
 
-    local function flush(frame)
+    local function flush(frame, t)
+        local sig = table.concat(SIG, "|")
+        if sig == S.last_sig and t ~= nil and (t - (S.last_write or 0)) < Pointer.REWRITE_S then
+            return
+        end
+        S.last_sig = sig
+        S.last_write = t or 0
         for guid, specs in pairs(frame) do
             local o = fetch(guid)
             if o then
@@ -425,6 +447,61 @@ do
         end
     end
 
+    ---Round to the line grid: a resting piece that settles by a hair must not
+    ---redraw (and so flicker) its ring.
+    local function q(v)
+        return math.floor(v / Pointer.GRID + 0.5) * Pointer.GRID
+    end
+
+    ---Is the piece in somebody's hand, or in motion (held, tumbling, gliding)?
+    ---A pointer never follows a piece through the air (owner, 2026-12-15: the
+    ---ring and arrow span round a rolling die and trailed a dragged card).
+    local function moving(o)
+        local m = false
+        pcall(function()
+            if o.held_by_color ~= nil then
+                m = true
+            elseif o.resting == false then
+                m = true
+            elseif o.isSmoothMoving and o.isSmoothMoving() then
+                m = true
+            end
+        end)
+        return m
+    end
+
+    local function in_hand(guid)
+        local found = false
+        pcall(function()
+            for _, pl in ipairs(Player.getPlayers()) do
+                for _, o in ipairs(pl.getHandObjects()) do
+                    if o.getGUID() == guid then
+                        found = true
+                    end
+                end
+            end
+        end)
+        return found
+    end
+
+    ---Refresh d.in_hand (every HAND_CHECK seconds: it costs a few CLR calls).
+    local function refresh_hand(d, t, guid)
+        if d.hand_t == nil or t - d.hand_t >= Pointer.HAND_CHECK then
+            d.hand_t = t
+            d.in_hand = in_hand(guid)
+        end
+        return d.in_hand
+    end
+
+    ---A card in a hand is marked by its glow only: world lines round a hand
+    ---card float off it as the hand re-flows.
+    local function glow(o, d, t)
+        if d.glow_at == nil or t - d.glow_at >= Pointer.HIGHLIGHT_REARM then
+            d.glow_at = t
+            pcall(o.highlightOn, { 1, 0.82, 0.1 }, Pointer.HIGHLIGHT_SPAN)
+        end
+    end
+
     local function draw_point(t, pulse, frame)
         local d = S.point
         local host = fetch(d.host)
@@ -433,60 +510,88 @@ do
             return
         end
         local x, z = d.x, d.z
-        local age = t - d.t0
         local base_y = Pointer.GROUND_Y
         if d.follow then
-            local p = pos_of(host)
+            local o = fetch(d.guid)
+            if not o then
+                S.point = nil
+                return
+            end
+            if refresh_hand(d, t, d.guid) then
+                glow(o, d, t)
+                SIG[#SIG + 1] = "P:hand"
+                return
+            end
+            if moving(o) then
+                SIG[#SIG + 1] = "P:moving"
+                return
+            end
+            local p = pos_of(o)
             if not p then
                 S.point = nil
                 return
             end
-            x, z, base_y = p.x, p.z, p.y
+            x, z, base_y = q(p.x), q(p.z), q(p.y)
         end
-        local tip = base_y + d.top + Pointer.bounce(age, pulse)
-        local r = Pointer.ring_radius(d.radius, age, pulse)
-        add(frame, d.host, Pointer.ring_points(x, Pointer.GROUND_Y, z, r, Pointer.RING_SEGMENTS), d.color, 0.12)
+        local tip = base_y + d.top + (pulse and Pointer.PULSE_LIFT or 0)
+        local r = d.radius + (pulse and Pointer.PULSE_RING_EXTRA or 0)
+        SIG[#SIG + 1] = string.format("P:%.2f,%.2f,%.2f,%.2f", x, z, tip, r)
+        add(frame, d.host, Pointer.ring_points(x, Pointer.GROUND_Y, z, r, Pointer.RING_SEGMENTS), d.color, 0.1)
         for _, ln in ipairs(Pointer.arrow_points(x, tip, z)) do
-            add(frame, d.host, ln, d.color, 0.16)
+            add(frame, d.host, ln, d.color, 0.14)
         end
     end
 
+    ---The drag cue: a green ring where the piece goes and one still line to it
+    ---from where the piece RESTS (owner, 2026-12-15: no sliding ghost; nothing
+    ---that moves with the piece in the hand).
     local function draw_drag(t, pulse, frame)
         local d = S.drag
         local piece = fetch(d.guid)
-        local p = piece and pos_of(piece)
-        if not p then
+        if not piece then
             S.drag = nil
             return
         end
-        local g = d.guid
-        local r = d.radius
-        local gx, gz = Pointer.slide_pos(p.x, p.z, d.x, d.z, t - d.t0)
-        local gy = Pointer.GHOST_Y
-        local w = Pointer.GRAB_HEAD
-        local target_r = (pulse and not S.point) and (r + Pointer.PULSE_RING_EXTRA) or r
-        add(frame, g, {
-            { x = p.x, y = Pointer.GROUND_Y, z = p.z },
-            { x = d.x, y = Pointer.GROUND_Y, z = d.z },
-        }, Pointer.FAINT, 0.05)
+        local hand = refresh_hand(d, t, d.guid)
+        if hand then
+            d.from = nil
+        elseif not moving(piece) then
+            local p = pos_of(piece)
+            if p then
+                d.from = { q(p.x), q(p.z) }
+            end
+        end
+        local r = d.radius + ((pulse and not S.point) and Pointer.PULSE_RING_EXTRA or 0)
+        local f = d.from
+        SIG[#SIG + 1] = string.format("D:%.2f,%.2f,%.2f,%s", d.x, d.z, r, f and (f[1] .. "," .. f[2]) or "-")
         add(
             frame,
-            g,
-            Pointer.ring_points(d.x, Pointer.GROUND_Y, d.z, target_r, Pointer.RING_SEGMENTS),
+            d.host,
+            Pointer.ring_points(d.x, Pointer.GROUND_Y, d.z, r, Pointer.RING_SEGMENTS),
             Pointer.GREEN,
             0.12
         )
-        add(frame, g, Pointer.ring_points(gx, gy, gz, r, Pointer.RING_SEGMENTS), Pointer.WHITE, 0.14)
-        add(frame, g, Pointer.ring_points(gx, gy, gz, r * 0.6, Pointer.INNER_SEGMENTS), Pointer.WHITE, 0.08)
-        add(frame, g, {
-            { x = gx, y = Pointer.GRAB_TOP, z = gz },
-            { x = gx, y = Pointer.GRAB_TIP, z = gz },
-        }, Pointer.WHITE, 0.1)
-        add(frame, g, {
-            { x = gx - w, y = Pointer.GRAB_TIP + w, z = gz },
-            { x = gx, y = Pointer.GRAB_TIP, z = gz },
-            { x = gx + w, y = Pointer.GRAB_TIP + w, z = gz },
-        }, Pointer.WHITE, 0.1)
+        if not f then
+            return
+        end
+        local dx, dz = d.x - f[1], d.z - f[2]
+        local len = math.sqrt(dx * dx + dz * dz)
+        if len <= 2 * d.radius + 0.4 then
+            return
+        end
+        local ux, uz = dx / len, dz / len
+        local ax, az = f[1] + ux * (d.radius + 0.15), f[2] + uz * (d.radius + 0.15)
+        local bx, bz = d.x - ux * (r + 0.1), d.z - uz * (r + 0.1)
+        local y = Pointer.GROUND_Y
+        add(frame, d.host, { { x = ax, y = y, z = az }, { x = bx, y = y, z = bz } }, Pointer.LINE, 0.07)
+        -- the arrow head at the ring: two strokes swept back from the tip
+        local h = Pointer.DRAG_HEAD
+        local c, sn = math.cos(math.rad(28)), math.sin(math.rad(28))
+        add(frame, d.host, {
+            { x = bx - (ux * c - uz * sn) * h, y = y, z = bz - (uz * c + ux * sn) * h },
+            { x = bx, y = y, z = bz },
+            { x = bx - (ux * c + uz * sn) * h, y = y, z = bz - (uz * c - ux * sn) * h },
+        }, Pointer.LINE, 0.07)
     end
 
     local function ui_set(id, attr, value)
@@ -497,25 +602,19 @@ do
         if on then
             ui_set(h.id, "outline", Pointer.HUD_GLOW)
             ui_set(h.id, "outlineSize", Pointer.HUD_GLOW_SIZE)
-            if h.orig.colors then
-                ui_set(h.id, "colors", Pointer.HUD_GLOW_COLORS)
-            end
         else
             ui_set(h.id, "outline", h.orig.outline or Pointer.NO_OUTLINE)
             ui_set(h.id, "outlineSize", h.orig.outlineSize or Pointer.NO_OUTLINE_SIZE)
-            if h.orig.colors then
-                ui_set(h.id, "colors", h.orig.colors)
-            end
         end
     end
 
-    local function step_hud(t, pulse)
+    ---The pointed element's gold outline, steady (owner, 2026-12-15: the
+    ---blinking was distracting).
+    local function step_hud(_t, _pulse)
         local h = S.hud
-        local half = pulse and (Pointer.HUD_HALF_PERIOD / 2) or Pointer.HUD_HALF_PERIOD
-        local on = (math.floor((t - h.t0) / half) % 2) == 0
-        if on ~= h.on then
-            h.on = on
-            hud_write(h, on)
+        if h.on ~= true then
+            h.on = true
+            hud_write(h, true)
         end
     end
 
@@ -580,6 +679,7 @@ do
             S.pulse_until = nil
         end
         local frame = {}
+        SIG = {}
         if S.point and not pcall(draw_point, t, pulse, frame) then
             S.point = nil
         end
@@ -593,7 +693,7 @@ do
             pcall(step_hud, t, pulse)
         end
         pcall(step_pops, t)
-        pcall(flush, frame)
+        pcall(flush, frame, t)
         return any_active()
     end
 
@@ -655,7 +755,15 @@ do
     -- Public API
     -- =========================================================
 
-    ---Point at an object: a gold arrow bouncing above it and a ring pulsing on the
+    ---The object every line is drawn on: one that never moves (the battlefield
+    ---tile). Lines hosted on the pointed piece itself moved, tilted and span
+    ---with it (owner, 2026-12-15).
+    local function static_host(given)
+        local g = given or (Config and Config.GUIDS and Config.GUIDS.battlefield)
+        return fetch(g) and g or nil
+    end
+
+    ---Point at an object: a gold arrow above it and a ring pulsing on the
     ---ground round it, drawn on the object's own vector lines. Replaces the
     ---previous pointer (at_object or at_point).
     ---@param guid string
@@ -673,7 +781,8 @@ do
         end
         S.point = {
             kind = "object",
-            host = guid,
+            host = static_host(opts.host_guid) or guid,
+            guid = guid,
             follow = true,
             radius = tonumber(opts.radius) or radius,
             top = tonumber(opts.top) or top,
@@ -723,6 +832,7 @@ do
         local o = fetch(guid)
         S.drag = {
             guid = guid,
+            host = static_host(opts.host_guid) or guid,
             x = tonumber(x) or 0,
             z = tonumber(z) or 0,
             radius = tonumber(opts.radius) or (o and base_radius(o)) or Pointer.DRAG_DEFAULT_RADIUS,
@@ -919,6 +1029,7 @@ do
         if any_active() then
             pcall(Pointer._tick)
         else
+            SIG = {}
             pcall(flush, {})
             stop_loop()
         end
@@ -1019,7 +1130,7 @@ do
             pulse = pulsing(now()),
         }
         if S.point then
-            out.point = { kind = S.point.kind, guid = S.point.host, x = S.point.x, z = S.point.z }
+            out.point = { kind = S.point.kind, guid = S.point.guid or S.point.host, x = S.point.x, z = S.point.z }
         end
         if S.drag then
             out.drag = { guid = S.drag.guid, x = S.drag.x, z = S.drag.z }
