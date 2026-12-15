@@ -2239,6 +2239,8 @@ do
         local ok, c = pcall(Lesson._v, cam, ctx)
         local pl = Lesson.human_player()
         if ok and type(c) == "table" and pl ~= nil then
+            -- The last framing asked for (read by the walkthrough capture driver).
+            Lesson.last_camera = c
             pcall(function()
                 pl.lookAt(c)
             end)
