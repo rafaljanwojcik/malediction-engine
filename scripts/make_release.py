@@ -66,6 +66,7 @@ PATCHERS = (
     "fix_pack_card_ids.py",
     "fix_stray_zero_scale_object.py",
     "fix_table_render_artifacts.py",
+    "fix_aura_script_write.py",
 )
 
 

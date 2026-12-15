@@ -466,3 +466,90 @@ describe("ModIntegrity pack-CardID renumber detection", function()
         assert.is_false(ModIntegrity._scan_standees().pack_ids)
     end)
 end)
+
+describe("ModIntegrity aura script-write detection (TTS 2.0 script guard)", function()
+    -- scripts/fix_aura_script_write.py removes the `b.setLuaScript([[...]])` every
+    -- standee / husk script runs in showAura(). TTS 2.0 stops the Global script for
+    -- it when setup clones the husks, so a reverted patch needs the on-load banner.
+
+    local saved_getAllObjects
+    before_each(function()
+        saved_getAllObjects = _G.getAllObjects
+    end)
+    after_each(function()
+        _G.getAllObjects = saved_getAllObjects
+    end)
+
+    local function stub_nodes(nodes)
+        _G.getAllObjects = function()
+            return {
+                {
+                    getData = function()
+                        return { LuaScript = "", ContainedObjects = nodes }
+                    end,
+                    getName = function()
+                        return "tray"
+                    end,
+                    getDescription = function()
+                        return ""
+                    end,
+                },
+            }
+        end
+    end
+
+    local AUTHOR = table.concat({
+        "function showAura()",
+        "    spawnObject({callback_function=function(b)",
+        "        b.setVar('parent',self)",
+        "        b.setLuaScript([[ function onUpdate() end ]])",
+        "    end})",
+        "end",
+    }, "\n")
+    local PATCHED = table.concat({
+        "function AuraFollowTick() end",
+        "function showAura()",
+        "    spawnObject({callback_function=function(b)",
+        "        b.setDescription('RSS_Aura')",
+        "    end})",
+        "end",
+    }, "\n")
+
+    it("flags the author's script (setLuaScript inside a showAura script)", function()
+        stub_nodes({ { LuaScript = PATCHED }, { LuaScript = AUTHOR } })
+        local results = ModIntegrity._scan_standees()
+        assert.is_true(results.aura_script)
+        assert.are.equal("tray", results.aura_script_sample)
+    end)
+
+    it("is quiet on the patched script", function()
+        stub_nodes({ { LuaScript = PATCHED }, { LuaScript = PATCHED } })
+        assert.is_false(ModIntegrity._scan_standees().aura_script)
+    end)
+
+    it("is quiet on a script that writes a script but has no aura (not a standee)", function()
+        stub_nodes({ { LuaScript = "function f(b) b.setLuaScript('x') end" } })
+        assert.is_false(ModIntegrity._scan_standees().aura_script)
+    end)
+
+    it("still reports it when another patch is missing on an earlier object", function()
+        local hp = "[[_HealthBar_Text' height=\"20\" onClick='UI_ModifyHealth' text=']]"
+        stub_nodes({ { LuaScript = hp }, { LuaScript = AUTHOR } })
+        local results = ModIntegrity._scan_standees()
+        assert.is_true(results.hp_click)
+        assert.is_true(results.aura_script)
+    end)
+
+    it("check_all names the patcher to run", function()
+        stub_nodes({ { LuaScript = AUTHOR } })
+        local lines = {}
+        local saved_print, saved_broadcast = _G.printToAll, _G.broadcastToAll
+        _G.printToAll = function(text)
+            lines[#lines + 1] = text
+        end
+        _G.broadcastToAll = function() end
+        ModIntegrity.check_all()
+        _G.printToAll, _G.broadcastToAll = saved_print, saved_broadcast
+        assert.is_truthy(table.concat(lines, "\n"):find("python scripts/fix_aura_script_write.py", 1, true))
+    end)
+end)

@@ -1413,6 +1413,7 @@ do
     ---@param seconds number
     ---@param fn function
     ---@param opts table|nil
+    ---@return table chain the timer's chain (S247: a caller whose wait is over ends it with AL._chain_end)
     function AL._later(name, seconds, fn, opts)
         local c = nil
         local function run()
@@ -1426,6 +1427,7 @@ do
             on_gen = opts and opts.on_gen or nil,
         })
         AL._after(seconds, run)
+        return c
     end
 
     ---AL.pump's check of every open chain.
@@ -2468,6 +2470,58 @@ do
         return token ~= nil and (AL.state == "paired" or AL.state == "lost")
     end
 
+    -- Tabletop Simulator 2.0 (v20.0) holds a mod's first request to a service on
+    -- this computer until the player allows it in the game's own Permissions
+    -- panel; the request's callback does not run meanwhile. A pairing request
+    -- with no reply after PERMISSION_HINT_S seconds puts this line in the panel
+    -- (a missing bridge answers at once, with status 0, so it never shows it).
+    AL.PERMISSION_HINT = "Open Permissions (bottom left) and click Allow for This Mod"
+    AL.PERMISSION_HINT_S = 3
+
+    ---Watch one pairing request for its reply.
+    ---@return fun() answered Call it when the reply (any reply) has come.
+    function AL._watch_reply()
+        local id = (AL._watch_id or 0) + 1
+        AL._watch_id = id
+        AL._watch_open = true
+        local chain = AL._later("permission_hint", AL.PERMISSION_HINT_S, function()
+            AL._permission_hint_check(id)
+        end)
+        return function()
+            -- the reply came: the timer has nothing left to say
+            if chain and chain.live then
+                AL._chain_end(chain)
+            end
+            if AL._watch_id ~= id then
+                return
+            end
+            AL._watch_open = false
+            if AL.reason == AL.PERMISSION_HINT then
+                AL.reason = nil
+                AL._paint_panel()
+            end
+        end
+    end
+
+    ---The watch's timer: show the hint when request `id` is still unanswered.
+    ---@param id integer
+    ---@return boolean shown
+    function AL._permission_hint_check(id)
+        if AL._watch_id ~= id or not AL._watch_open then
+            return false
+        end
+        if AL.state ~= "unpaired" and AL.state ~= "pairing" then
+            return false
+        end
+        -- never over a line that says something else (why the panel opened, a wrong code)
+        if AL.reason ~= nil and AL.reason ~= "pairing..." then
+            return false
+        end
+        AL.reason = AL.PERMISSION_HINT
+        AL._paint_panel()
+        return true
+    end
+
     ---Send the typed code. Only six digits are sent; a request is made only here.
     ---@param code any
     ---@return boolean sent
@@ -2488,7 +2542,9 @@ do
         AL.state = "pairing"
         AL.reason = "pairing..."
         AL._paint_panel()
+        local answered = AL._watch_reply()
         AL._request("/pair", { code = c, protocol = AL.PROTOCOL }, function(status, r)
+            answered()
             if status == 200 and type(r) == "table" and type(r.token) == "string" and #r.token >= 16 then
                 token = r.token
                 AL.state = "paired"
@@ -2519,7 +2575,10 @@ do
 
     ---Ask the bridge for a fresh code in the agent's chat (no token needed; the code is never returned here).
     function AL._pair_request()
-        AL._request("/pair_request", { protocol = AL.PROTOCOL }, function() end)
+        local answered = AL._watch_reply()
+        AL._request("/pair_request", { protocol = AL.PROTOCOL }, function()
+            answered()
+        end)
     end
 
     ---Re-fetch the clicking Player by colour (TTS userdata is never kept).
@@ -3256,7 +3315,7 @@ do
     -- The help block ("Need help?"): the setup steps, opened by its button, or by itself when no digit has been
     -- typed HELP_AUTO_SECONDS after the panel opened (owner, 2026-12-11).
     AL.HELP_AUTO_SECONDS = 10
-    AL.PANEL_HEIGHT = { closed = 300, help = 560 }
+    AL.PANEL_HEIGHT = { closed = 300, help = 605 }
     AL.help_open = false
     AL._help_token = 0
 

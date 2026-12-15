@@ -696,3 +696,90 @@ describe("S246 B: the search is bounded", function()
         assert.is_true(ms < 25, string.format("%.2f ms per call", ms))
     end)
 end)
+
+describe("S247 M: the dodge search's answer is remembered within one query memo", function()
+    -- Inside Tabletop Simulator the search costs about 0.1 s (measured on v20.0.6)
+    -- and a bot asks the same one several times in one decision.
+    local function scene()
+        board()
+        unit("B", "player2", { 4, 1, 0.9 }) -- clips the lane from one side: a dodge on the other
+    end
+
+    local function count_searches()
+        local n = { 0 }
+        local orig = Movement.charge_dodge_route
+        stub(Movement, "charge_dodge_route", function(...)
+            n[1] = n[1] + 1
+            return orig(...)
+        end)
+        return n
+    end
+
+    it("M1. the same question twice searches once, and both answers are equal but not the same tables", function()
+        scene()
+        local n = count_searches()
+        local plain = Movement.validate_charge_destination("C", "T", D)
+        assert.is_true(plain.valid, tostring(plain.reason))
+        assert.are.equal(1, n[1])
+        assert.is_true(Movement.query_memo_open())
+        local a = Movement.validate_charge_destination("C", "T", D)
+        local b = Movement.validate_charge_destination("C", "T", D)
+        Movement.query_memo_close()
+        assert.are.equal(2, n[1]) -- one for `a`, none for `b`
+        assert.are.same(plain, a)
+        assert.are.same(plain, b)
+        assert.are_not.equal(a.path, b.path)
+        assert.are_not.equal(a.path[2], b.path[2])
+        -- a caller that edits its route does not edit the next caller's
+        a.path[2][1] = 99
+        assert.are.same(plain.path, b.path)
+    end)
+
+    it("M2. a refusal is remembered too, with the straight lane's own refusal", function()
+        board()
+        unit("B1", "player2", { 4, 1, 0.9 })
+        unit("B2", "player2", { 4, 1, -0.9 }) -- no room either side
+        local n = count_searches()
+        local plain = Movement.validate_charge_destination("C", "T", D)
+        assert.is_false(plain.valid)
+        assert.is_true(Movement.query_memo_open())
+        local a = Movement.validate_charge_destination("C", "T", D)
+        local b = Movement.validate_charge_destination("C", "T", D)
+        Movement.query_memo_close()
+        assert.are.equal(2, n[1])
+        assert.are.same(plain, a)
+        assert.are.same(plain, b)
+    end)
+
+    it("M3. another landing, another target and a moved blocker are searched again", function()
+        scene()
+        unit("T2", "player2", { 8, 1, 3 })
+        local n = count_searches()
+        assert.is_true(Movement.query_memo_open())
+        local first = Movement.validate_charge_destination("C", "T", D)
+        assert.is_true(first.valid)
+        Movement.validate_charge_destination("C", "T", { 6.48, 1, 0 })
+        local after_other_dest = n[1]
+        assert.is_true(after_other_dest >= 2)
+        -- the blocker steps aside: the board changed, so nothing remembered is used
+        State.units.B.position = { 4, 1, 3 }
+        local now = Movement.validate_charge_destination("C", "T", D)
+        assert.is_true(now.valid)
+        assert.is_nil(now.path) -- the straight lane is clear
+        -- and steps back in front, closing the lane: searched afresh, not answered from before
+        State.units.B.position = { 4, 1, 0 }
+        unit("B3", "player2", { 4, 1, 1.5 })
+        unit("B4", "player2", { 4, 1, -1.5 })
+        local closed = Movement.validate_charge_destination("C", "T", D)
+        Movement.query_memo_close()
+        assert.is_false(closed.valid)
+    end)
+
+    it("M4. with no memo open every question searches (the door's check is never answered from a memo)", function()
+        scene()
+        local n = count_searches()
+        Movement.validate_charge_destination("C", "T", D)
+        Movement.validate_charge_destination("C", "T", D)
+        assert.are.equal(2, n[1])
+    end)
+end)

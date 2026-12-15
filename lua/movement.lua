@@ -3297,6 +3297,7 @@ function Movement._query_memo_live()
     if not Movement._pairs_same(memo.pairs) or not Movement._board_same(memo.board) then
         memo.vc, memo.vat = {}, {}
         memo.path = nil -- S182: the shared path answers (Movement._path_share) go too
+        memo.dodge = nil -- S247: the charge dodge answers go too
         memo.pairs = Movement._pairs_snapshot()
         memo.board = Movement._board_snapshot()
         memo.flushes = (memo.flushes or 0) + 1
@@ -3578,8 +3579,41 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
                 Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
                 == nil
             then
+                -- S247: the search is the costliest question here inside Tabletop
+                -- Simulator (measured on v20.0.6: 101 ms a search on average, 395 ms
+                -- at the worst, about 600 a bot game), and a bot asks the same one
+                -- again and again within one decision. Its answer is kept in the
+                -- open query memo, which drops every answer when the board changes.
+                local memo = Movement._query_memo_live()
+                local key = nil
+                if memo and type(unit_id) == "string" and type(target_id) == "string" then
+                    local dx, dz = _get_xz(dest)
+                    key = table.concat({
+                        unit_id,
+                        target_id,
+                        tostring(dx),
+                        tostring(dz),
+                        tostring(charger_radius),
+                        tostring(fly),
+                        tostring(spotted),
+                    }, "|")
+                    if memo.dodge == nil then
+                        memo.dodge = {}
+                    end
+                    local hit = memo.dodge[key]
+                    if hit ~= nil then
+                        memo.hits = memo.hits + 1
+                        if hit == false then
+                            return refusal
+                        end
+                        return { valid = true, path = Movement._copy_path(hit.path), path_inches = hit.len }
+                    end
+                end
                 local path, len =
                     Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, exclude, sweep_opts)
+                if key then
+                    memo.dodge[key] = path and { path = Movement._copy_path(path), len = len } or false
+                end
                 if path then
                     return { valid = true, path = path, path_inches = len }
                 end
@@ -3603,6 +3637,22 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
     end
     return Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
         or { valid = true }
+end
+
+---S247: a copy of a route (a list of {x, y, z} points), so a memoised route
+---and the one a caller walks are never the same tables.
+---@param path table
+---@return table
+function Movement._copy_path(path)
+    local out = {}
+    for i, pt in ipairs(path) do
+        local c = {}
+        for k, v in pairs(pt) do
+            c[k] = v
+        end
+        out[i] = c
+    end
+    return out
 end
 
 ---S246: clauses 3b, 4 and 5 of Movement.validate_charge_destination, judged

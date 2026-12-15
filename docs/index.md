@@ -329,6 +329,7 @@ scripts/
   fix_pack_card_ids.py             # Mod-side patch: renumbers the 28 v14.2.2 Reinforcement Pack cards to sheets 900-927 / CardIDs 90000-92700 (13 author ids collide with existing cards; keyed by FaceURL; MUST run before build_card_id_map.py) (S34)
   fix_stray_zero_scale_object.py   # Mod-side patch: removes the scriptless zero-scale model 655050 that goes NaN on macOS and makes every click raycast miss (2026-12-05)
   fix_table_render_artifacts.py    # Mod-side patch: hides the Kraken Table legs and the centre Board Cabinet's parts that draw over the mat on macOS (2026-12-05)
+  fix_aura_script_write.py         # Mod-side patch: removes the nested setLuaScript from standee / husk auras, which Tabletop Simulator 2.0 stops the Global script for (2026-12-15)
   sync_save_xmlui.py               # Copies the mod's top-level XmlUI into the save (build_lua.py never touches XmlUI) (S20)
 
 spec/                              # busted test specs (mirrors lua/ structure)

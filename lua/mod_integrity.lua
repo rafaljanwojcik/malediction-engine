@@ -182,6 +182,22 @@ end
 -- Walk a getData() result, calling visit() on each data node (the root and
 -- every ContainedObjects entry, recursively). Short-circuits when visit()
 -- returns true.
+-- 4. Aura script write (`scripts/fix_aura_script_write.py`): every standee
+--    and husk script spawns its aura ring in `showAura()` and installs a
+--    follower script on it with `setLuaScript`. Tabletop Simulator 2.0 stops a
+--    script that copies code able to write scripts, and the game setup clones
+--    the husks: the Global script is stopped when a game mode is chosen (the
+--    author's own mod too). The patch removes the install; the model moves its
+--    ring itself (`AuraFollowTick`).
+---@param script string|nil
+---@return boolean needs_patch True if this script still installs a script on its aura ring.
+local function script_writes_aura_script(script)
+    if type(script) ~= "string" or script == "" then
+        return false
+    end
+    return script:find("function showAura()", 1, true) ~= nil and script:find("setLuaScript(", 1, true) ~= nil
+end
+
 ---@param data table|nil
 ---@param visit fun(node: table): boolean
 ---@return boolean stopped
@@ -217,6 +233,8 @@ function ModIntegrity._scan_standees()
         hp_click_sample = nil,
         pack_ids = false,
         pack_ids_sample = nil,
+        aura_script = false,
+        aura_script_sample = nil,
     }
 
     local all = getAllObjects()
@@ -225,14 +243,14 @@ function ModIntegrity._scan_standees()
     end
 
     for _, obj in ipairs(all) do
-        if results.max_health and results.hp_click and results.pack_ids then
+        if results.max_health and results.hp_click and results.pack_ids and results.aura_script then
             break
         end
         local ok, data = pcall(function()
             return obj.getData()
         end)
         if ok and type(data) == "table" then
-            local found_max_health, found_hp_click, found_pack_ids = false, false, false
+            local found_max_health, found_hp_click, found_pack_ids, found_aura = false, false, false, false
             walk_data(data, function(node)
                 local script = node.LuaScript
                 if type(script) == "string" then
@@ -242,6 +260,9 @@ function ModIntegrity._scan_standees()
                     if not results.hp_click and script_has_hp_click(script) then
                         found_hp_click = true
                     end
+                    if not results.aura_script and script_writes_aura_script(script) then
+                        found_aura = true
+                    end
                 end
                 if not results.pack_ids and node_has_stale_pack_ids(node) then
                     found_pack_ids = true
@@ -250,9 +271,10 @@ function ModIntegrity._scan_standees()
                 return (results.max_health or found_max_health)
                     and (results.hp_click or found_hp_click)
                     and (results.pack_ids or found_pack_ids)
+                    and (results.aura_script or found_aura)
             end)
 
-            if found_max_health or found_hp_click or found_pack_ids then
+            if found_max_health or found_hp_click or found_pack_ids or found_aura then
                 -- Try to surface a recognisable name. The root object's own
                 -- LuaScript may not be the offending one; just use whatever
                 -- top-level nickname this object has.
@@ -271,6 +293,10 @@ function ModIntegrity._scan_standees()
                 if found_pack_ids then
                     results.pack_ids = true
                     results.pack_ids_sample = results.pack_ids_sample or sample
+                end
+                if found_aura then
+                    results.aura_script = true
+                    results.aura_script_sample = results.aura_script_sample or sample
                 end
             end
         end
@@ -296,7 +322,7 @@ end
 ---so the host can read the diagnostic and apply the fix without restarting.
 function ModIntegrity.check_all()
     local results = ModIntegrity._scan_standees()
-    if not (results.max_health or results.hp_click or results.pack_ids) then
+    if not (results.max_health or results.hp_click or results.pack_ids or results.aura_script) then
         return
     end
 
@@ -337,6 +363,18 @@ function ModIntegrity.check_all()
             "Then quit TTS and reopen the mod so the renumbered cards reload.",
             "(See docs/dev/mod_patches.md for details.)",
         }, results.pack_ids_sample)
+    end
+
+    if results.aura_script then
+        report({
+            "[Malediction] WARNING — mod patch missing.",
+            "Standee and husk scripts still install a script on their aura ring (setLuaScript).",
+            "Tabletop Simulator 2.0 stops the game's script for that as soon as a game mode is chosen.",
+            "To fix, run from the project root:",
+            "    python scripts/fix_aura_script_write.py",
+            "Then quit TTS and reopen the mod so the patched scripts reload.",
+            "(See docs/dev/mod_patches.md for details.)",
+        }, results.aura_script_sample)
     end
 
     broadcastToAll("Malediction: mod patch missing — see chat log.", RED)
