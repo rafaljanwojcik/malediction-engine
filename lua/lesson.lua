@@ -2119,6 +2119,10 @@ do
         enginePlayerInfo = "-526 -76",
     }
     Lesson.HUD_PULSE_COLORS = { "#FFD700", "#FFFFFF" }
+    ---The pointed button's colours (two, alternating with the pulse) and the
+    ---fallback when its own could not be read.
+    Lesson.HUD_BTN_GOLD = { "#FFD700|#FFE866|#C8A000|#FFD70088", "#FFF4B0|#FFFFFF|#C8A000|#FFF4B088" }
+    Lesson.HUD_BTN_PLAIN = "#2d5a27|#3d7a37|#1d4a17|#2d5a2788"
 
     ---The HUD panel an element id belongs to (the longest prefix that names a
     ---panel of HUD_TAG_AT), or nil.
@@ -2142,6 +2146,26 @@ do
     function Lesson.hud_tag(id, label)
         local panel = Lesson.hud_panel_of(id)
         local was = Lesson._tag_panel
+        -- The pointed BUTTON itself turns gold (seen live 2026-12-15: the tag
+        -- sits at the panel's left end, the button at its right end, with a
+        -- second button beside it). Its own colours come back when the
+        -- pointer leaves it.
+        local wb = Lesson._tag_btn
+        if wb and wb.id ~= id then
+            Lesson._set(wb.id, "colors", wb.colors or Lesson.HUD_BTN_PLAIN)
+            Lesson._set(wb.id, "textColor", wb.text or "#FFFFFF")
+            Lesson._tag_btn = nil
+        end
+        if panel ~= nil and id ~= panel and Lesson._tag_btn == nil then
+            local colors, text = nil, nil
+            pcall(function()
+                colors = UI.getAttribute(id, "colors")
+                text = UI.getAttribute(id, "textColor")
+            end)
+            Lesson._tag_btn = { id = id, colors = colors, text = text }
+            Lesson._set(id, "colors", Lesson.HUD_BTN_GOLD[1])
+            Lesson._set(id, "textColor", "#141012")
+        end
         if was and was.id ~= panel then
             Lesson._set(was.id, "outline", was.outline or "#4a4a6a")
             Lesson._tag_panel = nil
@@ -2171,6 +2195,10 @@ do
         if t ~= nil then
             t.phase = (t.phase or 0) + 1
             Lesson._set(t.id, "outline", Lesson.HUD_PULSE_COLORS[(t.phase % 2) + 1])
+            local tb = Lesson._tag_btn
+            if tb ~= nil then
+                Lesson._set(tb.id, "colors", Lesson.HUD_BTN_GOLD[(t.phase % 2) + 1])
+            end
         end
         local f = Lesson._flash
         if f ~= nil then

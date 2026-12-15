@@ -90,7 +90,7 @@ do
         return {
             id = id,
             title = "Confirm",
-            caption = "Press Confirm to pay for it.",
+            caption = "Press Deploy to pay for it.",
             point = PROMPT_BTN1,
             allow = { { kind = "hud", test = btn1_on("deploy_select", "deploy_confirm") } },
             expect = {
@@ -287,7 +287,7 @@ do
             {
                 id = "item_confirm",
                 title = "Confirm",
-                caption = "Press Confirm. The Knight now carries the shield.",
+                caption = "Press Equip. The Knight now carries the shield.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, "equip_confirm") } },
                 expect = {
