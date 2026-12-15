@@ -1655,6 +1655,48 @@ Owner's request: when a seat picks which unit takes an item, show which units ca
     still lists it, marked `no_attachment = true`, and the offered list is unchanged.
   - *Swap partner*: the chosen source gets an amber ring (`Bridge.EQUIP_AID_CHOSEN_COLOR`) and no area.
 
+### Lessons: the scripted tutorial (2026-12-15)
+
+Owner's decisions: scripted lessons on a prepared game (fixed decks, forced dice, scripted opponent); a wrong click
+is refused and the pointer shows the target again; the whole game is covered; a foldable step list with Skip step;
+the narration is optional, so every step must work with the sound off.
+
+- **Where it lives.** `lua/lesson.lua` (runner), `lua/pointer.lua` (arrow, ring, ghost base, number pops),
+  `lua/lessons/ch0_table.lua` to `ch7_first_game.lua` (one file per chapter), `lua/lessons/drive_setup.lua`
+  (scripted answers). Entry: Learn to play, then "Lessons (start here)"; the old coach is "Guided first game".
+- **One real game, not staged scenes.** A lesson is a real Sigrith against Auric game started by the normal menu
+  chain. Starting at chapter N fast-forwards chapters 0 to N-1 with each step's own `do_it`. The same `do_it` serves
+  Skip step, the fast-forward and the self-playing test, so a step that cannot be performed fails all three.
+- **A step** has a title, a caption of at most two lines of 62 characters, a pointer, an input picture (which mouse
+  button, wheel or key), a camera, the inputs it allows, the event or state that completes it, and `do_it`.
+  One physical action per step. The opponent shows each kind of action first (a watch step), then the player does it.
+- **Who answers a prompt.** While teaching, the lesson never answers the human's own prompt during a hands-on step
+  (its `when` holds), nor a prompt type the chapter lists in `expects`. Measured live: with a default answer after
+  1.2 s the lesson staged cards and bid for a player still reading the caption. Every other prompt needs a claim,
+  a driver or an `INCIDENTAL` row; an unplanned human prompt prints "[Lesson] unplanned prompt" and the self-playing
+  test fails on it.
+- **Turn-order prompts are relative to the holder.** `deploy_order` and `action_first_activator` are repainted so
+  that button 1 means "the initiative holder first". A scripted answer must look at who holds the prompt.
+- **Dice.** The player rolls the real die with R; the lesson sets the face in `Combat._on_die_settled`.
+  `Combat._die_override` is not used: it skips the die prompt and the retaliation offer.
+- **Decks.** The opening shuffle is replaced by a fixed order (`Lesson.DECK_TOPS`). Leaving a lesson keeps that
+  order and says so in chat.
+- **Measured in TTS (2026-12-14 and 15).**
+  - Lines drawn with `obj.setVectorLines` scale with the host object's scale; thickness is divided by it.
+  - Ground lines need y 1.15 to be seen; a spawned 3DText is a readable floating number.
+  - A button on an object with `interactable = false` still takes clicks, so pieces can be locked safely.
+  - Red's natural camera yaw is 0. The human may sit on any colour after a load: use `Lesson.human_player()`.
+  - A UI panel blocks clicks on pieces under it; the camera aims so the target is in the upper half of the screen.
+  - The pointed HUD button is painted gold. A tag beside the panel alone left two buttons to choose from.
+  - TTS has no camera getter, so the zoom step completes on time, not on a zoom.
+  - After a reload, anything painted before the engine XML is set is lost; the resume offer is painted after it.
+- **Checks.** Specs `spec/s243_pointer_spec.lua` and `spec/s244_lesson_*_spec.lua`. In the game:
+  `run_test lesson.plays_itself`, then `run_test lesson.plays_itself_result` (name-only tests: they replace the
+  live game, so "all" skips them).
+- **The capture driver** (not in the repo's gates) plays the lessons with real mouse input. It computes the screen
+  position of a table point from the framing the lesson asked for (`Lesson.last_camera`; focal length 934 px at
+  1080p, a 60 degree field of view) and checks it with `Player.getPointerPosition()`.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to
