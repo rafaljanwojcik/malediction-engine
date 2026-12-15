@@ -5,7 +5,34 @@ The release is Steam Workshop item `3850136294`, "Malediction + Rules Engine (fa
 ([mod_patches.md](mod_patches.md)), and the release build of the Global script (no dev modules, the author's
 script verbatim inside). First uploaded 2026-12-03 on the official mod's version of 11 November 2026.
 
-## What the game's upload dialog does
+## The scripted release (Tabletop Simulator 2.0)
+
+`python scripts/workshop_release.py --yes-upload` does a whole release from the checked-out commit; without
+`--yes-upload` it stops before the upload, and `--stage build|load|audit|upload|verify` runs one part. It needs
+the game running with its command-line tool (`~/.tts/tts.exe`). First used on 2026-12-16 for main `ad7b0d2`.
+
+| Stage | What it does | What stops it |
+|---|---|---|
+| build | `make_release.py` twice, then stamps the commit into the Global script (`ENGINE_BUILD`) and writes `Saves/Malediction_release_<sha>.json` | uncommitted changes; a commit that is not on `origin/main` (`--allow-unmerged` overrides); two builds that differ |
+| load | loads that save and waits for the table | |
+| audit | reads the running table | a different stamp; the engine off; any unit, round or prompt; an object that is not in the built save or is missing; a Lua error |
+| upload | `tts workshop update --id 3850136294`, with no thumbnail | runs only with `--yes-upload`, and only right after a clean audit |
+| verify | compares the installed item file with the built save (Global script, XmlUI, every object's script, contents and place), loads the item from the Workshop list, starts a game against Easy through the menu chain, hands Red to a second Easy bot and lets the game play into round 2 | any difference; a Lua error; a network permission prompt left waiting; a game that does not reach round 2 |
+
+What the comparison has to allow for, measured on the first run:
+
+- The official mod's four aura objects (off the table at x = -151) destroy and re-make themselves on load, so
+  their GUIDs differ on every load and the game saves the re-made ones without a script.
+- `getAllObjects()` does not list the four hand zones.
+- The game rewrites line ends and trailing blanks in object scripts, and writes the engine's saved state on upload
+  (a fresh setup state: no units, round 1, `engine_mode.enabled` true).
+- `tts status` can read "ready" a moment before a newly requested table starts to load.
+
+Still by hand: the change note. Steam's page for it opens signed in inside the Steam client
+(`steam://openurl/https://steamcommunity.com/sharedfiles/filedetails/changelog/3850136294`, then Edit beside the
+new entry); the command-line tool has no field for it.
+
+## What the game's upload dialog does (the route before the script)
 
 Modding, Workshop Upload, with the release save freshly loaded (the dialog stores the running game, so never
 upload after starting a game or changing anything on the table).
