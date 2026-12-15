@@ -61,6 +61,13 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   Barter with Nar'Tak beside the active enemy; the Vexillum gate off for a lone bearer and on with an ally 1.3"
   away. Not checked live: the bearer's heal at activation start, Bloodfruit Ritual on a granted attack, several
   relic claims in a row, the Spell Immunity prompts, Swap Spellbound behind a wall.
+- The Workshop item was uploaded on 2026-12-16 at 00:11 (built from main `ad7b0d2`, the build stamp
+  `ENGINE_BUILD = "ad7b0d2a6"` is in the item): Tabletop Simulator 2.0 support, the Lessons, the charge landing rule
+  with its traced line, the 2.0 button labels and Hard pairing. First release made by
+  `scripts/workshop_release.py`. Before it: CI 17/17 and the in-game suite 193/193. After it: the installed item
+  matched the built save, the item loaded from the Workshop list, and a game with both seats on Easy bots played
+  setup, deploy and round 1 into round 2 with 0 Lua errors and no permission prompt waiting. The change note is on
+  the Steam page. Not checked from the item: the Lessons, online play, the Hard opponent's pairing.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.

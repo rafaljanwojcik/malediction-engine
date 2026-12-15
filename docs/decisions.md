@@ -1907,3 +1907,17 @@ The landing menu, 2026-12-11 (owner: "display only things we support, with some 
   the "Music: on/off" button is for everyone. It plays while the landing menu is open and pauses when a game starts
   (`UI_Engine.menu_music_sync`; heard state read live: Play on the menu, Pause after Play vs Friend).
 - Not built: a "Claude app detected" line on the Hard card. The game learns of the connector only when it pairs.
+
+## Releases are made by a script from a commit on main (2026-12-16)
+
+Owner, 2026-12-15: the update should be "less finicky and more pinned to current version of the repo ...
+foolproof", without "artifacts from previous games".
+
+- `scripts/workshop_release.py` is the release route ([dev/workshop_release.md](dev/workshop_release.md)). The
+  upload stores the running table, so the script loads the built save itself, audits the table, uploads, and then
+  compares the installed item with the built save and plays a bot game from the item.
+- The build carries its commit (`ENGINE_BUILD`). It is added by the release script, not by `make_release.py`, so
+  two `make_release.py` runs still give the same bytes and specs that read the build are unchanged.
+- The upload stays behind an explicit flag (`--yes-upload`): the owner's yes is still needed for each upload.
+- The aura objects are exempt from the GUID comparison because the official mod re-makes them on every load; every
+  other object is compared exactly.
