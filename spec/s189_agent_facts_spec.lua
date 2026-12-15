@@ -285,8 +285,11 @@ describe("S189 agent facts (Lua)", function()
             card_unit("M", "player1", { 0, 1, 0 }, BERSERKER, health)
             card_unit("E", "player2", { 7, 1, 0 }, MAULER, 1)
             if with_others then
-                card_unit("B1", "player2", { 15, 1, 2 }, BERSERKER)
-                card_unit("B2", "player2", { 15, 1, -2 }, BERSERKER)
+                -- S246: a charge may sidestep inside its traced line, so the two stand
+                -- on the axis behind E (E screens B1 dead centre, B1 screens B2):
+                -- at (15, +-2) they now charge round E to M's start
+                card_unit("B1", "player2", { 14.5, 1, 0 }, BERSERKER)
+                card_unit("B2", "player2", { 16, 1, 0 }, BERSERKER)
             end
             State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
             local AV = board("player1")
@@ -1213,8 +1216,9 @@ describe("S189 agent facts (Lua)", function()
         it("BH6: behind and attacking: the behind fact said once (the risk words carry it)", function()
             card_unit("M", "player1", { 0, 1, 0 }, BERSERKER, 6)
             card_unit("E", "player2", { 7, 1, 0 }, MAULER, 1)
-            card_unit("B1", "player2", { 15, 1, 2 }, BERSERKER)
-            card_unit("B2", "player2", { 15, 1, -2 }, BERSERKER)
+            -- S246: on the axis behind E (see charge_board above)
+            card_unit("B1", "player2", { 14.5, 1, 0 }, BERSERKER)
+            card_unit("B2", "player2", { 16, 1, 0 }, BERSERKER)
             State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
             State.players.player1.mastery, State.players.player2.mastery = 20, 30
             local AV = board("player1")

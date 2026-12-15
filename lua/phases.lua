@@ -3836,8 +3836,15 @@ function Phases._charge_landing(uid, target_id, dest)
     -- Frenzied's "if able" and this door agree. Done before AP is spent so a
     -- rejected charge does not consume the activation's budget.
     local unit_for_path = State.units[uid]
+    -- S246: a landing reached round an obstacle carries its route (the dodge
+    -- the rule allows, Movement.charge_dodge_route): the run walks it and the
+    -- 2xSPD re-measure below measures it.
+    local route, route_inches = nil, nil
     if unit_for_path and unit_for_path.position and dest then
         local landing = Movement.validate_charge_destination(uid, target_id, dest)
+        if landing.valid and type(landing.path) == "table" then
+            route, route_inches = landing.path, landing.path_inches
+        end
         if not landing.valid then
             return {
                 valid = false,
@@ -3880,7 +3887,7 @@ function Phases._charge_landing(uid, target_id, dest)
         local spd = (Combat and Combat.effective_stat and Combat.effective_stat(uid, "spd"))
             or (unit_for_reach.stats and unit_for_reach.stats.spd)
         local max_inches = (type(spd) == "number" and spd or 0) * (Config.CHARGE_SPEED_MULTIPLIER or 2)
-        local run = Movement.to_inches(Movement.distance(unit_for_reach.position, dest))
+        local run = route_inches or Movement.to_inches(Movement.distance(unit_for_reach.position, dest))
         -- S128: the charger's own melee reach (Combat.melee_reach: 1" or its
         -- Reach), RB p22 step 4 "to become in reach of performing a melee attack".
         local reach = (Combat and Combat.melee_reach and Combat.melee_reach(uid)) or Config.MELEE_RANGE
@@ -3900,7 +3907,14 @@ function Phases._charge_landing(uid, target_id, dest)
         end
     end
 
-    return { valid = true, dest = dest, pull_announce = pull_announce, nudge_standee = nudge_announce }
+    return {
+        valid = true,
+        dest = dest,
+        pull_announce = pull_announce,
+        nudge_standee = nudge_announce,
+        path = route,
+        path_inches = route_inches,
+    }
 end
 
 ---Commit a landing's edge pull / overlap nudge: the standee goes to the final
@@ -4032,9 +4046,10 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
         end
     end
     Phases._charge_run(uid, target_id, dest, {
-        before_move = clicked and function(landing)
+        path = land.path,
+        before_move = clicked and function(landing, route)
             if Bridge and Bridge.charge_flash then
-                pcall(Bridge.charge_flash, uid, landing, "ok", nil)
+                pcall(Bridge.charge_flash, uid, landing, "ok", nil, nil, route)
             end
         end or nil,
         -- The charger died to a free hit: the activation is already gone, hand
@@ -4217,8 +4232,10 @@ end
 ---  * `h.attack(on_result)` -- run the bundled melee attack, then `on_result`;
 ---  * `h.after_attack(result)` -- the terminal;
 ---  * `h.reactive` -- the activation's `_action_mode` is not this charge's to reset;
----  * `h.before_move(dest)` -- optional, just before the standee moves (S237
----    round 3: a click-to-charge's green lane starts on the glide's clock).
+---  * `h.before_move(dest, path)` -- optional, just before the standee moves (S237
+---    round 3: a click-to-charge's green lane starts on the glide's clock);
+---  * `h.path` -- S246: the dodge route the landing was accepted on
+---    (Phases._charge_landing's `path`), nil for the straight line.
 ---@param uid string
 ---@param target_id string
 ---@param dest table|nil the final landing point
@@ -4350,12 +4367,18 @@ function Phases._charge_run(uid, target_id, dest, h)
             -- handler can judge the swept chord (the free-hit arm above already
             -- returned if a push moved the charger).
             local run_origin = _origin_copy(State.units[uid].position)
+            -- S246: the dodge route the landing was accepted on (h.path, from
+            -- Phases._charge_landing), nil = the straight line. The standee
+            -- walks it and on_move_resolved carries it as the witness path, so
+            -- the Hazardous handler judges the legs the base swept (as for a
+            -- routed Move, Phases._action_move).
+            local route = (type(h.path) == "table" and #h.path >= 2) and h.path or nil
             -- S237 round 3: the move starts now (a click-to-charge draws its lane).
             if h.before_move then
-                h.before_move(dest)
+                h.before_move(dest, route)
             end
             if Bridge and Bridge.move_unit then
-                Bridge.move_unit(uid, dest)
+                Bridge.move_unit(uid, dest, route)
             else
                 State.units[uid].position = dest
             end
@@ -4365,6 +4388,7 @@ function Phases._charge_run(uid, target_id, dest, h)
                 destination = dest,
                 charge = true,
                 traversal = "base",
+                path = route,
                 continuations = {},
             }
             Events.fire("on_move_resolved", move_payload)
@@ -4666,6 +4690,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
 
     Phases._charge_run(uid, target_id, land.dest, {
         reactive = true,
+        path = land.path,
         dead = function()
             finish({ valid = true, cancelled = true, reason = "charger defeated by a free hit" })
         end,

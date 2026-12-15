@@ -80,6 +80,19 @@ From card text or the FAQ (recorded because the engine once did otherwise):
 - **Distract's critical graze keeps "extra damage"** (Smite's +5 still applies). FAQ.
 - **Empower Spell adds only to spells its owner plays.** Card text ("a spell you play").
 - **Frenzied is compelled by any legal charge landing**, not only the straight-in one. Card text and FAQ.
+- **A charge may sidestep obstacles while its base stays on the traced line** (S246, from live players; RB p12:
+  "The charging unit can slightly adjust its movement along the way to avoid obstacles as long as the unit's base
+  does not leave the traced LoS trajectory"). Before, a third unit clipping the straight lane from one side refused
+  the charge. Now the straight line is tried first, exactly as before; only when its swept base is blocked does
+  `Movement.charge_dodge_route` look for a route past one or more obstacles. The rule: one traced line from the
+  charger's centre to a point of the target's base with LoS clear along it; every vertex of the route within the
+  charger's base radius of that line, moving only forward along it; every leg's swept base clear and not through
+  the target; every waypoint's base on the table and off every model, husk and obstacle; at most 2x SPD in total.
+  The search: 5 traced lines, a grid in each line's corridor (every 0.5 inch along, 5 offsets across), forward edges
+  to the next 2 columns, shortest route, then waypoints dropped where the leg stays clear. Bound: about 4000 leg
+  checks at most (a safety stop at `CHARGE_DODGE_SWEEP_CAP`); measured worst 326, about 2 ms in plain Lua. A
+  landing that still has no route keeps the old refusal text. The landing rule of 2026-11-15 (no flank landing) is
+  unchanged. The executor walks the route, and Hazardous terrain is judged along its legs.
 - **Divine Retribution's attack is an attack** (not a retaliation): attack-damage effects, Counterattack and
   Riposte see it. Card text and FAQ.
 - **An Entrap-controlled unit is "an ally", not one "you own"**: "allies you own" effects skip it. FAQ.

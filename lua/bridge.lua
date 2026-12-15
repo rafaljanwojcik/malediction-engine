@@ -7280,6 +7280,11 @@ function Bridge.charge_preview_compute(uid, dest)
             if v.stage == "landing" and v.land and v.land.dest then
                 out.dest = Movement.copy_xyz(v.land.dest)
             end
+            -- S246: a landing reached round an obstacle draws its route.
+            local land = v.land or (v.lands and v.lands[v.target_id])
+            if land and type(land.path) == "table" and #land.path >= 2 then
+                out.route = land.path
+            end
             local act = State.current_activation
             if not act or (tonumber(act.ap) or 0) < (Config.AP_COST_SHIFT or 2) then
                 out.state = "refused"
@@ -7311,7 +7316,8 @@ function Bridge.charge_preview_compute(uid, dest)
             end
         end
     end
-    out.path = { origin, out.dest }
+    out.path = out.route or { origin, out.dest }
+    out.route = nil
     out.text = _charge_lane_text(out)
     if out.state == "ok" then
         out.text = nil
@@ -7319,8 +7325,10 @@ function Bridge.charge_preview_compute(uid, dest)
     return out
 end
 
----The lane layer: two lines a base radius either side of the straight line,
----a base-sized ring at the landing, and a blocking unit / husk outlined.
+---The lane layer: two lines a base radius either side of each leg of the
+---charge's route (S246: the dodge route when the landing has one, else the
+---straight line), a base-sized ring at the landing, and a blocking unit / husk
+---outlined.
 ---@param p table the live preview
 ---@param r table its result
 ---@return table[]
@@ -7330,20 +7338,24 @@ local function _charge_lane_lines(p, r)
     local y = Bridge.MOVE_PREVIEW_Y
     local unit = State.units and State.units[p.uid]
     local rt = Movement.to_tts(unit and Movement.base_radius_of(unit) or 0.75)
-    local ox, _, oz = Movement.xyz(r.origin)
     local dx, _, dz = Movement.xyz(r.dest)
     local lines = {}
-    local vx, vz = dx - ox, dz - oz
-    local len = math.sqrt(vx * vx + vz * vz)
-    if len > 1e-6 then
-        local nx, nz = -vz / len * rt, vx / len * rt
-        for _, s in ipairs({ 1, -1 }) do
-            table.insert(lines, {
-                points = { { ox + s * nx, y, oz + s * nz }, { dx + s * nx, y, dz + s * nz } },
-                color = color,
-                thickness = Bridge.MOVE_PREVIEW_THICKNESS,
-                rotation = { 0, 0, 0 },
-            })
+    local legs = (type(r.path) == "table" and #r.path >= 2) and r.path or { r.origin, r.dest }
+    for i = 1, #legs - 1 do
+        local ax, _, az = Movement.xyz(legs[i])
+        local bx, _, bz = Movement.xyz(legs[i + 1])
+        local vx, vz = bx - ax, bz - az
+        local len = math.sqrt(vx * vx + vz * vz)
+        if len > 1e-6 then
+            local nx, nz = -vz / len * rt, vx / len * rt
+            for _, s in ipairs({ 1, -1 }) do
+                table.insert(lines, {
+                    points = { { ax + s * nx, y, az + s * nz }, { bx + s * nx, y, bz + s * nz } },
+                    color = color,
+                    thickness = Bridge.MOVE_PREVIEW_THICKNESS,
+                    rotation = { 0, 0, 0 },
+                })
+            end
         end
     end
     table.insert(lines, _circle_outline(dx, dz, rt, y, color, Bridge.MOVE_PREVIEW_THICKNESS * 0.6))
@@ -7528,7 +7540,9 @@ function Bridge.charge_arm(uid, target_id, landing)
         decision = State.pending_decision,
         list = Bridge._charge_aid_entries(uid),
     }
-    Bridge.charge_flash(uid, landing, "armed", nil)
+    -- S246: the held lane follows the route the charge will walk.
+    local okr, route = Movement.pure_query(Movement.charge_route, uid, target_id, landing)
+    Bridge.charge_flash(uid, landing, "armed", nil, nil, okr and route or nil)
     pcall(Bridge.show_charge_buttons, uid)
     Bridge._charge_prompt_refresh()
 end
@@ -7621,7 +7635,8 @@ end
 ---@param state string "ok" | "refused" | "armed" (round 4: held, no timer, while the aid is on)
 ---@param blocker_id string|nil a unit / husk id to outline
 ---@param terrain_id string|nil a terrain piece's guid to outline (round 4)
-function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id)
+---@param path table|nil S246: the charge's dodge route (Movement.charge_route), drawn leg by leg; nil = straight
+function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id, path)
     local unit = State.units and State.units[uid]
     if not (unit and unit.position and dest) then
         return
@@ -7632,6 +7647,7 @@ function Bridge.charge_flash(uid, dest, state, blocker_id, terrain_id)
         uid = uid,
         origin = Movement.copy_xyz(unit.position),
         dest = Movement.copy_xyz(dest),
+        path = (type(path) == "table" and #path >= 2) and path or nil,
         state = state,
         blocker_id = blocker_id,
         terrain_id = terrain_id,
@@ -7714,13 +7730,20 @@ function Bridge.charge_refused_lane(uid, target_id)
         dest = { ox + dx * f, oy or 1, oz + dz * f }
     end
     local blocker, terrain = nil, nil
-    local okb, clear, who, piece = pcall(
-        Movement.has_clear_charge_path,
-        unit.position,
-        dest,
-        Movement.base_radius_of(unit),
-        { [uid] = true, [target_id] = true }
-    )
+    -- S246: a landing the predicate accepts round an obstacle (a dodge route)
+    -- has no blocked lane, so nothing in the straight lane is outlined.
+    local okd, land0 = Movement.pure_query(Movement.validate_charge_destination, uid, target_id, dest)
+    local routed = okd and type(land0) == "table" and land0.valid == true
+    local okb, clear, who, piece = false, true, nil, nil
+    if not routed then
+        okb, clear, who, piece = pcall(
+            Movement.has_clear_charge_path,
+            unit.position,
+            dest,
+            Movement.base_radius_of(unit),
+            { [uid] = true, [target_id] = true }
+        )
+    end
     if okb and clear == false and who ~= nil then
         if (State.units and State.units[who]) or (State.husks and State.husks[who]) then
             blocker = who

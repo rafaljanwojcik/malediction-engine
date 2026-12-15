@@ -603,7 +603,11 @@ describe("S111 A3: the kills that are there", function()
         Bot.TUNE_OFF.player2 = nil
         assert(okf, tostring(off))
         assert.are.equal("charge", on[1] and on[1].value and on[1].value.action, "key on: a charge leads")
-        assert.are.equal("deployed_truestone_exemplar_10", target_of(on[1]))
+        -- S246 (a charge may sidestep obstacles inside its traced line): the Twinblades charge, the same straight
+        -- landing and the same survive / gain / risk figures, is now judged an opening ("open: starts the fight")
+        -- where it read "joint: no commit this round" before, and it leads; the Truestone charge comes second
+        assert.are.equal("deployed_twinblades_skirmisher_8", target_of(on[1]))
+        assert.are.equal("deployed_truestone_exemplar_10", target_of(on[2]))
         assert.is_false(is_attack(off[1]), "key off: no strike leads")
     end)
 end)

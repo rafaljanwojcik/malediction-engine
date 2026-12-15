@@ -3466,7 +3466,10 @@ end
 ---     charger's rim-swept band, and no tall/short region crosses the swept
 ---     BASE (S60, CA-16: a capsule of the charger's radius, no longer the
 ---     centre line). A FLYER skips this clause entirely -- §15: it passes
----     over models, husks and obstacles alike;
+---     over models, husks and obstacles alike. S246: when the straight lane is
+---     blocked, a route round the obstacles that keeps the base on a traced
+---     line passes instead (Movement.charge_dodge_route; the valid result then
+---     carries `path` and `path_inches`); with none, the refusal is unchanged;
 ---  3. the charger's swept base does not cross its own TARGET's base, for
 ---     ANY charger (S60, owner's choice): a walker cannot pass through its
 ---     target (§6.2) and a flyer "cannot end charge behind the target by
@@ -3542,13 +3545,10 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
         exclude[target_id] = true
     end
     local spotted = (not fly) and target_id ~= nil and Movement.spotter_covers(unit_id, target_id) or false
-    local clear, blocker, terrain_guid = Movement.has_clear_charge_path(
-        unit.position,
-        dest,
-        charger_radius,
-        exclude,
-        { fly = fly, ignore_units = spotted }
-    )
+    local sweep_opts = { fly = fly, ignore_units = spotted }
+    local clear, blocker, terrain_guid =
+        Movement.has_clear_charge_path(unit.position, dest, charger_radius, exclude, sweep_opts)
+    local target = target_id and State.units[target_id]
     if not clear then
         -- The executor's historical wording, kept so the printed line is
         -- byte-identical to what players have read since 2H.
@@ -3559,16 +3559,35 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
         -- S237: `path_blocked` marks the swept-lane clause (the charge aid
         -- outlines a blocking unit / husk only for this one).
         -- Round 4: `terrain_blocker` is the blocking piece's guid (the outline).
-        return {
+        local refusal = {
             valid = false,
             reason = reason,
             blocker = blocker,
             path_blocked = true,
             terrain_blocker = terrain_guid,
         }
+        -- S246 (RB p12, Charge: "The charging unit can slightly adjust its
+        -- movement along the way to avoid obstacles as long as the unit's base
+        -- does not leave the traced LoS trajectory"): the straight lane is
+        -- blocked, so look for a route round the blocker whose base keeps
+        -- touching a traced line (Movement.charge_dodge_route). Only when the
+        -- landing's own clauses (3b, 4, 5) already pass; anything else keeps
+        -- the straight refusal above, unchanged.
+        if Movement.CHARGE_DODGE and target and target.position then
+            if
+                Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
+                == nil
+            then
+                local path, len =
+                    Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, exclude, sweep_opts)
+                if path then
+                    return { valid = true, path = path, path_inches = len }
+                end
+            end
+        end
+        return refusal
     end
     -- Clause 3: never through or past the target, for any charger.
-    local target = target_id and State.units[target_id]
     if target and target.position then
         local approach = Movement.segment_point_distance_inches(unit.position, dest, target.position)
         local tol = (Config and Config.PLACEMENT_AUTOCORRECT_TOLERANCE) or 0.5
@@ -3581,6 +3600,26 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
                 blocker = target_id,
             }
         end
+    end
+    return Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
+        or { valid = true }
+end
+
+---S246: clauses 3b, 4 and 5 of Movement.validate_charge_destination, judged
+---at the landing alone (no route enters them): the refusal table, or nil when
+---all three pass. Shared by the straight lane and the dodge route, so a dodge
+---is only searched for a landing these already accept.
+---@param unit_id string
+---@param unit table
+---@param target_id string|nil
+---@param target table|nil
+---@param dest table
+---@param charger_radius number inches
+---@param fly boolean
+---@param spotted boolean
+---@return table|nil refusal
+function Movement._charge_landing_tail(unit_id, unit, target_id, target, dest, charger_radius, fly, spotted)
+    if target and target.position then
         -- Clause 3b (S128, owner call 2026-11-15, RB p12 and its Charge
         -- Example 2): the landing stays on the traced LoS trajectory -- no
         -- flanking landing. Movement.on_charge_trajectory.
@@ -3628,7 +3667,391 @@ function Movement.validate_charge_destination(unit_id, target_id, dest)
             }
         end
     end
-    return { valid = true }
+    return nil
+end
+
+-- =========================================================
+-- S246: the charge's dodge round an obstacle (RB p12)
+-- =========================================================
+
+---S246: switch for the dodge search (false = the straight lane only, as before).
+Movement.CHARGE_DODGE = true
+---S246: the points P of the target's base a traced line may end at, as
+---fractions of the target's radius across it (perpendicular to the line from
+---the charger's centre to the target's centre).
+Movement.CHARGE_DODGE_POINTS = { 0, 0.5, -0.5, 0.95, -0.95 }
+---S246: the corridor grid. Columns every CHARGE_DODGE_STEP inches along the
+---traced line; in each, nodes at these fractions of the lateral room (the
+---charger's base radius less CHARGE_TRAJECTORY_SLACK) either side of it.
+Movement.CHARGE_DODGE_STEP = 0.5
+Movement.CHARGE_DODGE_LATERALS = { 0, -0.5, 0.5, -1, 1 }
+---S246: a forward edge joins a node to the nodes of the next
+---CHARGE_DODGE_REACH columns (1 or 2: a leg 0.5" or 1" along).
+Movement.CHARGE_DODGE_REACH = 2
+---S246: a safety stop on the edge checks of ONE search (never reached on the
+---boards measured in s246_charge_dodge_spec B; past it the straight refusal stands).
+Movement.CHARGE_DODGE_SWEEP_CAP = 4000
+---S246: what the last search did ({ sweeps, nodes, lines, los, capped }), for specs and probes.
+Movement._charge_dodge_last = nil
+
+---S246: a charge ROUTE round obstacles, or nil. July 2026 rulebook p12,
+---Charge: "the charging unit must have LoS to any point of the target's base.
+---The charging unit can slightly adjust its movement along the way to avoid
+---obstacles as long as the unit's base does not leave the traced LoS
+---trajectory. If the charging unit's base is unable to reach the target
+---without leaving the traced LoS, then the unit cannot make a charge against
+---that enemy." Charge Example 1: "Maneuver her unit around the Prowler,
+---making sure that Sigrith's base is still inside the traced LoS trajectory."
+---
+---A route is a polyline from the charger's centre O through any number of
+---waypoints to the landing `dest`. It is legal when, for ONE traced line --
+---the segment from O to a point P of the target's base with line of sight
+---clear along that exact line (Movement.has_los with the declaration's
+---exclusions and opts, Movement.los_opts_for, and no Obscuring piece across
+---it) --
+---  * every vertex is within the charger's base radius
+---    (+ CHARGE_TRAJECTORY_SLACK) of that segment: the base touches the traced
+---    line all the way (the corridor is convex, so the vertices suffice);
+---  * every waypoint's base is on the battlefield and on no model, husk or
+---    tall / short region (for a Spotter charger: husks and regions only);
+---  * every leg's swept base is clear (Movement.has_clear_charge_path with the
+---    caller's exclusions and opts) and no leg passes through the target
+---    (clause 3 of Movement.validate_charge_destination, per leg);
+---  * the route is at most 2 x SPD long.
+---
+---The search, per traced line (CHARGE_DODGE_POINTS, 5; a line whose LoS is
+---blocked, or that `dest` is not within the corridor of, is skipped): a grid
+---in the corridor (columns every CHARGE_DODGE_STEP inches along the line,
+---CHARGE_DODGE_LATERALS nodes across), nodes that fail the waypoint test
+---dropped; edges only FORWARD, to the next CHARGE_DODGE_REACH columns; the
+---shortest route by length over that DAG (each node takes its cheapest
+---predecessor whose edge is clear, edges checked cheapest first, so most are
+---never checked); nodes that cannot reach `dest` within 2 x SPD pruned; a line
+---stops early when CHARGE_DODGE_REACH consecutive columns have no reached
+---node (the corridor is closed). The route found is then string-pulled (each
+---waypoint skipped while the leg past it stays clear). The shortest route over
+---all lines wins. The model sweeps are hoisted: the models' positions and radii
+---are read once per search (the same per-model test as has_clear_charge_path,
+---used only while that function is the stock one; a replaced one is called).
+---Bound: at most 5 lines x (C columns x 5 nodes x 2 x 5 predecessors + the
+---string pull) edge checks, C = 2 x SPD / 0.5; measured in the spec.
+---@param unit_id string the charger
+---@param target_id string the charge target
+---@param dest table the landing
+---@param charger_radius number inches
+---@param exclude table<string,boolean> the sweep's exclusions (charger, target)
+---@param sweep_opts table|nil has_clear_charge_path's opts (Spotter's ignore_units)
+---@return table|nil path { O, waypoints..., dest } as {x, y, z}
+---@return number|nil length inches
+function Movement.charge_dodge_route(unit_id, target_id, dest, charger_radius, exclude, sweep_opts)
+    local stats = { sweeps = 0, nodes = 0, lines = 0, los = 0, capped = false }
+    Movement._charge_dodge_last = stats
+    local unit, target = State.units[unit_id], State.units[target_id]
+    if not (unit and unit.position and target and target.position) then
+        return nil
+    end
+    local ox, oy, oz = Movement.xyz(unit.position)
+    local dx, _, dz = Movement.xyz(dest)
+    local tx, ty, tz = Movement.xyz(target.position)
+    if not (ox and oz and dx and dz and tx and tz) then
+        return nil
+    end
+    oy = (type(oy) == "number") and oy or 1
+    ty = (type(ty) == "number") and ty or oy
+    local ax, az = tx - ox, tz - oz
+    local alen = math.sqrt(ax * ax + az * az)
+    if alen < 1e-6 then
+        return nil
+    end
+    local nx, nz = -az / alen, ax / alen
+    local spd = (Combat and Combat.effective_stat and Combat.effective_stat(unit_id, "spd"))
+        or (unit.stats and unit.stats.spd)
+    if type(spd) ~= "number" then
+        return nil
+    end
+    local max_run = spd * (Config.CHARGE_SPEED_MULTIPLIER or 2)
+    local scale = Config.SCALE_FACTOR
+    local rt_in = Movement.base_radius_of(target)
+    local rt = Movement.to_tts(rt_in)
+    local slack = Movement.CHARGE_TRAJECTORY_SLACK or 0.01
+    local tol = (Config and Config.PLACEMENT_AUTOCORRECT_TOLERANCE) or 0.5
+    local target_min = charger_radius + rt_in - tol - 0.001
+    local ignore_units = sweep_opts and sweep_opts.ignore_units or false
+    local origin = { ox, oy, oz }
+    local d3 = { dx, oy, dz }
+
+    -- The models, read ONCE: has_clear_charge_path's set (not excluded, with a
+    -- position; units skipped for a Spotter) and its threshold r_c + r - 0.001.
+    local mx, mz, thr, nm = {}, {}, {}, 0
+    if not ignore_units then
+        for uid, u in pairs(State.units) do
+            if not exclude[uid] and u.position then
+                nm = nm + 1
+                mx[nm], mz[nm] = Movement.xz(u.position)
+                thr[nm] = charger_radius + Movement.base_radius_of(u) - 0.001
+            end
+        end
+    end
+    for hid, h in pairs(State.husks or {}) do
+        if not exclude[hid] and h.position then
+            nm = nm + 1
+            mx[nm], mz[nm] = Movement.xz(h.position)
+            local hr = (h.guid and h.guid ~= "") and Movement.base_radius_of(h)
+                or ((Placement and Placement.HUSK_BASE_RADIUS) or 0.4)
+            thr[nm] = charger_radius + hr - 0.001
+        end
+    end
+    local hoist = Movement._stock_search
+        and Movement.has_clear_charge_path == Movement._stock_search.has_clear_charge_path
+    local band = Terrain and Terrain.band_blocked_by_region
+    local overlaps = Terrain and Terrain.circle_overlaps_region
+
+    -- One leg: never through the target (clause 3), then the swept base.
+    local function edge_ok(a, b)
+        -- clause 3: Movement.segment_point_distance_inches, inline
+        do
+            local sx, sz = b[1] - a[1], b[3] - a[3]
+            local ls = sx * sx + sz * sz
+            local u = 0
+            if ls > 0 then
+                u = ((tx - a[1]) * sx + (tz - a[3]) * sz) / ls
+                u = (u < 0) and 0 or ((u > 1) and 1 or u)
+            end
+            local cx, cz = tx - (a[1] + u * sx), tz - (a[3] + u * sz)
+            if math.sqrt(cx * cx + cz * cz) / scale < target_min then
+                return false
+            end
+        end
+        if stats.sweeps >= Movement.CHARGE_DODGE_SWEEP_CAP then
+            stats.capped = true
+            return false
+        end
+        stats.sweeps = stats.sweeps + 1
+        if not hoist then
+            return (Movement.has_clear_charge_path(a, b, charger_radius, exclude, sweep_opts)) and true or false
+        end
+        local x0, z0, x1, z1 = a[1], a[3], b[1], b[3]
+        local ex, ez = x1 - x0, z1 - z0
+        local len_sq = ex * ex + ez * ez
+        if len_sq < 0.001 then
+            return true
+        end
+        for i = 1, nm do
+            local t = ((mx[i] - x0) * ex + (mz[i] - z0) * ez) / len_sq
+            if t > 0 then
+                if t > 1 then
+                    t = 1
+                end
+                local ddx, ddz = mx[i] - (x0 + t * ex), mz[i] - (z0 + t * ez)
+                if math.sqrt(ddx * ddx + ddz * ddz) / scale < thr[i] then
+                    return false
+                end
+            end
+        end
+        if band then
+            local blocked, entry = band({ x0, 0, z0 }, { x1, 0, z1 }, charger_radius, KIND_TALL_OR_SHORT)
+            if blocked and entry then
+                return false
+            end
+        end
+        return true
+    end
+
+    -- A waypoint: the base on the battlefield, on no region, on no model.
+    local regions = State.terrain_pieces and #State.terrain_pieces > 0
+    local function node_ok(p)
+        for i = 1, nm do
+            local ddx, ddz = mx[i] - p[1], mz[i] - p[3]
+            if math.sqrt(ddx * ddx + ddz * ddz) / scale < thr[i] then
+                return false
+            end
+        end
+        if not Movement.base_in_bounds(p, charger_radius) then
+            return false
+        end
+        if regions and overlaps and overlaps(p, charger_radius, KIND_TALL_OR_SHORT) then
+            return false
+        end
+        return true
+    end
+
+    local function dist_in(a, b)
+        local ex, ez = b[1] - a[1], b[3] - a[3]
+        return math.sqrt(ex * ex + ez * ez) / scale
+    end
+
+    local los_ex = { unit.guid, target.guid }
+    local los_opts = Movement.los_opts_for and Movement.los_opts_for(unit_id, target_id) or nil
+    local function sight(p)
+        stats.los = stats.los + 1
+        local los = Movement.has_los(origin, p, los_ex, los_opts)
+        if not (los and los.clear) then
+            return false
+        end
+        if Terrain and Terrain.obscuring_blocks_point and Terrain.obscuring_blocks_point(origin, p, charger_radius) then
+            return false
+        end
+        return true
+    end
+
+    local step = Movement.to_tts(Movement.CHARGE_DODGE_STEP)
+    local room = Movement.to_tts(math.max(0, charger_radius - slack))
+    local reach = Movement.CHARGE_DODGE_REACH
+    local cu, ce = {}, {}
+    local best, best_len = nil, nil
+
+    for _, f in ipairs(Movement.CHARGE_DODGE_POINTS) do
+        if stats.capped then
+            break
+        end
+        local p = { tx + nx * f * rt, ty, tz + nz * f * rt }
+        local ux, uz = p[1] - ox, p[3] - oz
+        local ulen = math.sqrt(ux * ux + uz * uz)
+        if
+            ulen > 1e-6
+            and Movement.segment_point_distance_inches(origin, p, d3) <= charger_radius + slack
+            and sight(p)
+        then
+            stats.lines = stats.lines + 1
+            ux, uz = ux / ulen, uz / ulen
+            local mxx, mzz = -uz, ux
+            local d_along = (dx - ox) * ux + (dz - oz) * uz
+            -- a route no shorter than the best one found on an earlier line is pruned
+            local bound = math.min(max_run + 0.001, best_len or math.huge)
+            -- columns: cols[0] = { O }, cols[1..C] the grid, cols[C + 1] = { D };
+            -- a grid column's nodes are judged only when the search reaches it
+            local ncol = 0
+            while ncol * step + step < d_along - 1e-6 do
+                ncol = ncol + 1
+            end
+            local cols = { [0] = { { pt = origin, dist = 0 } } }
+            local dnode = { pt = d3, dist = nil }
+            cols[ncol + 1] = { dnode }
+            local closed = false
+            for j = 1, ncol + 1 do
+                -- the corridor is closed when `reach` columns in a row reached nothing
+                local any_before = false
+                for i = math.max(0, j - reach), j - 1 do
+                    for _, u in ipairs(cols[i]) do
+                        if u.dist then
+                            any_before = true
+                        end
+                    end
+                end
+                if not any_before then
+                    closed = true
+                    break
+                end
+                if j <= ncol then
+                    local t = j * step
+                    local col = {}
+                    for _, lf in ipairs(Movement.CHARGE_DODGE_LATERALS) do
+                        local q = { ox + ux * t + mxx * lf * room, oy, oz + uz * t + mzz * lf * room }
+                        -- in the corridor: within the radius of the segment O -> P (along
+                        -- t <= |OP| the distance is the lateral offset, else to P itself)
+                        local inside = true
+                        if t > ulen then
+                            local ex, ez = q[1] - p[1], q[3] - p[3]
+                            inside = math.sqrt(ex * ex + ez * ez) / scale <= charger_radius + slack
+                        end
+                        if inside and node_ok(q) then
+                            stats.nodes = stats.nodes + 1
+                            col[#col + 1] = { pt = q, dist = nil }
+                        end
+                    end
+                    cols[j] = col
+                end
+                for _, v in ipairs(cols[j]) do
+                    local to_d = (j <= ncol) and dist_in(v.pt, d3) or 0
+                    -- the predecessors, cheapest total first (insertion into
+                    -- two reused arrays: at most reach x 5 of them)
+                    local nc = 0
+                    for i = math.max(0, j - reach), j - 1 do
+                        if not (i == 0 and j == ncol + 1) then
+                            for _, u in ipairs(cols[i]) do
+                                if u.dist then
+                                    local est = u.dist + dist_in(u.pt, v.pt)
+                                    if est + to_d <= bound then
+                                        local k = nc
+                                        while k > 0 and ce[k] > est do
+                                            ce[k + 1], cu[k + 1] = ce[k], cu[k]
+                                            k = k - 1
+                                        end
+                                        ce[k + 1], cu[k + 1] = est, u
+                                        nc = nc + 1
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    for k = 1, nc do
+                        if edge_ok(cu[k].pt, v.pt) then
+                            v.dist, v.prev = ce[k], cu[k]
+                            break
+                        end
+                        if stats.capped then
+                            break
+                        end
+                    end
+                end
+            end
+            if not closed and dnode.dist and (best_len == nil or dnode.dist < best_len) then
+                -- the route, then string-pulled
+                local rev, n = {}, dnode
+                while n do
+                    rev[#rev + 1] = n.pt
+                    n = n.prev
+                end
+                local pts = {}
+                for i = #rev, 1, -1 do
+                    pts[#pts + 1] = rev[i]
+                end
+                local out = { pts[1] }
+                local i = 1
+                while i < #pts do
+                    local nxt = i + 1
+                    for j = #pts, i + 2, -1 do
+                        if not (i == 1 and j == #pts) and edge_ok(pts[i], pts[j]) then
+                            nxt = j
+                            break
+                        end
+                    end
+                    out[#out + 1] = pts[nxt]
+                    i = nxt
+                end
+                local len = 0
+                for k = 1, #out - 1 do
+                    len = len + dist_in(out[k], out[k + 1])
+                end
+                if len <= max_run + 0.001 then
+                    best, best_len = out, len
+                end
+            end
+        end
+    end
+    if best then
+        return best, best_len
+    end
+    return nil
+end
+
+---S246: the route a charge of `unit_id` on `target_id` landing at `dest` takes
+----- the dodge route Movement.validate_charge_destination accepted -- or nil
+---when it goes straight (or is refused). For the readers that price the run
+---(Hazardous terrain) and draw it.
+---@param unit_id string
+---@param target_id string
+---@param dest table
+---@return table|nil path { O, waypoints..., dest }
+function Movement.charge_route(unit_id, target_id, dest)
+    if type(dest) ~= "table" or not State.units[unit_id] then
+        return nil
+    end
+    local ok, res = pcall(Movement.validate_charge_destination, unit_id, target_id, dest)
+    if ok and type(res) == "table" and res.valid and type(res.path) == "table" then
+        return res.path
+    end
+    return nil
 end
 
 ---S128 (owner call 2026-11-15): may a charge from `origin` end at `dest`

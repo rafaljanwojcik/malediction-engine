@@ -474,8 +474,11 @@ describe("S210 Nar'Tak deck: the use counters only watch a real game", function(
         local u = runs.on.usage
         assert.is_table(u)
         assert.are.equal(1, u.player1["spell:For Hate's Sake"])
-        assert.are.equal(1, u.player1["grant:For Hate's Sake:attack"])
-        assert.are.equal(1, u.player1["free_attack:granted:For Hate's Sake"])
+        -- S246 (a charge may sidestep obstacles inside its traced line): the grantee now takes its granted AP
+        -- action as a charge, so this game has no granted free attack (seeds 1-7 and 12-16 miss the old counts too);
+        -- the free-attack counter itself is pinned by the synthetic events above ("free_attack:granted:...")
+        assert.are.equal(1, u.player1["grant:For Hate's Sake:ap_action"])
+        assert.is_nil(u.player1["free_attack:granted:For Hate's Sake"])
         assert.is_true((u.player2["spell:Twin Flames"] or 0) > 0)
         assert.are.same(runs.on.usage, runs.again.usage)
         assert.is_nil(Game.Usage.res, "counting stops with the game")

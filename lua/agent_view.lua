@@ -11733,12 +11733,14 @@ do
                 end
             elseif (o.kind == "move" or o.kind == "shift" or o.kind == "charge") and o.x then
                 -- round 14 (review11a Y2): a move by the engine's own route
-                w = AB.landing_warning(
-                    uid,
-                    { o.x, 1.1, o.z },
-                    (o.kind == "move") and AB.engine_path(uid, o.x, o.z) or nil,
-                    o.kind == "charge"
-                )
+                -- S246: a charge round an obstacle by its dodge route (Movement.charge_route; nil: the chord)
+                local wpath = nil
+                if o.kind == "move" then
+                    wpath = AB.engine_path(uid, o.x, o.z)
+                elseif o.kind == "charge" and o.target and Movement.charge_route then
+                    wpath = Movement.charge_route(uid, AB.uid_of(o.target), { o.x, 1.1, o.z })
+                end
+                w = AB.landing_warning(uid, { o.x, 1.1, o.z }, wpath, o.kind == "charge")
                 -- round 9 (review6 items 7, 8): what stops the step before it is sent (core reads `stops`; '!'
                 -- overrides),
                 -- and the Overwatch reactions at the landing, shown before the step
@@ -21204,8 +21206,12 @@ do
                 if c.plan.via ~= "now" and c.plan.x then
                     -- S185 fix round: a MOVE is priced on the route the engine walks (AB.engine_path: since S185
                     -- a legal chord across Hazardous terrain goes round it when a route fits); a charge keeps its
-                    -- chord (RB p12: the base stays within the traced LoS line)
+                    -- chord (RB p12: the base stays within the traced LoS line), or since S246 the dodge route round an
+                    -- obstacle when its landing has one (Movement.charge_route)
                     local mpath = (c.plan.via == "move") and AB.engine_path(c.uid, c.plan.x, c.plan.z) or nil
+                    if c.plan.via == "charge" and Movement.charge_route then
+                        mpath = Movement.charge_route(c.uid, t, { c.plan.x, 1.1, c.plan.z })
+                    end
                     local okh, mv, st =
                         pcall(Bot.hazard_cost, c.uid, State.units[c.uid].position, mpath, { c.plan.x, 1.1, c.plan.z })
                     if okh and ((tonumber(mv) or 0) > 0 or (tonumber(st) or 0) > 0) then

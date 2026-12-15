@@ -528,6 +528,9 @@ describe("S59 CA-20 C: a charge cannot land its base inside a region", function(
         -- visible (units screen LoS at declaration now) while the charger's
         -- 1.5"-wide swept base still clips B on the way.
         unit("B", "player2", { 2.5, 1, 0.6 }, { guid = "standee_B" })
+        -- S246: a charge may sidestep inside its traced line; B2, clear of the
+        -- straight lane, closes the gap below B
+        unit("B2", "player2", { 2.5, 1, -1.6 }, { guid = "standee_B2" })
         open_activation("A")
         local lines = capture_prints()
         Phases._action_charge_execute("A", "F", { 5, 1, 0 })

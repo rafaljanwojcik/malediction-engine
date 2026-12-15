@@ -154,7 +154,9 @@ describe("learned policy: per-AP pick rates", function()
                 return real(mm, x)
             end
             local ok, r = pcall(Game.play_one, {
-                seed = 7,
+                -- S246 (a charge may sidestep obstacles inside its traced line): seed 7's game no longer has both
+                -- cases (an allowed override and a blocked one); seed 8's does
+                seed = 8,
                 p1 = { seeker = "sigrith", level = "hard" },
                 p2 = { seeker = "thundersteps", level = "hard" },
                 -- S193: the old setup's board (as agent_bridge_view_spec.lua's OLD_SETUP); on the S192 setup's

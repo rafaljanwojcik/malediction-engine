@@ -379,6 +379,9 @@ describe("S203 S2 -- charges: declaration line of sight and the path", function(
         card_unit("T", "player2", { 7, 1, 0 }, RAIDER)
         card_unit("H", "player1", { 7, 1, 4 }, HOUND)
         husk("h1", { 3.5, 1, 0.9 }) -- off the centre line (LoS clear), inside the swept band
+        -- S246: a charge may sidestep inside its traced line; h2, clear of the
+        -- straight lane, closes the gap below h1 (1.4" between rims, the base is 1.5")
+        husk("h2", { 3.5, 1, -1.3 })
         Engagement.update()
         assert.is_true(Movement.validate_charge("C", "T").valid, "fixture: the centre line is clear")
         local land = Movement.validate_charge_destination("C", "T", { 5.49, 1, 0 })
@@ -398,7 +401,8 @@ describe("S203 S2 -- charges: declaration line of sight and the path", function(
         card_unit("C", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("T", "player2", { 7, 1, 0 }, RAIDER)
         card_unit("H", "player1", { 7, 1, 4 }, HOUND)
-        wall("low", { { 3.4, -0.3 }, { 3.6, -0.3 }, { 3.6, 0.3 }, { 3.4, 0.3 } }, "short")
+        -- S246: wide enough that no sidestep inside the traced line passes it
+        wall("low", { { 3.4, -1.5 }, { 3.6, -1.5 }, { 3.6, 1.5 }, { 3.4, 1.5 } }, "short")
         Engagement.update()
         local land = Movement.validate_charge_destination("C", "T", { 5.49, 1, 0 })
         assert.is_false(land.valid, "short terrain blocks a walker")

@@ -98,7 +98,8 @@ do
             -- AV.install reads it; never shipped -- a stale one is the LAST game's players, hands unredacted
             _game = true,
         },
-        Movement = { _last_path_stats = true },
+        -- (S246) _charge_dodge_last: the last charge dodge search's counters, read by specs only
+        Movement = { _last_path_stats = true, _charge_dodge_last = true },
     }
     ---Fields inside shipped tables that are caches too (parent path, key).
     SN.SUBSKIP = {
@@ -1311,6 +1312,7 @@ do
             _stock_search = "public",
             _query_memo = "cache",
             _last_path_stats = "cache",
+            _charge_dodge_last = "cache",
         },
         Bridge = {
             _ambush_deploy_radius = "public",
