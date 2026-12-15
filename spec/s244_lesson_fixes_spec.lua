@@ -544,7 +544,8 @@ describe("S244 Lesson fix round", function()
         end
 
         it("say what the rules say", function()
-            has(0, "look", "pointer across the table") -- what completes the step
+            has(0, "look", "Press Next") -- what completes the step (confirm = "free")
+            has(0, "read_card", "Press Next")
             has(0, "read_card", "your leader")
             has(1, "terrain_roll", "20-sided die")
             has(1, "skip_rest", "4 pieces each")
@@ -552,7 +553,10 @@ describe("S244 Lesson fix round", function()
             has(1, "keep", "one card fewer")
             has(1, "keep", "at the bottom")
             has(1, "reward", "initiative (who goes first)")
-            has(2, "stage_seeker", "lets you deploy first")
+            -- The S245 rewrite changed this caption for the stage spot (the card row below the
+            -- battlefield); its "winning the initiative lets you deploy first"
+            -- clause went with it
+            has(2, "stage_seeker", "below the battlefield")
             has(2, "stage_seeker", "what you pay with")
             has(2, "round1", "Refresh (draw 2, gain echo), Deploy, Action")
             has(3, "target", "Health")
@@ -581,7 +585,9 @@ describe("S244 Lesson fix round", function()
             )
             for _, st in ipairs(Lesson.CHAPTERS[7].steps) do
                 if st.input == "hover" then
-                    assert.are.equal("Rest the pointer on", st.caption:sub(1, 19), st.id)
+                    -- a "look here" step: read, then Next (no hover to finish it)
+                    assert.are.equal("free", st.confirm, st.id)
+                    assert.is_nil(st.expect, st.id)
                     assert.is_nil(st.caption:find("Click", 1, true), st.id)
                 end
             end

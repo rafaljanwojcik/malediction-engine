@@ -36,17 +36,8 @@ do
             input = "hover",
             point = { kind = "hud", id = hud_id },
             claims = HOLD,
-            -- Read for CH7_LOOK_S, or Skip (its driver marks it seen).
-            expect = {
-                any = {
-                    { dwell = L.CH7_LOOK_S },
-                    {
-                        check = function(ctx)
-                            return ctx.seen == true
-                        end,
-                    },
-                },
-            },
+            -- A "look here" step: the player reads it and presses Next.
+            confirm = "free",
             when = function()
                 return true
             end,
@@ -105,21 +96,20 @@ do
             look_step(
                 "hint",
                 "The hint line",
-                "Rest the pointer on the hint line: it always says what\nthe game waits for, and whose turn it is.",
+                "The hint line always says what the game waits for,\nand whose turn it is.",
                 "engineHint"
             ),
             look_step(
                 "reactions",
                 "Reactions",
-                "Rest the pointer on Reactions. ON: in the enemy's turn the\n"
+                "The Reactions switch. ON: in the enemy's turn the\n"
                     .. "game offers your swift cards. OFF: it never asks.",
                 "engineReactionToggleBtn"
             ),
             look_step(
                 "info",
                 "Echo and mastery",
-                "Rest the pointer on your info: echo, cards and mastery.\n"
-                    .. "Skills open from the prompt when a unit is active.",
+                "Your info: echo, cards and mastery.\n" .. "Skills open from the prompt when a unit is active.",
                 "enginePlayerInfo"
             ),
         },

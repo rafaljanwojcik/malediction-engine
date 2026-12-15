@@ -478,8 +478,15 @@ describe("S244 Lesson round A", function()
     end)
 
     -- =====================================================================
-    describe("the HUD click tag", function()
-        it("a HUD point shows the tag beside the button's panel and pulses it; the next step hides it", function()
+    describe("the HUD pointer (gold button + arrow; v1's CLICK tag is gone)", function()
+        it("a HUD point turns the button gold and shows its arrow; the next step gives its look back", function()
+            local declared = {
+                ["enginePromptBtn1.colors"] = "#111111|#222222|#333333|#11111188",
+                ["enginePromptBtn1.textColor"] = "#EEEEEE",
+            }
+            _G.UI.getAttribute = function(id, attr)
+                return declared[id .. "." .. attr]
+            end
             teach_chapter(97, {
                 {
                     id = "press",
@@ -501,15 +508,21 @@ describe("S244 Lesson round A", function()
                     do_it = function() end,
                 },
             })
-            assert.are.equal("true", attrs["engineLessonClickTag.active"])
-            assert.are.equal(Lesson.HUD_TAG_AT.enginePrompt, attrs["engineLessonClickTag.offsetXY"])
-            assert.are.equal("CLICK", attrs["engineLessonClickTagText.text"])
-            assert.are.equal("#FFD700", attrs["enginePrompt.outline"])
-            Lesson._tick(0.5)
-            assert.are.equal("#FFFFFF", attrs["enginePrompt.outline"], "the pulse")
+            assert.are.equal(Lesson.HUD_BTN_GOLD[1], attrs["enginePromptBtn1.colors"])
+            assert.are.equal("true", attrs["enginePromptBtn1ArrowHost.active"])
+            assert.are.equal(Lesson.HUD_ARROW_AT.top[1], attrs["enginePromptBtn1Arrow.offsetXY"])
+            for k in pairs(attrs) do
+                assert.is_nil(k:find("ClickTag", 1, true), k)
+                assert.are_not.equal("enginePrompt.outline", k, "no panel outline blink")
+            end
+            Lesson._tick(0.5) -- the arrow bobs; the colour holds on odd phases
+            assert.are.equal(Lesson.HUD_ARROW_AT.top[2], attrs["enginePromptBtn1Arrow.offsetXY"])
+            assert.are.equal(Lesson.HUD_BTN_GOLD[1], attrs["enginePromptBtn1.colors"])
             Lesson._tick(0.6)
             assert.are.equal("after", Lesson._cur.step.id)
-            assert.are.equal("false", attrs["engineLessonClickTag.active"])
+            assert.are.equal("false", attrs["enginePromptBtn1ArrowHost.active"])
+            assert.are.equal(declared["enginePromptBtn1.colors"], attrs["enginePromptBtn1.colors"])
+            assert.are.equal("#EEEEEE", attrs["enginePromptBtn1.textColor"])
         end)
 
         it("maps every engine button to its panel", function()
@@ -545,8 +558,9 @@ describe("S244 Lesson round A", function()
             Lesson.mode = "ff"
             Lesson.target = 3
             Lesson._begin_chapter(98)
-            assert.are.equal("Preparing...", attrs["engineLessonSteps.text"])
-            assert.are.equal("Chapter 3: Your activation", attrs["engineLessonChapterTitle.text"])
+            assert.are.equal("Preparing the table...", attrs["engineLessonStep1.text"])
+            assert.are.equal("", attrs["engineLessonStep2.text"], "one row only")
+            assert.are.equal("3: " .. Lesson.CHAPTER_TITLES[3], attrs["engineLessonChapterTitle.text"])
             assert.are.equal("false", attrs["engineLessonInput.active"])
             assert.are.equal("Preparing the table", attrs["engineLessonCaptionTitle.text"])
         end)

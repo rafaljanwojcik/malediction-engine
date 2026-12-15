@@ -242,7 +242,8 @@ describe("S244 Lesson runner", function()
             Lesson.on_offer(2)
             assert.is_false(Lesson.on)
             assert.is_false(Lesson.bot_must_wait())
-            assert.are.equal("false", attrs["engineLessonCaption.active"])
+            -- one left column now: the step card is inside engineLessonPanel
+            assert.are.equal("false", attrs["engineLessonPanel.active"])
         end)
     end)
 
@@ -520,14 +521,17 @@ describe("S244 Lesson runner", function()
     end)
 
     describe("the chapters", function()
+        -- The caption sits in the narrow step card of the left column and wraps
+        -- by itself (Lesson.paint turns "\n" into spaces): no per-line limit,
+        -- a total one that keeps it a few short lines.
         local function lines_ok(where, text)
             assert.is_string(text, where)
             local n = 0
-            for line in (text .. "\n"):gmatch("(.-)\n") do
+            for _ in (text .. "\n"):gmatch("(.-)\n") do
                 n = n + 1
-                assert.is_true(#line <= 62, where .. ": a line of " .. #line .. " characters: " .. line)
             end
             assert.is_true(n <= 2, where .. ": " .. n .. " lines")
+            assert.is_true(#text <= 130, where .. ": " .. #text .. " characters")
             assert.is_nil(text:find("[\128-\255]"), where .. " is ASCII")
             assert.is_nil(text:find("[<>&]"), where .. " has no XML metacharacter")
         end
@@ -581,35 +585,49 @@ describe("S244 Lesson runner", function()
             end
         end)
 
-        it("every step has a unique id, a short ASCII caption, an expect, a driver and known point kinds", function()
-            for i = 0, 3 do
-                local ch = Lesson.CHAPTERS[i]
-                assert.is_true(#ch.steps <= 20, "chapter " .. i .. " has " .. #ch.steps .. " steps")
-                local ids = {}
-                for _, s in ipairs(ch.steps) do
-                    local where = "chapter " .. i .. " step " .. tostring(s.id)
-                    assert.is_string(s.id, where)
-                    assert.is_nil(ids[s.id], where .. " repeats an id")
-                    ids[s.id] = true
-                    assert.is_string(s.title, where)
-                    assert.is_true(#s.title <= 30, where .. " title")
-                    lines_ok(where, s.caption)
-                    assert.is_table(s.expect, where .. " has an expect")
-                    assert.is_function(s.do_it, where .. " has a driver")
-                    if type(s.point) == "table" then
-                        assert.is_true(Lesson.POINT_KINDS[s.point.kind] == true, where .. " point kind")
-                    end
-                    for _, b in ipairs(s.watch or {}) do
-                        if b.caption then
-                            lines_ok(where .. " beat", b.caption)
+        it(
+            "every step: a unique id, a short ASCII caption, an expect (or Next), a driver, known point kinds",
+            function()
+                for i = 0, 3 do
+                    local ch = Lesson.CHAPTERS[i]
+                    assert.is_true(#ch.steps <= 20, "chapter " .. i .. " has " .. #ch.steps .. " steps")
+                    local ids = {}
+                    for _, s in ipairs(ch.steps) do
+                        local where = "chapter " .. i .. " step " .. tostring(s.id)
+                        assert.is_string(s.id, where)
+                        assert.is_nil(ids[s.id], where .. " repeats an id")
+                        ids[s.id] = true
+                        assert.is_string(s.title, where)
+                        assert.is_true(#s.title <= 30, where .. " title")
+                        lines_ok(where, s.caption)
+                        if s.done_caption then
+                            lines_ok(where .. " done", s.done_caption)
                         end
-                    end
-                    for _, a in ipairs(s.allow or {}) do
-                        assert.is_string(a.kind, where .. " allow kind")
+                        if s.confirm == "free" and s.expect == nil then
+                            -- a "look" step: done by Next alone
+                            assert.is_nil(s.watch, where .. ": a Next-only step watches nothing")
+                        else
+                            assert.is_table(s.expect, where .. " has an expect")
+                        end
+                        if s.confirm ~= nil then
+                            assert.is_true(s.confirm == "free" or s.confirm == "after", where .. " confirm")
+                        end
+                        assert.is_function(s.do_it, where .. " has a driver")
+                        if type(s.point) == "table" then
+                            assert.is_true(Lesson.POINT_KINDS[s.point.kind] == true, where .. " point kind")
+                        end
+                        for _, b in ipairs(s.watch or {}) do
+                            if b.caption then
+                                lines_ok(where .. " beat", b.caption)
+                            end
+                        end
+                        for _, a in ipairs(s.allow or {}) do
+                            assert.is_string(a.kind, where .. " allow kind")
+                        end
                     end
                 end
             end
-        end)
+        )
 
         it("every point a step resolves at run time is of a known kind", function()
             -- Called with an empty game: a resolver may answer nil, never an unknown kind.

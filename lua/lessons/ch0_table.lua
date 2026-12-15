@@ -21,7 +21,7 @@ do
 
     L.LOOK_TRAVEL = 30
     L.ZOOM_DWELL_S = 8
-    L.READ_DWELL_S = 1.5
+    L.READ_DWELL_S = 0.6
     L.PRACTICE_ROLL = 20
 
     ---Where the die goes in the "pick up and put down" step: 4 inches from
@@ -89,22 +89,14 @@ do
             {
                 id = "look",
                 title = "Look around",
-                caption = "Move the mouse pointer across the table to look around.\n"
-                    .. "Hold the right button as you move it to turn the view.",
+                caption = "Hold the right mouse button and move the mouse to turn the view.\n"
+                    .. "W, A, S and D move you across the table. Press Next to go on.",
                 ff = false,
                 input = "rdrag",
+                confirm = "free",
                 camera = function()
                     return H.overview(34, 60)
                 end,
-                expect = {
-                    any = {
-                        {
-                            check = function()
-                                return (L._ptr_travel or 0) >= L.LOOK_TRAVEL
-                            end,
-                        },
-                    },
-                },
                 on_enter = function()
                     L._ptr_travel = 0
                     L._ptr_last = nil
@@ -154,8 +146,10 @@ do
             {
                 id = "read_card",
                 title = "Read a card",
-                caption = "Rest the pointer on your seeker card: your leader.\nHold Alt to see it large.",
+                caption = "Rest the pointer on your seeker card: your leader.\n"
+                    .. "Hold Alt to see it large. Press Next when you have read it.",
                 ff = false,
+                confirm = "free",
                 input = "key:Alt",
                 point = function()
                     local g = H.seeker_card_guid()
@@ -176,7 +170,10 @@ do
                 id = "roll",
                 title = "Roll the die",
                 caption = "Point at your die and press R to roll it.",
+                done_caption = "The lesson turned your die to 20. In a lesson every roll\n"
+                    .. "is set, so the game plays out the same each time.",
                 ff = false,
+                confirm = "after",
                 input = "key:R",
                 die = L.PRACTICE_ROLL,
                 point = { kind = "die", seat = L.SEAT },

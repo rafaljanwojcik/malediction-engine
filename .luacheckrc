@@ -217,6 +217,8 @@ globals = {
     -- S244: the Lessons start, their panel buttons, and the hover event.
     "setupLessons",
     "onLessonSkip",
+    "onLessonNext",
+    "onLessonBack",
     "onLessonReplay",
     "onLessonVoice",
     "onLessonFold",

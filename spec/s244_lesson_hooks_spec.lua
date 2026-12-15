@@ -281,15 +281,26 @@ describe("S244 Lesson hooks", function()
                 "engineLessonCaptionTitle",
                 "engineLessonCaptionBody",
                 "engineLessonPanel",
-                "engineLessonSteps",
+                "engineLessonBody",
+                "engineLessonStep1",
+                "engineLessonStep" .. Lesson.MAX_LIST_STEPS,
+                "engineLessonInput",
+                "engineLessonNote",
                 "engineLessonOffer",
                 "engineLessonSkipBtn",
+                "engineLessonNextBtn",
+                "engineLessonBackBtn",
                 "engineLessonReplayBtn",
                 "engineLessonVoiceBtn",
                 "engineLessonFoldBtn",
             }) do
                 assert.is_truthy(xml:find('id="' .. id .. '"', 1, true), id)
             end
+            -- v1's one-text step list and the CLICK tag are gone
+            assert.is_nil(xml:find('id="engineLessonSteps"', 1, true))
+            assert.is_nil(xml:find('id="engineLessonClickTag"', 1, true))
+            assert.is_truthy(xml:find('onClick="onLessonNext"', 1, true))
+            assert.is_truthy(xml:find('onClick="onLessonBack"', 1, true))
             for name in xml:gmatch('onClick="(onLesson[%w_]*)"') do
                 assert.is_function(rawget(_G, name), name)
             end
