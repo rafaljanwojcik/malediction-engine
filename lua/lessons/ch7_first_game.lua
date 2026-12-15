@@ -28,11 +28,12 @@ do
         return H.pending("initiative_bid_challenger", L.OPP) ~= nil
     end
 
-    local function look_step(id, title, caption, hud_id)
+    local function look_step(id, title, caption, hud_id, say)
         return {
             id = id,
             title = title,
             caption = caption,
+            say = say,
             input = "hover",
             point = { kind = "hud", id = hud_id },
             claims = HOLD,
@@ -86,6 +87,8 @@ do
                     {
                         caption = "Round 5 begins. From here on you play the whole game.\n"
                             .. "Three things to find when you need them.",
+                        say = "Round five begins. From here on you play the whole game. Here are three things to "
+                            .. "find when you need them.",
                         pace = 3.5,
                     },
                 },
@@ -97,20 +100,25 @@ do
                 "hint",
                 "The hint line",
                 "The hint line always says what the game waits for,\nand whose turn it is.",
-                "engineHint"
+                "engineHint",
+                "The hint line always says what the game waits for, and whose turn it is."
             ),
             look_step(
                 "reactions",
                 "Reactions",
                 "The Reactions switch. ON: in the enemy's turn the\n"
                     .. "game offers your swift cards. OFF: it never asks.",
-                "engineReactionToggleBtn"
+                "engineReactionToggleBtn",
+                "This is the Reactions switch. When it is on, the game offers your swift cards in the enemy's turn. "
+                    .. "When it is off, it never asks."
             ),
             look_step(
                 "info",
                 "Echo and mastery",
                 "Your info: echo, cards and mastery.\n" .. "Skills open from the prompt when a unit is active.",
-                "enginePlayerInfo"
+                "enginePlayerInfo",
+                "Your info shows your echo, your cards and your mastery. "
+                    .. "Skills open from the prompt when a unit is active."
             ),
         },
     })

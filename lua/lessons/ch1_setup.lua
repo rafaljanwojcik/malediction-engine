@@ -65,6 +65,8 @@ do
                 title = "Roll for terrain",
                 caption = "Both players roll a 20-sided die: the higher places terrain\n"
                     .. "first. Point at your die and press R.",
+                say = "Both players roll a twenty sided die, and the higher roll places terrain first. Point at your "
+                    .. "die and press R.",
                 input = "key:R",
                 die = L.CH1_TERRAIN_ROLL,
                 point = { kind = "die", seat = L.SEAT },
@@ -98,6 +100,7 @@ do
                 watch = {
                     {
                         caption = "You rolled 20. Now Blue rolls.",
+                        say = "You rolled twenty. Now Blue rolls.",
                         claims = { "setup_bid_tiebreak_roll" },
                         ready = function()
                             return H.pending("setup_bid_tiebreak_roll", L.OPP) ~= nil
@@ -111,6 +114,7 @@ do
                     },
                     {
                         caption = "Blue rolled 1: you place terrain first.",
+                        say = "Blue rolled a one, so you place terrain first.",
                         pace = 2.0,
                     },
                 },
@@ -127,6 +131,7 @@ do
                 title = "Place terrain",
                 caption = "Drag your terrain piece onto the marked spot.\n"
                     .. "Terrain gets in the way of moving and seeing.",
+                say = "Drag your terrain piece onto the marked spot. Terrain gets in the way of moving and of seeing.",
                 point = function()
                     local at = L.TERRAIN_SPOTS[L.SEAT]
                     return { kind = "point", at = at }
@@ -152,6 +157,7 @@ do
                 id = "confirm_terrain",
                 title = "Confirm",
                 caption = "The piece is set down where it fits.\nPress Confirm.",
+                say = "The piece is set down where it fits. Press Confirm.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, "placement_confirm") } },
                 expect = {
@@ -168,6 +174,7 @@ do
                 watch = {
                     {
                         caption = "Blue places a piece of its own.",
+                        say = "Blue places a piece of its own.",
                         ready = function()
                             return H.placement_seat() == L.OPP and not H.placement_pending()
                         end,
@@ -198,6 +205,7 @@ do
                 id = "skip_rest",
                 title = "Skip rest",
                 caption = "A real game places 4 pieces each; this lesson uses one.\nPress Skip rest.",
+                say = "A real game places four pieces each, but this lesson uses one. Press Skip rest.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, false) } },
                 expect = {
@@ -218,6 +226,7 @@ do
                 watch = {
                     {
                         caption = "Blue agrees: terrain is done.",
+                        say = "Blue agrees, so terrain is done.",
                         pace = 1.5,
                         act = L.skip_terrain,
                         done = function()
@@ -227,6 +236,8 @@ do
                     {
                         caption = "Next, the husks (relic markers). A unit beside one at a\n"
                             .. "round's end claims a relic, worth 10 mastery: the score.",
+                        say = "Next come the husks, the relic markers. A unit beside a husk at the end of a round "
+                            .. "claims a relic, worth ten mastery. Mastery is the score.",
                         pace = 1.0,
                         ready = function()
                             return H.placement_seat() == L.OPP and not H.placement_pending()
@@ -256,6 +267,7 @@ do
                 id = "place_husk",
                 title = "Place a husk",
                 caption = "Drag a husk from the side of the table\nonto the marked spot.",
+                say = "Drag a husk from the side of the table onto the marked spot.",
                 point = function()
                     return { kind = "point", at = L.HUSK_PLAN[2].at }
                 end,
@@ -276,6 +288,7 @@ do
                 id = "confirm_husk",
                 title = "Confirm",
                 caption = "Press Confirm.",
+                say = "Press Confirm.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, "placement_confirm") } },
                 expect = {
@@ -293,6 +306,7 @@ do
                 watch = {
                     {
                         caption = "Blue places its second husk, then the lesson places yours.",
+                        say = "Blue places its second husk, and then the lesson places yours.",
                         ready = function()
                             return H.placement_seat() == L.OPP and not H.placement_pending()
                         end,
@@ -340,6 +354,8 @@ do
                 title = "Keep your hand",
                 caption = "These 7 cards at the bottom are your hand. You may redraw,\n"
                     .. "one card fewer each time. This hand is good: press Keep.",
+                say = "These seven cards at the bottom are your hand. You may redraw, with one card fewer each time. "
+                    .. "This hand is good, so press Keep.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("mulligan") } },
                 expect = {
@@ -360,6 +376,8 @@ do
                 title = "Bid a card",
                 caption = "Each player bids one card. The bigger cost wins.\n"
                     .. "Drag the glowing card onto the marked spot.",
+                say = "Each player bids one card, and the bigger cost wins. Drag the glowing card onto the marked "
+                    .. "spot.",
                 input = "ldrag",
                 highlight = bid_card,
                 point = function()
@@ -389,6 +407,7 @@ do
                 id = "confirm_bid",
                 title = "Confirm the bid",
                 caption = "Press Confirm. The bid card is used up.",
+                say = "Press Confirm. The bid card is used up.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, "bid_confirm") } },
                 skip_if = function()
@@ -406,6 +425,7 @@ do
                 watch = {
                     {
                         caption = "Blue bids Barter, which costs 1.",
+                        say = "Blue bids Barter, which costs one.",
                         claims = { "setup_bid" },
                         ready = function()
                             return H.pending("setup_bid", L.OPP) ~= nil
@@ -426,6 +446,7 @@ do
                     },
                     {
                         caption = "Your card costs 2: you win the bid.",
+                        say = "Your card costs two, so you win the bid.",
                         claims = { "setup_bid_choice" },
                         pace = 2.0,
                     },
@@ -443,6 +464,8 @@ do
                 title = "Take the corner choice",
                 caption = "The winner picks: the initiative (who goes first), or the\n"
                     .. "corner. Press Deployment zone; Blue takes the initiative.",
+                say = "The winner picks either the initiative, which is who goes first, or the corner. Press "
+                    .. "Deployment zone, and Blue takes the initiative.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("setup_bid_choice") } },
                 expect = { decision = "setup_bid_choice", seat = L.SEAT },
@@ -455,6 +478,7 @@ do
                 id = "corner",
                 title = "Pick your corner",
                 caption = "Click the big X in the lower left corner.\nYour units start there.",
+                say = "Click the big X in the lower left corner. Your units start there.",
                 point = function()
                     local c = Config.DEPLOYMENT_CORNERS[L.ZONES[L.SEAT]]
                     return { kind = "point", at = { c[1], c[3] } }

@@ -85,9 +85,10 @@ do
         end
     end
 
-    local function opp_walk_beat(caption)
+    local function opp_walk_beat(caption, say)
         return {
             caption = caption,
+            say = say,
             claims = { "action_choose_action" },
             pace = 1.5,
             act = function(ctx)
@@ -136,6 +137,8 @@ do
                     {
                         caption = "It clicks Activate on Auric, its seeker.\n"
                             .. "A unit acts once a round, with 2 action points.",
+                        say = "Blue clicks Activate on Auric, its seeker. A unit acts once a round, with two action "
+                            .. "points.",
                         claims = { "action_select_unit", "action_choose_action" },
                         ready = function()
                             return H.pending("action_select_unit", L.OPP) ~= nil
@@ -150,10 +153,14 @@ do
                             return H.pending("action_choose_action", L.OPP) ~= nil
                         end,
                     },
-                    opp_walk_beat("Auric walks up to its Speed, 5 inches.\nOne move costs one action point."),
-                    opp_walk_beat("It walks again with its second point."),
+                    opp_walk_beat(
+                        "Auric walks up to its Speed, 5 inches.\nOne move costs one action point.",
+                        "Auric walks up to its Speed, five inches. One move costs one action point."
+                    ),
+                    opp_walk_beat("It walks again with its second point.", "It walks again with its second point."),
                     {
                         caption = "No points left, and you are out of reach:\nits turn ends. Now it is yours.",
+                        say = "No points are left, and you are out of reach, so its turn ends. Now it is yours.",
                         claims = { "action_choose_action" },
                         pace = 2.0,
                         act = function()
@@ -178,6 +185,7 @@ do
                 id = "activate",
                 title = "Activate Sigrith",
                 caption = "Click Activate above Sigrith, your seeker.",
+                say = "Click Activate above Sigrith, your seeker.",
                 point = function()
                     return { kind = "unit", unit = sig() }
                 end,
@@ -195,6 +203,7 @@ do
                 id = "move",
                 title = "Move beside Auric",
                 caption = "Drag Sigrith onto the marked spot beside Auric.\nA move costs 1 action point.",
+                say = "Drag Sigrith onto the marked spot beside Auric. A move costs one action point.",
                 point = function()
                     local at = contact_spot()
                     return at and { kind = "point", at = at } or nil
@@ -247,6 +256,8 @@ do
                 title = "Attack Auric",
                 caption = "Click Target above Auric to attack it (1 action point).\n"
                     .. "The bar over a unit shows its Health.",
+                say = "Click Target above Auric to attack it, for one action point. The bar over a unit shows its "
+                    .. "Health.",
                 point = function()
                     return { kind = "unit", unit = auric() }
                 end,
@@ -270,6 +281,8 @@ do
                 id = "roll",
                 title = "Roll to hit",
                 caption = "Point at your die and press R.\nRoll + Accuracy 5 must reach Auric's Defense 13.",
+                say = "Point at your die and press R. Your roll plus Accuracy five must reach Auric's Defense of "
+                    .. "thirteen.",
                 input = "key:R",
                 die = L.CH3_HIT_ROLL,
                 roll_at = function()
@@ -311,6 +324,8 @@ do
                     {
                         caption = "15 + 5 = 20: a hit deals Sigrith's Power, 5 damage.\n"
                             .. "Auric has Counterattack: when hit, it may strike back.",
+                        say = "Fifteen plus five makes twenty: a hit, which deals Sigrith's Power, five damage. "
+                            .. "Auric has Counterattack: when it is hit, it may strike back.",
                         claims = { "retaliation_offer", "die_roll" },
                         pace = 2.5,
                         timeout = 8,
@@ -326,6 +341,8 @@ do
                     },
                     {
                         caption = "It rolls 3 + Accuracy 4 = 7, short of Defense 15:\na graze, the smaller damage (3).",
+                        say = "It rolls three plus Accuracy four, which makes seven, short of Defense fifteen. That "
+                            .. "is a graze, which deals the smaller damage, three.",
                         claims = { "die_roll" },
                         pace = 1.5,
                         act = function(ctx)
@@ -357,6 +374,8 @@ do
                 title = "Sigrith's legacy",
                 caption = "Your legacy card, always active, can stop 3 damage if you\n"
                     .. "discard a card. Keep your cards: press Decline.",
+                say = "Your legacy card is always active. It can stop three damage if you discard a card. Keep your "
+                    .. "cards this time: press Decline.",
                 point = { kind = "hud", id = "enginePromptBtn1" },
                 skip_if = function()
                     return H.pending("andravons_protection", L.SEAT) == nil
@@ -383,6 +402,7 @@ do
                 id = "end",
                 title = "End the activation",
                 caption = "Both action points are spent.\nPress End Activation.",
+                say = "Both action points are spent. Press End Activation.",
                 point = { kind = "hud", id = "enginePromptBtn1" },
                 skip_if = function()
                     return H.pending("action_choose_action", L.SEAT) == nil

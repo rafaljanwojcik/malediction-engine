@@ -102,6 +102,7 @@ do
             id = id,
             title = "Confirm",
             caption = "Press Deploy to pay for it.",
+            say = "Press Deploy to pay for it.",
             point = PROMPT_BTN1,
             allow = { { kind = "hud", test = btn1_on("deploy_select", "deploy_confirm") } },
             expect = {
@@ -118,7 +119,7 @@ do
         }
     end
 
-    local function place_step(id, title, caption, name_fn)
+    local function place_step(id, title, caption, name_fn, say)
         local function model()
             return H.tray_model(L.SEAT, name_fn())
         end
@@ -126,6 +127,7 @@ do
             id = id,
             title = title,
             caption = caption,
+            say = say,
             camera = deploy_cam,
             point = function()
                 return point_at(H.deploy_point(L.SEAT, name_fn()))
@@ -152,6 +154,7 @@ do
             id = id,
             title = "Confirm",
             caption = "Press Confirm placement.",
+            say = "Press Confirm placement.",
             point = PROMPT_BTN1,
             allow = { { kind = "hud", test = btn1_on("deploy_place", "place_confirm") } },
             expect = {
@@ -185,6 +188,8 @@ do
                 seeker_name,
                 seeker_card,
                 {
+                    say = "Units cost echo, which is what you pay with. "
+                        .. "Drag your seeker's card onto the marked spot below the battlefield.",
                     on_enter = function(ctx)
                         if ctx.mode == "teach" then
                             L.hud_flash("enginePlayerInfo")
@@ -208,7 +213,11 @@ do
                     return L.CARDS.red_unit
                 end,
                 knight_card,
-                { highlight = knight_card }
+                {
+                    highlight = knight_card,
+                    say = "Now a unit from your hand: the Knight of Astaris, which costs five. "
+                        .. "Drag the glowing card onto the marked spot below the battlefield.",
+                }
             ),
             confirm_stage_step("confirm_knight", function()
                 return L.CARDS.red_unit
@@ -217,6 +226,7 @@ do
                 id = "done_staging",
                 title = "Done paying",
                 caption = "That is all you buy this round.\nPress Done staging.",
+                say = "That is all you buy this round. Press Done staging.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("deploy_select", false) } },
                 expect = {
@@ -235,12 +245,13 @@ do
                 "place_seeker",
                 "Place Sigrith",
                 "Drag Sigrith's model from your tray\nonto the marked spot in your corner.",
-                seeker_name
+                seeker_name,
+                "Drag Sigrith's model from your tray onto the marked spot in your corner."
             ),
             confirm_place_step("confirm_place_seeker", seeker_name),
             place_step("place_knight", "Place the Knight", "Now the Knight's model, onto its marked spot.", function()
                 return L.CARDS.red_unit
-            end),
+            end, "Now drag the Knight's model onto its marked spot."),
             confirm_place_step("confirm_place_knight", function()
                 return L.CARDS.red_unit
             end),
@@ -248,6 +259,7 @@ do
                 id = "item",
                 title = "Equip an item",
                 caption = "Items go on a unit. Great Shield costs 1.\nDrag the glowing card onto the marked spot.",
+                say = "Items go on a unit. The Great Shield costs one. Drag the glowing card onto the marked spot.",
                 input = "ldrag",
                 highlight = item_card,
                 point = function()
@@ -277,6 +289,7 @@ do
                 id = "item_target",
                 title = "Choose the Knight",
                 caption = "Click Equip above the Knight.",
+                say = "Click Equip above the Knight.",
                 point = function()
                     return { kind = "unit", unit = knight() }
                 end,
@@ -301,6 +314,7 @@ do
                 id = "item_confirm",
                 title = "Confirm",
                 caption = "Press Equip. The Knight now carries the shield.",
+                say = "Press Equip. The Knight now carries the shield.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on(nil, "equip_confirm") } },
                 expect = {
@@ -318,6 +332,7 @@ do
                 id = "deploy_done",
                 title = "Done",
                 caption = "Your deployment is complete.\nPress Done.",
+                say = "Your deployment is complete. Press Done.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = btn1_on("deploy_equip_select", false) } },
                 -- Complete on the STATE, not only on the answer event: live
@@ -367,6 +382,7 @@ do
                 watch = {
                     {
                         caption = "Blue pays for its seeker Auric and a Cabra Mauler,\nand places them in its corner.",
+                        say = "Blue pays for its seeker, Auric, and a Cabra Mauler, and places them in its corner.",
                         act = function()
                             L.keep_driving(L._cur, function(paced)
                                 L.deploy_step(L.OPP, L.CARDS.blue_unit, paced)
@@ -403,11 +419,15 @@ do
                     {
                         caption = "Every round: Refresh (draw 2, gain echo), Deploy, Action\n"
                             .. "(each unit acts once), End (claim relics).",
+                        say = "Every round has four phases. Refresh, where you draw two cards and gain echo. Deploy. "
+                            .. "Action, where each unit acts once. And End, where relics are claimed.",
                         pace = 4.0,
                     },
                     {
                         caption = "Round 1. Each unit acts once a round. Blue goes first.\n"
                             .. "This time the lesson moves your units too.",
+                        say = "Round one. Each unit acts once a round, and Blue goes first. This time the lesson "
+                            .. "moves your units too.",
                         act = function()
                             L.keep_driving(L._cur, L.round1_step, function()
                                 return (State.round or 1) >= 2

@@ -91,6 +91,8 @@ do
                 title = "Look around",
                 caption = "Hold the right mouse button and move the mouse to turn the view.\n"
                     .. "W, A, S and D move you across the table. Press Next to go on.",
+                say = "Look around. Hold the right mouse button and move the mouse to turn the view. The W, A, S and "
+                    .. "D keys move you across the table. Press Next when you are ready.",
                 ff = false,
                 input = "rdrag",
                 confirm = "free",
@@ -109,6 +111,7 @@ do
                 id = "zoom",
                 title = "Zoom",
                 caption = "Roll the mouse wheel to zoom in and out.",
+                say = "Roll the mouse wheel to zoom in and out.",
                 ff = false,
                 input = "wheel",
                 expect = { dwell = L.ZOOM_DWELL_S },
@@ -123,6 +126,7 @@ do
                 id = "move_piece",
                 title = "Pick up a piece",
                 caption = "Drag your die onto the marked spot.\nPieces move by dragging them with the left button.",
+                say = "Pieces move by dragging them with the left mouse button. Drag your die onto the marked spot.",
                 ff = false,
                 point = { kind = "die", seat = L.SEAT },
                 drag = function(ctx)
@@ -148,6 +152,8 @@ do
                 title = "Read a card",
                 caption = "Rest the pointer on your seeker card: your leader.\n"
                     .. "Hold Alt to see it large. Press Next when you have read it.",
+                say = "Rest the pointer on your seeker card. That is your leader. Hold Alt to see the card large, "
+                    .. "and press Next when you have read it.",
                 ff = false,
                 confirm = "free",
                 input = "key:Alt",
@@ -170,8 +176,11 @@ do
                 id = "roll",
                 title = "Roll the die",
                 caption = "Point at your die and press R to roll it.",
+                say = "Point at your die and press R to roll it.",
                 done_caption = "The lesson turned your die to 20. In a lesson every roll\n"
                     .. "is set, so the game plays out the same each time.",
+                done_say = "The lesson turned your die to twenty. In a lesson every roll is set, "
+                    .. "so the game plays out the same each time.",
                 ff = false,
                 confirm = "after",
                 input = "key:R",
@@ -211,6 +220,7 @@ do
                 id = "press_button",
                 title = "Press a button",
                 caption = "Questions appear at the top right, with buttons.\nPress Start the Game.",
+                say = "Questions appear at the top right, with buttons. Press Start the Game.",
                 point = { kind = "hud", id = "enginePromptBtn1" },
                 allow = {
                     {

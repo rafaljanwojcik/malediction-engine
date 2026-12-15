@@ -81,6 +81,48 @@ do
     Lesson.voice = true
     Lesson.list_open = true
 
+    ---S251: the two lines of the turn state (Lesson.turn), said once per
+    ---stretch: when the lesson starts playing a part, and when the player's
+    ---turn comes back. Short, so a watched part is not held up by them.
+    Lesson.VOICE_WATCH = { key = "lesson_watch", say = "Watch this part." }
+    Lesson.VOICE_TURN = { key = "lesson_your_turn", say = "Your turn." }
+    ---How long a line is taken to last: its words at this pace, plus a pad.
+    ---The game's one music player cannot say when a clip ends, so the next
+    ---line waits this long (Lesson._play_voice).
+    Lesson.VOICE_WPS = 2.6
+    Lesson.VOICE_PAD_S = 0.6
+    ---A clip still being fetched ("Loading") holds its line this long at
+    ---most; a missing clip then counts as played.
+    Lesson.VOICE_LOAD_CAP_S = 4
+    ---A watched beat waits at most this long for the line before it.
+    Lesson.VOICE_WAIT_CAP_S = 15
+    ---A WATCH stretch with no line of its own (the table settling, a held
+    ---step) says the watch line once it has lasted this long.
+    Lesson.WATCH_SAY_AFTER_S = 1.5
+
+    ---S251: the banner over the step card (engineLessonTurn): its colours
+    ---by state, and its texts.
+    Lesson.TURN_LOOK = {
+        watch = { color = "#2F6FB5", text_color = "#FFFFFF", outline = "#6FA8E8" },
+        act = { color = "#F0C85A", text_color = "#141012", outline = "#F0C85A" },
+        done = { color = "#7FD88A", text_color = "#141012", outline = "#7FD88A" },
+    }
+    Lesson.WATCH_TEXT = {
+        beats = "The lesson plays this part. Your turn comes next.",
+        setup = "The lesson is setting up the table. Please wait.",
+        auto = "The lesson answers this for you. Your turn comes next.",
+        busy = "The lesson is moving things on the table. Please wait.",
+    }
+    Lesson.ACT_TEXT = {
+        point = "Do what the arrow shows.",
+        next = "Have a look, then press Next.",
+        plain = "Read the step below and do it.",
+        done = "Done. Press Next to go on.",
+    }
+    ---The refusal line while the lesson plays a part (or sets the table up).
+    Lesson.WAIT_LINE = "Wait: the lesson is showing this part. Your turn comes next."
+    Lesson.WAIT_LINE_SETUP = "Wait: the lesson is setting up the table."
+
     Lesson.CHAPTER_TITLES = {
         [0] = "The table",
         [1] = "Setup",
@@ -271,6 +313,16 @@ do
         Lesson._ptr_last = nil
         Lesson.unplanned_log = {}
         Lesson._carrying = 0
+        -- S251: the turn state and the voice slot.
+        Lesson._turn = "idle"
+        Lesson._turn_t = 0
+        Lesson._turn_said = false
+        Lesson._turn_due = false
+        Lesson._turn_hid = nil
+        Lesson._turn_painted = nil
+        Lesson._auto_d = nil
+        Lesson._vo = nil
+        Lesson._vo_queue = {}
     end
     Lesson._reset_run()
     Lesson._run = Lesson._run or 0
@@ -288,8 +340,119 @@ do
         assert(type(ch) == "table" and type(ch.index) == "number", "a chapter needs an index")
         assert(type(ch.steps) == "table", "a chapter needs steps")
         ch.title = ch.title or Lesson.CHAPTER_TITLES[ch.index]
+        Lesson.assign_voices(ch)
         Lesson.CHAPTERS[ch.index] = ch
         return ch
+    end
+
+    ---S251: every captioned step's voice key, from chapter + step id
+    ---("ch3_move"), so no chapter can forget one; a done caption's
+    ---("ch0_roll_done"); a watched beat's ("ch1_opp_roll_2"), except a beat
+    ---that shows the same caption again (it is not said twice). A key a
+    ---chapter names itself is kept.
+    ---@param ch table
+    function Lesson.assign_voices(ch)
+        local pre = "ch" .. tostring(ch.index) .. "_"
+        for _, s in ipairs(ch.steps or {}) do
+            if s.caption ~= nil and s.voice == nil and s.id ~= nil then
+                s.voice = pre .. tostring(s.id)
+            end
+            if s.done_caption ~= nil and s.done_voice == nil and s.voice ~= nil then
+                s.done_voice = s.voice .. "_done"
+            end
+            local last = nil
+            for k, b in ipairs(s.watch or {}) do
+                if b.caption ~= nil and b.caption ~= last and b.voice == nil and s.voice ~= nil then
+                    b.voice = s.voice .. "_" .. tostring(k)
+                end
+                if b.caption ~= nil then
+                    last = b.caption
+                end
+            end
+        end
+    end
+
+    ---The line a step says when it opens: its own, except a watched step
+    ---whose first beat says one (the beat's caption replaces the step's at
+    ---once, Lesson._next_beat).
+    ---@return string|nil
+    function Lesson.step_opens_voice(step)
+        if step == nil then
+            return nil
+        end
+        local b1 = step.watch and step.watch[1]
+        if b1 ~= nil and b1.voice ~= nil then
+            return nil
+        end
+        return step.voice
+    end
+
+    ---The voice key of the lesson's note when it answers the player's prompt
+    ---of type `t` (Lesson.AUTO_NOTE).
+    function Lesson.auto_voice_key(t)
+        return "lesson_auto_" .. tostring(t)
+    end
+
+    ---A caption as one spoken line (no line breaks). (A field, not a local:
+    ---the module body spends none of the build's shared local budget.)
+    function Lesson._flat(s)
+        local out = string.gsub(tostring(s or ""), "%s*\n%s*", " ")
+        return out
+    end
+
+    ---S251: every narration line, in teaching order: { key, chapter, step,
+    ---beat, text } (scripts/lesson_voice_manifest.py writes them out; the
+    ---clips are made from it). A step's text is its `say`, else its title and
+    ---caption. Then the lesson's own lines (watch, your turn, the answers it
+    ---gives for the player). `chapters` (a list of indices) defaults to the
+    ---written chapters 0 .. LAST_CHAPTER.
+    ---@param chapters integer[]|nil
+    ---@return table[]
+    function Lesson.voice_lines(chapters)
+        local rows = {}
+        local function add(key, chapter, step, beat, text)
+            rows[#rows + 1] = { key = key, chapter = chapter, step = step, beat = beat, text = Lesson._flat(text) }
+        end
+        local list = chapters
+        if list == nil then
+            list = {}
+            for i = 0, Lesson.LAST_CHAPTER do
+                local ch = Lesson.CHAPTERS[i]
+                if ch and ch.written then
+                    list[#list + 1] = i
+                end
+            end
+        end
+        for _, i in ipairs(list) do
+            local ch = Lesson.CHAPTERS[i]
+            for _, s in ipairs((ch and ch.steps) or {}) do
+                local k = Lesson.step_opens_voice(s)
+                if k then
+                    add(k, i, s.id, nil, s.say or (tostring(s.title or "") .. ". " .. Lesson._flat(s.caption)))
+                end
+                if s.done_voice then
+                    add(s.done_voice, i, s.id, nil, s.done_say or s.done_caption)
+                end
+                for bi, b in ipairs(s.watch or {}) do
+                    if b.voice then
+                        add(b.voice, i, s.id, bi, b.say or b.caption)
+                    end
+                end
+            end
+        end
+        if chapters == nil then
+            add(Lesson.VOICE_WATCH.key, nil, nil, nil, Lesson.VOICE_WATCH.say)
+            add(Lesson.VOICE_TURN.key, nil, nil, nil, Lesson.VOICE_TURN.say)
+            local types = {}
+            for t, _ in pairs(Lesson.AUTO_NOTE or {}) do
+                types[#types + 1] = t
+            end
+            table.sort(types)
+            for _, t in ipairs(types) do
+                add(Lesson.auto_voice_key(t), nil, nil, nil, Lesson.AUTO_NOTE[t])
+            end
+        end
+        return rows
     end
 
     ---@param i integer
@@ -922,17 +1085,26 @@ do
         if Lesson.permits(kind, detail) then
             return false
         end
-        if Lesson.mode == "teach" and not Lesson.SILENT[kind] and not Lesson.other_colour(detail) then
-            Lesson._ptr("pulse")
+        local m = Lesson.mode
+        local speaks = m == "teach" or m == "ff" or m == "boot"
+        if speaks and not Lesson.SILENT[kind] and not Lesson.other_colour(detail) then
+            -- S251: while the lesson plays a part there is no arrow to pulse
+            -- at, and the line says to wait (owner, 2026-12-15).
+            local watching = Lesson.turn() == "watch"
+            if not watching then
+                Lesson._ptr("pulse")
+            end
             local t = Lesson._clock or 0
             if Lesson._last_refusal_t == nil or t - Lesson._last_refusal_t >= Lesson.REFUSE_LINE_GAP_S then
                 Lesson._last_refusal_t = t
-                local cur = Lesson._cur
-                local what = cur and cur.step.title or "the highlighted step"
-                if cur and cur.step.watch and not cur.watch_done then
-                    what = "watch the opponent"
+                local line
+                if watching then
+                    line = (m == "teach") and Lesson.WAIT_LINE or Lesson.WAIT_LINE_SETUP
+                else
+                    local cur = Lesson._cur
+                    line = "Follow the arrow: " .. tostring(cur and cur.step.title or "the highlighted step") .. "."
                 end
-                Lesson._say("Follow the arrow: " .. what .. ".", { r = 1, g = 0.8, b = 0.4 })
+                Lesson._say(line, { r = 1, g = 0.8, b = 0.4 })
             end
         end
         return true
@@ -1137,6 +1309,8 @@ do
             -- being pressed for me").
             delay = Lesson.HUMAN_PACE_S
             Lesson.note(Lesson.AUTO_NOTE[d.type] or Lesson.AUTO_NOTE.default, delay + 2.5)
+            -- S251: a WATCH stretch until this prompt is gone (Lesson.turn).
+            Lesson._auto_d = d
         end
         local tries = 0
         local function try()
@@ -1353,6 +1527,7 @@ do
             Lesson._repoint()
         end
         Lesson._check()
+        Lesson.sync_turn()
     end
 
     -- =====================================================================
@@ -1424,6 +1599,9 @@ do
                     Lesson.hud_tag(nil)
                 end
                 Lesson.paint()
+                if cur.step.done_caption then
+                    Lesson._play_voice(cur.step.done_voice)
+                end
             end
             return
         end
@@ -1651,7 +1829,7 @@ do
                 Lesson._lock_pieces(step.movable and Lesson._v(step.movable, cur.ctx) or {})
             end
             Lesson._repoint()
-            Lesson._play_voice(step.voice)
+            Lesson._play_voice(Lesson.step_opens_voice(step))
         end
         if step.watch then
             cur.beat = 0
@@ -1702,11 +1880,34 @@ do
         if Lesson._cur ~= cur then
             return
         end
+        local fast = Lesson.mode ~= "teach" or cur.fast
+        local nb = cur.step.watch[(cur.beat or 0) + 1]
+        if nb ~= nil and not fast and Lesson.voice_busy() then
+            -- S251: the line of the beat before is still being said: the next
+            -- beat (its caption, its line, its action) waits for it, so the
+            -- narration keeps step with the table. Silent when the voice is
+            -- off; never longer than VOICE_WAIT_CAP_S.
+            Lesson._await(function()
+                return Lesson._cur ~= cur or cur.fast or not Lesson.voice_busy()
+            end, function()
+                Lesson._run_beat(cur)
+            end, Lesson.VOICE_WAIT_CAP_S)
+            return
+        end
+        Lesson._run_beat(cur)
+    end
+
+    ---One watched beat: the next of the current step (Lesson._next_beat).
+    function Lesson._run_beat(cur)
+        if Lesson._cur ~= cur then
+            return
+        end
         cur.beat = (cur.beat or 0) + 1
         local b = cur.step.watch[cur.beat]
         if b == nil then
             cur.watch_done = true
             Lesson._check()
+            Lesson.sync_turn()
             return
         end
         local fast = Lesson.mode ~= "teach" or cur.fast
@@ -1715,8 +1916,10 @@ do
             if b.caption then
                 Lesson.paint(b.caption)
             end
+            Lesson._play_voice(b.voice)
             Lesson._camera(b.camera, cur.ctx)
         end
+        Lesson.sync_turn() -- the beat count on the banner
         local timeout = fast and math.max(Lesson.FF_STEP_TIMEOUT_S, b.timeout or 0)
             or (b.timeout or Lesson.BEAT_TIMEOUT_S)
         local function finish()
@@ -2035,6 +2238,14 @@ do
         Lesson.on = false
         Lesson._cur = nil
         Lesson.mode = nil
+        -- S251: no banner and no voice outlive the lesson.
+        Lesson._voice_stop()
+        Lesson._auto_d = nil
+        Lesson._turn = "idle"
+        Lesson._turn_hid = nil
+        Lesson._turn_said = false
+        Lesson._turn_due = false
+        Lesson.paint_turn(nil, true)
     end
 
     ---Leave the lesson: everything restored, the panels hidden. The game in
@@ -2087,8 +2298,16 @@ do
         end
     end
 
-    ---One poll tick of `dt` seconds.
+    ---One poll tick of `dt` seconds: the step, then the voice slot and the
+    ---turn banner (S251).
     function Lesson._tick(dt)
+        Lesson._tick_step(dt)
+        Lesson._voice_tick(dt)
+        Lesson.sync_turn(true)
+    end
+
+    ---The step's part of a poll tick.
+    function Lesson._tick_step(dt)
         Lesson._clock = (Lesson._clock or 0) + dt
         Lesson._expire_refused(false)
         local cur = Lesson._cur
@@ -2202,6 +2421,12 @@ do
         end
         local step = cur.step
         if step.watch and not cur.watch_done then
+            return
+        end
+        -- S251: while the lesson acts for the player (it answers their
+        -- prompt, glides a piece) the arrow stays off; sync_turn points
+        -- again when the turn comes back.
+        if Lesson.turn() == "watch" then
             return
         end
         Lesson._ptr("clear", "point")
@@ -2434,18 +2659,384 @@ do
         end
     end
 
-    function Lesson._play_voice(key)
-        if not Lesson.voice or type(key) ~= "string" or Lesson.AUDIO_BASE == "" then
+    -- S251: the voice. TTS has one music player: a new clip REPLACES the one
+    -- playing (setCurrentAudioclip), and it cannot say when a clip ends. So a
+    -- line is taken to last its words at VOICE_WPS (plus VOICE_PAD_S, plus
+    -- the time it spends "Loading", up to VOICE_LOAD_CAP_S), and a line asked
+    -- for meanwhile waits in a small queue: at most one turn-state line (watch
+    -- / your turn, which drops what was still waiting from the stretch
+    -- before) and one step line (a newer step line replaces a waiting one, so
+    -- the voice never falls behind the table). The queue moves on the poll
+    -- (Lesson._voice_tick). Nothing waits on the voice except a watched beat
+    -- (Lesson._next_beat, capped); a step never does.
+
+    ---Is there a voice to play: on, hosted, and a music player?
+    function Lesson.voice_active()
+        return Lesson.voice == true
+            and type(Lesson.AUDIO_BASE) == "string"
+            and Lesson.AUDIO_BASE ~= ""
+            and rawget(_G, "MusicPlayer") ~= nil
+    end
+
+    ---The narration text of voice key `key` (nil when unknown).
+    function Lesson.voice_text(key)
+        if key == Lesson.VOICE_WATCH.key then
+            return Lesson.VOICE_WATCH.say
+        elseif key == Lesson.VOICE_TURN.key then
+            return Lesson.VOICE_TURN.say
+        end
+        local ids = {}
+        for i, _ in pairs(Lesson.CHAPTERS) do
+            ids[#ids + 1] = i
+        end
+        for _, r in ipairs(Lesson.voice_lines(ids)) do
+            if r.key == key then
+                return r.text
+            end
+        end
+        for t, note in pairs(Lesson.AUTO_NOTE or {}) do
+            if Lesson.auto_voice_key(t) == key then
+                return note
+            end
+        end
+        return nil
+    end
+
+    ---Seconds line `key` is taken to last.
+    function Lesson.voice_secs(key)
+        local text = Lesson.voice_text(key)
+        if text == nil then
+            return 3
+        end
+        local words = 0
+        for _ in string.gmatch(text, "%S+") do
+            words = words + 1
+        end
+        return words / Lesson.VOICE_WPS + Lesson.VOICE_PAD_S
+    end
+
+    ---Is a line being said now?
+    function Lesson.voice_playing()
+        local v = Lesson._vo
+        return v ~= nil and ((Lesson._clock or 0) - v.t) < v.secs
+    end
+
+    ---Is a line being said, or waiting to be?
+    function Lesson.voice_busy()
+        return Lesson.voice_playing() or #(Lesson._vo_queue or {}) > 0
+    end
+
+    ---Ask for line `key`: said now when nothing is, else queued (see above).
+    ---`kind` "state" for the watch / your-turn lines; `defer`: queued even
+    ---when nothing is said (the poll starts it). Never throws.
+    ---@return boolean
+    function Lesson._play_voice(key, kind, defer)
+        if type(key) ~= "string" or not Lesson.voice_active() then
             return false
         end
+        Lesson._vo_queue = Lesson._vo_queue or {}
+        local q = Lesson._vo_queue
+        if kind == "state" then
+            for i = #q, 1, -1 do
+                q[i] = nil
+            end
+        end
+        if not defer and not Lesson.voice_playing() and #q == 0 then
+            return Lesson._start_voice(key)
+        end
+        local last = q[#q]
+        if kind ~= "state" and last ~= nil and last.kind ~= "state" then
+            q[#q] = { key = key, kind = kind }
+        else
+            q[#q + 1] = { key = key, kind = kind }
+        end
+        return true
+    end
+
+    ---Take line `key` back out of the queue (not yet started).
+    function Lesson._voice_unqueue(key)
+        local q = Lesson._vo_queue or {}
+        for i = #q, 1, -1 do
+            if q[i].key == key then
+                table.remove(q, i)
+            end
+        end
+    end
+
+    ---Start clip `key` on the music player (once, not repeated).
+    function Lesson._start_voice(key)
         local mp = rawget(_G, "MusicPlayer")
         if mp == nil then
             return false
         end
-        return pcall(function()
+        local ok = pcall(function()
+            -- The menu theme sets repeat_track; a line is said once.
+            mp.repeat_track = false
             mp.setCurrentAudioclip({ url = Lesson.AUDIO_BASE .. key .. ".mp3", title = "Lesson: " .. key })
             mp.play()
         end)
+        if ok then
+            Lesson._vo = { key = key, t = Lesson._clock or 0, secs = Lesson.voice_secs(key), load = 0 }
+        else
+            Lesson._vo = nil
+        end
+        return ok
+    end
+
+    ---The music player's status, or nil.
+    function Lesson._voice_status()
+        local mp = rawget(_G, "MusicPlayer")
+        if mp == nil then
+            return nil
+        end
+        local ok, st = pcall(function()
+            return mp.player_status
+        end)
+        return ok and st or nil
+    end
+
+    ---The poll's part of the voice: a clip still loading has not started
+    ---(up to VOICE_LOAD_CAP_S); a line over lets the next one in.
+    function Lesson._voice_tick(dt)
+        local v = Lesson._vo
+        if v ~= nil then
+            if (v.load or 0) < Lesson.VOICE_LOAD_CAP_S and Lesson._voice_status() == "Loading" then
+                v.load = (v.load or 0) + dt
+                v.t = v.t + dt
+            end
+            if not Lesson.voice_playing() then
+                Lesson._vo = nil
+            end
+        end
+        local q = Lesson._vo_queue or {}
+        if Lesson._vo == nil and #q > 0 then
+            local nxt = table.remove(q, 1) -- q is not empty (MoonSharp)
+            if Lesson.voice_active() then
+                Lesson._start_voice(nxt.key)
+            end
+        end
+    end
+
+    ---Stop the voice: the line said now (paused) and the queue dropped.
+    function Lesson._voice_stop()
+        local had = Lesson._vo ~= nil
+        Lesson._vo = nil
+        Lesson._vo_queue = {}
+        local mp = rawget(_G, "MusicPlayer")
+        if had and mp ~= nil then
+            pcall(function()
+                mp.pause()
+            end)
+        end
+    end
+
+    -- =====================================================================
+    -- S251: the turn state. Derived from the runner alone, so no chapter can
+    -- forget it: "watch" while the lesson plays a part for the player (a
+    -- watched step, the table being set up, the lesson answering the
+    -- player's own prompt, a piece it glides, a held step, the table
+    -- settling between steps), "act" when the player is to do the step,
+    -- "idle" with no lesson running.
+    -- =====================================================================
+
+    ---Why the turn is what it is: nil (idle), "act", "done" (a confirm
+    ---step's task is done: press Next), or a watch reason: "setup" (boot /
+    ---fast-forward), "beats" (a watched step), "auto" (the lesson answers the
+    ---player's prompt), "busy" (between steps, held, a glide, an early Skip).
+    ---@return string|nil
+    function Lesson.turn_reason()
+        if not Lesson.on then
+            return nil
+        end
+        local m = Lesson.mode
+        if m == "boot" or m == "ff" then
+            return "setup"
+        end
+        if m ~= "teach" then
+            return nil
+        end
+        local cur = Lesson._cur
+        if cur == nil or cur.held or cur.leaving then
+            return "busy"
+        end
+        -- A watched step is the lesson's until it is left (its watch may be
+        -- over while it waits for the table), unless it then asks for input.
+        if cur.step.watch and not (cur.watch_done and cur.step.allow) then
+            return "beats"
+        end
+        local d = Lesson._auto_d
+        if d ~= nil and State and State.pending_decision == d then
+            return "auto"
+        end
+        if (Lesson._carrying or 0) > 0 or cur.skip_wanted then
+            return "busy"
+        end
+        if Lesson.done_waiting() then
+            return "done"
+        end
+        return "act"
+    end
+
+    ---"watch" | "act" | "idle".
+    ---@return string
+    function Lesson.turn()
+        local why = Lesson.turn_reason()
+        if why == nil then
+            return "idle"
+        elseif why == "act" or why == "done" then
+            return "act"
+        end
+        return "watch"
+    end
+
+    ---What the banner shows for reason `why`: { label, text, color,
+    ---text_color, outline }, or nil (hidden).
+    function Lesson.turn_look(why)
+        if why == nil then
+            return nil
+        end
+        local cur = Lesson._cur
+        if why == "act" or why == "done" then
+            local look = Lesson.TURN_LOOK[why]
+            local step = cur and cur.step or {}
+            local text = Lesson.ACT_TEXT.plain
+            if why == "done" then
+                text = Lesson.ACT_TEXT.done
+            elseif step.confirm == "free" then
+                text = Lesson.ACT_TEXT.next
+            elseif step.point ~= nil or step.drag ~= nil then
+                text = Lesson.ACT_TEXT.point
+            end
+            return {
+                label = "YOUR TURN",
+                text = text,
+                color = look.color,
+                text_color = look.text_color,
+                outline = look.outline,
+            }
+        end
+        local look = Lesson.TURN_LOOK.watch
+        local label = "WATCH"
+        if why == "beats" and cur ~= nil then
+            local n = #cur.step.watch
+            local k = math.max(1, math.min(cur.beat or 1, n))
+            label = "WATCH " .. tostring(k) .. " of " .. tostring(n)
+        end
+        return {
+            label = label,
+            text = Lesson.WATCH_TEXT[why] or Lesson.WATCH_TEXT.busy,
+            color = look.color,
+            text_color = look.text_color,
+            outline = look.outline,
+        }
+    end
+
+    ---Paint the banner for reason `why` (only when it changed, or `force`).
+    function Lesson.paint_turn(why, force)
+        local look = Lesson.turn_look(why)
+        local sig = look and (look.label .. "|" .. look.text .. "|" .. look.color) or "idle"
+        if sig == Lesson._turn_painted and not force then
+            return
+        end
+        Lesson._turn_painted = sig
+        if look == nil then
+            Lesson._set("engineLessonTurn", "active", "false")
+            return
+        end
+        Lesson._set("engineLessonTurn", "color", look.color)
+        Lesson._set("engineLessonTurnLabel", "text", look.label)
+        Lesson._set("engineLessonTurnLabel", "color", look.text_color)
+        Lesson._set("engineLessonTurnText", "text", look.text)
+        Lesson._set("engineLessonTurnText", "color", look.text_color)
+        Lesson._set("engineLessonCaption", "outline", look.outline)
+        Lesson._set("engineLessonTurn", "active", "true")
+    end
+
+    ---Say the watch line for this stretch (once).
+    function Lesson._announce_watch(why)
+        Lesson._turn_said = true
+        local d = Lesson._auto_d
+        if why == "auto" and d ~= nil then
+            Lesson._play_voice(Lesson.auto_voice_key(Lesson.AUTO_NOTE[d.type] and d.type or "default"), "state")
+        else
+            Lesson._play_voice(Lesson.VOICE_WATCH.key, "state")
+        end
+    end
+
+    ---Bring the banner, the pointer and the voice in line with the turn.
+    ---Called on every paint, every engine event and every poll tick
+    ---(`from_tick`). On a change to "watch" the arrow goes (the player has
+    ---nothing to do) and the watch line is said (at once for a watched step,
+    ---the set-up or an answer given for the player; after WATCH_SAY_AFTER_S
+    ---for the rest, so a hand-over inside one call says nothing). Back to
+    ---"act" after a stretch that was said: the arrow returns at once; the
+    ---pulse and "your turn" come on the next poll tick, and are taken back if
+    ---the watch resumes first (an answer the lesson gives, then the engine's
+    ---next prompt for it, inside one call: one stretch, said once).
+    ---@param from_tick boolean|nil
+    ---@return string turn
+    function Lesson.sync_turn(from_tick)
+        local why = Lesson.turn_reason()
+        local turn = (why == nil) and "idle" or ((why == "act" or why == "done") and "act" or "watch")
+        local was = Lesson._turn or "idle"
+        local cur = Lesson._cur
+        if turn ~= was then
+            Lesson._turn = turn
+            Lesson._turn_t = Lesson._clock or 0
+            if turn == "watch" then
+                if Lesson._turn_due then
+                    -- The hand-back did not last to a tick: the same stretch.
+                    Lesson._turn_due = false
+                    Lesson._voice_unqueue(Lesson.VOICE_TURN.key)
+                else
+                    Lesson._turn_said = false
+                    if why == "setup" or why == "beats" or why == "auto" then
+                        Lesson._announce_watch(why)
+                    end
+                end
+                if cur ~= nil and Lesson.mode == "teach" and why ~= "beats" then
+                    Lesson._ptr("clear", "point")
+                    Lesson._ptr("clear", "drag")
+                    Lesson._ptr("clear", "highlight")
+                    Lesson._ptr("clear", "hud")
+                    Lesson.hud_tag(nil)
+                    Lesson._turn_hid = cur
+                end
+                Lesson.paint_input(cur and Lesson.mode == "teach" and "watch" or nil)
+            elseif turn == "act" then
+                if was == "watch" then
+                    if Lesson._turn_hid ~= nil and Lesson._turn_hid == cur then
+                        Lesson._turn_hid = nil
+                        Lesson._repoint()
+                    end
+                    if Lesson._turn_said then
+                        -- Queued now (ahead of the step's own line), started
+                        -- by the poll: taken back if the watch resumes first.
+                        Lesson._turn_due = true
+                        Lesson._play_voice(Lesson.VOICE_TURN.key, "state", true)
+                    end
+                    Lesson.paint_input(cur and Lesson.input_of(cur) or nil)
+                end
+                Lesson._turn_hid = nil
+            else
+                Lesson._turn_hid = nil
+                Lesson._turn_said = false
+                Lesson._turn_due = false
+            end
+        end
+        if turn == "act" and Lesson._turn_due and from_tick then
+            Lesson._turn_due = false
+            Lesson._turn_said = false
+            Lesson._ptr("pulse")
+        elseif
+            turn == "watch"
+            and not Lesson._turn_said
+            and ((Lesson._clock or 0) - (Lesson._turn_t or 0)) >= Lesson.WATCH_SAY_AFTER_S
+        then
+            Lesson._announce_watch(why)
+        end
+        Lesson.paint_turn(why)
+        return turn
     end
 
     -- =====================================================================
@@ -2494,6 +3085,7 @@ do
         Lesson.paint_input(cur and Lesson.mode == "teach" and Lesson.input_of(cur) or nil)
         Lesson.paint_next()
         Lesson.paint_list()
+        Lesson.sync_turn()
     end
 
     ---Is the current step's task done and waiting for Next (the green state)?
@@ -2517,7 +3109,9 @@ do
         )
         local hue = green and Lesson.GREEN or Lesson.GOLD
         Lesson._set("engineLessonCaptionTitle", "color", hue)
-        Lesson._set("engineLessonCaption", "outline", hue)
+        -- S251: the step card's frame is blue while the lesson plays a part.
+        local watching = Lesson.turn() == "watch"
+        Lesson._set("engineLessonCaption", "outline", watching and Lesson.TURN_LOOK.watch.outline or hue)
         local can_back = Lesson.mode == "end" or (Lesson.mode == "teach" and cur ~= nil)
         if can_back and Lesson.chapter == 0 and Lesson.mode == "teach" and Lesson.step_i <= 1 then
             can_back = false
@@ -2535,6 +3129,9 @@ do
         local step = cur.step
         if step.watch and not cur.watch_done then
             return "watch"
+        end
+        if Lesson.turn() == "watch" then
+            return "watch" -- S251: the lesson acts for the player
         end
         if step.input then
             return step.input
@@ -2745,7 +3342,8 @@ do
         Lesson.list_open = f == 0
         Lesson._set("engineLessonBody", "active", f == 0 and "true" or "false")
         Lesson._set("engineLessonCaption", "active", f <= 1 and "true" or "false")
-        Lesson._set("engineLessonPanel", "height", f == 0 and "470" or (f == 1 and "240" or "36"))
+        -- S251: + 38 px for the turn banner under the header (shown folded too).
+        Lesson._set("engineLessonPanel", "height", f == 0 and "508" or (f == 1 and "278" or "74"))
         Lesson._set("engineLessonFoldBtn", "text", f == 2 and "Show" or "Fold")
     end
 
@@ -2863,6 +3461,7 @@ do
             return
         end
         Lesson.sweep_residue()
+        Lesson.paint_turn(nil, true) -- S251: no WATCH / YOUR TURN banner left on
         if Lesson._offer ~= nil then
             Lesson.show_offer("resume", Lesson._offer)
         end
@@ -2884,6 +3483,7 @@ do
     function Lesson.on_voice()
         Lesson.voice = not Lesson.voice
         if not Lesson.voice then
+            Lesson._voice_stop()
             local mp = rawget(_G, "MusicPlayer")
             if mp ~= nil then
                 pcall(function()

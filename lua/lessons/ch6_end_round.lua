@@ -217,7 +217,7 @@ do
     end
 
     ---A walk step of the Priest to walk spot `k` (1 or 2).
-    local function walk_step(k, id, title, caption)
+    local function walk_step(k, id, title, caption, say)
         local function spot()
             local s = H.ch6_walk_spots()
             return s and s[k]
@@ -235,6 +235,7 @@ do
             id = id,
             title = title,
             caption = caption,
+            say = say,
             camera = corner_view,
             point = function()
                 local at = spot()
@@ -293,10 +294,11 @@ do
     end
 
     ---A watched beat: the lesson activates `uid_fn()` and ends its turn.
-    local function wait_beats(pk, uid_fn, caption)
+    local function wait_beats(pk, uid_fn, caption, say)
         return {
             {
                 caption = caption,
+                say = say,
                 pace = 1.5,
                 ready = function()
                     return H.pending("action_select_unit", pk) ~= nil and H.calm()
@@ -364,10 +366,13 @@ do
                     {
                         caption = "At the end of a round, a unit beside a husk claims a relic.\n"
                             .. "Nobody stands by a husk now: no claim this time.",
+                        say = "At the end of a round, a unit beside a husk claims a relic. Nobody stands by a husk "
+                            .. "now, so there is no claim this time.",
                         pace = 4.0,
                     },
                     {
                         caption = "Round 4: both players draw 2 cards and gain 8 echo.",
+                        say = "Round four. Both players draw two cards and gain eight echo.",
                         pace = 2.5,
                         act = function(ctx)
                             if ctx.paced then
@@ -389,6 +394,7 @@ do
                 title = "Bid for the initiative",
                 caption = "The initiative holder decides who goes first.\n"
                     .. "Bid for it: drag the glowing card onto the spot.",
+                say = "The initiative holder decides who goes first. Bid for it: drag the glowing card onto the spot.",
                 input = "ldrag",
                 highlight = bid_card,
                 point = function()
@@ -418,6 +424,7 @@ do
                 id = "confirm_bid",
                 title = "Confirm the bid",
                 caption = "Press Confirm. Answer the Call costs 2.\nThe bid card is used up either way.",
+                say = "Press Confirm. Answer the Call costs two. The bid card is used up either way.",
                 point = PROMPT_BTN1,
                 allow = { { kind = "hud", test = L.btn1_on(nil, "bid_confirm") } },
                 claims = { "initiative_bid_challenger@player1" },
@@ -448,6 +455,7 @@ do
                 watch = {
                     {
                         caption = "Blue may bid a dearer card to keep the initiative.\nIt gives up instead.",
+                        say = "Blue may bid a dearer card to keep the initiative. It gives up instead.",
                         pace = 2.5,
                         ready = function()
                             return H.pending("initiative_bid_holder", L.OPP) ~= nil and H.calm()
@@ -461,6 +469,7 @@ do
                     },
                     {
                         caption = "You hold the initiative now: you deploy first.",
+                        say = "You hold the initiative now, so you deploy first.",
                         pace = 2.5,
                         done = function()
                             return H.pending("deploy_select", L.SEAT) ~= nil and H.calm()
@@ -480,6 +489,8 @@ do
                 title = "Deploy a new unit",
                 caption = "New units deploy in your corner (later also beside your\n"
                     .. "units). Drag Valcarist Priest (cost 4) onto the spot.",
+                say = "New units deploy in your corner, and later also beside your units. Drag the Valcarist Priest, "
+                    .. "which costs four, onto the spot.",
                 input = "ldrag",
                 camera = corner_view,
                 highlight = priest_card,
@@ -517,6 +528,8 @@ do
                     {
                         caption = "The lesson does the rest, as in chapter 2: Confirm (pay 4),\n"
                             .. "Done staging, then the model goes on the spot.",
+                        say = "The lesson does the rest, as in chapter two. It confirms and pays four, presses Done "
+                            .. "staging, and puts the model on the spot.",
                         pace = 2.5,
                         ready = H.deploy_confirm_up,
                         act = L.btn1, -- Confirm: pay for it
@@ -587,13 +600,19 @@ do
                     {
                         caption = "Blue buys nothing. With the initiative you may go first;\n"
                             .. "here you let Blue start.",
+                        say = "Blue buys nothing. With the initiative you may go first, but here you let Blue start.",
                         pace = 3.0,
                         done = function()
                             return H.pending("action_select_unit", L.OPP) ~= nil and H.calm()
                         end,
                         timeout = 60,
                     },
-                }, wait_beats(L.OPP, H.auric, "Blue chooses to end Auric's turn.")),
+                }, wait_beats(
+                    L.OPP,
+                    H.auric,
+                    "Blue chooses to end Auric's turn.",
+                    "Blue chooses to end Auric's turn."
+                )),
                 expect = {
                     check = function()
                         return H.pending("action_select_unit", L.SEAT) ~= nil and H.calm()
@@ -606,6 +625,7 @@ do
                 id = "activate_priest",
                 title = "Activate the Priest",
                 caption = "The husk you placed is near your corner.\nClick Activate above the Priest.",
+                say = "The husk you placed is near your corner. Click Activate above the Priest.",
                 camera = corner_view,
                 point = function()
                     return { kind = "unit", unit = H.priest() }
@@ -625,17 +645,26 @@ do
                     L.activate(H.priest())
                 end,
             },
-            walk_step(1, "walk1", "Walk to the husk", "Drag the Priest onto the marked spot (one move)."),
+            walk_step(
+                1,
+                "walk1",
+                "Walk to the husk",
+                "Drag the Priest onto the marked spot (one move).",
+                "Drag the Priest onto the marked spot. That is one move."
+            ),
             walk_step(
                 2,
                 "walk2",
                 "Beside the husk",
-                "Again, onto the spot by the husk: within 1 inch of it,\nnot engaged, no enemy that close."
+                "Again, onto the spot by the husk: within 1 inch of it,\nnot engaged, no enemy that close.",
+                "Again, onto the spot by the husk. It must end within one inch of the husk, "
+                    .. "not engaged, with no enemy that close."
             ),
             {
                 id = "end_priest",
                 title = "End the activation",
                 caption = "Both points spent. Press End Activation.",
+                say = "Both points are spent. Press End Activation.",
                 point = PROMPT_BTN1,
                 skip_if = function()
                     return not priest_menu()
@@ -675,12 +704,23 @@ do
                     "action_choose_action@player2",
                 },
                 watch = concat(
-                    wait_beats(L.OPP, H.mauler, "The Mauler ends its turn."),
-                    wait_beats(L.SEAT, H.sigrith, "This round the lesson ends Sigrith's turn for you,"),
-                    wait_beats(L.SEAT, H.knight, "and the Knight's. Round 4 ends."),
+                    wait_beats(L.OPP, H.mauler, "The Mauler ends its turn.", "The Mauler ends its turn."),
+                    wait_beats(
+                        L.SEAT,
+                        H.sigrith,
+                        "This round the lesson ends Sigrith's turn for you,",
+                        "This round the lesson ends Sigrith's turn for you."
+                    ),
+                    wait_beats(
+                        L.SEAT,
+                        H.knight,
+                        "and the Knight's. Round 4 ends.",
+                        "And the Knight's turn too. Round four ends."
+                    ),
                     {
                         {
                             caption = "The end of the round: your Priest claims a relic.",
+                            say = "At the end of the round, your Priest claims a relic.",
                             pace = 1.5,
                             done = function()
                                 return H.pending("relic_claim", L.SEAT) ~= nil and H.calm()
@@ -701,6 +741,7 @@ do
                 id = "claim",
                 title = "Claim the relic",
                 caption = "A unit that can claim must claim.\nClick Claim above the Priest.",
+                say = "A unit that can claim must claim. Click Claim above the Priest.",
                 camera = corner_view,
                 point = function()
                     return { kind = "unit", unit = H.priest() }
@@ -732,6 +773,7 @@ do
                 id = "relic_pick",
                 title = "Pick a relic",
                 caption = "Click Select on a face-up relic\n(or From Deck for the top card).",
+                say = "Click Select on a face up relic, or From Deck for the top card.",
                 point = function()
                     local g = H.ch6_relic_button()
                     if g then
@@ -779,6 +821,8 @@ do
                     {
                         caption = "A relic is worth 10 mastery, a defeated enemy its cost.\n"
                             .. "At a round's end, 40 or more wins (the higher score if both).",
+                        say = "A relic is worth ten mastery, and a defeated enemy is worth its cost. At the end of a "
+                            .. "round, forty or more wins. If both players have that much, the higher score wins.",
                         pace = 4.5,
                         act = function(ctx)
                             if ctx.paced then
@@ -790,6 +834,8 @@ do
                     {
                         caption = "A relic also gives its carrier power, but if the carrier\n"
                             .. "is defeated, you lose 10 mastery.",
+                        say = "A relic also gives its carrier power. But if the carrier is defeated, you lose ten "
+                            .. "mastery.",
                         pace = 4.0,
                     },
                 },
