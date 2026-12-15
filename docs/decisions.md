@@ -109,10 +109,12 @@ From card text or the FAQ (recorded because the engine once did otherwise):
   round it would take the base off the line of sight". Do not narrow the landing test back to the centre.
 - **A glide holds the standees beside its route (owner, 2026-12-15: "this movement shouldnt nudge the other
   unit").** A route may pass another base with no gap (a charge round a blocker does), and standees are loose
-  physics objects: measured, the blocker ended 9 degrees tilted and 0.05" off. While a glide runs, every other
-  unit's standee within 0.3" of the route (rim to rim) is locked, and unlocked when the glide ends, with a timed
-  backstop and a release on session reset (`Bridge.hold_glide_neighbours`). A standee locked before, in a hand or
-  in motion itself is left alone. Measured after: 0.00" off, no tilt. The upright check of 2026-11-29 stays.
+  physics objects. While a glide runs, every other unit's standee within 0.3" of the route (rim to rim) is locked,
+  and unlocked when the glide ends, with a timed backstop and a release on session reset
+  (`Bridge.hold_glide_neighbours`). A standee locked before, in a hand or in motion itself is left alone. This is
+  prevention, not a measured fix: the lean in the owner's clip (9 degrees, 0.05" off) was the same before and
+  after the hold at that spot, because the staged blocker stood on the edge of a terrain object. On flat ground
+  the neighbour read 0.00" off and upright after the pass, with the hold. The upright check of 2026-11-29 stays.
 - **A charge refused for leaving the line shows the line of sight there is (owner, 2026-12-15).** The refusal's
   flash draws one clear traced line in white (`Movement.charge_clear_line`) beside the red lane, so the player
   sees that sight exists and the base cannot follow it. Only for the "off the line of sight" refusal.

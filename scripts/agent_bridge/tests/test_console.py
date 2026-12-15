@@ -400,10 +400,19 @@ class TestConsoleRound4(unittest.TestCase):
             # amended round 18: the game now reaches it (round-18 stops change the scripted path), and an engagement
             # free hit's option reads "free hit" (agent_view.lua, ruling 30), a plain retaliation's "retaliate"
             self.assertRegex(self.opts("retaliation_offer"), r"retaliate|free hit")
-        self.assertIn("claim first", self.opts("end_phase_claim_order"))
-        holder = self.opts("initiative_bid_holder")
-        self.assertIn("pass the bid", holder)
-        self.assertGreaterEqual(holder.count("bid "), 2)
+        # AMENDED S249: the claim order and the holder's bid are checked when the game reaches them, like the swift
+        # window and the retaliation above. With the charge landing judged by the base (2026-12-15) no seed of
+        # 1-6 and 8 reaches all four rare prompts in one scripted game (two lack the claim order, two the holder's
+        # bid, two the second Great Shield target), and each rule change had needed a new seed scan (S192, S193,
+        # S194, S246). Their options are covered without a game: the holder's in spec/agent_bridge_view_spec.lua
+        # ("pass the bid", forfeit), the claim order in test_r14 and test_core. Seed 8 still reaches the equip
+        # choice and Andravon's Protection, which stay required.
+        if "end_phase_claim_order" in self.first:
+            self.assertIn("claim first", self.opts("end_phase_claim_order"))
+        if "initiative_bid_holder" in self.first:
+            holder = self.opts("initiative_bid_holder")
+            self.assertIn("pass the bid", holder)
+            self.assertGreaterEqual(holder.count("bid "), 2)
 
     def test_the_trail_records_every_request_and_flags_automatic_answers(self):
         import json
