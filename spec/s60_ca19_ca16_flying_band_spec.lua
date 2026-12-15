@@ -453,6 +453,9 @@ describe("S60 CA-19 F: a flyer's charge passes over everything but its target", 
         unit("A", "player1", { 0, 1, 0 })
         unit("E", "player2", { 6, 1, 0 })
         unit("wall", "player1", { 2, 1, 0.6 })
+        -- S246: a walker may sidestep inside its traced line, so a second ally
+        -- closes the gap below the wall (2.5" apart, a 1.5" base cannot pass)
+        unit("wall2", "player1", { 2, 1, -1.9 })
         stub_bridge_radius(0.75)
         assert.is_false(Movement.can_charge_any("A"), "the walker is still not 'able'")
     end)

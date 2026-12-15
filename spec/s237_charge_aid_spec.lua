@@ -260,6 +260,9 @@ describe("S237 A. Movement.charge_targets", function()
         charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         local got = by_target(Movement.charge_targets("A"))
         local t = got.T
         assert.are.equal("blocked", t and t.status)
@@ -282,6 +285,9 @@ describe("S237 A. Movement.charge_targets", function()
         charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         local pairs_before = Engagement._engaged_pairs
         local fired = {}
         local orig_fire = Events.fire
@@ -321,6 +327,9 @@ describe("S237 R. the rings round the enemies", function()
         charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         card_unit("far", "player2", FOE, { 0, 1, 20 })
     end
 
@@ -489,6 +498,9 @@ describe("S237 C. the live charge lane", function()
         local _, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         obj.hold_at(5.9, 1, 0)
         onObjectPickUp("Red", obj)
         rest()
@@ -561,6 +573,9 @@ describe("S237 C. the live charge lane", function()
         local _, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         local pairs_before = Engagement._engaged_pairs
         local fired = 0
         local orig_fire = Events.fire

@@ -121,6 +121,12 @@ describe("S178 the agent's text does not depend on pairs order", function()
         card_unit("Y", "player2", { y_x or 12, 1, 0 }, MAULER)
         card_unit("A_far", "player1", { far_x or 8, 1, dz or 0 }, RAIDER)
         card_unit("B_near", "player1", { near_x or 4, 1, dz or 0 }, RAIDER)
+        if dz then
+            -- S246: a charge may sidestep inside its traced line; two more of X's units, clear of the
+            -- straight lane, close the side away from the blockers (1.4" between rims, the base is 1.5")
+            card_unit("Z_lo_near", "player1", { 4, 1, dz - 2.9 }, RAIDER)
+            card_unit("Z_lo_far", "player1", { 8, 1, dz - 2.9 }, RAIDER)
+        end
         Engagement.update()
         local AV = fresh_av()
         AV.C.me = "player1"
@@ -366,6 +372,10 @@ describe("S178 order independence, the fix round", function()
             card_unit("Y", "player2", { 12, 1, 0 }, MAULER)
             card_unit(FAR, "player1", { 8, 1, dz }, RAIDER)
             card_unit(NEAR, "player1", { 4, 1, dz }, RAIDER)
+            -- S246: a charge may sidestep inside its traced line; two more of X's units, clear of the
+            -- straight lane, close the side away from the blockers (1.4" between rims, the base is 1.5")
+            card_unit("Z_lo_near", "player1", { 4, 1, dz - 2.9 }, RAIDER)
+            card_unit("Z_lo_far", "player1", { 8, 1, dz - 2.9 }, RAIDER)
             local AV = fresh_av()
             AV.C.me = "player1"
             return AV
@@ -534,6 +544,10 @@ describe("S178 order independence, the fix round", function()
             card_unit("Y", "player2", { 12, 1, 0 }, MAULER)
             card_unit("A_far", "player1", { 8, 1, dz }, RAIDER)
             card_unit("B_near", "player1", { 4, 1, dz }, RAIDER)
+            -- S246: a charge may sidestep inside its traced line; two more of X's units, clear of the
+            -- straight lane, close the side away from the blockers (1.4" between rims, the base is 1.5")
+            card_unit("Z_lo_near", "player1", { 4, 1, dz - 2.9 }, RAIDER)
+            card_unit("Z_lo_far", "player1", { 8, 1, dz - 2.9 }, RAIDER)
             local AV = fresh_av()
             AV.C.me = "player1"
             AV._rc = {}

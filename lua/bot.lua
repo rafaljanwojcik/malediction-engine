@@ -3960,7 +3960,9 @@ do
         end
         local lethal, any_safe = {}, false
         for i, c in ipairs(charges) do
-            local mv = Bot.hazard_cost(uid, unit.position, nil, c.destination, pieces)
+            -- S246: a charge round an obstacle walks its dodge route, not the chord.
+            local route = Movement.charge_route and Movement.charge_route(uid, c.target_id, c.destination) or nil
+            local mv = Bot.hazard_cost(uid, unit.position, route, c.destination, pieces)
             lethal[i] = Bot.hazard_lethal(uid, mv)
             if not lethal[i] then
                 any_safe = true
@@ -8572,7 +8574,12 @@ do
                     -- S100: the run's Hazardous ticks, on the same scale.
                     local dest = type(a.value) == "table" and a.value.destination or nil
                     if sc and dest and Bot.tuned(pk, "hazard") then
-                        local mv, st = Bot.hazard_cost(uid, State.units[uid].position, nil, dest)
+                        -- S246: priced on the dodge route when the charge has one.
+                        local route = Movement.charge_route
+                                and Bot._hazard_pieces()
+                                and Movement.charge_route(uid, t, dest)
+                            or nil
+                        local mv, st = Bot.hazard_cost(uid, State.units[uid].position, route, dest)
                         sc = sc - Bot.hazard_value(uid, mv, st)
                     end
                     -- A charge ENGAGES its target: a claimant that survives it
@@ -25685,10 +25692,15 @@ do
         -- S114 (key "lone_next"; play-tests K G1 R2 / R6, M G2: charges
         -- through Hazardous terrain): the Hazardous damage a charge's run
         -- takes comes off the health the enemies' lines are judged against.
+        -- S246: a charge round an obstacle is priced on its dodge route.
+        local charge_route = nil
+        if action == "charge" and target_id and Movement.charge_route and Bot._hazard_pieces() then
+            charge_route = Movement.charge_route(uid, target_id, point)
+        end
         if action == "charge" and Bot.tuned(u.owner, "lone_next") and Bot.tuned(u.owner, "hazard") then
             local pieces = Bot._hazard_pieces()
             if pieces then
-                local mv = Bot.hazard_cost(uid, u.position, nil, point, pieces)
+                local mv = Bot.hazard_cost(uid, u.position, charge_route, point, pieces)
                 out.hazard = tonumber(mv) or 0
                 hp = math.max(0, hp - out.hazard)
             end
@@ -25826,7 +25838,7 @@ do
         if action == "charge" and Bot.tuned(pk, "hazard_text") and Bot.tuned(pk, "hazard") then
             local pieces = Bot._hazard_pieces()
             if pieces then
-                local mv, st = Bot.hazard_cost(uid, u.position, nil, point, pieces)
+                local mv, st = Bot.hazard_cost(uid, u.position, charge_route, point, pieces)
                 out.hazard_cost = Bot.hazard_value(uid, mv, st)
                 risk = risk + out.hazard_cost
             end

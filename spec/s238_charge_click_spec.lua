@@ -411,6 +411,9 @@ describe("S238 F. review fixes", function()
         card_unit("A", "player1", CHARGER, { 0, 1, 0 })
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         local got
         Phases.reactive_charge("A", "T", function(res)
             got = res
@@ -424,7 +427,12 @@ describe("S238 F. review fixes", function()
     it("F4f. a husk in the lane: outlined at its own radius (a standee-less husk: 0.4 in)", function()
         charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
-        State.husks = { h1 = { position = { 2.5, 1, 0.3 }, active = true } }
+        -- S246: a charge may sidestep inside its traced line; h2, clear of the
+        -- straight lane, closes the gap below h1
+        State.husks = {
+            h1 = { position = { 2.5, 1, 0.3 }, active = true },
+            h2 = { position = { 2.5, 1, -1.3 }, active = true },
+        }
         local r = Bridge.charge_preview_compute("A", { 5.9, 1, 0 })
         assert.are.equal("refused", r.state, tostring(r.text))
         assert.are.equal("Path blocked by a husk", r.text)
@@ -443,6 +451,9 @@ describe("S238 C. click-to-charge", function()
         local uid, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         card_unit("far", "player2", FOE, { 0, 1, 20 })
         return uid, obj
     end
@@ -679,6 +690,9 @@ describe("S238 R. round 3 (the independent review)", function()
         local uid, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         return uid, obj
     end
 
@@ -911,6 +925,9 @@ describe("S238 P. polish (round 4)", function()
         local uid, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         return uid, obj
     end
 
@@ -1086,6 +1103,9 @@ describe("S238 Q. arm, then confirm (round 4, P4)", function()
         local uid, obj = charge_menu()
         card_unit("T", "player2", FOE, { 7, 1, 0 })
         card_unit("B", "player2", SCREEN, { 2.5, 1, 0.6 })
+        -- S246: a charge may sidestep inside its traced line; an ally clear of
+        -- the straight lane closes the gap below B (0.8" between rims, the base is 1")
+        card_unit("B2", "player1", SCREEN, { 2.5, 1, -1.3 })
         State.pending_decision.context.mode = "charge" -- as the Charge toggle writes it
         Phases.paint_action_targets("A")
         return uid, obj

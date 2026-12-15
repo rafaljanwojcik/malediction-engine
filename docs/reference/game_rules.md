@@ -262,6 +262,7 @@ Movement rules:
 
 **Charge constraints**:
 - If the charger's base cannot reach the target without leaving the LoS trajectory, the charge is invalid.
+- Engine (S246), RB p12: "The charging unit can slightly adjust its movement along the way to avoid obstacles as long as the unit's base does not leave the traced LoS trajectory." The straight line is tried first; when its swept base is blocked, the charger may take a route (`Movement.charge_dodge_route`) whose every vertex stays within its base radius of one traced line (charger's centre to a point of the target's base, LoS clear along that line), moving only forward along it, every leg clear and not through the target, at most 2× SPD long in total. The landing rules (no flank, LoE, on the battlefield) are judged at the landing as before.
 - No flanking landing (RB p12 Charge Example 2: "while the Mauler can make it to the side of the Shieldmage, it cannot be positioned out of the traced LoS trajectory"). Engine (S128, owner call 2026-11-15): the landing centre must lie on a line traced from the charger's centre to a point of the target's base (`Movement.on_charge_trajectory`); overrides S60's "flank landings pass".
 - LoS is only required at **declaration** — not maintained throughout movement. (FAQ)
 - Models do NOT need to end touching bases — just within melee reach (1") and LoE. (FAQ)
