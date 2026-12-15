@@ -1370,6 +1370,7 @@ do
             _smooth_clock = "public",
             _standee_flights = "public",
             _standee_walks = "public",
+            _glide_holds = "public",
             _unit_buttons = "public",
             -- (owner fix 2026-12-08) a painter's own clear: standee guids awaiting their activation marker
             _marker_repaint = "public",
