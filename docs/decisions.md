@@ -1994,3 +1994,19 @@ foolproof", without "artifacts from previous games".
   run. Measured after the change: the bar rose about 2% a second, longest stand 2 s.
   The preparation itself is not faster; that would need saved chapter scenes, which the Lessons deliberately do
   not have (a staged state the engine may not be able to reach).
+
+### Connector: Claude waits for the pairing by itself (2026-12-16)
+
+Owner: after showing the pairing code, Claude told him to come back to the chat and say when it was typed.
+- That was deliberate on 2026-12-07: a model that called `wait_for_turn` right after `start_mod_game` never showed
+  the code. The fix then was "write the code and end your turn".
+- Now: the start reply, the tool description and the handbook say to write the code first and then call
+  `wait_for_turn` in the same turn. The 2026-12-07 guard stays: the first wait of a code that has not paired is
+  answered at once with the code, so a model that skipped writing it gets a second chance before it waits.
+- A wait that began before the pairing ends as soon as the player pairs (it used to run to its timeout) and says
+  PAIRED; the next waits run until the game's first decision.
+- The status line of a wait with no game yet is its own: waiting for the code, paired and not started, or no live
+  code. With no live code (expired after 5 minutes, unused) the agent is told to stop and ask, so an absent player
+  does not leave it waiting for ever. Do not change that back to "wait again".
+- No protocol change: an old connector still pairs with a new mod and the other way round.
+

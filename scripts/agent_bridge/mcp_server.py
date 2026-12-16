@@ -60,7 +60,7 @@ TOOLS = [
         "name": "start_mod_game",
         "title": "Play Blue in TTS",
         "description": "Play Blue in the player's live TTS game. Returns a 6-digit pairing code: write it in your chat "
-        "reply and end your turn (the player sees no tool results). See the handbook's 'Live TTS games'.",
+        "reply, then call wait_for_turn in the same turn; it waits until the player has typed it.",
         "inputSchema": {"type": "object", "additionalProperties": False},
     },
     {
@@ -306,7 +306,9 @@ class Server:
         """Live test 2026-12-07 (Windows): the model called wait_for_turn right after start_mod_game, so the chat
         showed no pairing code and the player could not pair. The first wait_for_turn for a code that has not paired
         yet is answered at once with the code and the instruction to write it in the chat; the next one waits as
-        before (a model that wrote the code and then waits in the same turn loses nothing). None = wait normally."""
+        before (a model that wrote the code and then waits in the same turn loses nothing). None = wait normally.
+        2026-12-16 (owner): the model no longer ends its turn after the code. It writes the code and waits in the
+        same turn, so the player types the code in TTS and never has to come back to the chat to say so."""
         ad = getattr(self.session.core, "adapter", None)
         pairing = getattr(ad, "pairing", None)
         if pairing is None or ad.connected() or not pairing.live():
@@ -315,11 +317,29 @@ class Server:
             return None
         self._code_bounced = pairing.code
         return (
-            f"NOT PAIRED YET, and the player has not been shown the code. PAIRING CODE {pairing.code}: write it in "
-            "your chat reply now and end your turn (the player does not see tool results). They turn the Rules engine "
-            "on, pick Clash vs Bot, Hard, and type it in the TTS pairing panel. Call wait_for_turn when they say it is "
-            "typed."
+            f"NOT PAIRED YET, and the player may not have been shown the code. PAIRING CODE {pairing.code}: write it "
+            "in your chat reply now (the player does not see tool results). They turn the Rules engine on, pick Clash "
+            "vs Bot, Hard, and type it in the TTS pairing panel. Then call wait_for_turn again in this same turn: it "
+            "waits until the code is typed. Do not ask the player to tell you when they have typed it."
         )
+
+    def unpaired_status(self, text: str) -> str:
+        """A wait that ended with no game yet: the core's status line says "the opponent is playing; call
+        wait_for_turn again", which is wrong before the first decision and contradicts the adapter's notice when the
+        code has expired. Replaced by a line that fits (2026-12-16)."""
+        ad = getattr(self.session.core, "adapter", None)
+        if getattr(ad, "pairing", None) is None or ad.connected():
+            return text
+        generic = "STATUS: waiting (the opponent is playing); call wait_for_turn again (CLI: wait)"
+        if generic not in text:
+            return text
+        if ad.token is not None:
+            status = "STATUS: paired, the game has not started; call wait_for_turn again (CLI: wait)"
+        elif ad.pairing.live():
+            status = "STATUS: waiting for the player to type the pairing code; call wait_for_turn again (CLI: wait)"
+        else:
+            status = "STATUS: not paired and no live code; do not wait: end your turn and ask the player"
+        return text.replace(generic, status)
 
     def capabilities(self) -> dict:
         return {"tools": {"listChanged": False}, "resources": {}, "prompts": {"listChanged": False}}
@@ -393,6 +413,8 @@ class Server:
                     text = bounce
                 else:
                     text = self.session.call("concede" if name == "concede" else name, args)
+                    if name == "wait_for_turn":
+                        text = self.unpaired_status(text)
                 self.result(mid, {"content": [{"type": "text", "text": text}], "isError": False})
             except Exception as e:  # a tool execution error the model can read
                 traceback.print_exc(file=sys.stderr)

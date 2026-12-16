@@ -221,6 +221,7 @@ class HttpAdapter(GameAdapter):
         self.cv = threading.Condition()
         self.token: str | None = None
         self.fresh_pair = False
+        self.pair_news = False  # a pairing a waiting agent has not been told of yet
         self.game_id: str | None = None
         self.cur: dict | None = None  # the decision the mod posted last
         self.cur_open = False  # posted and not yet answered
@@ -341,7 +342,8 @@ class HttpAdapter(GameAdapter):
             text = (
                 f"PAIRING CODE {code}: ask the player to type it into the TTS pairing panel (Rules engine ON, "
                 f"Clash vs Bot, Hard); it works once, for {int(self.pairing.ttl_s // 60)} minutes. Write the code in "
-                "your chat reply: the player does not see tool results"
+                "your chat reply (the player does not see tool results), then call wait_for_turn: it waits for the "
+                "pairing"
             )
         self.log(f"[agent bridge] {text}")
         with self.cv:
@@ -445,6 +447,9 @@ class HttpAdapter(GameAdapter):
                 return status, reply
             self.token = secrets.token_urlsafe(32)
             self.fresh_pair = True  # the next hello may start a NEW game (the player typed this bridge's code)
+            # 2026-12-16: a wait that began before the pairing ends now, so the agent hears "PAIRED" at once
+            self.pair_news = True
+            self.cv.notify_all()
             return 200, {"ok": True, "token": self.token, "protocol": PROTOCOL}
 
     def _pair_request(self) -> tuple[int, dict]:
@@ -1139,6 +1144,27 @@ class HttpAdapter(GameAdapter):
             and not self.stopped
         )
 
+    def _unpaired_note(self) -> str:
+        """What a wait that ended with no mod connected says (owner, 2026-12-16: the agent waits for the pairing by
+        itself). While the code is good the agent keeps waiting and leaves the player alone; once it has expired
+        unused, the agent stops and asks, so an absent player does not leave it waiting for ever."""
+        p = self.pairing
+        if self.token is not None:
+            return (
+                "PAIRED: the player typed the code; the game has not started yet (they pick the seekers and press "
+                "Start): call wait_for_turn again"
+            )
+        if p.live():
+            left = max(1, int((p.ttl_s - (self.clock() - p.issued_at)) // 60 + 1))
+            return (
+                f"the TTS mod is not paired yet (the code shown is good for about {left} more min): call wait_for_turn "
+                "again; do not ask the player to confirm, the pairing is seen here when they type the code"
+            )
+        return (
+            "the TTS mod is not connected and no pairing code is live (the last one expired or was used): end your "
+            "turn and ask the player whether they are still setting up; `pair` gives a fresh code"
+        )
+
     def answer_pending(self) -> bool:
         """(live_g3, fault 1) the agent's last answer is out and the game has not confirmed it yet (a slow or frozen
         TTS): the core says so and keeps the plan's remaining steps, never "the opponent decides"."""
@@ -1169,6 +1195,9 @@ class HttpAdapter(GameAdapter):
                 # LD3-2 (b): a newer call of the agent's seat releases the wait
                 if left <= 0 or self.released():
                     break
+                if self.pair_news and not self.connected():
+                    self.pair_news = False
+                    break
                 self.cv.wait(min(left, 1.0))
             ended = self._ended()
             if ended is not None:
@@ -1176,10 +1205,7 @@ class HttpAdapter(GameAdapter):
             if self.cur_open and self.cur is not None:
                 return self._decision_locked()
             if not self.connected():
-                self.notes.append(
-                    "the TTS mod is not connected yet: the player pairs it with the code shown (call pair for a new "
-                    "one); the game waits for you"
-                )
+                self.notes.append(self._unpaired_note())
             else:
                 self._silence_note()
         return {"status": "waiting"}
