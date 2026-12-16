@@ -3354,10 +3354,14 @@ function Phases._action_charge_skill(uid, skill_name, dest)
             { r = 0.7, g = 0.9, b = 1 }
         )
     end
+    Phases._prompt_action()
+    -- The render comes AFTER the menu is raised again (owner, live, 2026-12-16): the charge aid's rings and Charge
+    -- buttons are on only while the menu is the live decision (Bridge.charge_aid_unit), and this door runs from
+    -- the menu's own answer, with nothing pending. Rendered first, the buttons came only with the next render
+    -- (the player moving a unit).
     if Bridge and Bridge._render_overlays then
         pcall(Bridge._render_overlays)
     end
-    Phases._prompt_action()
 end
 
 ---Drag-based charge: standee dropped within 2xSPD while charge mode is
