@@ -160,12 +160,6 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
-- **Pairing without going back to the chat (owner, 2026-12-16). Built; in GitHub release v0.2.1 (2026-12-16).** Claude
-  writes the code and waits in the same turn; the wait ends when the code is typed (decisions.md). Open: no real
-  Claude session has been run with it (tests only), so whether the model writes the code before it waits is
-  unproven (the first wait still answers at once with the code if it did not); players get it by installing
-  v0.2.1 over their old one, and the owner's own install needs the same. The bundle was not installed into a
-  Claude desktop app before the release.
 - **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, on the Workshop
   since 16:34 that day.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
   it was stretched by the block's scale. The label is now "HUSKS: drag one onto the battlefield" below the tray's
