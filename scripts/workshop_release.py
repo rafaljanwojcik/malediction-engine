@@ -276,6 +276,14 @@ def stage_verify(a) -> None:
     item = a.tts_dir / "Mods" / "Workshop" / f"{a.item}.json"
     if not item.exists():
         raise Fail(f"no installed item file at {item}")
+    # The game rewrites the installed file a few seconds after the upload reports success. A file older than
+    # the built save is the previous release: wait for the new one (seen 2026-12-16, a false "script differs").
+    waited = 0
+    while item.stat().st_mtime < p.stat().st_mtime and waited < 180:
+        time.sleep(5)
+        waited += 5
+    if item.stat().st_mtime < p.stat().st_mtime:
+        raise Fail(f"the installed item file is older than the build ({item.name}); the upload has not arrived")
     up = json.loads(item.read_text(encoding="utf-8"))
     age_min = (time.time() - item.stat().st_mtime) / 60
     problems = []
