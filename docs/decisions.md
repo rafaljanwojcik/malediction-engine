@@ -1627,6 +1627,33 @@ tooltip saying why) in place of the attack Target button; leaving the mode bring
   is never read as a target by any other picker.
 - A bot's or the agent's charge is unchanged: no buttons for a bot seat, and their `target_id` is still not read.
 
+
+### The bots charge with the charge aid's landings (2026-12-16, S250)
+
+Owner, 2026-12-15: the step after the 2.0 release. Before it the bots used only the straight-in landing and
+refused charges a player could make.
+
+- When a bot's straight-in landing is refused, `Bot.charge_landing` takes the landing the player's click-to-charge
+  offers (`Movement.charge_aid_landing`): round the target's side, or by a route round a blocker. The menu and
+  four plan reads use it (`PP.s186_real_strike`, the S187 opening, `PP.s177_takes_strike`, `PP.joint_feasible`),
+  so what the bot plans and what it can do agree. It is scored like any other charge; no weight changed.
+- A unit that Frenzied compels reads `Movement.charge_door_landing_any`, the set its menu reads.
+  `Bot.SIDE_CHARGES = false` restores the straight-in landing only; specs that replay games written before S250
+  use it.
+- The answers are kept per charger and target for one board (`Bot._side_memo`) and dropped when the board changes
+  or the bot closes its query memo. The field is a cache the connector's mirror never receives (the review found
+  it trapped: the mirror refused its builds and fell back to the slow path).
+- Cost limits: (1) a geometry-only pre-check (`Movement.charge_ring_open`) skips the search when no candidate
+  point can work; a spec over 100+ boards shows it never refuses a pair the search accepts. (2) Reads made for
+  units that are not the active one get at most `Bot.SIDE_AID_BUDGET = 6` full searches per board, then the
+  straight-in answer; the active unit's own menu is never capped. (3) The connector's own legality read asks
+  the menu without the aid.
+- Measured in plain Lua, seed-7 Hard against Hard game: searches 178 to 113, landings found 39 to 39, at most 6
+  searches in a decision (was 9). On a crowded board (5 against 5 with 4 behind) one decision makes 9 searches
+  (was 12), about 0.025 s, which is about 1.2 to 1.4 s at the game's speed; there the budget drops one side
+  landing a follower would have had. In 9 headless Normal games 18 of 86 charges used a side landing.
+- Specs: s250 (32 cases), s250_side_memo_mirror (3). Built, reviewed and fixed by three separate agents.
+
 ### Equip aid (2026-12-13)
 
 Owner's request: when a seat picks which unit takes an item, show which units can and why the others cannot.
