@@ -426,6 +426,150 @@ describe("S257 A -- every attack opens the attack_declared window", function()
         assert.are.equal("declared:h", order[1], s)
         assert.are.equal("free_hit:e1", order[2], s)
     end)
+
+    ---Red's m moves next to Blue's Sentinel h (ranged shot); Red holds Shifting Winds and sends the shot to `to`.
+    local function overwatch_redirect(to)
+        activate("m")
+        State.players.player1.hand = { "Shifting Winds" }
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        local winds = 0
+        Phases._action_move("m", { 0, 1, -2 })
+        local seen = drive(function(pd)
+            if pd.type == "overwatch" then
+                return { overwatch = true }
+            end
+            if pd.type == "swift_reaction" and pd.context.window_type == "attack_declared" then
+                winds = winds + 1
+                return { card_name = "Shifting Winds", targets = { to } }
+            end
+            return nil
+        end)
+        return table.concat(seen, ", "), winds, seen
+    end
+
+    it("A10. Shifting Winds sends an Overwatch shot onto a unit out of the holder's RNG: it is shot", function()
+        card_unit("m", "player1", { 0, 1, 0 }, RAIDER, 30)
+        card_unit("t2", "player1", { -6, 1, -5 }, RAIDER, 30)
+        card_unit("h", "player2", { 6, 1, -2 }, WATCHER, 30)
+        assert.is_false(Combat.validate_ranged_attack("h", "t2").valid, "PRECONDITION: t2 is out of h's reach")
+        local s, winds, seen = overwatch_redirect("t2")
+        assert.is_true(State.units.h.exhausted, "PRECONDITION: the shot was taken: " .. s)
+        assert.are.equal(1, winds, s)
+        assert.are.equal(30, State.units.m.health, s)
+        assert.is_true(State.units.t2.health < 30, "the redirected shot hit t2: " .. s)
+        assert.are.equal("action_choose_action@player1", seen[#seen], s)
+        assert.is_nil(Phases._move_continuation)
+    end)
+
+    it("A11. Shifting Winds sends an Overwatch shot onto the holder itself: it is shot", function()
+        card_unit("m", "player1", { 0, 1, 0 }, RAIDER, 30)
+        card_unit("h", "player2", { 6, 1, -2 }, WATCHER, 30)
+        local s, winds, seen = overwatch_redirect("h")
+        assert.is_true(State.units.h.exhausted, "PRECONDITION: the shot was taken: " .. s)
+        assert.are.equal(1, winds, s)
+        assert.are.equal(30, State.units.m.health, s)
+        assert.is_true(State.units.h.health < 30, "the holder shot itself: " .. s)
+        assert.are.equal("action_choose_action@player1", seen[#seen], s)
+        assert.is_nil(Phases._move_continuation)
+    end)
+
+    ---Red's Sentinel s carries Fang of the Damned and shoots Blue's x; Blue's b stands next to x.
+    local function fang_board()
+        card_unit("s", "player1", { 0, 1, 0 }, WATCHER, 30)
+        card_unit("x", "player2", { 6, 1, 0 }, RAIDER, 30)
+        card_unit("b", "player2", { 6, 1, 3 }, RAIDER, 30)
+        activate("s")
+        State.units.s.attachments = { "Fang of the Damned" }
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        assert.is_true(Combat.validate_ranged_attack("s", "x").valid, "PRECONDITION: s can shoot x")
+    end
+
+    it("A12. Shifting Winds redirects Fang of the Damned's ranged attack: the new target is attacked", function()
+        fang_board()
+        State.players.player2.hand = { "Shifting Winds" }
+        local res = nil
+        local calls = 0
+        Actions.use_fang("s", "x", "ranged", function(r)
+            calls = calls + 1
+            res = r
+        end)
+        local winds = 0
+        drive(function(pd)
+            if pd.type == "swift_reaction" and pd.context.window_type == "attack_declared" then
+                winds = winds + 1
+                return { card_name = "Shifting Winds", targets = { "b" } }
+            end
+            return nil
+        end)
+        assert.are.equal(1, winds)
+        assert.are.equal(1, calls)
+        assert.is_true(res.valid)
+        assert.are.equal(30, State.units.x.health, "the declared target is untouched")
+        assert.is_true(State.units.b.health < 30, "the redirect target took Fang's attack")
+    end)
+
+    it("A13. Fang: the bearer is gone while the declared window is open -- nothing fires, one hand-back", function()
+        fang_board()
+        State.players.player2.hand = { "Shifting Winds" }
+        local res = nil
+        local calls = 0
+        Actions.use_fang("s", "x", "ranged", function(r)
+            calls = calls + 1
+            res = r
+        end)
+        assert.are.equal("swift_reaction", ptype(), "PRECONDITION: the declared window is open")
+        assert.are.equal("attack_declared", State.pending_decision.context.window_type)
+        local n = window_spy()
+        State.units.s = nil
+        State.resolve_decision(nil)
+        drive(function()
+            return nil
+        end)
+        assert.are.equal(1, calls)
+        assert.is_true(res.cancelled == true, tostring(res.reason))
+        assert.are.equal(30, State.units.x.health)
+        assert.are.equal(0, n("after_attack_roll"), "no roll")
+    end)
+
+    it("A14. the Overwatch shot throws after the declared prompt: logged, the move hands back once", function()
+        card_unit("m", "player1", { 0, 1, 0 }, RAIDER, 30)
+        card_unit("h", "player2", { 1.6, 1, -2 }, WATCHER, 30)
+        card_unit("ab", "player1", { -6, 1, -2 }, RAIDER, 30)
+        activate("m")
+        State.players.player1.hand = { "Rush of Salvation" }
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        local prompted = 0
+        Phases._action_move("m", { 0, 1, -2 })
+        local seen = drive(function(pd)
+            if pd.type == "overwatch" then
+                return { overwatch = true }
+            end
+            if pd.type == "swift_reaction" and pd.context.window_type == "attack_declared" then
+                prompted = prompted + 1
+                -- the shot's own core throws once the seat passes
+                stub(Actions, "_resolve_free_attack", function()
+                    error("boom")
+                end)
+                return nil
+            end
+            return nil
+        end)
+        local s = table.concat(seen, ", ")
+        assert.are.equal(1, prompted, s)
+        assert.is_true(State.units.h.exhausted, s)
+        assert.are.equal("action_choose_action@player1", seen[#seen], s)
+        assert.is_nil(Phases._move_continuation)
+        local logged = false
+        for _, l in ipairs(said) do
+            if type(l) == "string" and l:find("[Overwatch]", 1, true) and l:find("boom", 1, true) then
+                logged = true
+            end
+        end
+        assert.is_true(logged, table.concat(said, " || "))
+    end)
 end)
 
 -- =========================================================================
@@ -600,6 +744,71 @@ describe("S257 B -- Reaper's Edge kills an Everlasting Heart carrier: the initia
         is_heart()
     end)
 
+    it("B11. a reload settles a 'banish' defeat, killer gone: banished, mastery and relic once", function()
+        setup("player1")
+        State.players.player1.mastery = 15
+        -- what the save holds: the choice made, the defeat started, then suspended on a later prompt
+        local u = State.units.carrier
+        u.health = 0
+        u._heart_choice = "banish"
+        u._reaper_by = "player2"
+        Combat.reset()
+        local done = 0
+        Combat.process_defeat("carrier", nil, function()
+            done = done + 1
+        end, { reload_settle = true })
+        assert.are.equal(1, done)
+        is_banish()
+        assert.are.equal(3, State.players.player2.mastery, "the cost, once")
+        assert.are.equal(5, State.players.player1.mastery, "the relic penalty, once")
+        assert.are.equal(1, count_in(State.relic_deck, HEART), "the relic goes back once")
+    end)
+
+    it("B12. a second defeat call while the question is open: one question, one defeat", function()
+        setup("player2")
+        local completed = kill()
+        assert.are.equal("ability_choice", ptype())
+        local again = 0
+        Combat.process_defeat("carrier", "killer", function()
+            again = again + 1
+        end)
+        assert.are.equal(1, again, "the re-entry hands back at once")
+        assert.are.equal(0, #(State._decision_queue or {}), "no second question queued")
+        State.resolve_decision("heart")
+        assert.is_nil(ptype())
+        assert.are.equal(1, completed())
+        assert.are.equal(1, #defeats)
+        is_heart()
+    end)
+
+    it("B13. a question that throws while being raised keeps the Heart; the defeat finishes once", function()
+        setup("player2")
+        stub(Templates, "ability_choice", function()
+            error("no panel")
+        end)
+        local completed = kill()
+        assert.are.equal(1, completed())
+        assert.are.equal(1, #defeats)
+        is_heart()
+    end)
+
+    it("B14. killed by its own side's Reaper's Edge bearer: no question, the Heart returns it", function()
+        setup("player2")
+        card_unit("own", "player1", { -2, 1, 0 }, RAIDER)
+        assert.is_true(EffectRegistry.equip_attachment("own", EDGE, "edge2_card", { reason = "play" }))
+        defeats = {}
+        Events.on("on_unit_defeated", function(d)
+            defeats[#defeats + 1] = d
+        end, { source_id = "s257_probe", priority = 9 })
+        local completed = 0
+        Combat.apply_damage_seq({ "carrier" }, 50, { source = "attack", source_unit_id = "own" }, "own", function()
+            completed = completed + 1
+        end)
+        assert.is_nil(ptype(), "Reaper's Edge names enemies: nothing to choose")
+        assert.are.equal(1, completed)
+        is_heart()
+    end)
+
     it("B9. not a Reaper's Edge kill: no prompt (control)", function()
         setup("player1")
         EffectRegistry.unequip_attachment("killer", EDGE, nil, { reason = "transfer" })
@@ -701,5 +910,25 @@ describe("S257 C -- Entrap the Mind: no free hits from the real owner; the caste
         Combat.process_defeat("t", nil, function() end)
         assert.are.equal(23, State.players.player1.mastery, "the caster: +3, no penalty")
         assert.are.equal(10, State.players.player2.mastery, "the owner: -10, no award")
+    end)
+
+    it("C6. an Entrapped Heart carrier's chat line names its real owner; the caster gains", function()
+        control(COLLECTOR)
+        State.players.player1.color = "Red"
+        State.players.player2.color = "Blue"
+        assert.is_true(EffectRegistry.equip_attachment("t", HEART, "heart_card", { reason = "play" }))
+        State.units.t.relic_card_guid = "heart_card"
+        State.units.t.health = 0
+        Combat.process_defeat("t", nil, function() end)
+        local line = nil
+        for _, l in ipairs(said) do
+            if type(l) == "string" and l:find("[Everlasting Heart]", 1, true) then
+                line = l
+            end
+        end
+        assert.is_string(line, table.concat(said, " || "))
+        assert.is_truthy(line:find("Blue " .. COLLECTOR, 1, true), line)
+        assert.is_truthy(line:find("Red gains", 1, true), line)
+        assert.are.equal(1, count_in(State.players.player2.hand, COLLECTOR), "to its real owner's hand")
     end)
 end)

@@ -3664,15 +3664,21 @@ local function _check_timing_window_once(window_type, context, on_done)
     elseif window_type == "attack_declared" or window_type == "after_attack_roll" or window_type == "hit_scored" then
         -- Target unit's owner
         local unit = State.units[context.target_id]
-        -- S257: the after_attack_roll second pass asks the ATTACKER's owner, for `timing.any_seat` cards only.
+        -- S257: the after_attack_roll second pass asks the OTHER seat (the printed responder's opponent), for
+        -- `timing.any_seat` cards only. Same-owner attacks (a Shifting Winds redirect) included.
+        local other_seat = nil
         if window_type == "after_attack_roll" and type(context) == "table" and context._aar_pass == "any_seat" then
-            unit = State.units[context.attacker_id]
+            other_seat = context._aar_seat
+            if not other_seat then
+                deliver({ responded = false })
+                return sync_result
+            end
         end
         if not unit then
             deliver({ responded = false })
             return sync_result
         end
-        responder = unit.owner
+        responder = other_seat or unit.owner
     elseif window_type == "action_resolved" then
         -- Opponent of the actor
         local unit = State.units[context.actor_id]
@@ -4492,8 +4498,9 @@ end
 ---S257 (owner ruling 2026-12-16): `after_attack_roll` asks BOTH seats. Brewing Fate and Fortune's Favor say "After
 ---a player makes an attack roll", so the attacker's seat may play them on its own roll. The window runs twice on the
 ---SAME context, `_activation_start_window`'s shape: the printed pass at the defender's owner exactly as before, then,
----unless that pass was cancelled, either unit is gone or both units have one owner, a second pass at the
----attacker's owner that scans only the cards whose `timing.any_seat` is true. A pass with nothing to offer delivers
+---unless that pass was cancelled or either unit is gone, a second pass at the OTHER seat (the printed responder's
+---opponent; the attacker's owner unless a redirect made a same-owner attack) that scans only the cards whose
+---`timing.any_seat` is true. `context._aar_seat` names that seat. A pass with nothing to offer delivers
 ---at once with no prompt. Once per window per seat (S78's ruling LS-c): the defender's pass is not re-run after an
 ---attacker's cast. Every attack pipeline opens this window through here (Actions.perform_attack and
 ---Actions.after_attack_roll_then: retaliations, free hits, granted attacks, Fang). `context._aar_pass` marks the pass;
@@ -4508,41 +4515,70 @@ function SpellsSwift._after_roll_window(context, on_done)
             cancelled = ((r1 and r1.cancelled) or (r2 and r2.cancelled)) and true or false,
         }
     end
+    -- The printed pass asks the defender's owner; the second pass asks the other seat.
+    local tgt0 = State.units[context.target_id]
+    local printed_seat = tgt0 and tgt0.owner or nil
+    local other_seat = nil
+    if printed_seat == "player1" then
+        other_seat = "player2"
+    elseif printed_seat == "player2" then
+        other_seat = "player1"
+    end
     local function second_pass_wanted(r1)
         if r1 and r1.cancelled then
             return false
         end
-        local att = State.units[context.attacker_id]
-        local tgt = State.units[context.target_id]
-        return att ~= nil and tgt ~= nil and att.owner ~= tgt.owner
+        return other_seat ~= nil and State.units[context.attacker_id] ~= nil and State.units[context.target_id] ~= nil
+    end
+    local function clear()
+        context._aar_pass = nil
+        context._aar_seat = nil
     end
     context._aar_pass = "printed"
     if on_done then
         local combined = nil
-        _check_timing_window_once("after_attack_roll", context, function(r1)
-            if not second_pass_wanted(r1) then
-                context._aar_pass = nil
-                combined = r1
-                on_done(r1)
+        local handed_back = false
+        local function hand_back(result)
+            if handed_back then
                 return
             end
-            context._aar_pass = "any_seat"
-            _check_timing_window_once("after_attack_roll", context, function(r2)
-                context._aar_pass = nil
-                combined = combine(r1, r2)
-                on_done(combined)
+            handed_back = true
+            clear()
+            combined = result
+            on_done(result)
+        end
+        _check_timing_window_once("after_attack_roll", context, function(r1)
+            if not second_pass_wanted(r1) then
+                hand_back(r1)
+                return
+            end
+            -- The second pass may run after the printed pass's prompt, outside any caller's pcall:
+            -- a throw is logged and the roll goes on with the printed pass's result, once.
+            local ok, err = pcall(function()
+                context._aar_pass = "any_seat"
+                context._aar_seat = other_seat
+                _check_timing_window_once("after_attack_roll", context, function(r2)
+                    hand_back(combine(r1, r2))
+                end)
             end)
+            if not ok then
+                if printToAll then
+                    printToAll("[after_attack_roll] second pass failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+                end
+                hand_back(r1)
+            end
         end)
         return combined
     end
     local r1 = _check_timing_window_once("after_attack_roll", context)
     if r1 == nil or not second_pass_wanted(r1) then
-        context._aar_pass = nil
+        clear()
         return r1
     end
     context._aar_pass = "any_seat"
+    context._aar_seat = other_seat
     local r2 = _check_timing_window_once("after_attack_roll", context)
-    context._aar_pass = nil
+    clear()
     return combine(r1, r2)
 end
 

@@ -4052,9 +4052,23 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                 -- defeat does not shoot; the exhaust stays paid.
                 if Actions and Actions.attack_declared_then then
                     Actions.attack_declared_then(holder_id, shot_target, attack_type, function(tid, absorber_id)
-                        declared = { absorber_id = absorber_id, redirected = tid ~= shot_target }
-                        shot_target = tid
-                        free_hits_then_shoot()
+                        -- S257: this runs after the declared window's prompt, outside the pcall above, so it
+                        -- guards itself: a throw is logged and the move goes on (continue_chain is one-shot).
+                        local dok, derr = pcall(function()
+                            declared = { absorber_id = absorber_id, redirected = tid ~= shot_target }
+                            shot_target = tid
+                            free_hits_then_shoot()
+                        end)
+                        if not dok then
+                            if printToAll then
+                                printToAll(
+                                    "[Overwatch] resolve failed: " .. tostring(derr),
+                                    { r = 1, g = 0.4, b = 0.4 }
+                                )
+                            end
+                            Events.off(pow_source)
+                            continue_chain()
+                        end
                     end)
                 else
                     declared = {}

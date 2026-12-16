@@ -349,6 +349,123 @@ describe("S257 ruling 1: Brewing Fate and Fortune's Favor at the attacker's seat
         assert.are.same({ 9, 3 }, got)
     end)
 
+    it("S1. a same-owner attack (both Red): Red's seat, then Blue's; each seat once", function()
+        melee_board()
+        card_unit("b", "player1", { -1.6, 1, 0 }, RAIDER)
+        State.players.player1.hand = { BREW }
+        State.players.player2.hand = { BREW }
+        local log = resolver(per_seat({ player2 = { { card_name = BREW, targets = { "plus" } } } }))
+        local got = nil
+        Actions.after_attack_roll_then("a", "b", "melee", 9, function(die_value, acc_bonus)
+            got = { die_value, acc_bonus }
+        end)
+        -- catches: the same-owner skip (Blue never asked) and a second pass at Red's seat again
+        assert.are.same({ "player1:after_attack_roll", "player2:after_attack_roll" }, roll_reactions(log), chat())
+        assert.are.same({ 9, 3 }, got)
+        assert.are.same({ BREW }, State.players.player1.hand)
+        assert.are.equal(0, #State.players.player2.hand)
+    end)
+
+    it("S2. Shifting Winds redirects Red's shot onto Red's own unit: Red's seat, then Blue's Brewing Fate", function()
+        card_unit("s", "player1", { 0, 1, 0 }, SHAMAN)
+        card_unit("x", "player2", { 5, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 5, 1, 2 }, RAIDER)
+        State.players.player1.echo = 20
+        State.players.player2.echo = 20
+        activate("s")
+        assert.is_true(Combat.validate_ranged_attack("s", "x").valid, "fixture: s can shoot x")
+        State.players.player1.hand = { BREW }
+        State.players.player2.hand = { "Shifting Winds", BREW }
+        local log = resolver(function(d)
+            local w = (d.context or {}).window_type
+            if w == "attack_declared" then
+                return { card_name = "Shifting Winds", targets = { "b" } }
+            end
+            if w == "after_attack_roll" and d.player_key == "player2" then
+                return { card_name = BREW, targets = { "plus" } }
+            end
+            return nil
+        end)
+        die(9) -- 9 + 1 = 10 vs DEF 12: a graze (1); with +3, 13: a hit (3)
+        local done = 0
+        Actions.perform_attack("s", "x", "ranged", function()
+            done = done + 1
+        end)
+        assert.are.equal(12, State.units.x.health, "the shot went to b: " .. chat())
+        assert.are.same({ "player1:after_attack_roll", "player2:after_attack_roll" }, roll_reactions(log), chat())
+        assert.are.equal(0, #State.players.player2.hand, "Blue cast Brewing Fate")
+        assert.are.equal(12 - 3, State.units.b.health, chat())
+        assert.are.equal(1, done)
+        assert.is_nil(State.pending_decision)
+    end)
+
+    it("S3. the sync arm (no continuation) asks both seats on a same-owner attack, each once", function()
+        melee_board()
+        card_unit("b", "player1", { -1.6, 1, 0 }, RAIDER)
+        State.players.player1.hand = { BREW }
+        State.players.player2.hand = { BREW }
+        local log = resolver(nil)
+        local ctx = { attacker_id = "a", target_id = "b", attack_type = "melee", die_value = 9 }
+        local r = SpellsSwift.check_timing_window("after_attack_roll", ctx)
+        assert.is_table(r)
+        assert.are.same({ "player1:after_attack_roll", "player2:after_attack_roll" }, roll_reactions(log), chat())
+        assert.is_nil(ctx._aar_pass)
+    end)
+
+    it("S4. the sync arm: a printed pass still resolving (its mode question open) opens no second pass", function()
+        melee_board()
+        card_unit("b", "player1", { -1.6, 1, 0 }, RAIDER)
+        State.players.player1.hand = { BREW }
+        State.players.player2.hand = { BREW }
+        local asked = {}
+        State._decision_auto_resolver = function(d)
+            if d.type == "swift_reaction" then
+                asked[#asked + 1] = tostring(d.player_key)
+                if d.player_key == "player1" then
+                    -- no mode: the walk asks for it, on screen (the resolver steps aside)
+                    State._decision_auto_resolver = nil
+                    return { card_name = BREW }
+                end
+                return nil
+            end
+            return nil
+        end
+        local ctx = { attacker_id = "a", target_id = "b", attack_type = "melee", die_value = 9 }
+        local r = SpellsSwift.check_timing_window("after_attack_roll", ctx)
+        assert.is_nil(r, "the printed pass is suspended on the mode question")
+        assert.is_table(State.pending_decision, "a question is on screen")
+        assert.are.same({ "player1" }, asked, "Blue is not asked while Red's cast is unresolved")
+        assert.is_nil(ctx._aar_pass)
+    end)
+
+    it("R1. the second pass throws after the defender's prompt: logged, the attack finishes once", function()
+        melee_board()
+        State.players.player2.hand = { BREW }
+        die(9)
+        local done = 0
+        Actions.perform_attack("a", "d", "melee", function()
+            done = done + 1
+        end)
+        assert.are.equal("swift_reaction", State.pending_decision and State.pending_decision.type)
+        assert.are.equal("player2", State.pending_decision.player_key)
+        local real_ban = Spells.spell_ban
+        local thrown = false
+        Spells.spell_ban = function(...)
+            if not thrown then
+                thrown = true -- the second pass's first read: one throw
+                error("boom")
+            end
+            return real_ban(...)
+        end
+        local ok, err = pcall(State.resolve_decision, nil)
+        Spells.spell_ban = real_ban
+        assert.is_true(ok, tostring(err))
+        assert.are.equal(1, done, chat())
+        assert.is_nil(State.pending_decision)
+        assert.are.equal(12 - 2, State.units.d.health, "the graze landed")
+        assert.is_truthy(chat():find("boom", 1, true), chat())
+    end)
+
     it("I1. the attacker's own seat casts Brewing Fate on its immune attacker: it is still asked", function()
         for _, ignore in ipairs({ true, false }) do
             reset_all()
