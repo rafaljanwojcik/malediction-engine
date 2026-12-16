@@ -76,7 +76,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   not listened to it yet), online play. No change note written on the Steam page for this upload. The verify
   stage ran before the game had rewritten the installed file and reported a false difference; it now waits for
   a file newer than the build.
-- The Workshop item was uploaded again on 2026-12-16 at about 13:05 (built from main `acc1da9`, stamp
+- The Workshop item was uploaded again on 2026-12-16 at 11:57 (built from main `acc1da9`, stamp
   `acc1da9b3`): the Lessons' spoken "Watch this part." / "Your turn." off, and the loading bar. The release script
   ran end to end in one go (its new wait for the installed file held). After it: two Easy bots from the Workshop
   copy played into round 2; then a jump to Lesson chapter 4 on that copy showed the bar from 0 to 99% over 52 s
@@ -313,7 +313,7 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
   and so on).
 - **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
   against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
-- **Lessons, after the owner's playtest of 2026-12-16. Built; on the Workshop since 2026-12-16 13:05.** The spoken "Watch this part."
+- **Lessons, after the owner's playtest of 2026-12-16. Built; on the Workshop since 2026-12-16 11:57.** The spoken "Watch this part."
   and "Your turn." are off; a loading bar shows while the table is prepared (decisions.md, same section as the
   banner). Open: the owner has not seen either; the bar was measured on the PC only; chapters 5 to 7 as jump
   targets were not run (their bar uses the same count); whether the "the lesson answers this for you" lines also
