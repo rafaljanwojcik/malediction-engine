@@ -685,7 +685,9 @@ PROMPT_HELP = {
     "ACC / +2 DEF for the new relic), or pass (the order 'decline everkeep_reliquary always' passes every one)",
     # round 12c: prompts the engine used to answer for a console seat with the bot's own pick (the seat is remote now)
     "enforce_balance_discard": "Enforce Balance (the enemy's swift): choose the card you discard (one per answer)",
-    "concurrent_trigger_order": "your abilities triggered at the same time: choose the one that resolves next",
+    # S256: the standing answer of _auto_rule (every trigger but one declined by an order: answered for you)
+    "concurrent_trigger_order": "your abilities triggered at the same time: choose the one that resolves next (with "
+    "Relentless Surge in it, 'legacy relentless_surge never' settles it too: the other trigger goes first)",
     "concurrent_trigger_side": "abilities of both sides triggered at once (you hold initiative): choose whose resolve "
     "first",
     "essence_burst": "Essence Burst (legacy): choose the engaged enemy that suffers the healing spell's cost as damage",
@@ -3888,7 +3890,15 @@ class Core:
             else:
                 won = "?" if not self.seat else ("YOU WON" if w == self.seat else "YOU LOST")
                 who = f"winner {w}"
-            return f"GAME OVER: {won} ({who}, {d.get('reason')}, round {d.get('round')}, mastery {d.get('mastery')})"
+            when = ""
+            if d.get("reason") == "mastery" and d.get("round") is not None:
+                # S256: docs/reference/game_rules.md 10, "Victory Conditions (checked at end of End Phase): ...
+                # Mastery threshold: If any player has 40+ mastery -> game ends. Player with most mastery wins."
+                when = f"; the totals were checked at the end of round {d.get('round')}'s End Phase"
+            return (
+                f"GAME OVER: {won} ({who}, {d.get('reason')}, round {d.get('round')}, mastery {d.get('mastery')}"
+                f"{when})"
+            )
         if d.get("status") != "decision":
             if self._turn_passed:
                 # round 18 (review15b R4: 12 second acts a game after the first act's 'end' passed the turn): what to
@@ -5211,7 +5221,8 @@ class Core:
                 )
             if q.get("x") is None:
                 return None, None, f"no legal move: {q.get('error')}"
-            stop = self._stops(q, unit, bool(step.get("force")))
+            # S256: a planned move out of a husk's 1" stops before it is sent ('!' sends it; the WARNING stays)
+            stop = self._stops(q, unit, bool(step.get("force")), extra=self._husk_leave(q))
             if stop:
                 # round 14 (review11a Y8): the stop is about this step's landing, not where the unit stands now
                 # review11d Q1: the game side's progress facts (nearer the goal or not; a shift instead), when sent
@@ -5559,11 +5570,24 @@ class Core:
             base = base.replace("a prompt the engine raised first", what)
         return base + "; it goes on after that answer"
 
-    def _stops(self, q: dict, unit, force: bool, tail: str | None = None) -> str | None:
+    @staticmethod
+    def _husk_leave(q: dict) -> list:
+        """S256: the 'leaves husk_N's 1"' parts of the Lua landing warning (agent_view.lua, the move facts), as stop
+        texts; skipped when the last-denier stop already names that husk."""
+        ds = q.get("denier_stop")
+        ds = str(ds.get("text") if isinstance(ds, dict) else ds or "")
+        out = []
+        for m in re.finditer(r"leaves (husk_\w+)'s 1\"[^;]*", str(q.get("warning") or "")):
+            # (fix round) the husk by its whole name: the stop naming husk_12 does not name husk_1
+            if not re.search(rf"\b{re.escape(m.group(1))}\b", ds):
+                out.append(m.group(0).strip())
+        return out
+
+    def _stops(self, q: dict, unit, force: bool, tail: str | None = None, extra: list | None = None) -> str | None:
         """Round 9 (review6 items 7, 8): the bridge's move stops (AB.move_stops: a detour, Overwatch at the landing, a
         landing engaged with an enemy that then gets a free hit, a paid move under half an inch, Hazardous terrain
         where it ends) stop the plan BEFORE the step is sent, with the facts; '!' at the end of the step overrides.
-        The Overwatch reactions at the landing are shown either way."""
+        The Overwatch reactions at the landing are shown either way. `extra`: more stop texts of the caller's."""
         ow = q.get("overwatch") or []
         st = self._stop_texts(q.get("stops"), unit, force)
         lv = Core._leaves(q)
@@ -5577,6 +5601,7 @@ class Core:
             # round 17 (review14c L4: the only denier of husk_2 walked out of deny reach, +10 to the enemy, and the
             # 'end' stop no longer saw it): the Lua move check's last-denier fact stops the move itself
             st.append(ds)
+        st += [f"{unit} {x}" for x in extra or [] if x not in " ".join(st)]
         if st and clean_nudge(q.get("nudged")):
             # round 13b: the engine moves the point (a nudge, the SPD clamp, the edge pull) and the stops are judged
             # where it lands: the moved point is said first
@@ -5683,7 +5708,8 @@ class Core:
                 return bad
             if q.get("valid") is False and q.get("reason") and not self._near_target(q, x, z):
                 self.events.append(f"(shift to ({_num(x)},{_num(z)}): {q['reason']})")
-            stop = self._stops(q, unit, force)
+            # S256 fix round: a typed shift out of a husk's 1" stops as a planned one does ('!' sends it)
+            stop = self._stops(q, unit, force, extra=self._husk_leave(q))
             if not stop and q.get("valid") is not False and clean_nudge(q.get("nudged")):
                 self.events.append(
                     f"({clean_nudge(q['nudged'])})"
@@ -5693,7 +5719,8 @@ class Core:
         bad = self._invalid_stop(q, unit, x, z, force, "move", granted)
         if bad:
             return bad
-        stop = self._stops(q, unit, force)
+        # S256 fix round: a typed move out of a husk's 1" stops as a planned one does ('!' sends it, the WARNING stays)
+        stop = self._stops(q, unit, force, extra=self._husk_leave(q))
         if stop:
             return stop
         if clean_nudge(q.get("warning")):

@@ -92,40 +92,6 @@ what the install would look like for a player. Nothing built.
 leaned to an extension file with no `.exe`; options in `docs/dev/agent_distribution_options.md`. Source: owner,
 2026-12-03 (the one-command installer he asked for is built).
 
-**Stale bot plans force the slow path.** `Bot._m6_plan` (`S2.plan`) and `Bot._tether_plan` (`M5.tether_plan`) are
-not cleared between activations, so a leftover plan of the built-in bot can trap the agent's own relic, skill or
-tether prompt, and that decision falls back to the slow live path. Text stays right; it costs speed. A one-line
-clear is exact only if, at each of the ten prompts that read them, the prompt's seat owns the active unit (least
-clear: Everkeep's `chain_back`, `runefold_pick`). Needs a spec per field like `spec/s187_charge_plan_mirror_spec.lua`.
-Source: found 2026-11-29.
-
-**Agent text faults still open** (from games 3, 4 and the game 4 re-take; check each against the code first):
-- Exposure missed a mover: a Totem's EXPOSURE named one ranged shot while a Crossbowman moved 5.6 in and shot it
-  dead the same round (6 in move + 8 in range).
-- `reach` counted a Dash plus a move to a point the plain `move` then refused (one step cannot get there).
-- `move toward` walked a Seeker into a dead end between a husk, terrain and its own unit; it also stops 0.6 to
-  1.1 in short with speed left. Wanted: the route that ends closest by path, and a word when the target cannot be
-  reached this activation.
-- Enforce Balance: no line that the second discard went by itself (two identical cards).
-- A second channel card offered after one was cast (Quicken made it legal) with no word why.
-- Health shown to the agent did not follow heals (10/12 right after 5; "12 -> 8" then "12 -> 9" with Healing
-  Light and a Heal in between, no heal line in EVENTS).
-- The `concurrent_trigger_order` menu (Relentless Surge / Regeneration) comes up at every Thundersteps activation
-  and refuses "2" and "decline". Wanted: a standing answer or one line that takes both.
-- No fact line that an attack on a Knight with Andravon's Protection + Divine Retribution is answered while the
-  enemy holds cards (the agent fed three units in one at a time).
-- The ONE DEFEAT line does not count the seat's own -10 when the unit it names is the seat's relic carrier.
-- From game 3: a Hunter's Sense card pick answered by a plan step meant for something else after a Ward swift
-  interrupted the plan (it took a card off the deck); the Everkeep Reliquary trade prompt on every attack; the
-  warning about leaving a husk's 1 in only after the move; the last unit left auto-activated into Hazardous at 2 hp.
-- Agent-facing end text: "GAME OVER: YOU WON" arrived while a unit still showed as active, with no End Phase text.
-- Multi-second pauses in the mod during agent games, with TTS in front too (live_setup_g2: tick.other 9.8 s, encode
-  4.8 s, an idle poll reply 5.6 s; docs/dev/agent_bridge.md "Live game live_setup_g1"). The timers are wall clock;
-  a CPU clock beside them (if MoonSharp's `os.clock` is one) would tell a slow step from a VM-wide stall.
-- A `move toward husk_2` stop (live_setup_g1 #35) said "the way round is 17.0" (11.7" in a straight line,
-  blocked); your own M2, M3 make the way 5.3" longer: move M2 first", and the next two moves took 5.7" and 6"
-  (`AB.route`'s lattice was longer than the way the engine's move check allowed past M2). Not traced.
-
 **Two design calls for the owner to confirm or overrule** (made while he was away, 2026-12-01): the
 `!!! YOUR 42 IS NOT SAFE` line when one own carrier's defeat would drop the seat below the win total; the plan stop
 for a planned shot an own unit would block.

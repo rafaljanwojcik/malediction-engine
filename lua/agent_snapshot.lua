@@ -1196,6 +1196,9 @@ do
             _m6_plan = true,
             _placement_plan = true,
             _remote = true,
+            -- S256: ships like _m6_plan (a "slot": the other seat's is withheld); M5.tether_plan reads it
+            -- through Bot._seat_plan, so a stale one no longer forces the slow path
+            _tether_plan = true,
             _route_hint = true,
             _route_read = true,
             _sample_memo = true,
