@@ -151,6 +151,11 @@ waiting panel, a spectator and manual mode, the Game log tab, a leave-and-return
 
 ## Connector (the Hard opponent)
 
+- **Rushdown's button gave no Charge buttons until a unit was moved (owner, live, 2026-12-16). Fixed 2026-12-16,
+  not on the Workshop.** The skills panel's door drew the overlays before it raised the menu again, and the charge
+  aid (rings and Charge buttons) is on only while the menu is the live decision. It now draws after. Seen live:
+  Nar'Tak activated, an enemy in reach, the Rushdown button pressed and nothing moved: one green Charge button
+  on that enemy in the same call. The enemy was put in reach by hand for the check (round 1, no enemy was).
 - **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, on the Workshop
   since 16:34 that day.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
   it was stretched by the block's scale. The label is now "HUSKS: drag one onto the battlefield" below the tray's

@@ -939,6 +939,25 @@ describe("S238 R. round 3 (the independent review)", function()
         assert.is_nil(Phases._charge_skill_armed)
         assert.truthy(chat():find("uses Rushdown", 1, true))
     end)
+
+    -- Owner, live, 2026-12-16: the skills panel's Rushdown button gave no Charge buttons until a unit was moved
+    -- by the player. The door painted before the menu was raised again, and the charge aid is on only while the
+    -- menu is the live decision.
+    it("R7d. arming Rushdown from the skills panel paints the Charge buttons at once, as the toggle does", function()
+        card_unit("A", "player1", "Nar'Tak Bluebane", { 0, 1, 0 }, true)
+        State.current_phase = "action"
+        State.current_activation = { unit_id = "A", player_key = "player1", ap = 2 }
+        Bridge._movement_range = { unit_id = "A" }
+        card_unit("T", "player2", FOE, { 7, 1, 0 })
+        -- as the menu's answer leaves it: the decision resolved, nothing pending, normal mode
+        State.pending_decision = nil
+        Phases._action_mode = nil
+        Phases._action_charge_skill("A", "Rushdown")
+        assert.are.equal("action_choose_action", State.pending_decision and State.pending_decision.type, chat())
+        assert.are.equal("charge", Phases._action_mode)
+        assert.are.same({ unit_id = "A", skill_name = "Rushdown" }, Phases._charge_skill_armed)
+        assert.are.same({ T = true }, charge_buttons(), chat())
+    end)
 end)
 
 -- ======================================================================
