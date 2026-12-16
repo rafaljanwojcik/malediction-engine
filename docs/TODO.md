@@ -5,15 +5,15 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 
 ## State
 
-- **Tabletop Simulator 2.0 (v20.0, 2026-12-15): the Workshop copy does not start a game on it.** 2.0 stops the
-  Global script at setup (the standees' range ring wrote a script; decisions.md). Fixed on main, not uploaded yet:
-  the next upload carries the Lessons, the charge sidestep and the 2.0 fixes together, after the owner's online
-  test. Measured on v20.0.6 with the fixed build: Lessons, Easy, Normal, Hard through the connector and a hot-seat
-  start, all to the end with no Lua error. Not checked on 2.0: online play (the owner's test), the key names in the
-  Lessons' captions against 2.0's bindings, a human's sidestep charge (the bots made 44 without an error), and
-  whether the "Allow for This Mod" question for the connector comes back after a Workshop update. Known on 2.0 and
-  left: the main menu covers part of the game's own Permissions panel (the Allow button stays clickable); bot
-  decisions are no faster than before. The official mod has the same fault and needs the same fix from its author.
+- **Tabletop Simulator 2.0 (v20.0, 2026-12-15).** 2.0 stopped the Global script at setup (the standees' range
+  ring wrote a script; decisions.md). The fix is on the Workshop since 2026-12-16 00:11. Measured on v20.0.6 with
+  the fixed build: Lessons, Easy, Normal, Hard through the connector and a hot-seat start, all to the end with no
+  Lua error. The owner played an online game on 2026-12-15 and reported it was OK (no findings given). Not checked
+  on 2.0: the key names in the Lessons' captions against 2.0's bindings, a human's sidestep charge (the bots made
+  44 without an error), and whether the "Allow for This Mod" question for the connector comes back after a
+  Workshop update. Known on 2.0 and left: the main menu covers part of the game's own Permissions panel (the Allow
+  button stays clickable); bot decisions are no faster than before. The official mod has the same fault and needs
+  the same fix from its author.
 - The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
   official mod's version of 11 November 2026 (Fury and Dread).
 - Two test games were played on the Workshop copy on 2026-12-03: bot against bot (Normal beat Easy 40-6, round 7)
@@ -118,15 +118,14 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 
 ## Owed by the owner (release checks)
 
-The repo, the research repo and the Workshop item went public on 2026-12-04. These two checks are the owner's,
+The repo, the research repo and the Workshop item went public on 2026-12-04. These checks are the owner's,
 run when he chooses; nothing to do for anyone else.
 
-**Online re-test on two computers.** The first two-machine test was played on 2026-12-05 (Red on the Mac, Blue on the
-PC); its findings are fixed on branch `fix/online-multiplayer` (see decisions.md, "Online play", and
-`docs/dev/online_play.md`). Owed, run by the owner after the fact (2026-12-06 morning): the same table again, checking
-that each player sees only their own prompts and hand, a bid card is unreadable while dragged, a seat cannot act for
-the other, the waiting panel shows (and stays silent in a reaction window), a spectator cannot switch to manual, the
-Game log tab reads right, and a leave-and-return of one player waits for them. Source: owner, 2026-12-05.
+**Online re-test on two computers: done.** The first two-machine test was played on 2026-12-05; its findings were
+fixed (decisions.md, "Online play", and `docs/dev/online_play.md`). The owner played online again on 2026-12-15, on
+Tabletop Simulator 2.0, and reported on 2026-12-16 that it was OK. He gave no item-by-item result for the list
+that was owed (own prompts and hand only, the bid card unreadable while dragged, no acting for the other seat, the
+waiting panel, a spectator and manual mode, the Game log tab, a leave-and-return).
 
 **Known online limits (no fix planned).**
 - A remaining player can still change colour to an empty seat's colour in TTS and see that seat's hand. The engine
