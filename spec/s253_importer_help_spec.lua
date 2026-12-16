@@ -109,6 +109,9 @@ describe("S253 the Deck Importer's instructions", function()
             assert.are.equal("44", writes["deckNewSpawnerPanel.height"])
             assert.are.equal("44", writes["deckNewSpawnerButton.height"])
             assert.are.equal("-20 -140", writes["deckNewSpawnerPanel.offsetXY"])
+            -- Play Again (60 high) stays clear below the importer button (44 high): 210 - 30 > 140 + 22
+            assert.are.equal("-20 -210", writes["playAgainPanel.offsetXY"])
+            assert.is_true(210 - 30 > 140 + 22)
         end)
 
         it("B2. tall enough for the whole text: window, row and scroll area together", function()

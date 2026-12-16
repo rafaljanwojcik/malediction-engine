@@ -4069,6 +4069,9 @@ function Setup.show_importer_help()
     UI.setAttribute("deckNewSpawnerPanel", "offsetXY", "-20 -140")
     UI.setAttribute("deckNewSpawnerButton", "width", "180")
     UI.setAttribute("deckNewSpawnerButton", "height", "44")
+    -- Play Again sits under the importer button in the mod's layout (at -180); the importer button moved down
+    -- for the taller window and covered it (owner, 2026-12-16), so Play Again moves down as well.
+    UI.setAttribute("playAgainPanel", "offsetXY", "-20 -210")
     UI.setAttribute("tooltipWindow", "active", "true")
     UI.setAttribute("tooltipWindow", "offsetXY", "-30 -290")
     UI.setAttribute("tooltipTitle", "text", "Deck Importer")
