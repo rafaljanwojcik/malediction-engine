@@ -1500,7 +1500,10 @@ describe("S35 new-game reset", function()
 
             assert.is_true(drained < 50, "the re-arm is unbounded -- a display that never settles retries forever")
             assert.is_true(calls > 1, "precondition: it never retried at all")
-            assert.is_true(calls <= 10, "the bound has to stay small; this one took " .. tostring(calls))
+            -- AMENDED S254: 10 settle attempts plus the ONE later scan booked on
+            -- giving up (Setup.retry_relic_display_scan). The drain above follows
+            -- that booking too, and it books nothing further.
+            assert.is_true(calls <= 11, "the bound has to stay small; this one took " .. tostring(calls))
             local line = nil
             for _, msg in ipairs(said) do
                 if msg:find("[Setup]", 1, true) and msg:find("display cards", 1, true) then
@@ -1550,7 +1553,10 @@ describe("S35 new-game reset", function()
 
             assert.is_true(drained < 50, "the re-arm is unbounded on an over-count")
             assert.is_true(calls > 1, "an over-count scan was treated as a settled display (no retry)")
-            assert.is_true(calls <= 10, "the bound has to stay small; this one took " .. tostring(calls))
+            -- AMENDED S254: 10 settle attempts plus the ONE later scan booked on
+            -- giving up (Setup.retry_relic_display_scan). The drain above follows
+            -- that booking too, and it books nothing further.
+            assert.is_true(calls <= 11, "the bound has to stay small; this one took " .. tostring(calls))
             local line = nil
             for _, msg in ipairs(said) do
                 if msg:find("[Setup]", 1, true) and msg:find("display cards", 1, true) then

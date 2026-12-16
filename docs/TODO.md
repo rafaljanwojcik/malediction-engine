@@ -87,13 +87,24 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   The release script ran end to end. After it: the installed item matched the built save and two Easy bots from
   the Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the
   item: the seeker panel captured on that copy (it was seen on the dev build of the same code with the hosted
-  image), the Mac or a screen narrower than 16:9, online play. No change note written on the Steam page.
+  image), the Mac or a screen narrower than 16:9, online play. Its change note was added on the Steam page that evening.
+- The Workshop item was uploaded again on 2026-12-16 at 18:13 (built from main `32d29b5`, stamp `32d29b59a`):
+  Rushdown's Charge buttons, the Quicken reason in the cast line, the Deck Importer layout. The release run was
+  stopped for low memory after the upload, so its audit output was lost; the verify stage was run again by itself
+  after a restart of the game: the installed item matched the built save (85 objects) and two Easy bots from the
+  Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the item:
+  the three fixes themselves (each was seen on a dev build of the same code), the Mac, online play. The change
+  note is on the Steam page.
 - The owner listened to a Lesson with sound on 2026-12-16: "its ok". The narration is no longer unheard.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
   Tried again on 2026-12-16: eight fresh loads of the release save built from `b3429a5`, the game mode button
   pressed each time: four cards found and bound in all eight, no pile. Thirteen starts now, one fault.
+  Safety net built the same day (cause still not found; not on the Workshop): a scan that gives up is tried
+  again about ten seconds later and once more when the first end phase opens, before any claim, and it is dropped
+  once a relic has left the display or the deck (`Setup.retry_relic_display_scan`, `spec/s254_relic_rescan_spec.lua`).
+  Not seen live: the fault could not be produced, so the recovery ran only in specs.
 - Hotfix (2026-12-13; on the Workshop since 2026-12-13 19:56, built from main `6f45914`). Three changes:
   - Target buttons: since the 15:46 build every unit Target button was created at zero scale (invisible), because a
     nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
@@ -311,7 +322,7 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 ## Engine and table behaviour
 
 - **Rushdown's button gave no Charge buttons until a unit was moved (owner, live, 2026-12-16). Fixed 2026-12-16,
-  not on the Workshop.** The skills panel's door drew the overlays before it raised the menu again, and the charge
+  on the Workshop since 18:13 that day.** The skills panel's door drew the overlays before it raised the menu again, and the charge
   aid (rings and Charge buttons) is on only while the menu is the live decision. It now draws after. Seen live:
   Nar'Tak activated, an enemy in reach, the Rushdown button pressed and nothing moved: one green Charge button
   on that enemy in the same call. The enemy was put in reach by hand for the check (round 1, no enemy was).
@@ -383,7 +394,7 @@ Command Beast's move, activation-start triggers that already ran are not offered
 review: Relentless Surge moved a unit out of Command Beast range, so the Command Beast offer was skipped; after the
 take-back the unit is back in range, but Command Beast is not offered.
 
-**A Channel spell cast in the opponent's activation says why. Fixed 2026-12-16, not on the Workshop.** Owner,
+**A Channel spell cast in the opponent's activation says why. Fixed 2026-12-16, on the Workshop since 18:13 that day.** Owner,
 2026-12-03: the Normal bot cast Consume Carcass during his activation and it read as a rule fault (it was legal, by
 the card's Quicken). The cast line now ends "(Quicken: a unit card entered a discard pile this activation)"; the
 same for Ravenous Swarm (an ally was defeated) and For Hate's Sake (an opponent played a channel). Read from a
@@ -465,7 +476,7 @@ on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-**The importer's instructions sat under the SETUP READY prompt. Fixed 2026-12-16, not on the Workshop.** With a
+**The importer's instructions sat under the SETUP READY prompt. Fixed 2026-12-16, on the Workshop since 18:13 that day.** With a
 seat on "custom deck" the window is now below the prompt, titled "Deck Importer", tall enough for the whole text,
 and the DECK IMPORTER button holds its label on one line (owner's choice of layout, from live captures). Seen live
 from a clean load at 1920 x 1080. Not seen: a narrower screen; the hand-played modes, which use the same window

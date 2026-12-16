@@ -277,6 +277,10 @@ local MODEL_CONFIG = {
 -- the session instead of retrying forever.
 local RELIC_SETTLE_FRAMES = 30
 local RELIC_SETTLE_ATTEMPTS = 10
+-- After the settle hop gives up, one more scan this many frames later (about ten
+-- seconds at 60 fps), and another when the first end phase opens. See
+-- `Setup.retry_relic_display_scan`.
+local RELIC_LATE_RETRY_FRAMES = 600
 
 -- Deployment zone button positions on battlefield (relative)
 local ZONE_BUTTON_POSITIONS = {
@@ -982,7 +986,40 @@ end
 ---the table for game 2's scanners to read. The free-position target marker is
 ---still swept separately, by name, below -- it is an ANSWER TOKEN, and the sweep
 ---has a second caller in main.lua's onLoad.
+---The setup scan of the relic display gave up short (seen once, 2026-12-13: 2 of
+---4; cause not known). Records the debt as the count of relics the engine lists,
+---so a later try can tell whether one has left since.
+function Setup.note_relic_scan_gave_up()
+    Setup._relic_rescan_owed = #(State.relic_display or {}) + #(State.relic_deck or {})
+end
+
+---Scan the relic display again when the setup scan gave up. The table is read
+---only while no relic has left the display or the deck: after that the engine's
+---lists are the authority and the debt is dropped.
+---@return boolean recovered true when this call found the whole display
+function Setup.retry_relic_display_scan()
+    local owed = Setup._relic_rescan_owed
+    if not owed or not (Bridge and Bridge.discover_relic_display) then
+        return false
+    end
+    if #(State.relic_display or {}) + #(State.relic_deck or {}) ~= owed then
+        Setup._relic_rescan_owed = nil
+        return false
+    end
+    local found = Bridge.discover_relic_display(true)
+    local size = Config and Config.RELIC_DISPLAY_SIZE
+    if type(found) ~= "number" or found ~= size then
+        return false
+    end
+    Setup._relic_rescan_owed = nil
+    if printToAll then
+        printToAll("[Setup] Relic display found on a later scan: all " .. tostring(size) .. " cards.", { 0.6, 0.8, 1 })
+    end
+    return true
+end
+
 function Setup.reset_for_new_game()
+    Setup._relic_rescan_owed = nil
     -- 0. 🔴 FIRST, before Terrain.reset, State.init() and
     --    Bridge.reset_session_caches: the teardown finds game 1's objects
     --    THROUGH the state those three wipe (State.units, the terrain and husk
@@ -1698,8 +1735,16 @@ function Setup.start_standard()
                                                 .. " of "
                                                 .. tostring(size)
                                                 .. " display cards, so State.relic_display still holds the logical "
-                                                .. "shuffle and display claims will not move a card (CA-57).",
+                                                .. "shuffle and display claims will not move a card (CA-57). "
+                                                .. "The scan is tried again later.",
                                             { 1, 0.7, 0.3 }
+                                        )
+                                        Setup.note_relic_scan_gave_up()
+                                        Wait.frames(
+                                            State.epoch_guard(function()
+                                                Setup.retry_relic_display_scan()
+                                            end),
+                                            RELIC_LATE_RETRY_FRAMES
                                         )
                                         return
                                     end
