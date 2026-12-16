@@ -329,3 +329,56 @@ describe("S255 reactive and granted charges take a landing beside a blocked cent
         assert.are.equal(0, #runs)
     end)
 end)
+
+-- S255: the landing search round the target runs a finer second pass (48 directions; contact, half reach, just
+-- inside reach) only when the first accepts nothing. Measured on 3,601 random valid charges: charges left with no
+-- landing 72 -> 46, of which a 72-direction grid still finds one for 3 (was 23).
+describe("S255 the finer second pass of the landing search", function()
+    it("FP1. it runs only after the first pass found nothing, and its landing is a flank landing", function()
+        flank_only_board()
+        Engagement.update()
+        local passes = {}
+        stub(Movement, "_charge_ring_landing", function(_, _, _, dirs, cap)
+            passes[#passes + 1] = { dirs = dirs, cap = cap }
+            if dirs == Movement.CHARGE_RING_FINE_DIRS then
+                return { 1, 1, 1 }
+            end
+            return nil
+        end)
+        local dest, flank = Movement.charge_door_landing_any("c", "tg")
+        assert.are.same({ 1, 1, 1 }, dest)
+        assert.is_true(flank)
+        assert.are.equal(2, #passes)
+        assert.is_nil(passes[1].dirs)
+        assert.are.equal(Movement.CHARGE_RING_FINE_CAP, passes[2].cap)
+    end)
+
+    it("FP2. a landing from the first pass ends the search", function()
+        flank_only_board()
+        Engagement.update()
+        local passes = 0
+        stub(Movement, "_charge_ring_landing", function()
+            passes = passes + 1
+            return { 2, 1, 2 }
+        end)
+        assert.are.same({ 2, 1, 2 }, (Movement.charge_door_landing_any("c", "tg")))
+        assert.are.equal(1, passes)
+    end)
+
+    it("FP3. the fine candidates: 48 directions a gap, and the cap bounds the predicate calls", function()
+        card_unit("c", "player1", "Paxos Gorehorn", 0, 0)
+        card_unit("tg", "player2", "Knight of Astaris", 4, 0)
+        Engagement.update()
+        local gaps = Movement._charge_ring_fine_gaps("c")
+        assert.are.equal(3, #gaps)
+        local cands = Movement._charge_ring_candidates("c", "tg", gaps, Movement.CHARGE_RING_FINE_DIRS)
+        assert.are.equal(3 * 48, #cands, "fixture: every point within 2xSPD")
+        local calls = 0
+        stub(Movement, "validate_charge_destination", function()
+            calls = calls + 1
+            return { valid = false, reason = "spec" }
+        end)
+        assert.is_nil(Movement._charge_ring_landing("c", "tg", gaps, Movement.CHARGE_RING_FINE_DIRS, 5))
+        assert.are.equal(5, calls)
+    end)
+end)

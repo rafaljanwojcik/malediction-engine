@@ -416,11 +416,13 @@ no warning (rows walk round the piece or carry the warning, and the damage taken
 "now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
 agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so). What is left:
 
-- **The charge search misses some landings.** In 4,000 random placements (3,601 valid charges) every open-field
-  charge was offered; with blockers or a wall by the target 72 valid charges got no row, and for 23 of those a finer
-  search (10 gaps, 72 directions) found a landing the drag door accepts. The ring tries 16 directions and two gaps
-  (`_charge_ring_gaps`); most misses sit at the edge of charge range. Bots lose the same charges. Not checked: that
-  the click check accepts those 23 landings; husks as blockers; rotated terrain.
+- **The charge search missed some landings. Fixed 2026-12-16, not on the Workshop.** In 4,000 random placements
+  (3,601 valid charges) every open-field charge was offered; with blockers or a wall by the target 72 got no row,
+  and a finer grid found a landing for 23 of those. The search now runs a second pass when the first accepts
+  nothing (48 directions; contact, half reach, just inside reach; at most 24 points reach the door,
+  `Movement.CHARGE_RING_FINE_CAP`). Same probe after: 46 with no row, 3 of them findable by the grid. Bots and the
+  click aid read the same search. Not measured: the bot's thinking time in a game (the extra work is at most 24
+  door checks per blocked target); husks as blockers; rotated terrain. Not seen live.
 - **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, not on the Workshop.**
   Sentinel / Unleash and a granted charge with no destination now read the ordinary charge's set
   (`Movement.charge_door_landing_any`: straight in, else round the side). Cases RC1-RC6 in
