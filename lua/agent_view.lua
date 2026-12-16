@@ -4739,17 +4739,21 @@ do
     ---S256 (probe 4): Enforce Balance's discard (on_card_discarded, source "enforce_balance"). The event says nothing
     ---of a choice: the hand after it does. When every card left is a copy of the one discarded (or none is left), only
     ---one name was in the hand and the engine discarded it with no prompt (spells_swift.lua enforce_balance, `#names
-    ---<= 1`). A chosen one is told by its own prompt's answer: nil. Returns the public line and, second, the
-    ---discarding seat's own line (it alone knows why there was no choice).
+    ---<= 1`). Returns the public line (the same for a chosen and a forced discard) and, second, the discarding
+    ---seat's own line (it alone is told that there was no choice).
     function AB.enforce_discard_line(data)
         local seat = data.player_key
         local hand = (State.players[seat] or {}).hand
         if type(hand) ~= "table" then
             return nil
         end
+        -- The public line is the same for a chosen and a forced discard (the card is face up either way): were it
+        -- told only for a forced one, the other seat would learn that the hidden hand holds one card name.
+        local forced = true
         for i = 1, #hand do
             if hand[i] ~= data.card_name then
-                return nil
+                forced = false
+                break
             end
         end
         local okw, word = false, nil
@@ -4757,7 +4761,11 @@ do
             okw, word = pcall(Bridge.seat_word, seat)
         end
         local head = "[Enforce Balance] " .. tostring(okw and word or seat) .. " discards " .. data.card_name
-        return head .. " (face up)",
+        local public = head .. " (face up)"
+        if not forced then
+            return public, public
+        end
+        return public,
             head .. " with no choice: only " .. data.card_name .. " was left in your hand (" .. #hand .. " left)"
     end
 

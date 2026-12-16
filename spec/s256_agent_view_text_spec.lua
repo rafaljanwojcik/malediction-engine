@@ -284,6 +284,11 @@ describe("S256 agent view text", function()
         assert.is_not_nil(l2, table.concat(theirs, " | "))
         assert.is_falsy(l2:find("no choice", 1, true), l2)
         assert.is_falsy(l2:find("left in", 1, true), l2)
+        -- and the caster reads the same public wording for the chosen discard (Twin Flames) as for the forced one:
+        -- a line told only for a forced discard would say that the hidden hand holds one card name
+        local l3 = has(theirs, "Twin Flames")
+        assert.is_not_nil(l3, table.concat(theirs, " | "))
+        assert.are.equal((l2:gsub("Forced March", "X")), (l3:gsub("Twin Flames", "X")))
     end)
 
     it("item 5: the Enforce Balance prompt does not say 'you choose each card' when one name will be left", function()
