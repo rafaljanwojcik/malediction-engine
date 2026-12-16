@@ -44,6 +44,9 @@ local function record_writes(ui)
     return writes
 end
 
+-- AMENDED 2026-12-16 (cards in the panel, design A2): the portraits are 76, not 84, and the rows start
+-- after a card wing of 302, so every pinned tile size and pop-out offset below moved. The rule each case
+-- checks is unchanged.
 describe("S231 seeker menu: a row of portraits per seat", function()
     -- the UI table is edited in place by the B tests, so its two asset functions are put back by hand
     local ui = UI
@@ -83,7 +86,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         for _, cap in ipairs({ "Red", "Blue" }) do
             for _, key in ipairs(KEYS) do
                 local tile = tile_of(xml, cap, key)
-                assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true), key)
+                assert.is_truthy(tile:find('preferredWidth="76" preferredHeight="76"', 1, true), key)
                 assert.is_truthy(
                     tile:find(
                         'id="seeker'
@@ -116,7 +119,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             local tile = tile_of(xml, cap, "none")
             assert.is_truthy(tile:find('image="engineSeekerTile_custom"', 1, true))
             assert.is_falsy(tile:find("<Image", 1, true))
-            assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true))
+            assert.is_truthy(tile:find('preferredWidth="76" preferredHeight="76"', 1, true))
         end
     end)
 
@@ -129,7 +132,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             count = count + 1
             assert.is_truthy(a.url:find("^https://steamusercontent%-a%.akamaihd%.net/ugc/%d+/%x+/$"), a.name)
         end
-        assert.are.equal(31, count) -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images
+        -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images + the panel's background
+        assert.are.equal(32, count) -- AMENDED 2026-12-16: was 31
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -168,7 +172,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal("Countess Morrida", writes["seekerBluePopName.text"])
         assert.are.equal("true", writes["seekerBluePop.active"])
         -- morrida is the 7th tile: centred on it (16 + 6 * 90 + 42 - 78), on the Blue row (238 + 42 - 78)
-        assert.are.equal("520 -202", writes["seekerBluePop.offsetXY"])
+        assert.are.equal("770 -190", writes["seekerBluePop.offsetXY"])
         -- the seat's name line stays on its pick
         assert.are.equal("Mad Jonru, Starving Maw", writes["seekerBlueName.text"])
         onSeekerHoverEnd(nil, nil, "seekerBlue_morrida")
@@ -184,7 +188,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal("true", writes["seekerRedPop.active"])
         -- a name with an epithet goes on two lines, the epithet smaller
         assert.are.equal("In'Gor\n<size=11>the Spiritbound</size>", writes["seekerRedPopName.text"])
-        assert.are.equal("250 -66", writes["seekerRedPop.offsetXY"]) -- the 4th tile: 16 + 3 * 90 + 42 - 78
+        assert.are.equal("524 -62", writes["seekerRedPop.offsetXY"]) -- the 4th tile: 16 + 3 * 90 + 42 - 78
         onSeekerHoverEnd(nil, nil, "seekerRed_ingor")
         assert.are.equal("false", writes["seekerRedPop.active"])
     end)
@@ -192,10 +196,10 @@ describe("S231 seeker menu: a row of portraits per seat", function()
     it("C4. the pop-out stays inside the panel at both ends; the custom-deck tile has no badge", function()
         local writes = record_writes(ui)
         onSeekerHover(nil, nil, "seekerRed_sigrith")
-        assert.are.equal("4 -66", writes["seekerRedPop.offsetXY"])
+        assert.are.equal("306 -62", writes["seekerRedPop.offsetXY"])
         onSeekerHoverEnd(nil, nil, "seekerRed_sigrith")
         onSeekerHover(nil, nil, "seekerRed_none")
-        assert.are.equal("1036 -66", writes["seekerRedPop.offsetXY"]) -- 1196 - 156 - 4
+        assert.are.equal("1234 -62", writes["seekerRedPop.offsetXY"]) -- 302 + 1092 - 156 - 4
         assert.are.equal("engineSeekerTile_custom", writes["seekerRedPopArt.image"])
         assert.are.equal("#FFFFFF00", writes["seekerRedPopBadge.color"])
         assert.are.equal("Custom deck", writes["seekerRedPopName.text"])
@@ -243,11 +247,12 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         assert.are.equal(1, sets)
-        assert.are.equal(32, #stored)
+        -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
+        assert.are.equal(33, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 32 do
+        for i = 2, 33 do
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -281,7 +286,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             stored = list
         end)
         assert.is_true(Setup.ensure_faction_assets())
-        assert.are.equal(31, #stored)
+        assert.are.equal(32, #stored) -- AMENDED 2026-12-16: was 31, as above
         assert.are.equal(first.url, stored[1].url)
     end)
 

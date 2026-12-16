@@ -2010,3 +2010,41 @@ Owner: after showing the pairing code, Claude told him to come back to the chat 
   does not leave it waiting for ever. Do not change that back to "wait again".
 - No protocol change: an old connector still pairs with a new mod and the other way round.
 
+## Seeker picking panel: the picked cards are part of the panel (2026-12-16)
+
+- The owner chose design "A2, duel frame" from sketches: a wing on each side of the panel holds the seat's card
+  in a gold frame, the seat's colour fades in from that edge, and a VS medal sits between the two rows. Cards
+  beside the panel (outside it) were tried first and refused.
+- The card must be readable in the panel; an Alt-zoom was dropped by the owner for that reason. Card 270 x 378.
+- The card face is cut out of the deck's own image sheet with a `<Mask>`, and the sheet is given by its address,
+  so only a picked Seeker's sheet is loaded. The Seeker's card is the one whose CARD_DB type is "seeker", read
+  from the deck box (the cards have no names). Nar'Tak's cards each have a sheet of their own (1 x 1).
+- Three things the game's interface does that cost a build each: a Panel with padding lays out every child, so a
+  part placed by hand needs `ignoreLayout`; a gold `outline` on the panel tints the whole panel olive, so the
+  frame is four thin panels; there is no gradient, so the fade is sixteen strips.
+- The portraits are 76 (were 84): with 84 the panel was 1800 wide and a 16:10 screen is 1728.
+- After the owner's first look (same day): the pointer on a card slot shows that card enlarged (430 x 602)
+  over its own slot (beside the wing was tried and refused), because Nar'Tak's text was hard to read in the slot; the panel is solid, because the table's
+  edges showed through it as stray lines; the plate behind the rows has no outline and covers both rows.
+
+- Second look (same day): the gold frames and the boxed gold VS medal were refused as not matching the main
+  menu. The panel now uses the main menu's colours (panel #141012, frames #5B4F52), and VS is small muted text
+  between two short rules. Do not bring gold frames back here.
+
+- Third look (same day), the look that was approved: no outlines at all (the panel's frame, the card's, the
+  enlarged card's). One background image over the whole panel (`PANEL_ART`, on the owner's Steam Cloud): the
+  mod's card back twisted into a round vortex at each side, red on the left and blue on the right. Past each
+  vortex its arms die out into one even colour that shades from red to blue. A picked card sits on its vortex's
+  centre; an empty slot shows the seat's name under the vortex. The plate behind the rows is half see-through.
+- Refused by the owner on the way, do not offer again: anything that moves (a turning sigil was tried live); a
+  face-down card in the slot; a drawn smoke vortex; the vortices stretched sideways; vortex lines running across
+  the middle of the panel.
+- Three earlier images of this work are on the owner's Steam Cloud and unused (seeker_empty_red, seeker_empty_blue,
+  seeker_panel_flow). They were not deleted.
+
+## Husk tray label: text above its block, scaled back to shape (2026-12-16)
+
+- A button on a scaled block takes the block's scale, and a button at height 0.2 on a block 0.02 thick is inside
+  the block. The label's button now sits above the block and is scaled by the inverse of the block's scale.
+- It lies below the tray's last husk, turned to read from Red's side. Its size was chosen in the game.
+

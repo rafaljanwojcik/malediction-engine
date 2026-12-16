@@ -159,10 +159,11 @@ step), and a run from a fresh Python.
   unproven (the first wait still answers at once with the code if it did not); players get it by installing
   v0.2.1 over their old one, and the owner's own install needs the same. The bundle was not installed into a
   Claude desktop app before the release.
-- **Husk tray cue reads as a thin yellow line (owner's screenshot, 2026-12-16). Not fixed.** The strip "HUSKS: drag
-  one onto the battlefield" beside the husk tray (`Bridge.show_husk_tray_cue`) is stretched by its block's scale
-  (6 by 0.8) until the text is a line. Its size was never checked in the game (the code says so). Needs a live
-  look to size it; the owner was playing when it was found.
+- **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, not on the
+  Workshop.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
+  it was stretched by the block's scale. The label is now "HUSKS: drag one onto the battlefield" below the tray's
+  last husk, turned to read from Red's side. Seen in a normal game (bot seats) and in a Lesson. From Red's default
+  view it is small, like the other table labels; the prompt box says the same thing.
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
@@ -315,8 +316,12 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-- **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Not built.** When Red picks a
-  seeker, that seeker's card is shown on the left side of the panel; Blue's pick is shown on the right.
+- **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Built 2026-12-16, not on
+  the Workshop.** Red's card is in a wing on the left of the panel and Blue's on the right (the owner's choice:
+  design "A2, duel frame"). No outlines; a red and a blue vortex in the background, the card on its vortex's
+  centre; the pointer on a card enlarges it. The portraits went from 84 to 76 to keep the panel under a 16:10 screen's width. Seen
+  on the PC at 1920 x 1080 only: not seen on the Mac or on a narrower screen, and not seen by a second player
+  online.
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
   animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
   Repeated by the owner on 2026-12-14: a sound and an animation per effect type (channels, swifts, attacks, charges

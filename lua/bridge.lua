@@ -6231,14 +6231,24 @@ function _pile_label_noop() end
 -- on_placement_complete (off). A label, not a vector ring: placement owns the
 -- Global.setVectorLines channel during the husk stage (its keep-out rings).
 --
--- ⚠️ Not checked live (stage S1D may not drive TTS): the strip's offset and
--- rotation below are a first guess at "beside the tray, readable"; the session
--- owner should capture it during a real husk stage and tune the two constants.
+-- Sized live on 2026-12-16 (the owner's screenshot: the cue was a thin yellow
+-- line). Two faults: the text sat INSIDE the block (button y 0.2 on a block
+-- 0.02 thick), and it took the block's 6 x 0.8 stretch, so it ran far past the
+-- strip as a line. Now the strip lies below the tray's near end, reads from
+-- Red's side (the default view), its text is lifted clear of the block and
+-- scaled back by the block's own scale (HUSK_CUE_TEXT / the block's x and z),
+-- so the letters keep their shape.
 
 ---The cue's object name; also how a reload's leftover strip is found.
 Bridge.HUSK_CUE_NAME = "Husks: drag one onto the battlefield"
----Inches the strip sits past the tray's outer x edge (away from the board).
+---The strip's block: inches along the text and across it.
+Bridge.HUSK_CUE_BLOCK = { x = 5, z = 0.9 }
+---Inches the strip sits past the tray's last husk (toward Red's side), and
+---inches its centre is moved away from the board (clear of the relic cards).
+Bridge.HUSK_CUE_Z_OFFSET = 2.1
 Bridge.HUSK_CUE_X_OFFSET = 2.0
+---World size of the text against a button on an unscaled object.
+Bridge.HUSK_CUE_TEXT = 1.2
 ---GUID of the live strip, or nil.
 ---@type string|nil
 Bridge._husk_cue_guid = nil
@@ -6285,13 +6295,26 @@ function Bridge.show_husk_tray_cue()
     -- A strip left by a reload has no tracked GUID: clear it by name first.
     Bridge.hide_husk_tray_cue()
     local sign = (c.x < 0) and -1 or 1
+    local min_z = nil
+    for _, entry in pairs(State.husk_tray or {}) do
+        local p = type(entry) == "table" and entry.position or nil
+        local z = p and (p.z or p[3]) or nil
+        if type(z) == "number" and (min_z == nil or z < min_z) then
+            min_z = z
+        end
+    end
+    local block = Bridge.HUSK_CUE_BLOCK
     local ok = pcall(function()
         local obj = spawnObject({
             type = "BlockSquare",
-            position = { x = outer_x + sign * Bridge.HUSK_CUE_X_OFFSET, y = c.y, z = c.z },
-            -- Long side along z, beside the tray; the text reads from the board.
-            rotation = { 0, (sign < 0) and 90 or 270, 0 },
-            scale = { 6, 0.02, 0.8 },
+            position = {
+                x = outer_x + sign * Bridge.HUSK_CUE_X_OFFSET,
+                y = c.y,
+                z = (min_z or c.z) - Bridge.HUSK_CUE_Z_OFFSET,
+            },
+            -- Long side along x, below the tray's last husk; read from Red's side.
+            rotation = { 0, 180, 0 },
+            scale = { block.x, 0.02, block.z },
             sound = false,
             callback_function = function(spawned)
                 -- The GUID first: a later call that throws must not leave
@@ -6310,11 +6333,14 @@ function Bridge.show_husk_tray_cue()
                     label = "HUSKS: drag one onto the battlefield",
                     click_function = "_pile_label_noop",
                     function_owner = Global,
-                    position = { 0, 0.2, 0 },
+                    -- Above the block's top face (0.5 in its own units).
+                    position = { 0, 1.5, 0 },
                     rotation = { 0, 0, 0 },
-                    width = 1800,
-                    height = 140,
-                    font_size = 110,
+                    -- Undo the block's stretch, or the letters become a line.
+                    scale = { Bridge.HUSK_CUE_TEXT / block.x, 1, Bridge.HUSK_CUE_TEXT / block.z },
+                    width = 2400,
+                    height = 260,
+                    font_size = 150,
                     font_color = { 1, 0.85, 0.3, 1 },
                     color = { 0, 0, 0, 0 },
                 })
