@@ -3664,6 +3664,10 @@ local function _check_timing_window_once(window_type, context, on_done)
     elseif window_type == "attack_declared" or window_type == "after_attack_roll" or window_type == "hit_scored" then
         -- Target unit's owner
         local unit = State.units[context.target_id]
+        -- S257: the after_attack_roll second pass asks the ATTACKER's owner, for `timing.any_seat` cards only.
+        if window_type == "after_attack_roll" and type(context) == "table" and context._aar_pass == "any_seat" then
+            unit = State.units[context.attacker_id]
+        end
         if not unit then
             deliver({ responded = false })
             return sync_result
@@ -3756,7 +3760,7 @@ local function _check_timing_window_once(window_type, context, on_done)
     -- chain re-check recomputes the responder from the NEW initiative, and
     -- Landshift is offered again at the re-declaration, not at a void one).
     local any_seat_pass = type(context) == "table"
-        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat")
+        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
     local seized = type(context) == "table" and context.initiative_seized == true
     local available = {}
     -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
@@ -4479,7 +4483,67 @@ function SpellsSwift.check_timing_window(window_type, context, on_done)
     if window_type == "enemy_activation_start" and type(context) == "table" and context._eas_pass == nil then
         return SpellsSwift._activation_start_window(context, on_done)
     end
+    if window_type == "after_attack_roll" and type(context) == "table" and context._aar_pass == nil then
+        return SpellsSwift._after_roll_window(context, on_done)
+    end
     return _check_timing_window_once(window_type, context, on_done)
+end
+
+---S257 (owner ruling 2026-12-16): `after_attack_roll` asks BOTH seats. Brewing Fate and Fortune's Favor say "After
+---a player makes an attack roll", so the attacker's seat may play them on its own roll. The window runs twice on the
+---SAME context, `_activation_start_window`'s shape: the printed pass at the defender's owner exactly as before, then,
+---unless that pass was cancelled, either unit is gone or both units have one owner, a second pass at the
+---attacker's owner that scans only the cards whose `timing.any_seat` is true. A pass with nothing to offer delivers
+---at once with no prompt. Once per window per seat (S78's ruling LS-c): the defender's pass is not re-run after an
+---attacker's cast. Every attack pipeline opens this window through here (Actions.perform_attack and
+---Actions.after_attack_roll_then: retaliations, free hits, granted attacks, Fang). `context._aar_pass` marks the pass;
+---the chain re-check inside a pass stays in that pass; cleared on the way out.
+---@param context table { attacker_id, target_id, attack_type, die_value }
+---@param on_done fun(result: table)|nil
+---@return table|nil
+function SpellsSwift._after_roll_window(context, on_done)
+    local function combine(r1, r2)
+        return {
+            responded = ((r1 and r1.responded) or (r2 and r2.responded)) and true or false,
+            cancelled = ((r1 and r1.cancelled) or (r2 and r2.cancelled)) and true or false,
+        }
+    end
+    local function second_pass_wanted(r1)
+        if r1 and r1.cancelled then
+            return false
+        end
+        local att = State.units[context.attacker_id]
+        local tgt = State.units[context.target_id]
+        return att ~= nil and tgt ~= nil and att.owner ~= tgt.owner
+    end
+    context._aar_pass = "printed"
+    if on_done then
+        local combined = nil
+        _check_timing_window_once("after_attack_roll", context, function(r1)
+            if not second_pass_wanted(r1) then
+                context._aar_pass = nil
+                combined = r1
+                on_done(r1)
+                return
+            end
+            context._aar_pass = "any_seat"
+            _check_timing_window_once("after_attack_roll", context, function(r2)
+                context._aar_pass = nil
+                combined = combine(r1, r2)
+                on_done(combined)
+            end)
+        end)
+        return combined
+    end
+    local r1 = _check_timing_window_once("after_attack_roll", context)
+    if r1 == nil or not second_pass_wanted(r1) then
+        context._aar_pass = nil
+        return r1
+    end
+    context._aar_pass = "any_seat"
+    local r2 = _check_timing_window_once("after_attack_roll", context)
+    context._aar_pass = nil
+    return combine(r1, r2)
 end
 
 ---S222 (Lobotomy): `enemy_activation_start` asks BOTH seats. Lobotomy is
@@ -5302,8 +5366,8 @@ end
 ---at that step and the reason (the FAQ text).
 ---  * after_attack_roll -- FAQ p17, BRUTAL OUTBURST: "Q: Can I play this card
 ---    after seeing my attack roll result? A: Yes." Offered to the ATTACKER's
----    seat ("my attack roll") after the roll and the defender's
----    after_attack_roll reactions, before the result is scored
+---    seat ("my attack roll") after the roll and the after_attack_roll
+---    reactions (both seats' since S257), before the result is scored
 ---    (Actions.perform_attack; S146: every attack roll through
 ---    Combat.after_roll_offer -- retaliations, free hits, Overwatch, the
 ---    granted attacks, Fang).

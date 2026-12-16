@@ -1151,7 +1151,9 @@ Spells.DEFINITIONS = {
         spell_type = "swift",
         echo_cost = 2,
         effect = "brewing_fate",
-        timing = { window = "after_attack_roll" },
+        -- S257 (owner, 2026-12-16): "a player", so the attacker's seat may play it on its own roll too
+        -- (SpellsSwift's after_attack_roll second pass).
+        timing = { window = "after_attack_roll", any_seat = true },
         target_slots = {
             {
                 kind = "mode",
@@ -1165,7 +1167,8 @@ Spells.DEFINITIONS = {
     },
     -- "After a player makes an attack roll, roll an extra die. Use either of
     -- the die results to resolve the attack." The RESPONDER rolls the extra
-    -- die (the target's owner -- spells_swift.lua's responder derivation).
+    -- die (the target's owner, or since S257 the attacker's owner in the
+    -- window's second pass -- spells_swift.lua's responder derivation).
     --
     -- S34 Stage G -- the roll-then-offer ruling (S33), and the reason this card
     -- was the LAST one out of SpellsSwift.SUPPRESSED_REACTIONS: its two options
@@ -1203,7 +1206,8 @@ Spells.DEFINITIONS = {
         spell_type = "swift",
         echo_cost = 2,
         effect = "fortunes_favor",
-        timing = { window = "after_attack_roll" },
+        -- S257 (owner, 2026-12-16): "a player", as Brewing Fate.
+        timing = { window = "after_attack_roll", any_seat = true },
         target_slots = {
             { kind = "roll", prompt = "Fortune's Favor — roll the extra die" },
             {
@@ -10714,10 +10718,7 @@ Spells._effect_builders["rites_of_might"] = function(rec)
             if not (payload.context and payload.context.preview) then
                 d.used = true
                 -- S235: the defender this extra damage lands on, for its Spell Immunity (below).
-                local defender = payload.context and payload.context.defender_id
-                if type(defender) == "string" and (tonumber(engaged_count) or 0) > 0 then
-                    d.ignorable = { defender = defender, amount = engaged_count }
-                end
+                Spells.note_bonus_defender(d, payload, engaged_count)
             end
         end
     end, {
@@ -10726,11 +10727,37 @@ Spells._effect_builders["rites_of_might"] = function(rec)
     })
 
     -- S235 (owner ruling 2026-12-10): the extra damage affects the DEFENDER, so a defender with Spell Immunity may
-    -- ignore it ("Whenever a spell would affect this unit, it may ignore that spell"). The bonus is read inside the
-    -- synchronous Combat.resolve_attack, where no prompt can be raised, so the question is asked where the attack's
-    -- damage is about to be dealt (the on_damage_about_to_be_dealt continuations, as Protection's prompt): an ignore
-    -- takes the extra damage back off. Matched on the attack that spent the latch: this ally's attack damage, on that
-    -- defender, carrying a bonus at least this large. Asked once (two casts on one ally: the larger X, as applied).
+    -- ignore it. Spells.ask_bonus_immunity (S257: shared with Warana and Break the Striga).
+    Spells.ask_bonus_immunity(rec, "Rites of Might", target_id)
+end
+
+---S257: a next-attack bonus spell's latch was spent by a real attack: note the defender its extra damage lands on
+---and how much, for that defender's Spell Immunity question (Spells.ask_bonus_immunity).
+---@param d table the effect record's data
+---@param payload table the `bonus_damage` on_compute_stat payload
+---@param amount number|nil the extra damage this spell added
+function Spells.note_bonus_defender(d, payload, amount)
+    local defender = payload.context and payload.context.defender_id
+    if type(defender) == "string" and (tonumber(amount) or 0) > 0 then
+        d.ignorable = { defender = defender, amount = tonumber(amount) }
+    end
+end
+
+---S235 / S257 (owner rulings 2026-12-10 and 2026-12-16): "an ally's next attack deals X extra damage" affects the
+---DEFENDER, so a defender with Spell Immunity may ignore it ("Whenever a spell would affect this unit, it may ignore
+---that spell"). Rites of Might, Warana and Break the Striga. The bonus is read inside the synchronous
+---Combat.resolve_attack, where no prompt can be raised, so the question is asked where the attack's damage is about
+---to be dealt (the on_damage_about_to_be_dealt continuations): an ignore takes this spell's extra damage back off.
+---Matched on the attack that spent the latch (Spells.note_bonus_defender): this ally's attack damage, on that
+---defender, carrying a bonus at least this large. One question per spell name (two casts of one spell: the larger X,
+---as applied); each spell is named in its own question and announce line, and an ignore removes only its own bonus.
+---S257: the questions go FIRST in the continuations, ahead of Protection's absorb and Persist, so nothing reads the
+---damage with an ignored bonus still in it. Resistance and the other reductions are plain subtractions with one clamp
+---at the end (Combat.apply_damage), so taking the bonus off after them leaves what they would have left of the base.
+---@param rec table the effect record
+---@param spell_name string the card name asked about
+---@param target_id string the ally whose next attack carries the bonus
+function Spells.ask_bonus_immunity(rec, spell_name, target_id)
     Events.on("on_damage_about_to_be_dealt", function(payload)
         local d = Spells._live_effect_record(rec).data
         local ign = d.ignorable
@@ -10752,23 +10779,25 @@ Spells._effect_builders["rites_of_might"] = function(rec)
         if not (EffectRegistry and EffectRegistry.has_skill(ign.defender, "Spell Immunity")) then
             return
         end
-        local shared = payload._s235_rites
+        payload._s257_bonus = payload._s257_bonus or {}
+        local shared = payload._s257_bonus[spell_name]
         if type(shared) == "table" then
             shared.amount = math.max(shared.amount, tonumber(ign.amount) or 0)
             return
         end
         shared = { amount = tonumber(ign.amount) or 0 }
-        payload._s235_rites = shared
+        payload._s257_bonus[spell_name] = shared
         local defender = ign.defender
-        table.insert(payload.continuations, function(done)
+        payload._s257_front = (payload._s257_front or 0) + 1
+        table.insert(payload.continuations, payload._s257_front, function(done)
             local answered = false
-            Spells.check_spell_immunity(defender, "Rites of Might", function(immune)
+            Spells.check_spell_immunity(defender, spell_name, function(immune)
                 if answered then
                     return
                 end
                 answered = true
                 if immune then
-                    Spells._announce_ignorers({ defender }, "Rites of Might")
+                    Spells._announce_ignorers({ defender }, spell_name)
                     payload.amount = math.max(0, (tonumber(payload.amount) or 0) - shared.amount)
                 end
                 done()

@@ -1062,8 +1062,8 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         board()
         local n = window_spy()
         Combat.resolve_retaliation("r2", "a1", function() end, "free_hit")
-        -- catches: S160's declared window at the free hit (ruling 30: provoked, nobody declares it)
-        assert.are.equal(0, n("attack_declared"))
+        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- the free hit opens the declared window (was 0)
+        assert.are.equal(1, n("attack_declared"))
         assert.are.equal(1, n("after_attack_roll", "r2"))
         assert.are.equal(1, n("hit_scored", "r2"))
     end)
@@ -1092,8 +1092,8 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
             return nil
         end)
         assert.is_true(State.units.h.exhausted, "the shot was taken")
-        -- catches: templates.lua's Overwatch still opening attack_declared
-        assert.are.equal(0, n("attack_declared", "h"))
+        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- the shot opens the declared window (was 0)
+        assert.are.equal(1, n("attack_declared", "h"))
         assert.are.equal(1, n("after_attack_roll", "h"))
         assert.are.equal(1, n("hit_scored", "h"))
     end)
@@ -1112,8 +1112,8 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
             return nil
         end)
         assert.is_true(State.units.a1.health < 30, "the free attack landed")
-        -- catches: _resolve_free_attack opening the declared window for the cleave_retaliation caller
-        assert.are.equal(0, n("attack_declared", "cl"))
+        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- Cleave's free attack opens it (was 0)
+        assert.are.equal(1, n("attack_declared", "cl"))
         assert.are.equal(1, n("hit_scored", "cl"))
     end)
 
@@ -1130,8 +1130,8 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         end)
         assert.is_table(res)
         assert.is_true(res.valid)
-        -- catches: Fang still opening attack_declared
-        assert.are.equal(0, n("attack_declared", "a1"))
+        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- Fang's free attack opens it (was 0)
+        assert.are.equal(1, n("attack_declared", "a1"))
         assert.are.equal(1, n("after_attack_roll", "a1"))
         assert.are.equal(1, n("hit_scored", "a1"))
     end)
@@ -1161,7 +1161,11 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         Combat.resolve_retaliation("r2", "a1", function()
             done = done + 1
         end, "free_hit")
-        assert.is_nil(ptype(), "nothing to declare against")
+        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- Rush of Salvation is now offered against a
+        -- free hit (was: no prompt); declined here, the free hit lands as before
+        assert.are.equal("swift_reaction", ptype())
+        assert.are.equal("attack_declared", State.pending_decision.context.window_type)
+        State.resolve_decision(nil)
         assert.are.equal(1, done)
         State.players.player1.hand = { "Disembody" }
         Combat.resolve_retaliation("r2", "a1", function()

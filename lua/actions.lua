@@ -2480,8 +2480,8 @@ function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, cal
     -- S160 (T2): the `attack_declared` window (Shifting Winds, Rush of
     -- Salvation) -- unless the caller opened it before its ranged free hits
     -- (`opts.declared = { absorber_id }`: execute_granted_attack; rules 6.3:
-    -- the target is declared, then the engaged enemies retaliate), or the
-    -- attack is one nobody declares (`opts.undeclared`, ruling 30).
+    -- the target is declared, then the engaged enemies retaliate; Overwatch),
+    -- or the caller asks for none (`opts.undeclared`, below).
     local function _after_declared(absorber_id)
         if not State.units[unit_id] then
             callback({ valid = true, cancelled = true, reason = "attacker no longer exists" })
@@ -2519,10 +2519,10 @@ function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, cal
         _after_declared(opts.declared.absorber_id)
         return
     end
-    -- S160 fix round (delegated ruling 30): `opts.undeclared` -- an attack
-    -- nobody declares (an Overwatch shot, its target fixed by the card;
-    -- Cleave's free attack after a retaliation kill) opens no declared window.
-    -- The roll and hit windows below still open.
+    -- `opts.undeclared`: no declared window (the roll and hit windows below
+    -- still open). S257: the Overwatch shot and Cleave's free attack no longer
+    -- pass it (owner, "any attack is an attack"); Spellbreaker's and
+    -- Bloodboil's attacks still do (left for the owner to rule on).
     if type(opts) == "table" and opts.undeclared == true then
         _after_declared(nil)
         return
@@ -4077,16 +4077,28 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
 
         local unit = State.units[unit_id]
         local target_unit = State.units[target_id]
-        -- S160 fix round (delegated ruling 30): Fang's free attack is declared
-        -- by nobody, so no `attack_declared` window opens for it (Shifting
-        -- Winds, Rush of Salvation), as before S160; the roll and hit windows
-        -- below do (S160 T2). No declared window, so never an absorber.
+        -- S257 (owner, 2026-12-16: "any attack is an attack"): Fang's free
+        -- attack opens the `attack_declared` window (Shifting Winds, Rush of
+        -- Salvation) like any attack, before the free hits below (rules 6.3).
+        -- Overrules delegated ruling 30. A redirect is attacked even out of
+        -- range (FAQ p23), so it is not re-validated.
         local absorber_id = nil
         -- S76 F2 (SA-a, one mechanism): Fang's ranged free attack by an engaged
         -- bearer provokes the engaged enemies' free hits first (after Fang's
         -- own 3, before Penance). A free hit that kills the bearer or the
         -- target cancels it; Fang's cost stays paid.
-        do
+        Actions.attack_declared_then(unit_id, target_id, attack_type, function(tid, abs)
+            if not State.units[unit_id] then
+                callback({ valid = true, cancelled = true, reason = "attacker no longer exists" })
+                return
+            end
+            if not State.units[tid] then
+                callback({ valid = true, cancelled = true, reason = "target no longer exists" })
+                return
+            end
+            target_id = tid
+            target_unit = State.units[tid]
+            absorber_id = abs
             Actions.ranged_free_hits_then(unit_id, attack_type, target_id, function()
                 -- S76: Penance, immediately before the d20 (PN-1 / PN-4) -- after
                 -- Fang's own 3 (a paid cost) and the re-validation above.
@@ -4159,8 +4171,7 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                         continuations = {},
                                     }
                                     -- S160 fix round (MINOR-2): perform_attack's defeat
-                                    -- fields (no absorber since ruling 30: Fang opens no
-                                    -- declared window).
+                                    -- fields (S257: a Rush absorber again possible).
                                     Actions.stamp_defeat_fields(attack_event, defeated, defeated.absorbed_by)
                                     -- S66 (G3): ordered, with the Fang bearer's retaliators merged
                                     -- into the chosen order (the perform_attack shape).
@@ -4362,7 +4373,7 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                     callback({ valid = true, self_defeated = true })
                 end)
             end, callback)
-        end
+        end)
     end
 
     -- Suffer 3 self-damage.

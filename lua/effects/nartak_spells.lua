@@ -187,7 +187,8 @@ Spells.DEFINITIONS[NartakSpells.SPEAK] = {
 ---apply once, the Forced March ruling; different spells stack), then spend the
 ---latch unless the read is a preview. The latch is on the record, read through
 ---Spells._live_effect_record (a save between the spend and the activation end
----writes it spent).
+---writes it spent). S257 (owner ruling 2026-12-16): a Spell Immune defender
+---is asked about the extra damage, as Rites of Might's (Spells.ask_bonus_immunity).
 local function _latch_builder(name, amount)
     return function(rec)
         local target_id = rec.data.target_id
@@ -199,14 +200,17 @@ local function _latch_builder(name, amount)
             if d.used then
                 return
             end
-            StatMods.contribute(payload, name, amount(payload, d))
+            local x = amount(payload, d)
+            StatMods.contribute(payload, name, x)
             if not (payload.context and payload.context.preview) then
                 d.used = true
+                Spells.note_bonus_defender(d, payload, x)
             end
         end, {
             source_id = rec.sid,
             priority = 3,
         })
+        Spells.ask_bonus_immunity(rec, name, target_id)
     end
 end
 

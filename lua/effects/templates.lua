@@ -3991,12 +3991,13 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                     HudCompat.set_activated(obj, true)
                 end
 
-                -- S160 fix round (delegated ruling 30): the shot's target is
-                -- fixed by the card ("performs an attack ... against that
-                -- enemy"), so nobody declares it -- no `attack_declared` window
-                -- (Shifting Winds, Rush of Salvation), as before S160; the roll
-                -- and hit windows still open inside the core (`undeclared`).
+                -- S257 (owner, 2026-12-16: "any attack is an attack"): the shot
+                -- opens the `attack_declared` window (Shifting Winds, Rush of
+                -- Salvation) like any attack, BEFORE the engaged enemies' free
+                -- hits (rules 6.3, execute_granted_attack's order); the core is
+                -- told it was declared (`declared`). Overrules delegated ruling 30.
                 local shot_target = mover_id
+                local declared = nil
                 local function shoot()
                     -- Temporary +2 POW modifier, dropped inside the free-attack
                     -- callback so it lifts on every path (hit, miss).
@@ -4015,7 +4016,7 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                         holder_id,
                         shot_target,
                         attack_type,
-                        { roll = { reason = "overwatch" }, undeclared = true },
+                        { roll = { reason = "overwatch" }, declared = declared },
                         function()
                             Events.off(pow_source)
                             continue_chain()
@@ -4049,7 +4050,16 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                 -- Actions._resolve_free_attack. A melee shot provokes nothing
                 -- (RB p13 lists ranged attacks, not melee). A holder the hits
                 -- defeat does not shoot; the exhaust stays paid.
-                free_hits_then_shoot()
+                if Actions and Actions.attack_declared_then then
+                    Actions.attack_declared_then(holder_id, shot_target, attack_type, function(tid, absorber_id)
+                        declared = { absorber_id = absorber_id, redirected = tid ~= shot_target }
+                        shot_target = tid
+                        free_hits_then_shoot()
+                    end)
+                else
+                    declared = {}
+                    free_hits_then_shoot()
+                end
             end)
             if not ok then
                 if printToAll then
@@ -4153,8 +4163,9 @@ end
 -- eligible Hunter of the owner (the owner orders them) and a decline; a Hunter
 -- that tried and did not hit leaves the others to try; a decline or a cancel
 -- ends the offers; a bot seat nothing drives is not asked (the automatic
--- decline, S206 fix round F1); the attack is Overwatch's (undeclared, a ranged shot by an
--- engaged Hunter gives free hits first); a hit or a critical hit cancels.
+-- decline, S206 fix round F1); the attack is shaped as Overwatch's (a ranged shot by an
+-- engaged Hunter gives free hits first) but still undeclared (S257 left it: not in the
+-- owner's ruling); a hit or a critical hit cancels.
 
 ---The attack `hid` would make on `tid` now: "melee" when a melee attack
 ---validates, else "ranged" when a ranged one does, else nil (Overwatch's order).

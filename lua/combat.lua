@@ -18,6 +18,10 @@ Combat._lethal_ctx = {}
 -- named the killer: `killer_id` stays nil.
 Combat._lethal_caster = {}
 
+---S257: unit ids whose Heart / Reaper's Edge choice is being asked (a re-entry
+---guard; not saved: a reload loses the prompt and the unit is defeated again).
+Combat._heart_asking = {}
+
 ---S236: the seat that cast the spell dealing `context`'s damage: the caster a
 ---payload names (Retribution: `source_context.caster`), else the resolving
 ---spell frame's seat (the frame _record_spell_effect wrote to). nil for damage
@@ -2443,6 +2447,10 @@ function Combat.heart_returns_to_hand(unit)
     if unit._heart_return == true then
         return true
     end
+    -- S257: the initiative seat chose Reaper's Edge's banish for this defeat.
+    if unit._heart_choice == "banish" then
+        return false
+    end
     local card = CARD_DB and CARD_DB[unit.card_name]
     if card and card.card_type == "seeker" then
         return false
@@ -2453,6 +2461,127 @@ function Combat.heart_returns_to_hand(unit)
         end
     end
     return false
+end
+
+---S257: does a Reaper's Edge kill of an Everlasting Heart carrier put both
+---effects on this defeat (Reaper's Edge: "Non-Seeker enemies defeated by this
+---unit are banished."; the Heart: "return it to its owner's hand")? True for a
+---non-Seeker Heart carrier not yet decided, killed by an enemy carrying Reaper's
+---Edge.
+---@param unit table|nil
+---@param killer_id string|nil
+---@return boolean
+function Combat.heart_reaper_clash(unit, killer_id)
+    if type(unit) ~= "table" or unit._heart_return == true or unit._heart_choice ~= nil then
+        return false
+    end
+    if not Combat.heart_returns_to_hand(unit) then
+        return false
+    end
+    local killer = killer_id and State.units[killer_id]
+    if not killer or killer.owner == unit.owner then
+        return false
+    end
+    for _, att in ipairs(killer.attachments or {}) do
+        if att == "Reaper's Edge" then
+            return true
+        end
+    end
+    return false
+end
+
+---S257: the branch a bot seat holding the initiative takes: its own card back
+---("heart") when it owns the Heart carrier, the banish when it owns the Reaper's
+---Edge unit.
+---@param seat string
+---@param unit table
+---@param killer_id string
+---@return string "heart"|"banish"
+function Combat.heart_reaper_bot_pick(seat, unit, killer_id)
+    local killer = State.units[killer_id]
+    if seat == (unit._entrapped_true_owner or unit.owner) then
+        return "heart"
+    end
+    if killer and seat == killer.owner then
+        return "banish"
+    end
+    return "heart"
+end
+
+---S257: say which effect resolves first.
+---@param seat string|nil the seat that chose
+---@param card_name string
+---@param branch string "heart"|"banish"
+local function _say_heart_choice(seat, card_name, branch)
+    if not printToAll then
+        return
+    end
+    local color = (seat and State.players[seat] and State.players[seat].color) or tostring(seat or "?")
+    local what
+    if branch == "banish" then
+        what = "Reaper's Edge first: " .. tostring(card_name) .. " is banished."
+    else
+        what = "Everlasting Heart first: " .. tostring(card_name) .. " returns to its owner's hand."
+    end
+    printToAll("[Reaper's Edge / Everlasting Heart] " .. tostring(color) .. " chooses " .. what, { 0.6, 0.9, 0.7 })
+end
+
+---S257 (owner, 2026-12-16; rules 14.4: "Different owners -> initiative player
+---chooses WHICH PLAYER resolves ALL their effects first"): ask the seat holding
+---the initiative which resolves first. `on_branch(branch)` runs exactly once,
+---with "heart" or "banish". A bot seat answers itself (no prompt); no
+---initiative, or a prompt that cannot be shown, keeps the Heart (the behaviour
+---before the ruling). Raised through the generic `ability_choice`.
+---@param unit_id string
+---@param killer_id string
+---@param on_branch fun(branch: string)
+function Combat.ask_heart_or_reaper(unit_id, killer_id, on_branch)
+    local unit = State.units[unit_id]
+    local card_name = unit and unit.card_name
+    local seat = State.initiative
+    local answered = false
+    local function finish(branch)
+        if answered then
+            return
+        end
+        answered = true
+        branch = (branch == "banish") and "banish" or "heart"
+        _say_heart_choice(seat, card_name, branch)
+        on_branch(branch)
+    end
+    if not unit or (seat ~= "player1" and seat ~= "player2") then
+        finish("heart")
+        return
+    end
+    if State.bot_picks and State.bot_picks(seat) then
+        finish(Combat.heart_reaper_bot_pick(seat, unit, killer_id))
+        return
+    end
+    if not (Templates and Templates.ability_choice) then
+        finish("heart")
+        return
+    end
+    local ok = pcall(Templates.ability_choice, {
+        player_key = seat,
+        unit_id = unit_id,
+        source = "Reaper's Edge / Everlasting Heart",
+        card_name = card_name,
+        title = "Which resolves first?",
+        text = tostring(card_name)
+            .. " carries Everlasting Heart and was defeated by a unit carrying Reaper's Edge."
+            .. " You hold the initiative: choose which effect resolves first.",
+        options = {
+            { key = "heart", label = "Everlasting Heart: the card returns to its owner's hand" },
+            { key = "banish", label = "Reaper's Edge: the card is banished" },
+        },
+        default = "heart",
+        on_choice = function(key)
+            finish(key)
+        end,
+    })
+    if not ok then
+        finish("heart")
+    end
 end
 
 ---S220: the one chat line of a Heart carrier's defeat: "[Everlasting Heart] <Color>
@@ -2544,7 +2673,10 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
         return false
     end
     opts = opts or {}
-    local owner = unit.owner
+    -- S257: "Owner loses 10 mastery" (rules 11) -- the card's owner, the true
+    -- owner of a unit controlled through Entrap the Mind (FAQ: "just an ally",
+    -- not one the controller owns).
+    local owner = unit._entrapped_true_owner or unit.owner
     -- Default is byte-identical to the pre-S45 text for both defeat callers, and
     -- `spec/s45_ca56_spec.lua` pins that ("keeps the 'Returning relic' beacon
     -- text unchanged"). An empty string falls back too: a caller that means
@@ -2900,11 +3032,38 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- without bound — a latent stack overflow that the pre-async bare-loop path
     -- shared. The unit is already on its way out, so swallow the re-entry while
     -- still keeping the caller's chain alive.
-    if unit._defeating then
+    if unit._defeating or Combat._heart_asking[unit_id] then
         if on_complete then
             on_complete()
         end
         return
+    end
+
+    -- S257 (owner, 2026-12-16): a Reaper's Edge kill of an Everlasting Heart
+    -- carrier -- the initiative seat chooses which resolves first, BEFORE the
+    -- defeat starts (the choice decides the card's pile, which the defeat
+    -- event already carries). Only on the async arm (the sync arm has no tail
+    -- to suspend, and keeps the Heart) and never on a reload settle. The
+    -- defeat is re-entered once with the choice on the unit (`_heart_choice`,
+    -- saved). `_defeating` is not set while asking, so a reload that loses the
+    -- prompt finds a unit at 0 HP and defeats it again in full (killer unknown:
+    -- the Heart). `Combat._heart_asking` guards re-entry while asking.
+    if not reload_settle and Combat.heart_reaper_clash(unit, killer_id) then
+        if not on_complete then
+            unit._heart_choice = "heart"
+        else
+            Combat._heart_asking[unit_id] = true
+            Combat.ask_heart_or_reaper(unit_id, killer_id, function(branch)
+                Combat._heart_asking[unit_id] = nil
+                local u = State.units[unit_id]
+                if u then
+                    u._heart_choice = branch
+                    u._reaper_by = (State.units[killer_id] or {}).owner
+                end
+                Combat.process_defeat(unit_id, killer_id, on_complete, opts)
+            end)
+            return
+        end
     end
     unit._defeating = true
 
@@ -2918,14 +3077,16 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     end
 
     local owner = unit.owner
-    local opponent = (owner == "player1") and "player2" or "player1"
     local card_name = unit.card_name
     -- S220: the Heart returns the card to its OWNER's hand. An Entrapped unit
     -- defeated without damage (Price of Devotion's sacrifice: no
     -- on_lethal_damage, so Entrap's restore never ran) still has `owner` =
-    -- its controller here; the true owner is the marker. Only the card's
-    -- destination reads it -- mastery and the relic penalty keep `owner`.
+    -- its controller here; the true owner is the marker.
     local heart_hand_owner = unit._entrapped_true_owner or owner
+    -- S257 (owner, 2026-12-16): the mastery goes to the true owner's
+    -- opponent -- for a unit defeated while controlled through Entrap the
+    -- Mind, the caster; its real owner gets nothing.
+    local opponent = (heart_hand_owner == "player1") and "player2" or "player1"
 
     -- The killer's owner, captured NOW while killer_id still resolves to a
     -- live unit. Card effects that read "whenever YOU defeat an enemy" need
@@ -3001,8 +3162,9 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         end
         return false
     end
-    -- S220: a Heart carrier's card returns to hand, not to the banish pile (the
-    -- standing behaviour: before S220 the Heart took the unit before this sweep).
+    -- S257: a Heart carrier's card returns to hand unless the initiative seat
+    -- chose Reaper's Edge first (`_heart_choice`, Combat.ask_heart_or_reaper);
+    -- then it is banished as any Reaper's Edge kill.
     if killer_id and not heart_return and unit_has_attachment(killer_id, "Reaper's Edge") then
         local killed_data = CARD_DB and CARD_DB[card_name]
         if killed_data and killed_data.card_type ~= "seeker" then
@@ -3011,6 +3173,10 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
                 banish_unit = true
             end
         end
+    elseif unit._heart_choice == "banish" and not heart_return then
+        -- the choice was made, the killer is gone since (a reload settle)
+        banish_unit = true
+        killer_owner = killer_owner or unit._reaper_by
     end
 
     local async_ok = on_complete ~= nil
@@ -3237,7 +3403,8 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
             end
         end
         if heart_return then
-            Combat.say_heart_return(owner, card_name, mastery)
+            -- S257: named for the true owner, so the award names the caster
+            Combat.say_heart_return(heart_hand_owner, card_name, mastery)
         end
 
         -- Move non-relic attachments to discard (engine state + physical card).
@@ -3888,22 +4055,19 @@ function Combat.resolve_retaliation(retaliator_id, target_id, callback, kind, op
     -- ("A reactive melee attack", game_rules.md 6.6; the Retaliation Sequence
     -- "3. Perform melee attack against the provoking unit"), so the three attack
     -- reaction windows open for them as for an attack action: `attack_declared`
-    -- when the retaliator declares it (Rush of Salvation; Shifting Winds is
-    -- ranged-only), `after_attack_roll` (Brewing Fate, Fortune's Favor) and
+    -- (Rush of Salvation; Shifting Winds is ranged-only), `after_attack_roll`
+    -- (Brewing Fate, Fortune's Favor) and
     -- `hit_scored` (Disembody). Overrides R-5's "retaliation rolls open no
     -- window" (deferred_interactions.md). Through Actions' helpers; without
     -- Actions loaded (a combat-only spec) the pre-S160 path runs.
     --
-    -- S160 fix round (delegated ruling 30, RULINGS_LOG item 30, narrowing item
-    -- 27): the DECLARED window (Rush of Salvation "As an opponent declares an
-    -- attack", Shifting Winds "declares the target") opens only for an attack
-    -- somebody declares -- the rulebook's Retaliation Sequence: "Eligible unit
-    -- declares retaliation". A `free_hit` (provoked by a move, a ranged attack,
-    -- a charge or a provoking ability) is declared by nobody: no declared
-    -- window, as before S160. The roll and hit windows open for both kinds.
+    -- S257 (owner, 2026-12-16: "any attack is an attack regardless if its
+    -- granted"): the DECLARED window (Rush of Salvation, Shifting Winds) opens
+    -- for both kinds, the engagement free hit included. Overrides delegated
+    -- ruling 30's free-hit exclusion.
     local absorber_id = nil
     local function _declared_then(go)
-        if kind == "free_hit" or not (Actions and Actions.attack_declared_then) then
+        if not (Actions and Actions.attack_declared_then) then
             go()
             return
         end
@@ -4306,4 +4470,6 @@ function Combat.reset()
     Combat._settle_live = {}
     -- S76: a held Penance amount belongs to one attack in one scenario.
     Combat._penance = {}
+    -- S257: a Heart / Reaper's Edge choice in flight belongs to one scenario.
+    Combat._heart_asking = {}
 end
