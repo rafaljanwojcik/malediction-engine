@@ -14975,10 +14975,15 @@ do
             -- (a bare result word, as an older fixture passes it)
             return (type(tc.result) == "string") and (", result " .. tc.result) or ""
         end
+        -- S258 review: a skill attack's extra damage, added after the hit window (actions.lua hit_scored_then's
+        -- `extra_damage` on every result, `hit_extra` on a hit only)
+        local xd = (win == "hit_scored") and tonumber(tc.extra_damage) or 0
+        local xh = (win == "hit_scored") and tonumber(tc.hit_extra) or 0
+        local shown = tonumber(res.damage) and (tonumber(res.damage) + (xd or 0) + (xh or 0)) or res.damage
         local s = ", "
             .. tostring(res.result_type or "?")
             .. " for "
-            .. tostring(res.damage or "?")
+            .. tostring(shown or "?")
             .. (
                 (res.total and res.def)
                     and (" (roll total " .. tostring(res.total) .. " vs DEF " .. tostring(res.def) .. ")")
@@ -14989,7 +14994,7 @@ do
             local okg, g = pcall(Combat.effective_stat, att, "pow_graze", sctx)
             local okm, pm = pcall(Combat.effective_stat, att, "pow_mod", sctx)
             if okg and tonumber(g) then
-                local raw = tonumber(g) + (okm and tonumber(pm) or 0) + (tonumber(res.bonus_damage) or 0)
+                local raw = tonumber(g) + (okm and tonumber(pm) or 0) + (tonumber(res.bonus_damage) or 0) + (xd or 0)
                 local net = AB.pending_net(tgt, raw)
                 local hp = tonumber(State.units[tgt].health) or 0
                 st.graze_damage = net
@@ -15025,6 +15030,10 @@ do
         local res = type(tc.result) == "table" and tc.result or nil
         if dmg == nil and res and tonumber(res.damage) then
             dmg = tonumber(res.damage)
+            -- S258 review: a skill attack's extra damage, added after this window (Smite's +5, Wild Strike's +2)
+            if ctx.window_type == "hit_scored" then
+                dmg = dmg + (tonumber(tc.extra_damage) or 0) + (tonumber(tc.hit_extra) or 0)
+            end
         end
         -- round 11 (review8 B1): at the pre-damage window the hit has not landed and the armed preventions on the
         -- target have not run yet: the stakes are the net the pipeline will land, the raw amount kept beside it

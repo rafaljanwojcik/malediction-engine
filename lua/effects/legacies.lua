@@ -3330,6 +3330,78 @@ Legacies._handlers["Caldera's Fist"] = Legacies._register_calderas_fist
 --           ATTACK tail does not, so an entry pushed here would simply sit
 --           there.
 --     A two-button HUD prompt is ~8 lines of UI and gets the rules right.
+--
+--     S258 review (a safety net, not a rule; the owner's worry about endless
+--     reaction loops): two seats holding it, two Phasing units and a graze
+--     each time answered each other forever. Each offer resolves INSIDE the
+--     attack it answers (it hangs on that attack's damage continuations), so
+--     `_divine_retribution_chain` counts the offers open right now: +1 when one
+--     is enqueued, -1 at its `finish`. Past DIVINE_RETRIBUTION_MAX_CHAIN no
+--     further attack is offered, with one line per chain. Not saved; zeroed
+--     with the attack-window depth (State.init, Actions.reset, activation
+--     start); an offer still open across a reset does not decrement afterwards.
+Legacies.DIVINE_RETRIBUTION_MAX_CHAIN = 6
+Legacies._divine_retribution_chain = 0
+local _dr_epoch = 0
+local _dr_said = false
+
+---Zero the Divine Retribution chain (Actions.reset_attack_window_depth calls it).
+function Legacies.reset_divine_retribution_chain()
+    Legacies._divine_retribution_chain = 0
+    _dr_epoch = _dr_epoch + 1
+    _dr_said = false
+end
+
+---Open one link of the chain: a release function, or nil (and the line, once per chain) past the cap.
+---@return fun()|nil
+local function _dr_chain_open()
+    local n = (Legacies._divine_retribution_chain or 0) + 1
+    if n > (Legacies.DIVINE_RETRIBUTION_MAX_CHAIN or 6) then
+        if not _dr_said then
+            -- (a stop with no open link is a chain of its own: nothing would clear the flag)
+            _dr_said = n > 1
+            if printToAll then
+                printToAll(
+                    "Divine Retribution: the chain of answers is too long ("
+                        .. tostring(n)
+                        .. "), so no further attack is offered.",
+                    { r = 1, g = 0.7, b = 0.4 }
+                )
+            end
+        end
+        return nil
+    end
+    Legacies._divine_retribution_chain = n
+    local epoch = _dr_epoch
+    local open = true
+    return function()
+        if not open then
+            return
+        end
+        open = false
+        if epoch == _dr_epoch then
+            Legacies._divine_retribution_chain = math.max(0, (Legacies._divine_retribution_chain or 1) - 1)
+            if Legacies._divine_retribution_chain == 0 then
+                _dr_said = false
+            end
+        end
+    end
+end
+
+---`fn` with the link released if it throws (the throw goes on as before).
+---@param release fun()
+---@param fn fun(choice: any)
+---@return fun(choice: any)
+local function _dr_release_on_throw(release, fn)
+    return function(choice)
+        local ok, err = pcall(fn, choice)
+        if not ok then
+            release()
+            error(err, 0)
+        end
+    end
+end
+
 function Legacies._register_divine_retribution(player_key)
     Events.on("on_damage_prevented", function(data)
         -- Only attack damage
@@ -3395,7 +3467,14 @@ function Legacies._register_divine_retribution(player_key)
             -- the former case would raise a SECOND action prompt over the
             -- tail's own.
             local raise_returned = false
+            -- S258 review: the chain stop (see DIVINE_RETRIBUTION_MAX_CHAIN).
+            local release = _dr_chain_open()
+            if not release then
+                done()
+                return
+            end
             local finish = _one_shot(function()
+                release()
                 done()
                 if raise_returned then
                     _resume_owning_flow(had_activation, owner_at_raise)
@@ -3433,7 +3512,7 @@ function Legacies._register_divine_retribution(player_key)
                 on_refused = function()
                     finish()
                 end,
-                callback = function(choice)
+                callback = _dr_release_on_throw(release, function(choice)
                     if not choice or not choice.attack then
                         finish()
                         return
@@ -3452,7 +3531,6 @@ function Legacies._register_divine_retribution(player_key)
                         return
                     end
                     local swinger = State.units[ally_id]
-                    local victim = State.units[attacker_id]
                     -- Free attack (retaliation-style)
                     -- S76 FM-6: the attack type is decided BEFORE the Penance
                     -- offer (it was decided inside the roll callback, from the
@@ -3461,183 +3539,209 @@ function Legacies._register_divine_retribution(player_key)
                     if not Combat.validate_melee_attack(ally_id, attacker_id).valid then
                         attack_type = "ranged"
                     end
-                    -- S76: the free attack is an attack the ally performs
-                    -- (PN-4) -- its Penance, immediately before the d20.
-                    Combat.penance_then(ally_id, attacker_id, attack_type, function()
-                        -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after
-                        -- this roll (the ally's seat). Removed by it: no attack,
-                        -- this reaction's single completion point.
-                        Combat.roll_die(
-                            player_key,
-                            Combat.offer_after_roll_then(
-                                ally_id,
-                                attacker_id,
-                                "Divine Retribution attack",
-                                function(die_value)
-                                    -- S194: the game log's roll line says what this attack is
-                                    local result = Combat.resolve_attack(
-                                        ally_id,
-                                        attacker_id,
-                                        attack_type,
-                                        die_value,
-                                        { log_tag = "Divine Retribution" }
-                                    )
+                    -- S258 (owner, 2026-12-16: "any attack is an attack"): the
+                    -- defender's attack windows open as for a normal attack --
+                    -- declared (Rush of Salvation, Shifting Winds), after the roll
+                    -- (Brewing Fate, Fortune's Favor), on a hit (Disembody). A
+                    -- redirect moves the attack to the new target (range not
+                    -- re-checked, FAQ p23); `victim_id` is that target.
+                    Actions.attack_declared_then(ally_id, attacker_id, attack_type, function(victim_id, absorber_id)
+                        if not State.units[ally_id] or not State.units[victim_id] then
+                            finish()
+                            return
+                        end
+                        local victim_unit = State.units[victim_id]
+                        local function strike_card()
+                            return victim_unit and victim_unit.card_name or victim_id
+                        end
+                        -- S76: the free attack is an attack the ally performs
+                        -- (PN-4) -- its Penance, immediately before the d20.
+                        Combat.penance_then(ally_id, victim_id, attack_type, function()
+                            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after
+                            -- this roll (the ally's seat). Removed by it: no attack,
+                            -- this reaction's single completion point.
+                            Combat.roll_die(
+                                player_key,
+                                Actions.roll_windows_then(
+                                    ally_id,
+                                    victim_id,
+                                    attack_type,
+                                    "Divine Retribution attack",
+                                    function(die_value, acc_bonus)
+                                        -- S194: the game log's roll line says what this attack is
+                                        local ropts = { log_tag = "Divine Retribution" }
+                                        if acc_bonus ~= 0 then
+                                            ropts.acc_bonus = acc_bonus
+                                        end
+                                        local result =
+                                            Combat.resolve_attack(ally_id, victim_id, attack_type, die_value, ropts)
 
-                                    -- One-shot guarded: this tail is reached from INSIDE
-                                    -- apply_damage's continuation drain whenever a reaction
-                                    -- resolves inline (Persist calls done() straight away on
-                                    -- non-lethal damage). A throw anywhere downstream is
-                                    -- swallowed by that drain's pcall and the drain re-advances,
-                                    -- re-running the tail and double-processing the defeat.
-                                    -- Mirrors combat.lua's `applied` (:435) / `tail_ran` (:493).
-                                    -- S75 F2: "that ally may perform an attack" -- an attack
-                                    -- resolution (NOT a retaliation) -> on_attack_outcome,
-                                    -- after the damage and any defeat, before the chain-back.
-                                    -- NOT on_attack_resolved (an unruled emitter conversion).
-                                    -- S125 (FAQ July 2026 ANDRAVON): "Q: Is the attack
-                                    -- granted by Divine Retribution a retaliation? A: No.
-                                    -- ... Follow-up Question: Does that mean that the
-                                    -- attack granted by Divine Retribution against a unit
-                                    -- with the Counterattack and/or Riposte abilities would
-                                    -- trigger that unit's respective ability? A: Yes." So a
-                                    -- hit (Counterattack) or graze (Riposte) on a SURVIVING
-                                    -- defender ("defeated as the result of a hit ... A:
-                                    -- No.", FAQ COUNTERATTACK / RIPOSTE) that can reach the
-                                    -- ally (Templates.retaliation_reaches -- a retaliation
-                                    -- is a melee attack) retaliates against THAT ally.
-                                    -- This path has its own counter step. Since S145 the
-                                    -- other free attacks are answered too (card text;
-                                    -- Actions._resolve_free_attack), so R-13 no longer
-                                    -- stands; a retaliation free hit is still not answered.
-                                    local function counter_then(after)
-                                        if not State.units[attacker_id] or not State.units[ally_id] then
+                                        -- One-shot guarded: this tail is reached from INSIDE
+                                        -- apply_damage's continuation drain whenever a reaction
+                                        -- resolves inline (Persist calls done() straight away on
+                                        -- non-lethal damage). A throw anywhere downstream is
+                                        -- swallowed by that drain's pcall and the drain re-advances,
+                                        -- re-running the tail and double-processing the defeat.
+                                        -- Mirrors combat.lua's `applied` (:435) / `tail_ran` (:493).
+                                        -- S75 F2: "that ally may perform an attack" -- an attack
+                                        -- resolution (NOT a retaliation) -> on_attack_outcome,
+                                        -- after the damage and any defeat, before the chain-back.
+                                        -- NOT on_attack_resolved (an unruled emitter conversion).
+                                        -- S125 (FAQ July 2026 ANDRAVON): "Q: Is the attack
+                                        -- granted by Divine Retribution a retaliation? A: No.
+                                        -- ... Follow-up Question: Does that mean that the
+                                        -- attack granted by Divine Retribution against a unit
+                                        -- with the Counterattack and/or Riposte abilities would
+                                        -- trigger that unit's respective ability? A: Yes." So a
+                                        -- hit (Counterattack) or graze (Riposte) on a SURVIVING
+                                        -- defender ("defeated as the result of a hit ... A:
+                                        -- No.", FAQ COUNTERATTACK / RIPOSTE) that can reach the
+                                        -- ally (Templates.retaliation_reaches -- a retaliation
+                                        -- is a melee attack) retaliates against THAT ally.
+                                        -- This path has its own counter step. Since S145 the
+                                        -- other free attacks are answered too (card text;
+                                        -- Actions._resolve_free_attack), so R-13 no longer
+                                        -- stands; a retaliation free hit is still not answered.
+                                        local function counter_then(after)
+                                            if not State.units[victim_id] or not State.units[ally_id] then
+                                                after()
+                                                return
+                                            end
+                                            local rt = result and result.result_type
+                                            local skill = nil
+                                            if rt == "hit" or rt == "crit_hit" then
+                                                skill = "Counterattack"
+                                            elseif rt == "graze" then
+                                                skill = "Riposte"
+                                            end
+                                            if
+                                                skill
+                                                and EffectRegistry
+                                                and EffectRegistry.has_skill(victim_id, skill)
+                                                and Templates
+                                                and Templates.retaliation_reaches
+                                                and Templates.retaliation_reaches(victim_id, ally_id)
+                                            then
+                                                Combat.resolve_retaliation(victim_id, ally_id, after, "retaliation")
+                                                return
+                                            end
                                             after()
-                                            return
                                         end
-                                        local rt = result and result.result_type
-                                        local skill = nil
-                                        if rt == "hit" or rt == "crit_hit" then
-                                            skill = "Counterattack"
-                                        elseif rt == "graze" then
-                                            skill = "Riposte"
+                                        local function outcome_then_finish()
+                                            Combat.fire_attack_outcome(ally_id, victim_id, attack_type, result, false)
+                                            counter_then(finish)
                                         end
-                                        if
-                                            skill
-                                            and EffectRegistry
-                                            and EffectRegistry.has_skill(attacker_id, skill)
-                                            and Templates
-                                            and Templates.retaliation_reaches
-                                            and Templates.retaliation_reaches(attacker_id, ally_id)
-                                        then
-                                            Combat.resolve_retaliation(attacker_id, ally_id, after, "retaliation")
-                                            return
-                                        end
-                                        after()
-                                    end
-                                    local function outcome_then_finish()
-                                        Combat.fire_attack_outcome(ally_id, attacker_id, attack_type, result, false)
-                                        counter_then(finish)
-                                    end
-                                    local post_damage = _one_shot(function()
-                                        if Combat.check_defeat(attacker_id) then
-                                            -- process_defeat seeds on_unit_defeated's
-                                            -- `continuations` only when on_complete ~= nil
-                                            -- (combat.lua:777), and Death Throes falls back to a
-                                            -- BARE AoE loop without it (templates.lua:524-534,
-                                            -- "Persist / Protection cannot fire here"). Passing
-                                            -- one is what opens the reaction channel for the
-                                            -- AoE's victims -- and it is now also where this
-                                            -- reaction's own completion hangs, so the chain-back
-                                            -- waits for the kill to finish resolving.
-                                            Combat.process_defeat(attacker_id, ally_id, function()
+                                        local post_damage = _one_shot(function()
+                                            if State.units[victim_id] and Combat.check_defeat(victim_id) then
+                                                -- process_defeat seeds on_unit_defeated's
+                                                -- `continuations` only when on_complete ~= nil
+                                                -- (combat.lua:777), and Death Throes falls back to a
+                                                -- BARE AoE loop without it (templates.lua:524-534,
+                                                -- "Persist / Protection cannot fire here"). Passing
+                                                -- one is what opens the reaction channel for the
+                                                -- AoE's victims -- and it is now also where this
+                                                -- reaction's own completion hangs, so the chain-back
+                                                -- waits for the kill to finish resolving.
+                                                Combat.process_defeat(victim_id, ally_id, function()
+                                                    outcome_then_finish()
+                                                end)
+                                            else
                                                 outcome_then_finish()
-                                            end)
-                                        else
-                                            outcome_then_finish()
-                                        end
-                                    end)
+                                            end
+                                        end)
 
-                                    -- The retaliation-style free attack is an ordinary
-                                    -- single-target attack, so the defender's reaction window
-                                    -- before damage must be live. apply_damage seeds
-                                    -- payload.continuations ONLY when an on_complete is supplied
-                                    -- (`async_ok = on_complete ~= nil`, combat.lua:397), and that
-                                    -- table is the channel Persist / Protection / Distract defer
-                                    -- on. With the 3-arg form the attacker being punished had
-                                    -- nowhere to defer to and its reactive save SILENTLY never
-                                    -- fired — no error, no prompt, indistinguishable from
-                                    -- declining. Same bug shape as _resolve_free_attack (S21) and
-                                    -- execute_granted_ap_action (S23).
-                                    -- S103: source_context carries the attack result so
-                                    -- Phasing / Distract see this attack (the Tempest
-                                    -- Scepter path attack had the same omission).
-                                    -- S176 (game f01): attack damage. The card grants "an
-                                    -- attack" and the FAQ treats it as one (not a retaliation;
-                                    -- it triggers Counterattack / Riposte), so a full
-                                    -- prevention of it triggers the defender's own Divine
-                                    -- Retribution ("fully prevent the damage that would be
-                                    -- dealt by an enemy attack"), and the attack reaction
-                                    -- swifts (Retribution, Echo of Sarstan) answer it. It was
-                                    -- tagged "legacy", which every attack reader skipped.
-                                    -- `no_attack_resolved`: no on_attack_resolved follows (only
-                                    -- on_attack_outcome), so Hit and Run offers a kill at removal
-                                    -- (templates.lua) as it did under the "legacy" tag.
-                                    Combat.apply_damage(attacker_id, result.damage, {
-                                        source = "attack",
-                                        source_unit_id = ally_id,
-                                        source_context = {
-                                            attack_result = result.result_type,
-                                            attack = result,
-                                            no_attack_resolved = true,
-                                        },
-                                    }, post_damage)
-                                end,
-                                function()
-                                    finish()
-                                end
-                            ),
-                            {
-                                reason = "divine_retribution",
-                                attacker_card = swinger and swinger.card_name or ally_id,
-                                target_card = victim and victim.card_name or attacker_id,
-                                -- `callback` above is the ONLY terminal on this path, so a die
-                                -- prompt that cannot be rendered silently drops the free
-                                -- attack with no error on screen. Unlike Dreadful Command
-                                -- (which marks the ally used) and Entrap the Mind (which opens
-                                -- a sub-activation), NOTHING is mutated between answering the
-                                -- divine_retribution prompt and this roll — the free attack is
-                                -- not tracked, spent or budgeted anywhere — so a refusal has
-                                -- nothing to unwind and the die_roll decision itself was
-                                -- already cleared by state.lua before we were called. This
-                                -- branch stays explicit rather than omitted for two reasons:
-                                -- an absent on_refused is indistinguishable from "nobody
-                                -- considered it", and it gives any future pre-roll mutation
-                                -- here a defined teardown point. See the spec pinning the
-                                -- no-residue invariants (no damage, no exhaust, empty slot).
-                                --
-                                -- Residue cleanup differs per site; the beacon does not. The
-                                -- player answered "yes, retaliate" and would otherwise see
-                                -- absolutely nothing happen — indistinguishable from the
-                                -- free attack having missed, or from never having been
-                                -- offered. Say it once, in the shared refusal wording.
-                                -- S24 Stage 8: it must ALSO reach `finish`, which is now
-                                -- this reaction's single completion point.
-                                on_refused = function()
-                                    printToAll(
-                                        "[Engine] Divine Retribution: die roll could not be prompted — "
-                                            .. "the free attack did not happen.",
-                                        { r = 1, g = 0.7, b = 0.4 }
-                                    )
-                                    finish()
-                                end,
-                            }
-                        )
-                    end, function()
-                        -- S76 FM-6: the ally's own Penance defeated it -- no free
-                        -- attack; this reaction's single completion point.
-                        finish()
+                                        -- The retaliation-style free attack is an ordinary
+                                        -- single-target attack, so the defender's reaction window
+                                        -- before damage must be live. apply_damage seeds
+                                        -- payload.continuations ONLY when an on_complete is supplied
+                                        -- (`async_ok = on_complete ~= nil`, combat.lua:397), and that
+                                        -- table is the channel Persist / Protection / Distract defer
+                                        -- on. With the 3-arg form the attacker being punished had
+                                        -- nowhere to defer to and its reactive save SILENTLY never
+                                        -- fired — no error, no prompt, indistinguishable from
+                                        -- declining. Same bug shape as _resolve_free_attack (S21) and
+                                        -- execute_granted_ap_action (S23).
+                                        -- S103: source_context carries the attack result so
+                                        -- Phasing / Distract see this attack (the Tempest
+                                        -- Scepter path attack had the same omission).
+                                        -- S176 (game f01): attack damage. The card grants "an
+                                        -- attack" and the FAQ treats it as one (not a retaliation;
+                                        -- it triggers Counterattack / Riposte), so a full
+                                        -- prevention of it triggers the defender's own Divine
+                                        -- Retribution ("fully prevent the damage that would be
+                                        -- dealt by an enemy attack"), and the attack reaction
+                                        -- swifts (Retribution, Echo of Sarstan) answer it. It was
+                                        -- tagged "legacy", which every attack reader skipped.
+                                        -- `no_attack_resolved`: no on_attack_resolved follows (only
+                                        -- on_attack_outcome), so Hit and Run offers a kill at removal
+                                        -- (templates.lua) as it did under the "legacy" tag.
+                                        -- S258: the hit window (Disembody) first, then the damage
+                                        -- with a Rush of Salvation absorber honoured.
+                                        Actions.hit_scored_then(ally_id, victim_id, attack_type, result, nil, function()
+                                            if not State.units[ally_id] or not State.units[victim_id] then
+                                                finish()
+                                                return
+                                            end
+                                            Actions.apply_attack_damage(ally_id, victim_id, absorber_id, result, {
+                                                source = "attack",
+                                                source_unit_id = ally_id,
+                                                source_context = {
+                                                    attack_result = result.result_type,
+                                                    attack = result,
+                                                    no_attack_resolved = true,
+                                                },
+                                            }, function()
+                                                post_damage()
+                                            end)
+                                        end)
+                                    end,
+                                    function()
+                                        finish()
+                                    end
+                                ),
+                                {
+                                    reason = "divine_retribution",
+                                    attacker_card = swinger and swinger.card_name or ally_id,
+                                    target_card = strike_card(),
+                                    -- `callback` above is the ONLY terminal on this path, so a die
+                                    -- prompt that cannot be rendered silently drops the free
+                                    -- attack with no error on screen. Unlike Dreadful Command
+                                    -- (which marks the ally used) and Entrap the Mind (which opens
+                                    -- a sub-activation), NOTHING is mutated between answering the
+                                    -- divine_retribution prompt and this roll — the free attack is
+                                    -- not tracked, spent or budgeted anywhere — so a refusal has
+                                    -- nothing to unwind and the die_roll decision itself was
+                                    -- already cleared by state.lua before we were called. This
+                                    -- branch stays explicit rather than omitted for two reasons:
+                                    -- an absent on_refused is indistinguishable from "nobody
+                                    -- considered it", and it gives any future pre-roll mutation
+                                    -- here a defined teardown point. See the spec pinning the
+                                    -- no-residue invariants (no damage, no exhaust, empty slot).
+                                    --
+                                    -- Residue cleanup differs per site; the beacon does not. The
+                                    -- player answered "yes, retaliate" and would otherwise see
+                                    -- absolutely nothing happen — indistinguishable from the
+                                    -- free attack having missed, or from never having been
+                                    -- offered. Say it once, in the shared refusal wording.
+                                    -- S24 Stage 8: it must ALSO reach `finish`, which is now
+                                    -- this reaction's single completion point.
+                                    on_refused = function()
+                                        printToAll(
+                                            "[Engine] Divine Retribution: die roll could not be prompted — "
+                                                .. "the free attack did not happen.",
+                                            { r = 1, g = 0.7, b = 0.4 }
+                                        )
+                                        finish()
+                                    end,
+                                }
+                            )
+                        end, function()
+                            -- S76 FM-6: the ally's own Penance defeated it -- no free
+                            -- attack; this reaction's single completion point.
+                            finish()
+                        end)
                     end)
-                end,
+                end),
             })
             raise_returned = true
         end
@@ -7365,131 +7469,153 @@ function Legacies._register_tempest_scepter(player_key)
                     resolve_next(index + 1)
                     return
                 end
-                local atk_unit = State.units[attacker_id]
-                local path_unit = State.units[path_uid]
-                dbg("rolling path attack " .. index .. "/" .. #path_targets .. " vs " .. path_uid)
-                -- S76: each path attack is an attack the bearer performs
-                -- (PN-4) -- its Penance, immediately before that d20.
-                Combat.penance_then(attacker_id, path_uid, "ranged", function()
-                    -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after
-                    -- each path roll (the bearer's seat). Removed by it: that
-                    -- path attack is not scored; the path goes on.
-                    Combat.roll_die(
-                        player_key,
-                        Combat.offer_after_roll_then(
-                            attacker_id,
-                            path_uid,
-                            "Tempest Scepter attack",
-                            function(die_value)
-                                local result = Combat.resolve_attack(
-                                    attacker_id,
-                                    path_uid,
-                                    "ranged",
-                                    die_value,
-                                    { log_tag = "Tempest Scepter" } -- S194: the roll line says what it is
-                                )
-                                -- S117 (play-test O): each free attack is an attack and
-                                -- prints its line like every other one (only the d20
-                                -- roll line was printed, so a path ally losing 6 health
-                                -- read as unexplained). Log only.
-                                if Combat.announce_attack then
-                                    Combat.announce_attack(attacker_id, path_uid, result, "Tempest Scepter")
-                                end
-
-                                -- One-shot guarded: this tail is reached from INSIDE
-                                -- apply_damage's continuation drain whenever a reaction
-                                -- resolves inline (Persist calls done() straight away on
-                                -- non-lethal damage), so a throw anywhere downstream is
-                                -- swallowed by that drain's pcall and the drain re-advances
-                                -- — which would call resolve_next TWICE for this index and
-                                -- roll the rest of the path a second time. Mirrors
-                                -- combat.lua's `applied` (:435) / `tail_ran` (:493).
-                                local tail_ran = false
-                                local function _post_damage()
-                                    if tail_ran then
-                                        return
+                dbg("declaring path attack " .. index .. "/" .. #path_targets .. " vs " .. path_uid)
+                -- S258 (owner, 2026-12-16: "any attack is an attack"): "it resolves a free
+                -- ranged attack against EACH unit" -- one attack per path unit, so each opens
+                -- the defender's windows: declared (Rush of Salvation; Shifting Winds, as it is
+                -- ranged -- the redirect moves THIS path attack, range not re-checked), after
+                -- the roll (Brewing Fate, Fortune's Favor) and on a hit (Disembody).
+                Actions.attack_declared_then(attacker_id, path_uid, "ranged", function(tid, absorber_id)
+                    if not (State.units[tid] and State.units[attacker_id]) then
+                        resolve_next(index + 1)
+                        return
+                    end
+                    local atk_unit = State.units[attacker_id]
+                    local path_unit = State.units[tid]
+                    dbg("rolling path attack " .. index .. "/" .. #path_targets .. " vs " .. tid)
+                    -- S76: each path attack is an attack the bearer performs
+                    -- (PN-4) -- its Penance, immediately before that d20.
+                    Combat.penance_then(attacker_id, tid, "ranged", function()
+                        -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after
+                        -- each path roll (the bearer's seat). Removed by it: that
+                        -- path attack is not scored; the path goes on.
+                        Combat.roll_die(
+                            player_key,
+                            Actions.roll_windows_then(
+                                attacker_id,
+                                tid,
+                                "ranged",
+                                "Tempest Scepter attack",
+                                function(die_value, acc_bonus)
+                                    -- S194: the roll line says what it is
+                                    local ropts = { log_tag = "Tempest Scepter" }
+                                    if acc_bonus ~= 0 then
+                                        ropts.acc_bonus = acc_bonus
                                     end
-                                    tail_ran = true
-                                    -- S75 F2: each path attack is a ranged attack the bearer
-                                    -- resolves -> on_attack_outcome (Repelled pushes,
-                                    -- Mockery reads a graze), after the damage and any
-                                    -- defeat. NOT on_attack_resolved (an unruled emitter
-                                    -- conversion -- it would also re-trigger this Scepter).
-                                    -- S146 R3 (owner ruling 2026-11-17): the path unit's
-                                    -- Counterattack / Riposte answers this attack (an
-                                    -- enemy within its melee reach), before the next path
-                                    -- attack rolls.
-                                    local function outcome_then_next()
-                                        Combat.fire_attack_outcome(attacker_id, path_uid, "ranged", result, false)
-                                        if Templates and Templates.answer_card_attack then
-                                            Templates.answer_card_attack(attacker_id, path_uid, result, function()
+                                    local result = Combat.resolve_attack(attacker_id, tid, "ranged", die_value, ropts)
+                                    -- S117 (play-test O): each free attack is an attack and
+                                    -- prints its line like every other one (only the d20
+                                    -- roll line was printed, so a path ally losing 6 health
+                                    -- read as unexplained). Log only.
+                                    if Combat.announce_attack then
+                                        Combat.announce_attack(attacker_id, tid, result, "Tempest Scepter")
+                                    end
+
+                                    -- One-shot guarded: this tail is reached from INSIDE
+                                    -- apply_damage's continuation drain whenever a reaction
+                                    -- resolves inline (Persist calls done() straight away on
+                                    -- non-lethal damage), so a throw anywhere downstream is
+                                    -- swallowed by that drain's pcall and the drain re-advances
+                                    -- — which would call resolve_next TWICE for this index and
+                                    -- roll the rest of the path a second time. Mirrors
+                                    -- combat.lua's `applied` (:435) / `tail_ran` (:493).
+                                    local tail_ran = false
+                                    local function _post_damage()
+                                        if tail_ran then
+                                            return
+                                        end
+                                        tail_ran = true
+                                        -- S75 F2: each path attack is a ranged attack the bearer
+                                        -- resolves -> on_attack_outcome (Repelled pushes,
+                                        -- Mockery reads a graze), after the damage and any
+                                        -- defeat. NOT on_attack_resolved (an unruled emitter
+                                        -- conversion -- it would also re-trigger this Scepter).
+                                        -- S146 R3 (owner ruling 2026-11-17): the path unit's
+                                        -- Counterattack / Riposte answers this attack (an
+                                        -- enemy within its melee reach), before the next path
+                                        -- attack rolls.
+                                        local function outcome_then_next()
+                                            Combat.fire_attack_outcome(attacker_id, tid, "ranged", result, false)
+                                            if Templates and Templates.answer_card_attack then
+                                                Templates.answer_card_attack(attacker_id, tid, result, function()
+                                                    resolve_next(index + 1)
+                                                end)
+                                            else
                                                 resolve_next(index + 1)
-                                            end)
+                                            end
+                                        end
+                                        if State.units[tid] and Combat.check_defeat(tid) then
+                                            -- Thread resolve_next through the defeat so a Death-Throes
+                                            -- path target opening a neighbor's Persist resolves before
+                                            -- the next path attack rolls (single decision slot).
+                                            Combat.process_defeat(tid, attacker_id, outcome_then_next)
                                         else
-                                            resolve_next(index + 1)
+                                            outcome_then_next()
                                         end
                                     end
-                                    if State.units[path_uid] and Combat.check_defeat(path_uid) then
-                                        -- Thread resolve_next through the defeat so a Death-Throes
-                                        -- path target opening a neighbor's Persist resolves before
-                                        -- the next path attack rolls (single decision slot).
-                                        Combat.process_defeat(path_uid, attacker_id, outcome_then_next)
-                                    else
-                                        outcome_then_next()
-                                    end
-                                end
 
-                                -- Each path unit gets its OWN resolved ranged attack, one at
-                                -- a time — a sequence of single-target attacks, NOT splash,
-                                -- so the "area damage stays bare" ruling does not apply and
-                                -- the reaction window before damage must be live. apply_damage
-                                -- seeds payload.continuations ONLY when an on_complete is
-                                -- supplied (`async_ok = on_complete ~= nil`, combat.lua:397),
-                                -- and that table is the channel Persist / Protection /
-                                -- Distract defer on; the 3-arg form left it nil, so a path
-                                -- unit's reactive save SILENTLY never fired. The defeat half
-                                -- below was already threaded through resolve_next — this
-                                -- moves the whole tail behind the damage so the per-target
-                                -- sequencing still holds: resolve_next fires exactly once per
-                                -- target, after that target's reaction resolves.
-                                --
-                                -- S103: source_context carries the attack result, the
-                                -- shape every attack emitter passes (actions.lua,
-                                -- skills.lua's _apply_skill_attack_damage). Without it
-                                -- Phasing ("whenever a graze is scored against this
-                                -- unit") and Distract ("a hit would be scored") never
-                                -- saw this attack. `source` stays "relic" (unchanged).
-                                Combat.apply_damage(path_uid, result.damage, {
-                                    source = "relic",
-                                    source_unit_id = attacker_id,
-                                    source_context = { attack_result = result.result_type, attack = result },
-                                }, _post_damage)
-                            end,
-                            function()
-                                resolve_next(index + 1)
-                            end
-                        ),
-                        {
-                            reason = "tempest_scepter",
-                            attack_type = "ranged",
-                            attacker_card = atk_unit and atk_unit.card_name or attacker_id,
-                            target_card = path_unit and path_unit.card_name or path_uid,
-                            -- 2026-08-04 sweep Item 2: path_drain's done() is
-                            -- reachable ONLY from inside this die_roll callback. A
-                            -- render failure must advance the drain (skip this path
-                            -- target -- no roll happened, so no attack happened)
-                            -- rather than stall it, and must never fabricate a die
-                            -- result for a real attack.
-                            on_refused = function()
-                                resolve_next(index + 1)
-                            end,
-                        }
-                    )
-                end, function()
-                    -- S76 FM-5: the bearer's own Penance defeated it -- this path
-                    -- attack never rolls, and resolve_next's "attacker gone"
-                    -- skip ends the rest of the drain.
-                    resolve_next(index + 1)
+                                    -- Each path unit gets its OWN resolved ranged attack, one at
+                                    -- a time — a sequence of single-target attacks, NOT splash,
+                                    -- so the "area damage stays bare" ruling does not apply and
+                                    -- the reaction window before damage must be live. apply_damage
+                                    -- seeds payload.continuations ONLY when an on_complete is
+                                    -- supplied (`async_ok = on_complete ~= nil`, combat.lua:397),
+                                    -- and that table is the channel Persist / Protection /
+                                    -- Distract defer on; the 3-arg form left it nil, so a path
+                                    -- unit's reactive save SILENTLY never fired. The defeat half
+                                    -- below was already threaded through resolve_next — this
+                                    -- moves the whole tail behind the damage so the per-target
+                                    -- sequencing still holds: resolve_next fires exactly once per
+                                    -- target, after that target's reaction resolves.
+                                    --
+                                    -- S103: source_context carries the attack result, the
+                                    -- shape every attack emitter passes (actions.lua,
+                                    -- skills.lua's _apply_skill_attack_damage). Without it
+                                    -- Phasing ("whenever a graze is scored against this
+                                    -- unit") and Distract ("a hit would be scored") never
+                                    -- saw this attack. `source` stays "relic" (unchanged).
+                                    -- S258: the hit window (Disembody) first; then the damage,
+                                    -- a Rush of Salvation absorber taking all of it.
+                                    Actions.hit_scored_then(attacker_id, tid, "ranged", result, nil, function()
+                                        if not State.units[tid] then
+                                            resolve_next(index + 1)
+                                            return
+                                        end
+                                        Actions.apply_attack_damage(attacker_id, tid, absorber_id, result, {
+                                            source = "relic",
+                                            source_unit_id = attacker_id,
+                                            source_context = { attack_result = result.result_type, attack = result },
+                                        }, function()
+                                            _post_damage()
+                                        end)
+                                    end)
+                                end,
+                                function()
+                                    resolve_next(index + 1)
+                                end
+                            ),
+                            {
+                                reason = "tempest_scepter",
+                                attack_type = "ranged",
+                                attacker_card = atk_unit and atk_unit.card_name or attacker_id,
+                                target_card = path_unit and path_unit.card_name or tid,
+                                -- 2026-08-04 sweep Item 2: path_drain's done() is
+                                -- reachable ONLY from inside this die_roll callback. A
+                                -- render failure must advance the drain (skip this path
+                                -- target -- no roll happened, so no attack happened)
+                                -- rather than stall it, and must never fabricate a die
+                                -- result for a real attack.
+                                on_refused = function()
+                                    resolve_next(index + 1)
+                                end,
+                            }
+                        )
+                    end, function()
+                        -- S76 FM-5: the bearer's own Penance defeated it -- this path
+                        -- attack never rolls, and resolve_next's "attacker gone"
+                        -- skip ends the rest of the drain.
+                        resolve_next(index + 1)
+                    end)
                 end)
             end
             resolve_next(1)
@@ -9064,6 +9190,7 @@ Legacies._handlers["Salvage the Flesh"] = Legacies._register_salvage_the_flesh
 -- =========================================================
 
 function Legacies.reset()
+    Legacies.reset_divine_retribution_chain()
     Legacies._chain_sources = {}
     Legacies._entrap_restores = {}
     Legacies._last_wail_active = false

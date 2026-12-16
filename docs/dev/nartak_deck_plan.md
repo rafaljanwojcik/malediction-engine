@@ -315,14 +315,14 @@ hook between `Combat.resolve_attack` and `_apply_skill_attack_damage` that asks 
 even when the defender holds no spell: skipping the prompt would reveal the hand.
 
 *As built (stage 8, 2026-12-08), corrections to the paragraph above:* the hook is `_run_skill_attack`'s
-`opts.before_damage(result, deal)`, called after `Combat.offer_after_roll_then` (so an after-the-roll swift is final
-first) and before `_apply_skill_attack_damage` (so before Knockback's push and the damage pipeline's prevention
+`opts.before_damage(result, deal)`, called after the roll windows (since S258 `Actions.roll_windows_then`, then the
+hit window; so an after-the-roll swift is final first) and before `_apply_skill_attack_damage` (so before Knockback's push and the damage pipeline's prevention
 prompts). The prompt is the generic `optional_discard` (`context.demand = true`, `source = "Demand Spell"`), raised by
 `APSkills.demand_spell_ask` at the defender's owner, refuse-on-clobber; only spells are listed. The +N is added to the
 same damage packet and stamped on `result.extra_damage` (kept on a Distract graze). A melee-only kind was added to
 `APSkills.skill_attack_type` (`attack_kind = "melee"`); before it, every skill attack fell back to a shot. Two plan
 assumptions were wrong: there is no miss (every result deals damage, so the defender is always asked), and a skill
-attack opens no declaration window, so "reactions at declaration" do not apply. An undriven bot seat is not asked
+attack opened no declaration window then (since S258 every skill attack does). An undriven bot seat is not asked
 (it declines). Reload: Flow class B with a Demand-specific notice (`_settle_record`). Bot: `SKILL_MODEL` row with
 `extra_for(a, t)` (the level against an empty hand, half otherwise; `extra_for` now receives the target), an
 `M5.optional_discard` Demand branch, `PP.SKILL_TAGS` "brawler".

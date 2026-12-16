@@ -306,6 +306,8 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
         HudCompat.set_activated(obj, true, true)
     end
 
+    -- S258: no attack window is open at an activation's start; a stuck count is dropped here.
+    Actions.reset_attack_window_depth()
     State.current_activation = {
         unit_id = unit_id,
         ap = Config.AP_PER_ACTIVATION,
@@ -1744,13 +1746,14 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 attack_type = attack_type,
                                 result = result,
                             }
+                            -- S258: through the attack-window door (the depth stop)
                             if async_ok then
-                                SpellsSwift.check_timing_window("hit_scored", hit_ctx, function()
+                                Actions.open_attack_window("hit_scored", hit_ctx, function()
                                     _after_hit_window(hit_ctx)
                                 end)
                                 return
                             end
-                            SpellsSwift.check_timing_window("hit_scored", hit_ctx)
+                            Actions.open_attack_window("hit_scored", hit_ctx)
                             _after_hit_window(hit_ctx)
                             return
                         end
@@ -1838,12 +1841,12 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                             die_value = die_value,
                         }
                         if async_ok then
-                            SpellsSwift.check_timing_window("after_attack_roll", roll_ctx, function()
+                            Actions.open_attack_window("after_attack_roll", roll_ctx, function()
                                 _after_roll_window(roll_ctx)
                             end)
                             return
                         end
-                        SpellsSwift.check_timing_window("after_attack_roll", roll_ctx)
+                        Actions.open_attack_window("after_attack_roll", roll_ctx)
                         _after_roll_window(roll_ctx)
                         return
                     end
@@ -1975,7 +1978,7 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
             attack_type = attack_type,
         }
         if async_ok then
-            SpellsSwift.check_timing_window("attack_declared", attack_ctx, function()
+            Actions.open_attack_window("attack_declared", attack_ctx, function()
                 -- The {responded, cancelled} result is dropped deliberately:
                 -- "cancelled" is a counter-spell concept and no swift in this
                 -- window cancels the attack. The ones that change it do so
@@ -1986,7 +1989,7 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
             end)
             return
         end
-        SpellsSwift.check_timing_window("attack_declared", attack_ctx)
+        Actions.open_attack_window("attack_declared", attack_ctx)
         _after_attack_declared(attack_ctx)
         return
     end
@@ -2191,6 +2194,114 @@ end
 -- reacts to runs exactly as before. The responder is the target's owner
 -- (SpellsSwift's derivation for all three windows, R-5's scope half).
 
+-- S258: a nesting stop for the attack windows (a safety net, owner's worry about
+-- endless reaction loops). `_attack_window_depth` counts the attack windows OPEN
+-- right now: +1 when a window opens, -1 when it delivers (before the attack's
+-- continuation runs) or throws. A window that waits on a prompt stays counted
+-- until it is answered. So the depth is how many attack windows are nested, each
+-- inside a reaction answered in the one before (Rush of Salvation's move ->
+-- a free hit -> its windows). The three windows of one attack follow each other
+-- and never add up. Not saved; State.init (new game, load) and the start of an
+-- activation zero it. Past the cap the window is not opened: the attack goes on
+-- as if nobody reacted, and one line is printed per outermost chain.
+Actions.ATTACK_WINDOW_MAX_DEPTH = 8
+Actions._attack_window_depth = 0
+local _depth_epoch = 0
+local _depth_said = false
+
+---Zero the attack-window depth (new game, load, activation start). Windows
+---still open from before do not decrement afterwards. The Divine Retribution
+---chain stop (Legacies) is zeroed with it.
+function Actions.reset_attack_window_depth()
+    Actions._attack_window_depth = 0
+    _depth_epoch = _depth_epoch + 1
+    _depth_said = false
+    if Legacies and Legacies.reset_divine_retribution_chain then
+        Legacies.reset_divine_retribution_chain()
+    end
+end
+
+---The single door for the three attack windows (attack_declared,
+---after_attack_roll, hit_scored). As SpellsSwift.check_timing_window, with the
+---depth stop. With `on_done` it delivers through it; without, it returns the
+---window's sync result.
+---@param window_type string
+---@param ctx table
+---@param on_done fun(result: table)|nil
+---@return table|nil
+function Actions.open_attack_window(window_type, ctx, on_done)
+    -- S258 review: both `attack_declared` cards are "As an opponent declares"
+    -- (Rush of Salvation, Shifting Winds), so an attack on the attacker's own
+    -- side (a Tempest Scepter path ally, a redirect onto its own unit) opens no
+    -- declared window. The controller counts: Entrap the Mind's unit "is an
+    -- ally while using its actions and abilities" (`owner` is the controller).
+    -- The roll and hit windows stay open (Brewing Fate, Disembody: "an ally").
+    if window_type == "attack_declared" and type(ctx) == "table" then
+        local a = State.units[ctx.attacker_id]
+        local t = State.units[ctx.target_id]
+        if a and t and a.owner ~= nil and a.owner == t.owner then
+            local none = { responded = false }
+            if on_done then
+                on_done(none)
+            end
+            return none
+        end
+    end
+    local depth = Actions._attack_window_depth or 0
+    local cap = Actions.ATTACK_WINDOW_MAX_DEPTH or 8
+    if depth >= cap then
+        if not _depth_said then
+            _depth_said = true
+            if printToAll then
+                printToAll(
+                    "Reaction chain too deep ("
+                        .. tostring(depth + 1)
+                        .. "): no further reactions are offered for this attack.",
+                    { r = 1, g = 0.7, b = 0.4 }
+                )
+            end
+        end
+        local none = { responded = false }
+        if on_done then
+            on_done(none)
+        end
+        return none
+    end
+    Actions._attack_window_depth = depth + 1
+    local epoch = _depth_epoch
+    local open = true
+    local function close()
+        if not open then
+            return
+        end
+        open = false
+        if epoch == _depth_epoch then
+            Actions._attack_window_depth = math.max(0, (Actions._attack_window_depth or 1) - 1)
+            -- the outermost window closed: the next chain may say it again
+            if Actions._attack_window_depth == 0 then
+                _depth_said = false
+            end
+        end
+    end
+    if on_done then
+        local ok, err = pcall(SpellsSwift.check_timing_window, window_type, ctx, function(result)
+            close()
+            on_done(result)
+        end)
+        if not ok then
+            close()
+            error(err, 0)
+        end
+        return nil
+    end
+    local ok, r = pcall(SpellsSwift.check_timing_window, window_type, ctx)
+    close()
+    if not ok then
+        error(r, 0)
+    end
+    return r
+end
+
 ---One window, delivered once.
 ---@param window_type string
 ---@param ctx table
@@ -2205,7 +2316,7 @@ local function _attack_window(window_type, ctx, on_done)
         on_done()
     end
     if SpellsSwift and SpellsSwift.check_timing_window then
-        SpellsSwift.check_timing_window(window_type, ctx, go)
+        Actions.open_attack_window(window_type, ctx, go)
         return
     end
     go()
@@ -2300,13 +2411,19 @@ end
 ---@param result table Combat.resolve_attack's result (mutated)
 ---@param stat_ctx table|nil the stat context (`retaliation = true` for one)
 ---@param on_done fun()
-function Actions.hit_scored_then(attacker_id, target_id, attack_type, result, stat_ctx, on_done)
+---@param extras table|nil S258 review: damage the caller adds after this window, for readers of the window
+---  (the agent view): `extra_damage` on every result (Smite's +5), `hit_extra` on a hit only (Wild Strike's +2)
+function Actions.hit_scored_then(attacker_id, target_id, attack_type, result, stat_ctx, on_done, extras)
     local rt = type(result) == "table" and result.result_type or nil
     if rt ~= "hit" and rt ~= "crit_hit" then
         on_done()
         return
     end
     local ctx = { attacker_id = attacker_id, target_id = target_id, attack_type = attack_type, result = result }
+    if type(extras) == "table" then
+        ctx.extra_damage = tonumber(extras.extra_damage)
+        ctx.hit_extra = tonumber(extras.hit_extra)
+    end
     _attack_window("hit_scored", ctx, function()
         if ctx.converted_to_graze and State.units[attacker_id] then
             result.result_type = "graze"
@@ -4596,6 +4713,7 @@ end
 -- =========================================================
 
 function Actions.reset()
+    Actions.reset_attack_window_depth()
     State.current_activation = nil
     Actions._saved_activation = nil
     State.activation_order = {

@@ -1795,7 +1795,7 @@ and gets the sorted order; the default is "mine first, then theirs, each in regi
 **Amended S71 (D-22 CLOSED, `docs/progress/phase_2bg.md`) — every emitter that can host a choice drains, and the
 inline kinds queue.** (1) **The eight attack emitters** that still fired `on_attack_resolved` bare — the granted-AP
 attack (`execute_granted_ap_action`: Adrenaline Rush / Unstoppable Rush / Last Wail) and the seven skill-attack
-resolvers (Wild Strike, Smite, Onslaught, Sweep, Overwhelm, Bombardment, Spirit Master; *S76: plus `_run_skill_attack`, the one runner for Focused Blast / Fervor / Feign Opening, G42*) — now seed `retaliators` /
+resolvers (Wild Strike, Smite, Onslaught, Sweep, Overwhelm, Bombardment, Spirit Master; *S76: plus `_run_skill_attack`, the one runner for Focused Blast / Fervor / Feign Opening, G42; since S258 `_run_skill_attack` runs every skill attack*) — now seed `retaliators` /
 `continuations` / `defender_defeated`, call `Actions.note_hit`, fire through `fire_ordered` with
 `Actions.attack_resolved_opts(attacker)` (the retaliate thunk, attacker-alive gate inside) and run their old tail as
 `Actions.drain_attack_resolved(ev, attacker, on_done)`'s one-shot terminal (retaliators first, skipped once the
@@ -2140,7 +2140,7 @@ fences and the S73 review, fix and verifier rounds (`docs/progress/phase_2bi.md`
 
 **`on_attack_outcome`** fires once per resolved attack at EVERY path that calls `Combat.resolve_attack` for a real attack. `Combat.preview_attack` never fires it. The paths:
 - `perform_attack`, the free attack, the granted-AP attack, Fang;
-- the 7 skill attacks (*S76: plus `_run_skill_attack`, G42*);
+- the skill attacks, all through `_run_skill_attack` since S258 (G42);
 - `resolve_retaliation`, which covers every free hit and Counterattack / Riposte;
 - Trial of Stone (both swings), Rebounding Throw, Divine Retribution, Tempest Scepter.
 
@@ -2189,6 +2189,14 @@ provoke (SA-b). *S77 (G43): `opts.provokes` is the one exception — the reactiv
 
 **The AP skills** (Focused Blast, Fervor, Feign Opening, Overrun, Relocate, Soul Tithe) live in
 `APSkills.DEFINITIONS`; the three attacks share `_run_skill_attack` (the S71 draining shape, G35 / G41).
+*S258: every skill attack runs through `_run_skill_attack`, in a normal attack's order:
+`Actions.attack_declared_then` (Rush of Salvation, Shifting Winds; a redirect moves the attack), a ranged attack's
+free hits, Penance, the die, `Actions.roll_windows_then` (after_attack_roll for both seats, then the attacker's
+after-roll step), `Combat.resolve_attack`, `Actions.hit_scored_then` (Disembody; the window context carries
+`extra_damage` / `hit_extra`, the damage added after it), `opts.bonus` / `opts.hit_bonus`, `opts.before_damage`, the
+damage (`Actions.apply_attack_damage` semantics: a Rush absorber takes the whole figure), the defeat, `note_hit`, the
+ordered `on_attack_resolved` fire, the drain, a one-shot terminal. Hooks: `after_damage`, `before_event`,
+`prepare_event`, `after_fire`, `on_refused`, `on_throw` (the doc block above the function).*
 Overrun's pass-over damage lands BEFORE its `on_move_resolved` (OV-b'). Rulings: `phase_2bl.md` §1.
 
 **Pinned by** `spec/s76_q1_spec.lua`, `s76_q2_spec.lua`, `s76_fm_spec.lua`, `s76_f2_spec.lua`, `s76_verifier_spec.lua`.

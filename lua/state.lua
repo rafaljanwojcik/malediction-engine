@@ -31,6 +31,10 @@ local _test_unit_counter = 0
 
 ---Initialize default game state.
 function State.init()
+    -- S258: the attack-window depth (Actions, not saved) starts at 0 in a new game and after a load.
+    if Actions and Actions.reset_attack_window_depth then
+        Actions.reset_attack_window_depth()
+    end
     State.current_phase = "setup"
     State.setup_started = false
     State.round = 1
