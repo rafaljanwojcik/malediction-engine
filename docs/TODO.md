@@ -258,26 +258,10 @@ on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-## Rule questions open for the owner
-
-Standing behaviour is kept on each until answered (see decisions.md for the authority order).
-- Brewing Fate / Fortune's Favor say "a player", but only the defender's seat is asked.
-- Reaper's Edge ("banished") against an Everlasting Heart carrier ("return it to its owner's hand"): today the
-  card returns to hand (standing behaviour, decisions.md).
-- Entrap the Mind: free hits by the owner's units on their controlled-away unit, and who scores its defeat.
-- Duplicate finding no copy: the "no copy left" line is public. Private instead?
-- Confirm the delegated rulings on reaction windows (which attacks open the declared, roll and hit windows; the
-  retaliation-provoked free hit is the uncertain half) and Warding Insight's placement being public. Listed in
-  `docs/reference/game_rules.md` and `docs/dev/agent_bridge.md`.
-
 ### Built on 2026-12-12, not yet on the Workshop
 
 The owner's answers of 2026-12-10 and the player reports of 2026-12-12 are built (decisions.md, the three sections
 dated 2026-12-12). Open from that round:
-- **Warana and Break the Striga have no Spell Immunity question.** They add damage the way Rites of Might does, and
-  Rites of Might now asks an immune defender. Not named in the owner's ruling; ask.
-- **Rites of Might's Spell Immunity question is asked late**, when the damage is about to land, so an ignore takes the
-  bonus off after Resistance. A redirected attack (Shifting Winds) does not ask the new target.
 - **Charge aid (player idea):** show the swept band of a charge and name the unit that blocks it. Not built.
 - **Connector text:** `scripts/agent_bridge/core.py` still describes `deploy_swap_target` as "choose the unit that
   swaps with it"; reword with the next connector release.

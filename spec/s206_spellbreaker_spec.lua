@@ -9,7 +9,8 @@
 -- nearby or within its RNG (Overwatch's band); an opponent's spell only; the Hunter refreshed, alive, with a
 -- legal attack on it (melee if it validates, else ranged: Overwatch's order) -- no legal attack, no offer and no
 -- exhaust; the offer is the generic `ability_choice` (source "Spellbreaker", one option per eligible Hunter and a
--- decline); the attack is undeclared (no attack_declared window), +N POW (the level), Deadly Shot stacks; a hit
+-- decline); the attack is declared (AMENDED S257, owner 2026-12-16; was undeclared), +N POW (the level), Deadly
+-- Shot stacks; a hit
 -- or a critical hit cancels, a graze does not; a ranged shot by an engaged Hunter gives free hits first; the cancel
 -- is the engine's (echo spent, card to the discard), before the counter window, which is then skipped.
 
@@ -527,7 +528,9 @@ describe("S206 SB2 -- the answer and the cancel", function()
         assert.are.equal(1, #got)
     end)
 
-    it("SB2f. the shot is undeclared: no attack_declared window opens", function()
+    -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack regardless if its granted" -- the shot is
+    -- declared (was: no attack_declared window). Rush / Shifting Winds against it: s257_rulings_followup_spec F1.
+    it("SB2f. the shot is declared: the attack_declared window opens once", function()
         board()
         local windows = {}
         local real = SpellsSwift.check_timing_window
@@ -539,9 +542,7 @@ describe("S206 SB2 -- the answer and the cancel", function()
         die(19)
         State.resolve_decision("h")
         SpellsSwift.check_timing_window = real
-        for _, w in ipairs(windows) do
-            assert.are_not.equal("attack_declared", w)
-        end
+        assert.are.equal(1, count(windows, "attack_declared"))
         local rolled = false
         for _, w in ipairs(windows) do
             rolled = rolled or (w == "after_attack_roll")

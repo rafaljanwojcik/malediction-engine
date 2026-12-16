@@ -7,7 +7,8 @@
 -- (Spellbreaker's, Spell Recall included); enemy activation only; once per enemy activation, used up only by an
 -- actual discard; the discard is the generic `optional_discard` (source "Bloodboil"); no offer with an empty hand or
 -- when no ally can legally melee the active enemy; an exhausted ally may attack; no move; the owner picks the ally
--- (`ability_choice`, no prompt for one); the attack is free, undeclared, with no POW bonus; it does not cancel the
+-- (`ability_choice`, no prompt for one); the attack is free, declared (AMENDED S257, owner 2026-12-16; was
+-- undeclared), with no POW bonus; it does not cancel the
 -- spell and does not exhaust the ally; Spellbreaker is asked first; a cancelled spell still offers Bloodboil; a dead
 -- active enemy offers nothing; the spell still resolves after its caster's active unit falls (the fizzle rules).
 
@@ -341,30 +342,31 @@ describe("S207 BB2 -- the discard and the attack", function()
         assert.is_true(chat_has("Bloodboil"), chat())
     end)
 
-    it(
-        "BB2b. the attack is free (the active unit's AP untouched) and undeclared (no attack_declared window)",
-        function()
-            board()
-            local ap0 = State.current_activation.ap
-            local windows = {}
-            local real = SpellsSwift.check_timing_window
-            SpellsSwift.check_timing_window = function(w, ctx, cb)
-                windows[#windows + 1] = w
-                return real(w, ctx, cb)
-            end
-            cast("player2", HEAL, { "b" })
-            die(19)
-            State.resolve_decision({ card_name = FILLER })
-            SpellsSwift.check_timing_window = real
-            assert.are.equal(ap0, State.current_activation.ap)
-            local rolled = false
-            for _, w in ipairs(windows) do
-                assert.are_not.equal("attack_declared", w)
-                rolled = rolled or (w == "after_attack_roll")
-            end
-            assert.is_true(rolled, "the roll window still opens")
+    -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack regardless if its granted" -- the attack is
+    -- declared (was: no attack_declared window). Rush against it: s257_rulings_followup_spec F2.
+    it("BB2b. the attack is free (the active unit's AP untouched) and declared (attack_declared opens once)", function()
+        board()
+        local ap0 = State.current_activation.ap
+        local windows = {}
+        local real = SpellsSwift.check_timing_window
+        SpellsSwift.check_timing_window = function(w, ctx, cb)
+            windows[#windows + 1] = w
+            return real(w, ctx, cb)
         end
-    )
+        cast("player2", HEAL, { "b" })
+        die(19)
+        State.resolve_decision({ card_name = FILLER })
+        SpellsSwift.check_timing_window = real
+        assert.are.equal(ap0, State.current_activation.ap)
+        local rolled = false
+        local declared = 0
+        for _, w in ipairs(windows) do
+            declared = declared + ((w == "attack_declared") and 1 or 0)
+            rolled = rolled or (w == "after_attack_roll")
+        end
+        assert.are.equal(1, declared)
+        assert.is_true(rolled, "the roll window still opens")
+    end)
 
     it("BB2c. the roll is labelled a Bloodboil attack, melee", function()
         board()

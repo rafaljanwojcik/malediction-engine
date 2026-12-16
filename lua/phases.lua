@@ -11629,9 +11629,9 @@ function Phases._drain_retaliation_cleave(retaliator_id, after_fn)
                     retaliator_id,
                     choice.target_id,
                     "melee",
-                    -- S160 fix round (ruling 30): Cleave's "may perform a free
-                    -- melee attack" is declared by nobody -- no declared window.
-                    { source = "cleave_retaliation", undeclared = true },
+                    -- S257 (owner, 2026-12-16): Cleave's free attack opens the
+                    -- declared window like any attack (ruling 30 overruled).
+                    { source = "cleave_retaliation" },
                     function(result)
                         if UI_Engine and UI_Engine.update then
                             UI_Engine.update()

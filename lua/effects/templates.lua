@@ -3991,12 +3991,13 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                     HudCompat.set_activated(obj, true)
                 end
 
-                -- S160 fix round (delegated ruling 30): the shot's target is
-                -- fixed by the card ("performs an attack ... against that
-                -- enemy"), so nobody declares it -- no `attack_declared` window
-                -- (Shifting Winds, Rush of Salvation), as before S160; the roll
-                -- and hit windows still open inside the core (`undeclared`).
+                -- S257 (owner, 2026-12-16: "any attack is an attack"): the shot
+                -- opens the `attack_declared` window (Shifting Winds, Rush of
+                -- Salvation) like any attack, BEFORE the engaged enemies' free
+                -- hits (rules 6.3, execute_granted_attack's order); the core is
+                -- told it was declared (`declared`). Overrules delegated ruling 30.
                 local shot_target = mover_id
+                local declared = nil
                 local function shoot()
                     -- Temporary +2 POW modifier, dropped inside the free-attack
                     -- callback so it lifts on every path (hit, miss).
@@ -4015,7 +4016,7 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                         holder_id,
                         shot_target,
                         attack_type,
-                        { roll = { reason = "overwatch" }, undeclared = true },
+                        { roll = { reason = "overwatch" }, declared = declared },
                         function()
                             Events.off(pow_source)
                             continue_chain()
@@ -4049,7 +4050,30 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
                 -- Actions._resolve_free_attack. A melee shot provokes nothing
                 -- (RB p13 lists ranged attacks, not melee). A holder the hits
                 -- defeat does not shoot; the exhaust stays paid.
-                free_hits_then_shoot()
+                if Actions and Actions.attack_declared_then then
+                    Actions.attack_declared_then(holder_id, shot_target, attack_type, function(tid, absorber_id)
+                        -- S257: this runs after the declared window's prompt, outside the pcall above, so it
+                        -- guards itself: a throw is logged and the move goes on (continue_chain is one-shot).
+                        local dok, derr = pcall(function()
+                            declared = { absorber_id = absorber_id, redirected = tid ~= shot_target }
+                            shot_target = tid
+                            free_hits_then_shoot()
+                        end)
+                        if not dok then
+                            if printToAll then
+                                printToAll(
+                                    "[Overwatch] resolve failed: " .. tostring(derr),
+                                    { r = 1, g = 0.4, b = 0.4 }
+                                )
+                            end
+                            Events.off(pow_source)
+                            continue_chain()
+                        end
+                    end)
+                else
+                    declared = {}
+                    free_hits_then_shoot()
+                end
             end)
             if not ok then
                 if printToAll then
@@ -4153,8 +4177,9 @@ end
 -- eligible Hunter of the owner (the owner orders them) and a decline; a Hunter
 -- that tried and did not hit leaves the others to try; a decline or a cancel
 -- ends the offers; a bot seat nothing drives is not asked (the automatic
--- decline, S206 fix round F1); the attack is Overwatch's (undeclared, a ranged shot by an
--- engaged Hunter gives free hits first); a hit or a critical hit cancels.
+-- decline, S206 fix round F1); the attack is shaped as Overwatch's (declared first, then a
+-- ranged shot by an engaged Hunter gives free hits; S257 follow-up, owner 2026-12-16: "any
+-- attack is an attack"); a hit or a critical hit cancels.
 
 ---The attack `hid` would make on `tid` now: "melee" when a melee attack
 ---validates, else "ranged" when a ranged one does, else nil (Overwatch's order).
@@ -4387,6 +4412,12 @@ function Templates.spellbreaker_offer(ctx, done)
                 end
                 flush()
             end
+            -- S257 follow-up (owner, 2026-12-16: "any attack is an attack"): the
+            -- shot opens the declared window (Rush of Salvation, Shifting Winds)
+            -- before the free hits, Overwatch's order; a redirect is shot at even
+            -- out of range (FAQ p23), and a hit on it still cancels the spell.
+            local shot_target = aid
+            local declared = nil
             local function fire()
                 -- +N POW as pow_mod, dropped in `after` on every path (Overwatch's shape).
                 Events.on_recipe(
@@ -4395,27 +4426,42 @@ function Templates.spellbreaker_offer(ctx, done)
                     { hid, "pow_mod", level },
                     { source_id = pow_source, priority = 3 }
                 )
-                Actions._resolve_free_attack(hid, aid, atype, {
+                Actions._resolve_free_attack(hid, shot_target, atype, {
                     -- S207 review fix F7: the cast in flight, for a reload's notice
                     roll = { reason = "spellbreaker", spell = card_name, door = ctx.door, spent = spent_before },
-                    undeclared = true,
+                    declared = declared,
                 }, after)
             end
             -- A ranged attack by an engaged Hunter gives its engaged enemies a free
             -- hit first (FAQ on Overwatch, followed exactly); one that falls does
             -- not shoot, and the exhaust stays paid.
-            if atype == "ranged" and Actions.ranged_free_hits_then then
-                Actions.ranged_free_hits_then(
-                    hid,
-                    "ranged",
-                    aid,
-                    fire,
-                    after,
-                    "Spellbreaker unit defeated by a free hit"
-                )
-            else
-                fire()
+            local function free_hits_then_fire()
+                if atype == "ranged" and Actions.ranged_free_hits_then then
+                    Actions.ranged_free_hits_then(
+                        hid,
+                        "ranged",
+                        shot_target,
+                        fire,
+                        after,
+                        "Spellbreaker unit defeated by a free hit"
+                    )
+                else
+                    fire()
+                end
             end
+            Actions.attack_declared_then(hid, aid, atype, function(tid, absorber_id)
+                declared = { absorber_id = absorber_id, redirected = tid ~= aid }
+                shot_target = tid
+                local ok_d, err_d = guarded(free_hits_then_fire)
+                if not ok_d then
+                    Events.off(pow_source)
+                    if printToAll then
+                        printToAll("[Spellbreaker] failed: " .. tostring(err_d), { r = 1, g = 0.4, b = 0.4 })
+                    end
+                    fin(nil)
+                end
+                flush()
+            end)
         end)
         if not ok then
             Events.off(pow_source)

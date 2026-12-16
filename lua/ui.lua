@@ -9787,7 +9787,9 @@ function UI_Decision._show_swift_reaction(d)
         -- replaces it and Brewing Fate shifts what it needs to beat -- so it
         -- leads, and the actors follow.
         local attacker, target, _ = _attack_window_actors(trigger)
-        local die = tonumber(trigger.die_value)
+        -- S257: the die that stands. The attacker's seat is asked after the
+        -- defender's, whose Fortune's Favor may already have replaced it.
+        local die = tonumber(trigger.new_die_value) or tonumber(trigger.die_value)
         trigger_label = attacker .. " rolled " .. (die and tostring(die) or "?") .. " against " .. target
     elseif window_type == "hit_scored" then
         local attacker, target, _ = _attack_window_actors(trigger)

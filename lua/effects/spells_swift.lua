@@ -1034,10 +1034,10 @@ _swift_resolvers["rush_absorb"] = function(_def, targets, player_key, trigger_co
     end
 
     Events.fire("on_move_resolved", payload)
-    -- S160 (T2): the attack this answers can now be an attack inside a MOVE's
-    -- Overwatch chain (since ruling 30 in the S160 fix round: the mover's
-    -- Counterattack against the holder, or a granted attack driven out of turn
-    -- -- never the shot or a free hit, which nobody declares), whose mover's
+    -- S160 (T2): the attack this answers can be an attack inside a MOVE's
+    -- Overwatch chain (the mover's Counterattack against the holder, a granted
+    -- attack driven out of turn, and since S257 -- owner, 2026-12-16: "any
+    -- attack is an attack" -- the shot itself and a free hit), whose mover's
     -- continuation already sits in the one slot: Phases._yield_nested puts
     -- that outer stash back when this one pops (with the slot empty it is
     -- exactly the old _yield_after_move(..., { owns_handoff = true })). The
@@ -3664,11 +3664,21 @@ local function _check_timing_window_once(window_type, context, on_done)
     elseif window_type == "attack_declared" or window_type == "after_attack_roll" or window_type == "hit_scored" then
         -- Target unit's owner
         local unit = State.units[context.target_id]
+        -- S257: the after_attack_roll second pass asks the OTHER seat (the printed responder's opponent), for
+        -- `timing.any_seat` cards only. Same-owner attacks (a Shifting Winds redirect) included.
+        local other_seat = nil
+        if window_type == "after_attack_roll" and type(context) == "table" and context._aar_pass == "any_seat" then
+            other_seat = context._aar_seat
+            if not other_seat then
+                deliver({ responded = false })
+                return sync_result
+            end
+        end
         if not unit then
             deliver({ responded = false })
             return sync_result
         end
-        responder = unit.owner
+        responder = other_seat or unit.owner
     elseif window_type == "action_resolved" then
         -- Opponent of the actor
         local unit = State.units[context.actor_id]
@@ -3756,7 +3766,7 @@ local function _check_timing_window_once(window_type, context, on_done)
     -- chain re-check recomputes the responder from the NEW initiative, and
     -- Landshift is offered again at the re-declaration, not at a void one).
     local any_seat_pass = type(context) == "table"
-        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat")
+        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
     local seized = type(context) == "table" and context.initiative_seized == true
     local available = {}
     -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
@@ -4479,7 +4489,97 @@ function SpellsSwift.check_timing_window(window_type, context, on_done)
     if window_type == "enemy_activation_start" and type(context) == "table" and context._eas_pass == nil then
         return SpellsSwift._activation_start_window(context, on_done)
     end
+    if window_type == "after_attack_roll" and type(context) == "table" and context._aar_pass == nil then
+        return SpellsSwift._after_roll_window(context, on_done)
+    end
     return _check_timing_window_once(window_type, context, on_done)
+end
+
+---S257 (owner ruling 2026-12-16): `after_attack_roll` asks BOTH seats. Brewing Fate and Fortune's Favor say "After
+---a player makes an attack roll", so the attacker's seat may play them on its own roll. The window runs twice on the
+---SAME context, `_activation_start_window`'s shape: the printed pass at the defender's owner exactly as before, then,
+---unless that pass was cancelled or either unit is gone, a second pass at the OTHER seat (the printed responder's
+---opponent; the attacker's owner unless a redirect made a same-owner attack) that scans only the cards whose
+---`timing.any_seat` is true. `context._aar_seat` names that seat. A pass with nothing to offer delivers
+---at once with no prompt. Once per window per seat (S78's ruling LS-c): the defender's pass is not re-run after an
+---attacker's cast. Every attack pipeline opens this window through here (Actions.perform_attack and
+---Actions.after_attack_roll_then: retaliations, free hits, granted attacks, Fang). `context._aar_pass` marks the pass;
+---the chain re-check inside a pass stays in that pass; cleared on the way out.
+---@param context table { attacker_id, target_id, attack_type, die_value }
+---@param on_done fun(result: table)|nil
+---@return table|nil
+function SpellsSwift._after_roll_window(context, on_done)
+    local function combine(r1, r2)
+        return {
+            responded = ((r1 and r1.responded) or (r2 and r2.responded)) and true or false,
+            cancelled = ((r1 and r1.cancelled) or (r2 and r2.cancelled)) and true or false,
+        }
+    end
+    -- The printed pass asks the defender's owner; the second pass asks the other seat.
+    local tgt0 = State.units[context.target_id]
+    local printed_seat = tgt0 and tgt0.owner or nil
+    local other_seat = nil
+    if printed_seat == "player1" then
+        other_seat = "player2"
+    elseif printed_seat == "player2" then
+        other_seat = "player1"
+    end
+    local function second_pass_wanted(r1)
+        if r1 and r1.cancelled then
+            return false
+        end
+        return other_seat ~= nil and State.units[context.attacker_id] ~= nil and State.units[context.target_id] ~= nil
+    end
+    local function clear()
+        context._aar_pass = nil
+        context._aar_seat = nil
+    end
+    context._aar_pass = "printed"
+    if on_done then
+        local combined = nil
+        local handed_back = false
+        local function hand_back(result)
+            if handed_back then
+                return
+            end
+            handed_back = true
+            clear()
+            combined = result
+            on_done(result)
+        end
+        _check_timing_window_once("after_attack_roll", context, function(r1)
+            if not second_pass_wanted(r1) then
+                hand_back(r1)
+                return
+            end
+            -- The second pass may run after the printed pass's prompt, outside any caller's pcall:
+            -- a throw is logged and the roll goes on with the printed pass's result, once.
+            local ok, err = pcall(function()
+                context._aar_pass = "any_seat"
+                context._aar_seat = other_seat
+                _check_timing_window_once("after_attack_roll", context, function(r2)
+                    hand_back(combine(r1, r2))
+                end)
+            end)
+            if not ok then
+                if printToAll then
+                    printToAll("[after_attack_roll] second pass failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+                end
+                hand_back(r1)
+            end
+        end)
+        return combined
+    end
+    local r1 = _check_timing_window_once("after_attack_roll", context)
+    if r1 == nil or not second_pass_wanted(r1) then
+        clear()
+        return r1
+    end
+    context._aar_pass = "any_seat"
+    context._aar_seat = other_seat
+    local r2 = _check_timing_window_once("after_attack_roll", context)
+    clear()
+    return combine(r1, r2)
 end
 
 ---S222 (Lobotomy): `enemy_activation_start` asks BOTH seats. Lobotomy is
@@ -5302,8 +5402,8 @@ end
 ---at that step and the reason (the FAQ text).
 ---  * after_attack_roll -- FAQ p17, BRUTAL OUTBURST: "Q: Can I play this card
 ---    after seeing my attack roll result? A: Yes." Offered to the ATTACKER's
----    seat ("my attack roll") after the roll and the defender's
----    after_attack_roll reactions, before the result is scored
+---    seat ("my attack roll") after the roll and the after_attack_roll
+---    reactions (both seats' since S257), before the result is scored
 ---    (Actions.perform_attack; S146: every attack roll through
 ---    Combat.after_roll_offer -- retaliations, free hits, Overwatch, the
 ---    granted attacks, Fang).
