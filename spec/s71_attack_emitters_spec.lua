@@ -643,11 +643,14 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
         -- same Fang shape. The intent is unchanged: every skill-attack fire is
         -- ordered and drains through the shared helper, and a new one must be
         -- counted here on purpose.
-        assert.are.equal(8, ordered_k, "the seven skill-attack resolvers + the S76 shared _run_skill_attack")
+        -- AMENDED S258 (owner, 2026-12-16): "any attack is an attack regardless if its granted" -- every skill
+        -- attack (the seven own resolvers too) now runs through the ONE shared driver, which opens the attack
+        -- windows: 8 -> 1 ordered fire, 10 -> 3 drains (actions.lua's 2 + the driver's 1).
+        assert.are.equal(1, ordered_k, "the shared skill-attack driver _run_skill_attack (_skill_attack_tail)")
         -- calls only: the definition line is `function Actions.drain_attack_resolved(`
         local drains = select(2, k:gsub("\n%s+Actions%.drain_attack_resolved%(", ""))
             + select(2, a:gsub("\n%s+Actions%.drain_attack_resolved%(", ""))
-        assert.are.equal(10, drains, "each of the ten drains through the shared helper")
+        assert.are.equal(3, drains, "each drain through the shared helper")
     end)
 
     describe("E21. Actions.note_hit", function()

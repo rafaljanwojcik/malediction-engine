@@ -1238,7 +1238,6 @@ _skill_resolvers["spell_focus"] = function(_def, _unit_id, _level, _targets, cal
     callback({ valid = true })
 end
 
--- Wild Strike: melee attack with -2 ACC, on hit +2 damage
 ---Apply skill-attack damage through the full combat damage pipeline (so
 ---on_damage_about_to_be_dealt reactions — Distract, Protection, Resistance,
 ---Vexillum — fire on skill hits exactly as on a basic attack) and commit the
@@ -1252,8 +1251,12 @@ end
 ---@param target_id string
 ---@param amount number final damage to deal (including any skill bonus)
 ---@param result table the resolve_attack result (carries result_type for tagging)
----@param after fun() post-damage continuation (defeat checks, on_attack_resolved, ...)
-local function _apply_skill_attack_damage(attacker_id, target_id, amount, result, after)
+---S258: `absorber_id`, a Rush of Salvation absorber, takes the whole amount
+---(Actions.apply_attack_damage); `after(absorber_defeated, absorber_nearby,
+---absorbed_by)`.
+---@param after fun(absorber_defeated: boolean|nil, absorber_nearby: boolean|nil, absorbed_by: string|nil)
+---@param absorber_id string|nil
+local function _apply_skill_attack_damage(attacker_id, target_id, amount, result, after, absorber_id)
     State.clear_undo()
     -- S99 F3: a skill attack had no chat line (live: Smite defeated its target
     -- and the chat showed only the die). `amount` carries the skill's bonus.
@@ -1266,7 +1269,8 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             after()
             return
         end
-        Combat.apply_damage(target_id, amount, {
+        -- The amount carries the skill's extra damage; the result keeps its own.
+        Actions.apply_attack_damage(attacker_id, target_id, absorber_id, { damage = amount }, {
             source = "attack",
             source_unit_id = attacker_id,
             source_context = { attack_result = result.result_type, attack = result },
@@ -1316,6 +1320,213 @@ local function _ranged_free_hits(unit_id, after, callback)
     Actions.ranged_free_hits_then(unit_id, "ranged", nil, after, callback, "unit defeated by retaliation")
 end
 
+---A roll continuation that, when `on_throw` is given, runs it before a throw
+---is re-raised (Spirit Master's loan: S143 MINOR 5). Since S257 the roll
+---continuation runs inside SpellsSwift's after-roll pass, which logs a throw
+---and stops, so the caller's own pcall no longer sees it.
+---@param on_throw fun()|nil
+---@param fn function
+---@return function
+local function _guarded(on_throw, fn)
+    if not on_throw then
+        return fn
+    end
+    return function(...)
+        local ok, err = pcall(fn, ...)
+        if not ok then
+            on_throw()
+            error(err, 0)
+        end
+    end
+end
+
+---The tail of one skill attack, after its damage: the defeat (an absorber's
+---first, then the defender's: Actions.attack_defeat_then), note_hit, the
+---ordered on_attack_resolved fire with perform_attack's defeat fields, the
+---drain, then `finish(result)`.
+---@param a table { unit_id, target_id, attack_type, result, opts, finish }
+local function _skill_attack_tail(a, absorber_defeated, absorber_nearby, absorbed_by)
+    local opts, result = a.opts, a.result
+    if opts.after_damage then
+        opts.after_damage(result, a.target_id)
+    end
+    Actions.attack_defeat_then(a.unit_id, a.target_id, absorber_defeated, absorber_nearby, function(defeated)
+        if opts.before_event then
+            opts.before_event(result, defeated, a.target_id)
+        end
+        Actions.note_hit(a.unit_id, a.target_id, a.attack_type, result)
+        local ev = {
+            attacker_id = a.unit_id,
+            target_id = a.target_id,
+            attack_type = a.attack_type,
+            result = result,
+            retaliators = {},
+            continuations = {},
+        }
+        Actions.stamp_defeat_fields(ev, defeated, absorbed_by)
+        if opts.prepare_event then
+            opts.prepare_event(ev)
+        end
+        Combat.stamp_attack_outcome(ev)
+        Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(a.unit_id))
+        if opts.after_fire then
+            opts.after_fire(ev)
+        end
+        Actions.drain_attack_resolved(ev, a.unit_id, function()
+            result.valid = true
+            result.defeated = defeated.any
+            a.finish(result)
+        end)
+    end)
+end
+
+---ONE skill attack, every AP skill's (contract G41's Fang shape). S258 (owner,
+---2026-12-16: "any attack is an attack regardless if its granted"): it opens
+---the defender's attack windows in a normal attack's order -- attack_declared
+---(Rush of Salvation, Shifting Winds), the ranged free hits, Penance, the die,
+---after_attack_roll (Brewing Fate, Fortune's Favor) then the attacker's
+---after-roll step, resolve_attack, hit_scored (Disembody), the extra damage,
+---the pre-damage step, the damage (a Rush absorber takes the whole figure),
+---the defeat, note_hit, the ordered on_attack_resolved fire, the drain, a
+---one-shot terminal. A redirect is not range-checked (FAQ p23).
+---opts:
+---  reason      the die prompt's reason
+---  kind        the HUD's name for it ("Smite attack"; default "skill attack")
+---  bonus       extra damage on every result, kept as result.extra_damage
+---  hit_bonus   extra damage on a hit only (Wild Strike), read after Disembody
+---  before_damage(result, deal)  must call deal(extra) once (Demand Spell)
+---  after_damage(result, target_id)  right after the damage, before the defeat
+---  before_event(result, defeated, target_id)  before note_hit (Overwhelm)
+---  (target_id: the defender after a Shifting Winds redirect; `defeated` is
+---  Actions.attack_defeat_then's table)
+---  prepare_event(ev) / after_fire(ev) around the on_attack_resolved fire
+---  on_refused()  before the valid=false terminal (the die prompt failed)
+---  on_throw()    before a throw after the roll is re-raised (_guarded)
+---`callback` gets: the result (valid, defeated); { valid, cancelled } when a
+---unit is gone; _penance_cancel(); { valid = false } when the die failed.
+---@param unit_id string
+---@param target_id string
+---@param attack_type string "melee"|"ranged"
+---@param opts table
+---@param callback fun(result: table)
+local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback)
+    local finished = false
+    local function finish(r)
+        if finished then
+            return
+        end
+        finished = true
+        callback(r)
+    end
+    local absorber_id = nil
+
+    local function on_roll(die_value, acc_bonus)
+        local bonus_opts = (acc_bonus ~= 0) and { acc_bonus = acc_bonus } or nil
+        local result = Combat.resolve_attack(unit_id, target_id, attack_type, die_value, bonus_opts)
+        local a = {
+            unit_id = unit_id,
+            target_id = target_id,
+            attack_type = attack_type,
+            result = result,
+            opts = opts,
+            finish = finish,
+        }
+        Actions.hit_scored_then(unit_id, target_id, attack_type, result, nil, function()
+            local dealt = false
+            local function deal(extra)
+                if dealt then
+                    return
+                end
+                dealt = true
+                local amount = result.damage
+                if opts.bonus ~= nil or extra ~= nil then
+                    local bonus = (opts.bonus or 0) + (tonumber(extra) or 0)
+                    -- S166 E1: on every class, kept on a Distract graze.
+                    result.extra_damage = bonus
+                    amount = amount + bonus
+                end
+                -- read after the hit window: a Disembody graze is no hit
+                local rt = result.result_type
+                if opts.hit_bonus and (rt == "hit" or rt == "crit_hit") then
+                    amount = amount + opts.hit_bonus
+                end
+                _apply_skill_attack_damage(unit_id, target_id, amount, result, function(ad, an, ab)
+                    _skill_attack_tail(a, ad, an, ab)
+                end, absorber_id)
+            end
+            if opts.before_damage then
+                opts.before_damage(result, deal)
+            else
+                deal(nil)
+            end
+        end)
+    end
+
+    local function roll()
+        if not State.units[unit_id] then
+            finish({ valid = true, cancelled = true, reason = "attacker no longer exists" })
+            return
+        end
+        if not State.units[target_id] then
+            finish({ valid = true, cancelled = true, reason = "target no longer exists" })
+            return
+        end
+        local unit = State.units[unit_id]
+        local target_unit = State.units[target_id]
+        -- S76: Penance, immediately before the d20 (PN-1 / PN-4).
+        Combat.penance_then(unit_id, target_id, attack_type, function()
+            local kind = opts.kind or "skill attack"
+            Combat.roll_die(
+                unit.owner,
+                Actions.roll_windows_then(
+                    unit_id,
+                    target_id,
+                    attack_type,
+                    kind,
+                    _guarded(opts.on_throw, on_roll),
+                    function(reason)
+                        -- Removed in a roll window: declared and rolled, the AP stay spent.
+                        finish({ valid = true, cancelled = true, reason = reason })
+                    end
+                ),
+                {
+                    reason = opts.reason,
+                    attack_type = attack_type,
+                    attacker_card = unit and unit.card_name or unit_id,
+                    target_card = target_unit and target_unit.card_name or target_id,
+                    -- No roll, no attack: the caller's refund hook, then valid=false
+                    -- (use_skill refunds the AP).
+                    on_refused = function()
+                        if opts.on_refused then
+                            opts.on_refused()
+                        end
+                        finish({ valid = false, reason = "die roll prompt could not be rendered" })
+                    end,
+                }
+            )
+        end, function()
+            -- S76 FM-1: the bearer's own Penance defeated it -- no die, no
+            -- attack, nothing refunded.
+            finish(_penance_cancel())
+        end)
+    end
+
+    -- S258: the target is declared first (rules 6.3), then a ranged attack's
+    -- free hits (SA-a), whose own end checks the attacker.
+    Actions.attack_declared_then(unit_id, target_id, attack_type, function(tid, abs)
+        target_id = tid
+        absorber_id = abs
+        if attack_type == "ranged" then
+            _ranged_free_hits(unit_id, roll, finish)
+        else
+            roll()
+        end
+    end)
+end
+
+-- Wild Strike: "This unit performs a melee attack with -2 ACC. On a hit, this
+-- attack deals 2 extra damage." One attack (_run_skill_attack); the hit is read
+-- after the hit window (a Disembody graze gets no +2).
 _skill_resolvers["wild_strike"] = function(_def, unit_id, _level, targets, callback)
     local target_id = targets[1]
     if not target_id or not State.units[target_id] then
@@ -1330,98 +1541,30 @@ _skill_resolvers["wild_strike"] = function(_def, unit_id, _level, targets, callb
         return
     end
 
-    -- Register temporary stat modifier for this attack
+    -- The -2 ACC for this attack. (S178 round 3: a named handler, so the agent
+    -- bridge's mirror registers it again.) Off after the damage, and on every
+    -- other terminal (a refused die, a removed unit, Penance).
     local acc_source = "wild_strike_acc:" .. unit_id
-
-    -- (S178 round 3: a named handler, so the agent bridge's mirror registers it again)
     Events.on_recipe("on_compute_stat", "stat_add", { unit_id, "acc", -2 }, { source_id = acc_source, priority = 3 })
-
-    -- Roll die and resolve
-    local unit = State.units[unit_id]
-    local target_unit = State.units[target_id]
-    -- S76: Penance, immediately before the d20 (PN-1 / PN-4).
-    Combat.penance_then(unit_id, target_id, "melee", function()
-        -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-        Combat.roll_die(
-            unit.owner,
-            Combat.offer_after_roll_then(unit_id, target_id, "Wild Strike attack", function(die_value)
-                local result = Combat.resolve_attack(unit_id, target_id, "melee", die_value)
-
-                -- Wild Strike: on hit, +2 damage
-                local bonus = 0
-                if result.result_type == "hit" or result.result_type == "crit_hit" then
-                    bonus = 2
-                end
-
-                _apply_skill_attack_damage(unit_id, target_id, result.damage + bonus, result, function()
-                    -- Clean up stat modifier
-                    Events.off(acc_source)
-
-                    -- Thread the on_attack_resolved tail through process_defeat so a
-                    -- Death-Throes target opening a neighbor's Persist resolves first.
-                    local function _after_defeat(defeated)
-                        -- S71 / D-22: the Fang shape -- seeded lists, the ordered
-                        -- fire, retaliators then continuations drained, one-shot tail.
-                        Actions.note_hit(unit_id, target_id, "melee", result)
-                        local ev = {
-                            attacker_id = unit_id,
-                            target_id = target_id,
-                            attack_type = "melee",
-                            result = result,
-                            defeated = defeated,
-                            defender_defeated = defeated,
-                            retaliators = {},
-                            continuations = {},
-                        }
-                        Combat.stamp_attack_outcome(ev)
-                        Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                        Actions.drain_attack_resolved(ev, unit_id, function()
-                            result.valid = true
-                            result.defeated = defeated
-                            callback(result)
-                        end)
-                    end
-
-                    if State.units[target_id] and Combat.check_defeat(target_id) then
-                        Combat.process_defeat(target_id, unit_id, function()
-                            _after_defeat(true)
-                        end)
-                    else
-                        _after_defeat(false)
-                    end
-                end)
-            end, function(reason)
-                -- Removed by the Outburst: the AP stay spent (valid), no leak.
-                Events.off(acc_source)
-                callback({ valid = true, cancelled = true, reason = reason })
-            end),
-            {
-                reason = "wild_strike",
-                attack_type = "melee",
-                attacker_card = unit and unit.card_name or unit_id,
-                target_card = target_unit and target_unit.card_name or target_id,
-                -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1: this
-                -- die roll is reachable from inside an advance-on-failure drain
-                -- (Last Wail's parting-shot skill) the same way the granted-attack
-                -- die roll was (actions.lua:1343-1361, fix round 1). No roll
-                -- happened, so clean up the temporary ACC modifier (it would
-                -- otherwise leak forever) and refund via the wrapped callback
-                -- (use_skill / use_skill_from_grant auto-refund on valid=false).
-                on_refused = function()
-                    Events.off(acc_source)
-                    callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                end,
-            }
-        )
-    end, function()
-        -- S76 FM-1: the bearer's own Penance defeated it -- no die, no
-        -- attack; the temporary ACC handler must not leak, nothing is refunded.
+    local function acc_off()
         Events.off(acc_source)
-        callback(_penance_cancel())
+    end
+
+    _run_skill_attack(unit_id, target_id, "melee", {
+        reason = "wild_strike",
+        kind = "Wild Strike attack",
+        hit_bonus = 2,
+        after_damage = acc_off,
+        on_refused = acc_off,
+    }, function(r)
+        acc_off()
+        callback(r)
     end)
 end
 
--- Smite: melee attack with +2 ACC, +5 extra damage on hit or graze
+-- Smite: "This unit performs a melee atack with +2 ACC that deals 5 extra
+-- damage" -- one attack; the 5 lands on every class (S166 E1, FAQ RULINGS 36:
+-- the extra a critical graze keeps when Distract converts the hit).
 _skill_resolvers["smite"] = function(_def, unit_id, _level, targets, callback)
     local target_id = targets[1]
     if not target_id or not State.units[target_id] then
@@ -1437,86 +1580,19 @@ _skill_resolvers["smite"] = function(_def, unit_id, _level, targets, callback)
 
     local acc_source = "smite_acc:" .. unit_id
     Events.on_recipe("on_compute_stat", "stat_add", { unit_id, "acc", 2 }, { source_id = acc_source, priority = 3 })
-
-    local unit = State.units[unit_id]
-    local target_unit = State.units[target_id]
-    -- S76: Penance, immediately before the d20 (PN-1 / PN-4).
-    Combat.penance_then(unit_id, target_id, "melee", function()
-        -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-        Combat.roll_die(
-            unit.owner,
-            Combat.offer_after_roll_then(unit_id, target_id, "Smite attack", function(die_value)
-                local result = Combat.resolve_attack(unit_id, target_id, "melee", die_value)
-
-                local bonus = 0
-                if
-                    result.result_type == "hit"
-                    or result.result_type == "crit_hit"
-                    or result.result_type == "graze"
-                    or result.result_type == "crit_graze"
-                then
-                    bonus = 5
-                end
-                -- S166 E1 (FAQ, RULINGS 36): "5 extra damage" lands on every class, so it is the extra a
-                -- critical graze keeps when Distract converts the hit (templates.lua reads it).
-                result.extra_damage = bonus
-
-                _apply_skill_attack_damage(unit_id, target_id, result.damage + bonus, result, function()
-                    Events.off(acc_source)
-
-                    local function _after_defeat(defeated)
-                        -- S71 / D-22: the Fang shape -- seeded lists, the ordered
-                        -- fire, retaliators then continuations drained, one-shot tail.
-                        Actions.note_hit(unit_id, target_id, "melee", result)
-                        local ev = {
-                            attacker_id = unit_id,
-                            target_id = target_id,
-                            attack_type = "melee",
-                            result = result,
-                            defeated = defeated,
-                            defender_defeated = defeated,
-                            retaliators = {},
-                            continuations = {},
-                        }
-                        Combat.stamp_attack_outcome(ev)
-                        Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                        Actions.drain_attack_resolved(ev, unit_id, function()
-                            result.valid = true
-                            result.defeated = defeated
-                            callback(result)
-                        end)
-                    end
-
-                    if State.units[target_id] and Combat.check_defeat(target_id) then
-                        Combat.process_defeat(target_id, unit_id, function()
-                            _after_defeat(true)
-                        end)
-                    else
-                        _after_defeat(false)
-                    end
-                end)
-            end, function(reason)
-                Events.off(acc_source)
-                callback({ valid = true, cancelled = true, reason = reason })
-            end),
-            {
-                reason = "smite",
-                attack_type = "melee",
-                attacker_card = unit and unit.card_name or unit_id,
-                target_card = target_unit and target_unit.card_name or target_id,
-                -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1: see
-                -- wild_strike's identical on_refused above.
-                on_refused = function()
-                    Events.off(acc_source)
-                    callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                end,
-            }
-        )
-    end, function()
-        -- S76 FM-1: the bearer's own Penance defeated it -- no die, no
-        -- attack; the temporary ACC handler must not leak, nothing is refunded.
+    local function acc_off()
         Events.off(acc_source)
-        callback(_penance_cancel())
+    end
+
+    _run_skill_attack(unit_id, target_id, "melee", {
+        reason = "smite",
+        kind = "Smite attack",
+        bonus = 5,
+        after_damage = acc_off,
+        on_refused = acc_off,
+    }, function(r)
+        acc_off()
+        callback(r)
     end)
 end
 
@@ -1605,126 +1681,72 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
     callback({ valid = true })
 end
 
--- Onslaught: up to 3 sequential melee attacks
-_skill_resolvers["onslaught"] = function(_def, unit_id, _level, targets, callback)
+---S258: a series of SEPARATE melee attacks (Onslaught "up to three separate
+---melee attacks", Sweep "two separate melee attacks"), each one a whole
+---_run_skill_attack -- its own declared window, Penance, roll and hit windows,
+---damage and on_attack_resolved drain -- and the next rolls only after it.
+---  * The series stops when the next target or the attacker is gone, or the
+---    target is no longer in melee reach: valid, the attacks so far.
+---  * An attack cancelled (a unit removed in a window) goes on to the next one.
+---  * Penance defeated the bearer: _penance_cancel with the attacks so far.
+---  * The die could not be prompted: valid=false (use_skill refunds the AP)
+---    when nothing landed yet (Phase C fix round 3), else valid with the
+---    attacks so far -- real damage already happened.
+---@param unit_id string
+---@param targets table
+---@param most integer
+---@param opts table _run_skill_attack's opts
+---@param label string the refusal's name ("onslaught")
+---@param callback fun(result: table)
+local function _skill_attack_series(unit_id, targets, most, opts, label, callback)
     local results = {}
-
-    local function resolve_attack(index)
+    local function step(index)
         local target_id = targets[index]
-        if not target_id or not State.units[target_id] or not State.units[unit_id] then
+        if index > most or not target_id or not State.units[target_id] or not State.units[unit_id] then
             callback({ valid = true, attacks = results })
             return
         end
-
         local validation = Combat.validate_melee_attack(unit_id, target_id)
         if not validation.valid then
             callback({ valid = true, attacks = results })
             return
         end
-
-        local unit = State.units[unit_id]
-        local target_unit = State.units[target_id]
-        -- S76: Penance before EACH attack's d20 (PN-1 / PN-4).
-        Combat.penance_then(unit_id, target_id, "melee", function()
-            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-            Combat.roll_die(
-                unit.owner,
-                Combat.offer_after_roll_then(unit_id, target_id, "Onslaught attack", function(die_value)
-                    local result = Combat.resolve_attack(unit_id, target_id, "melee", die_value)
-                    _apply_skill_attack_damage(unit_id, target_id, result.damage, result, function()
-                        -- Thread the per-attack tail through process_defeat so a
-                        -- Death-Throes target opening a neighbor's Persist resolves
-                        -- before the next attack in the loop is rolled.
-                        local function _after_defeat(defeated)
-                            -- S71 / D-22: the Fang shape, per attack. The next die rolls
-                            -- only after THIS attack's retaliations and continuations
-                            -- resolved; a retaliation kill ends the loop at resolve_attack's
-                            -- `State.units[unit_id]` check.
-                            Actions.note_hit(unit_id, target_id, "melee", result)
-                            local ev = {
-                                attacker_id = unit_id,
-                                target_id = target_id,
-                                attack_type = "melee",
-                                result = result,
-                                defeated = defeated,
-                                defender_defeated = defeated,
-                                retaliators = {},
-                                continuations = {},
-                            }
-                            Combat.stamp_attack_outcome(ev)
-                            Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                            Actions.drain_attack_resolved(ev, unit_id, function()
-                                table.insert(results, { result = result, defeated = defeated })
-
-                                if index < 3 then
-                                    resolve_attack(index + 1)
-                                else
-                                    callback({ valid = true, attacks = results })
-                                end
-                            end)
-                        end
-
-                        if State.units[target_id] and Combat.check_defeat(target_id) then
-                            Combat.process_defeat(target_id, unit_id, function()
-                                _after_defeat(true)
-                            end)
-                        else
-                            _after_defeat(false)
-                        end
-                    end)
-                end, function()
-                    -- Removed by the Outburst: this attack is over (no result);
-                    -- the sequence goes on to the next attack, whose own checks end
-                    -- it when the attacker or its target is gone. AP stay spent.
-                    if index < 3 then
-                        resolve_attack(index + 1)
-                    else
-                        callback({ valid = true, attacks = results })
-                    end
-                end),
-                {
-                    reason = "onslaught",
-                    attack_type = "melee",
-                    attacker_card = unit and unit.card_name or unit_id,
-                    target_card = target_unit and target_unit.card_name or target_id,
-                    -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1:
-                    -- this die roll is reachable from inside an advance-on-failure
-                    -- drain. Unlike wild_strike/smite this is a sequence (up to 3
-                    -- attacks) -- any earlier attacks in `results` already landed,
-                    -- so this must NOT report valid=false (which would refund the
-                    -- WHOLE skill's AP cost even though real damage already
-                    -- happened). Mirror the "ran out of valid targets" early
-                    -- returns above: stop the sequence, report what happened so
-                    -- far as valid=true, no refund.
-                    -- Fix round 3 (2026-08-04 Phase C final review), Finding 1:
-                    -- that reasoning only holds when `results` is non-empty. A
-                    -- refusal on the FIRST roll (index 1) means zero attacks
-                    -- landed -- reporting valid=true there burned the whole AP
-                    -- cost (and, under Last Wail's grant, the spirit's entire
-                    -- "one action up to 2 AP") for literally nothing. Report
-                    -- valid=false in that case so use_skill / use_skill_from_grant's
-                    -- own refund path returns the AP, exactly as a resolver
-                    -- rejection would.
-                    on_refused = function()
-                        if #results == 0 then
-                            callback({ valid = false, reason = "onslaught die roll refused before any attack landed" })
-                        else
-                            callback({ valid = true, attacks = results })
-                        end
-                    end,
-                }
-            )
-        end, function()
-            -- S76 FM-1: the bearer's own Penance defeated it -- the sequence
-            -- stops; the attacks that already landed stand, nothing is refunded.
-            callback(_penance_cancel({ attacks = results }))
+        _run_skill_attack(unit_id, target_id, "melee", opts, function(r)
+            if type(r) ~= "table" then
+                callback({ valid = true, attacks = results })
+            elseif r.self_defeated then
+                callback(_penance_cancel({ attacks = results }))
+            elseif r.valid == false then
+                if #results == 0 then
+                    callback({ valid = false, reason = label .. " die roll refused before any attack landed" })
+                else
+                    callback({ valid = true, attacks = results })
+                end
+            elseif r.cancelled then
+                step(index + 1)
+            else
+                table.insert(results, { result = r, defeated = r.defeated })
+                step(index + 1)
+            end
         end)
     end
-
-    resolve_attack(1)
+    step(1)
 end
 
--- Sweep: 2 melee attacks at -2 ACC vs 2 different enemies
+-- Onslaught: "This unit performs up to three separate melee attacks."
+_skill_resolvers["onslaught"] = function(_def, unit_id, _level, targets, callback)
+    _skill_attack_series(
+        unit_id,
+        targets,
+        3,
+        { reason = "onslaught", kind = "Onslaught attack" },
+        "onslaught",
+        callback
+    )
+end
+
+-- Sweep: "This unit performs two separate melee attacks with -2 ACC against two
+-- different enemies."
 _skill_resolvers["sweep"] = function(_def, unit_id, _level, targets, callback)
     if not targets[1] or not targets[2] then
         callback({ valid = false, reason = "sweep requires 2 targets" })
@@ -1735,121 +1757,22 @@ _skill_resolvers["sweep"] = function(_def, unit_id, _level, targets, callback)
         return
     end
 
+    -- The -2 ACC stays on across attack 1's drain -- attack 2 needs it, and a
+    -- retaliation against the Sweep attacker never reads its ACC -- and comes
+    -- off when the series ends, on every terminal.
     local acc_source = "sweep_acc:" .. unit_id
     Events.on_recipe("on_compute_stat", "stat_add", { unit_id, "acc", -2 }, { source_id = acc_source, priority = 3 })
 
-    local results = {}
-
-    local function resolve_attack(index)
-        local target_id = targets[index]
-        if not target_id or not State.units[target_id] or not State.units[unit_id] then
-            Events.off(acc_source)
-            callback({ valid = true, attacks = results })
-            return
-        end
-
-        local validation = Combat.validate_melee_attack(unit_id, target_id)
-        if not validation.valid then
-            Events.off(acc_source)
-            callback({ valid = true, attacks = results })
-            return
-        end
-
-        local unit = State.units[unit_id]
-        local target_unit = State.units[target_id]
-        -- S76: Penance before EACH attack's d20 (PN-1 / PN-4).
-        Combat.penance_then(unit_id, target_id, "melee", function()
-            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-            Combat.roll_die(
-                unit.owner,
-                Combat.offer_after_roll_then(unit_id, target_id, "Sweep attack", function(die_value)
-                    local result = Combat.resolve_attack(unit_id, target_id, "melee", die_value)
-                    _apply_skill_attack_damage(unit_id, target_id, result.damage, result, function()
-                        local function _after_defeat(defeated)
-                            -- S71 / D-22: the Fang shape, per attack (Onslaught's loop).
-                            -- The -2 ACC stays registered across attack 1's drain -- attack
-                            -- 2 still needs it, and it only reads the Sweep attacker's own
-                            -- ACC, which a retaliation against it never reads -- and is
-                            -- removed in the final tail (or resolve_attack's early exits).
-                            Actions.note_hit(unit_id, target_id, "melee", result)
-                            local ev = {
-                                attacker_id = unit_id,
-                                target_id = target_id,
-                                attack_type = "melee",
-                                result = result,
-                                defeated = defeated,
-                                defender_defeated = defeated,
-                                retaliators = {},
-                                continuations = {},
-                            }
-                            Combat.stamp_attack_outcome(ev)
-                            Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                            Actions.drain_attack_resolved(ev, unit_id, function()
-                                table.insert(results, { result = result, defeated = defeated })
-
-                                if index < 2 then
-                                    resolve_attack(index + 1)
-                                else
-                                    Events.off(acc_source)
-                                    callback({ valid = true, attacks = results })
-                                end
-                            end)
-                        end
-
-                        if State.units[target_id] and Combat.check_defeat(target_id) then
-                            Combat.process_defeat(target_id, unit_id, function()
-                                _after_defeat(true)
-                            end)
-                        else
-                            _after_defeat(false)
-                        end
-                    end)
-                end, function()
-                    -- Removed by the Outburst: on to the next attack (Onslaught's
-                    -- shape); the -2 ACC comes off at the end.
-                    if index < 2 then
-                        resolve_attack(index + 1)
-                    else
-                        Events.off(acc_source)
-                        callback({ valid = true, attacks = results })
-                    end
-                end),
-                {
-                    reason = "sweep",
-                    attack_type = "melee",
-                    attacker_card = unit and unit.card_name or unit_id,
-                    target_card = target_unit and target_unit.card_name or target_id,
-                    -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1:
-                    -- same reasoning as onslaught's on_refused above -- a
-                    -- sequence, not a single attack -- plus the -2 ACC modifier
-                    -- registered before the roll must not leak.
-                    -- Fix round 3 (2026-08-04 Phase C final review), Finding 2:
-                    -- same empty-results hole as onslaught's -- a refusal on the
-                    -- FIRST roll means zero attacks landed, so report valid=false
-                    -- to get the AP back instead of silently eating it.
-                    on_refused = function()
-                        Events.off(acc_source)
-                        if #results == 0 then
-                            callback({ valid = false, reason = "sweep die roll refused before any attack landed" })
-                        else
-                            callback({ valid = true, attacks = results })
-                        end
-                    end,
-                }
-            )
-        end, function()
-            -- S76 FM-1: the bearer's own Penance defeated it -- the sequence
-            -- stops (the -2 ACC handler removed); the attacks that already
-            -- landed stand, nothing is refunded.
-            Events.off(acc_source)
-            callback(_penance_cancel({ attacks = results }))
-        end)
-    end
-
-    resolve_attack(1)
+    _skill_attack_series(unit_id, targets, 2, { reason = "sweep", kind = "Sweep attack" }, "sweep", function(r)
+        Events.off(acc_source)
+        callback(r)
+    end)
 end
 
--- Overwhelm: ranged attack; on hit, exhaust defender if rank <= own rank
+-- Overwhelm: "This unit performs a ranged attack. If the defender is of this
+-- unit's rank or lower, exhaust the defender." The defender is the attack's
+-- target after a Shifting Winds redirect; a Rush of Salvation absorber is not
+-- the defender (it only takes the damage).
 _skill_resolvers["overwhelm"] = function(_def, unit_id, _level, targets, callback)
     local target_id = targets[1]
     if not target_id or not State.units[target_id] then
@@ -1864,107 +1787,47 @@ _skill_resolvers["overwhelm"] = function(_def, unit_id, _level, targets, callbac
     end
 
     local unit = State.units[unit_id]
-    local target_unit = State.units[target_id]
-    -- S76 FM (ruling SA-a): a ranged skill attack provokes the engaged
-    -- enemies' free hits before the roll; then Penance (PN-1 / PN-4).
-    _ranged_free_hits(unit_id, function()
-        if not State.units[target_id] then
-            callback({ valid = true, cancelled = true, reason = "target no longer exists" })
-            return
-        end
-        Combat.penance_then(unit_id, target_id, "ranged", function()
-            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-            Combat.roll_die(
-                unit.owner,
-                Combat.offer_after_roll_then(unit_id, target_id, "Overwhelm attack", function(die_value)
-                    local result = Combat.resolve_attack(unit_id, target_id, "ranged", die_value)
-                    _apply_skill_attack_damage(unit_id, target_id, result.damage, result, function()
-                        -- Thread the post-defeat tail (rank-exhaust + on_attack_resolved)
-                        -- through process_defeat so a Death-Throes target opening a
-                        -- neighbor's Persist resolves first.
-                        local function _after_defeat(defeated)
-                            -- On hit (not graze), exhaust if rank <= own rank
-                            if not defeated and State.units[target_id] then
-                                local rt = result.result_type
-                                if rt == "hit" or rt == "crit_hit" then
-                                    -- 🔴 S35 F10: Config.RANK_ORDER — the same stale
-                                    -- literal and the same `or 0` inversion as Battle Cry
-                                    -- above; the reasoning is written out there. A basic
-                                    -- attacker used to exhaust a unique defender, and a
-                                    -- unique attacker could exhaust nothing.
-                                    local rank_order = Config.RANK_ORDER
-                                    local user_card = CARD_DB and CARD_DB[unit.card_name]
-                                    local target_card = CARD_DB and CARD_DB[State.units[target_id].card_name]
-                                    if user_card and target_card then
-                                        local user_rank = rank_order[user_card.rank] or 1
-                                        local target_rank = rank_order[target_card.rank] or 1
-                                        if target_rank <= user_rank then
-                                            State.units[target_id].exhausted = true
-                                            -- Mark exhaustion with the "Activated" HUD condition only
-                                            -- (same as normal activation, actions.lua:161); do NOT
-                                            -- physically rotate the standee.
-                                            local obj = getObjectFromGUID(State.units[target_id].guid)
-                                            if obj then
-                                                HudCompat.set_activated(obj, true)
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-
-                            -- S71 / D-22: the Fang shape -- seeded lists, the ordered
-                            -- fire, retaliators then continuations drained, one-shot tail.
-                            Actions.note_hit(unit_id, target_id, "ranged", result)
-                            local ev = {
-                                attacker_id = unit_id,
-                                target_id = target_id,
-                                attack_type = "ranged",
-                                result = result,
-                                defeated = defeated,
-                                defender_defeated = defeated,
-                                retaliators = {},
-                                continuations = {},
-                            }
-                            Combat.stamp_attack_outcome(ev)
-                            Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                            Actions.drain_attack_resolved(ev, unit_id, function()
-                                result.valid = true
-                                result.defeated = defeated
-                                callback(result)
-                            end)
-                        end
-
-                        if State.units[target_id] and Combat.check_defeat(target_id) then
-                            Combat.process_defeat(target_id, unit_id, function()
-                                _after_defeat(true)
-                            end)
-                        else
-                            _after_defeat(false)
-                        end
-                    end)
-                end, function(reason)
-                    callback({ valid = true, cancelled = true, reason = reason })
-                end),
-                {
-                    reason = "overwhelm",
-                    attack_type = "ranged",
-                    attacker_card = unit and unit.card_name or unit_id,
-                    target_card = target_unit and target_unit.card_name or target_id,
-                    -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1: same
-                    -- shape as wild_strike/smite's on_refused above -- single attack,
-                    -- no temporary modifier to clean up here.
-                    on_refused = function()
-                        callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                    end,
-                }
-            )
-        end, function()
-            callback(_penance_cancel())
-        end)
-    end, callback)
+    _run_skill_attack(unit_id, target_id, "ranged", {
+        reason = "overwhelm",
+        kind = "Overwhelm attack",
+        before_event = function(result, defeated, tid)
+            -- On hit (not graze), exhaust if rank <= own rank
+            if defeated.defender or not State.units[tid] then
+                return
+            end
+            local rt = result.result_type
+            if rt ~= "hit" and rt ~= "crit_hit" then
+                return
+            end
+            -- 🔴 S35 F10: Config.RANK_ORDER -- the same stale literal and the
+            -- same `or 0` inversion as Battle Cry above; the reasoning is
+            -- written out there.
+            local rank_order = Config.RANK_ORDER
+            local user_card = CARD_DB and CARD_DB[unit.card_name]
+            local target_card = CARD_DB and CARD_DB[State.units[tid].card_name]
+            if user_card and target_card then
+                local user_rank = rank_order[user_card.rank] or 1
+                local target_rank = rank_order[target_card.rank] or 1
+                if target_rank <= user_rank then
+                    State.units[tid].exhausted = true
+                    -- Mark exhaustion with the "Activated" HUD condition only
+                    -- (same as normal activation, actions.lua:161); do NOT
+                    -- physically rotate the standee.
+                    local obj = getObjectFromGUID(State.units[tid].guid)
+                    if obj then
+                        HudCompat.set_activated(obj, true)
+                    end
+                end
+            end
+        end,
+    }, callback)
 end
 
--- Bombardment: ranged attack; on hit, 3 splash damage to units within 3" of defender
+-- Bombardment: "This unit performs a ranged attack. On a hit, it deals 3 damage
+-- to each other unit within 3 inches of the defender." One attack; the splash
+-- is not an attack (no window of its own) and is measured around the defender
+-- (the redirected one after Shifting Winds), rim to rim (Movement.is_within),
+-- after the damage and BEFORE the defender's defeat removes it.
 _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callback)
     local target_id = targets[1]
     if not target_id or not State.units[target_id] then
@@ -1979,140 +1842,73 @@ _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callb
     end
 
     local unit = State.units[unit_id]
-    local target_unit = State.units[target_id]
-    -- S76 FM (ruling SA-a): a ranged skill attack provokes the engaged
-    -- enemies' free hits before the roll; then Penance (PN-1 / PN-4).
-    _ranged_free_hits(unit_id, function()
-        if not State.units[target_id] then
-            callback({ valid = true, cancelled = true, reason = "target no longer exists" })
-            return
+    local splash_targets = {}
+    local splash_src = "s132_bombardment_splash_" .. tostring(unit_id)
+    _run_skill_attack(unit_id, target_id, "ranged", {
+        reason = "bombardment",
+        kind = "Bombardment attack",
+        after_damage = function(result, tid)
+            local rt = result.result_type
+            if (rt == "hit" or rt == "crit_hit") and State.units[tid] then
+                for uid in pairs(State.units) do
+                    if uid ~= tid and Movement.is_within(tid, uid, 3) then
+                        table.insert(splash_targets, uid)
+                    end
+                end
+                table.sort(splash_targets)
+            end
+        end,
+        -- S132: THE SPLASH IS A TRIGGER of the attack's ordered
+        -- on_attack_resolved fire, owned by the attacker's seat, so a Pull on
+        -- the same hit is ordered against it by the owner. July 2026 FAQ p33,
+        -- BOMBARDMENT + PULL: "Q: If a unit with Pull performs the Bombardment
+        -- action and scores a hit, does its owner choose in which order both
+        -- abilities resolve? A: Yes." A one-shot handler (registered for this
+        -- fire only, `seq` 0 so an unasked order keeps the splash first) queues
+        -- the splash. Splash is area damage, not an attack hit:
+        -- apply_damage_seq with a non-attack source, so Persist / Protection
+        -- can answer it and it fires no on-hit reaction.
+        prepare_event = function(ev)
+            ev.splash_targets = splash_targets
+            if #splash_targets == 0 then
+                return
+            end
+            Events.on("on_attack_resolved", function(data)
+                if data ~= ev or type(data.continuations) ~= "table" then
+                    return
+                end
+                table.insert(data.continuations, function(done)
+                    Combat.apply_damage_seq(
+                        splash_targets,
+                        3,
+                        -- S198 F2: `dealt_by`, read only by Relentless
+                        { source = "skill_splash", dealt_by = unit_id },
+                        unit_id,
+                        done
+                    )
+                end)
+            end, {
+                source_id = splash_src,
+                owner = unit and unit.owner or nil,
+                priority = 3,
+                description = "Bombardment",
+                unit_id = unit_id,
+            })
+            for _, h in ipairs(Events._handlers["on_attack_resolved"] or {}) do
+                if h.source_id == splash_src then
+                    h.seq = 0
+                end
+            end
+        end,
+        after_fire = function()
+            Events.off(splash_src)
+        end,
+    }, function(r)
+        if type(r) == "table" and r.valid ~= false and not r.cancelled then
+            r.splash_targets = splash_targets
         end
-        Combat.penance_then(unit_id, target_id, "ranged", function()
-            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-            Combat.roll_die(
-                unit.owner,
-                Combat.offer_after_roll_then(unit_id, target_id, "Bombardment attack", function(die_value)
-                    local result = Combat.resolve_attack(unit_id, target_id, "ranged", die_value)
-
-                    _apply_skill_attack_damage(unit_id, target_id, result.damage, result, function()
-                        -- On hit, splash 3 damage to each other unit within 3" of the defender.
-                        -- Collect targets rim-to-rim (the tabletop convention; Movement.is_within)
-                        -- BEFORE process_defeat removes the defender — so the blast still lands
-                        -- around the target on a lethal hit, measured from the live defender's base.
-                        local splash_targets = {}
-                        local rt = result.result_type
-                        if (rt == "hit" or rt == "crit_hit") and State.units[target_id] then
-                            for uid in pairs(State.units) do
-                                if uid ~= target_id and Movement.is_within(target_id, uid, 3) then
-                                    table.insert(splash_targets, uid)
-                                end
-                            end
-                            table.sort(splash_targets)
-                        end
-
-                        -- defeated is an upvalue: set true in the threaded process_defeat
-                        -- callback below, then read by after_splash after the splash resolves.
-                        local defeated = false
-
-                        -- S132: THE SPLASH IS A TRIGGER of the attack's ordered
-                        -- on_attack_resolved fire, owned by the attacker's seat, so a
-                        -- Pull on the same hit is ordered against it by the owner.
-                        -- July 2026 FAQ p33, BOMBARDMENT + PULL: "Q: If a unit with Pull
-                        -- performs the Bombardment action and scores a hit, does its
-                        -- owner choose in which order both abilities resolve? A: Yes."
-                        -- A one-shot handler (registered for this fire only, `seq` 0 so
-                        -- an unasked order keeps the splash first, as before S132)
-                        -- queues the splash; the targets were measured above, before
-                        -- the defender's defeat. Splash is area damage, not an attack
-                        -- hit: apply_damage_seq with a non-attack source, so Persist /
-                        -- Protection can answer it and it fires no on-hit reaction.
-                        local function after_defeat()
-                            -- S71 / D-22: the Fang shape for the PRIMARY target only --
-                            -- seeded lists, the ordered fire, the drain, one-shot tail.
-                            Actions.note_hit(unit_id, target_id, "ranged", result)
-                            local ev = {
-                                attacker_id = unit_id,
-                                target_id = target_id,
-                                attack_type = "ranged",
-                                result = result,
-                                defeated = defeated,
-                                defender_defeated = defeated,
-                                splash_targets = splash_targets,
-                                retaliators = {},
-                                continuations = {},
-                            }
-                            local splash_src = "s132_bombardment_splash_" .. tostring(unit_id)
-                            if #splash_targets > 0 then
-                                Events.on("on_attack_resolved", function(data)
-                                    if data ~= ev or type(data.continuations) ~= "table" then
-                                        return
-                                    end
-                                    table.insert(data.continuations, function(done)
-                                        Combat.apply_damage_seq(
-                                            splash_targets,
-                                            3,
-                                            -- S198 F2: `dealt_by`, read only by Relentless
-                                            { source = "skill_splash", dealt_by = unit_id },
-                                            unit_id,
-                                            done
-                                        )
-                                    end)
-                                end, {
-                                    source_id = splash_src,
-                                    owner = unit and unit.owner or nil,
-                                    priority = 3,
-                                    description = "Bombardment",
-                                    unit_id = unit_id,
-                                })
-                                for _, h in ipairs(Events._handlers["on_attack_resolved"] or {}) do
-                                    if h.source_id == splash_src then
-                                        h.seq = 0
-                                    end
-                                end
-                            end
-                            Combat.stamp_attack_outcome(ev)
-                            Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                            Events.off(splash_src)
-                            Actions.drain_attack_resolved(ev, unit_id, function()
-                                result.valid = true
-                                result.defeated = defeated
-                                result.splash_targets = splash_targets
-                                callback(result)
-                            end)
-                        end
-
-                        -- Primary defeat first (a Death-Throes defender's own AoE can open a
-                        -- neighbor's Persist), THEN the ordered fire (splash, Pull, ...) --
-                        -- each sequential on the single decision slot, no stomp.
-                        if State.units[target_id] and Combat.check_defeat(target_id) then
-                            Combat.process_defeat(target_id, unit_id, function()
-                                defeated = true
-                                after_defeat()
-                            end)
-                        else
-                            after_defeat()
-                        end
-                    end)
-                end, function(reason)
-                    callback({ valid = true, cancelled = true, reason = reason })
-                end),
-                {
-                    reason = "bombardment",
-                    attack_type = "ranged",
-                    attacker_card = unit and unit.card_name or unit_id,
-                    target_card = target_unit and target_unit.card_name or target_id,
-                    -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1: same
-                    -- shape as overwhelm's on_refused above -- the splash never runs
-                    -- since it depends on a resolved attack result.
-                    on_refused = function()
-                        callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                    end,
-                }
-            )
-        end, function()
-            callback(_penance_cancel())
-        end)
-    end, callback)
+        callback(r)
+    end)
 end
 
 -- S178 round 3 (group 3): Spirit Master's forwarders as named handlers (Events.on_recipe), the same bodies the
@@ -2325,96 +2121,34 @@ _skill_resolvers["spirit_master"] = function(_def, unit_id, _level, targets, cal
     -- Penance is the MASTER's, lent ("using this unit's ... abilities instead
     -- of its own"); the Spirit's own is suspended. The Spirit suffers the
     -- damage it pays.
+    -- S258: the Spirit "performs a melee attack" -- one attack with the windows
+    -- (_run_skill_attack, the PROXY as the attacker). The forwarders come off
+    -- after the damage and the loan ends after the on_attack_resolved fire,
+    -- before the drain (a retaliation meets the Spirit's own abilities); every
+    -- other terminal closes both.
     --
     -- S143 fix round (MINOR 5): the window is protected -- an error thrown
     -- anywhere in the synchronous chain below closes the loan and the
     -- forwarders before it is re-raised (a stranded asynchronous prompt is the
     -- activation-end net's).
-    local window_ok, window_err = pcall(Combat.penance_then, proxy_id, attack_target, "melee", function()
-        -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll,
-        -- offered to the SPIRIT's seat (the attacking body; the master's seat
-        -- too). The loan stays open through the offer; removed by it, the loan
-        -- and the forwarders close and the AP stay spent.
-        Combat.roll_die(
-            unit.owner,
-            Combat.offer_after_roll_then(proxy_id, attack_target, "Spirit Master attack", function(die_value)
-                local result = Combat.resolve_attack(proxy_id, attack_target, "melee", die_value)
-                -- The proxy makes the attack, so credit it as the attacker.
-                _apply_skill_attack_damage(proxy_id, attack_target, result.damage, result, function()
-                    -- Cleanup stat overrides
-                    Events.off(acc_source)
-                    Events.off(pow_hit_source)
-                    Events.off(pow_graze_source)
-                    Events.off(pow_mod_source)
-                    Events.off(bonus_source)
-
-                    local function _after_defeat(defeated)
-                        -- S71 / D-22: the Fang shape with the PROXY as the attacker --
-                        -- the retaliation swings at the body that made the attack.
-                        Actions.note_hit(proxy_id, attack_target, "melee", result)
-                        local ev = {
-                            attacker_id = proxy_id,
-                            target_id = attack_target,
-                            attack_type = "melee",
-                            result = result,
-                            defeated = defeated,
-                            defender_defeated = defeated,
-                            retaliators = {},
-                            continuations = {},
-                        }
-                        Combat.stamp_attack_outcome(ev)
-                        Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(proxy_id))
-                        end_loan()
-                        Actions.drain_attack_resolved(ev, proxy_id, function()
-                            result.valid = true
-                            result.defeated = defeated
-                            callback(result)
-                        end)
-                    end
-
-                    if State.units[attack_target] and Combat.check_defeat(attack_target) then
-                        Combat.process_defeat(attack_target, proxy_id, function()
-                            _after_defeat(true)
-                        end)
-                    else
-                        _after_defeat(false)
-                    end
-                end)
-            end, function(reason)
-                end_loan()
-                callback({ valid = true, cancelled = true, reason = reason })
-            end),
-            {
-                reason = "spirit_master",
-                attack_type = "melee",
-                attacker_card = State.units[proxy_id] and State.units[proxy_id].card_name or proxy_id,
-                target_card = State.units[attack_target] and State.units[attack_target].card_name or attack_target,
-                -- Fix round 2 (Phase C Task 6 / Last Wail review), Finding 1: same
-                -- shape as wild_strike/smite's on_refused above, but five
-                -- temporary stat overrides (ACC, both POW bands, and since S53
-                -- R-S53-5 the pow_mod / bonus_damage forwarders) to clean up
-                -- instead of one.
-                on_refused = function()
-                    Events.off(acc_source)
-                    Events.off(pow_hit_source)
-                    Events.off(pow_graze_source)
-                    Events.off(pow_mod_source)
-                    Events.off(bonus_source)
-                    end_loan()
-                    callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                end,
-            }
-        )
-    end, function()
-        -- S76 FM-1: the proxy's own Penance defeated it -- no attack; the five
-        -- forwarders must not leak, nothing is refunded.
-        Events.off(acc_source)
-        Events.off(pow_hit_source)
-        Events.off(pow_graze_source)
-        Events.off(pow_mod_source)
-        Events.off(bonus_source)
+    local window_ok, window_err = pcall(_run_skill_attack, proxy_id, attack_target, "melee", {
+        reason = "spirit_master",
+        kind = "Spirit Master attack",
+        after_damage = _forwarders_off,
+        after_fire = function()
+            end_loan()
+        end,
+        on_refused = _forwarders_off,
+        -- a throw after the roll (inside SpellsSwift's after-roll pass, which
+        -- logs and stops it) closes both too
+        on_throw = function()
+            _forwarders_off()
+            end_loan()
+        end,
+    }, function(r)
+        _forwarders_off()
         end_loan()
-        callback(_penance_cancel())
+        callback(r)
     end)
     if not window_ok then
         end_loan()
@@ -3865,115 +3599,6 @@ end
 
 -- (`_ranged_free_hits`, ruling SA-a, lives above `wild_strike` since S76 FM:
 -- Overwhelm and Bombardment call it too.)
-
----ONE skill attack, the Fang shape (contract G41): free hits for a ranged one
----(SA-a), the die, resolve_attack, the result's damage + `opts.bonus` through
----_apply_skill_attack_damage, the defeat, note_hit, the ordered
----on_attack_resolved fire MERGED with on_attack_outcome
----(Actions.attack_resolved_opts), the retaliators-then-continuations drain, a
----one-shot terminal. `opts.on_refused` runs before the valid=false terminal
----when the roll prompt cannot be rendered (a refund hook).
----@param unit_id string
----@param target_id string
----@param attack_type string "melee"|"ranged"
----S205: `opts.before_damage(result, deal)` runs between the final roll and
----the damage step; it must call `deal(extra)` once (Demand Spell's answer).
----@param opts table { reason: string, bonus: number, on_refused?: fun(), before_damage?: function }
----@param callback fun(result: table)
-local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback)
-    local function roll()
-        if not State.units[target_id] then
-            callback({ valid = true, cancelled = true, reason = "target no longer exists" })
-            return
-        end
-        local unit = State.units[unit_id]
-        local target_unit = State.units[target_id]
-        -- S76: Penance, immediately before the d20 (PN-1 / PN-4) -- after the
-        -- SA-a free hits and the target check, so it names the final defender.
-        Combat.penance_then(unit_id, target_id, attack_type, function()
-            -- S146 R1 (owner ruling 2026-11-17): Brutal Outburst after this roll (the attacking unit's seat).
-            Combat.roll_die(
-                unit.owner,
-                Combat.offer_after_roll_then(unit_id, target_id, "skill attack", function(die_value)
-                    local result = Combat.resolve_attack(unit_id, target_id, attack_type, die_value)
-                    -- S205: `opts.before_damage(result, deal)` -- the roll is final
-                    -- (the after-the-roll swifts are behind us) and nothing of the
-                    -- damage step has started (no chat line, no Knockback push, no
-                    -- prevention prompt). It calls `deal(extra)` exactly once with
-                    -- the extra damage it adds (Demand Spell's answer).
-                    local dealt = false
-                    local function deal(extra)
-                        if dealt then
-                            return
-                        end
-                        dealt = true
-                        local bonus = (opts.bonus or 0) + (tonumber(extra) or 0)
-                        -- S166 E1: this bonus is on every class ("deals N extra damage"), kept on a Distract graze.
-                        result.extra_damage = bonus
-                        _apply_skill_attack_damage(unit_id, target_id, result.damage + bonus, result, function()
-                            local function _after_defeat(defeated)
-                                Actions.note_hit(unit_id, target_id, attack_type, result)
-                                local ev = {
-                                    attacker_id = unit_id,
-                                    target_id = target_id,
-                                    attack_type = attack_type,
-                                    result = result,
-                                    defeated = defeated,
-                                    defender_defeated = defeated,
-                                    retaliators = {},
-                                    continuations = {},
-                                }
-                                Combat.stamp_attack_outcome(ev)
-                                Events.fire_ordered("on_attack_resolved", ev, Actions.attack_resolved_opts(unit_id))
-                                Actions.drain_attack_resolved(ev, unit_id, function()
-                                    result.valid = true
-                                    result.defeated = defeated
-                                    callback(result)
-                                end)
-                            end
-                            if State.units[target_id] and Combat.check_defeat(target_id) then
-                                Combat.process_defeat(target_id, unit_id, function()
-                                    _after_defeat(true)
-                                end)
-                            else
-                                _after_defeat(false)
-                            end
-                        end)
-                    end
-                    if opts.before_damage then
-                        opts.before_damage(result, deal)
-                    else
-                        deal(0)
-                    end
-                end, function(reason)
-                    callback({ valid = true, cancelled = true, reason = reason })
-                end),
-                {
-                    reason = opts.reason,
-                    attack_type = attack_type,
-                    attacker_card = unit and unit.card_name or unit_id,
-                    target_card = target_unit and target_unit.card_name or target_id,
-                    on_refused = function()
-                        if opts.on_refused then
-                            opts.on_refused()
-                        end
-                        callback({ valid = false, reason = "die roll prompt could not be rendered" })
-                    end,
-                }
-            )
-        end, function()
-            -- S76 FM-1: the bearer's own Penance defeated it -- no die, no
-            -- attack, nothing refunded (Fervor's echo was spent for this attack
-            -- exactly as the AP was: fixer reading FM-7).
-            callback(_penance_cancel())
-        end)
-    end
-    if attack_type == "ranged" then
-        _ranged_free_hits(unit_id, roll, callback)
-    else
-        roll()
-    end
-end
 
 -- Focused Blast: a ranged attack, +6 RNG for its range check (FB-b), 5 extra
 -- damage on every result (FB-a, the Smite reading).

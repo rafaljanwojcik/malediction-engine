@@ -482,17 +482,24 @@ describe("S75 verifier -- Trial of Stone reports each swing's OWN result", funct
     end)
 
     it(
-        "V-P5. defender gone before the ally's die resolves: the ally's swing still reports (SYNTHETIC removal)",
+        "V-P5. defender gone before the ally's die resolves: the swing ends as a removal does (SYNTHETIC removal)",
         function()
             board()
             local log = spy_outcomes()
-            Spells.play_spell("player2", "Trial of Stone", { "en", "tg" })
+            local calls = 0
+            Spells.play_spell("player2", "Trial of Stone", { "en", "tg" }, function()
+                calls = calls + 1
+            end)
             assert.are.equal("die_roll", State.pending_decision and State.pending_decision.type, "the ally's die is up")
             -- Synthetic: the defender leaves the battlefield while the die is up.
             State.units.tg = nil
             State.resolve_decision(15)
-            assert.are.equal(1, #log, "the ally's swing resolved an outcome")
-            assert.are.equal("en", log[1].attacker_id)
+            -- AMENDED S258 (owner, 2026-12-16): "any attack is an attack" -- the swing now goes through the
+            -- shared after-roll step (Actions.roll_windows_then), which ends an attack whose target left
+            -- while the die was up, as every other attack does: no result, no outcome (was: 1 outcome, the
+            -- ally's swing resolved against the missing defender). The cast still ends once.
+            assert.are.equal(0, #log, "no outcome for a swing whose target left")
+            assert.are.equal(1, calls, "the cast ended once")
         end
     )
 end)

@@ -5066,6 +5066,148 @@ _resolvers["grant_ap_action"] = function(def, targets, player_key, resolver_done
     end
 end
 
+---S258 (owner, 2026-12-16: "any attack is an attack regardless if its granted"): a spell's own attack,
+---from its declaration to its hit window, in a normal attack's order: the `attack_declared` window (Rush of
+---Salvation, Shifting Winds), Penance, the die, the `after_attack_roll` windows (Brewing Fate, Fortune's
+---Favor; then the attacker's after-roll step), the roll scored, the `hit_scored` window (Disembody).
+---The shared helpers in actions.lua open the windows; with nothing castable each delivers inline.
+---Exactly one of the three continuations runs, once:
+---  k.hit(result, target_id, absorber_id) -- target_id after a redirect; absorber_id a Rush absorber or nil
+---  k.gone() -- a unit left in a window (before the roll or after it): no attack result
+---  k.self_defeated() -- the attacker's own Penance defeated it
+---`k.before_roll(target_id)` (optional) runs once the target is final, before Penance and the die.
+---@param attacker_id string
+---@param target_id string
+---@param attack_type string "melee"|"ranged"
+---@param kind string the attack kind the HUD names
+---@param roll_ctx table Combat.roll_die context (target_card is filled from the final target)
+---@param k table { hit, gone, self_defeated, before_roll? }
+local function _spell_attack(attacker_id, target_id, attack_type, kind, roll_ctx, k)
+    local ended = false
+    local function once(fn)
+        return function(...)
+            if ended then
+                return
+            end
+            ended = true
+            fn(...)
+        end
+    end
+    local hit, gone, self_defeated = once(k.hit), once(k.gone), once(k.self_defeated)
+
+    local function after_declared(tid, absorber_id)
+        if not State.units[attacker_id] or not State.units[tid] then
+            gone()
+            return
+        end
+        if k.before_roll then
+            k.before_roll(tid)
+        end
+        local ctx = {}
+        for key, v in pairs(roll_ctx or {}) do
+            ctx[key] = v
+        end
+        local tu = State.units[tid]
+        if tid ~= target_id or not ctx.target_card then
+            ctx.target_card = tu.card_name or tid
+        end
+        local function on_roll(die, acc_bonus)
+            local opts = (acc_bonus and acc_bonus ~= 0) and { acc_bonus = acc_bonus } or nil
+            local result = Combat.resolve_attack(attacker_id, tid, attack_type, die, opts)
+            if Actions and Actions.hit_scored_then then
+                Actions.hit_scored_then(attacker_id, tid, attack_type, result, nil, function()
+                    hit(result, tid, absorber_id)
+                end)
+            else
+                hit(result, tid, absorber_id)
+            end
+        end
+        local roll_cb
+        if Actions and Actions.roll_windows_then then
+            roll_cb = Actions.roll_windows_then(attacker_id, tid, attack_type, kind, on_roll, function()
+                gone()
+            end)
+        else
+            roll_cb = function(die)
+                on_roll(die, 0)
+            end
+        end
+        Combat.penance_then(attacker_id, tid, attack_type, function()
+            local a = State.units[attacker_id]
+            if not a then
+                gone()
+                return
+            end
+            Combat.roll_die(a.owner, roll_cb, ctx)
+        end, function()
+            self_defeated()
+        end)
+    end
+
+    if Actions and Actions.attack_declared_then then
+        Actions.attack_declared_then(attacker_id, target_id, attack_type, after_declared)
+    else
+        after_declared(target_id, nil)
+    end
+end
+
+---S258: a spell attack's damage with a Rush of Salvation absorber honoured (Actions.apply_attack_damage's
+---rule: the absorber takes the whole figure; a Relentless attacker's damage is not absorbed), keeping the
+---spell's own damage context (Trial of Stone's tally counts an absorb, FAQ p24). The unit that took it is
+---checked for defeat (the attacker credited), then `on_done()`.
+---@param attacker_id string
+---@param target_id string
+---@param absorber_id string|nil
+---@param amount number
+---@param ctx table
+---@param on_done fun()
+local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount, ctx, on_done)
+    local hit_id = target_id
+    local c = ctx
+    local absorber = absorber_id and State.units[absorber_id]
+    if
+        absorber
+        and (amount or 0) > 0
+        and not (Combat.is_relentless and Combat.is_relentless(attacker_id, target_id))
+    then
+        hit_id = absorber_id
+        c = {}
+        for key, v in pairs(ctx or {}) do
+            c[key] = v
+        end
+        local sc = {}
+        for key, v in pairs(type(c.source_context) == "table" and c.source_context or {}) do
+            sc[key] = v
+        end
+        sc.absorbed = true
+        sc.absorbed_for = target_id
+        c.source_context = sc
+        if printToAll then
+            local defender = State.units[target_id]
+            printToAll(
+                string.format(
+                    "%s absorbs %d damage for %s (Rush of Salvation)",
+                    tostring(absorber.card_name or absorber_id),
+                    amount,
+                    tostring((defender and defender.card_name) or target_id)
+                ),
+                { r = 0.6, g = 0.85, b = 1 }
+            )
+        end
+    end
+    if not State.units[hit_id] then
+        on_done()
+        return
+    end
+    Combat.apply_damage(hit_id, amount, c, function()
+        if State.units[hit_id] and Combat.check_defeat(hit_id) then
+            Combat.process_defeat(hit_id, attacker_id, on_done)
+        else
+            on_done()
+        end
+    end)
+end
+
 -- Trial of Stone: ally performs melee vs defender, defender retaliates, compare damage, winner draws
 _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done)
     local ally_id = targets[1]
@@ -5121,166 +5263,183 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- lands and its defeat resolves before the defender rolls; a defender that
     -- hit defeats never swings back (it deals 0 for the comparison). Before S96
     -- both dice were rolled first and a killed defender still hit back.
-    -- S76: Penance, immediately before the ally's d20 (PN-1 / PN-4).
-    Combat.penance_then(ally_id, defender_id, "melee", function()
-        Combat.roll_die(ally.owner, function(die1)
-            local result1 = Combat.resolve_attack(ally_id, defender_id, "melee", die1)
-            -- S126: the comparison counts each side's damage AFTER reduction and
-            -- prevention, an absorb included -- July 2026 FAQ p24, TRIAL OF
-            -- STONE: "When determining the attack with the highest damage, do I
-            -- count the damage before or after it is reduced and/or prevented?
-            -- A: After the damage is reduced/prevented. Follow-up Question: If
-            -- damage is absorbed, does it still count to determine the highest
-            -- damage? A: Yes." Each apply carries its own tally
-            -- (Combat.apply_damage `context.tally`); a side that never swings
-            -- deals 0. Before S126 the RAW result.damage was compared.
-            local ally_tally = { damage = 0 }
-            local defender_tally = { damage = 0 }
-            -- S198: each swing is the swinging unit's damage (`source_unit_id`), so a
-            -- Relentless swinger's damage is not reduced (Combat.is_relentless).
-            -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
-            local ally_ctx =
-                { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id, dealt_for = result1 }
-            local defender_ctx = { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id }
-            local ally_damage = result1.damage
-            -- S75 F2: the swing that rolled second (nil when the defender does not
-            -- swing back), for the outcome fires below.
-            local result2 = nil
+    -- S258 (owner, 2026-12-16: "any attack is an attack"): each swing is an
+    -- attack and opens the target owner's reaction windows (_spell_attack): the
+    -- declared window, then Penance (S76, PN-1 / PN-4), the die, the after-roll
+    -- windows, the hit window. The swing back reverses the roles.
 
-            -- S75 F2: each swing is an attack resolution -> on_attack_outcome
-            -- (Mockery). Fired once BOTH damages and defeats have resolved (the
-            -- same "after the defeat" point as on_attack_resolved), ally's swing
-            -- first. NOT on_attack_resolved: this path never fired it and
-            -- converting an emitter is unruled new behaviour.
-            local function fire_outcomes()
-                Combat.fire_attack_outcome(ally_id, defender_id, "melee", result1, false)
-                Combat.fire_attack_outcome(defender_id, ally_id, "melee", result2, false)
-            end
+    -- S126: the comparison counts each side's damage AFTER reduction and
+    -- prevention, an absorb included -- July 2026 FAQ p24, TRIAL OF
+    -- STONE: "When determining the attack with the highest damage, do I
+    -- count the damage before or after it is reduced and/or prevented?
+    -- A: After the damage is reduced/prevented. Follow-up Question: If
+    -- damage is absorbed, does it still count to determine the highest
+    -- damage? A: Yes." Each apply carries its own tally
+    -- (Combat.apply_damage `context.tally`); a side that never swings
+    -- deals 0. Before S126 the RAW result.damage was compared. S258: a Rush
+    -- of Salvation absorber's damage is tallied too (_spell_attack_damage).
+    local ally_tally = { damage = 0 }
+    local defender_tally = { damage = 0 }
+    -- S198: each swing is the swinging unit's damage (`source_unit_id`), so a
+    -- Relentless swinger's damage is not reduced (Combat.is_relentless).
+    -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
+    local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id }
+    local defender_ctx = { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id }
+    -- The two swings' results (nil for a swing that never rolled).
+    local result1 = nil
+    local result2 = nil
 
-            -- The comparison and the draw: the higher damage dealer's owner draws,
-            -- a tie draws nothing. Every draw goes through Phases.draw_card so the
-            -- REAL card leaves the deck box too (S40 / CA-46).
-            local function do_draws(_defender_raw)
-                fire_outcomes()
-                local ally_dealt = ally_tally.damage
-                local defender_damage = defender_tally.damage
-                if ally_dealt > defender_damage then
-                    if Phases and Phases.draw_card then
-                        Phases.draw_card(player_key)
-                    end
-                elseif defender_damage > ally_dealt then
-                    if defender_owner and Phases and Phases.draw_card then
-                        Phases.draw_card(defender_owner)
-                    end
-                end
-                resolver_done()
-            end
+    -- S258: the cast hands back once, whichever path ends it.
+    local handed_back = false
+    local function hand_back()
+        if handed_back then
+            return
+        end
+        handed_back = true
+        if resolver_done then
+            resolver_done()
+        end
+    end
 
-            -- The defender's swing back has landed (or never happened): apply it to
-            -- the ally with its own killer credit. The on_complete lets a deferred
-            -- Persist prompt resolve before the chain advances.
-            -- S146 R3 (owner ruling 2026-11-17): each of the two attacks is a
-            -- card attack, not a retaliation, so the attacked unit's
-            -- Counterattack / Riposte answers it after its damage and defeat
-            -- (Templates.answer_card_attack). Order: the ally's attack, its
-            -- answer, the defender's attack (if both still stand), its answer,
-            -- then the comparison. The answers' damage is not either attack's,
-            -- so it stays out of the comparison (open for the owner).
-            local function answer_then(a_id, d_id, res, after)
-                if Templates and Templates.answer_card_attack then
-                    Templates.answer_card_attack(a_id, d_id, res, after)
-                else
-                    after()
-                end
-            end
+    -- S75 F2: each swing is an attack resolution -> on_attack_outcome
+    -- (Mockery). Fired once BOTH damages and defeats have resolved (the
+    -- same "after the defeat" point as on_attack_resolved), ally's swing
+    -- first. NOT on_attack_resolved: this path never fired it and
+    -- converting an emitter is unruled new behaviour.
+    local function fire_outcomes()
+        Combat.fire_attack_outcome(ally_id, defender_id, "melee", result1, false)
+        Combat.fire_attack_outcome(defender_id, ally_id, "melee", result2, false)
+    end
 
-            local function damage_ally(defender_damage)
-                local function answered()
-                    answer_then(defender_id, ally_id, result2, function()
-                        do_draws(defender_damage)
-                    end)
-                end
-                if State.units[ally_id] then
-                    Combat.apply_damage(ally_id, defender_damage, defender_ctx, function()
-                        if State.units[ally_id] and Combat.check_defeat(ally_id) then
-                            Combat.process_defeat(ally_id, defender_id, answered)
-                        else
-                            answered()
-                        end
-                    end)
-                else
-                    do_draws(defender_damage)
-                end
+    -- The comparison and the draw: the higher damage dealer's owner draws,
+    -- a tie draws nothing. Every draw goes through Phases.draw_card so the
+    -- REAL card leaves the deck box too (S40 / CA-46).
+    local function do_draws()
+        if handed_back then
+            return
+        end
+        fire_outcomes()
+        local ally_dealt = ally_tally.damage
+        local defender_damage = defender_tally.damage
+        if ally_dealt > defender_damage then
+            if Phases and Phases.draw_card then
+                Phases.draw_card(player_key)
             end
+        elseif defender_damage > ally_dealt then
+            if defender_owner and Phases and Phases.draw_card then
+                Phases.draw_card(defender_owner)
+            end
+        end
+        hand_back()
+    end
 
-            -- Then the defender performs its melee attack against the ally -- only
-            -- if both are still on the table after the ally's hit.
-            local function defender_swing()
-                local defender = State.units[defender_id]
-                if not defender or not State.units[ally_id] then
-                    do_draws(0)
-                    return
-                end
-                -- S52 CA-27 (§5): a defender with no printed melee stats cannot
-                -- swing back. No die is raised on its seat; it deals 0.
-                if Combat.has_melee_stats and not Combat.has_melee_stats(defender_id) then
-                    printToAll(
-                        "[Trial of Stone] "
-                            .. tostring(defender.card_name or defender_id)
-                            .. " cannot retaliate (no melee stats)",
-                        _REFUSE_COLOR
-                    )
-                    do_draws(0)
-                    return
-                end
-                -- S76: the swing back is the DEFENDER's attack (PN-4: a retaliation
-                -- counts) -- its own Penance, immediately before its d20.
-                Combat.penance_then(defender_id, ally_id, "melee", function()
-                    Combat.roll_die(defender.owner, function(die2)
-                        result2 = Combat.resolve_attack(defender_id, ally_id, "melee", die2)
-                        defender_ctx.dealt_for = result2
-                        damage_ally(result2.damage)
-                    end, {
-                        reason = "trial_of_stone",
-                        attack_type = "melee",
-                        attacker_card = defender.card_name or defender_id,
-                        target_card = ally and ally.card_name or ally_id,
-                    })
-                end, function()
-                    -- S76 FM-3: the DEFENDER's own Penance defeated it before its
-                    -- swing back -- it never swings and deals 0.
-                    do_draws(0)
-                end)
-            end
+    -- S146 R3 (owner ruling 2026-11-17): each of the two attacks is a
+    -- card attack, not a retaliation, so the attacked unit's
+    -- Counterattack / Riposte answers it after its damage and defeat
+    -- (Templates.answer_card_attack). Order: the ally's attack, its
+    -- answer, the defender's attack (if both still stand), its answer,
+    -- then the comparison. The answers' damage is not either attack's,
+    -- so it stays out of the comparison (open for the owner).
+    local function answer_then(a_id, d_id, res, after)
+        if Templates and Templates.answer_card_attack then
+            Templates.answer_card_attack(a_id, d_id, res, after)
+        else
+            after()
+        end
+    end
 
-            -- The ally's hit lands first, with the ally's killer credit.
-            -- S146 R3: then the defender's answer, then its swing back.
-            local function answered_then_swing()
-                answer_then(ally_id, defender_id, result1, defender_swing)
+    -- The defender's swing back has landed: apply it to the ally (or a Rush
+    -- absorber) with its own killer credit. The on_complete lets a deferred
+    -- Persist prompt resolve before the chain advances.
+    local function damage_ally(amount, absorber_id)
+        local function answered()
+            answer_then(defender_id, ally_id, result2, do_draws)
+        end
+        if State.units[ally_id] then
+            _spell_attack_damage(defender_id, ally_id, absorber_id, amount, defender_ctx, answered)
+        else
+            do_draws()
+        end
+    end
+
+    -- Then the defender performs its melee attack against the ally -- only
+    -- if both are still on the table after the ally's hit.
+    local function defender_swing()
+        local defender = State.units[defender_id]
+        if not defender or not State.units[ally_id] then
+            do_draws()
+            return
+        end
+        -- S52 CA-27 (§5): a defender with no printed melee stats cannot
+        -- swing back. No die is raised on its seat; it deals 0.
+        if Combat.has_melee_stats and not Combat.has_melee_stats(defender_id) then
+            printToAll(
+                "[Trial of Stone] "
+                    .. tostring(defender.card_name or defender_id)
+                    .. " cannot retaliate (no melee stats)",
+                _REFUSE_COLOR
+            )
+            do_draws()
+            return
+        end
+        -- S76: the swing back is the DEFENDER's attack (PN-4: a retaliation
+        -- counts) -- its own Penance, immediately before its d20. S258: its own
+        -- windows, the caster's seat answering them.
+        local ally_now = State.units[ally_id]
+        _spell_attack(defender_id, ally_id, "melee", "Trial of Stone attack", {
+            reason = "trial_of_stone",
+            attack_type = "melee",
+            attacker_card = defender.card_name or defender_id,
+            target_card = ally_now and ally_now.card_name or ally_id,
+        }, {
+            hit = function(res, _tid, absorber_id)
+                result2 = res
+                defender_ctx.dealt_for = res
+                damage_ally(res.damage, absorber_id)
+            end,
+            -- a unit left in a window: the swing back deals 0
+            gone = do_draws,
+            -- S76 FM-3: the DEFENDER's own Penance defeated it before its
+            -- swing back -- it never swings and deals 0.
+            self_defeated = do_draws,
+        })
+    end
+
+    -- The ally's hit lands first, with the ally's killer credit.
+    -- S146 R3: then the defender's answer, then its swing back.
+    local function answered_then_swing()
+        answer_then(ally_id, defender_id, result1, defender_swing)
+    end
+    _spell_attack(ally_id, defender_id, "melee", "Trial of Stone attack", {
+        reason = "trial_of_stone",
+        attack_type = "melee",
+        attacker_card = ally and ally.card_name or ally_id,
+        target_card = defender_start and defender_start.card_name or defender_id,
+    }, {
+        hit = function(res, tid, absorber_id)
+            -- the defender is the unit attacked (a redirect cannot reach a
+            -- melee attack today; kept for the rule's sake)
+            if tid ~= defender_id then
+                defender_id = tid
+                defender_ctx.source_unit_id = tid
+                defender_owner = State.units[tid] and State.units[tid].owner or defender_owner
             end
+            result1 = res
+            ally_ctx.dealt_for = res
             if State.units[defender_id] then
-                Combat.apply_damage(defender_id, ally_damage, ally_ctx, function()
-                    if State.units[defender_id] and Combat.check_defeat(defender_id) then
-                        Combat.process_defeat(defender_id, ally_id, answered_then_swing)
-                    else
-                        answered_then_swing()
-                    end
-                end)
+                _spell_attack_damage(ally_id, defender_id, absorber_id, res.damage, ally_ctx, answered_then_swing)
             else
                 defender_swing()
             end
-        end, {
-            reason = "trial_of_stone",
-            attack_type = "melee",
-            attacker_card = ally and ally.card_name or ally_id,
-            target_card = defender_start and defender_start.card_name or defender_id,
-        })
-    end, function()
+        end,
+        -- a unit left in a window: no swing, no swing back; 0 against 0, nobody
+        -- draws (the cast happened, nothing is refunded)
+        gone = do_draws,
         -- S76 FM-3: the ally's own Penance defeated it before its swing -- no
         -- swing, so no swing back and no comparison: nobody draws, nothing is
         -- refunded (the cast happened).
-        resolver_done()
-    end)
+        self_defeated = hand_back,
+    })
     return true
 end
 
@@ -5321,23 +5480,76 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
         return
     end
 
-    -- Register +2 POW modifier
+    -- +2 POW, registered once the target is final (below), dropped on every path.
     local pow_source = "rebounding_pow:" .. ally_id
-    -- pow_mod, never both pows: a crit is pow_hit + pow_graze + pow_mod,
-    -- so +2 on each pow gave a crit +4 (R-S52-5, S53). (S178 round 3: a named
-    -- handler the agent bridge's mirror registers again.)
-    Events.on_recipe("on_compute_stat", "stat_add", { ally_id, "pow_mod", 2 }, { source_id = pow_source, priority = 3 })
+    local pow_on = false
+    local function drop_pow()
+        if pow_on then
+            pow_on = false
+            Events.off(pow_source)
+        end
+    end
 
     local ally = State.units[ally_id]
     local target_unit = State.units[target_id]
-    -- S76: Penance, immediately before the throw's d20 (PN-1 / PN-4).
-    Combat.penance_then(ally_id, target_id, "ranged", function()
-        Combat.roll_die(ally.owner, function(die_value)
-            local result = Combat.resolve_attack(ally_id, target_id, "ranged", die_value)
-            -- The POW boost is only needed for the attack roll (already consumed by
-            -- resolve_attack); drop it before damage so it can't leak across the
-            -- deferred Persist window.
-            Events.off(pow_source)
+
+    local function _return_item()
+        -- S131 (item 1): an Amulet of Vigor thrown and returned takes its
+        -- +HP with it (RB p27 "Health: A unit's health is their [HP]
+        -- minus the damage they have suffered"), which can defeat the
+        -- thrower. The defeat is judged after the return and the spell's
+        -- tail runs from ITS completion, never beside an unfinished one.
+        EffectRegistry.hold_hp_defeats()
+        if attachment_name and State.units[ally_id] then
+            -- S43 / CA-50: the item goes back to its owner's HAND, so this
+            -- is a `returned`, never a destroy -- a Hammerhaft seat must not
+            -- be paid echo for a throw it gets the item back from.
+            -- S126: only an item STILL equipped comes back. FAQ p34, WILL
+            -- OF THE FORGE + REBOUNDING THROW: "If I do destroy the item,
+            -- does it return to my hand? A: No."
+            local back = EffectRegistry.unequip_attachment(ally_id, attachment_name, nil, { reason = "returned" })
+            if back then
+                table.insert(State.players[player_key].hand, attachment_name)
+            end
+        end
+        EffectRegistry.release_hp_defeats(function()
+            if resolver_done then
+                resolver_done()
+            end
+        end)
+    end
+
+    -- S258 (owner, 2026-12-16: "any attack is an attack"): the throw opens the
+    -- target owner's reaction windows (_spell_attack): the declared window
+    -- (Rush of Salvation absorbs; Shifting Winds redirects it -- a ranged
+    -- attack -- and the throw goes on against the new target, the 6 inches not
+    -- re-checked, FAQ p23), then Penance (S76, PN-1 / PN-4), the die, the
+    -- after-roll windows, the hit window. The card returns the item "After
+    -- resolving the attack", whoever it hit, so a redirect changes only the
+    -- target.
+    _spell_attack(ally_id, target_id, "ranged", "Rebounding Throw attack", {
+        reason = "rebounding_throw",
+        attack_type = "ranged",
+        attacker_card = ally and ally.card_name or ally_id,
+        target_card = target_unit and target_unit.card_name or target_id,
+    }, {
+        before_roll = function()
+            -- pow_mod, never both pows: a crit is pow_hit + pow_graze + pow_mod,
+            -- so +2 on each pow gave a crit +4 (R-S52-5, S53). (S178 round 3: a named
+            -- handler the agent bridge's mirror registers again.)
+            Events.on_recipe(
+                "on_compute_stat",
+                "stat_add",
+                { ally_id, "pow_mod", 2 },
+                { source_id = pow_source, priority = 3 }
+            )
+            pow_on = true
+        end,
+        hit = function(result, tid, absorber_id)
+            -- The POW boost is only needed for the attack roll and the hit
+            -- window's graze (Disembody); drop it before damage so it can't
+            -- leak across the deferred Persist window.
+            drop_pow()
 
             -- Damage, then return the attachment (post-damage side effect) in the
             -- on_complete so a deferred Persist prompt resolves first.
@@ -5351,56 +5563,38 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
                 source_unit_id = ally_id,
                 source_context = { rebounding_throw = true, attack = result, attack_type = "ranged" },
             }
-            local function _return_item()
-                -- S131 (item 1): an Amulet of Vigor thrown and returned takes its
-                -- +HP with it (RB p27 "Health: A unit's health is their [HP]
-                -- minus the damage they have suffered"), which can defeat the
-                -- thrower. The defeat is judged after the return and the spell's
-                -- tail runs from ITS completion, never beside an unfinished one.
-                EffectRegistry.hold_hp_defeats()
-                if attachment_name and State.units[ally_id] then
-                    -- S43 / CA-50: the item goes back to its owner's HAND, so this
-                    -- is a `returned`, never a destroy -- a Hammerhaft seat must not
-                    -- be paid echo for a throw it gets the item back from.
-                    -- S126: only an item STILL equipped comes back. FAQ p34, WILL
-                    -- OF THE FORGE + REBOUNDING THROW: "If I do destroy the item,
-                    -- does it return to my hand? A: No."
-                    local back =
-                        EffectRegistry.unequip_attachment(ally_id, attachment_name, nil, { reason = "returned" })
-                    if back then
-                        table.insert(State.players[player_key].hand, attachment_name)
-                    end
-                end
-                EffectRegistry.release_hp_defeats(resolver_done)
-            end
-            Combat.apply_damage_seq({ target_id }, result.damage, throw_ctx, ally_id, function()
+            _spell_attack_damage(ally_id, tid, absorber_id, result.damage, throw_ctx, function()
                 -- S75 F2: the throw is a ranged attack the ally resolves ->
                 -- on_attack_outcome (Repelled pushes, Mockery reads a graze),
                 -- after the damage and any defeat. NOT on_attack_resolved (an
                 -- unruled emitter conversion).
-                Combat.fire_attack_outcome(ally_id, target_id, "ranged", result, false)
+                Combat.fire_attack_outcome(ally_id, tid, "ranged", result, false)
                 -- S146 R3 (owner ruling 2026-11-17): the target's Counterattack /
                 -- Riposte answers the throw (within its melee reach), before the
                 -- item comes back.
                 if Templates and Templates.answer_card_attack then
-                    Templates.answer_card_attack(ally_id, target_id, result, _return_item)
+                    Templates.answer_card_attack(ally_id, tid, result, _return_item)
                 else
                     _return_item()
                 end
             end)
-        end, {
-            reason = "rebounding_throw",
-            attack_type = "ranged",
-            attacker_card = ally and ally.card_name or ally_id,
-            target_card = target_unit and target_unit.card_name or target_id,
-        })
-    end, function()
+        end,
+        -- S258: a unit left in a window -- no throw lands; the spell's last step
+        -- still runs (the item comes back to a thrower still standing).
+        gone = function()
+            drop_pow()
+            _return_item()
+        end,
         -- S76 FM-4: the thrower's own Penance defeated it -- no throw. The +2 POW
         -- handler must not leak; the item is not returned (the defeat already
         -- discarded it); the cast happened, so nothing is refunded.
-        Events.off(pow_source)
-        resolver_done()
-    end)
+        self_defeated = function()
+            drop_pow()
+            if resolver_done then
+                resolver_done()
+            end
+        end,
+    })
     return true
 end
 
