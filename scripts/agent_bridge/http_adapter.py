@@ -356,6 +356,8 @@ class HttpAdapter(GameAdapter):
         """Lines for the agent's next reply (pairing codes, connections, a switch, a long wait); drained."""
         with self.cv:
             out, self.notes = self.notes, []
+            # S256 fix round: a bot note read here is told; an answer's error can no longer take it back
+            self.bot_notes = {}
         return out
 
     def connected(self) -> bool:
@@ -1243,11 +1245,13 @@ class HttpAdapter(GameAdapter):
 
     def _drop_bot_note(self, dec_id) -> None:
         """S256 (under cv): the agent is told by its answer's error that the bot took `dec_id`: the note of it, if
-        still unread, goes (told once)."""
+        still unread, goes (told once). By identity: another note with the same text stays."""
         for key, note in list(self.bot_notes.items()):
             if key[0] == self.link_epoch and str(key[1]) == str(dec_id):
-                with contextlib.suppress(ValueError):
-                    self.notes.remove(note)
+                for i, n in enumerate(self.notes):
+                    if n is note:
+                        del self.notes[i]
+                        break
                 del self.bot_notes[key]
 
     def answer(

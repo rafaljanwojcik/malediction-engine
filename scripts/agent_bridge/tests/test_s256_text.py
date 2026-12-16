@@ -115,6 +115,39 @@ class TestBotTookTheDecision(unittest.TestCase):
         self.bot(did=8, mirror_off=True, paused=True)
         self.assertFalse([n for n in self.ad.notices() if "took a decision of your seat" in n])
 
+    def test_a_refused_ack_drops_the_note_too(self):
+        # the answer was sent; the mod refused it because its bot had taken the decision: told once, by the error
+        self.call(
+            "/decision", {"game_id": "g123456", "status": "decision", "id": 9, "gen": 1, "options": [{"code": "1"}]}
+        )
+        with self.ad.cv:
+            self.ad._decision_locked()
+        self.bot(did=9)
+        ans = {"item": {}, "seq": 1, "served": True, "ack": False, "reason": "x", "lost": False, "caller": True}
+        with self.ad.cv:
+            r = self.ad._await_answer(ans, 9, "label", self.ad.posts, 0.0)
+        self.assertTrue(r.get("bot_decided"), r)
+        self.assertFalse([n for n in self.ad.notices() if "built-in bot" in n], "told once, by the error")
+
+    def test_a_read_note_is_forgotten_and_an_equal_newer_one_stays(self):
+        self.bot(did=7)
+        self.assertTrue([n for n in self.ad.notices() if "built-in bot" in n])
+        self.assertEqual(self.ad.bot_notes, {}, "read notes are not kept all game")
+        self.bot(did=8)  # the same text, a newer decision
+        with self.ad.cv:
+            self.ad._drop_bot_note(7)  # an answer to the older one, already told
+        self.assertEqual(len([n for n in self.ad.notices() if "built-in bot" in n]), 1)
+
+    def test_two_unread_equal_notes_lose_only_the_answered_one(self):
+        self.bot(did=7)
+        self.bot(did=8)
+        with self.ad.cv:
+            self.ad._drop_bot_note(8)
+            self.assertEqual(list(self.ad.bot_notes), [(self.ad.link_epoch, 7, 1)])
+            left = [n for n in self.ad.notes if "built-in bot" in n]
+            self.assertEqual(len(left), 1)
+            self.assertIs(left[0], self.ad.bot_notes[(self.ad.link_epoch, 7, 1)], "decision 7's own note stays")
+
 
 class TestHuskLeaveStop(unittest.TestCase):
     WARN = 'M1 leaves husk_6\'s 1" (0.5" -> 2.3"): it no longer denies or claims it from there'
@@ -138,6 +171,28 @@ class TestHuskLeaveStop(unittest.TestCase):
         out = c.act(["move toward E1!"])
         self.assertEqual(ad.answers[0][2], {"action": "move", "destination": [1.0, 1.1, 2.0]})
         self.assertIn("WARNING: M1 leaves husk_6's 1\"", out)
+
+    def test_a_denier_stop_naming_husk_12_does_not_cover_husk_1(self):
+        q = {"warning": self.WARN.replace("husk_6", "husk_1"), "denier_stop": "M1 is husk_12's last denier"}
+        self.assertEqual(len(Core._husk_leave(q)), 1)
+        q["denier_stop"] = {"text": "M1 is husk_1's last denier"}
+        self.assertEqual(Core._husk_leave(q), [])
+
+    def test_a_typed_move_stops_too(self):
+        c, ad = core_at(menu(1), check_move={"valid": True, "warning": self.WARN})
+        out = c.act(["move 1,2"])
+        self.assertIn("STOPPED at step 1", out)
+        self.assertIn("leaves husk_6's 1\"", out)
+        self.assertEqual(ad.answers, [])
+        out = c.act(["move 1,2!"])
+        self.assertEqual(len(ad.answers), 1, "sent as written")
+        self.assertIn("WARNING: M1 leaves husk_6's 1\"", out)
+
+    def test_a_typed_shift_stops_too(self):
+        c, ad = core_at(menu(1), check_move={"valid": True, "warning": self.WARN})
+        out = c.act(["shift 1,2"])
+        self.assertIn("leaves husk_6's 1\"", out)
+        self.assertEqual(ad.answers, [])
 
     def test_other_warnings_do_not_stop(self):
         w = 'M1 ends within 3" of your Death Throes M2: 2 to it if M2 is defeated (hp 5)'

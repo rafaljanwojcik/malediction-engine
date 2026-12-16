@@ -1502,11 +1502,13 @@ do
     ---Try candidate destinations (in order) with the engine's own move check, its path search included; the first
     ---legal one without Hazardous damage wins unless a hazardous one is clearly better (`better(a, b)`).
     local function first_legal(uid, cands, cap, accept)
-        local best_h, reason, tries = nil, nil, 0
-        for _, q in ipairs(cands) do
+        -- (S256 fix round) third return: how many candidates were looked at (the rest were past the cap)
+        local best_h, reason, tries, looked = nil, nil, 0, 0
+        for i, q in ipairs(cands) do
             if tries >= cap then
                 break
             end
+            looked = i
             local u = State.units[uid]
             local dest = { q[1], (u.position[2] or u.position.y or 1.1), q[2] }
             local ok, v, legal, why = true, nil, false, nil
@@ -1545,7 +1547,7 @@ do
                 reason = coded(why)
             end
         end
-        return best_h, reason
+        return best_h, reason, looked
     end
 
     ---The legal point nearest (tx, tz) that `uid` can move to this activation (at most `max` inches, default its
@@ -2217,11 +2219,22 @@ do
         if not route then
             local res = AB.toward_straight(uid, tx, tz, max, stop, opts)
             local ob = AB.own_blockers(uid, tx, tz, stop, nil)
-            -- S256 (probe 9): the goal has legal end points and the search proved no way to them within its bound: a
-            -- straight move only walks into a dead end. No closer point, unless the straight point reaches the goal
-            -- itself (a gap the lattice did not see). A goal with no legal end point (off the board, a retreat
-            -- direction) keeps the straight estimate.
-            if rwhy == "no path" and goal_open and not (res.x and (tonumber(res.left) or 99) <= 0.05) then
+            -- S256 (probe 9): the goal has legal end points and the search found no way to them within its bound: a
+            -- straight move into a dead end is no move toward it. But the lattice misses gaps narrower than it sees
+            -- (the chord check below): the straight point is kept when it reaches the goal, or when a route runs on
+            -- from it. A goal with no legal end point (off the board, a retreat direction) keeps the straight estimate.
+            local keep = not (rwhy == "no path" and goal_open)
+            if not keep and res.x then
+                keep = (tonumber(res.left) or 99) <= 0.05
+                if not keep then
+                    local old = u.position
+                    probe_put(u, { res.x, y, res.z })
+                    local okr, r2 = pcall(AB.route, uid, tx, tz, stop)
+                    u.position = old
+                    keep = okr and r2 ~= nil
+                end
+            end
+            if not keep then
                 return {
                     no_closer = true,
                     error = "no route reaches it from here" .. (ob and ("; " .. ob.text) or ""),
@@ -3075,6 +3088,10 @@ do
     function AB.attack_spot(uid, eid, kind, reach, spd, ux, uz, ex, ez, ru, re)
         local e = State.units[eid]
         local cands, seen = {}, {}
+        -- (S256 fix round) a point in the move and range lens refused for a terrain obstacle or line of effect: the
+        -- line pass below runs only then (a sliver between those points); never when the lens is empty or every
+        -- point was refused by the engine's checks
+        local lens_blocked = false
         local function add(px, pz)
             local key = string.format("%.1f,%.1f", px, pz)
             if seen[key] then
@@ -3091,9 +3108,10 @@ do
                 return
             end
             if not loe({ px, 1.1, pz }, e.position, re) then
+                lens_blocked = true
                 return
             end
-            local q = { px, pz, dd }
+            local q = { px, pz, dd, key = key }
             -- (live_setup_g1, fault 3) a base on a terrain obstacle: the move check's own first refusal
             -- (Movement.base_obstacle_reason, the clause validate_move reads), known without a path search, so it
             -- never takes one of first_legal's capped engine checks (a piece across the near side of the move took
@@ -3101,8 +3119,16 @@ do
             local okt, ob = pcall(Movement.base_obstacle_reason, { px, 1.1, pz }, ru)
             if okt and ob then
                 q.pre = "destination " .. ob
+                lens_blocked = true
             end
             cands[#cands + 1] = q
+        end
+        -- the candidates past a pass's cap were never checked: the line pass may add them again
+        local unchecked = {}
+        local function past_cap(list, looked)
+            for i = (looked or 0) + 1, #list do
+                unchecked[#unchecked + 1] = list[i].key
+            end
         end
         local function by_move(a, b)
             return a[3] < b[3]
@@ -3127,10 +3153,11 @@ do
             r = r + 1
         end
         table.sort(cands, by_move)
-        local hit, why = first_legal(uid, cands, 40, accept)
+        local hit, why, looked1 = first_legal(uid, cands, 40, accept)
         if hit then
             return hit, why
         end
+        past_cap(cands, looked1)
         -- (live_setup_g1, fault 3) none: the move disk again in half-inch rings half an inch apart, and its rim (a
         -- legal corner past an obstacle fell between the 1" points); only the points not tried above
         cands = {}
@@ -3149,35 +3176,54 @@ do
             add(ux + math.cos(a) * Movement.to_tts(spd), uz + math.sin(a) * Movement.to_tts(spd))
         end
         table.sort(cands, by_move)
-        local hit2, why2 = first_legal(uid, cands, 40, accept)
+        local hit2, why2, looked2 = first_legal(uid, cands, 40, accept)
         if hit2 then
             return hit2, why or why2
         end
-        -- S256 (probe 8: every grid point in the move and range lens lay on the obstacle, the legal sliver between
-        -- them): points along the straight line toward the target, 0.25" apart from where the attack range is first
-        -- reached to 3" past it (within the move), each with side offsets up to 1.5", least move first. Bound: at
-        -- most 13 x 13 points through the cheap filters above, 24 engine move checks.
+        -- S256 (probe 8): the line pass (AB.spot_line_points), only when a point in the lens was refused for a
+        -- terrain obstacle or line of effect (S256 fix round: the common no-spot case, every point too far or none,
+        -- no longer pays for it). Bound: at most 13 x 13 points through the cheap filters, 24 engine move checks.
+        if not lens_blocked then
+            return nil, why or why2
+        end
+        past_cap(cands, looked2)
+        -- a point past an earlier cap was never checked: forget it was seen, so the line pass can try it
+        for _, key in ipairs(unchecked) do
+            seen[key] = nil
+        end
         cands = {}
-        local dtts = math.sqrt((ex - ux) ^ 2 + (ez - uz) ^ 2)
-        if dtts > 1e-6 then
-            local dx, dz = (ex - ux) / dtts, (ez - uz) / dtts
-            local s0 = math.max(0.25, Movement.to_inches(dtts) - (ru + re + reach - 0.05))
-            local s1 = math.min(spd, s0 + 3)
-            local s = s0
-            while s <= s1 + 1e-6 do
-                for k = 0, 12 do
-                    local off = (k % 2 == 1 and 1 or -1) * math.ceil(k / 2) * 0.25
-                    add(
-                        ux + dx * Movement.to_tts(s) - dz * Movement.to_tts(off),
-                        uz + dz * Movement.to_tts(s) + dx * Movement.to_tts(off)
-                    )
-                end
-                s = s + 0.25
-            end
+        for _, p in ipairs(AB.spot_line_points(reach, spd, ux, uz, ex, ez, ru, re)) do
+            add(p[1], p[2])
         end
         table.sort(cands, by_move)
         local hit3, why3 = first_legal(uid, cands, 24, accept)
         return hit3, why or why2 or why3
+    end
+
+    ---S256 (probe 8: every grid point in the move and range lens lay on the obstacle, the legal sliver between them):
+    ---points along the straight line toward the target, 0.25" apart from where the attack range is first reached to
+    ---3" past it (within the move), each with side offsets up to 1.5": { {x, z} ... }.
+    function AB.spot_line_points(reach, spd, ux, uz, ex, ez, ru, re)
+        local out = {}
+        local dtts = math.sqrt((ex - ux) ^ 2 + (ez - uz) ^ 2)
+        if dtts <= 1e-6 then
+            return out
+        end
+        local dx, dz = (ex - ux) / dtts, (ez - uz) / dtts
+        local s0 = math.max(0.25, Movement.to_inches(dtts) - (ru + re + reach - 0.05))
+        local s1 = math.min(spd, s0 + 3)
+        local s = s0
+        while s <= s1 + 1e-6 do
+            for k = 0, 12 do
+                local off = (k % 2 == 1 and 1 or -1) * math.ceil(k / 2) * 0.25
+                out[#out + 1] = {
+                    ux + dx * Movement.to_tts(s) - dz * Movement.to_tts(off),
+                    uz + dz * Movement.to_tts(s) + dx * Movement.to_tts(off),
+                }
+            end
+            s = s + 0.25
+        end
+        return out
     end
 
     ---A legal spot from which `uid` can attack `eid` this activation: the move passes the engine's move check (path
@@ -10873,6 +10919,17 @@ do
     ---Divine Retribution), from AB.damage_mods: the discard to prevent up to 3, and the attack back a fully prevented
     ---attack gives. nil when Andravon's Protection does not apply (no card in hand, a Relentless attacker).
     function AB.andravon_note(t, attacker_id)
+        -- (S256 fix round) the cheap conditions first, as AB.damage_mods reads them: no Andravon's Protection on the
+        -- target's side, or no card in that hand, and the whole modifier list is not built for every row
+        local tu = State.units[t]
+        if not tu then
+            return nil
+        end
+        if
+            #((State.players[tu.owner] or {}).hand or {}) == 0 or not AB.has_legacy(tu.owner, "Andravon's Protection")
+        then
+            return nil
+        end
         local ap, dr = nil, nil
         for _, m in ipairs(AB.damage_mods(t, attacker_id)) do
             local open = not tostring(m.note):find("^not available")
@@ -26933,10 +26990,16 @@ do
             return
         end
         local t, own = AV.deck_discard_line(p)
-        if t and own then
-            -- S256: the discarding seat reads its own wording (AV.journal_events: own_text)
-            AV.journal_note(p.player_key, "result", t)
-            J.lines[#J.lines].own_text = own
+        local pk = p.player_key
+        if t and own and (pk == "player1" or pk == "player2") then
+            -- S256 fix round: every Enforce Balance discard is the same public line, noted as the seat's own action
+            -- (the seat does not read it back); the seat's own wording goes through its private list, which a
+            -- capture for the other seat drops. Never a field on the shared line: the journal ships to both seats.
+            AV.journal_note(pk, "action", t)
+            AV.private = AV.private or { player1 = {}, player2 = {} }
+            AV.private[pk] = AV.private[pk] or {}
+            local list = AV.private[pk]
+            list[#list + 1] = "[private " .. pk .. "] " .. own
         elseif t then
             AV.journal_note(nil, "result", t)
         end
@@ -27144,7 +27207,7 @@ do
                 end
             elseif not (own and (ln.kind == "decision" or ln.kind == "action")) then
                 local indent = (head ~= nil and ln.act == head) and "  " or ""
-                out[#out + 1] = render(indent .. ((own and ln.own_text) or ln.text))
+                out[#out + 1] = render(indent .. ln.text)
             end
         end
         AV.C.me = saved

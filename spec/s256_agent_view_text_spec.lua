@@ -9,6 +9,9 @@
 --   7  heals in EVENTS
 --   8  Andravon's Protection + Divine Retribution on an attack / charge row
 --   9  ONE DEFEAT counts the seat's own -10 when the unit it names is the seat's own relic carrier
+-- The "(fix round)" cases: the review of S256 (the no-choice wording kept out of the caster's capture; the straight
+-- move through a gap the lattice missed; the attack-spot line pass gated and its unchecked points; the hazard and
+-- chord branches; Andravon's cheap checks).
 --
 -- Card texts for item 8 (lua/cards.lua: CARD_DB["Andravon"] lists the two skills, SKILL_DB holds the text):
 --   Andravon's Protection: "Whenever a source would deal damage to an ally you own, you may discard a card to
@@ -153,6 +156,88 @@ describe("S256 agent view text", function()
         assert.are.equal("ranged", plan.kind)
     end)
 
+    -- fix round: the line pass of AB.attack_spot (a shooter M at the origin, E 8 away, reach 8, speed 6)
+    local function spot_board(with_piece)
+        fresh(3)
+        if with_piece then
+            local p = { { 1.0, -0.8 }, { 2.8, -0.8 }, { 2.8, 0.8 }, { 1.0, 0.8 } }
+            Terrain.register_terrain({
+                guid = "ob",
+                card_name = "Astarian Pathways",
+                position = { 1.9, 0, 0 },
+                footprint = Geometry.make_footprint({ p }, { 1.9, 0 }, 0),
+                regions = { { kind = "short", polygon = p } },
+                skills = {},
+            })
+        end
+        card_unit("M", "player1", { 0, 1, 0 }, "Cabra Mauler")
+        card_unit("E", "player2", { 8, 1, 0 }, "Cabra Mauler")
+        local AV = view("player1")
+        local calls = { line = 0 }
+        local real_line = AV.spot_line_points
+        AV.spot_line_points = function(...)
+            calls.line = calls.line + 1
+            return real_line(...)
+        end
+        local ru = Movement.base_radius_of(State.units.M)
+        local re = Movement.base_radius_of(State.units.E)
+        local function spot()
+            return AV.attack_spot("M", "E", "ranged", 8, 6, 0, 0, 8, 0, ru, re)
+        end
+        return AV, calls, spot
+    end
+
+    it("item 1 (fix round): no line pass when nothing in the lens met an obstacle or a blocked line", function()
+        local AV, calls, spot = spot_board(false)
+        local _ = AV
+        Movement.validate_move = function()
+            return { valid = false, reason = "a test refusal" }
+        end
+        assert.is_nil((spot()))
+        assert.are.equal(0, calls.line)
+    end)
+
+    it("item 1 (fix round): a lens point refused for line of effect opens the line pass", function()
+        local _, calls, spot = spot_board(false)
+        -- a tall wall in front of E, past the move: no point of the lens has line of effect to E, none is on terrain
+        local p = { { 6.7, -3 }, { 6.9, -3 }, { 6.9, 3 }, { 6.7, 3 } }
+        Terrain.register_terrain({
+            guid = "wall",
+            card_name = "Astarian Pathways",
+            position = { 6.8, 0, 0 },
+            footprint = Geometry.make_footprint({ p }, { 6.8, 0 }, 0),
+            regions = { { kind = "tall", polygon = p } },
+            skills = {},
+        })
+        assert.is_false(AgentView.attack_ok_from("M", "E", { 3, 1.1, 0 }, "ranged"))
+        Movement.validate_move = function()
+            return { valid = false, reason = "a test refusal" }
+        end
+        assert.is_nil((spot()))
+        assert.are.equal(1, calls.line)
+    end)
+
+    it("item 1 (fix round): a point past an earlier cap is still tried by the line pass", function()
+        local _, calls, spot = spot_board(true)
+        -- the one legal point: a line pass point whose key the first pass gave but never checked (past its cap)
+        Movement.validate_move = function(_, dest)
+            if string.format("%.1f,%.1f", dest[1], dest[3]) == "3.2,1.5" then
+                return { valid = true, path_inches = 3.5 }
+            end
+            return { valid = false, reason = "a test refusal" }
+        end
+        local real_ra = Combat.validate_ranged_attack
+        Combat.validate_ranged_attack = function()
+            return { valid = true }
+        end
+        local ok, hit = pcall(spot)
+        Combat.validate_ranged_attack = real_ra
+        assert(ok, tostring(hit))
+        assert.are.equal(1, calls.line)
+        assert.is_not_nil(hit)
+        assert.are.equal("3.2,1.5", string.format("%.1f,%.1f", hit.x, hit.z))
+    end)
+
     it("item 1: a shooter's move and shot is ranked over its charge by kill chance", function()
         fresh(3)
         card_unit("T", "player1", { 0, 1, -7 }, "Primal Totem", 3)
@@ -202,6 +287,79 @@ describe("S256 agent view text", function()
         assert.is_truthy(tostring(t.error):find("no route reaches it from here", 1, true), AV.json(t))
     end)
 
+    -- fix round: the lattice missed the way from the start (a gap narrower than it sees): the route search says "no
+    -- path" there only; the search from the straight point finds one
+    local function lattice_miss(AV, from_x, from_z)
+        local real = AV.route
+        local probe = { elsewhere = 0 }
+        AV.route = function(uid, tx, tz, stop, opts)
+            local u = State.units[uid]
+            if uid == "M" and u.position[1] == from_x and u.position[3] == from_z then
+                return nil, "no path", true
+            end
+            probe.elsewhere = probe.elsewhere + 1
+            return real(uid, tx, tz, stop, opts)
+        end
+        return probe
+    end
+
+    it("item 2 (fix round): a gap the lattice missed keeps its straight move", function()
+        fresh(3)
+        card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
+        card_unit("E", "player2", { 12, 1, -12 }, "Boneclaw Raider")
+        State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
+        Engagement.update()
+        local AV = view("player1")
+        AV.code("M")
+        local probe = lattice_miss(AV, 0, 5)
+        local t = AV.toward("M", 0, -10)
+        assert.is_nil(t.no_closer, AV.json(t))
+        assert.is_not_nil(t.x, AV.json(t))
+        assert.are.equal(6, t.moved)
+        assert.is_true(probe.elsewhere >= 1)
+    end)
+
+    it("item 2 (fix round): a straight point at the goal is kept with no second search", function()
+        fresh(3)
+        card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
+        card_unit("E", "player2", { 12, 1, -12 }, "Boneclaw Raider")
+        State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
+        Engagement.update()
+        local AV = view("player1")
+        AV.code("M")
+        local probe = lattice_miss(AV, 0, 5)
+        local t = AV.toward("M", 0, 1)
+        assert.is_nil(t.no_closer, AV.json(t))
+        assert.is_not_nil(t.x, AV.json(t))
+        assert.is_true(t.left <= 0.05, AV.json(t))
+        assert.are.equal(0, probe.elsewhere)
+    end)
+
+    it("item 2 (fix round): a goal with no legal end point (off the board) keeps the straight estimate", function()
+        fresh(3)
+        card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
+        card_unit("E", "player2", { 12, 1, -12 }, "Boneclaw Raider")
+        State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
+        Engagement.update()
+        local AV = view("player1")
+        AV.code("M")
+        -- a short search bound (the default one runs into the search limit first): its "no path" is quick
+        local real = AV.route
+        AV.route = function(uid, tx, tz, stop, opts)
+            opts = opts or {}
+            opts.bound = opts.bound or 8
+            return real(uid, tx, tz, stop, opts)
+        end
+        local r, why, goal_open = real("M", 0, 60, 0, { bound = 8 })
+        assert.is_nil(r)
+        assert.are.equal("no path", why)
+        assert.is_false(goal_open)
+        local t = AV.toward("M", 0, 60)
+        assert.is_nil(t.no_closer, AV.json(t))
+        assert.is_not_nil(t.x, AV.json(t))
+        assert.is_truthy(tostring(t.route):find("straight-line estimate", 1, true), AV.json(t))
+    end)
+
     it("item 3: a move stopped short of its reach does not blame its speed", function()
         fresh(3)
         card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
@@ -227,6 +385,30 @@ describe("S256 agent view text", function()
         assert.is_true(t.moved < 6 - 0.3, AV.json(t))
         assert.is_falsy(tostring(t.stopped):find("speed", 1, true), AV.json(t))
         assert.are.equal("the farther points along the way are refused by the move check", t.stopped)
+    end)
+
+    it("item 3 (fix round): a move stopped short by Hazardous ground says so", function()
+        fresh(3)
+        -- a Hazardous band across the whole way, 4.5" ahead (no dry way round it)
+        local p = { { -40, -0.5 }, { 40, -0.5 }, { 40, 0.5 }, { -40, 0.5 } }
+        Terrain.register_terrain({
+            guid = "hz",
+            card_name = "Noxious Test",
+            position = { 0, 0, 0 },
+            footprint = Geometry.make_footprint({ p }, { 0, 0 }, 0),
+            regions = {},
+            skills = { { name = "Hazardous", level = 2 } },
+        })
+        card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
+        card_unit("E", "player2", { 12, 1, -12 }, "Boneclaw Raider")
+        State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
+        Engagement.update()
+        local AV = view("player1")
+        AV.code("M")
+        local t = AV.toward("M", 0, -10)
+        assert.is_not_nil(t.x, AV.json(t))
+        assert.is_true(t.moved < 6 - 0.3, AV.json(t))
+        assert.are.equal("the farther points along the way cross or end in Hazardous terrain", t.stopped)
     end)
 
     it("item 4: the straight chord taken over the route drops the route's clauses", function()
@@ -261,6 +443,37 @@ describe("S256 agent view text", function()
         assert.are.equal(t.moved + t.left, t.path_left)
     end)
 
+    it("item 4 (fix round): a chord past the route's own blocker names no own blocker", function()
+        fresh(3)
+        card_unit("M", "player1", { 0, 1, 5 }, "Cabra Mauler")
+        -- an own unit on the straight way, past where this move ends: the route with it passed through is straight
+        card_unit("B", "player1", { 0, 1, -4 }, "Cabra Mauler")
+        State.units.B.exhausted = true
+        card_unit("E", "player2", { 12, 1, -12 }, "Boneclaw Raider")
+        State.current_activation = { unit_id = "M", ap_remaining = 2, ap = 2 }
+        Engagement.update()
+        local AV = view("player1")
+        AV.code("M")
+        AV.code("B")
+        -- the lattice miss: from the start only, a long detour (with every model in place)
+        local real = AV.route
+        AV.route = function(uid, tx, tz, stop, opts)
+            local u = State.units[uid]
+            if uid == "M" and u.position[1] == 0 and u.position[3] == 5 and not (opts and opts.exclude) then
+                return { len = 18, pts = { { 0, 5 }, { -4, 3 }, { -4, -6 }, { 0, -8 } }, x = 0, z = -8 }
+            end
+            return real(uid, tx, tz, stop, opts)
+        end
+        -- the route's own blockers, asked as the move would ask them: B is one
+        local ob = AV.own_blockers("M", 0, -8, 0, AV.route("M", 0, -8, 0))
+        assert.is_not_nil(ob)
+        local t = AV.toward("M", 0, -8)
+        assert.is_not_nil(t.x, AV.json(t))
+        assert.are.equal(6, t.moved)
+        assert.is_nil(t.own_blockers, AV.json(t))
+        assert.is_falsy(tostring(t.stopped):find("your own", 1, true), AV.json(t))
+    end)
+
     it("item 5: Enforce Balance's discard made with no choice is told in EVENTS", function()
         fresh(3)
         State.players.player1.hand = { "Healing Light" }
@@ -289,6 +502,44 @@ describe("S256 agent view text", function()
         local l3 = has(theirs, "Twin Flames")
         assert.is_not_nil(l3, table.concat(theirs, " | "))
         assert.are.equal((l2:gsub("Forced March", "X")), (l3:gsub("Twin Flames", "X")))
+    end)
+
+    it("item 5 (fix round): the no-choice wording never ships in the caster's capture", function()
+        fresh(3)
+        dofile("lua/agent_snapshot.lua")
+        State.players.player1.hand = { "Healing Light" }
+        State.players.player2.hand = { "Twin Flames", "Forced March", "Forced March" }
+        local AV = view("player2")
+        AV.install("player2")
+        local def = Spells.DEFINITIONS["Enforce Balance"]
+        SpellsSwift.resolve_swift_effect(def, "Enforce Balance", {}, "player1", nil, function() end)
+        State.resolve_decision({ card_name = "Twin Flames" })
+        assert.is_nil(State.pending_decision)
+        -- the caster's connector: nothing of the discarding seat's own wording, anywhere in the capture
+        local text = AgentSnapshot.capture({ seat = "player1" })
+        assert.is_truthy(text:find("Forced March", 1, true))
+        assert.is_falsy(text:find("no choice", 1, true))
+        assert.is_falsy(text:find("left in your hand", 1, true))
+        -- the discarding seat reads it once, and no second line for the same discard
+        local mine = AV.journal_events("player2")
+        local n_forced, n_twin, n_choice = 0, 0, 0
+        for _, s in ipairs(mine) do
+            if s:find("discards Forced March", 1, true) then
+                n_forced = n_forced + 1
+            end
+            if s:find("discards Twin Flames", 1, true) then
+                n_twin = n_twin + 1
+            end
+            if s:find("no choice", 1, true) then
+                n_choice = n_choice + 1
+            end
+        end
+        local all = table.concat(mine, " | ")
+        assert.are.equal(1, n_forced, all)
+        assert.are.equal(1, n_twin, all)
+        assert.are.equal(1, n_choice, all)
+        -- told once
+        assert.are.equal(0, #AV.journal_events("player2"))
     end)
 
     it("item 5: the Enforce Balance prompt does not say 'you choose each card' when one name will be left", function()
@@ -387,6 +638,28 @@ describe("S256 agent view text", function()
         assert.is_truthy(text:find("up to 3", 1, true), text)
         assert.is_truthy(text:find("Divine Retribution", 1, true), text)
         assert.is_truthy(text:find("attack back", 1, true), text)
+    end)
+
+    it("item 8 (fix round): no Andravon legacy or an empty hand: the modifier list is not built", function()
+        fresh(2)
+        card_unit("T", "player1", { 0, 1, 0 }, "Boneclaw Raider")
+        card_unit("E", "player2", { 1.3, 1, 0 }, "Knight of Astaris")
+        local AV = view("player1")
+        local n = 0
+        local real = AV.damage_mods
+        AV.damage_mods = function(...)
+            n = n + 1
+            return real(...)
+        end
+        State.players.player2.hand = { "Shatter" }
+        assert.is_nil(AV.andravon_note("E", "T"))
+        State._legacy_effects = { player2 = { "Andravon" } }
+        State.players.player2.hand = {}
+        assert.is_nil(AV.andravon_note("E", "T"))
+        assert.are.equal(0, n)
+        State.players.player2.hand = { "Shatter" }
+        assert.is_not_nil(AV.andravon_note("E", "T"))
+        assert.are.equal(1, n)
     end)
 
     for _, ms in ipairs({ { 45, 35 }, { 41, 34 } }) do

@@ -7,8 +7,8 @@
 -- withheld plan cannot be this activation's (its unit is not the seat's, the active unit is), so the reader's own
 -- activation check refuses it in TTS too: nil both ways. In the other seat's activation the field is read as before
 -- (an Everkeep offer to the attack's target: the attacker's plan of this activation does lead in TTS).
--- Bot._tether_plan is not in SN.ALLOW.Bot (agent_snapshot.lua), so today it never ships at all; the tether cases
--- add it to the allowlist for their run, to show the read is exact once it ships.
+-- Bot._tether_plan is in SN.ALLOW.Bot (agent_snapshot.lua, S256) and ships like Bot._m6_plan (a "slot": the other
+-- seat's is withheld); T0 holds the allowlist entry.
 
 require("config")
 require("cards")
@@ -292,22 +292,12 @@ describe("S256 a stale M6 plan of the other seat and the agent mirror", function
 end)
 
 describe("S256 a stale tether plan of the other seat and the agent mirror", function()
-    local had_allow = nil
-    before_each(function()
-        reset()
-        -- the field is not on the allowlist today (agent_snapshot.lua): add it for the run
-        had_allow = rawget(SN.ALLOW.Bot, "_tether_plan")
-        SN.ALLOW.Bot._tether_plan = true
-        if SN.class_memo_reset then
-            SN.class_memo_reset()
-        end
-    end)
-    after_each(function()
-        SN.ALLOW.Bot._tether_plan = had_allow
-        if SN.class_memo_reset then
-            SN.class_memo_reset()
-        end
-        cleanup()
+    before_each(reset)
+    after_each(cleanup)
+
+    it("T0. the tether plan is on the snapshot's allowlist, as a slot (the other seat's withheld)", function()
+        assert.is_true(rawget(SN.ALLOW.Bot, "_tether_plan"))
+        assert.are.equal("slot", SN.BOT_OWNER._tether_plan)
     end)
 
     it("T1. Red's stale tether plan: Blue's own step 2 is served, byte-equal, nothing trapped", function()

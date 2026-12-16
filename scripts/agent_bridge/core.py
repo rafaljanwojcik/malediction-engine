@@ -3894,7 +3894,6 @@ class Core:
             if d.get("reason") == "mastery" and d.get("round") is not None:
                 # S256: docs/reference/game_rules.md 10, "Victory Conditions (checked at end of End Phase): ...
                 # Mastery threshold: If any player has 40+ mastery -> game ends. Player with most mastery wins."
-                # (docs/decisions.md: "Relic victory is checked at the end of the End Phase.")
                 when = f"; the totals were checked at the end of round {d.get('round')}'s End Phase"
             return (
                 f"GAME OVER: {won} ({who}, {d.get('reason')}, round {d.get('round')}, mastery {d.get('mastery')}"
@@ -5579,7 +5578,8 @@ class Core:
         ds = str(ds.get("text") if isinstance(ds, dict) else ds or "")
         out = []
         for m in re.finditer(r"leaves (husk_\w+)'s 1\"[^;]*", str(q.get("warning") or "")):
-            if m.group(1) not in ds:
+            # (fix round) the husk by its whole name: the stop naming husk_12 does not name husk_1
+            if not re.search(rf"\b{re.escape(m.group(1))}\b", ds):
                 out.append(m.group(0).strip())
         return out
 
@@ -5708,7 +5708,8 @@ class Core:
                 return bad
             if q.get("valid") is False and q.get("reason") and not self._near_target(q, x, z):
                 self.events.append(f"(shift to ({_num(x)},{_num(z)}): {q['reason']})")
-            stop = self._stops(q, unit, force)
+            # S256 fix round: a typed shift out of a husk's 1" stops as a planned one does ('!' sends it)
+            stop = self._stops(q, unit, force, extra=self._husk_leave(q))
             if not stop and q.get("valid") is not False and clean_nudge(q.get("nudged")):
                 self.events.append(
                     f"({clean_nudge(q['nudged'])})"
@@ -5718,7 +5719,8 @@ class Core:
         bad = self._invalid_stop(q, unit, x, z, force, "move", granted)
         if bad:
             return bad
-        stop = self._stops(q, unit, force)
+        # S256 fix round: a typed move out of a husk's 1" stops as a planned one does ('!' sends it, the WARNING stays)
+        stop = self._stops(q, unit, force, extra=self._husk_leave(q))
         if stop:
             return stop
         if clean_nudge(q.get("warning")):
