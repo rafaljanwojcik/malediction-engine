@@ -95,13 +95,19 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the item:
   the three fixes themselves (each was seen on a dev build of the same code), the Mac, online play. The change
   note is on the Steam page.
+- The Workshop item was uploaded again on 2026-12-16 at 20:05 (built from main `3408565`, stamp `3408565a2`):
+  the relic display rescan, reactive and granted charges round the side, the finer charge landing search, Knockback
+  with no room. The release script ran end to end: audit clean (engine on, 81 objects, round 1, 0 units), the
+  installed item written with 85 objects, two Easy bots from the Workshop copy into round 2 with 0 Lua errors and
+  no prompt waiting. Not checked from the item: the four changes themselves, the Mac, online play. The change note
+  is on the Steam page.
 - The owner listened to a Lesson with sound on 2026-12-16: "its ok". The narration is no longer unheard.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
   Tried again on 2026-12-16: eight fresh loads of the release save built from `b3429a5`, the game mode button
   pressed each time: four cards found and bound in all eight, no pile. Thirteen starts now, one fault.
-  Safety net built the same day (cause still not found; not on the Workshop): a scan that gives up is tried
+  Safety net built the same day (cause still not found; on the Workshop since 20:05): a scan that gives up is tried
   again about ten seconds later and once more when the first end phase opens, before any claim, and it is dropped
   once a relic has left the display or the deck (`Setup.retry_relic_display_scan`, `spec/s254_relic_rescan_spec.lua`).
   Not seen live: the fault could not be produced, so the recovery ran only in specs.
@@ -416,19 +422,19 @@ no warning (rows walk round the piece or carry the warning, and the damage taken
 "now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
 agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so). What is left:
 
-- **The charge search missed some landings. Fixed 2026-12-16, not on the Workshop.** In 4,000 random placements
+- **The charge search missed some landings. Fixed 2026-12-16, on the Workshop since 20:05 that day.** In 4,000 random placements
   (3,601 valid charges) every open-field charge was offered; with blockers or a wall by the target 72 got no row,
   and a finer grid found a landing for 23 of those. The search now runs a second pass when the first accepts
   nothing (48 directions; contact, half reach, just inside reach; at most 24 points reach the door,
   `Movement.CHARGE_RING_FINE_CAP`). Same probe after: 46 with no row, 3 of them findable by the grid. Bots and the
   click aid read the same search. Not measured: the bot's thinking time in a game (the extra work is at most 24
   door checks per blocked target); husks as blockers; rotated terrain. Not seen live.
-- **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, not on the Workshop.**
+- **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, on the Workshop since 20:05 that day.**
   Sentinel / Unleash and a granted charge with no destination now read the ordinary charge's set
   (`Movement.charge_door_landing_any`: straight in, else round the side). Cases RC1-RC6 in
   `spec/s172b_frenzied_flank_spec.lua`; `spec/s92_charge_loe_spec.lua` R1 amended (the stop with no line of effect
   is still never offered; a side landing the door accepts now is). Not seen live.
-- **Knockback was offered when the push could not move. Fixed 2026-12-16, not on the Workshop.** With a base or
+- **Knockback was offered when the push could not move. Fixed 2026-12-16, on the Workshop since 20:05 that day.** With a base or
   an obstacle right behind the target (`Movement.push_room` under 0.05 in) there is no prompt and chat says
   "Knockback: <unit> cannot be pushed (a base or an obstacle is right behind it), so no push is offered."
   (owner: the message must be there). Cases KB1-KB2 in `spec/s205_heavy_spec.lua`. Pull was not changed. Not seen
