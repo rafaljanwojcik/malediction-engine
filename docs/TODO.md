@@ -408,29 +408,29 @@ and through an Everkeep Reliquary trade.
 **The push prompt of a unit that also has Pull** (Momentum Weaver) now says the pull is asked after. Owed: one
 live look with a real ranged hit.
 
-**A valid charge with no landing point is not offered.** Cabra Mauler (base radius 0.89) against Astaris
-Battlemaster: `Movement.validate_charge` gives `valid = true`, `Movement.charge_landing_point` gives nil, so the
-option rows listed no charge (rounds 2 and 3). Thundersteps got its charge rows in the same game. Find why the
-landing search fails for this base and geometry, and whether the bot loses the same charges. Source: Workshop test
-game B, 2026-12-03.
+**The faults from Workshop test game B (2026-12-03) were checked against the code of 2026-12-16** (three read-only
+checks with probes in a scratch copy; the game's positions were never recorded, so none is a replay). Gone or by
+design, entries removed: deploy and reinforcement points for the wrong base (0 of the offered points refused, for
+bases 0.59 and 0.89, single and staged together, round 1 and reinforcement); a move across Hazardous terrain with
+no warning (rows walk round the piece or carry the warning, and the damage taken equalled the damage stated);
+"now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
+agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so). What is left:
 
-**Deploy and reinforcement points computed for the wrong base.** Rows offered a Boneclaw Raider (radius 0.59) three
-points that the engine refused; the same points were accepted for a Cabra Mauler (0.89). A suggested first-deploy
-point was refused after an Ambusher was placed 1.43 in away; the only answer left was "done", which returned the
-staged unit to hand (echo refunded), so one unit fewer was deployed. Source: test game B.
-
-**A suggested move crossed Hazardous terrain with no warning** (Ambusher, round 1, 3 damage from Noxious
-Fleshgardens). Move rows look judged as straight lines without the terrain cost. Source: test game B.
-
-**Offers that do nothing.** Wild Strike with no enemy in reach; Relentless Surge's discard on a unit with no speed
-(Primal Totem); a Knockback row "push 1-5 in (moves 0.0 in)"; a Cleave row naming a target 7.7 in away. Source:
-test game B (Relentless Surge also in game 3).
-
-**Wrong labels.** Granted-move rows "move away from retreat: 16.7 in from it after" and "move toward Cabra Mauler
-(31.4 in left)" for an enemy about 15 in away; "now pending: nil for nil" after passing the initiative bid. Bot
-answer lists seen through the rows: initiative bids only "pass" in most rounds with cards in hand; Ward of Valcaris
-never listed in a swift window; Andravon's Protection and absorb prompts listing only "decline" with a card in
-hand; Battle Cry missing from the Commander at the start of its activation. Source: test game B, game 4 re-take.
+- **The charge search misses some landings.** In 4,000 random placements (3,601 valid charges) every open-field
+  charge was offered; with blockers or a wall by the target 72 valid charges got no row, and for 23 of those a finer
+  search (10 gaps, 72 directions) found a landing the drag door accepts. The ring tries 16 directions and two gaps
+  (`_charge_ring_gaps`); most misses sit at the edge of charge range. Bots lose the same charges. Not checked: that
+  the click check accepts those 23 landings; husks as blockers; rotated terrain.
+- **Reactive and granted charges take the straight-in landing only.** Sentinel / Unleash
+  (`Phases.reactive_charge_targets`, `reactive_charge_able`) and a granted charge with no destination
+  (`Actions._granted_charge`) call `Movement.charge_landing_point` alone, so a model or terrain on the direct line
+  refuses a charge that a side landing would allow (314 of 3,601 in the same probe). The comment at that function
+  calling this "conservative like can_charge_any" is stale.
+- **Knockback is offered when the push cannot move.** The engine raises `knockback_decision` without checking; the
+  agent's row says "moves 0.0 in" and why, a player just gets a prompt that does nothing.
+- **Open, could not be decided without the game record:** a Cleave row naming a target 7.7 in away (the list is the
+  engine's melee targets, possibly served from the per-query cache); a granted-move row "move toward X (31.4 in
+  left)" for an enemy 15 in away (the number is the walking distance round blockers, and the row does not say so).
 
 **FAQ features not built** (each needs a design choice first; `docs/reference/faq_july2026_engine_check.md` §1g):
 Soul Tethering offered "any time ... in response to any game step"; Shadow Shroud's Ambush when equipped at
