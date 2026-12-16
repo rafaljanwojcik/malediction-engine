@@ -3325,14 +3325,15 @@ do
     end
 
     local function legal_now(uid)
-        local okl, legal = pcall(Bot.legal_actions, uid, { moves = false })
+        -- (S250 fix round: `side = false` -- the bot's menu without the charge aid's search: this view runs its own
+        -- flank search below, so the connector's charges and their flank mark read as before, and the aid is not
+        -- searched only to be thrown away)
+        local okl, legal = pcall(Bot.legal_actions, uid, { moves = false, side = false })
         local att, chg = {}, {}
         for _, e in ipairs(okl and legal or {}) do
             if e.kind == "attack" and e.target_id then
                 att[e.target_id] = e.attack_type or "attack"
             elseif e.kind == "charge" and e.target_id and type(e.destination) == "table" and not e.side then
-                -- (S250: a bot entry on the charge aid's side landing is left to this view's own flank search
-                -- below, so the connector's charges and their flank mark read as before)
                 chg[e.target_id] = chg[e.target_id] or e.destination
             end
         end

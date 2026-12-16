@@ -466,3 +466,388 @@ describe("S250 F: the bot's plans see the side landing", function()
         assert.is_true(PP.s186_real_strike("me", "tg", "charge"))
     end)
 end)
+
+-- ===========================================================================
+-- S250 fix round (independent review): G the cheap pre-check, H the budget,
+-- I Frenzied plan reads, J the memo closes with the query memo, K the agent
+-- view's menu without the aid.
+-- ===========================================================================
+
+---PLACED (the review's crowded board): 5 Cabra Maulers against 5 Knights of
+---Astaris with 4 Maulers behind them; o3 active (hard vs hard).
+local function crowd_board()
+    for i, z in ipairs({ -6, -3, 0, 3, 6 }) do
+        card_unit("o" .. i, "player1", "Cabra Mauler", 1, z)
+    end
+    for i, z in ipairs({ -6, -3, 0, 3, 6 }) do
+        card_unit("f" .. i, "player2", "Knight of Astaris", 6.5, z + 0.3)
+    end
+    for i, z in ipairs({ -4.5, -1.5, 1.5, 4.5 }) do
+        card_unit("b" .. i, "player2", "Cabra Mauler", 9, z)
+    end
+    Bot.set_level("player1", "hard")
+    Bot.set_level("player2", "hard")
+    activate("o3")
+end
+
+---For every (player1 unit, player2 unit) pair whose straight-in landing the
+---door refuses: the pre-check's refusal implies the full searches' (the aid's
+---and the Frenzied one's). Returns the counts.
+local function precheck_sound()
+    local n = { pairs = 0, refused = 0, found = 0 }
+    local own, foe = {}, {}
+    for id, u in pairs(State.units) do
+        table.insert(u.owner == "player1" and own or foe, id)
+    end
+    table.sort(own)
+    table.sort(foe)
+    for _, uid in ipairs(own) do
+        for _, tid in ipairs(foe) do
+            if not Movement.charge_door_landing(uid, tid) then
+                n.pairs = n.pairs + 1
+                local open = Movement.charge_ring_open(uid, tid)
+                local okq, ok, aid = Movement.pure_query(Movement.charge_aid_landing, uid, tid)
+                local oka, any = Movement.pure_query(Movement.charge_door_landing_any, uid, tid)
+                local found_aid = okq and ok and type(aid) == "table"
+                local found_any = oka and type(any) == "table"
+                if found_aid or found_any then
+                    n.found = n.found + 1
+                end
+                if not open then
+                    n.refused = n.refused + 1
+                    assert.is_false(
+                        found_aid,
+                        "the pre-check refused " .. uid .. ">" .. tid .. ", the aid found a landing"
+                    )
+                    assert.is_false(
+                        found_any,
+                        "the pre-check refused " .. uid .. ">" .. tid .. ", the any search found one"
+                    )
+                end
+            end
+        end
+    end
+    return n
+end
+
+---PLACED: the Knight at (8, 0) ringed by eight enemy Maulers 1.55" out (every
+---point of the search round it lands on a base), the charger 8" away.
+local function ringed_board()
+    card_unit("me", "player1", "Cabra Mauler", 0, 0)
+    card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+    for k = 0, 7 do
+        local a = 2 * math.pi * k / 8
+        card_unit("r" .. k, "player2", "Cabra Mauler", 8 + 1.55 * math.cos(a), 1.55 * math.sin(a))
+    end
+end
+
+---PLACED: the Knight at (8, 0) standing in a square hole of low walls (a
+---band 1" to 3.5" out from its centre): every point of the search round it puts
+---the base on a wall, while the walls (short) block no line of sight, so the
+---per-target gate passes.
+local function moat_board()
+    card_unit("me", "player1", "Cabra Mauler", 0, 0)
+    card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+    wall("M1", "short", 9.0, -3.5, 11.5, 3.5)
+    wall("M2", "short", 4.5, -3.5, 7.0, 3.5)
+    wall("M3", "short", 7.0, 1.0, 9.0, 3.5)
+    wall("M4", "short", 7.0, -3.5, 9.0, -1.0)
+end
+
+---A fresh board between the boards of one case.
+local function fresh()
+    State.init()
+    Terrain.reset()
+    Bridge._base_radius_cache = {}
+    State.current_phase = "action"
+    State.round = 3
+end
+
+describe("S250 G: the charge aid's cheap pre-check never refuses a pair the search accepts", function()
+    it("G1. the S250 boards (wall, blocker, pens), the crowded board and a ringed target", function()
+        local total = { pairs = 0, refused = 0, found = 0 }
+        local function add(n)
+            for k, v in pairs(n) do
+                total[k] = total[k] + v
+            end
+        end
+        wall_board("normal")
+        add(precheck_sound())
+        fresh()
+        card_unit("me", "player1", "Cabra Mauler", 0, 0)
+        card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+        card_unit("b", "player2", "Abyssal Hybrid", 6.5, 0.4, { radius = 0.5 })
+        add(precheck_sound())
+        fresh()
+        card_unit("me", "player1", "Boneclaw Raider", 0, 0)
+        card_unit("tg", "player2", "Boneclaw Raider", 8, 0)
+        wall("wall", "tall", 6.9, -0.55, 7.15, 0.55)
+        wall("pen1", "short", 4.9, 0.8, 7.15, 2.3)
+        wall("pen2", "short", 4.9, -2.3, 7.15, -0.8)
+        add(precheck_sound())
+        fresh()
+        crowd_board()
+        add(precheck_sound())
+        fresh()
+        ringed_board()
+        local ringed = precheck_sound()
+        add(ringed)
+        assert.is_true(ringed.refused >= 1, "fixture: the ringed Knight is refused by the pre-check")
+        fresh()
+        moat_board()
+        local moat = precheck_sound()
+        add(moat)
+        assert.is_true(moat.refused >= 1, "fixture: the Knight in the hole is refused by the pre-check")
+        assert.is_true(total.found >= 3, "fixture: landings found on these boards: " .. total.found)
+        assert.is_true(total.refused >= 3, "fixture: pre-check refusals: " .. total.refused)
+    end)
+
+    it("G2. a grid of blocker positions in front of and round the target, and a low wall round it", function()
+        local total = { pairs = 0, refused = 0, found = 0 }
+        for _, bx in ipairs({ 5.5, 6.5, 7.5, 9.5, 10.5 }) do
+            for _, bz in ipairs({ -1.5, -0.75, 0, 0.75, 1.5 }) do
+                for _, terrain in ipairs({ false, true }) do
+                    fresh()
+                    card_unit("me", "player1", "Cabra Mauler", 0, 0)
+                    card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+                    card_unit("bk", "player2", "Cabra Mauler", bx, bz)
+                    card_unit("bk2", "player2", "Abyssal Hybrid", 8 - (bx - 8), -bz, { radius = 0.5 })
+                    if terrain then
+                        -- a low wall across the far side and one flank of the target
+                        wall("W1", "short", 9.6, -2.6, 10.4, 2.6)
+                        wall("W2", "short", 6.0, 1.6, 10.4, 2.6)
+                    end
+                    local n = precheck_sound()
+                    for k, v in pairs(n) do
+                        total[k] = total[k] + v
+                    end
+                end
+            end
+        end
+        assert.is_true(total.pairs >= 50, "fixture: pairs tried " .. total.pairs)
+        -- (the pre-check's refusals are pinned in G1: one blocker never covers every point)
+        assert.is_true(total.found >= 10, "fixture: landings found " .. total.found)
+    end)
+
+    it("G3. Bot.charge_landing does not run the full search on a pair the pre-check refuses", function()
+        moat_board()
+        activate("me")
+        assert.is_true(Movement.validate_charge("me", "tg").valid, "fixture: the gate passes")
+        assert.is_nil((Movement.charge_door_landing("me", "tg")), "fixture: the straight-in is refused")
+        assert.is_false(Movement.charge_ring_open("me", "tg"))
+        local n = count_aid()
+        assert.is_nil((Bot.charge_landing("me", "tg")))
+        assert.are.equal(0, n.calls)
+    end)
+end)
+
+-- ===========================================================================
+-- H: the budget for reads made for units that are not active
+-- ===========================================================================
+
+---Count the full searches by charger (the aid, and the Frenzied search when
+---Bot.charge_landing asks it through Movement.pure_query).
+local function count_by_unit()
+    local by = {}
+    local real = Movement.charge_aid_landing
+    stub(Movement, "charge_aid_landing", function(uid, ...)
+        by[uid] = (by[uid] or 0) + 1
+        return real(uid, ...)
+    end)
+    return by
+end
+
+describe("S250 G (clause 3b): the pre-check reads the traced-line geometry", function()
+    it("G4. a ring member whose free points are all off every traced line is refused", function()
+        ringed_board()
+        -- r0 stands on the far side of the Knight: some points round it are clear of every base and wall
+        local cands, y, ru = Movement._charge_ring_candidates("me", "r0", Movement._charge_ring_gaps("me"))
+        local free = 0
+        for _, q in ipairs(cands) do
+            local p = { q[1], y, q[2] }
+            if not Movement.position_blocked_by_model(p, ru, { me = true }) and Movement.base_in_bounds(p, ru) then
+                free = free + 1
+            end
+        end
+        assert.is_true(free > 0, "fixture: free points round r0")
+        -- ... and every one of them is off the traced lines (clause 3b's geometry)
+        assert.is_false(Movement.charge_ring_open("me", "r0"))
+        local okq, ok, aid = Movement.pure_query(Movement.charge_aid_landing, "me", "r0")
+        assert.is_false(okq and ok and type(aid) == "table", "the search agrees")
+    end)
+end)
+
+describe("S250 G (clauses 0 and 1): the pre-check reads the table edge", function()
+    it('G5. a strip of a table 2" deep: every point round the target is off the table or on the wall', function()
+        stub(Config, "BATTLEFIELD_BOUNDS", { min_x = -15, max_x = 15, min_z = -1, max_z = 1 })
+        card_unit("me", "player1", "Cabra Mauler", 0, 0)
+        card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+        -- a thin low wall on the centre line under both straight-in landings
+        wall("W", "short", 5.0, -0.05, 7.3, 0.05)
+        assert.is_true(Movement.validate_charge("me", "tg").valid, "fixture: the gate passes")
+        assert.is_nil((Movement.charge_door_landing("me", "tg")), "fixture: the straight-in is refused")
+        assert.is_false(Movement.charge_ring_open("me", "tg"))
+        local okq, ok, aid = Movement.pure_query(Movement.charge_aid_landing, "me", "tg")
+        assert.is_false(okq and ok and type(aid) == "table", "the search agrees")
+    end)
+end)
+
+describe("S250 H: at most Bot.SIDE_AID_BUDGET full searches per board for units that are not active", function()
+    it("H1. the crowded board: one decision of o3 stays within the budget plus o3's own targets", function()
+        crowd_board()
+        local by = count_by_unit()
+        H.reset()
+        local d = {
+            type = "action_choose_action",
+            player_key = "player1",
+            context = { unit_id = "o3", ap = State.current_activation.ap },
+        }
+        local ans = Bot.decision_answers(d)
+        assert.is_true(#ans > 0)
+        local others, own = 0, by.o3 or 0
+        for uid, k in pairs(by) do
+            if uid ~= "o3" then
+                others = others + k
+            end
+        end
+        assert.is_true(others <= Bot.SIDE_AID_BUDGET, "searches for units not active: " .. others)
+        assert.is_true(own <= 9, "o3's own: " .. own)
+    end)
+
+    it(
+        "H2. a budget of 1: the second follower's read is the straight-in answer; the board changes: a new budget",
+        function()
+            -- two followers, each with only a side landing on the Knight (the wall board twice, mirrored)
+            card_unit("m1", "player1", "Cabra Mauler", 0, 0)
+            card_unit("m2", "player1", "Cabra Mauler", 16, 0)
+            card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+            card_unit("act", "player1", "Cabra Mauler", -12, -12)
+            wall("W", "short", 6.0, -0.3, 6.6, 0.3)
+            wall("W2", "short", 9.4, -0.3, 10.0, 0.3)
+            Bot.set_level("player1", "hard")
+            activate("act")
+            assert.is_nil((Movement.charge_door_landing("m1", "tg")), "fixture: m1's straight-in is refused")
+            assert.is_nil((Movement.charge_door_landing("m2", "tg")), "fixture: m2's straight-in is refused")
+            stub(Bot, "SIDE_AID_BUDGET", 1)
+            local by = count_by_unit()
+            assert.is_true(Movement.query_memo_open())
+            local l1 = Bot.charge_landing("m1", "tg")
+            local l2 = Bot.charge_landing("m2", "tg")
+            assert.is_table(l1, "the first read is searched")
+            assert.is_nil(l2, "the budget is spent: straight-in only")
+            assert.are.equal(1, by.m1)
+            assert.is_nil(by.m2)
+            -- the first read is remembered (free), the second still capped
+            assert.is_table((Bot.charge_landing("m1", "tg")))
+            assert.is_nil((Bot.charge_landing("m2", "tg")))
+            -- the board changes: the budget starts again
+            State.units.act.position = { -12, 1, -11 }
+            assert.is_table((Bot.charge_landing("m2", "tg")))
+            assert.are.equal(1, by.m2)
+            Bot._query_close()
+        end
+    )
+
+    it("H3. the active unit's own menu offers its side charge with the budget already spent", function()
+        wall_board("normal")
+        stub(Bot, "SIDE_AID_BUDGET", 0)
+        H.reset()
+        assert.is_true(Movement.query_memo_open())
+        -- a read for another unit opens the board's budget, spent at 0
+        card_unit("o2", "player1", "Cabra Mauler", 0, 3)
+        Bot.charge_landing("o2", "tg")
+        local c = {}
+        for _, a in ipairs(Bot.legal_actions("me", { moves = false })) do
+            if a.kind == "charge" and a.target_id == "tg" then
+                c[#c + 1] = a
+            end
+        end
+        assert.are.equal(1, #c)
+        assert.is_true(c[1].side)
+        assert.is_table((Bot.charge_landing("me", "tg")), "the active unit's plan read is not capped either")
+        Bot._query_close()
+    end)
+end)
+
+-- ===========================================================================
+-- I: a Frenzied unit's plan read is the set its menu reads
+-- ===========================================================================
+
+describe("S250 I: a Frenzied follower's plan read uses charge_door_landing_any", function()
+    ---PLACED: the wall board with a Paxos Gorehorn (Frenzied) as the follower,
+    ---no unit active (the unit order's reads). The click's own check (charge_landing_accepts) is
+    ---made to refuse every landing, so the follower's only landing is the one
+    ---a compelled unit's menu reads (Movement.charge_door_landing_any).
+    local function board(card)
+        card_unit("fz", "player1", card, 0, 0)
+        card_unit("tg", "player2", "Knight of Astaris", 8, 0)
+        card_unit("act", "player1", "Cabra Mauler", -12, -12)
+        wall("W", "short", 6.0, -0.3, 6.6, 0.3)
+        Bot.set_level("player1", "hard")
+        -- (no activation: the unit order's reads; a Frenzied ally must activate first)
+        State.current_activation = nil
+        Engagement.update()
+        stub(Phases, "charge_landing_accepts", function()
+            return false
+        end)
+        assert.is_nil((Movement.charge_door_landing("fz", "tg")), "fixture: the straight-in is refused")
+        assert.is_table((Movement.charge_door_landing_any("fz", "tg")), "fixture: the any search lands")
+    end
+
+    it("I1. Bot.charge_landing, PP.joint_feasible and PP.s186_real_strike count it", function()
+        board("Paxos Gorehorn")
+        assert.is_table((Bot.charge_landing("fz", "tg")))
+        local f = { members = { "fz" }, lines = { fz = { kind = "charge" } }, target = "tg" }
+        assert.are.equal(f, PP.joint_feasible(f))
+        Bot.TUNE_OFF.player1 = { role_charge = true }
+        H.reset()
+        assert.is_true(PP.s186_real_strike("fz", "tg", "charge"))
+    end)
+
+    it("I2. control: a follower without Frenzied has no landing there", function()
+        board("Cabra Mauler")
+        assert.is_nil((Bot.charge_landing("fz", "tg")))
+    end)
+end)
+
+-- ===========================================================================
+-- J / K: the memo goes with the query memo; the agent view's menu
+-- ===========================================================================
+
+describe("S250 J: the aid's answers go when the bot closes its query memo", function()
+    it("J1. after Bot.legal_actions, Bot.unit_order and Bot.decision_answers no answer is kept", function()
+        wall_board("normal")
+        H.reset()
+        Bot.legal_actions("me", { moves = false })
+        assert.is_nil(Bot._side_memo, "legal_actions")
+        Bot.charge_landing("me", "tg")
+        assert.is_nil(Bot._side_memo, "no memo open: nothing kept")
+        local d = {
+            type = "action_choose_action",
+            player_key = "player1",
+            context = { unit_id = "me", ap = State.current_activation.ap },
+        }
+        Bot.decision_answers(d)
+        assert.is_nil(Bot._side_memo, "decision_answers")
+        State.current_activation = nil
+        Bot.unit_order("player1")
+        assert.is_nil(Bot._side_memo, "unit_order")
+    end)
+end)
+
+describe("S250 K: Bot.legal_actions { side = false }", function()
+    it("K1. reads the straight-in landing only and never asks the aid", function()
+        wall_board("normal")
+        local n = count_aid()
+        H.reset()
+        local c = 0
+        for _, a in ipairs(Bot.legal_actions("me", { moves = false, side = false })) do
+            if a.kind == "charge" then
+                c = c + 1
+            end
+        end
+        assert.are.equal(0, c)
+        assert.are.equal(0, n.calls)
+        assert.are.equal(1, #charges("me", "tg"), "without the option the side charge is there")
+    end)
+end)

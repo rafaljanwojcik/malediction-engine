@@ -412,11 +412,11 @@ describe("S107 1: deny the enemy's claim", function()
         -- "judged by its base") and S250 gives the bots that landing (the charge
         -- aid's, measured (1.32, 1.92)) -- so the menu read WITHOUT the keys
         -- charges the claimer too. The keys still never leave it idle.
-        if old[1].label ~= "end activation" then
-            assert.are.equal("charge arch", old[1].label, "the old menu ended or charged the claimer")
-            local od = old[1].value.destination
-            assert.is_true(Phases._charge_landing("dev", "arch", od).valid, "the door accepts the old menu's landing")
-        end
+        -- (S250 fix round: pinned -- the measured fixture charges; with
+        -- Bot.SIDE_CHARGES = false it ends, and this goes red.)
+        assert.are.equal("charge arch", old[1].label, "the old menu charges the claimer")
+        local od = old[1].value.destination
+        assert.is_true(Phases._charge_landing("dev", "arch", od).valid, "the door accepts the old menu's landing")
         -- S114 amendment ("charge_flank"): a flank landing on the claimer the
         -- charge door accepts now exists -- the charge engages it at once.
         if v.action == "charge" then

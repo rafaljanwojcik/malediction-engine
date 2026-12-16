@@ -83,6 +83,9 @@ do
             _last_terrain_search = true,
             _eval_cache = true,
             _last_eval = true,
+            -- (S250 fix round) the charge aid's answers for one open Movement query memo (and its full-search budget):
+            -- a build opens its own memo, so a kept one is never read by it (identity-checked) -- the far side's own
+            _side_memo = true,
         },
         -- the view's own caches: keyed by the decision state since S178 (AB.state_key), so a fresh one answers the
         -- same as one kept from an earlier build of the same state

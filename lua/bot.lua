@@ -3504,8 +3504,9 @@ do
     ---enemy out.
     ---  real_follower         an opening charge's follower (PP.s177_followers)
     ---                         counts only when its own strike is real: an
-    ---                         attack not fed, or a charge with a door landing
-    ---                         (Movement.charge_door_landing) that its role
+    ---                         attack not fed, or a charge with a landing
+    ---                         (Bot.charge_landing: the door's straight-in one,
+    ---                         else the charge aid's, S250) that its role
     ---                         takes; a king never counts (PP.s186_real_strike).
     ---  lost_cause            (Bot.kill_value) rule 1: the deciding seat's own
     ---                         unit carries no enemy winning-kill bonus when the
@@ -5447,26 +5448,73 @@ do
     ---S250: the aid's answers, one per (charger, target) for one board: kept
     ---with the open Movement query memo they were computed under and dropped
     ---when it is another memo or it flushed (the board or the engaged pairs
-    ---changed). { memo, flushes, rows = { ["uid|tid"] = landing or false } }
+    ---changed), and (fix round) when the bot closes that memo (Bot._query_close).
+    ---A cache: never shipped to the agent mirror (agent_snapshot SN.CACHES.Bot).
+    ---{ memo, flushes, spent, rows = { ["uid|tid|mode"] = landing or false } }
     Bot._side_memo = nil
+
+    ---S250 fix round: full searches (Movement.charge_aid_landing, or the
+    ---Frenzied search Movement.charge_door_landing_any) per board asked on
+    ---behalf of a unit that is NOT the active unit -- the plans' reads
+    ---(PP.s186_real_strike, PP.s177_takes_strike, PP.joint_feasible, the S187
+    ---opening) for followers and for the unit order. Spent, such a read gets the
+    ---straight-in landing only (as before S250). Memo hits and the cheap
+    ---pre-check's refusals (Movement.charge_ring_open) are free. The active
+    ---unit's own asks (its menu) are never capped. Resets with Bot._side_memo.
+    Bot.SIDE_AID_BUDGET = 6
+
+    ---S250 fix round: close the Movement query memo the bot opened, and with it
+    ---the charge aid's answers kept for it (Bot._side_memo).
+    function Bot._query_close()
+        if Movement and Movement.query_memo_close then
+            Movement.query_memo_close()
+        end
+        Bot._side_memo = nil
+    end
+
+    ---S250 fix round: will `uid` be compelled by Frenzied to charge? A
+    ---compelled unit's menu reads Movement.charge_door_landing_any, so a plan
+    ---read for it must too. The active unit: its activation's snapshot of
+    ---the compulsion (Actions.frenzied_charge_required without its
+    ---can_charge_any: when that is false no landing exists anyway). Any other
+    ---unit: the condition begin_activation snapshots (Frenzied, not engaged).
+    ---@param uid string
+    ---@return boolean
+    local function _compelled(uid)
+        local act = State.current_activation
+        if act and act.unit_id == uid then
+            return act.frenzied_must_charge == true
+                and not act.charged_this_activation
+                and (act.ap or 0) >= (Config.AP_COST_CHARGE or 2)
+        end
+        if not (EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(uid, "Frenzied")) then
+            return false
+        end
+        return not (Engagement and Engagement.is_engaged and Engagement.is_engaged(uid))
+    end
 
     ---S250: the charge aid's landing (Movement.charge_aid_landing, the one a
     ---player's click-to-charge takes: round the target's side, or reached by a
     ---route round a blocker) for a charge whose straight-in landing the door
-    ---refused, or nil. Only asked when the per-target gate passes; remembered
-    ---per (charger, target) within one board (Bot._side_memo).
+    ---refused, or nil. `any` (a Frenzied unit, fix round): the search a
+    ---compelled unit's menu reads instead (charge_door_landing_any). Only
+    ---asked when the per-target gate passes; skipped when the cheap pre-check
+    ---(Movement.charge_ring_open) sees no candidate can pass; for a
+    ---unit that is not the active one, at most Bot.SIDE_AID_BUDGET full
+    ---searches per board; remembered per (charger, target) within one board
+    ---(Bot._side_memo).
     ---@return table|nil
-    local function _side_landing(uid, tid)
+    local function _side_landing(uid, tid, any)
         if not (Movement.charge_aid_landing and Movement.validate_charge) then
             return nil
         end
         local memo = Movement._query_memo_live and Movement._query_memo_live() or nil
-        local key = tostring(uid) .. "|" .. tostring(tid)
+        local key = tostring(uid) .. "|" .. tostring(tid) .. (any and "|any" or "|aid")
         local sm = nil
         if memo then
             sm = Bot._side_memo
             if not (sm and sm.memo == memo and sm.flushes == (memo.flushes or 0)) then
-                sm = { memo = memo, flushes = memo.flushes or 0, rows = {} }
+                sm = { memo = memo, flushes = memo.flushes or 0, spent = 0, rows = {} }
                 Bot._side_memo = sm
             end
             local hit = sm.rows[key]
@@ -5475,20 +5523,47 @@ do
                 return hit and { hit[1], hit[2], hit[3] } or nil
             end
         end
+        local function keep(land)
+            -- kept only when nothing flushed the memo meanwhile (the answer then
+            -- belongs to this board for certain)
+            local after = memo and Movement._query_memo_live() or nil
+            if sm and after == memo and sm.flushes == (memo.flushes or 0) and Bot._side_memo == sm then
+                sm.rows[key] = land and { land[1], land[2], land[3] } or false
+            end
+        end
         local okg, gate = pcall(Movement.validate_charge, uid, tid)
+        if not (okg and type(gate) == "table" and gate.valid) then
+            keep(nil)
+            return nil
+        end
+        -- (after the gate, which is memoised and refuses most pairs: the
+        -- pre-check is paid only for a pair that would be searched)
+        if Movement.charge_ring_open and not Movement.charge_ring_open(uid, tid) then
+            keep(nil)
+            return nil
+        end
+        local act = State.current_activation
+        local capped = sm ~= nil and not (act and act.unit_id == uid)
+        if capped and sm.spent >= (Bot.SIDE_AID_BUDGET or 0) then
+            -- (not kept: the active unit's own menu asks again, uncapped)
+            return nil
+        end
+        if capped then
+            sm.spent = sm.spent + 1
+        end
         local land = nil
-        if okg and type(gate) == "table" and gate.valid then
+        if any then
+            local okq, dest = Movement.pure_query(Movement.charge_door_landing_any, uid, tid)
+            if okq and type(dest) == "table" then
+                land = dest
+            end
+        else
             local okq, ok, dest = Movement.pure_query(Movement.charge_aid_landing, uid, tid)
             if okq and ok and type(dest) == "table" then
                 land = dest
             end
         end
-        -- kept only when nothing flushed the memo meanwhile (the answer then
-        -- belongs to this board for certain)
-        local after = memo and Movement._query_memo_live() or nil
-        if sm and after == memo and sm.flushes == (memo.flushes or 0) and Bot._side_memo == sm then
-            sm.rows[key] = land and { land[1], land[2], land[3] } or false
-        end
+        keep(land)
         return land
     end
 
@@ -5497,6 +5572,9 @@ do
     ---(Movement.charge_door_landing), else the charge aid's (a side landing or
     ---a route round a blocker, _side_landing), else nil. The second return is
     ---true for the aid's landing. Scored like any other landing by its callers.
+    ---Fix round: a unit Frenzied compels (or will compel) reads the landing
+    ---set its menu reads, Movement.charge_door_landing_any; a
+    ---unit that is not the active one shares Bot.SIDE_AID_BUDGET per board.
     ---@param uid string
     ---@param tid string
     ---@return table|nil dest
@@ -5509,7 +5587,8 @@ do
         if not Bot.SIDE_CHARGES then
             return nil, nil
         end
-        local side = _side_landing(uid, tid)
+        local any = Movement.charge_door_landing_any ~= nil and _compelled(uid)
+        local side = _side_landing(uid, tid, any)
         if side then
             return side, true
         end
@@ -5533,9 +5612,13 @@ do
     ---  attack -- `Phases._get_valid_attack_targets` (Combat.validate_melee_attack /
     ---            validate_ranged_attack), with the AP and Dreadheart / Single
     ---            Minded gates `Actions.perform_attack` / `_action_execute` apply;
-    ---  charge -- `Movement.charge_door_landing` (validate_charge, then
-    ---            charge_landing_point, then the door Phases._charge_landing --
-    ---            the same per-target question as can_charge_any, S93), 2 AP;
+    ---  charge -- `Bot.charge_landing`: the straight-in landing
+    ---            `Movement.charge_door_landing` accepts (validate_charge, then
+    ---            charge_landing_point, then the door Phases._charge_landing),
+    ---            else (S250) the charge aid's landing round the target's side
+    ---            or round a blocker (Movement.charge_aid_landing); a unit
+    ---            Frenzied compels reads `Movement.charge_door_landing_any` (the
+    ---            set can_charge_any reads, S172); 2 AP;
     ---  move   -- the bounded sampler over `Movement.validate_move`, 1 AP (or the
     ---            free move);
     ---  claim  -- `Endgame.can_claim_relic` per active husk. INFORMATIONAL: a claim
@@ -5547,7 +5630,9 @@ do
     ---@param uid string
     ---@param opts table|nil { moves = false } skips the (costly) move sampler;
     ---  { moves_unless_attack = true } skips it when an attack is legal (S81
-    ---  F-12: the menu takes the attack, so the sample would be thrown away)
+    ---  F-12: the menu takes the attack, so the sample would be thrown away);
+    ---  { side = false } (S250 fix round) the straight-in charge landing only
+    ---  (no charge aid search; a Frenzied unit's set is unchanged)
     ---@return table[] { kind, target_id?, destination?, attack_type?, husk_id? }
     function Bot.legal_actions(uid, opts)
         -- S115 (perf, exact): one Movement query memo for the whole list, as
@@ -5561,7 +5646,7 @@ do
             return Bot._legal_actions_raw(uid, opts)
         end
         local ok, res = pcall(Bot._legal_actions_raw, uid, opts)
-        Movement.query_memo_close()
+        Bot._query_close()
         if not ok then
             error(res, 0)
         end
@@ -5636,11 +5721,19 @@ do
                 -- S250 (owner, 2026-12-15: the bots use the side landings): an uncompelled unit whose
                 -- straight-in landing is refused takes the charge aid's landing (Bot.charge_landing), the one a
                 -- player's click takes, scored as any other.
-                local okd, dest, side
+                -- (fix round: `opts.side == false` -- the agent view's legal_now, which runs its own flank
+                -- search -- reads the straight-in landing only, so the aid is not searched for nothing)
+                -- (one call per enemy, all three locals assigned by it: the frenzied search, the straight-in
+                -- door, or Bot.charge_landing; only Bot.charge_landing's second return marks a side landing)
+                local fn = Bot.charge_landing
                 if frenzied and Movement.charge_door_landing_any then
-                    okd, dest = pcall(Movement.charge_door_landing_any, uid, eid)
-                else
-                    okd, dest, side = pcall(Bot.charge_landing, uid, eid)
+                    fn = Movement.charge_door_landing_any
+                elseif opts.side == false then
+                    fn = Movement.charge_door_landing
+                end
+                local okd, dest, side = pcall(fn, uid, eid)
+                if fn ~= Bot.charge_landing then
+                    side = nil
                 end
                 if okd and type(dest) == "table" then
                     -- (`side`: the charge aid's landing, not the straight-in one)
@@ -10137,7 +10230,7 @@ do
             return Bot._unit_order_raw(pk, offered)
         end
         local ok, res = pcall(Bot._unit_order_raw, pk, offered)
-        Movement.query_memo_close()
+        Bot._query_close()
         if not ok then
             error(res, 0)
         end
@@ -22032,7 +22125,7 @@ do
             local own_query = own_memo and Movement and Movement.query_memo_open and Movement.query_memo_open()
             local ok, list = pcall(spec, d)
             if own_query then
-                Movement.query_memo_close()
+                Bot._query_close()
             end
             if own_memo then
                 Bot._sample_memo = nil
@@ -26370,8 +26463,10 @@ do
     ---engine accepted as a declaration but had no landing on the line --
     ---the Mauler went in alone): is `oid`'s strike `how` on `tid` one it
     ---really makes? An attack is (the fed demotion is read by the caller). A
-    ---charge needs the engine's door landing (Movement.charge_door_landing,
-    ---the test PP.s177_takes_strike makes) and a charge the unit's role keeps
+    ---charge needs a landing (Bot.charge_landing: the door's straight-in one,
+    ---else the charge aid's round the side or a blocker, S250; a Frenzied unit
+    ---reads charge_door_landing_any as its menu does -- the test
+    ---PP.s177_takes_strike makes too) and a charge the unit's role keeps
     ---(PP.role_charges; a Swarm unit is not asked: it charges a target a
     ---friend is engaged with, which the opener's landing makes). A KING never
     ---counts as a follower: in play the opener is the active unit, already
@@ -26599,7 +26694,7 @@ do
                     if line and line.expected > 0 and not PP.s177_fed(o.rec.uid, e.uid, how) then
                         local king = PP.roles(o.rec.uid).king and true or false
                         -- (a shot or a swing from here: its own spot; a walk:
-                        -- the target's; a charge: the door's landing)
+                        -- the target's; a charge: its landing, Bot.charge_landing)
                         local at = (line.kind == "shot" or (line.moves or 0) == 0) and o.rec.pos or e.pos
                         if line.kind == "charge" then
                             local okl, land = pcall(Bot.charge_landing, o.rec.uid, e.uid) -- S250
@@ -34590,8 +34685,9 @@ do
     end
 
     ---Key "joint_commit": fight `f` with only the members whose strike is
-    ---really there: a charge line needs a landing the engine's door takes
-    ---(Movement.charge_door_landing; no flank since S129) -- the
+    ---really there: a charge line needs a landing the menu would take
+    ---(Bot.charge_landing: the door's straight-in one, else the charge aid's
+    ---round the side or a blocker, S250; a Frenzied unit's any landing) -- the
     ---fight plan reads reach only (S116 probe: a Custodian "member" whose
     ---one landing overlapped an obstacle). With a member dropped, the kill
     ---chance is the rest's (independent lines); nil when nobody is left.
@@ -34602,9 +34698,11 @@ do
             local l = f.lines and f.lines[uid]
             local ok = true
             if l and l.kind == "charge" and Movement.charge_door_landing then
-                -- S129: the door's landing only -- no flank (RB p12 Charge
-                -- Example 2; the engine refuses one, S128). S250: or the
-                -- charge aid's landing (Bot.charge_landing), as the menu.
+                -- The landing the menu would take (Bot.charge_landing): the
+                -- door's straight-in one, else (S250) the charge aid's round
+                -- the side or a blocker, whose base stays on a traced line
+                -- (RB p12 Charge; S129's "no flank" still holds: the aid's
+                -- landing passes the same door); a Frenzied unit's any landing.
                 local okd, dest = pcall(Bot.charge_landing, uid, f.target)
                 ok = okd and type(dest) == "table"
             end
