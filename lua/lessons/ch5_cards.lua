@@ -197,6 +197,7 @@ do
                 watch = {
                     {
                         caption = "Blue activates Auric. It stands next to Sigrith.",
+                        say = "Blue activates Auric. It stands next to Sigrith.",
                         ready = function()
                             return H.pending("action_select_unit", L.OPP) ~= nil and H.calm()
                         end,
@@ -209,6 +210,7 @@ do
                     },
                     {
                         caption = "It attacks Sigrith.",
+                        say = "It attacks Sigrith.",
                         pace = 1.5,
                         act = function()
                             L.click_unit_target(H.sigrith())
@@ -221,6 +223,8 @@ do
                     {
                         caption = "It rolls 15 + Accuracy 4 = 19, enough to beat\n"
                             .. "Sigrith's Defense: a hit for 5. Unless you react...",
+                        say = "It rolls fifteen plus Accuracy four, which makes nineteen, enough to beat Sigrith's "
+                            .. "Defense. That is a hit for five, unless you react.",
                         pace = 1.5,
                         act = function(ctx)
                             if ctx.paced then
@@ -247,6 +251,8 @@ do
                 title = "React with a card",
                 caption = "Swift cards: any time in the Action phase, even Blue's turn.\n"
                     .. "Click Ward of Valcaris (3 echo): it stops 5 damage.",
+                say = "Swift cards can be played any time in the Action phase, even in Blue's turn. Click Ward of "
+                    .. "Valcaris, for three echo. It stops five damage.",
                 point = function()
                     local i = H.swift_slot(L.CH5_CARDS.swift) or 1
                     return { kind = "hud", id = "engineSwiftReactionBtn" .. i }
@@ -277,6 +283,7 @@ do
                 id = "retribution",
                 title = "Divine Retribution",
                 caption = "You stopped all of it, so your legacy lets Sigrith\n" .. "strike back at Auric. Press Yes.",
+                say = "You stopped all of the damage, so your legacy lets Sigrith strike back at Auric. Press Yes.",
                 point = PROMPT_BTN1,
                 on_enter = function()
                     H.swift_prompts(false)
@@ -299,6 +306,8 @@ do
                 id = "retribution_roll",
                 title = "Strike back",
                 caption = "Point at your die and press R.\nRoll + Accuracy 5 must reach Auric's Defense 13.",
+                say = "Point at your die and press R. Your roll plus Accuracy five must reach Auric's Defense of "
+                    .. "thirteen.",
                 input = "key:R",
                 die = L.CH5_RETRIBUTION_ROLL,
                 roll_at = function()
@@ -332,6 +341,8 @@ do
                     {
                         caption = "12 + 5 = 17: a hit for 5. Auric may strike back again\n"
                             .. "(Counterattack); this time it does not.",
+                        say = "Twelve plus five makes seventeen: a hit for five. Auric may strike back again with "
+                            .. "Counterattack, but this time it does not.",
                         pace = 2.0,
                         timeout = 10,
                         ready = function()
@@ -349,6 +360,7 @@ do
                     },
                     {
                         caption = "Auric ends its turn. Now Sigrith acts.",
+                        say = "Auric ends its turn. Now Sigrith acts.",
                         pace = 1.5,
                         act = function()
                             if H.pending("action_choose_action", L.OPP) then
@@ -372,6 +384,7 @@ do
                 id = "activate_sig",
                 title = "Activate Sigrith",
                 caption = "Click Activate above Sigrith.",
+                say = "Click Activate above Sigrith.",
                 point = function()
                     return { kind = "unit", unit = H.sigrith() }
                 end,
@@ -397,6 +410,8 @@ do
                 title = "Cast a spell",
                 caption = "Spells cost echo, not action points. Healing Light (2 echo)\n"
                     .. "heals an ally 5. Drag the glowing card onto the ring.",
+                say = "Spells cost echo, not action points. Healing Light costs two echo and heals an ally for five. "
+                    .. "Drag the glowing card onto the ring.",
                 input = "ldrag",
                 highlight = spell_card,
                 -- The arrow marks the card, the ring the drop spot (as the
@@ -442,6 +457,7 @@ do
                 id = "spell_target",
                 title = "Heal Sigrith",
                 caption = "Click the purple Target above Sigrith.",
+                say = "Click the purple Target above Sigrith.",
                 point = function()
                     return { kind = "unit", unit = H.sigrith() }
                 end,
@@ -468,6 +484,7 @@ do
                 id = "skills_open",
                 title = "Skills",
                 caption = "Units also have skills that cost action points.\n" .. "Open Sigrith's Skills panel.",
+                say = "Units also have skills that cost action points. Open Sigrith's Skills panel.",
                 point = { kind = "hud", id = "engineSkillsToggle" },
                 allow = { { kind = "hud", test = H.hud_click("action_choose_action", nil) } },
                 skip_if = function()
@@ -491,6 +508,8 @@ do
                 id = "smite",
                 title = "Smite",
                 caption = "Smite (2 points): an attack with +2 Accuracy\nthat deals 5 extra damage. Click Smite.",
+                say = "Smite costs two action points. It is an attack with two extra Accuracy that deals five extra "
+                    .. "damage. Click Smite.",
                 point = function()
                     local i = H.skill_slot(L.CH5_CARDS.skill) or 1
                     return { kind = "hud", id = "engineSkillBtn" .. i }
@@ -515,6 +534,7 @@ do
                 id = "smite_target",
                 title = "Smite the Mauler",
                 caption = "Click Target above the Cabra Mauler.",
+                say = "Click Target above the Cabra Mauler.",
                 camera = function()
                     return H.top_view({ H.sigrith(), H.mauler(), H.auric() }, 74)
                 end,
@@ -535,6 +555,8 @@ do
                 id = "smite_roll",
                 title = "Roll the Smite",
                 caption = "Point at your die and press R. Roll + Accuracy 5 + 2\nmust reach the Mauler's Defense 11.",
+                say = "Point at your die and press R. Your roll plus Accuracy five, plus two, must reach the "
+                    .. "Mauler's Defense of eleven.",
                 input = "key:R",
                 die = L.CH5_SMITE_ROLL,
                 roll_at = function()
@@ -560,6 +582,7 @@ do
                 id = "end",
                 title = "End the activation",
                 caption = "12 + 7 = 19: a hit for 10. Both points are spent.\nPress End Activation.",
+                say = "Twelve plus seven makes nineteen: a hit for ten. Both points are spent. Press End Activation.",
                 point = PROMPT_BTN1,
                 skip_if = function()
                     return H.pending("action_choose_action", L.SEAT) == nil

@@ -61,5 +61,6 @@ lessons/ch4_charge.lua
 lessons/ch5_cards.lua
 lessons/ch6_end_round.lua
 lessons/ch7_first_game.lua
+lessons/voice_len.lua
 tutorial.lua
 main.lua

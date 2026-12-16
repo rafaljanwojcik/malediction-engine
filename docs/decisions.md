@@ -1781,6 +1781,33 @@ the narration is optional, so every step must work with the sound off.
   (through the connector) and a hot-seat start with real rolls, a real terrain drag and a real Confirm click, all
   played to the end with no Lua error; the lessons played through. Details: `docs/dev/mod_patches.md`.
 
+
+### Lessons: the WATCH / YOUR TURN banner and the narration (2026-12-16)
+
+Owner, 2026-12-15, after playing the Lessons: say and show clearly when the lesson plays a part itself, and add
+voice narration.
+
+- **One banner under the panel's header says whose turn it is** (`Lesson.turn()`: watch, act or idle). Blue WATCH
+  while the lesson plays, sets the table up, moves things or answers a prompt for the player; gold YOUR TURN when
+  the step waits for the player; green when the step is done and waits for Next. A click during a watched part
+  is refused with "Wait: the lesson is showing this part."
+- **"WATCH 3 of 11" counts captioned beats over the whole run of watched steps**, not per step, so the number
+  rises until the player's turn. "Your turn comes next." is said only when a step for the player follows in the
+  chapter. A beat with no caption does not count.
+- **A prompt is the lesson's to answer only while no step claims it.** A prompt raised on one step and claimed by
+  the next used to keep the WATCH banner while the lesson waited for the player (found by the review, before any
+  player saw it; chapter 2, Confirm placement, then Equip).
+- **Narration is optional by design**: every step has a caption that is enough with the sound off. Each step and
+  watched beat has a voice key and a spoken text (`say`) beside its caption; `scripts/lesson_voice_manifest.py`
+  lists them (131 lines, 1,807 words) and `scripts/lesson_voice_clips.py` voices them (ElevenLabs, the older
+  Tutorial's voice). The clips are in the voice repo's `lessons/` folder (`Lesson.AUDIO_BASE`).
+- **Lines wait for each other.** The game has one music player and it cannot say when a clip ends, so the lesson
+  queues lines and waits each clip's real length (`lua/lessons/voice_len.lua`, written from the clips; a word-count
+  estimate was up to 2.6 s short). A watched beat waits for the line before it, 15 s at most. "Watch this part."
+  and "Your turn." go ahead of a waiting step line and do not delete it.
+- Specs: s251 (45 cases). Built, reviewed and fixed by three separate agents; the fix round's 22 mutations were
+  red on a repo copy.
+
 ## Dead ends worth not repeating
 
 - **Spreading a bot decision over frames** (S184): proven exact, but the worst freeze only halved (about 2.4 s to

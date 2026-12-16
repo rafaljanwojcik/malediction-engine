@@ -1276,10 +1276,13 @@ local ENGINE_XML = [[
      then the foldable step list, the chapters and the controls. Hidden until
      a lesson starts; Lesson.paint writes the texts. It starts 172 px in:
      the tool column of Tabletop Simulator 2.0 is 160 px wide with its
-     labels (it was 48). ASCII only, and no double hyphen in this comment. -->
+     labels (it was 48). S251: under the header, the turn banner (WATCH
+     while the lesson plays a part, YOUR TURN when the player acts; shown
+     folded too; Lesson.paint_turn). ASCII only, and no double hyphen in this
+     comment. -->
 <Panel id="engineLessonPanel"
     width="370"
-    height="470"
+    height="508"
     rectAlignment="UpperLeft"
     offsetXY="172 -66"
     color="#17141AF0"
@@ -1294,7 +1297,15 @@ local ENGINE_XML = [[
         tooltipPosition="Below"
         rectAlignment="UpperRight" offsetXY="-8 -6" width="62" height="24" fontSize="12"
             textColor="#D8D0C0" colors="#37323A|#4A444E|#2A262C|#37323A88" />
-    <Panel id="engineLessonCaption" rectAlignment="UpperLeft" offsetXY="8 -36" width="354" height="196"
+    <Panel id="engineLessonTurn" rectAlignment="UpperLeft" offsetXY="8 -36" width="354" height="34"
+        color="#F0C85A" active="false">
+        <Text id="engineLessonTurnLabel" text="" color="#141012" fontStyle="Bold" fontSize="15"
+            rectAlignment="MiddleLeft" offsetXY="10 0" width="116" height="30" alignment="MiddleLeft" />
+        <Text id="engineLessonTurnText" text="" color="#141012" fontSize="12"
+            rectAlignment="MiddleLeft" offsetXY="128 0" width="220" height="32" alignment="MiddleLeft"
+            horizontalOverflow="Wrap" verticalOverflow="Overflow" />
+    </Panel>
+    <Panel id="engineLessonCaption" rectAlignment="UpperLeft" offsetXY="8 -74" width="354" height="196"
         color="#231F27" outline="#F0C85A" outlineSize="1 1">
         <Panel id="engineLessonInput" rectAlignment="UpperLeft" offsetXY="8 -8" width="62" height="74"
             active="false">
@@ -1334,7 +1345,7 @@ local ENGINE_XML = [[
             rectAlignment="LowerRight" offsetXY="-8 8" width="150" height="28" fontSize="14" fontStyle="Bold"
             textColor="#141012" colors="#F0C85A|#F6D77E|#C9A443|#F0C85A88" active="false" />
     </Panel>
-    <Panel id="engineLessonBody" rectAlignment="UpperLeft" offsetXY="0 -240" width="370" height="226">
+    <Panel id="engineLessonBody" rectAlignment="UpperLeft" offsetXY="0 -278" width="370" height="226">
         <Text id="engineLessonStep1" text="" color="#B8B0A4" fontSize="13"
             rectAlignment="UpperLeft" offsetXY="14 0" width="342" height="18" alignment="MiddleLeft" />
         <Text id="engineLessonStep2" text="" color="#B8B0A4" fontSize="13"

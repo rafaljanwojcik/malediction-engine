@@ -266,9 +266,10 @@ do
         end
     end
 
-    local function opp_walk_beat(caption)
+    local function opp_walk_beat(caption, say)
         return {
             caption = caption,
+            say = say,
             pace = 1.5,
             ready = function()
                 return H.pending("action_choose_action", L.OPP) ~= nil and H.calm()
@@ -336,6 +337,7 @@ do
                 watch = {
                     {
                         caption = "Blue activates its Cabra Mauler.",
+                        say = "Blue activates its Cabra Mauler.",
                         ready = function()
                             return H.pending("action_select_unit", L.OPP) ~= nil and H.calm()
                         end,
@@ -348,11 +350,17 @@ do
                     },
                     opp_walk_beat(
                         "A charge reaches 2x Speed (12 here) plus melee reach.\n"
-                            .. "Sigrith is further: the Mauler walks instead."
+                            .. "Sigrith is further: the Mauler walks instead.",
+                        "A charge reaches twice the unit's Speed, twelve inches here, plus its melee reach. "
+                            .. "Sigrith is further away, so the Mauler walks instead."
                     ),
-                    opp_walk_beat("It walks again. Next round Sigrith is in its reach."),
+                    opp_walk_beat(
+                        "It walks again. Next round Sigrith is in its reach.",
+                        "It walks again. Next round, Sigrith is within its reach."
+                    ),
                     {
                         caption = "Its two action points are spent: its turn ends.",
+                        say = "Its two action points are spent, so its turn ends.",
                         pace = 1.5,
                         act = function()
                             if H.pending("action_choose_action", L.OPP) then
@@ -390,6 +398,8 @@ do
                     {
                         caption = "Your Knight is far from the fight. This turn the lesson\n"
                             .. "activates it and ends its turn for you.",
+                        say = "Your Knight is far from the fight. This turn the lesson activates it and ends its "
+                            .. "turn for you.",
                         pace = 2.0,
                         ready = function()
                             return H.pending("action_select_unit", L.SEAT) ~= nil and H.calm()
@@ -416,6 +426,8 @@ do
                     {
                         caption = "Every unit has acted: a new round. Both draw 2 cards and\n"
                             .. "gain 6 echo. Blue activates first; next, your Knight charges.",
+                        say = "Every unit has acted, so a new round begins. Both players draw two cards and gain six "
+                            .. "echo. Blue activates first, and then your Knight charges.",
                         pace = 2.0,
                         done = function()
                             H.blue_first()
@@ -444,6 +456,7 @@ do
                 watch = {
                     {
                         caption = "Blue activates the Cabra Mauler again.",
+                        say = "Blue activates the Cabra Mauler again.",
                         ready = function()
                             return selecting(3, L.OPP)
                         end,
@@ -457,6 +470,8 @@ do
                     {
                         caption = "Charge on Sigrith: a straight run, up to 2x Speed plus\n"
                             .. "melee reach, then an attack. A charge costs 2 points.",
+                        say = "It charges Sigrith: a straight run of up to twice its Speed plus its melee reach, "
+                            .. "then an attack. A charge costs two action points.",
                         pace = 2.5,
                         act = function(ctx)
                             ctx.landing = H.charge_landing(H.mauler(), H.sigrith())
@@ -467,6 +482,7 @@ do
                     },
                     {
                         caption = "It runs to Sigrith.",
+                        say = "It runs to Sigrith.",
                         pace = 1.5,
                         act = function(ctx)
                             local dest = ctx.landing or H.charge_landing(H.mauler(), H.sigrith())
@@ -484,6 +500,8 @@ do
                     {
                         caption = "It rolls 5 + Accuracy 3 = 8, short of Sigrith's Defense 15:\n"
                             .. "a graze, the smaller damage (2).",
+                        say = "It rolls five plus Accuracy three, which makes eight, short of Sigrith's Defense of "
+                            .. "fifteen. A graze, for the smaller damage, two.",
                         pace = 1.5,
                         act = function(ctx)
                             if ctx.paced then
@@ -502,6 +520,7 @@ do
                     },
                     {
                         caption = "The charge took both its points: its turn ends.",
+                        say = "The charge took both its points, so its turn ends.",
                         pace = 2.0,
                         ready = function()
                             return H.pending("action_choose_action", L.OPP) ~= nil
@@ -529,6 +548,7 @@ do
                 id = "activate_knight",
                 title = "Activate the Knight",
                 caption = "Your turn. Click Activate above your Knight.",
+                say = "Your turn. Click Activate above your Knight.",
                 point = function()
                     return { kind = "unit", unit = H.knight() }
                 end,
@@ -553,6 +573,7 @@ do
                 id = "charge_mode",
                 title = "Charge mode",
                 caption = "A charge is a run and an attack in one (2 points).\n" .. "Press Charge in the prompt row.",
+                say = "A charge is a run and an attack in one, for two action points. Press Charge in the prompt row.",
                 point = { kind = "hud", id = "enginePromptModeCharge" },
                 allow = { { kind = "charge_mode" } },
                 skip_if = function()
@@ -572,6 +593,7 @@ do
                 id = "charge_pick",
                 title = "Pick the target",
                 caption = "Green rings show who you can reach.\nClick the green Charge button on Auric.",
+                say = "Green rings show who you can reach. Click the green Charge button on Auric.",
                 camera = function()
                     return H.top_view({ H.knight(), H.auric(), H.sigrith() }, 66)
                 end,
@@ -597,6 +619,7 @@ do
                 id = "charge_confirm",
                 title = "Confirm the charge",
                 caption = "The lane shows the Knight's run. A charge cannot be undone.\n" .. "Click Confirm on Auric.",
+                say = "The lane shows the Knight's run. A charge cannot be undone. Click Confirm on Auric.",
                 camera = function()
                     return H.top_view({ H.knight(), H.auric(), H.sigrith() }, 66)
                 end,
@@ -627,6 +650,8 @@ do
                 id = "charge_roll",
                 title = "Roll the charge",
                 caption = "Point at your die and press R.\nRoll + Accuracy 2 must reach Auric's Defense 13.",
+                say = "Point at your die and press R. Your roll plus Accuracy two must reach Auric's Defense of "
+                    .. "thirteen.",
                 input = "key:R",
                 die = L.CH4_KNIGHT_ROLL,
                 roll_at = function()
@@ -673,6 +698,8 @@ do
                     {
                         caption = "15 + 2 = 17: a hit for 4. Auric has Counterattack\n"
                             .. "and may strike back; this time it does not.",
+                        say = "Fifteen plus two makes seventeen: a hit, for four damage. Auric has Counterattack and "
+                            .. "may strike back, but this time it does not.",
                         pace = 2.0,
                         timeout = 8,
                         ready = function()
@@ -691,6 +718,8 @@ do
                     {
                         caption = "Within 1 inch of an enemy it can see, a unit is engaged.\n"
                             .. "Walking off gives a free strike; a Shift (2 points) is safe.",
+                        say = "A unit within one inch of an enemy it can see is engaged. Walking away gives the "
+                            .. "enemy a free strike. A Shift, for two action points, is safe.",
                         pace = 4.5,
                     },
                 },
@@ -706,6 +735,7 @@ do
                 id = "end",
                 title = "End the activation",
                 caption = "The charge used both action points.\nPress End Activation.",
+                say = "The charge used both action points. Press End Activation.",
                 point = PROMPT_BTN1,
                 skip_if = function()
                     return H.pending("action_choose_action", L.SEAT) == nil
