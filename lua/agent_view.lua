@@ -632,8 +632,11 @@ do
     ---(Combat.defeat_mastery, July 2026 rulebook p16; an Everlasting Heart carrier is defeated too, FAQ p20);
     ---a relic carrier's owner loses Config.RELIC_CARRIER_MASTERY_PENALTY (rulebook p17 Losing Relics; the Heart's
     ---carrier too: since S220 it is the ordinary defeat, combat.lua); a Seeker returns to its Seeker zone (rules 11); a
-    ---non-Seeker Everlasting Heart carrier's card returns to its owner's hand (Combat.heart_returns_to_hand).
-    ---{ worth, loss (0 when no carrier), carrier, seeker, heart } or nil for an unknown unit.
+    ---non-Seeker Everlasting Heart carrier's card returns to its owner's hand (Combat.heart_returns_to_hand), unless an
+    ---enemy carrying Reaper's Edge makes the kill: then the initiative seat chooses hand or banish (S257, owner's
+    ---ruling 2026-12-16: Combat.ask_heart_or_reaper). `reaper` lists those enemies on the board (their uids, sorted).
+    ---The mastery is the true owner's opponent's (S257: the caster's for a unit under Entrap the Mind), the loss the
+    ---true owner's. { worth, loss (0 when no carrier), carrier, seeker, heart, reaper } or nil for an unknown unit.
     ---@param uid string
     ---@return table|nil
     function AB.defeat_worth(uid)
@@ -652,12 +655,33 @@ do
         end
         local car = carrier(u)
         local pen = car and (tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10) or 0
+        local reaper = nil
+        if heart and not seeker then
+            -- (combat.lua Combat.heart_reaper_clash: a killer whose owner is not the carrier's)
+            local ids = {}
+            for oid in pairs(State.units) do
+                ids[#ids + 1] = oid
+            end
+            table.sort(ids)
+            for _, oid in ipairs(ids) do
+                local o = State.units[oid]
+                if o.owner ~= u.owner and o.position and (o.health == nil or o.health > 0) then
+                    for _, a in ipairs(o.attachments or {}) do
+                        if (type(a) == "table" and (a.name or a.card_name) or a) == "Reaper's Edge" then
+                            reaper = reaper or {}
+                            reaper[#reaper + 1] = oid
+                        end
+                    end
+                end
+            end
+        end
         return {
             worth = worth,
             loss = pen,
             carrier = car or nil,
             seeker = seeker or nil,
             heart = (heart and not seeker) or nil,
+            reaper = reaper,
         }
     end
 
@@ -705,7 +729,10 @@ do
         if not (dw and u) then
             return nil
         end
-        local own = u.owner == seat
+        -- S257 (owner's ruling 2026-12-16): the card's true owner (a unit under Entrap the Mind is its real owner's,
+        -- not the controller's): its opponent gains the cost, it pays the relic's loss (combat.lua process_defeat)
+        local true_owner = u._entrapped_true_owner or u.owner
+        local own = true_owner == seat
         local gainer, loser = own and "enemy" or "you", own and "you" or "enemy"
         local t = "defeat: " .. gainer .. " +" .. dw.worth
         local reap = {}
@@ -716,7 +743,7 @@ do
             t = t .. " (" .. table.concat(reap, "; ") .. ")"
         end
         if dw.loss > 0 then
-            local lost = AB.floored_loss(u.owner, dw.loss)
+            local lost = AB.floored_loss(true_owner, dw.loss)
             t = t
                 .. ", "
                 .. loser
@@ -726,6 +753,21 @@ do
         end
         if dw.seeker then
             t = t .. " (back to " .. (own and "your" or "its") .. " Seeker zone)"
+        elseif dw.heart and dw.reaper then
+            -- S257: a kill by an enemy carrying Reaper's Edge puts the choice to the initiative player
+            local rc = {}
+            for _, rid in ipairs(dw.reaper) do
+                rc[#rc + 1] = AB.code(rid)
+            end
+            local ini = State.initiative
+            t = t
+                .. " (back to "
+                .. (own and "your" or "its owner's")
+                .. " hand; if "
+                .. table.concat(rc, " or ")
+                .. " (Reaper's Edge) kills it, the initiative player ("
+                .. ((ini == seat) and "you" or (ini and "the enemy" or "none yet"))
+                .. ") chooses: back to hand or banished)"
         elseif dw.heart then
             t = t .. " (back to " .. (own and "your" or "its owner's") .. " hand)"
         end
@@ -14864,12 +14906,71 @@ do
     ---yet), after_attack_roll (the die), hit_scored (the scored result, and the damage as a graze: Disembody's
     ---"treat that hit as a graze", computed as actions.lua hit_scored_then recomputes it: graze POW + POW modifiers +
     ---the named bonus). Sets st.graze_damage / st.graze_lethal at a hit.
+    ---S257 (owner's ruling 2026-12-16): the after_attack_roll window's roll as it stands, from the window's own context:
+    ---the die (Fortune's Favor's `new_die_value` replaces the rolled `die_value`: effects/spells_swift.lua), the ACC
+    ---change a Brewing Fate already made (`acc_modifier`, added by actions.lua after the window), and the result they
+    ---give now (Combat.resolve_attack as a preview, the change as its `acc_bonus`). All of it is public.
+    ---{ die, rolled, replaced, mod, standing } (standing: "a graze (total 11 vs DEF 12; a hit needs 10+)" or nil).
+    function AB.roll_now(tc, att, tgt)
+        local res = type(tc.result) == "table" and tc.result or nil
+        local rolled = tonumber(tc.die_value) or (res and tonumber(res.die_value)) or nil
+        local new = tonumber(tc.new_die_value)
+        local d = new or rolled
+        local mod = tonumber(tc.acc_modifier) or 0
+        local out = { die = d, rolled = rolled, replaced = (new ~= nil and rolled ~= nil and new ~= rolled) or nil }
+        out.mod = mod
+        if d and att and tgt and State.units[att] and State.units[tgt] and Combat and Combat.resolve_attack then
+            local ok, r = pcall(
+                Combat.resolve_attack,
+                att,
+                tgt,
+                tc.attack_type or "melee",
+                d,
+                { preview = true, acc_bonus = mod }
+            )
+            if ok and type(r) == "table" and tonumber(r.total) and tonumber(r.def) and tonumber(r.acc) then
+                local words = {
+                    crit_hit = "a critical hit",
+                    crit_graze = "a critical graze",
+                    hit = "a hit",
+                    graze = "a graze",
+                }
+                local need = tonumber(r.def) - tonumber(r.acc)
+                local nw
+                if need <= 2 then
+                    nw = "every die but a 1 hits"
+                elseif need >= 20 then
+                    nw = "only a 20 hits"
+                else
+                    nw = "a hit needs " .. need .. "+"
+                end
+                out.standing = tostring(words[r.result_type] or r.result_type)
+                    .. " (total "
+                    .. tostring(r.total)
+                    .. " vs DEF "
+                    .. tostring(r.def)
+                    .. "; "
+                    .. nw
+                    .. ")"
+            end
+        end
+        return out
+    end
+
     function AB.attack_window_result(win, tc, att, tgt, st)
         local res = type(tc.result) == "table" and tc.result or nil
         if win == "attack_declared" then
             return ", declared (not rolled yet: its damage is not known)"
         elseif win == "after_attack_roll" then
-            return ", rolled " .. tostring(tc.die_value or (res and res.die_value) or "?") .. " (not scored yet)"
+            -- S257: the die that stands and a Brewing Fate's ACC change already made
+            local rn = AB.roll_now(tc, att, tgt)
+            local accw = (rn.mod ~= 0) and (", ACC " .. ((rn.mod > 0) and "+" or "") .. rn.mod) or nil
+            return ", rolled "
+                .. tostring(rn.die or "?")
+                .. (rn.replaced and (" (Fortune's Favor's die; the roll was " .. rn.rolled .. ")") or "")
+                .. (accw and (accw .. " (Brewing Fate, already applied)") or "")
+                .. " (not scored yet)"
+                .. (rn.standing and ("; as it stands: " .. rn.standing) or "")
         elseif not res then
             -- (a bare result word, as an older fixture passes it)
             return (type(tc.result) == "string") and (", result " .. tc.result) or ""
@@ -15092,11 +15193,15 @@ do
             if d.type == "swift_reaction" and AB.ATTACK_WINDOWS[ctx.window_type or ""] then
                 local cur = State.current_activation
                 local not_active = not (cur and cur.unit_id == att)
+                -- S257: the window opens for every attack (an Overwatch shot, Cleave's, Fang of the Damned's,
+                -- Spellbreaker's and Bloodboil's attacks too); the context does not say which kind
+                local how = " (not its activation: a retaliation, free hit, Overwatch shot, granted attack or a card's "
+                    .. "free attack)"
                 notes[#notes + 1] = "the attack: "
                     .. AB.code(att)
                     .. " "
                     .. tostring(tc.attack_type or "?")
-                    .. (not_active and " (not its activation: a retaliation, free hit or granted attack)" or "")
+                    .. (not_active and how or "")
                     .. AB.attack_window_result(ctx.window_type, tc, att, tgt, st)
             end
         end
@@ -16726,6 +16831,38 @@ do
                     .. ") is being activated: a swift cast now acts on an ENEMY of your choice"
             end
         end
+        -- S257 (owner's ruling 2026-12-16): the after_attack_roll window's second pass (Brewing Fate and Fortune's
+        -- Favor say "After a player makes an attack roll"): the seat that is not the printed responder, so the
+        -- attacker's seat, or on a same-owner attack (a redirect) the other seat. Worded from the units' owners.
+        if win == "after_attack_roll" and tc._aar_pass == "any_seat" then
+            local att, tgt = tc.attacker_id, tc.target_id or tc.defender_id
+            local au = type(att) == "string" and State.units[att] or nil
+            local tu = type(tgt) == "string" and State.units[tgt] or nil
+            if au and tu then
+                local whose_t
+                if tu.owner == item.pk then
+                    whose_t = "your own unit"
+                elseif tu.owner == au.owner then
+                    whose_t = "the enemy's own unit"
+                else
+                    whose_t = "an enemy unit"
+                end
+                local rn = AB.roll_now(tc, att, tgt)
+                local accw = (rn.mod ~= 0) and (", ACC " .. ((rn.mod > 0) and "+" or "") .. rn.mod) or nil
+                what = ((au.owner == item.pk) and "your own unit's attack roll: " or "the enemy's attack roll: ")
+                    .. AB.code(att)
+                    .. " on "
+                    .. AB.code(tgt)
+                    .. " ("
+                    .. whose_t
+                    .. "); die "
+                    .. tostring(rn.die or "?")
+                    .. (rn.replaced and (" (Fortune's Favor's; the roll was " .. rn.rolled .. ")") or "")
+                    .. (accw and (accw .. " already (Brewing Fate)") or "")
+                    .. (rn.standing and (": as it stands: " .. rn.standing) or "")
+                    .. " (the target's owner was asked first)"
+            end
+        end
         local per = {}
         for _, n in ipairs(swift_names(ctx)) do
             if win == "enemy_activation_start" then
@@ -17718,20 +17855,41 @@ do
         return "NECROPHAGE (" .. unit_tag(ctx.unit_id) .. ", activating): " .. AB.skill_text("Necrophage", ctx.unit_id)
     end
 
+    ---S257: Reaper's Edge against Everlasting Heart (combat.lua Combat.ask_heart_or_reaper): whose card the defeated
+    ---unit is, from `seat`'s side: "yours" / "the enemy's" (the true owner of a unit under Entrap the Mind), or nil.
+    function AB.heart_reaper_whose(ctx, seat)
+        if type(ctx) ~= "table" or ctx.source ~= "Reaper's Edge / Everlasting Heart" then
+            return nil
+        end
+        local u = type(ctx.unit_id) == "string" and State.units[ctx.unit_id] or nil
+        if not u then
+            return nil
+        end
+        return ((u._entrapped_true_owner or u.owner) == seat) and "yours" or "the enemy's"
+    end
+
     ---S200: the generic labelled-button choice (effects/templates.lua Templates.ability_choice): one row per option,
     ---sent as the option's key. An answer naming none is refused (the prompt comes back); the prompt's fallback
     ---(`context.default`, else the option flagged `decline`, else the first) is what an unanswered prompt takes.
     ---S200 fix round (F4a): an option flagged `decline` (a "may" the seat refuses) is ordered LAST among the rows,
     ---per option, the way AB.GIVE_UP_LAST orders the giving-up answer of other types (FULL rows keep their own
     ---order, so the ordering is done here, whatever order the context lists them in).
+    ---S257: the Reaper's Edge / Everlasting Heart rows say where the card goes from the seat's side.
     FULL.ability_choice = function(d)
         local ctx = d.context or {}
         local out, declines = {}, {}
+        local hr = AB.heart_reaper_whose(ctx, d.player_key or me())
         for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
             if type(o) == "table" and o.key ~= nil then
+                local tail = ""
+                if hr and o.key == "heart" then
+                    tail = (hr == "yours") and " (back to your hand)" or " (back to the enemy's hand)"
+                elseif hr and o.key == "banish" then
+                    tail = " (out of the game)"
+                end
                 local row = {
                     kind = "choose",
-                    label = tostring(o.label or o.key) .. (o.tooltip and (": " .. tostring(o.tooltip)) or ""),
+                    label = tostring(o.label or o.key) .. (o.tooltip and (": " .. tostring(o.tooltip)) or "") .. tail,
                     send = o.key,
                 }
                 if o.decline == true then
@@ -17746,7 +17904,7 @@ do
         end
         return (#out > 0) and out or nil
     end
-    AB.CHOICE_INFO.ability_choice = function(_item, _d, ctx)
+    AB.CHOICE_INFO.ability_choice = function(_item, d, ctx)
         local src = tostring(ctx.source or "ability")
         if ctx.source == "Whispers from the Epitaph" and type(ctx.data) == "table" then
             -- S221: the three steps, each at the seat that chooses
@@ -17812,6 +17970,23 @@ do
                 .. how
                 .. "the same kind. Choose one: "
                 .. table.concat(names, " / ")
+        end
+        local hr = AB.heart_reaper_whose(ctx, (type(d) == "table" and d.player_key) or me())
+        if hr then
+            -- S257 (owner's ruling 2026-12-16; rules 14.4: different owners, the initiative player chooses which
+            -- resolves first): the stake is only where the card goes; the defeat, its mastery and the relic's loss
+            -- are the same either way
+            local mine = hr == "yours"
+            return "REAPER'S EDGE / EVERLASTING HEART: "
+                .. unit_tag(ctx.unit_id)
+                .. " is defeated: it carries Everlasting Heart (its card returns to its owner's hand) and its killer "
+                .. "carries Reaper's Edge (a non-Seeker enemy it defeats is banished). It is "
+                .. (mine and "YOUR card" or "the ENEMY's card")
+                .. ". You hold the initiative, so you choose which effect resolves first (rules 14.4): heart = the "
+                .. "card goes back to "
+                .. (mine and "your" or "the enemy's")
+                .. " hand; banish = it is out of the game for good. The defeat, its mastery and the relic's loss are "
+                .. "the same either way. Choose one: heart / banish (default: heart)"
         end
         if ctx.source == "Bloodboil" and type(ctx.data) == "table" then
             -- S207: the card is discarded; which ally makes the free melee attack
@@ -26873,9 +27048,21 @@ do
         if type(p.killer_id) == "string" then
             text = text .. " by " .. mark(p.killer_id)
         end
+        -- S257 (owner's ruling 2026-12-16): the seat the engine pays (combat.lua process_defeat): the opponent of the
+        -- card's TRUE owner, whoever made the kill; a unit under Entrap the Mind pays its controller (the caster).
+        -- Gift of Flesh pays its half itself (effects/spells.lua) and fires the event with its own `source`: no line.
         local okm, m = pcall(Combat.defeat_mastery, p.card_name)
-        if okm and tonumber(m) and tonumber(m) > 0 and p.killer_owner and p.killer_owner ~= p.owner then
-            text = text .. " (" .. tostring(p.killer_owner) .. " +" .. tostring(m) .. " mastery)"
+        local du = State.units and State.units[p.unit_id]
+        local true_owner = (du and du._entrapped_true_owner) or p.hand_owner or p.owner
+        if
+            okm
+            and tonumber(m)
+            and tonumber(m) > 0
+            and p.source ~= "gift_of_flesh"
+            and (true_owner == "player1" or true_owner == "player2")
+        then
+            local paid = (true_owner == "player1") and "player2" or "player1"
+            text = text .. " (" .. paid .. " +" .. tostring(m) .. " mastery)"
         end
         AV.journal_note(p.owner, "result", text)
     end
