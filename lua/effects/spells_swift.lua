@@ -1034,10 +1034,10 @@ _swift_resolvers["rush_absorb"] = function(_def, targets, player_key, trigger_co
     end
 
     Events.fire("on_move_resolved", payload)
-    -- S160 (T2): the attack this answers can now be an attack inside a MOVE's
-    -- Overwatch chain (since ruling 30 in the S160 fix round: the mover's
-    -- Counterattack against the holder, or a granted attack driven out of turn
-    -- -- never the shot or a free hit, which nobody declares), whose mover's
+    -- S160 (T2): the attack this answers can be an attack inside a MOVE's
+    -- Overwatch chain (the mover's Counterattack against the holder, a granted
+    -- attack driven out of turn, and since S257 -- owner, 2026-12-16: "any
+    -- attack is an attack" -- the shot itself and a free hit), whose mover's
     -- continuation already sits in the one slot: Phases._yield_nested puts
     -- that outer stash back when this one pops (with the slot empty it is
     -- exactly the old _yield_after_move(..., { owns_handoff = true })). The

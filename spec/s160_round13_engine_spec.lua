@@ -668,7 +668,8 @@ end)
 --       move, the pre-S160 path) must not overwrite the mover's stashed continuation (Phases._yield_keep_outer)
 --   F2  MINOR-2: a Rush of Salvation absorber killed by a granted attack is a kill, not the DEFENDER's death, and
 --       its "nearby" is measured before the body leaves
---   R30 delegated ruling 30: the DECLARED window opens only for attacks somebody declares
+--   R30 delegated ruling 30: which attacks are declared (its "does NOT open" half overruled by the owner,
+--       2026-12-16: every attack opens it)
 --   F4  MINOR-4: the behaviours S160 shipped without an example
 --   F5  a reload with a new attack window open
 -- =========================================================================
@@ -1042,10 +1043,10 @@ describe("S160 fix F2 -- a Rush absorber killed by a granted attack: a kill, not
 end)
 
 -- -------------------------------------------------------------------------
--- R30. Delegated ruling 30: which attacks are declared
+-- R30. Delegated ruling 30: which attacks are declared (AMENDED S257: the owner, 2026-12-16 -- every attack)
 -- -------------------------------------------------------------------------
 
-describe("S160 fix R30 -- the declared window opens only for an attack somebody declares", function()
+describe("S160 fix R30 -- the declared window opens for every attack (AMENDED S257)", function()
     before_each(fresh_fix)
     after_each(teardown_fix)
 
@@ -1058,7 +1059,7 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         Combat._die_override_persist = true
     end
 
-    it("R30a. an engagement free hit: the roll and hit windows, no declared window", function()
+    it("R30a. an engagement free hit: the declared, roll and hit windows", function()
         board()
         local n = window_spy()
         Combat.resolve_retaliation("r2", "a1", function() end, "free_hit")
@@ -1077,7 +1078,7 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         assert.are.equal(1, n("hit_scored", "r2"))
     end)
 
-    it("R30c. an Overwatch shot: the roll and hit windows, no declared window", function()
+    it("R30c. an Overwatch shot: the declared, roll and hit windows", function()
         card_unit("m", "player1", { 0, 1, 0 }, RAIDER, 30)
         card_unit("h", "player2", { 1.6, 1, -2 }, WATCHER, 30)
         activate("m")
@@ -1098,7 +1099,7 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         assert.are.equal(1, n("hit_scored", "h"))
     end)
 
-    it("R30d. Cleave's free attack after a retaliation kill: no declared window", function()
+    it("R30d. Cleave's free attack after a retaliation kill: the declared window opens", function()
         card_unit("a1", "player1", { 0, 1, 0 }, RAIDER, 30)
         card_unit("cl", "player2", { 1.6, 1, 0 }, REVENANT, 30)
         activate("a1")
@@ -1117,7 +1118,7 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         assert.are.equal(1, n("hit_scored", "cl"))
     end)
 
-    it("R30e. Fang of the Damned: the roll and hit windows, no declared window", function()
+    it("R30e. Fang of the Damned: the declared, roll and hit windows", function()
         board()
         State.units.a1.attachments = { "Fang of the Damned" }
         local n = window_spy()
@@ -1153,29 +1154,32 @@ describe("S160 fix R30 -- the declared window opens only for an attack somebody 
         assert.are.equal(2, n("attack_declared", "r2"), "the granted action attack")
     end)
 
-    it("R30g. Rush of Salvation in hand against a free hit: no swift prompt; Disembody still offered", function()
-        board()
-        card_unit("ab", "player1", { -3, 1, 0 }, RAIDER, 30)
-        State.players.player1.hand = { "Rush of Salvation" }
-        local done = 0
-        Combat.resolve_retaliation("r2", "a1", function()
-            done = done + 1
-        end, "free_hit")
-        -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- Rush of Salvation is now offered against a
-        -- free hit (was: no prompt); declined here, the free hit lands as before
-        assert.are.equal("swift_reaction", ptype())
-        assert.are.equal("attack_declared", State.pending_decision.context.window_type)
-        State.resolve_decision(nil)
-        assert.are.equal(1, done)
-        State.players.player1.hand = { "Disembody" }
-        Combat.resolve_retaliation("r2", "a1", function()
-            done = done + 1
-        end, "free_hit")
-        assert.are.equal("swift_reaction", ptype())
-        assert.are.equal("hit_scored", State.pending_decision.context.window_type)
-        State.resolve_decision(nil)
-        assert.are.equal(2, done)
-    end)
+    it(
+        "R30g. Rush of Salvation in hand against a free hit: offered (declined here); Disembody still offered",
+        function()
+            board()
+            card_unit("ab", "player1", { -3, 1, 0 }, RAIDER, 30)
+            State.players.player1.hand = { "Rush of Salvation" }
+            local done = 0
+            Combat.resolve_retaliation("r2", "a1", function()
+                done = done + 1
+            end, "free_hit")
+            -- AMENDED S257 (owner, 2026-12-16): "any attack is an attack" -- Rush of Salvation is now offered against a
+            -- free hit (was: no prompt); declined here, the free hit lands as before
+            assert.are.equal("swift_reaction", ptype())
+            assert.are.equal("attack_declared", State.pending_decision.context.window_type)
+            State.resolve_decision(nil)
+            assert.are.equal(1, done)
+            State.players.player1.hand = { "Disembody" }
+            Combat.resolve_retaliation("r2", "a1", function()
+                done = done + 1
+            end, "free_hit")
+            assert.are.equal("swift_reaction", ptype())
+            assert.are.equal("hit_scored", State.pending_decision.context.window_type)
+            State.resolve_decision(nil)
+            assert.are.equal(2, done)
+        end
+    )
 end)
 
 -- -------------------------------------------------------------------------

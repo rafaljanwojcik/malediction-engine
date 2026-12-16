@@ -151,6 +151,11 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
   "its owner's hand"). Left as it was: who gains the mastery and who pays the relic penalty in that case (they
   follow the controller, the unit's `owner` at the defeat, as for every defeat of a controlled unit; the same
   reading as Convoke Fallen's CF-a in `lua/effects/convoke.lua`). Code: `heart_hand_owner` in `Combat.process_defeat`.
+  **The "Left as it was" half is overruled by the owner, 2026-12-16** (S257): a unit defeated while controlled
+  through Entrap the Mind gives its mastery to the caster (the true owner's opponent), never to its true owner; the
+  true owner (the card's owner) pays the relic penalty; and the true owner's units get no free hits on it while it
+  is controlled away. Code: `Combat.process_defeat` (the mastery), `Combat.lose_relic_on_defeat` (the penalty),
+  `lua/engagement.lua` (the free hits). Guarded by `spec/s257_rulings_combat_spec.lua` C1-C5.
 - **An Everlasting Heart carrier's defeat prints one chat line.** "[Everlasting Heart] Red Jonru's Collector was
   defeated — Blue gains 3 mastery; the card returns to hand." The relic's own "Everlasting Heart returns to deck
   on carrier defeat." line is dropped for it (`quiet_return` on `Combat.lose_relic_on_defeat`), on both the
@@ -159,7 +164,12 @@ Delegated (the developer, on the owner's behalf; open to his overrule):
   print.
 - **A Reaper's Edge kill of an Everlasting Heart carrier returns the card to hand, not to the banish pile**
   (standing behaviour: before 2026-12-08 the Heart took the unit before Reaper's Edge was read). Open for the owner
-  (TODO.md).
+  (TODO.md). **Overruled by the owner, 2026-12-16** (S257): the seat holding the initiative chooses which resolves
+  first, from rules §14.4 ("Different owners → initiative player chooses WHICH PLAYER resolves ALL their effects
+  first"): Reaper's Edge banishes the card, or the Heart returns it to its owner's hand. The default is the Heart (no
+  initiative, a prompt that cannot be shown, or a reload that loses the prompt); a bot seat picks the branch better
+  for its side without a prompt. Code: `Combat.ask_heart_or_reaper`. Guarded by `spec/s257_rulings_combat_spec.lua`
+  B1-B10.
 
 Builder's rulings of 2026-12-07, Nar'Tak deck stage 1 (Relentless; the owner may overturn). Relentless: "Damage
 dealt by this unit cannot be prevented, absorbed, or reduced." (Anga-Kith Fangs, Anga Ravager). Code:
@@ -374,7 +384,8 @@ resolves." Code: `APSkills.DEFINITIONS.Rushdown` (`charge = true`) and `APSkills
   retaliation, and any Cleave the charge attack earned, which is offered first). It costs 0 AP and may target any
   enemy the unit can legally melee then, not only the charged one. It is a **declared** attack (the attack-declared
   event and swift window fire), as the active unit's Cleave attack is (`Actions.perform_attack` with `cleave`;
-  delegated ruling 30 leaves that one open, and Rushdown follows it). It is not a charge: no charge bonus applies.
+  delegated ruling 30 leaves that one open, and Rushdown follows it; settled by the owner on 2026-12-16: every attack
+  is declared). It is not a charge: no charge bonus applies.
 - **No enemy in melee reach: nothing is offered** (one line says so). Declining ends it.
 - **Usable only when a charge could be declared**: the activation's unit, 2 AP, a unit that can make a melee attack
   (not Ranged Only), then the charge door's per-target checks. A Frenzied unit may use it, and it satisfies "must
@@ -1241,7 +1252,10 @@ The owner's answers of 2026-12-10 (`docs/TODO.md`). Guarded by `spec/s235_spell_
   attack's damage is about to be dealt (the bonus is read inside the attack roll, where no prompt can be raised);
   an ignore takes the extra damage off. Code: `_ATTACKER_IMMUNE_EFFECTS` / `_DEFENDER_IMMUNE_EFFECTS`
   (`lua/effects/spells_swift.lua`), the two builders in `lua/effects/spells.lua`. Warana and Break the Striga, which
-  read as Rites of Might, are not changed by this ruling (not named; ask before extending).
+  read as Rites of Might, are not changed by this ruling (not named; ask before extending). **Extended by the owner,
+  2026-12-16** (S257): Warana and Break the Striga ask an immune defender too, as Rites of Might does
+  (`Spells.ask_bonus_immunity`), and all three questions now come first, before Protection's absorb and Persist read
+  the damage (see "Owner rulings of 2026-12-16" below).
 - **Barter's found item is public.** "Search your deck for an item and reveal it": when Barter resolves, the item is
   named to the whole table and in the game log ("[Barter] Red reveals X from the deck."). The AI agent's view already
   showed the pick to the other seat (`AB.REVEALED_PICKS`).
@@ -1309,6 +1323,34 @@ The owner's answers of 2026-12-10 and 2026-12-12 (`docs/TODO.md`). Guarded by `s
   Regeneration off it is not queued, so no order prompt is raised for it.
 - **Cursed Resolve and a played spell** (owner, 2026-12-12): a spell that is played and resolves is not a discard and
   pays nothing. Details under "Owner rulings built 2026-12-12 (legacies and triggers)".
+
+### Owner rulings of 2026-12-16
+
+The owner's answers to the open rule questions (they were in `docs/TODO.md`). Built in S257; guarded by
+`spec/s257_rulings_combat_spec.lua` and `spec/s257_rulings_followup_spec.lua`.
+- **Every attack opens the "declares an attack" window** (the owner: "any attack is an attack regardless if its
+  granted"). Rush of Salvation and Shifting Winds answer an engagement free hit, an Overwatch shot, Cleave's free
+  attack, Fang of the Damned's free attack, Spellbreaker's attack and Bloodboil's attack as any attack. Overrules
+  delegated ruling 30's "does NOT open" half (`docs/reference/game_rules.md` 6.6). A ranged free attack that provokes
+  free hits is declared first, then the free hits (rules 6.3). Spellbreaker: a redirected shot that hits still cancels
+  the spell (builder's reading: the card says "On a hit", the attack hit). The engine's `undeclared` option is gone.
+  Not yet built: the attacks built on their own roll (the AP skill attacks such as Wild Strike, Smite, Onslaught,
+  Sweep, Overwhelm, Bombardment and Spirit Master's, Trial of Stone, Rebounding Throw, Divine Retribution's attack,
+  Tempest Scepter's path attacks) open no attack window of the defender's at all.
+- **Fortune's Favor and Brewing Fate are offered to the attacker's seat too** (the cards say "After a player makes an
+  attack roll"; before, only the defender's seat was asked). Order: the defender's seat first, then the attacker's
+  seat, each once per roll; the attacker's seat is not asked when the defender's cast cancelled the attack, when a
+  unit is gone, or when both units have one owner. The attacker's seat sees the die that stands (a Fortune's Favor
+  from the defender already applied). A Spell Immune attacker is still asked whether to ignore its own seat's card.
+  The built-in bot passes on its own roll (its reaction policy has no arm for this window). Code:
+  `SpellsSwift._after_roll_window`.
+- **Reaper's Edge against Everlasting Heart**: the initiative seat chooses (see the Heart entries under Rule
+  rulings).
+- **Entrap the Mind**: no free hits from the real owner's units; the caster gets the mastery; the real owner pays the
+  relic penalty (see the Heart entries under Rule rulings).
+- **Warana and Break the Striga ask a Spell Immune defender** (see "Owner rulings built 2026-12-12 (spells)").
+- **Duplicate's "no copy left" line stays public**, and **Warding Insight's top-or-bottom placement stays public**.
+  Confirmed as built; no code change.
 
 ## Design calls
 

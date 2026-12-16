@@ -2480,8 +2480,8 @@ function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, cal
     -- S160 (T2): the `attack_declared` window (Shifting Winds, Rush of
     -- Salvation) -- unless the caller opened it before its ranged free hits
     -- (`opts.declared = { absorber_id }`: execute_granted_attack; rules 6.3:
-    -- the target is declared, then the engaged enemies retaliate; Overwatch),
-    -- or the caller asks for none (`opts.undeclared`, below).
+    -- the target is declared, then the engaged enemies retaliate; Overwatch,
+    -- Spellbreaker).
     local function _after_declared(absorber_id)
         if not State.units[unit_id] then
             callback({ valid = true, cancelled = true, reason = "attacker no longer exists" })
@@ -2519,14 +2519,8 @@ function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, cal
         _after_declared(opts.declared.absorber_id)
         return
     end
-    -- `opts.undeclared`: no declared window (the roll and hit windows below
-    -- still open). S257: the Overwatch shot and Cleave's free attack no longer
-    -- pass it (owner, "any attack is an attack"); Spellbreaker's and
-    -- Bloodboil's attacks still do (left for the owner to rule on).
-    if type(opts) == "table" and opts.undeclared == true then
-        _after_declared(nil)
-        return
-    end
+    -- S257 (owner, 2026-12-16: "any attack is an attack"): no caller skips the
+    -- window any more; the `undeclared` option is gone.
     Actions.attack_declared_then(unit_id, target_id, attack_type, function(tid, absorber_id)
         target_id = tid
         _after_declared(absorber_id)

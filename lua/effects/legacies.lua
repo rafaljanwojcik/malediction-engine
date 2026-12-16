@@ -8596,7 +8596,8 @@ function Legacies.bloodboil_offer(ctx, done)
                     door = ctx.door,
                     cancelled = (ctx.cancelled == true) or nil,
                 },
-                undeclared = true,
+                -- S257 follow-up (owner, 2026-12-16: "any attack is an attack"): the core
+                -- opens the declared window (Rush of Salvation; melee, so no Shifting Winds).
             }, function()
                 fin()
             end)
