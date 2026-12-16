@@ -2365,7 +2365,8 @@ local CARD_H = 378
 local CARD_FRAME = 4
 local WING_PAD = 12
 local WING = CARD_WING
-local PANEL_BG = "#0E0D14F2"
+-- solid: through a see-through panel the table's edges showed as stray lines (owner, 2026-12-16)
+local PANEL_BG = "#0E0D14FF"
 local GOLD = "#FFD700"
 local WING_TINT = { red = "#6E1418", blue = "#183C8C" }
 -- the fade: strips from the panel's edge inwards, each more see-through than the one before
@@ -2413,8 +2414,8 @@ local function card_slot(xml, cap)
     table.insert(
         xml,
         string.format(
-            '  <Panel id="seeker%sCard" ignoreLayout="true"'
-                .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d 0" width="%d"'
+            '  <Panel id="seeker%sCard" ignoreLayout="true" onMouseEnter="onSeekerCardHover"'
+                .. ' onMouseExit="onSeekerCardHoverEnd" rectAlignment="%s" offsetXY="%d 0" width="%d"'
                 .. ' height="%d" color="%s">',
             cap,
             (side == "red") and "MiddleLeft" or "MiddleRight",
@@ -2467,6 +2468,55 @@ local function card_slot(xml, cap)
     table.insert(xml, "    </Panel>")
     table.insert(xml, "  </Panel>")
 end
+
+-- The card under the pointer, enlarged beside its wing (owner, 2026-12-16: Nar'Tak's text was hard to read at
+-- the slot's size). It reaches past the panel's top and bottom edges. Nothing in it takes the pointer.
+local BIG_W = 430
+local BIG_H = 602
+
+---One seat's enlarged card, hidden until the pointer is on the seat's card slot.
+---@param xml string[]
+---@param cap string "Red" or "Blue"
+local function card_big(xml, cap)
+    local side = (cap == "Red") and "red" or "blue"
+    table.insert(
+        xml,
+        string.format(
+            '  <Panel id="seeker%sCardBig" ignoreLayout="true" active="false" raycastTarget="false"'
+                .. ' rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d" color="%s">',
+            cap,
+            (side == "red") and "MiddleLeft" or "MiddleRight",
+            (side == "red") and WING or -WING,
+            BIG_W + 2 * CARD_FRAME,
+            BIG_H + 2 * CARD_FRAME,
+            GOLD
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
+                .. ' showMaskGraphic="false">',
+            BIG_W,
+            BIG_H
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '      <Image id="seeker%sCardBigImg" image="engineSeekerTile_custom" raycastTarget="false"'
+                .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
+            cap,
+            BIG_W,
+            BIG_H
+        )
+    )
+    table.insert(xml, "    </Mask>")
+    table.insert(xml, "  </Panel>")
+end
+
+-- the card face each seat's slot shows now (nil = the seat's name)
+local seeker_card_shown = {}
 
 -- a Seeker's card face, by key: { url, cols, rows, cell }. Only a found face is kept: a box that is not on the
 -- table yet is looked for again at the next pick.
@@ -2534,6 +2584,8 @@ end
 function Setup.show_seeker_card(side, key)
     local cap = (side == "red") and "Red" or "Blue"
     local face = (key and key ~= "none") and Setup.seeker_card_face(key) or nil
+    seeker_card_shown[side] = face
+    UI.setAttribute("seeker" .. cap .. "CardBig", "active", "false")
     if not face then
         UI.setAttribute("seeker" .. cap .. "CardMask", "active", "false")
         UI.setAttribute(
@@ -2554,6 +2606,30 @@ function Setup.show_seeker_card(side, key)
     UI.setAttribute(img, "offsetXY", string.format("%d %d", -col * CARD_W, row * CARD_H))
     UI.setAttribute("seeker" .. cap .. "CardHint", "active", "false")
     UI.setAttribute("seeker" .. cap .. "CardMask", "active", "true")
+end
+
+---The pointer entered or left a seat's card slot: the card is shown enlarged beside the wing, or hidden. A slot
+---with no card shows nothing.
+---@param id string "seekerRedCard" or "seekerBlueCard"
+---@param entered boolean
+function Setup.hover_seeker_card(id, entered)
+    local cap = tostring(id):match("^seeker(%a+)Card$")
+    if cap ~= "Red" and cap ~= "Blue" then
+        return
+    end
+    local face = seeker_card_shown[(cap == "Red") and "red" or "blue"]
+    local big = "seeker" .. cap .. "CardBig"
+    if not (entered and face) then
+        UI.setAttribute(big, "active", "false")
+        return
+    end
+    local col = face.cell % face.cols
+    local row = math.floor(face.cell / face.cols)
+    UI.setAttribute(big .. "Img", "image", face.url)
+    UI.setAttribute(big .. "Img", "width", tostring(face.cols * BIG_W))
+    UI.setAttribute(big .. "Img", "height", tostring(face.rows * BIG_H))
+    UI.setAttribute(big .. "Img", "offsetXY", string.format("%d %d", -col * BIG_W, row * BIG_H))
+    UI.setAttribute(big, "active", "true")
 end
 
 ---Build the seeker selection panel XML (S231, owner's design of 2026-12-10): one row of large portraits per
@@ -2610,10 +2686,12 @@ function Setup.init_ui()
         string.format(
             '  <Panel ignoreLayout="true"'
                 .. ' raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d" width="%d" height="%d"'
-                .. ' color="#161622F0" outline="#3C3628" />',
+                .. ' color="#161622FF" />',
             PANEL_PAD + 34 + 6 - 4,
             rows_w - 2 * PANEL_PAD + 16,
-            2 * (40 + TILE_SIZE) + 6 + 8
+            -- two seats of a name line 40 and the tiles, three gaps of 6 between those four, 4 above and below.
+            -- No outline: its left edge read as a stray line beside Red's card (owner, 2026-12-16).
+            2 * (40 + TILE_SIZE) + 3 * 6 + 8
         )
     )
     for _, align in ipairs({ "UpperLeft", "UpperRight" }) do
@@ -2678,6 +2756,8 @@ function Setup.init_ui()
     pop_out(xml, "Blue")
     card_slot(xml, "Red")
     card_slot(xml, "Blue")
+    card_big(xml, "Red")
+    card_big(xml, "Blue")
     table.insert(xml, "</Panel>")
     return table.concat(xml, "\n")
 end
@@ -4192,6 +4272,14 @@ end
 
 _G["onSeekerBlue_none"] = function()
     Setup.select_seeker("blue", "none")
+end
+
+function onSeekerCardHover(_, _, id)
+    Setup.hover_seeker_card(id, true)
+end
+
+function onSeekerCardHoverEnd(_, _, id)
+    Setup.hover_seeker_card(id, false)
 end
 
 function onSeekerHover(_, _, id)

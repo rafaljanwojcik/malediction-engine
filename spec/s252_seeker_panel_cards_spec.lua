@@ -104,10 +104,13 @@ describe("S252 the picked Seeker's card in the picking panel", function()
                 assert.is_truthy(line:find('ignoreLayout="true"', 1, true), line)
             end
         end
-        -- 32 fade strips, 4 frame edges, the plate, 2 title rules, the VS medal, 2 pop-outs, 2 card slots
-        assert.are.equal(44, n)
+        -- 32 fade strips, 4 frame edges, the plate, 2 title rules, the VS medal, 2 pop-outs, 2 card slots,
+        -- 2 enlarged cards
+        assert.are.equal(46, n)
         local head = xml:match('<Panel id="seekerPanel".->')
         assert.is_nil(head:find("outline", 1, true))
+        -- solid, so nothing on the table shows through it
+        assert.is_truthy(head:find('color="#0E0D14FF"', 1, true))
     end)
 
     it("B1. a pick shows the Seeker's own card: its sheet, drawn whole, moved so its cell is in the window", function()
@@ -205,6 +208,57 @@ describe("S252 the picked Seeker's card in the picking panel", function()
         end)
         assert.are.equal("Sigrith Andravos", writes["seekerRedName.text"])
         assert.are.equal("true", writes["seekerRedCardHint.active"])
+    end)
+
+    it("A3. the plate behind the rows covers both seats: two name lines, two rows of tiles, three gaps", function()
+        local xml = Setup.init_ui()
+        local tile = tonumber(xml:match('<Panel id="seekerRedTile_sigrith" preferredWidth="(%d+)"'))
+        local top, h =
+            xml:match('rectAlignment="UpperCenter" offsetXY="0 %-(%d+)" width="%d+" height="(%d+)"%s+color="#161622FF"')
+        assert.is_truthy(top, "no plate")
+        -- the first name line starts at 16 + 34 + 6 = 56; the plate has 4 above and 4 below
+        assert.are.equal(52, tonumber(top))
+        assert.are.equal(2 * (40 + tile) + 18 + 8, tonumber(h))
+        assert.is_nil(xml:match('color="#161622FF" outline'))
+    end)
+
+    it("E1. the pointer on a slot with a card shows that card enlarged beside the wing; leaving hides it", function()
+        sigrith_box()
+        Setup.select_seeker("red", "sigrith")
+        local writes = record_writes(ui)
+        onSeekerCardHover(nil, nil, "seekerRedCard")
+        assert.are.equal(SHEET, writes["seekerRedCardBigImg.image"])
+        assert.are.equal("3440", writes["seekerRedCardBigImg.width"]) -- 8 x 430
+        assert.are.equal("2408", writes["seekerRedCardBigImg.height"]) -- 4 x 602
+        assert.are.equal("0 1806", writes["seekerRedCardBigImg.offsetXY"])
+        assert.are.equal("true", writes["seekerRedCardBig.active"])
+        onSeekerCardHoverEnd(nil, nil, "seekerRedCard")
+        assert.are.equal("false", writes["seekerRedCardBig.active"])
+        local xml = Setup.init_ui()
+        local big = xml:match('<Panel id="seekerRedCardBig"[^>]*>')
+        assert.is_truthy(big:find('active="false"', 1, true))
+        assert.is_truthy(big:find('raycastTarget="false"', 1, true))
+        assert.is_truthy(big:find('offsetXY="302 0"', 1, true))
+        assert.is_truthy(xml:match('<Panel id="seekerBlueCardBig"[^>]*>'):find('offsetXY="-302 0"', 1, true))
+    end)
+
+    it("E2. a slot with no card shows nothing enlarged; a pick taken back hides the enlarged card", function()
+        local writes = record_writes(ui)
+        onSeekerCardHover(nil, nil, "seekerBlueCard")
+        assert.are.equal("false", writes["seekerBlueCardBig.active"])
+        assert.is_nil(writes["seekerBlueCardBigImg.image"])
+        sigrith_box()
+        Setup.select_seeker("blue", "sigrith")
+        onSeekerCardHover(nil, nil, "seekerBlueCard")
+        assert.are.equal("true", writes["seekerBlueCardBig.active"])
+        Setup.clear_seeker("blue")
+        assert.are.equal("false", writes["seekerBlueCardBig.active"])
+        onSeekerCardHover(nil, nil, "seekerBlueCard")
+        assert.are.equal("false", writes["seekerBlueCardBig.active"])
+        -- an id that is not a card slot changes nothing
+        local before = writes["seekerRedCardBig.active"]
+        onSeekerCardHover(nil, nil, "seekerRed_sigrith")
+        assert.are.equal(before, writes["seekerRedCardBig.active"])
     end)
 
     it("D1. the pop-out over a portrait is placed after the left wing", function()
