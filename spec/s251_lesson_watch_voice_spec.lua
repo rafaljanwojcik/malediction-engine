@@ -1333,4 +1333,40 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             assert.are.equal(pauses + 1, mp.pauses, "the line stops")
         end)
     end)
+
+    describe("a line's length (Lesson.voice_secs)", function()
+        local saved_len = nil
+        before_each(function()
+            saved_len = Lesson.VOICE_LEN
+        end)
+        after_each(function()
+            Lesson.VOICE_LEN = saved_len
+        end)
+
+        it("is the clip's own length plus the pad where it is known, and the estimate where it is not", function()
+            Lesson.VOICE_LEN = { lesson_watch = 7.5 }
+            assert.are.equal(7.5 + Lesson.VOICE_PAD_S, Lesson.voice_secs(Lesson.VOICE_WATCH.key))
+            -- "Your turn." has no entry: 2 words at VOICE_WPS plus the pad
+            assert.are.equal(2 / Lesson.VOICE_WPS + Lesson.VOICE_PAD_S, Lesson.voice_secs(Lesson.VOICE_TURN.key))
+            Lesson.VOICE_LEN = nil
+            assert.are.equal(3 / Lesson.VOICE_WPS + Lesson.VOICE_PAD_S, Lesson.voice_secs(Lesson.VOICE_WATCH.key))
+        end)
+
+        it("the shipped lengths cover every line of the manifest and nothing else", function()
+            Lesson.VOICE_LEN = nil
+            package.loaded["lua.lessons.voice_len"] = nil
+            require("lua.lessons.voice_len")
+            local len = Lesson.VOICE_LEN
+            assert.is_table(len)
+            local keys = {}
+            for _, r in ipairs(Lesson.voice_lines()) do
+                keys[r.key] = true
+                assert.is_number(len[r.key], "no clip length for " .. tostring(r.key))
+                assert.is_true(len[r.key] > 0.5 and len[r.key] < 30, "an unlikely length for " .. tostring(r.key))
+            end
+            for k in pairs(len) do
+                assert.is_true(keys[k] == true, "a length for a line the lessons do not have: " .. tostring(k))
+            end
+        end)
+    end)
 end)

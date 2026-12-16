@@ -302,9 +302,10 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
   and so on).
 - **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
   against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
-- **Lessons: two additions from the owner's playtest on 2.0 (2026-12-15), for after the 2.0 release.** (1) Voice
-  narration for each lesson's description. (2) When the lesson plays something for the player, say and show it
-  clearly: the player waits until it is done and the next step is theirs.
+- **Lessons: watch or act, and narration (owner's playtest on 2.0, 2026-12-15). Built 2026-12-16; see
+  `docs/decisions.md`, "Lessons: the WATCH / YOUR TURN banner and the narration".** Open: nobody has listened to
+  the 131 clips in the game (the PC was muted that night), so pacing and pronunciation are unheard; the owner's
+  play of the chapters with the banner.
 - **Tutorial revamp (owner's request, 2026-12-14). Built 2026-12-15 as "Lessons"; open points below.** Learn to
   play now offers "Lessons (start here)": eight chapters on one scripted game (the table, setup, deploy, an
   activation, charge, cards, end of round, hand-over), with a pointer, an input picture, a step list, Skip step and

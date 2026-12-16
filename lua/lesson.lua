@@ -77,7 +77,7 @@ do
 
     ---Where the clips are hosted; empty = no voice. A step's `voice` key plays
     ---AUDIO_BASE .. key .. ".mp3".
-    Lesson.AUDIO_BASE = ""
+    Lesson.AUDIO_BASE = "https://raw.githubusercontent.com/rafaljanwojcik/malediction-tutorial-voice/main/lessons/"
     Lesson.voice = true
     Lesson.list_open = true
 
@@ -2728,6 +2728,13 @@ do
 
     ---Seconds line `key` is taken to last.
     function Lesson.voice_secs(key)
+        -- The clip's own length where it is known (lua/lessons/voice_len.lua,
+        -- written from the clips): the estimate was up to 2.6 s short and up
+        -- to 3.5 s long against the real clips, and a short one cuts the line.
+        local known = Lesson.VOICE_LEN and Lesson.VOICE_LEN[key]
+        if known then
+            return known + Lesson.VOICE_PAD_S
+        end
         local text = Lesson.voice_text(key)
         if text == nil then
             return 3
