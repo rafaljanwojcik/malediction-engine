@@ -1124,6 +1124,11 @@ end
 ---Process the end phase: initiative player chooses claim order, alternating claims, win check.
 ---@param callback function|nil Called when end phase processing is complete (no winner)
 function Endgame.process_end_phase(callback)
+    -- A relic display scan that gave up at setup is tried again here, before
+    -- any claim (spec/s254_relic_rescan_spec.lua).
+    if Setup and Setup.retry_relic_display_scan then
+        pcall(Setup.retry_relic_display_scan)
+    end
     -- Check if any husks exist at all
     local active_husks = Endgame.get_active_husks()
     if #active_husks == 0 then
