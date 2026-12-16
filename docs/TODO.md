@@ -92,6 +92,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
+  Tried again on 2026-12-16: eight fresh loads of the release save built from `b3429a5`, the game mode button
+  pressed each time: four cards found and bound in all eight, no pile. Thirteen starts now, one fault.
 - Hotfix (2026-12-13; on the Workshop since 2026-12-13 19:56, built from main `6f45914`). Three changes:
   - Target buttons: since the 15:46 build every unit Target button was created at zero scale (invisible), because a
     nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
@@ -151,11 +153,6 @@ waiting panel, a spectator and manual mode, the Game log tab, a leave-and-return
 
 ## Connector (the Hard opponent)
 
-- **Rushdown's button gave no Charge buttons until a unit was moved (owner, live, 2026-12-16). Fixed 2026-12-16,
-  not on the Workshop.** The skills panel's door drew the overlays before it raised the menu again, and the charge
-  aid (rings and Charge buttons) is on only while the menu is the live decision. It now draws after. Seen live:
-  Nar'Tak activated, an enemy in reach, the Rushdown button pressed and nothing moved: one green Charge button
-  on that enemy in the same call. The enemy was put in reach by hand for the check (round 1, no enemy was).
 - **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, on the Workshop
   since 16:34 that day.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
   it was stretched by the block's scale. The label is now "HUSKS: drag one onto the battlefield" below the tray's
@@ -313,6 +310,11 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Rushdown's button gave no Charge buttons until a unit was moved (owner, live, 2026-12-16). Fixed 2026-12-16,
+  not on the Workshop.** The skills panel's door drew the overlays before it raised the menu again, and the charge
+  aid (rings and Charge buttons) is on only while the menu is the live decision. It now draws after. Seen live:
+  Nar'Tak activated, an enemy in reach, the Rushdown button pressed and nothing moved: one green Charge button
+  on that enemy in the same call. The enemy was put in reach by hand for the check (round 1, no enemy was).
 - **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Built 2026-12-16, on the
   Workshop since 16:34 that day.** Red's card is in a wing on the left of the panel and Blue's on the right (the owner's choice:
   design "A2, duel frame"). No outlines; a red and a blue vortex in the background, the card on its vortex's
@@ -418,13 +420,6 @@ test game B (Relentless Surge also in game 3).
 answer lists seen through the rows: initiative bids only "pass" in most rounds with cards in hand; Ward of Valcaris
 never listed in a swift window; Andravon's Protection and absorb prompts listing only "decline" with a card in
 hand; Battle Cry missing from the Commander at the start of its activation. Source: test game B, game 4 re-take.
-
-**A gliding standee shoves its neighbours and they stay there.** A walk locks the moving standee and writes its
-position every tick (`Bridge._run_standee_walk`); a locked object moved through an unlocked one pushes it.
-`Bridge.upright_tipped_standees` only stands up a standee leaning more than 8 degrees, so one pushed aside and
-still upright stays where it landed while the engine's position is unchanged. Idea, not built: lock the other unit
-standees for the glide and put back any found off its engine position at the end. Owner: only the active unit's
-standee may move, plus granted moves, push / pull and teleports. Source: owner, 2026-12-01.
 
 **FAQ features not built** (each needs a design choice first; `docs/reference/faq_july2026_engine_check.md` §1g):
 Soul Tethering offered "any time ... in response to any game step"; Shadow Shroud's Ambush when equipped at
