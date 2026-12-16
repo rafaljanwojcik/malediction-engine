@@ -221,6 +221,10 @@ describe("S251 Lessons: watch / your turn, and narration", function()
         Lesson._locked = {}
         Lesson.voice = true
         Lesson.AUDIO_BASE = ""
+        -- The two spoken turn lines are off by default (owner, 2026-12-16); the
+        -- cases below test their machinery with them on, and one case the default.
+        saved.cues = Lesson.VOICE_CUES
+        Lesson.VOICE_CUES = true
         -- The unit the test chapter points at.
         State.units = { u1 = { owner = "player1", guid = "G1", position = { x = 0, z = 0 } } }
     end)
@@ -228,6 +232,7 @@ describe("S251 Lessons: watch / your turn, and narration", function()
     after_each(function()
         Lesson._teardown()
         Lesson._offer = nil
+        Lesson.VOICE_CUES = saved.cues
         Lesson.AUDIO_BASE = saved.base
         _G.Bridge = saved.bridge
         Lesson.VOICE_WPS = saved.wps
@@ -243,6 +248,161 @@ describe("S251 Lessons: watch / your turn, and narration", function()
         _G.Pointer = nil
         _G.MusicPlayer = nil
         _tts_mock.restore()
+    end)
+
+    -- =====================================================================
+    -- The loading bar (owner, 2026-12-16)
+    -- =====================================================================
+    describe("the loading bar while the table is prepared", function()
+        local function chapters(n0, n1)
+            local function steps(n)
+                local t = {}
+                for k = 1, n do
+                    t[k] = { id = "s" .. k, title = "s", caption = "c", do_it = function() end }
+                end
+                return t
+            end
+            Lesson.CHAPTERS = {
+                [0] = { index = 0, title = "A", written = true, steps = steps(n0) },
+                [1] = { index = 1, title = "B", written = true, steps = steps(n1) },
+                [2] = { index = 2, title = "C", written = true, steps = steps(5) },
+            }
+        end
+
+        it("is nothing outside a preparation", function()
+            Lesson.on = true
+            Lesson.mode = "teach"
+            assert.is_nil(Lesson.load_fraction())
+            Lesson.on = false
+            Lesson.mode = "ff"
+            assert.is_nil(Lesson.load_fraction())
+        end)
+
+        it("counts the scripted steps done of those before the target chapter", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson.chapter = 0
+            Lesson.step_i = 1
+            Lesson._cur = nil
+            local boot = Lesson.LOAD_BOOT_SHARE
+            assert.are.equal(boot, Lesson.load_fraction())
+            Lesson.chapter = 1
+            Lesson.step_i = 2 -- 4 + 1 of 10 done
+            assert.is_true(math.abs(Lesson.load_fraction() - (boot + (1 - boot) * 0.5)) < 1e-9)
+            Lesson.chapter = 2
+            Lesson.step_i = 1 -- the target chapter's own steps are not counted
+            assert.is_true(math.abs(Lesson.load_fraction() - 1) < 1e-9)
+        end)
+
+        it("counts the target chapter's steps up to Back's target step", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 1
+            Lesson.target_step = 3 -- 4 + 2 steps to play
+            Lesson.chapter = 1
+            Lesson.step_i = 2 -- 5 of 6
+            local boot = Lesson.LOAD_BOOT_SHARE
+            assert.is_true(math.abs(Lesson.load_fraction() - (boot + (1 - boot) * 5 / 6)) < 1e-9)
+            Lesson.target_step = nil
+        end)
+
+        it("creeps within a running step, by less than one step", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson.chapter = 0
+            Lesson.step_i = 1
+            Lesson._cur = { elapsed = 0 }
+            local f0 = Lesson.load_fraction()
+            Lesson._cur.elapsed = Lesson.LOAD_UNIT_S / 2
+            local f1 = Lesson.load_fraction()
+            Lesson._cur.elapsed = 1000
+            local f2 = Lesson.load_fraction()
+            Lesson._cur = nil
+            Lesson.step_i = 2
+            local next_step = Lesson.load_fraction()
+            assert.is_true(f1 > f0 and f2 > f1, "it moves while the step runs")
+            assert.is_true(f2 < next_step, "and stays short of the next step")
+        end)
+
+        it("a watched step and a step with its own weight take a larger share", function()
+            chapters(4, 6)
+            Lesson.CHAPTERS[0].steps[2].watch = { { caption = "x" } }
+            Lesson.CHAPTERS[1].steps[1].load_weight = 10
+            -- weights: chapter 0 = 1 + W + 1 + 1, chapter 1 = 10 + 5
+            local w = Lesson.LOAD_WATCH_WEIGHT
+            local total = 3 + w + 15
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson._cur = nil
+            local boot = Lesson.LOAD_BOOT_SHARE
+            Lesson.chapter = 0
+            Lesson.step_i = 3 -- steps 1 and 2 done
+            assert.is_true(math.abs(Lesson.load_fraction() - (boot + (1 - boot) * (1 + w) / total)) < 1e-9)
+            Lesson.chapter = 1
+            Lesson.step_i = 2 -- chapter 0 and the heavy step done
+            assert.is_true(math.abs(Lesson.load_fraction() - (boot + (1 - boot) * (3 + w + 10) / total)) < 1e-9)
+            -- The heavy step creeps over its own length, not one unit's.
+            Lesson.step_i = 1
+            Lesson._cur = { elapsed = 5 * Lesson.LOAD_UNIT_S }
+            assert.is_true(math.abs(Lesson.load_fraction() - (boot + (1 - boot) * (3 + w + 5) / total)) < 1e-9)
+        end)
+
+        it("is shown with its percentage, never moves back, and is hidden when teaching starts", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson.chapter = 1
+            Lesson.step_i = 2
+            Lesson._cur = nil
+            Lesson.paint_loading()
+            assert.are.equal("true", attrs["engineLessonLoad.active"])
+            local pct = math.floor((Lesson.LOAD_BOOT_SHARE + (1 - Lesson.LOAD_BOOT_SHARE) * 0.5) * 100 + 0.5)
+            assert.are.equal("Loading: " .. pct .. "%", attrs["engineLessonLoadText.text"])
+            assert.are.equal(tostring(math.floor(Lesson.LOAD_BAR_W * pct / 100)), attrs["engineLessonLoadFill.width"])
+            Lesson.chapter = 0 -- a count that would read lower
+            Lesson.paint_loading()
+            assert.are.equal("Loading: " .. pct .. "%", attrs["engineLessonLoadText.text"])
+            Lesson.mode = "teach"
+            Lesson.paint_loading()
+            assert.are.equal("false", attrs["engineLessonLoad.active"])
+        end)
+
+        it("starts again from the beginning with a new run", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson.chapter = 1
+            Lesson.step_i = 6
+            Lesson.paint_loading()
+            Lesson._reset_run()
+            assert.are.equal("false", attrs["engineLessonLoad.active"])
+            Lesson.on = true
+            Lesson.mode = "boot"
+            Lesson.target = 2
+            Lesson._clock = 0
+            Lesson.paint_loading()
+            assert.are.equal("Loading: 0%", attrs["engineLessonLoadText.text"])
+            assert.are.equal("true", attrs["engineLessonLoad.active"])
+        end)
+
+        it("the banner says LOADING, not WATCH, while the table is prepared", function()
+            chapters(4, 6)
+            Lesson.on = true
+            Lesson.mode = "ff"
+            Lesson.target = 2
+            Lesson.chapter = 0
+            Lesson.step_i = 1
+            Lesson.sync_turn()
+            assert.are.equal("LOADING", attrs["engineLessonTurnLabel.text"])
+        end)
     end)
 
     -- =====================================================================
@@ -791,7 +951,8 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             Lesson.mode = "ff"
             Lesson.target = 2
             Lesson.paint()
-            assert.are.equal("WATCH", attrs["engineLessonTurnLabel.text"])
+            -- AMENDED 2026-12-16: the set-up banner is labelled LOADING (a wait, nothing to watch).
+            assert.are.equal("LOADING", attrs["engineLessonTurnLabel.text"])
             assert.are.equal(Lesson.WATCH_TEXT.setup, attrs["engineLessonTurnText.text"])
         end)
 
@@ -1140,6 +1301,30 @@ describe("S251 Lessons: watch / your turn, and narration", function()
             end
             assert.are.equal(1, n_watch)
             assert.are.equal(1, n_turn)
+            assert.are.equal("act", Lesson.turn())
+        end)
+
+        it("by default neither 'Watch this part' nor 'Your turn' is spoken; the turn state still changes", function()
+            Lesson.VOICE_CUES = saved.cues -- the shipped default
+            assert.is_false(Lesson.VOICE_CUES)
+            Lesson.AUDIO_BASE = "https://example.invalid/"
+            Lesson.VOICE_WPS = 1000
+            Lesson.VOICE_PAD_S = 0
+            define_test_chapter()
+            teach(98)
+            Lesson.skip()
+            local saw_watch = false
+            for _ = 1, 30 do
+                Lesson._tick(0.5)
+                run_waits(3)
+                saw_watch = saw_watch or Lesson.turn() == "watch"
+            end
+            for _, u in ipairs(mp.clips) do
+                assert.is_nil(u:find(Lesson.VOICE_WATCH.key, 1, true), "no 'watch this part' clip")
+                assert.is_nil(u:find(Lesson.VOICE_TURN.key, 1, true), "no 'your turn' clip")
+            end
+            assert.is_true(saw_watch, "a watch stretch was passed")
+            assert.is_true(#mp.clips > 0, "the steps' own narration still plays")
             assert.are.equal("act", Lesson.turn())
         end)
 

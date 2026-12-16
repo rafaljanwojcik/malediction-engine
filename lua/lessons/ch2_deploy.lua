@@ -409,6 +409,8 @@ do
             },
             {
                 id = "round1",
+                -- The loading bar: this step plays a whole round (measured 16 s of a 46 s jump to chapter 4).
+                load_weight = 16,
                 title = "Round 1: moving up",
                 caption = "Round 1 begins.",
                 camera = function()

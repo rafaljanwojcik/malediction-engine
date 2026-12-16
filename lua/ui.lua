@@ -1330,6 +1330,16 @@ local ENGINE_XML = [[
         <Text id="engineLessonCaptionBody" text="" color="#F4EEE2" fontSize="15"
             rectAlignment="UpperLeft" offsetXY="80 -36" width="264" height="96" alignment="UpperLeft"
             horizontalOverflow="Wrap" verticalOverflow="Overflow" />
+        <Panel id="engineLessonLoad" rectAlignment="UpperLeft" offsetXY="80 -94" width="264" height="40"
+            active="false">
+            <Text id="engineLessonLoadText" text="Loading: 0%" color="#9CD0FF" fontStyle="Bold" fontSize="13"
+                rectAlignment="UpperLeft" offsetXY="0 0" width="264" height="18" alignment="MiddleLeft" />
+            <Panel rectAlignment="LowerLeft" offsetXY="0 4" width="264" height="14" color="#141012"
+                outline="#6FA8E8" outlineSize="1 1">
+                <Panel id="engineLessonLoadFill" rectAlignment="MiddleLeft" offsetXY="0 0" width="2" height="12"
+                    color="#2F6FB5" />
+            </Panel>
+        </Panel>
         <Text id="engineLessonNote" text="" color="#9CD0FF" fontSize="13" fontStyle="Italic"
             rectAlignment="LowerLeft" offsetXY="10 40" width="336" height="20" alignment="MiddleLeft"
             horizontalOverflow="Wrap" verticalOverflow="Overflow" />

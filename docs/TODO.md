@@ -307,6 +307,11 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
   and so on).
 - **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
   against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
+- **Lessons, after the owner's playtest of 2026-12-16. Built, not on the Workshop.** The spoken "Watch this part."
+  and "Your turn." are off; a loading bar shows while the table is prepared (decisions.md, same section as the
+  banner). Open: the owner has not seen either; the bar was measured on the PC only; chapters 5 to 7 as jump
+  targets were not run (their bar uses the same count); whether the "the lesson answers this for you" lines also
+  sound odd is the owner's call; a jump to a late chapter still takes about a minute.
 - **Lessons: watch or act, and narration (owner's playtest on 2.0, 2026-12-15). Built 2026-12-16; see
   `docs/decisions.md`, "Lessons: the WATCH / YOUR TURN banner and the narration".** Open: nobody has listened to
   the 131 clips in the game (the PC was muted that night), so pacing and pronunciation are unheard; the owner's

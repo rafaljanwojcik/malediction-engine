@@ -1980,3 +1980,17 @@ foolproof", without "artifacts from previous games".
 - The upload stays behind an explicit flag (`--yes-upload`): the owner's yes is still needed for each upload.
 - The aura objects are exempt from the GUID comparison because the official mod re-makes them on every load; every
   other object is compared exactly.
+
+**After the owner's playtest on the Workshop copy (2026-12-16, same day):**
+- **"Watch this part." and "Your turn." are not spoken** (`Lesson.VOICE_CUES = false`). Said at every hand-over
+  they sounded odd. The banner, its colours and the pointer's pulse carry the turn state. The steps' own narration
+  and the "the lesson answers this for you" lines are still spoken. The two clips stay in the voice repo and the
+  code that queues them stays behind the switch; do not delete them as dead code.
+- **A loading bar while the table is prepared.** A jump to a chapter plays the chapters before it by script.
+  Measured on the PC: about 50 s for chapter 4, with no freeze over 1.2 s, but only the static line "Preparing the
+  table" on screen, which the owner read as a freeze. The step card now shows "Loading: N%" with a bar, and the
+  banner says LOADING instead of WATCH. The bar counts the scripted steps done, weighted: a watched step counts 4,
+  chapter 2's round 1 counts 16 (`load_weight`), the start takes the first fifth. It never moves back within one
+  run. Measured after the change: the bar rose about 2% a second, longest stand 2 s.
+  The preparation itself is not faster; that would need saved chapter scenes, which the Lessons deliberately do
+  not have (a staged state the engine may not be able to reach).
