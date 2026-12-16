@@ -2469,8 +2469,9 @@ local function card_slot(xml, cap)
     table.insert(xml, "  </Panel>")
 end
 
--- The card under the pointer, enlarged beside its wing (owner, 2026-12-16: Nar'Tak's text was hard to read at
--- the slot's size). It reaches past the panel's top and bottom edges. Nothing in it takes the pointer.
+-- The card under the pointer, enlarged over its own slot (owner, 2026-12-16: Nar'Tak's text was hard to read at
+-- the slot's size; "on top of the panel, not next to it"). It starts at the slot's outer edge and grows inwards,
+-- past the panel's top and bottom edges. Nothing in it takes the pointer, so the slot under it keeps its hover.
 local BIG_W = 430
 local BIG_H = 602
 
@@ -2486,7 +2487,7 @@ local function card_big(xml, cap)
                 .. ' rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d" color="%s">',
             cap,
             (side == "red") and "MiddleLeft" or "MiddleRight",
-            (side == "red") and WING or -WING,
+            (side == "red") and WING_PAD or -WING_PAD,
             BIG_W + 2 * CARD_FRAME,
             BIG_H + 2 * CARD_FRAME,
             GOLD
@@ -2608,7 +2609,7 @@ function Setup.show_seeker_card(side, key)
     UI.setAttribute("seeker" .. cap .. "CardMask", "active", "true")
 end
 
----The pointer entered or left a seat's card slot: the card is shown enlarged beside the wing, or hidden. A slot
+---The pointer entered or left a seat's card slot: the card is shown enlarged over the slot, or hidden. A slot
 ---with no card shows nothing.
 ---@param id string "seekerRedCard" or "seekerBlueCard"
 ---@param entered boolean

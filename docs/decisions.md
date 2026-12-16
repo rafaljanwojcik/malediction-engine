@@ -2024,7 +2024,7 @@ Owner: after showing the pairing code, Claude told him to come back to the chat 
   frame is four thin panels; there is no gradient, so the fade is sixteen strips.
 - The portraits are 76 (were 84): with 84 the panel was 1800 wide and a 16:10 screen is 1728.
 - After the owner's first look (same day): the pointer on a card slot shows that card enlarged (430 x 602)
-  beside its wing, because Nar'Tak's text was hard to read in the slot; the panel is solid, because the table's
+  over its own slot (beside the wing was tried and refused), because Nar'Tak's text was hard to read in the slot; the panel is solid, because the table's
   edges showed through it as stray lines; the plate behind the rows has no outline and covers both rows.
 
 ## Husk tray label: text above its block, scaled back to shape (2026-12-16)
