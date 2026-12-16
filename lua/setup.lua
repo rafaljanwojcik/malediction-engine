@@ -2617,8 +2617,8 @@ function Setup.init_ui()
         '<Panel id="seekerPanel"',
         string.format('    height="%d" width="%d"', height, width),
         '    rectAlignment="MiddleCenter" offsetXY="0 30"',
-        -- no outline attribute here: a gold outline tints the whole panel olive (seen live 2026-12-16); the
-        -- frame is four thin panels instead
+        -- no outline attribute here: a gold outline tints the whole panel olive (seen live 2026-12-16), and the
+        -- panel has no frame at all (owner, 2026-12-16)
         string.format('    color="%s"', PANEL_BG),
         string.format(
             '    padding="%d %d %d %d" active="false"',
@@ -2630,9 +2630,9 @@ function Setup.init_ui()
         '    allowDragging="true"',
         '    returnToOriginalPositionWhenReleased="false">',
     }
-    -- Every child placed by hand carries ignoreLayout: a Panel with padding lays its children out, and without
-    -- it they were stretched over the rows (seen live 2026-12-16).
-    -- behind the rows: the seat colours fading in, a plate under the two rows, a gold rule each side of the title
+    -- Every child with its own offset carries ignoreLayout: a Panel with padding lays its children out, and
+    -- without it they were stretched over the rows (seen live 2026-12-16).
+    -- behind the rows: the background image, a plate under the two rows, a thin rule each side of the title
     table.insert(
         xml,
         string.format(
