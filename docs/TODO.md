@@ -416,18 +416,23 @@ no warning (rows walk round the piece or carry the warning, and the damage taken
 "now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
 agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so). What is left:
 
-- **The charge search misses some landings.** In 4,000 random placements (3,601 valid charges) every open-field
-  charge was offered; with blockers or a wall by the target 72 valid charges got no row, and for 23 of those a finer
-  search (10 gaps, 72 directions) found a landing the drag door accepts. The ring tries 16 directions and two gaps
-  (`_charge_ring_gaps`); most misses sit at the edge of charge range. Bots lose the same charges. Not checked: that
-  the click check accepts those 23 landings; husks as blockers; rotated terrain.
-- **Reactive and granted charges take the straight-in landing only.** Sentinel / Unleash
-  (`Phases.reactive_charge_targets`, `reactive_charge_able`) and a granted charge with no destination
-  (`Actions._granted_charge`) call `Movement.charge_landing_point` alone, so a model or terrain on the direct line
-  refuses a charge that a side landing would allow (314 of 3,601 in the same probe). The comment at that function
-  calling this "conservative like can_charge_any" is stale.
-- **Knockback is offered when the push cannot move.** The engine raises `knockback_decision` without checking; the
-  agent's row says "moves 0.0 in" and why, a player just gets a prompt that does nothing.
+- **The charge search missed some landings. Fixed 2026-12-16, not on the Workshop.** In 4,000 random placements
+  (3,601 valid charges) every open-field charge was offered; with blockers or a wall by the target 72 got no row,
+  and a finer grid found a landing for 23 of those. The search now runs a second pass when the first accepts
+  nothing (48 directions; contact, half reach, just inside reach; at most 24 points reach the door,
+  `Movement.CHARGE_RING_FINE_CAP`). Same probe after: 46 with no row, 3 of them findable by the grid. Bots and the
+  click aid read the same search. Not measured: the bot's thinking time in a game (the extra work is at most 24
+  door checks per blocked target); husks as blockers; rotated terrain. Not seen live.
+- **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, not on the Workshop.**
+  Sentinel / Unleash and a granted charge with no destination now read the ordinary charge's set
+  (`Movement.charge_door_landing_any`: straight in, else round the side). Cases RC1-RC6 in
+  `spec/s172b_frenzied_flank_spec.lua`; `spec/s92_charge_loe_spec.lua` R1 amended (the stop with no line of effect
+  is still never offered; a side landing the door accepts now is). Not seen live.
+- **Knockback was offered when the push could not move. Fixed 2026-12-16, not on the Workshop.** With a base or
+  an obstacle right behind the target (`Movement.push_room` under 0.05 in) there is no prompt and chat says
+  "Knockback: <unit> cannot be pushed (a base or an obstacle is right behind it), so no push is offered."
+  (owner: the message must be there). Cases KB1-KB2 in `spec/s205_heavy_spec.lua`. Pull was not changed. Not seen
+  live.
 - **Open, could not be decided without the game record:** a Cleave row naming a target 7.7 in away (the list is the
   engine's melee targets, possibly served from the per-query cache); a granted-move row "move toward X (31.4 in
   left)" for an enemy 15 in away (the number is the walking distance round blockers, and the row does not say so).

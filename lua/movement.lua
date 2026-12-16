@@ -4561,6 +4561,17 @@ function Movement.charge_door_landing_any(unit_id, target_id, opts)
     if p then
         return p, true, nil
     end
+    -- S255: the finer pass, only when the first accepted nothing.
+    p = Movement._charge_ring_landing(
+        unit_id,
+        target_id,
+        Movement._charge_ring_fine_gaps(unit_id),
+        Movement.CHARGE_RING_FINE_DIRS,
+        Movement.CHARGE_RING_FINE_CAP
+    )
+    if p then
+        return p, true, nil
+    end
     return nil, nil, why
 end
 
@@ -4575,6 +4586,25 @@ function Movement._charge_ring_gaps(unit_id)
     return { 0.05, reach * 0.9 }
 end
 
+---S255: the second, finer pass of the landing search round the target, run
+---only when the first (16 directions, the gaps above) accepts nothing. Measured
+---2026-12-16 on 3,601 random valid charges: the first pass left 72 with no
+---landing and a 72-direction grid found one for 23 of them, most at the edge
+---of 2xSPD where only a stop just inside melee reach is still in range.
+Movement.CHARGE_RING_FINE_DIRS = 48
+---How many fine candidates may reach the landing predicate and the door: the
+---search is nearest-first, and this bounds its cost when no landing exists.
+Movement.CHARGE_RING_FINE_CAP = 24
+
+---The rim gaps (inches) of the fine pass: contact, half reach, just inside
+---reach.
+---@param unit_id string
+---@return number[]
+function Movement._charge_ring_fine_gaps(unit_id)
+    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
+    return { 0.05, reach * 0.5, reach * 0.98 }
+end
+
 ---The candidate points of the landing search round the target
 ---(Movement._charge_ring_landing): at each rim `gap`, 16 directions, within
 ---2xSPD of the charger, nearest the charger first (then by direction). Each is
@@ -4583,10 +4613,12 @@ end
 ---@param unit_id string
 ---@param target_id string
 ---@param gaps number[]
+---@param dirs integer|nil directions per gap (nil = 16)
 ---@return table[]|nil cands
 ---@return number|nil y
 ---@return number|nil ru
-function Movement._charge_ring_candidates(unit_id, target_id, gaps)
+function Movement._charge_ring_candidates(unit_id, target_id, gaps, dirs)
+    dirs = dirs or 16
     local u, e = State.units[unit_id], State.units[target_id]
     if not (u and e and u.position and e.position) then
         return nil
@@ -4603,8 +4635,8 @@ function Movement._charge_ring_candidates(unit_id, target_id, gaps)
     local cands = {}
     for _, gap in ipairs(gaps) do
         local ring = Movement.to_tts(ru + re + gap)
-        for k = 0, 15 do
-            local a = 2 * math.pi * k / 16
+        for k = 0, dirs - 1 do
+            local a = 2 * math.pi * k / dirs
             local px, pz = ex + math.cos(a) * ring, ez + math.sin(a) * ring
             local run = Movement.to_inches(math.sqrt((px - ux) ^ 2 + (pz - uz) ^ 2))
             if run <= max_run - 0.01 then
@@ -4639,6 +4671,21 @@ function Movement.charge_ring_open(unit_id, target_id)
         pcall(Movement._charge_ring_candidates, unit_id, target_id, Movement._charge_ring_gaps(unit_id))
     if not okc or type(cands) ~= "table" then
         return true
+    end
+    -- S255: the fine pass's points too, so "closed" still means the whole
+    -- search (both passes) cannot accept a point.
+    local okf, fine = pcall(
+        Movement._charge_ring_candidates,
+        unit_id,
+        target_id,
+        Movement._charge_ring_fine_gaps(unit_id),
+        Movement.CHARGE_RING_FINE_DIRS
+    )
+    if not okf or type(fine) ~= "table" then
+        return true
+    end
+    for _, q in ipairs(fine) do
+        cands[#cands + 1] = q
     end
     local unit, target = State.units[unit_id], State.units[target_id]
     local rc = Movement.base_radius_of(unit)
@@ -4677,14 +4724,16 @@ end
 ---@param unit_id string
 ---@param target_id string
 ---@param gaps number[] rim gaps (inches)
+---@param dirs integer|nil directions per gap (nil = 16)
+---@param cap integer|nil at most this many points reach the predicate and the door (nil = all)
 ---@return table|nil dest
-function Movement._charge_ring_landing(unit_id, target_id, gaps)
+function Movement._charge_ring_landing(unit_id, target_id, gaps, dirs, cap)
     if not (Phases and Phases._charge_landing) then
         return nil
     end
     -- (S250 fix round: the candidates factored out, unchanged, so the cheap
     -- pre-check Movement.charge_ring_open reads the same points)
-    local cands, y, ru = Movement._charge_ring_candidates(unit_id, target_id, gaps)
+    local cands, y, ru = Movement._charge_ring_candidates(unit_id, target_id, gaps, dirs)
     if not cands then
         return nil
     end
@@ -4694,10 +4743,15 @@ function Movement._charge_ring_landing(unit_id, target_id, gaps)
         end
         return a[4] < b[4]
     end)
+    local tried = 0
     for _, q in ipairs(cands) do
         local p = { q[1], y, q[2] }
         local okb, blocked = pcall(Movement.position_blocked_by_model, p, ru, { [unit_id] = true })
         if okb and not blocked then
+            if cap and tried >= cap then
+                return nil
+            end
+            tried = tried + 1
             local okl, land = pcall(Movement.validate_charge_destination, unit_id, target_id, p)
             if okl and type(land) == "table" and land.valid then
                 local okc, c = pcall(Phases._charge_landing, unit_id, target_id, p)
@@ -4723,8 +4777,10 @@ Movement.CHARGE_CONTACT_GAP = 0.01
 ---must be within 2xSPD of the charger and pass
 ---`Movement.validate_charge_destination` -- the same landing predicate the
 ---drag charge's executor runs. Pair it with `Movement.validate_charge` (the
----per-target gate); this function does not repeat it. Conservative like
----can_charge_any: no flank is searched.
+---per-target gate); this function does not repeat it. No flank is searched
+---here: the callers that offer or run a charge go through
+---Movement.charge_door_landing_any, which adds the search round the target
+---(S255: the reactive and granted charges too).
 ---@param unit_id string the charger
 ---@param target_id string the charge target
 ---@param gaps number[]|nil the rim gaps to try, in order (S237 round 5; nil =
@@ -5877,6 +5933,29 @@ function Movement.distance_to_position(unit_id, pos)
         return math.huge
     end
     return Movement.distance(unit.position, pos)
+end
+
+---How far (inches) a push of `distance_inches` directly away from
+---`away_from_pos` would really move `unit_id` now: the stop
+---Movement.force_push would commit, read without moving anything. 0 when a
+---base or an obstacle is right behind it. Heavy is not read here.
+---@param unit_id string
+---@param away_from_pos table
+---@param distance_inches number
+---@return number inches
+function Movement.push_room(unit_id, away_from_pos, distance_inches)
+    local unit = State.units[unit_id]
+    if not unit or not unit.position or not away_from_pos then
+        return 0
+    end
+    local ux, _, uz = _get_xyz(unit.position)
+    local ax, _, az = _get_xyz(away_from_pos)
+    local dx, dz = ux - ax, uz - az
+    if dx * dx + dz * dz < 0.000001 then
+        dx, dz = 1, 0
+    end
+    local stop = Movement.forced_move_stop(unit_id, dx, dz, distance_inches)
+    return (type(stop) == "table" and tonumber(stop.distance_inches)) or 0
 end
 
 ---Push a unit away from a point by UP TO a distance (game inches). S62
