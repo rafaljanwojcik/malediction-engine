@@ -392,7 +392,11 @@ describe("S193 6.7 husk tray cue", function()
                     destroyed[guid] = true
                 end,
             })
-            table.insert(spawned, { params = params, obj = obj })
+            local rec = { params = params, obj = obj }
+            obj.createButton = function(b)
+                rec.button = b
+            end
+            table.insert(spawned, rec)
             if params.callback_function then
                 params.callback_function(obj)
             end
@@ -422,6 +426,27 @@ describe("S193 6.7 husk tray cue", function()
         assert.is_true(math.abs(pz) < 6)
         Bridge.show_husk_tray_cue()
         assert.are.equal(1, #spawned, "a second call reuses the live label")
+    end)
+
+    it("the text is clear of the block and keeps its shape (the thin yellow line of 2026-12-16)", function()
+        Bridge.show_husk_tray_cue()
+        local sc = spawned[1].params.scale
+        local b = spawned[1].button
+        assert.is_table(b, "the label has its text")
+        -- Above the block's top face: a button inside the block is hidden by it.
+        assert.is_true((b.position.y or b.position[2]) > 0.5)
+        -- The block's stretch is undone: the same world size along and across.
+        local wx = (sc.x or sc[1]) * (b.scale.x or b.scale[1])
+        local wz = (sc.z or sc[3]) * (b.scale.z or b.scale[3])
+        assert.is_true(math.abs(wx - wz) < 1e-6, "letters not stretched")
+        assert.is_true(math.abs(wx - Bridge.HUSK_CUE_TEXT) < 1e-6)
+    end)
+
+    it("lies past the tray's last husk on Red's side, turned to read from there", function()
+        Bridge.show_husk_tray_cue()
+        local p = spawned[1].params.position
+        assert.is_true((p.z or p[3]) < -3, "below the last husk (z -3)")
+        assert.are.equal(180, spawned[1].params.rotation[2])
     end)
 
     it("spawns nothing without a captured tray", function()

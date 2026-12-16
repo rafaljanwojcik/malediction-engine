@@ -173,7 +173,7 @@ local MENU_ART = {
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
 }
 local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal" }
-local TILE_SIZE = 84
+local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3
 local TILE_BADGE = 26
@@ -1773,6 +1773,8 @@ function Setup.start_standard()
 
     -- Show seeker selection panel
     seeker_selection = { red = nil, blue = nil }
+    Setup.show_seeker_card("red", nil)
+    Setup.show_seeker_card("blue", nil)
     UI.setAttribute("seekerPanel", "active", "true")
     Setup.schedule_seeker_art_retries()
 
@@ -2268,6 +2270,8 @@ local function seat_rows(xml, side)
 end
 
 local POP_SPACER = 66
+-- the width of a card wing (the card 270, its frame 4 + 4, a margin of 12 each side); see CARD_W below
+local CARD_WING = 302
 
 ---One seat's pop-out, hidden until the pointer is on a tile of its row.
 ---@param xml string[]
@@ -2335,22 +2339,229 @@ end
 ---@return string offsetXY from the panel's upper left corner
 local function pop_offset(side, index)
     local tiles = #SEEKER_LIST + 1
-    local panel_w = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
+    local rows_w = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
     local w = POP_ART + 2 * POP_FRAME
+    -- CARD_WING: the rows start after the left card wing
     local x = PANEL_PAD + index * (TILE_SIZE + TILE_GAP) + TILE_SIZE / 2 - w / 2
-    x = math.max(4, math.min(panel_w - w - 4, x))
+    x = CARD_WING + math.max(4, math.min(rows_w - w - 4, x))
     -- the rows: title 34, then per seat a name line of 40 and the tiles, spacing 6
     local row_y = PANEL_PAD + 34 + 6 + 40 + 6 + ((side == "blue") and (TILE_SIZE + 6 + 40 + 6) or 0)
     local y = row_y + TILE_SIZE / 2 - POP_ART / 2 - POP_FRAME
     return string.format("%d -%d", math.floor(x + 0.5), math.floor(y + 0.5))
 end
 
+-- The picked Seeker's own card in the panel (owner's idea, 2026-12-15): Red's on the left, Blue's on the
+-- right. The face is cut out of the deck's image sheet with a <Mask>: the sheet is drawn at its full size
+-- (columns x rows cards) behind a card-sized window and moved so the Seeker's cell shows. The image is given by
+-- its address, not as a custom UI asset, so only a picked Seeker's sheet is loaded (measured live 2026-12-16:
+-- an address works in the XML and through setAttribute). Registering twelve sheets as assets would load them
+-- all at every start.
+-- The cards are part of the panel (owner's choice of 2026-12-16, design "A2, duel frame"): a wing on each side
+-- holds the seat's card in a gold frame, the seat's colour fades in from that edge, and a VS medal sits between
+-- the two rows. The card is large enough to read, which is why the portraits went from 84 to 76: wider than
+-- about 1700 the panel would not fit a 16:10 screen.
+local CARD_W = 270
+local CARD_H = 378
+local CARD_FRAME = 4
+local WING_PAD = 12
+local WING = CARD_WING
+local PANEL_BG = "#0E0D14F2"
+local GOLD = "#FFD700"
+local WING_TINT = { red = "#6E1418", blue = "#183C8C" }
+-- the fade: strips from the panel's edge inwards, each more see-through than the one before
+local FADE_ALPHA = { "D0", "C0", "B0", "A0", "90", "80", "70", "62", "54", "46", "3A", "2E", "22", "18", "10", "08" }
+local FADE_REACH = WING + 80
+
+---The width of the two portrait rows with their padding (the panel without its wings).
+---@return number
+local function rows_width()
+    local tiles = #SEEKER_LIST + 1
+    return tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
+end
+
+---One seat's colour fading in from its edge of the panel. Drawn before the rows, so it lies behind them.
+---@param xml string[]
+---@param side string "red" or "blue"
+---@param height number the panel's height
+local function wing_fade(xml, side, height)
+    local strip = math.floor(FADE_REACH / #FADE_ALPHA)
+    for i, alpha in ipairs(FADE_ALPHA) do
+        local x = (i - 1) * strip
+        table.insert(
+            xml,
+            string.format(
+                '  <Panel ignoreLayout="true"'
+                    .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d"'
+                    .. ' color="%s%s" />',
+                (side == "red") and "MiddleLeft" or "MiddleRight",
+                (side == "red") and x or -x,
+                strip,
+                height - 4,
+                WING_TINT[side],
+                alpha
+            )
+        )
+    end
+end
+
+---One seat's card slot in its wing: a gold frame, and in it the masked card, or the seat's name while nothing is
+---picked.
+---@param xml string[]
+---@param cap string "Red" or "Blue"
+local function card_slot(xml, cap)
+    local side = (cap == "Red") and "red" or "blue"
+    table.insert(
+        xml,
+        string.format(
+            '  <Panel id="seeker%sCard" ignoreLayout="true"'
+                .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d 0" width="%d"'
+                .. ' height="%d" color="%s">',
+            cap,
+            (side == "red") and "MiddleLeft" or "MiddleRight",
+            (side == "red") and WING_PAD or -WING_PAD,
+            CARD_W + 2 * CARD_FRAME,
+            CARD_H + 2 * CARD_FRAME,
+            GOLD
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#14120E">',
+            CARD_W + CARD_FRAME,
+            CARD_H + CARD_FRAME
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '      <Text id="seeker%sCardHint" raycastTarget="false"'
+                .. ' text="%s&#xA;&lt;size=15&gt;pick a Seeker&lt;/size&gt;"'
+                .. ' color="%s" fontSize="26" fontStyle="Bold" alignment="MiddleCenter" />',
+            cap,
+            cap:upper(),
+            (side == "red") and "#FF6B6B" or "#6BA3FF"
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '      <Mask id="seeker%sCardMask" active="false" raycastTarget="false" rectAlignment="MiddleCenter"'
+                .. ' width="%d" height="%d" color="#FFFFFF" showMaskGraphic="false">',
+            cap,
+            CARD_W,
+            CARD_H
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '        <Image id="seeker%sCardImg" image="engineSeekerTile_custom" raycastTarget="false"'
+                .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
+            cap,
+            CARD_W,
+            CARD_H
+        )
+    )
+    table.insert(xml, "      </Mask>")
+    table.insert(xml, "    </Panel>")
+    table.insert(xml, "  </Panel>")
+end
+
+-- a Seeker's card face, by key: { url, cols, rows, cell }. Only a found face is kept: a box that is not on the
+-- table yet is looked for again at the next pick.
+local seeker_card_faces = {}
+
+---Forget the card faces found so far (specs).
+function Setup._forget_seeker_card_faces()
+    seeker_card_faces = {}
+end
+
+---Where a Seeker's own card is on its deck's image sheet, read from the deck box on the table: the card whose
+---CARD_DB type is "seeker", its sheet's address and grid, and its cell (CardID mod 100). nil when the box, the
+---deck or the card is not there. Never throws.
+---@param key string
+---@return table|nil { url, cols, rows, cell }
+function Setup.seeker_card_face(key)
+    local seeker = key and SEEKER_BY_KEY[key]
+    if not seeker then
+        return nil
+    end
+    if seeker_card_faces[key] then
+        return seeker_card_faces[key]
+    end
+    local face = nil
+    pcall(function()
+        local box = getObjectFromGUID(seeker.guid)
+        local data = box and box.getData()
+        for _, child in ipairs((data and data.ContainedObjects) or {}) do
+            if child.Name == "Deck" and face == nil then
+                for _, card in ipairs(child.ContainedObjects or {}) do
+                    local name = CARD_ID_MAP and CARD_ID_MAP[card.CardID]
+                    local db = name and CARD_DB and CARD_DB[name]
+                    if db and db.card_type == "seeker" then
+                        local sheet_id = math.floor(card.CardID / 100)
+                        local sheets = card.CustomDeck or child.CustomDeck or {}
+                        local sheet = sheets[sheet_id] or sheets[tostring(sheet_id)]
+                        if not sheet and child.CustomDeck then
+                            sheet = child.CustomDeck[sheet_id] or child.CustomDeck[tostring(sheet_id)]
+                        end
+                        local cols = sheet and tonumber(sheet.NumWidth) or 0
+                        local rows = sheet and tonumber(sheet.NumHeight) or 0
+                        if
+                            sheet
+                            and type(sheet.FaceURL) == "string"
+                            and sheet.FaceURL ~= ""
+                            and cols > 0
+                            and rows > 0
+                        then
+                            face = { url = sheet.FaceURL, cols = cols, rows = rows, cell = card.CardID % 100 }
+                        end
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    seeker_card_faces[key] = face
+    return face
+end
+
+---Show a seat's picked Seeker card in its wing, or the seat's name there instead (nothing picked, the
+---custom-deck tile, or a Seeker whose card could not be found).
+---@param side string "red" or "blue"
+---@param key string|nil
+function Setup.show_seeker_card(side, key)
+    local cap = (side == "red") and "Red" or "Blue"
+    local face = (key and key ~= "none") and Setup.seeker_card_face(key) or nil
+    if not face then
+        UI.setAttribute("seeker" .. cap .. "CardMask", "active", "false")
+        UI.setAttribute(
+            "seeker" .. cap .. "CardHint",
+            "text",
+            cap:upper() .. "\n<size=15>" .. ((key == "none") and "custom deck" or "pick a Seeker") .. "</size>"
+        )
+        UI.setAttribute("seeker" .. cap .. "CardHint", "active", "true")
+        return
+    end
+    local col = face.cell % face.cols
+    local row = math.floor(face.cell / face.cols)
+    local img = "seeker" .. cap .. "CardImg"
+    UI.setAttribute(img, "image", face.url)
+    UI.setAttribute(img, "width", tostring(face.cols * CARD_W))
+    UI.setAttribute(img, "height", tostring(face.rows * CARD_H))
+    -- from the window's upper left corner: left by the columns before the cell, up by the rows above it
+    UI.setAttribute(img, "offsetXY", string.format("%d %d", -col * CARD_W, row * CARD_H))
+    UI.setAttribute("seeker" .. cap .. "CardHint", "active", "false")
+    UI.setAttribute("seeker" .. cap .. "CardMask", "active", "true")
+end
+
 ---Build the seeker selection panel XML (S231, owner's design of 2026-12-10): one row of large portraits per
 ---seat. A click on a portrait picks that Seeker for the seat; the seat's name line shows the pick. The portrait
 ---under the pointer pops out, larger, with its name on a plate.
 function Setup.init_ui()
-    local tiles = #SEEKER_LIST + 1
-    local width = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
+    local rows_w = rows_width()
+    local width = rows_w + 2 * WING
     -- title 34, two seats of 40 + TILE_SIZE, a spacer (room for the Blue row's pop-out) and START GAME 40,
     -- spacing 6, padding 16 + 16
     local height = 34 + 2 * (40 + TILE_SIZE) + POP_SPACER + 40 + 6 * 6 + 2 * PANEL_PAD
@@ -2358,15 +2569,76 @@ function Setup.init_ui()
         '<Panel id="seekerPanel"',
         string.format('    height="%d" width="%d"', height, width),
         '    rectAlignment="MiddleCenter" offsetXY="0 30"',
-        '    color="#14141fF2" outline="#4a4a6a"',
-        '    padding="16" active="false"',
+        -- no outline attribute here: a gold outline tints the whole panel olive (seen live 2026-12-16); the
+        -- frame is four thin panels instead
+        string.format('    color="%s"', PANEL_BG),
+        string.format(
+            '    padding="%d %d %d %d" active="false"',
+            WING + PANEL_PAD,
+            WING + PANEL_PAD,
+            PANEL_PAD,
+            PANEL_PAD
+        ),
         '    allowDragging="true"',
         '    returnToOriginalPositionWhenReleased="false">',
+    }
+    -- Every child placed by hand carries ignoreLayout: a Panel with padding lays its children out, and without
+    -- it they were stretched over the rows (seen live 2026-12-16).
+    -- behind the rows: the seat colours fading in, a plate under the two rows, a gold rule each side of the title
+    wing_fade(xml, "red", height)
+    wing_fade(xml, "blue", height)
+    for _, edge in ipairs({
+        { "UpperCenter", width, 2 },
+        { "LowerCenter", width, 2 },
+        { "MiddleLeft", 2, height },
+        { "MiddleRight", 2, height },
+    }) do
+        table.insert(
+            xml,
+            string.format(
+                '  <Panel ignoreLayout="true" raycastTarget="false" rectAlignment="%s" width="%d" height="%d"'
+                    .. ' color="%s" />',
+                edge[1],
+                edge[2],
+                edge[3],
+                GOLD
+            )
+        )
+    end
+    table.insert(
+        xml,
+        string.format(
+            '  <Panel ignoreLayout="true"'
+                .. ' raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d" width="%d" height="%d"'
+                .. ' color="#161622F0" outline="#3C3628" />',
+            PANEL_PAD + 34 + 6 - 4,
+            rows_w - 2 * PANEL_PAD + 16,
+            2 * (40 + TILE_SIZE) + 6 + 8
+        )
+    )
+    for _, align in ipairs({ "UpperLeft", "UpperRight" }) do
+        table.insert(
+            xml,
+            string.format(
+                '  <Panel ignoreLayout="true"'
+                    .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d -%d" width="%d" height="1"'
+                    .. ' color="#786428" />',
+                align,
+                (align == "UpperLeft") and (WING + PANEL_PAD) or -(WING + PANEL_PAD),
+                PANEL_PAD + 17,
+                math.floor(rows_w / 2 - PANEL_PAD - 170)
+            )
+        )
+    end
+    local rows = {
         '  <VerticalLayout spacing="6" childForceExpandHeight="false">',
         '    <Text text="SELECT YOUR SEEKERS"',
         '        color="#FFD700" fontSize="24" fontStyle="Bold"',
         '        alignment="MiddleCenter" preferredHeight="34" />',
     }
+    for _, line in ipairs(rows) do
+        table.insert(xml, line)
+    end
     seat_rows(xml, "red")
     seat_rows(xml, "blue")
     table.insert(xml, string.format('    <Text text="" preferredHeight="%d" />', POP_SPACER))
@@ -2382,8 +2654,30 @@ function Setup.init_ui()
     table.insert(xml, "  </VerticalLayout>")
     -- after the rows, so they draw over every tile; nothing in them takes the pointer (the tile under a
     -- pop-out must keep its hover)
+    -- the VS medal on the line between the two rows (Blue's name line), in the middle of the panel
+    table.insert(
+        xml,
+        string.format(
+            '  <Panel ignoreLayout="true"'
+                .. ' raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d" width="44" height="36"'
+                .. ' color="#0E0D14" outline="%s" outlineSize="2 -2">',
+            PANEL_PAD + 34 + 6 + 40 + 6 + TILE_SIZE + 6 + 2,
+            GOLD
+        )
+    )
+    table.insert(
+        xml,
+        string.format(
+            '    <Text raycastTarget="false" text="VS" color="%s" fontSize="18" fontStyle="Bold"'
+                .. ' alignment="MiddleCenter" />',
+            GOLD
+        )
+    )
+    table.insert(xml, "  </Panel>")
     pop_out(xml, "Red")
     pop_out(xml, "Blue")
+    card_slot(xml, "Red")
+    card_slot(xml, "Blue")
     table.insert(xml, "</Panel>")
     return table.concat(xml, "\n")
 end
@@ -2409,6 +2703,7 @@ function Setup.select_seeker(player_side, key)
     UI.setAttribute("seeker" .. cap .. "Tile_" .. key, "color", FRAME_SIDE[player_side])
     UI.setAttribute("seeker" .. cap .. "_" .. key, "colors", TINT_PICKED)
     show_name(player_side, key)
+    Setup.show_seeker_card(player_side, key)
 end
 
 ---The pointer entered or left a portrait: the seat's pop-out shows that portrait, larger, over its tile, with
@@ -2467,6 +2762,7 @@ function Setup.clear_seeker(player_side)
     end
     seeker_selection[player_side] = nil
     show_name(player_side, nil)
+    Setup.show_seeker_card(player_side, nil)
 end
 
 ---S81 (BOT-c): give every BOT seat with nothing picked a random seeker other

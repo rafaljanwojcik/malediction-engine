@@ -44,6 +44,9 @@ local function record_writes(ui)
     return writes
 end
 
+-- AMENDED 2026-12-16 (cards in the panel, design A2): the portraits are 76, not 84, and the rows start
+-- after a card wing of 302, so every pinned tile size and pop-out offset below moved. The rule each case
+-- checks is unchanged.
 describe("S231 seeker menu: a row of portraits per seat", function()
     -- the UI table is edited in place by the B tests, so its two asset functions are put back by hand
     local ui = UI
@@ -83,7 +86,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         for _, cap in ipairs({ "Red", "Blue" }) do
             for _, key in ipairs(KEYS) do
                 local tile = tile_of(xml, cap, key)
-                assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true), key)
+                assert.is_truthy(tile:find('preferredWidth="76" preferredHeight="76"', 1, true), key)
                 assert.is_truthy(
                     tile:find(
                         'id="seeker'
@@ -116,7 +119,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             local tile = tile_of(xml, cap, "none")
             assert.is_truthy(tile:find('image="engineSeekerTile_custom"', 1, true))
             assert.is_falsy(tile:find("<Image", 1, true))
-            assert.is_truthy(tile:find('preferredWidth="84" preferredHeight="84"', 1, true))
+            assert.is_truthy(tile:find('preferredWidth="76" preferredHeight="76"', 1, true))
         end
     end)
 
@@ -168,7 +171,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal("Countess Morrida", writes["seekerBluePopName.text"])
         assert.are.equal("true", writes["seekerBluePop.active"])
         -- morrida is the 7th tile: centred on it (16 + 6 * 90 + 42 - 78), on the Blue row (238 + 42 - 78)
-        assert.are.equal("520 -202", writes["seekerBluePop.offsetXY"])
+        assert.are.equal("770 -190", writes["seekerBluePop.offsetXY"])
         -- the seat's name line stays on its pick
         assert.are.equal("Mad Jonru, Starving Maw", writes["seekerBlueName.text"])
         onSeekerHoverEnd(nil, nil, "seekerBlue_morrida")
@@ -184,7 +187,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal("true", writes["seekerRedPop.active"])
         -- a name with an epithet goes on two lines, the epithet smaller
         assert.are.equal("In'Gor\n<size=11>the Spiritbound</size>", writes["seekerRedPopName.text"])
-        assert.are.equal("250 -66", writes["seekerRedPop.offsetXY"]) -- the 4th tile: 16 + 3 * 90 + 42 - 78
+        assert.are.equal("524 -62", writes["seekerRedPop.offsetXY"]) -- the 4th tile: 16 + 3 * 90 + 42 - 78
         onSeekerHoverEnd(nil, nil, "seekerRed_ingor")
         assert.are.equal("false", writes["seekerRedPop.active"])
     end)
@@ -192,10 +195,10 @@ describe("S231 seeker menu: a row of portraits per seat", function()
     it("C4. the pop-out stays inside the panel at both ends; the custom-deck tile has no badge", function()
         local writes = record_writes(ui)
         onSeekerHover(nil, nil, "seekerRed_sigrith")
-        assert.are.equal("4 -66", writes["seekerRedPop.offsetXY"])
+        assert.are.equal("306 -62", writes["seekerRedPop.offsetXY"])
         onSeekerHoverEnd(nil, nil, "seekerRed_sigrith")
         onSeekerHover(nil, nil, "seekerRed_none")
-        assert.are.equal("1036 -66", writes["seekerRedPop.offsetXY"]) -- 1196 - 156 - 4
+        assert.are.equal("1234 -62", writes["seekerRedPop.offsetXY"]) -- 302 + 1092 - 156 - 4
         assert.are.equal("engineSeekerTile_custom", writes["seekerRedPopArt.image"])
         assert.are.equal("#FFFFFF00", writes["seekerRedPopBadge.color"])
         assert.are.equal("Custom deck", writes["seekerRedPopName.text"])
