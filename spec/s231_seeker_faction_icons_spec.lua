@@ -132,7 +132,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             count = count + 1
             assert.is_truthy(a.url:find("^https://steamusercontent%-a%.akamaihd%.net/ugc/%d+/%x+/$"), a.name)
         end
-        assert.are.equal(31, count) -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images
+        -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images + the panel's background
+        assert.are.equal(32, count) -- AMENDED 2026-12-16: was 31
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -246,11 +247,12 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         assert.are.equal(1, sets)
-        assert.are.equal(32, #stored)
+        -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
+        assert.are.equal(33, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 32 do
+        for i = 2, 33 do
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -284,7 +286,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             stored = list
         end)
         assert.is_true(Setup.ensure_faction_assets())
-        assert.are.equal(31, #stored)
+        assert.are.equal(32, #stored) -- AMENDED 2026-12-16: was 31, as above
         assert.are.equal(first.url, stored[1].url)
     end)
 

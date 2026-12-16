@@ -2031,6 +2031,17 @@ Owner: after showing the pairing code, Claude told him to come back to the chat 
   menu. The panel now uses the main menu's colours (panel #141012, frames #5B4F52), and VS is small muted text
   between two short rules. Do not bring gold frames back here.
 
+- Third look (same day), the look that was approved: no outlines at all (the panel's frame, the card's, the
+  enlarged card's). One background image over the whole panel (`PANEL_ART`, on the owner's Steam Cloud): the
+  mod's card back twisted into a round vortex at each side, red on the left and blue on the right. Past each
+  vortex its arms die out into one even colour that shades from red to blue. A picked card sits on its vortex's
+  centre; an empty slot shows the seat's name under the vortex. The plate behind the rows is half see-through.
+- Refused by the owner on the way, do not offer again: anything that moves (a turning sigil was tried live); a
+  face-down card in the slot; a drawn smoke vortex; the vortices stretched sideways; vortex lines running across
+  the middle of the panel.
+- Three earlier images of this work are on the owner's Steam Cloud and unused (seeker_empty_red, seeker_empty_blue,
+  seeker_panel_flow). They were not deleted.
+
 ## Husk tray label: text above its block, scaled back to shape (2026-12-16)
 
 - A button on a scaled block takes the block's scale, and a button at height 0.2 on a block 0.02 thick is inside

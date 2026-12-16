@@ -104,9 +104,15 @@ describe("S252 the picked Seeker's card in the picking panel", function()
                 assert.is_truthy(line:find('ignoreLayout="true"', 1, true), line)
             end
         end
-        -- 32 fade strips, 4 frame edges, the plate, 2 title rules, the VS medal, 2 pop-outs, 2 card slots,
-        -- 2 enlarged cards
-        assert.are.equal(46, n)
+        -- the plate, 2 title rules, the VS mark, 2 pop-outs, 2 card slots, 2 enlarged cards (no frame edges:
+        -- the panel has no outer outline; no fade strips: the background image carries the seat colours)
+        assert.are.equal(10, n)
+        -- the background: one image over the whole panel, out of the layout, taking no clicks, drawn first
+        local w, h = xml:match('<Panel id="seekerPanel"%s+height="(%d+)" width="(%d+)"')
+        local art = xml:match('<Image ignoreLayout="true" raycastTarget="false" image="engineSeekerPanelArt"[^>]*>')
+        assert.is_truthy(art, "no background image")
+        assert.is_truthy(art:find('width="' .. h .. '" height="' .. w .. '"', 1, true))
+        assert.is_true(xml:find(art, 1, true) < xml:find("<VerticalLayout", 1, true))
         local head = xml:match('<Panel id="seekerPanel".->')
         assert.is_nil(head:find("outline", 1, true))
         -- solid, so nothing on the table shows through it
@@ -114,8 +120,10 @@ describe("S252 the picked Seeker's card in the picking panel", function()
         -- the main menu's colours: no gold frame anywhere, and the VS mark is plain text with no box
         assert.is_nil(xml:find('color="#FFD700" />', 1, true))
         assert.is_nil(xml:find('outline="#FFD700"', 1, true))
-        assert.is_truthy(xml:match('<Panel id="seekerRedCard"[^>]*color="#5B4F52"'))
-        assert.is_truthy(xml:match('<Panel id="seekerBlueCardBig"[^>]*color="#5B4F52"'))
+        -- no frame round a card: the slot and the enlarged card are see-through panels
+        for _, id in ipairs({ "seekerRedCard", "seekerBlueCard", "seekerRedCardBig", "seekerBlueCardBig" }) do
+            assert.is_truthy(xml:match('<Panel id="' .. id .. '"[^>]*color="#00000000"'), id)
+        end
         assert.is_truthy(xml:find('text="VS" color="#A09890"', 1, true))
     end)
 
@@ -220,12 +228,12 @@ describe("S252 the picked Seeker's card in the picking panel", function()
         local xml = Setup.init_ui()
         local tile = tonumber(xml:match('<Panel id="seekerRedTile_sigrith" preferredWidth="(%d+)"'))
         local top, h =
-            xml:match('rectAlignment="UpperCenter" offsetXY="0 %-(%d+)" width="%d+" height="(%d+)"%s+color="#1C1719FF"')
+            xml:match('rectAlignment="UpperCenter" offsetXY="0 %-(%d+)" width="%d+" height="(%d+)"%s+color="#1C171980"')
         assert.is_truthy(top, "no plate")
         -- the first name line starts at 16 + 34 + 6 = 56; the plate has 4 above and 4 below
         assert.are.equal(52, tonumber(top))
         assert.are.equal(2 * (40 + tile) + 18 + 8, tonumber(h))
-        assert.is_nil(xml:match('color="#1C1719FF" outline'))
+        assert.is_nil(xml:match('color="#1C171980" outline'))
     end)
 
     it("E1. the pointer on a slot with a card shows that card enlarged over the slot; leaving hides it", function()

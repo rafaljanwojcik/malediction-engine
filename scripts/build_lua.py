@@ -381,6 +381,10 @@ def faction_assets(setup_lua=None):
     if not rows:
         raise RuntimeError(f"no MENU_ART rows found in {path}")
     out += [("engineMenu_" + key, base.group(1) + tail) for key, tail in sorted(rows)]
+    panel = re.search(r'local PANEL_ART = "([^"]+)"', text)
+    if not panel:
+        raise RuntimeError(f"no PANEL_ART found in {path}")
+    out.append(("engineSeekerPanelArt", base.group(1) + panel.group(1)))
     return out
 
 

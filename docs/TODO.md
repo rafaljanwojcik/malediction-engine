@@ -318,7 +318,8 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 - **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Built 2026-12-16, not on
   the Workshop.** Red's card is in a wing on the left of the panel and Blue's on the right (the owner's choice:
-  design "A2, duel frame"). The portraits went from 84 to 76 to keep the panel under a 16:10 screen's width. Seen
+  design "A2, duel frame"). No outlines; a red and a blue vortex in the background, the card on its vortex's
+  centre; the pointer on a card enlarges it. The portraits went from 84 to 76 to keep the panel under a 16:10 screen's width. Seen
   on the PC at 1920 x 1080 only: not seen on the Mac or on a narrower screen, and not seen by a second player
   online.
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small

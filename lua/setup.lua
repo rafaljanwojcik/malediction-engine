@@ -172,6 +172,11 @@ local MENU_ART = {
     learn = "10324448137450370698/FAA026CDF818B41EDA0EF1039E20CCF67133E8D1/",
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
 }
+-- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
+-- at each side, red on the left and blue on the right; past each vortex its arms die out into one even colour
+-- that shades from red to blue across the middle (lines across the middle were tried and refused).
+-- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
+local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
 local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal" }
 local TILE_SIZE = 76
 local TILE_GAP = 6
@@ -2062,6 +2067,7 @@ function Setup.faction_assets()
     for _, key in ipairs(MENU_ART_KEYS) do
         out[#out + 1] = { name = "engineMenu_" .. key, url = STEAM_UGC .. MENU_ART[key] }
     end
+    out[#out + 1] = { name = "engineSeekerPanelArt", url = STEAM_UGC .. PANEL_ART }
     return out
 end
 
@@ -2371,11 +2377,8 @@ local PANEL_BG = "#141012FF"
 -- did not): its panel colour, its frame colour for every frame here, its muted text colour for the VS mark.
 local FRAME = "#5B4F52"
 local MUTED = "#A09890"
-local PLATE = "#1C1719FF"
-local WING_TINT = { red = "#6E1418", blue = "#183C8C" }
--- the fade: strips from the panel's edge inwards, each more see-through than the one before
-local FADE_ALPHA = { "D0", "C0", "B0", "A0", "90", "80", "70", "62", "54", "46", "3A", "2E", "22", "18", "10", "08" }
-local FADE_REACH = WING + 80
+-- the plate behind the rows is half see-through, so the background's flow shows behind them
+local PLATE = "#1C171980"
 
 ---The width of the two portrait rows with their padding (the panel without its wings).
 ---@return number
@@ -2384,33 +2387,8 @@ local function rows_width()
     return tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
 end
 
----One seat's colour fading in from its edge of the panel. Drawn before the rows, so it lies behind them.
----@param xml string[]
----@param side string "red" or "blue"
----@param height number the panel's height
-local function wing_fade(xml, side, height)
-    local strip = math.floor(FADE_REACH / #FADE_ALPHA)
-    for i, alpha in ipairs(FADE_ALPHA) do
-        local x = (i - 1) * strip
-        table.insert(
-            xml,
-            string.format(
-                '  <Panel ignoreLayout="true"'
-                    .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d"'
-                    .. ' color="%s%s" />',
-                (side == "red") and "MiddleLeft" or "MiddleRight",
-                (side == "red") and x or -x,
-                strip,
-                height - 4,
-                WING_TINT[side],
-                alpha
-            )
-        )
-    end
-end
-
----One seat's card slot in its wing: a gold frame, and in it the masked card, or the seat's name while nothing is
----picked.
+---One seat's card slot in its wing, with no frame (owner, 2026-12-16): the masked card, on the centre of the
+---background's vortex, or while nothing is picked the seat's name under that vortex.
 ---@param xml string[]
 ---@param cap string "Red" or "Blue"
 local function card_slot(xml, cap)
@@ -2420,29 +2398,20 @@ local function card_slot(xml, cap)
         string.format(
             '  <Panel id="seeker%sCard" ignoreLayout="true" onMouseEnter="onSeekerCardHover"'
                 .. ' onMouseExit="onSeekerCardHoverEnd" rectAlignment="%s" offsetXY="%d 0" width="%d"'
-                .. ' height="%d" color="%s">',
+                .. ' height="%d" color="#00000000">',
             cap,
             (side == "red") and "MiddleLeft" or "MiddleRight",
             (side == "red") and WING_PAD or -WING_PAD,
             CARD_W + 2 * CARD_FRAME,
-            CARD_H + 2 * CARD_FRAME,
-            FRAME
+            CARD_H + 2 * CARD_FRAME
         )
     )
     table.insert(
         xml,
         string.format(
-            '    <Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#14120E">',
-            CARD_W + CARD_FRAME,
-            CARD_H + CARD_FRAME
-        )
-    )
-    table.insert(
-        xml,
-        string.format(
-            '      <Text id="seeker%sCardHint" raycastTarget="false"'
-                .. ' text="%s&#xA;&lt;size=15&gt;pick a Seeker&lt;/size&gt;"'
-                .. ' color="%s" fontSize="26" fontStyle="Bold" alignment="MiddleCenter" />',
+            '    <Text id="seeker%sCardHint" raycastTarget="false" rectAlignment="LowerCenter" offsetXY="0 14"'
+                .. ' height="56" text="%s&#xA;&lt;size=15&gt;pick a Seeker&lt;/size&gt;"'
+                .. ' color="%s" fontSize="24" fontStyle="Bold" alignment="MiddleCenter" />',
             cap,
             cap:upper(),
             (side == "red") and "#FF6B6B" or "#6BA3FF"
@@ -2451,7 +2420,7 @@ local function card_slot(xml, cap)
     table.insert(
         xml,
         string.format(
-            '      <Mask id="seeker%sCardMask" active="false" raycastTarget="false" rectAlignment="MiddleCenter"'
+            '    <Mask id="seeker%sCardMask" active="false" raycastTarget="false" rectAlignment="MiddleCenter"'
                 .. ' width="%d" height="%d" color="#FFFFFF" showMaskGraphic="false">',
             cap,
             CARD_W,
@@ -2461,15 +2430,14 @@ local function card_slot(xml, cap)
     table.insert(
         xml,
         string.format(
-            '        <Image id="seeker%sCardImg" image="engineSeekerTile_custom" raycastTarget="false"'
+            '      <Image id="seeker%sCardImg" image="engineSeekerTile_custom" raycastTarget="false"'
                 .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
             cap,
             CARD_W,
             CARD_H
         )
     )
-    table.insert(xml, "      </Mask>")
-    table.insert(xml, "    </Panel>")
+    table.insert(xml, "    </Mask>")
     table.insert(xml, "  </Panel>")
 end
 
@@ -2488,13 +2456,12 @@ local function card_big(xml, cap)
         xml,
         string.format(
             '  <Panel id="seeker%sCardBig" ignoreLayout="true" active="false" raycastTarget="false"'
-                .. ' rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d" color="%s">',
+                .. ' rectAlignment="%s" offsetXY="%d 0" width="%d" height="%d" color="#00000000">',
             cap,
             (side == "red") and "MiddleLeft" or "MiddleRight",
             (side == "red") and WING_PAD or -WING_PAD,
             BIG_W + 2 * CARD_FRAME,
-            BIG_H + 2 * CARD_FRAME,
-            FRAME
+            BIG_H + 2 * CARD_FRAME
         )
     )
     table.insert(
@@ -2666,26 +2633,15 @@ function Setup.init_ui()
     -- Every child placed by hand carries ignoreLayout: a Panel with padding lays its children out, and without
     -- it they were stretched over the rows (seen live 2026-12-16).
     -- behind the rows: the seat colours fading in, a plate under the two rows, a gold rule each side of the title
-    wing_fade(xml, "red", height)
-    wing_fade(xml, "blue", height)
-    for _, edge in ipairs({
-        { "UpperCenter", width, 2 },
-        { "LowerCenter", width, 2 },
-        { "MiddleLeft", 2, height },
-        { "MiddleRight", 2, height },
-    }) do
-        table.insert(
-            xml,
-            string.format(
-                '  <Panel ignoreLayout="true" raycastTarget="false" rectAlignment="%s" width="%d" height="%d"'
-                    .. ' color="%s" />',
-                edge[1],
-                edge[2],
-                edge[3],
-                FRAME
-            )
+    table.insert(
+        xml,
+        string.format(
+            '  <Image ignoreLayout="true" raycastTarget="false" image="engineSeekerPanelArt"'
+                .. ' rectAlignment="MiddleCenter" width="%d" height="%d" />',
+            width,
+            height
         )
-    end
+    )
     table.insert(
         xml,
         string.format(
