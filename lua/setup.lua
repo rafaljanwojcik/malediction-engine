@@ -4057,6 +4057,39 @@ function Setup.lay_out_imported_standees(player_key, on_done)
     return summary
 end
 
+---The Deck Importer's instructions and its button, for a seat on "custom deck" (S253; owner, 2026-12-16): the
+---mod's Tooltip window below the engine's prompt strip (it sat under SETUP READY), titled "Deck Importer", tall
+---enough for the whole text, and the DECK IMPORTER button wide enough for its label on one line (it wrapped onto
+---three). The heights are set only when the window's text row has its id (UI_Engine.name_tooltip_row): a taller
+---scroll area alone draws the text over the title (seen live).
+function Setup.show_importer_help()
+    UI.setAttribute("deckNewSpawnerPanel", "active", "true")
+    UI.setAttribute("deckNewSpawnerPanel", "width", "180")
+    UI.setAttribute("deckNewSpawnerPanel", "height", "44")
+    UI.setAttribute("deckNewSpawnerPanel", "offsetXY", "-20 -140")
+    UI.setAttribute("deckNewSpawnerButton", "width", "180")
+    UI.setAttribute("deckNewSpawnerButton", "height", "44")
+    -- Play Again sits under the importer button in the mod's layout (at -180); the importer button moved down
+    -- for the taller window and covered it (owner, 2026-12-16), so Play Again moves down as well.
+    UI.setAttribute("playAgainPanel", "offsetXY", "-20 -210")
+    UI.setAttribute("tooltipWindow", "active", "true")
+    UI.setAttribute("tooltipWindow", "offsetXY", "-30 -290")
+    UI.setAttribute("tooltipTitle", "text", "Deck Importer")
+    if UI_Engine and UI_Engine._tooltip_row_named == true then
+        UI.setAttribute("tooltipWindow", "height", "350")
+        UI.setAttribute("tooltipTextRow", "preferredHeight", "290")
+        UI.setAttribute("tooltipTextScroll", "height", "290")
+    end
+    local tip = "To import a deck, visit the official "
+        .. "deckbuilder at https://malediction.gg/play-network/decks."
+        .. "\n\nAfter you've built your deck, open it, click "
+        .. "'Export Deck', then click 'JSON URL' to copy its link."
+        .. "\n\nWith the link in hand, click 'DECK IMPORTER', "
+        .. "left-click the URL input on the importer tile, "
+        .. "paste your link and press 'Import Deck'."
+    UI.setAttribute("tooltipText", "text", tip)
+end
+
 ---Confirm seeker selections and unpack chosen deck boxes.
 function Setup.confirm_seeker_selection()
     Setup._auto_pick_bot_seekers()
@@ -4081,16 +4114,7 @@ function Setup.confirm_seeker_selection()
     -- copies a full link; the tile requests it as pasted.
     local anyone_skipped = red_key == "none" or blue_key == "none"
     if anyone_skipped then
-        UI.setAttribute("deckNewSpawnerPanel", "active", "true")
-        UI.setAttribute("tooltipWindow", "active", "true")
-        local tip = "To import a deck, visit the official "
-            .. "deckbuilder at https://malediction.gg/play-network/decks."
-            .. "\n\nAfter you've built your deck, open it, click "
-            .. "'Export Deck', then click 'JSON URL' to copy its link."
-            .. "\n\nWith the link in hand, click 'DECK IMPORTER', "
-            .. "left-click the URL input on the importer tile, "
-            .. "paste your link and press 'Import Deck'."
-        UI.setAttribute("tooltipText", "text", tip)
+        Setup.show_importer_help()
     end
     UI.setAttribute("playAgainPanel", "active", "true")
 

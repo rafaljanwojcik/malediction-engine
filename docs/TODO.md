@@ -470,9 +470,11 @@ on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-**The importer's instructions sit under the SETUP READY prompt.** With both seats on "Skip", the Tooltip window with
-the deck builder's address is partly covered by the HUD prompt strip (seen live, 2026-12-07; older than the importer
-fix).
+**The importer's instructions sat under the SETUP READY prompt. Fixed 2026-12-16, not on the Workshop.** With a
+seat on "custom deck" the window is now below the prompt, titled "Deck Importer", tall enough for the whole text,
+and the DECK IMPORTER button holds its label on one line (owner's choice of layout, from live captures). Seen live
+from a clean load at 1920 x 1080. Not seen: a narrower screen; the hand-played modes, which use the same window
+for their own tips (it keeps the new size and place once an engine game has shown the importer text).
 
 ## Rule questions open for the owner
 

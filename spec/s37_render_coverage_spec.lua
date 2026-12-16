@@ -412,6 +412,11 @@ describe("S37 fence 2 -- every literal XML id the engine writes exists in XML it
         "playAgainConfirm",
         "soloPlayConfirm",
         "deckNewSpawnerPanel",
+        -- AMENDED 2026-12-16 (S253, the Deck Importer's instructions): three more of the mod's elements are
+        -- written (Setup.show_importer_help). The names "seven" below are kept as they were written.
+        "deckNewSpawnerButton",
+        "tooltipTitle",
+        "tooltipTextScroll",
     }
 
     ---Every `id="..."` the engine's own XML literals declare -- ENGINE_XML and
