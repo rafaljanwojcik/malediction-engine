@@ -14822,6 +14822,37 @@ end
 
 Spells._register_quicken_tracking()
 
+--- What each Quicken condition reads as in the cast line (Spells.quicken_holds has the conditions).
+Spells.QUICKEN_REASON = {
+    unit_entered_discard = "a unit card entered a discard pile this activation",
+    ally_defeated = "an ally was defeated this activation",
+    opponent_channel_played = "an opponent played a channel this activation",
+}
+
+---The cast line's note for a card played by its Quicken: " (Quicken: <what happened>)" when `card_name` has a
+---Quicken condition that holds for `player_key` and the activation is another seat's; "" otherwise (in the
+---caster's own activation the card needs no Quicken to be played).
+---@param player_key string|nil
+---@param card_name string|nil
+---@return string
+function Spells.quicken_cast_note(player_key, card_name)
+    local act = State.current_activation
+    local def = Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
+    if type(act) ~= "table" or type(def) ~= "table" or type(def.quicken) ~= "table" then
+        return ""
+    end
+    -- whose activation it is: the active seat (an activation record carries no seat of its own)
+    local active = State.active_player
+    if not player_key or active == nil or active == player_key then
+        return ""
+    end
+    local reason = Spells.QUICKEN_REASON[def.quicken.condition]
+    if not reason or not Spells.quicken_holds(player_key, def) then
+        return ""
+    end
+    return " (Quicken: " .. reason .. ")"
+end
+
 ---S193 (online test 2026-12-05, item 6.6): the public chat line for a resolved
 ---spell -- "<Seat> casts <card> on <unit>[, <unit>]." or "<Seat> casts <card>."
 ---(Healing Light left no line at all, R35.)
@@ -14869,6 +14900,9 @@ function Spells.cast_line(data)
     -- S199 fix round (F8): the price paid, when Disruptor raised it (the note
     -- the cast door read at payment: Spells.disruptor_note).
     local paid = (type(data.cost_note) == "string" and data.cost_note ~= "") and (" (" .. data.cost_note .. ")") or ""
+    -- Owner, 2026-12-03: a channel cast in the other seat's activation read as a rule fault. It is legal by the
+    -- card's Quicken, so the line says which condition held (the reason goes before the price).
+    paid = Spells.quicken_cast_note(data.player_key, data.card_name) .. paid
     local dispatched = data.dispatched_targets
     local names
     if type(dispatched) == "table" then

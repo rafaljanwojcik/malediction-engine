@@ -491,6 +491,76 @@ describe("S193 F4 -- lines naming hidden cards, the cast reveal, the cast line",
             assert.are.equal("Red casts Chain Bolt on Knight.", line({ targets = { "a" }, cancelled = false }))
         end)
 
+        -- Owner, 2026-12-03: the Normal bot cast Consume Carcass in his activation and it read as a rule fault.
+        describe("a channel cast in the other seat's activation says why (Quicken)", function()
+            -- Red's activation throughout: the record has no seat of its own (Actions.activate_unit), the active
+            -- seat is State.active_player
+            before_each(function()
+                State.active_player = "player1"
+            end)
+
+            local function quick(card, seat, act)
+                State.current_activation = act
+                return Spells.cast_line({ player_key = seat, card_name = card, targets = {}, dispatched_targets = {} })
+            end
+
+            it("Consume Carcass: a unit card entered a discard pile", function()
+                assert.are.equal(
+                    "Blue casts Consume Carcass (Quicken: a unit card entered a discard pile this activation).",
+                    quick("Consume Carcass", "player2", { unit_id = "x", unit_discarded_this_activation = true })
+                )
+            end)
+
+            it("Ravenous Swarm: an ally of the caster was defeated", function()
+                assert.are.equal(
+                    "Blue casts Ravenous Swarm (Quicken: an ally was defeated this activation).",
+                    quick("Ravenous Swarm", "player2", { unit_id = "x", defeated_allies = { { owner = "player2" } } })
+                )
+            end)
+
+            it("For Hate's Sake: an opponent played a channel", function()
+                -- its module (effects/nartak_spells) is not loaded here: the row carries the card's own condition
+                local had = Spells.DEFINITIONS["For Hate's Sake"]
+                Spells.DEFINITIONS["For Hate's Sake"] = had or { quicken = { condition = "opponent_channel_played" } }
+                local said =
+                    quick("For Hate's Sake", "player2", { unit_id = "x", channels_played_by = { player1 = true } })
+                Spells.DEFINITIONS["For Hate's Sake"] = had
+                assert.are.equal(
+                    "Blue casts For Hate's Sake (Quicken: an opponent played a channel this activation).",
+                    said
+                )
+            end)
+
+            it("the reason comes before the price note", function()
+                State.current_activation = { unit_id = "x", unit_discarded_this_activation = true }
+                assert.are.equal(
+                    "Blue casts Consume Carcass (Quicken: a unit card entered a discard pile this activation)"
+                        .. " (price 5).",
+                    Spells.cast_line({
+                        player_key = "player2",
+                        card_name = "Consume Carcass",
+                        targets = {},
+                        cost_note = "price 5",
+                    })
+                )
+            end)
+
+            it("in the caster's own activation nothing is added, whatever happened in it", function()
+                assert.are.equal(
+                    "Red casts Consume Carcass.",
+                    quick("Consume Carcass", "player1", { unit_id = "x", unit_discarded_this_activation = true })
+                )
+            end)
+
+            it("with no activation, or a card with no Quicken, nothing is added", function()
+                assert.are.equal("Blue casts Consume Carcass.", quick("Consume Carcass", "player2", nil))
+                assert.are.equal(
+                    "Blue casts Chain Bolt.",
+                    quick("Chain Bolt", "player2", { unit_id = "x", unit_discarded_this_activation = true })
+                )
+            end)
+        end)
+
         it("a cast with no unit targets is a plain line", function()
             assert.are.equal("Red casts Chain Bolt.", line({ targets = {}, dispatched_targets = {} }))
         end)
