@@ -487,7 +487,7 @@ end)
 
 -- =========================================================================
 describe("S92 R -- the reactive charges never offer a refused landing", function()
-    it("R1. Sentinel / Unleash: no-LoE stop -> no landing point, not able, no target", function()
+    it("R1. Sentinel / Unleash: the no-LoE stop is never the landing offered", function()
         Bridge._base_radius_cache = {}
         stub(Bridge, "get_base_radius", function()
             return 0.75
@@ -500,6 +500,34 @@ describe("S92 R -- the reactive charges never offer a refused landing", function
         local dest, why = Movement.charge_landing_point("gs", "ra")
         assert.is_nil(dest)
         assert.are.equal("no line of effect to Boneclaw Raider from the landing", why)
+        -- AMENDED S255: the reactive charges read the ordinary charge's set
+        -- (Movement.charge_door_landing_any), so on this board they follow it:
+        -- the stop behind the wall is still never offered, and a landing is
+        -- offered only when the door accepts it (line of effect included).
+        local any = Movement.charge_door_landing_any("gs", "ra")
+        assert.are.equal(Movement.can_charge_any("gs"), any ~= nil, "one set for the ordinary and the reactive charge")
+        assert.are.equal(any ~= nil, Phases.reactive_charge_able("gs", "ra"))
+        local list = Phases.reactive_charge_targets("gs")
+        assert.are.equal(any and 1 or 0, #list)
+        for _, row in ipairs(list) do
+            assert.is_true(Phases._charge_landing("gs", "ra", row.dest).valid)
+            assert.is_true(Movement.validate_charge_destination("gs", "ra", row.dest).valid)
+        end
+        assert.is_not_nil(any, "fixture: this board has a landing beside the wall")
+    end)
+
+    it("R1b. with no door-accepted landing anywhere the reactive charge is not offered", function()
+        Bridge._base_radius_cache = {}
+        stub(Bridge, "get_base_radius", function()
+            return 0.75
+        end)
+        card_unit("gs", "player2", { 0, 1, 0 }, SENTRIES)
+        card_unit("ra", "player1", { 8, 1, 0 }, RAIDER)
+        wall()
+        Engagement.update()
+        stub(Movement, "_charge_ring_landing", function()
+            return nil
+        end)
         assert.is_false(Phases.reactive_charge_able("gs", "ra"))
         assert.are.equal(0, #Phases.reactive_charge_targets("gs"))
     end)

@@ -3313,6 +3313,23 @@ function EffectRegistry._register_knockback_generic()
             return
         end
         table.insert(data.continuations, function(done)
+            -- S255 (owner, 2026-12-16): a push that cannot move the target at
+            -- all (a base or an obstacle right behind it) raises no prompt;
+            -- one line says so. Read here, when the prompt would come up, not
+            -- when the hit was rolled.
+            if State.units[data.target_id] and Movement.push_room(data.target_id, attacker_pos, n) < 0.05 then
+                if printToAll then
+                    local d_now = State.units[data.target_id]
+                    printToAll(
+                        "Knockback: "
+                            .. tostring(d_now.card_name or data.target_id)
+                            .. " cannot be pushed (a base or an obstacle is right behind it), so no push is offered.",
+                        { r = 0.8, g = 0.85, b = 1 }
+                    )
+                end
+                done()
+                return
+            end
             if UI_Decision and UI_Decision.show_knockback_prompt then
                 UI_Decision.show_knockback_prompt({
                     attacker_id = data.attacker_id,

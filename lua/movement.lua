@@ -4723,8 +4723,10 @@ Movement.CHARGE_CONTACT_GAP = 0.01
 ---must be within 2xSPD of the charger and pass
 ---`Movement.validate_charge_destination` -- the same landing predicate the
 ---drag charge's executor runs. Pair it with `Movement.validate_charge` (the
----per-target gate); this function does not repeat it. Conservative like
----can_charge_any: no flank is searched.
+---per-target gate); this function does not repeat it. No flank is searched
+---here: the callers that offer or run a charge go through
+---Movement.charge_door_landing_any, which adds the search round the target
+---(S255: the reactive and granted charges too).
 ---@param unit_id string the charger
 ---@param target_id string the charge target
 ---@param gaps number[]|nil the rim gaps to try, in order (S237 round 5; nil =
@@ -5877,6 +5879,29 @@ function Movement.distance_to_position(unit_id, pos)
         return math.huge
     end
     return Movement.distance(unit.position, pos)
+end
+
+---How far (inches) a push of `distance_inches` directly away from
+---`away_from_pos` would really move `unit_id` now: the stop
+---Movement.force_push would commit, read without moving anything. 0 when a
+---base or an obstacle is right behind it. Heavy is not read here.
+---@param unit_id string
+---@param away_from_pos table
+---@param distance_inches number
+---@return number inches
+function Movement.push_room(unit_id, away_from_pos, distance_inches)
+    local unit = State.units[unit_id]
+    if not unit or not unit.position or not away_from_pos then
+        return 0
+    end
+    local ux, _, uz = _get_xyz(unit.position)
+    local ax, _, az = _get_xyz(away_from_pos)
+    local dx, dz = ux - ax, uz - az
+    if dx * dx + dz * dz < 0.000001 then
+        dx, dz = 1, 0
+    end
+    local stop = Movement.forced_move_stop(unit_id, dx, dz, distance_inches)
+    return (type(stop) == "table" and tonumber(stop.distance_inches)) or 0
 end
 
 ---Push a unit away from a point by UP TO a distance (game inches). S62

@@ -4542,7 +4542,8 @@ function Phases.is_charging(unit_id)
 end
 
 ---The enemies `uid` could charge right now, reactively: `Movement.validate_charge`
----passes AND an engine-computed landing exists (`Movement.charge_landing_point`).
+---passes AND a landing the charge door accepts exists, straight in or round the
+---side (`Movement.charge_door_landing_any`, S255: the set an ordinary charge reads).
 ---Sorted by unit id -- deterministic for the prompt and a bot.
 ---@param uid string
 ---@return table[] { target_id, dest }
@@ -4563,11 +4564,9 @@ function Phases.reactive_charge_targets(uid)
     end
     table.sort(ids)
     for _, eid in ipairs(ids) do
-        if Movement.validate_charge(uid, eid).valid then
-            local dest = Movement.charge_landing_point(uid, eid)
-            if dest then
-                out[#out + 1] = { target_id = eid, dest = dest }
-            end
+        local dest = Movement.charge_door_landing_any(uid, eid)
+        if dest then
+            out[#out + 1] = { target_id = eid, dest = dest }
         end
     end
     return out
@@ -4585,10 +4584,7 @@ function Phases.reactive_charge_able(uid, target_id)
     if Engagement and Engagement.update then
         Engagement.update()
     end
-    if not Movement.validate_charge(uid, target_id).valid then
-        return false
-    end
-    return Movement.charge_landing_point(uid, target_id) ~= nil
+    return Movement.charge_door_landing_any(uid, target_id) ~= nil
 end
 
 ---May `uid` pay a reactive charge's exhaust cost? (ruling RC-d): on the
@@ -4688,7 +4684,8 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
         refuse(check.reason or "invalid charge", Movement.charge_refusal_text and Movement.charge_refusal_text(check))
         return
     end
-    local dest, why = Movement.charge_landing_point(uid, target_id)
+    -- S255: straight in, else round the side, as an ordinary charge.
+    local dest, _, why = Movement.charge_door_landing_any(uid, target_id)
     -- S237: the printed line names a blocking unit by its card name; the
     -- result's `reason` stays the raw text.
     local readable = Movement.readable_charge_reason or function(t)

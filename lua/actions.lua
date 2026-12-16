@@ -3392,8 +3392,10 @@ function Actions._granted_charge(unit_id, target_id, destination, refund, callba
     end
     local dest = destination
     if dest == nil then
-        local why
-        dest, why = Movement.charge_landing_point(unit_id, target_id)
+        -- S255: straight in, else round the side, as an ordinary charge.
+        local found = { Movement.charge_door_landing_any(unit_id, target_id) }
+        local why = found[3]
+        dest = found[1]
         if not dest then
             refuse(why or "no legal landing point")
             return

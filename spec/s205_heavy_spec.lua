@@ -752,3 +752,54 @@ describe("S205 Heavy: the source fence", function()
         assert.is_truthy(body2 and body2:find("Movement.heavy_blocks_swap(", 1, true))
     end)
 end)
+
+-- S255 (owner, 2026-12-16): a Knockback whose push cannot move the target at all raised the distance prompt anyway.
+-- Now no prompt; one line in chat says so; the hit lands as before.
+describe("S255 Knockback with no room to push", function()
+    local function blocked_board()
+        card_unit("mm", "player1", { 0, 1, 0 }, MAULER)
+        card_unit("rd", "player2", { 1.6, 1, 0 }, RAIDER, 40)
+        local gap = Movement.base_radius_of(State.units.rd) + Movement.base_radius_of(State.units.mm) + 0.01
+        card_unit("wall", "player1", { 1.6 + Movement.to_tts(gap), 1, 0 }, MAULER)
+        begin("rd")
+    end
+
+    local function free_hit()
+        local asked = 0
+        State._decision_auto_resolver = function(d)
+            if d.type == "knockback_decision" then
+                asked = asked + 1
+                return 2
+            end
+            return nil
+        end
+        Combat._die_override = 20
+        Combat._die_override_persist = true
+        local done = false
+        Combat.resolve_retaliation("mm", "rd", function()
+            done = true
+        end, "free_hit")
+        return asked, done
+    end
+
+    it("KB1. a base right behind the target: no prompt, a chat line, the hit lands", function()
+        blocked_board()
+        assert.is_true(Movement.push_room("rd", State.units.mm.position, 4) < 0.05, "fixture: no room")
+        local asked, done = free_hit()
+        assert.are.equal(0, asked)
+        assert.is_true(done)
+        assert.is_true(near(x("rd"), 1.6))
+        assert.is_true(State.units.rd.health < 40, "the hit still lands")
+        assert.is_truthy(chat():find("Boneclaw Raider cannot be pushed", 1, true), chat())
+    end)
+
+    it("KB2. with room behind it the prompt comes and no such line is said", function()
+        card_unit("mm", "player1", { 0, 1, 0 }, MAULER)
+        card_unit("rd", "player2", { 1.6, 1, 0 }, RAIDER, 40)
+        begin("rd")
+        assert.is_true(Movement.push_room("rd", State.units.mm.position, 4) > 3.9)
+        local asked = free_hit()
+        assert.are.equal(1, asked)
+        assert.is_nil(chat():find("cannot be pushed", 1, true))
+    end)
+end)

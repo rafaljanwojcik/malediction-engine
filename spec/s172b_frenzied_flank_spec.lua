@@ -260,3 +260,72 @@ describe("S172 Frenzied is compelled by any landing the charge door accepts", fu
         rawset(_G, "AgentView", nil)
     end)
 end)
+
+-- S255 (2026-12-16): the reactive charges (Sentinel, Unleash) and a granted charge with no destination tried only
+-- the straight-in landing (Movement.charge_landing_point), so a model or terrain on the direct line refused a charge
+-- the ordinary charge makes round the side. They read the same set now (Movement.charge_door_landing_any).
+describe("S255 reactive and granted charges take a landing beside a blocked centre line", function()
+    local runs
+
+    before_each(function()
+        flank_only_board()
+        Engagement.update()
+        runs = {}
+        stub(Phases, "_charge_run", function(uid, target_id, dest)
+            runs[#runs + 1] = { uid = uid, target_id = target_id, dest = dest }
+        end)
+    end)
+
+    it("RC1. the fixture has no straight-in landing", function()
+        assert.is_nil(Movement.charge_landing_point("c", "tg"))
+    end)
+
+    it("RC2. reactive_charge_able says yes", function()
+        assert.is_true(Phases.reactive_charge_able("c", "tg"))
+    end)
+
+    it("RC3. reactive_charge_targets lists the target with a landing the door accepts", function()
+        local list = Phases.reactive_charge_targets("c")
+        assert.are.equal(1, #list)
+        assert.are.equal("tg", list[1].target_id)
+        assert.is_true(Phases._charge_landing("c", "tg", list[1].dest).valid)
+    end)
+
+    it("RC4. reactive_charge runs the charge to that landing", function()
+        local result
+        Phases.reactive_charge("c", "tg", function(r)
+            result = r
+        end, { label = "Sentinel" })
+        assert.is_nil(result, "refused: " .. tostring(result and result.reason))
+        assert.are.equal(1, #runs)
+        assert.are.equal("tg", runs[1].target_id)
+        local want = Movement.charge_door_landing_any("c", "tg")
+        assert.is_true(Movement.to_inches(Movement.distance(runs[1].dest, want)) < 0.5)
+    end)
+
+    it("RC5. a granted charge with no destination runs too", function()
+        local result
+        local refunded = false
+        Actions._granted_charge("c", "tg", nil, function()
+            refunded = true
+        end, function(r)
+            result = r
+        end)
+        assert.is_false(refunded, "refused: " .. tostring(result and result.reason))
+        assert.are.equal(1, #runs)
+    end)
+
+    it("RC6. with no landing anywhere both still refuse", function()
+        stub(Movement, "charge_door_landing_any", function()
+            return nil, nil, "no landing"
+        end)
+        assert.is_false(Phases.reactive_charge_able("c", "tg"))
+        assert.are.equal(0, #Phases.reactive_charge_targets("c"))
+        local result
+        Phases.reactive_charge("c", "tg", function(r)
+            result = r
+        end)
+        assert.is_false(result.valid)
+        assert.are.equal(0, #runs)
+    end)
+end)
