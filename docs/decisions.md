@@ -2027,6 +2027,10 @@ Owner: after showing the pairing code, Claude told him to come back to the chat 
   over its own slot (beside the wing was tried and refused), because Nar'Tak's text was hard to read in the slot; the panel is solid, because the table's
   edges showed through it as stray lines; the plate behind the rows has no outline and covers both rows.
 
+- Second look (same day): the gold frames and the boxed gold VS medal were refused as not matching the main
+  menu. The panel now uses the main menu's colours (panel #141012, frames #5B4F52), and VS is small muted text
+  between two short rules. Do not bring gold frames back here.
+
 ## Husk tray label: text above its block, scaled back to shape (2026-12-16)
 
 - A button on a scaled block takes the block's scale, and a button at height 0.2 on a block 0.02 thick is inside

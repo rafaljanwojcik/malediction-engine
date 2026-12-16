@@ -2366,8 +2366,12 @@ local CARD_FRAME = 4
 local WING_PAD = 12
 local WING = CARD_WING
 -- solid: through a see-through panel the table's edges showed as stray lines (owner, 2026-12-16)
-local PANEL_BG = "#0E0D14FF"
-local GOLD = "#FFD700"
+local PANEL_BG = "#141012FF"
+-- The main menu's colours (ui.lua, engineLanding), so the two screens match (owner, 2026-12-16: the gold frames
+-- did not): its panel colour, its frame colour for every frame here, its muted text colour for the VS mark.
+local FRAME = "#5B4F52"
+local MUTED = "#A09890"
+local PLATE = "#1C1719FF"
 local WING_TINT = { red = "#6E1418", blue = "#183C8C" }
 -- the fade: strips from the panel's edge inwards, each more see-through than the one before
 local FADE_ALPHA = { "D0", "C0", "B0", "A0", "90", "80", "70", "62", "54", "46", "3A", "2E", "22", "18", "10", "08" }
@@ -2422,7 +2426,7 @@ local function card_slot(xml, cap)
             (side == "red") and WING_PAD or -WING_PAD,
             CARD_W + 2 * CARD_FRAME,
             CARD_H + 2 * CARD_FRAME,
-            GOLD
+            FRAME
         )
     )
     table.insert(
@@ -2490,7 +2494,7 @@ local function card_big(xml, cap)
             (side == "red") and WING_PAD or -WING_PAD,
             BIG_W + 2 * CARD_FRAME,
             BIG_H + 2 * CARD_FRAME,
-            GOLD
+            FRAME
         )
     )
     table.insert(
@@ -2678,7 +2682,7 @@ function Setup.init_ui()
                 edge[1],
                 edge[2],
                 edge[3],
-                GOLD
+                FRAME
             )
         )
     end
@@ -2687,12 +2691,13 @@ function Setup.init_ui()
         string.format(
             '  <Panel ignoreLayout="true"'
                 .. ' raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d" width="%d" height="%d"'
-                .. ' color="#161622FF" />',
+                .. ' color="%s" />',
             PANEL_PAD + 34 + 6 - 4,
             rows_w - 2 * PANEL_PAD + 16,
             -- two seats of a name line 40 and the tiles, three gaps of 6 between those four, 4 above and below.
             -- No outline: its left edge read as a stray line beside Red's card (owner, 2026-12-16).
-            2 * (40 + TILE_SIZE) + 3 * 6 + 8
+            2 * (40 + TILE_SIZE) + 3 * 6 + 8,
+            PLATE
         )
     )
     for _, align in ipairs({ "UpperLeft", "UpperRight" }) do
@@ -2701,7 +2706,7 @@ function Setup.init_ui()
             string.format(
                 '  <Panel ignoreLayout="true"'
                     .. ' raycastTarget="false" rectAlignment="%s" offsetXY="%d -%d" width="%d" height="1"'
-                    .. ' color="#786428" />',
+                    .. ' color="#5B4F52" />',
                 align,
                 (align == "UpperLeft") and (WING + PANEL_PAD) or -(WING + PANEL_PAD),
                 PANEL_PAD + 17,
@@ -2733,23 +2738,31 @@ function Setup.init_ui()
     table.insert(xml, "  </VerticalLayout>")
     -- after the rows, so they draw over every tile; nothing in them takes the pointer (the tile under a
     -- pop-out must keep its hover)
-    -- the VS medal on the line between the two rows (Blue's name line), in the middle of the panel
+    -- the VS mark on the line between the two rows (Blue's name line), in the middle of the panel: small muted
+    -- letters between two short rules, no box (owner, 2026-12-16: the gold medal was too much)
     table.insert(
         xml,
         string.format(
-            '  <Panel ignoreLayout="true"'
-                .. ' raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d" width="44" height="36"'
-                .. ' color="#0E0D14" outline="%s" outlineSize="2 -2">',
-            PANEL_PAD + 34 + 6 + 40 + 6 + TILE_SIZE + 6 + 2,
-            GOLD
+            '  <Panel ignoreLayout="true" raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -%d"'
+                .. ' width="150" height="36" color="#00000000">',
+            PANEL_PAD + 34 + 6 + 40 + 6 + TILE_SIZE + 6 + 2
         )
     )
+    for _, align in ipairs({ "MiddleLeft", "MiddleRight" }) do
+        table.insert(
+            xml,
+            string.format(
+                '    <Panel raycastTarget="false" rectAlignment="%s" width="48" height="1" color="%s" />',
+                align,
+                FRAME
+            )
+        )
+    end
     table.insert(
         xml,
         string.format(
-            '    <Text raycastTarget="false" text="VS" color="%s" fontSize="18" fontStyle="Bold"'
-                .. ' alignment="MiddleCenter" />',
-            GOLD
+            '    <Text raycastTarget="false" text="VS" color="%s" fontSize="15" alignment="MiddleCenter" />',
+            MUTED
         )
     )
     table.insert(xml, "  </Panel>")
