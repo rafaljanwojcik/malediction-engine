@@ -1,9 +1,16 @@
-# GitHub release notes (v0.2.0, 2026-12-10; v0.1.0 was published 2026-12-07)
+# GitHub release notes (v0.2.1, 2026-12-16; v0.2.0 was published 2026-12-11, v0.1.0 on 2026-12-07)
 
 Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 `malediction.mcpb` lets Claude play Blue against you in the Malediction + Rules Engine mod for Tabletop Simulator
 (Steam Workshop item 3850136294). It is one file: no terminal, Python or git.
+
+## New in v0.2.1
+
+Pairing no longer needs a trip back to the chat. Claude writes the 6-digit code and then waits by itself: type the
+code into the game and it carries on within a few seconds. Before, it asked you to come back and say the code was
+typed. If you installed an earlier version, install this file the same way; it replaces the old one. The game
+works with the older versions too, so this update is optional.
 
 ## New in v0.2.0
 
@@ -35,7 +42,8 @@ Also in this update of the mod:
 1. In Tabletop Simulator load the mod and click **Hard** under **Clash vs Bot** (the **Rules engine** switch is on
    when the table opens).
 2. In the Claude app ask: "Play Malediction with me in Tabletop Simulator". Claude writes a 6-digit code.
-3. Type the code into the pairing panel in the game. Claude plays Blue; you play Red.
+3. Type the code into the pairing panel in the game. Claude sees the pairing by itself: you do not have to go
+   back to the chat. Claude plays Blue; you play Red.
 
 ## Good to know
 

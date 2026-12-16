@@ -153,11 +153,12 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
-- **Pairing without going back to the chat (owner, 2026-12-16). Built in the connector; not released.** Claude
+- **Pairing without going back to the chat (owner, 2026-12-16). Built; in GitHub release v0.2.1 (2026-12-16).** Claude
   writes the code and waits in the same turn; the wait ends when the code is typed (decisions.md). Open: no real
   Claude session has been run with it (tests only), so whether the model writes the code before it waits is
-  unproven (the first wait still answers at once with the code if it did not); players get it only with a new
-  `malediction.mcpb` on a GitHub release and a reinstall, and the owner's own install needs the same.
+  unproven (the first wait still answers at once with the code if it did not); players get it by installing
+  v0.2.1 over their old one, and the owner's own install needs the same. The bundle was not installed into a
+  Claude desktop app before the release.
 - **Husk tray cue reads as a thin yellow line (owner's screenshot, 2026-12-16). Not fixed.** The strip "HUSKS: drag
   one onto the battlefield" beside the husk tray (`Bridge.show_husk_tray_cue`) is stretched by its block's scale
   (6 by 0.8) until the text is a line. Its size was never checked in the game (the code says so). Needs a live
