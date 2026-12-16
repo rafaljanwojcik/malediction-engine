@@ -82,6 +82,13 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   copy played into round 2; then a jump to Lesson chapter 4 on that copy showed the bar from 0 to 99% over 52 s
   with the banner on LOADING, the voice was asked only for step lines, 0 Lua errors. Not checked from the item:
   the sound heard, the Mac, chapters 5 to 7 as jump targets. No change note written on the Steam page.
+- The Workshop item was uploaded again on 2026-12-16 at 16:34 (built from main `b3429a5`, stamp
+  `b3429a53c`): the seeker picking panel with the picked cards and its vortex background, and the husk tray label.
+  The release script ran end to end. After it: the installed item matched the built save and two Easy bots from
+  the Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the
+  item: the seeker panel captured on that copy (it was seen on the dev build of the same code with the hosted
+  image), the Mac or a screen narrower than 16:9, online play. No change note written on the Steam page.
+- The owner listened to a Lesson with sound on 2026-12-16: "its ok". The narration is no longer unheard.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
@@ -159,8 +166,8 @@ step), and a run from a fresh Python.
   unproven (the first wait still answers at once with the code if it did not); players get it by installing
   v0.2.1 over their old one, and the owner's own install needs the same. The bundle was not installed into a
   Claude desktop app before the release.
-- **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, not on the
-  Workshop.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
+- **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, on the Workshop
+  since 16:34 that day.** The owner saw it in normal games and in Lessons. Two faults: the text was inside its own block, and
   it was stretched by the block's scale. The label is now "HUSKS: drag one onto the battlefield" below the tray's
   last husk, turned to read from Red's side. Seen in a normal game (bot seats) and in a Lesson. From Red's default
   view it is small, like the other table labels; the prompt box says the same thing.
@@ -316,8 +323,8 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-- **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Built 2026-12-16, not on
-  the Workshop.** Red's card is in a wing on the left of the panel and Blue's on the right (the owner's choice:
+- **Seeker picking panel shows the chosen seekers' cards (owner's idea, 2026-12-15). Built 2026-12-16, on the
+  Workshop since 16:34 that day.** Red's card is in a wing on the left of the panel and Blue's on the right (the owner's choice:
   design "A2, duel frame"). No outlines; a red and a blue vortex in the background, the card on its vortex's
   centre; the pointer on a card enlarges it. The portraits went from 84 to 76 to keep the panel under a 16:10 screen's width. Seen
   on the PC at 1920 x 1080 only: not seen on the Mac or on a narrower screen, and not seen by a second player
