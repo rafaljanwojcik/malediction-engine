@@ -1652,6 +1652,11 @@ refused charges a player could make.
   searches in a decision (was 9). On a crowded board (5 against 5 with 4 behind) one decision makes 9 searches
   (was 12), about 0.025 s, which is about 1.2 to 1.4 s at the game's speed; there the budget drops one side
   landing a follower would have had. In 9 headless Normal games 18 of 86 charges used a side landing.
+- **A unit on its own claim does not leave it by a side charge.** CI caught it: with side landings a Hard bot
+  on its own husk claim charged off it to deny an enemy claim of equal stake, which S109 (BLOCKER 1) forbids for
+  a walk. A side charge that leaves the unit's own claim is now ranked behind every answer that keeps the claim
+  and is not a deny answer (under `plan_gaps`, like the S109 rule). The straight-in charge is ranked as before
+  S250. s109 BLOCKER 1 and s112 M2 cover it (both red with the rule removed).
 - Specs: s250 (32 cases), s250_side_memo_mirror (3). Built, reviewed and fixed by three separate agents.
 
 ### Equip aid (2026-12-13)

@@ -30314,12 +30314,51 @@ do
             -- 2. deny.
             if on.deny then
                 local bl = PP.blockers(pk)
+                -- S109 (review BLOCKER 1): an own claimer / holder never
+                -- walks off its own claim to deny one of equal stake; any
+                -- other unit's deny walk pays for what staying keeps.
+                -- S112 (review M2): a "plan_gaps" fix (off: the old walk).
+                local gaps = Bot.tuned(pk, "plan_gaps")
+                local own_hid = gaps and (H.claimant(uid) or (H.holding(uid) == true and H.husk_in_reach(uid))) or nil
+                -- S250: the same rule for the charges S250 added. A charge by
+                -- the aid's landing (a.side) that would take an own claimer
+                -- off its claim goes behind every answer that keeps the claim
+                -- (it stays legal, as a last resort). Before S250 that charge
+                -- did not exist; s109 BLOCKER 1 and s112 M2 pin the unit to
+                -- its claim. The straight-in charge is ranked as it was.
+                local function leaves_claim(a)
+                    local oh = own_hid and State.husks[own_hid]
+                    local v = type(a.value) == "table" and a.value
+                    if not (oh and a.side == true and v and v.action == "charge" and v.destination) then
+                        return false
+                    end
+                    return PP.dp_husk_gap(v.destination, _radius(u), oh) > 0.001
+                end
+                if own_hid then
+                    local kept, back = {}, {}
+                    for _, a in ipairs(out) do
+                        if leaves_claim(a) then
+                            back[#back + 1] = a
+                        else
+                            kept[#kept + 1] = a
+                        end
+                    end
+                    if #back > 0 and #kept > 0 then
+                        for i = 1, #kept do
+                            out[i] = kept[i]
+                        end
+                        for i = 1, #back do
+                            out[#kept + i] = back[i]
+                        end
+                    end
+                end
                 if next(bl) then
                     local best_i, best_v = nil, 0
                     for i, a in ipairs(out) do
                         local tid, how = PP.answer_target(a)
                         local b = tid and bl[tid]
-                        if b and not a.tried then
+                        -- S250: a side charge off the own claim is not a deny answer
+                        if b and not a.tried and not leaves_claim(a) then
                             local p = PP.answer_p_kill(uid, a, tid, how, ap)
                             local v = b.stake * p
                             if how == "charge" and b.kind == "claimer" then
@@ -30336,13 +30375,6 @@ do
                             end
                         end
                     end
-                    -- S109 (review BLOCKER 1): an own claimer / holder never
-                    -- walks off its own claim to deny one of equal stake; any
-                    -- other unit's deny walk pays for what staying keeps.
-                    -- S112 (review M2): a "plan_gaps" fix (off: the old walk).
-                    local gaps = Bot.tuned(pk, "plan_gaps")
-                    local own_hid = gaps and (H.claimant(uid) or (H.holding(uid) == true and H.husk_in_reach(uid)))
-                        or nil
                     if not best_i and PP.may_move_now() and not _engaged(uid) then
                         local dm = PP.deny_moves(uid)[1]
                         local oh = own_hid and State.husks[own_hid]
