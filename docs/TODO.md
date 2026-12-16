@@ -376,12 +376,11 @@ Command Beast's move, activation-start triggers that already ran are not offered
 review: Relentless Surge moved a unit out of Command Beast range, so the Command Beast offer was skipped; after the
 take-back the unit is back in range, but Command Beast is not offered.
 
-**Say why a Channel spell was cast in the opponent's activation.** Owner, 2026-12-03: the Normal bot cast
-Consume Carcass during his activation and it read as a rule fault. It was legal: the card gains Quicken ("can be
-played at any time you could play a swift") when a unit card entered a discard pile during that activation, and
-the engine offers it then (`SpellsSwift.offer_step_swifts`). Wanted: the cast line names the reason, for example
-"Quicken: a unit card entered a discard pile this activation". Same for the other Quicken card (the one that
-gains it when an ally was defeated).
+**A Channel spell cast in the opponent's activation says why. Fixed 2026-12-16, not on the Workshop.** Owner,
+2026-12-03: the Normal bot cast Consume Carcass during his activation and it read as a rule fault (it was legal, by
+the card's Quicken). The cast line now ends "(Quicken: a unit card entered a discard pile this activation)"; the
+same for Ravenous Swarm (an ally was defeated) and For Hate's Sake (an opponent played a channel). Read from a
+running game with the condition set by script; a real quickened cast by a bot was not waited for.
 
 **Relic display after a claim: drive it with a real claim.** The slot list no longer shrinks while a refill is in
 flight (two relics had merged into one unclickable pile in a live game; fixed with a spec, and checked live with
