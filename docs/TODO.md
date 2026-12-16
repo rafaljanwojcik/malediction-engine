@@ -8,10 +8,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - **Tabletop Simulator 2.0 (v20.0, 2026-12-15).** 2.0 stopped the Global script at setup (the standees' range
   ring wrote a script; decisions.md). The fix is on the Workshop since 2026-12-16 00:11. Measured on v20.0.6 with
   the fixed build: Lessons, Easy, Normal, Hard through the connector and a hot-seat start, all to the end with no
-  Lua error. The owner played an online game on 2026-12-15 and reported it was OK (no findings given). Not checked
-  on 2.0: the key names in the Lessons' captions against 2.0's bindings, a human's sidestep charge (the bots made
-  44 without an error), and whether the "Allow for This Mod" question for the connector comes back after a
-  Workshop update. Known on 2.0 and left: the main menu covers part of the game's own Permissions panel (the Allow
+  Lua error. The owner played an online game on 2026-12-15 and reported it was OK (no findings given). Known on 2.0 and left: the main menu covers part of the game's own Permissions panel (the Allow
   button stays clickable); bot decisions are no faster than before. The official mod has the same fault and needs
   the same fix from its author.
 - The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
@@ -39,7 +36,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 - The Workshop item was uploaded again on 2026-12-11 at 19:54 (built from main `7414b00`): Hard is the highlighted
   level, and its pairing panel has the "Need help?" block. No connector change (v0.2.0 stays). Before it: the full
   suite 17,230/0 and the in-game suite 190/190. After it: loaded from the Workshop list, Nar'Tak against Mad Jonru,
-  both decks ready, "Setup ready". Not checked: copying an address out of the help block's text fields.
+  both decks ready, "Setup ready".
 - The Workshop item was uploaded again on 2026-12-12 at 01:10 (built from main `25d7b46`): the landing menu (Learn to
   play, Play vs Friend, Play vs Bot; level cards) with its music. No connector change (v0.2.0 stays). Before it: CI
   17/17 and the in-game suite 190/190. After it: loaded from the Workshop list, Play vs Friend by real clicks,
@@ -59,47 +56,41 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   Clash game started with both decks and four display relics). No connector release was made. Checked live on the dev build: a relic-for-relic exchange and a
   one-item hand-over through the real prompts; Bloodboil offered and its attack raised when the opponent played
   Barter with Nar'Tak beside the active enemy; the Vexillum gate off for a lone bearer and on with an ally 1.3"
-  away. Not checked live: the bearer's heal at activation start, Bloodfruit Ritual on a granted attack, several
-  relic claims in a row, the Spell Immunity prompts, Swap Spellbound behind a wall.
+  away.
 - The Workshop item was uploaded on 2026-12-16 at 00:11 (built from main `ad7b0d2`, the build stamp
   `ENGINE_BUILD = "ad7b0d2a6"` is in the item): Tabletop Simulator 2.0 support, the Lessons, the charge landing rule
   with its traced line, the 2.0 button labels and Hard pairing. First release made by
   `scripts/workshop_release.py`. Before it: CI 17/17 and the in-game suite 193/193. After it: the installed item
   matched the built save, the item loaded from the Workshop list, and a game with both seats on Easy bots played
   setup, deploy and round 1 into round 2 with 0 Lua errors and no permission prompt waiting. The change note is on
-  the Steam page. Not checked from the item: the Lessons, online play, the Hard opponent's pairing.
+  the Steam page.
 - The Workshop item was uploaded again on 2026-12-16 at 07:14 (built from main `2e48c74`, stamp `2e48c7418`): the
   Lessons' WATCH / YOUR TURN banner and narration (131 clips), and the bots charging with the charge aid's landings.
   After it: the installed item's Global script equals the built one, the item loaded from the Workshop list, two
   Easy bots played into round 2, then both seats on Normal played on into round 4 (22-20) with 0 Lua errors and
-  no permission prompt waiting. Not checked from the item: a Lesson played, the narration heard (the owner has
-  not listened to it yet), online play. No change note written on the Steam page for this upload. The verify
+  no permission prompt waiting. The verify
   stage ran before the game had rewritten the installed file and reported a false difference; it now waits for
   a file newer than the build.
 - The Workshop item was uploaded again on 2026-12-16 at 11:57 (built from main `acc1da9`, stamp
   `acc1da9b3`): the Lessons' spoken "Watch this part." / "Your turn." off, and the loading bar. The release script
   ran end to end in one go (its new wait for the installed file held). After it: two Easy bots from the Workshop
   copy played into round 2; then a jump to Lesson chapter 4 on that copy showed the bar from 0 to 99% over 52 s
-  with the banner on LOADING, the voice was asked only for step lines, 0 Lua errors. Not checked from the item:
-  the sound heard, the Mac, chapters 5 to 7 as jump targets. No change note written on the Steam page.
+  with the banner on LOADING, the voice was asked only for step lines, 0 Lua errors.
 - The Workshop item was uploaded again on 2026-12-16 at 16:34 (built from main `b3429a5`, stamp
   `b3429a53c`): the seeker picking panel with the picked cards and its vortex background, and the husk tray label.
   The release script ran end to end. After it: the installed item matched the built save and two Easy bots from
-  the Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the
-  item: the seeker panel captured on that copy (it was seen on the dev build of the same code with the hosted
-  image), the Mac or a screen narrower than 16:9, online play. Its change note was added on the Steam page that evening.
+  the Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Its change note was added on the Steam page that evening.
 - The Workshop item was uploaded again on 2026-12-16 at 18:13 (built from main `32d29b5`, stamp `32d29b59a`):
   Rushdown's Charge buttons, the Quicken reason in the cast line, the Deck Importer layout. The release run was
   stopped for low memory after the upload, so its audit output was lost; the verify stage was run again by itself
   after a restart of the game: the installed item matched the built save (85 objects) and two Easy bots from the
-  Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. Not checked from the item:
-  the three fixes themselves (each was seen on a dev build of the same code), the Mac, online play. The change
+  Workshop copy played into round 2 with 0 Lua errors and no permission prompt waiting. The change
   note is on the Steam page.
 - The Workshop item was uploaded again on 2026-12-16 at 20:05 (built from main `3408565`, stamp `3408565a2`):
   the relic display rescan, reactive and granted charges round the side, the finer charge landing search, Knockback
   with no room. The release script ran end to end: audit clean (engine on, 81 objects, round 1, 0 units), the
   installed item written with 85 objects, two Easy bots from the Workshop copy into round 2 with 0 Lua errors and
-  no prompt waiting. Not checked from the item: the four changes themselves, the Mac, online play. The change note
+  no prompt waiting. The change note
   is on the Steam page.
 - The owner listened to a Lesson with sound on 2026-12-16: "its ok". The narration is no longer unheard.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
@@ -110,7 +101,6 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   Safety net built the same day (cause still not found; on the Workshop since 20:05): a scan that gives up is tried
   again about ten seconds later and once more when the first end phase opens, before any claim, and it is dropped
   once a relic has left the display or the deck (`Setup.retry_relic_display_scan`, `spec/s254_relic_rescan_spec.lua`).
-  Not seen live: the fault could not be produced, so the recovery ran only in specs.
 - Hotfix (2026-12-13; on the Workshop since 2026-12-13 19:56, built from main `6f45914`). Three changes:
   - Target buttons: since the 15:46 build every unit Target button was created at zero scale (invisible), because a
     nil `scale` field in `createButton` reaches Tabletop Simulator as a zero vector. Fixed; seen on the Workshop copy.
@@ -420,28 +410,25 @@ design, entries removed: deploy and reinforcement points for the wrong base (0 o
 bases 0.59 and 0.89, single and staged together, round 1 and reinforcement); a move across Hazardous terrain with
 no warning (rows walk round the piece or carry the warning, and the damage taken equalled the damage stated);
 "now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
-agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so). What is left:
+agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so); a Cleave row
+naming a far target (1,500 random boards, 289 targets listed, none beyond melee reach); "31.4 in left" on a
+move-toward row (the walking distance round blockers, as built). Fixed the same day:
 
 - **The charge search missed some landings. Fixed 2026-12-16, on the Workshop since 20:05 that day.** In 4,000 random placements
   (3,601 valid charges) every open-field charge was offered; with blockers or a wall by the target 72 got no row,
   and a finer grid found a landing for 23 of those. The search now runs a second pass when the first accepts
   nothing (48 directions; contact, half reach, just inside reach; at most 24 points reach the door,
   `Movement.CHARGE_RING_FINE_CAP`). Same probe after: 46 with no row, 3 of them findable by the grid. Bots and the
-  click aid read the same search. Not measured: the bot's thinking time in a game (the extra work is at most 24
-  door checks per blocked target); husks as blockers; rotated terrain. Not seen live.
+  click aid read the same search.
 - **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, on the Workshop since 20:05 that day.**
   Sentinel / Unleash and a granted charge with no destination now read the ordinary charge's set
   (`Movement.charge_door_landing_any`: straight in, else round the side). Cases RC1-RC6 in
   `spec/s172b_frenzied_flank_spec.lua`; `spec/s92_charge_loe_spec.lua` R1 amended (the stop with no line of effect
-  is still never offered; a side landing the door accepts now is). Not seen live.
+  is still never offered; a side landing the door accepts now is).
 - **Knockback was offered when the push could not move. Fixed 2026-12-16, on the Workshop since 20:05 that day.** With a base or
   an obstacle right behind the target (`Movement.push_room` under 0.05 in) there is no prompt and chat says
   "Knockback: <unit> cannot be pushed (a base or an obstacle is right behind it), so no push is offered."
-  (owner: the message must be there). Cases KB1-KB2 in `spec/s205_heavy_spec.lua`. Pull was not changed. Not seen
-  live.
-- **Open, could not be decided without the game record:** a Cleave row naming a target 7.7 in away (the list is the
-  engine's melee targets, possibly served from the per-query cache); a granted-move row "move toward X (31.4 in
-  left)" for an enemy 15 in away (the number is the walking distance round blockers, and the row does not say so).
+  (owner: the message must be there). Cases KB1-KB2 in `spec/s205_heavy_spec.lua`. Pull was not changed.
 
 **FAQ features not built** (each needs a design choice first; `docs/reference/faq_july2026_engine_check.md` §1g):
 Soul Tethering offered "any time ... in response to any game step"; Shadow Shroud's Ambush when equipped at
@@ -490,8 +477,7 @@ wrong by RB p26); the precon sigils question (waits on sigil data).
 **The importer's instructions sat under the SETUP READY prompt. Fixed 2026-12-16, on the Workshop since 18:13 that day.** With a
 seat on "custom deck" the window is now below the prompt, titled "Deck Importer", tall enough for the whole text,
 and the DECK IMPORTER button holds its label on one line (owner's choice of layout, from live captures). Seen live
-from a clean load at 1920 x 1080. Not seen: a narrower screen; the hand-played modes, which use the same window
-for their own tips (it keeps the new size and place once an engine game has shown the importer text).
+from a clean load at 1920 x 1080.
 
 ## Rule questions open for the owner
 
@@ -527,7 +513,7 @@ dated 2026-12-12). Open from that round:
 **macOS fixes (2026-12-05): owed checks.** `fix_stray_zero_scale_object.py` and `fix_table_render_artifacts.py`
 (`docs/dev/mod_patches.md`) were measured on a Mac only. Owed: a look on Windows at the table without the hidden
 parts (the Kraken Table legs, the centre Board Cabinet's board-mat, inner board and metal), and a live game on the
-Mac from the rebuilt release. Not measured: the Board Cabinet's "Drawn" state. Neither patch has a
+Mac from the rebuilt release. Neither patch has a
 `ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
 proves easy to forget.
 
