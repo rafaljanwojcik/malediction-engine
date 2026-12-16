@@ -238,6 +238,8 @@ class HttpAdapter(GameAdapter):
         self.over: dict | None = None
         self.switched: str | None = None
         self.notes: list[str] = []
+        # S256: the note of each decision the built-in bot took, {(epoch, id, gen): text}; an answer's error drops it
+        self.bot_notes: dict = {}
         self.agent_seen: float | None = None
         self.mod_seen: float | None = None
         self.last_code_at = -1e9
@@ -538,6 +540,7 @@ class HttpAdapter(GameAdapter):
             # (round 5, REVIEW5A G-B) the per-decision memories of the old link are never read on the new one: the
             # bot-taken decisions, the mod's acks, the "waited" notices (each keyed by an id the mod may reuse)
             self.bot_decided = {}
+            self.bot_notes = {}
             self.refusals_told = {}
             self.waited_told = set()
             # fix round B4/B5: an answer not yet confirmed by the mod did not reach this connection (or is unknown):
@@ -662,7 +665,18 @@ class HttpAdapter(GameAdapter):
             self.stats["bot_decided"] += 1
             gen = body.get("gen")
             if isinstance(did, int) and not isinstance(did, bool):
-                self.bot_decided[(self.link_epoch, did, gen)] = why
+                key = (self.link_epoch, did, gen)
+                if key not in self.bot_decided and body.get("paused") is not True:
+                    # S256 (game 3, #283: the agent was never told): one note for the agent's next reply. The game
+                    # side's id is never shown to the agent (S180), so the note names the decision's type
+                    ty = self.cur.get("type") if self.cur is not None and self.cur.get("id") == did else None
+                    note = (
+                        f"the built-in bot took a decision of your seat ({f'{ty}: ' if ty else ''}{why}); "
+                        "what it did is in EVENTS"
+                    )
+                    self.notes.append(note)
+                    self.bot_notes[key] = note
+                self.bot_decided[key] = why
                 if self.cur is not None and self.cur.get("id") == did:
                     self.cur_open = False
                 if self.mirror_id == did:
@@ -1227,6 +1241,15 @@ class HttpAdapter(GameAdapter):
             gen = self.served[1]
         return self.bot_decided.get((self.link_epoch, did, gen))
 
+    def _drop_bot_note(self, dec_id) -> None:
+        """S256 (under cv): the agent is told by its answer's error that the bot took `dec_id`: the note of it, if
+        still unread, goes (told once)."""
+        for key, note in list(self.bot_notes.items()):
+            if key[0] == self.link_epoch and str(key[1]) == str(dec_id):
+                with contextlib.suppress(ValueError):
+                    self.notes.remove(note)
+                del self.bot_notes[key]
+
     def answer(
         self, dec_id: int, code: str | None = None, value=None, timeout_s: float = 50.0, auto: str | None = None
     ) -> dict:
@@ -1245,6 +1268,7 @@ class HttpAdapter(GameAdapter):
             why = self._bot_why(dec_id)
             if why is not None:
                 # (round 4, F-A) the built-in bot took this decision: one plain sentence
+                self._drop_bot_note(dec_id)
                 return {
                     "error": f"this decision was taken by the built-in bot: {why}; read the next one",
                     "bot_decided": True,
@@ -1338,6 +1362,7 @@ class HttpAdapter(GameAdapter):
                 # (round 5, L4; live04 #19) the mod's built-in bot took this decision before the answer was used:
                 # never the stale decision re-opened ("ap left 2" after the bot moved); the next decision is built
                 # from the state after the bot's action, so the caller waits for it
+                self._drop_bot_note(dec_id)
                 return {
                     "error": f"this decision was taken by the built-in bot: {bwhy}; read the next one",
                     "bot_decided": True,

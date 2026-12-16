@@ -1791,7 +1791,8 @@ do
         while true do
             local top = heap_pop(heap)
             if not top then
-                return nil, "no path"
+                -- S256: third value, whether the goal had legal end points (a sealed goal, not an off-board one)
+                return nil, "no path", #ring > 0
             end
             local k = top[2]
             if k == GOAL then
@@ -2212,10 +2213,24 @@ do
             return AB.toward_straight(uid, tx, tz, max, stop, opts)
         end
         local y = u.position[2] or u.position.y or 1.1
-        local route, rwhy = AB.route(uid, tx, tz, stop)
+        local route, rwhy, goal_open = AB.route(uid, tx, tz, stop)
         if not route then
             local res = AB.toward_straight(uid, tx, tz, max, stop, opts)
             local ob = AB.own_blockers(uid, tx, tz, stop, nil)
+            -- S256 (probe 9): the goal has legal end points and the search proved no way to them within its bound: a
+            -- straight move only walks into a dead end. No closer point, unless the straight point reaches the goal
+            -- itself (a gap the lattice did not see). A goal with no legal end point (off the board, a retreat
+            -- direction) keeps the straight estimate.
+            if rwhy == "no path" and goal_open and not (res.x and (tonumber(res.left) or 99) <= 0.05) then
+                return {
+                    no_closer = true,
+                    error = "no route reaches it from here" .. (ob and ("; " .. ob.text) or ""),
+                    left = r1(math.max(0, straight)),
+                    moved = 0,
+                    route = "none (" .. tostring(rwhy) .. ")",
+                    own_blockers = ob and ob.units or nil,
+                }
+            end
             res.route = "none (" .. tostring(rwhy) .. "): straight-line estimate"
             if ob then
                 res.own_blockers = ob.units
@@ -2294,6 +2309,7 @@ do
                         left = r2.len,
                         hazard = 0,
                         moved = alt.moved or 0,
+                        chord = true,
                     }
                 end
             end
@@ -2322,8 +2338,13 @@ do
         if route.len > straight + 0.5 then
             res.left_straight = r1(math.max(0, straight - hit.moved))
         end
+        -- S256 (probe 3): the straight chord's point is not on the route: the path is its move plus the way from
+        -- there, and the route's detour and its own blockers no longer describe it
+        if hit.chord then
+            res.path_left = r1(hit.moved + hit.left)
+        end
         local ob = nil
-        if route.len > straight + 1.0 then
+        if route.len > straight + 1.0 and not hit.chord then
             ob = AB.own_blockers(uid, tx, tz, stop, route)
         end
         if ob then
@@ -2331,12 +2352,17 @@ do
         end
         if hit.left > 0.05 then
             local why
-            if route.len > reach + 0.05 then
+            if route.len > reach + 0.05 and hit.moved < reach - 0.3 and wet and wet.left < hit.left - 0.05 then
+                why = "the farther points along the way cross or end in Hazardous terrain"
+            elseif route.len > reach + 0.05 and hit.moved < reach - 0.3 then
+                -- S256: well short of its reach: the move check refused the farther points, not the speed
+                why = "the farther points along the way are refused by the move check"
+            elseif route.len > reach + 0.05 then
                 why = (max and max < spd) and "your max" or ("speed " .. r1(spd) .. '"')
             else
                 why = "the nearer points along the way are not legal"
             end
-            if route.len > straight + 0.5 then
+            if route.len > straight + 0.5 and not hit.chord then
                 why = why
                     .. string.format(
                         '; the way round is %.1f" (%.1f" in a straight line, blocked)',
@@ -3124,7 +3150,34 @@ do
         end
         table.sort(cands, by_move)
         local hit2, why2 = first_legal(uid, cands, 40, accept)
-        return hit2, why or why2
+        if hit2 then
+            return hit2, why or why2
+        end
+        -- S256 (probe 8: every grid point in the move and range lens lay on the obstacle, the legal sliver between
+        -- them): points along the straight line toward the target, 0.25" apart from where the attack range is first
+        -- reached to 3" past it (within the move), each with side offsets up to 1.5", least move first. Bound: at
+        -- most 13 x 13 points through the cheap filters above, 24 engine move checks.
+        cands = {}
+        local dtts = math.sqrt((ex - ux) ^ 2 + (ez - uz) ^ 2)
+        if dtts > 1e-6 then
+            local dx, dz = (ex - ux) / dtts, (ez - uz) / dtts
+            local s0 = math.max(0.25, Movement.to_inches(dtts) - (ru + re + reach - 0.05))
+            local s1 = math.min(spd, s0 + 3)
+            local s = s0
+            while s <= s1 + 1e-6 do
+                for k = 0, 12 do
+                    local off = (k % 2 == 1 and 1 or -1) * math.ceil(k / 2) * 0.25
+                    add(
+                        ux + dx * Movement.to_tts(s) - dz * Movement.to_tts(off),
+                        uz + dz * Movement.to_tts(s) + dx * Movement.to_tts(off)
+                    )
+                end
+                s = s + 0.25
+            end
+        end
+        table.sort(cands, by_move)
+        local hit3, why3 = first_legal(uid, cands, 24, accept)
+        return hit3, why or why2 or why3
     end
 
     ---A legal spot from which `uid` can attack `eid` this activation: the move passes the engine's move check (path
@@ -3496,9 +3549,28 @@ do
         end
         local x = AB.reach_one(a, t, c, true, true)
         local p
+        -- S256 (probe 1): a shooter that can both charge and move and shoot takes the one more likely to kill
+        local shot_first = false
+        if not x.now and x.charge and x.after_move and x.after_move.attack_type == "ranged" then
+            local function kill(plan)
+                local pr = AB.profile_at(a, t, plan)
+                local n = AB.attacks_n(c, plan.via, plan.kind, plan.two_legs)
+                if type(pr) ~= "table" or n < 1 then
+                    return 0
+                end
+                local okk, pk = pcall(AB.swings_kill, AB.swings_of(pr, n), pr.hp or e.health)
+                return (okk and tonumber(pk)) or 0
+            end
+            local dest = c.chg[t]
+            local cx, cz = xz(dest)
+            local pc = kill({ via = "charge", kind = "melee", x = cx, z = cz })
+            local am = x.after_move
+            local pm = kill({ via = "move", kind = "ranged", x = am.x, z = am.z, two_legs = am.dash and true or nil })
+            shot_first = pm > pc + 1e-9
+        end
         if x.now then
             p = { via = "now", kind = x.now == "ranged" and "ranged" or "melee" }
-        elseif x.charge then
+        elseif x.charge and not shot_first then
             local dest = c.chg[t]
             local dx, dz = xz(dest)
             p = { via = "charge", kind = "melee", x = r1(dx), z = r1(dz), free_hits = x.charge_free_hits }
@@ -4664,7 +4736,35 @@ do
     ---Impulse: "reveal the top card of your deck ... Otherwise, discard it"; on_card_discarded, source
     ---"chaotic_impulse"), public, with the deck it left: "[Chaotic Impulse] Red reveals Boar from the top of its deck
     ---and discards it (deck now 12)". nil for any other discard (a discard from the hand is told by its own prompt).
+    ---S256 (probe 4): Enforce Balance's discard (on_card_discarded, source "enforce_balance"). The event says nothing
+    ---of a choice: the hand after it does. When every card left is a copy of the one discarded (or none is left), only
+    ---one name was in the hand and the engine discarded it with no prompt (spells_swift.lua enforce_balance, `#names
+    ---<= 1`). A chosen one is told by its own prompt's answer: nil. Returns the public line and, second, the
+    ---discarding seat's own line (it alone knows why there was no choice).
+    function AB.enforce_discard_line(data)
+        local seat = data.player_key
+        local hand = (State.players[seat] or {}).hand
+        if type(hand) ~= "table" then
+            return nil
+        end
+        for i = 1, #hand do
+            if hand[i] ~= data.card_name then
+                return nil
+            end
+        end
+        local okw, word = false, nil
+        if Bridge and Bridge.seat_word then
+            okw, word = pcall(Bridge.seat_word, seat)
+        end
+        local head = "[Enforce Balance] " .. tostring(okw and word or seat) .. " discards " .. data.card_name
+        return head .. " (face up)",
+            head .. " with no choice: only " .. data.card_name .. " was left in your hand (" .. #hand .. " left)"
+    end
+
     function AB.deck_discard_line(data)
+        if data.source == "enforce_balance" and type(data.card_name) == "string" then
+            return AB.enforce_discard_line(data)
+        end
         if data.source ~= "chaotic_impulse" or type(data.card_name) ~= "string" then
             return nil
         end
@@ -5045,6 +5145,8 @@ do
                         worth = (okw and tonumber(worth)) or 0
                         -- (a relic carrier's defeat also takes 10 off its owner: the total to pass is the lower one)
                         local need_t = need_for
+                        -- S256 (probe 11): the need to the win total alone, with the carrier's -10 to the other side
+                        local need_win, own_pen = r.need, nil
                         local pen1 = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
                         -- round 17 (review14a J3): at a shared short Refresh a carrier's defeat also takes 10 off the
                         -- other total, so its net (worth + 10) counts toward the need there
@@ -5057,6 +5159,10 @@ do
                             local m_add = (r.after_claims and r.after_claims.mastery or m) - m
                             local tgt2 = (om0 - pen0 >= win) and (om0 - pen0 + 1) or win
                             need_t = math.max(0, tgt2 - m - m_add)
+                            if tgt2 - m < need_win then
+                                need_win = math.max(0, tgt2 - m)
+                                own_pen = { from = om0, to = om0 - pen0, pen = pen0, target = tgt2 }
+                            end
                         end
                         -- round 16 (review13a E6): a unit that alone holds back this side's claims: its defeat
                         -- opens them (+10 each at the end phase), counted with its worth
@@ -5115,7 +5221,9 @@ do
                                     -- round 17 (J3): the net race value at the shared short Refresh (worth + the 10)
                                     net = (net_bonus > 0) and (worth + net_bonus) or nil,
                                     -- round 17 (review14b K8): this defeat alone takes the side to the win total
-                                    reaches_win = (worth + opens >= r.need) or nil,
+                                    reaches_win = (worth + opens >= need_win) or nil,
+                                    -- S256: the -10 to the other side that makes it (its owner's carrier)
+                                    own_pen = (worth + opens >= need_win and worth + opens < r.need) and own_pen or nil,
                                 }
                             end
                         end
@@ -5304,9 +5412,29 @@ do
         local od = out.opp
         if od and (od.need or 0) > 0 and out.me then
             local parts, att = {}, {}
+            -- S256 (probe 11): the lowest total one of them takes the enemy to (40 when the seat's own -10 drops it)
+            local low, low_need, plain = nil, nil, false
             for _, df in ipairs(od.defeats or {}) do
                 if df.reaches_win then
-                    parts[#parts + 1] = df.target .. " " .. tostring(df.worth)
+                    local op = df.own_pen
+                    parts[#parts + 1] = df.target
+                        .. " "
+                        .. tostring(df.worth)
+                        .. (
+                            op
+                                and string.format(
+                                    " with your own -%d (it is your relic carrier: you %d -> %d)",
+                                    op.pen,
+                                    op.from,
+                                    op.to
+                                )
+                            or ""
+                        )
+                    if not op then
+                        plain = true
+                    elseif low == nil or op.target < low then
+                        low, low_need = op.target, math.max(0, op.target - (tonumber(od.mastery) or 0))
+                    end
                     if #(df.by or {}) > 0 then
                         att[#att + 1] = df.target .. " by " .. table.concat(df.by, ", ")
                     end
@@ -5320,6 +5448,12 @@ do
                 -- need_to_pass: "strictly ahead"), not 40
                 local pass = tonumber(od.need_to_pass)
                 local tgt = pass and (pass + 1) or win_t
+                local need = od.need
+                -- S256: every one of them is the seat's own carrier: its -10 lowers the total the enemy must reach
+                if low and not plain and low < tgt then
+                    tgt, need = low, low_need
+                    pass = (low > win_t) and (low - 1) or nil
+                end
                 local t = {
                     text = string.format(
                         "!!! ONE DEFEAT TAKES THE ENEMY TO %d%s: the enemy needs %d (%d%s, you %d): the defeat of any "
@@ -5327,7 +5461,7 @@ do
                             .. "more and strictly ahead); attackable this round: %s",
                         tgt,
                         pass and string.format(" (past your %d)", pass) or "",
-                        od.need,
+                        need,
                         tonumber(od.mastery) or 0,
                         pass and "" or ("/" .. win_t),
                         tonumber(out.me.mastery) or 0,
@@ -10727,6 +10861,35 @@ do
         return out
     end
 
+    ---S256 (probe 10): an attack or charge row's words for a target whose owner holds Andravon's Protection (and
+    ---Divine Retribution), from AB.damage_mods: the discard to prevent up to 3, and the attack back a fully prevented
+    ---attack gives. nil when Andravon's Protection does not apply (no card in hand, a Relentless attacker).
+    function AB.andravon_note(t, attacker_id)
+        local ap, dr = nil, nil
+        for _, m in ipairs(AB.damage_mods(t, attacker_id)) do
+            local open = not tostring(m.note):find("^not available")
+            if m.name == "Andravon's Protection" and open then
+                ap = m
+            elseif m.name == "Divine Retribution" and open then
+                dr = m
+            end
+        end
+        if not ap then
+            return nil
+        end
+        local hn = #((State.players[State.units[t].owner] or {}).hand or {})
+        local text = "Andravon's Protection: the enemy may discard a card (hand "
+            .. hn
+            .. ") to prevent up to 3 damage from this attack"
+        if dr then
+            text = text
+                .. "; Divine Retribution: if all of the attack's damage is prevented, "
+                .. AB.code(t)
+                .. " may attack back"
+        end
+        return text
+    end
+
     ---Does seat `pk`'s legacy carry `name` (the legacy card itself, or one of its skills)? Bot._PP.has_legacy's read.
     function AB.has_legacy(pk, name)
         for _, l in ipairs((State._legacy_effects and State._legacy_effects[pk]) or {}) do
@@ -11693,6 +11856,31 @@ do
         return f ~= nil and f ~= "allies" and f ~= "owned_allies" and f ~= "self" and f ~= "other_allies"
     end
 
+    ---S256 (probe 5): `card` is a channel this activation's channel limit would refuse, offered because its Quicken
+    ---holds (Spells.quicken_holds: a quickened channel does not count toward the limit): the row's words, else nil.
+    function AB.quicken_second(seat, card)
+        local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card]
+        local act = State.current_activation
+        if
+            not (def and act and type(def.quicken) == "table" and Spells.quicken_holds and Spells.channel_limit_reached)
+        then
+            return nil
+        end
+        if (CARD_DB[card] or {}).card_type ~= "channel" and def.spell_type ~= "channel" then
+            return nil
+        end
+        local okl, full = pcall(Spells.channel_limit_reached, act, false)
+        local okq, holds = pcall(Spells.quicken_holds, seat, def)
+        if not (okl and full and okq and holds) then
+            return nil
+        end
+        local why = (Spells.QUICKEN_REASON or {})[def.quicken.condition] or tostring(def.quicken.condition)
+        return "castable as a second channel this activation: its Quicken holds ("
+            .. why
+            .. "), and a quickened "
+            .. "channel does not count toward the one channel per activation"
+    end
+
     ---At the action menu: cast warnings on the spell options (AB.cur.cast_warning, by card) and landing warnings on the
     ---move and charge options (AB.landing_warning), each in the option's text.
     function AB.menu_warnings(item, out)
@@ -12588,6 +12776,11 @@ do
                         o.only_own = true
                         notes[#notes + 1] = "(every legal target now is your own unit)"
                     end
+                    -- S256 (probe 5): a channel after this activation's channel, offered by its Quicken
+                    local qk = AB.quicken_second(seat, o.card)
+                    if qk then
+                        notes[#notes + 1] = qk
+                    end
                     if #notes > 0 then
                         o.text = table.concat(notes, "; ") .. (o.text and (" " .. o.text) or "")
                     end
@@ -12809,6 +13002,10 @@ do
                     local dt = AB.death_throes(tid)
                     if dt and #dt.mine + #dt.theirs > 0 then
                         notes[#notes + 1] = "if it dies, its " .. dt.text
+                    end
+                    local ap_note = AB.andravon_note(tid, auid)
+                    if ap_note then
+                        notes[#notes + 1] = ap_note
                     end
                     if o.kind == "attack" and auid and AB.has_tempest(auid) then
                         local v = type(o.send) == "table" and o.send or {}
@@ -16987,6 +17184,36 @@ do
 
     AB.CHOICE_INFO.enforce_balance_discard = function(_item, d, ctx)
         local caster = (d.player_key == "player1") and "player2" or "player1"
+        -- S256 (probe 4): the engine asks only while two or more names are in the hand; once one name is left the
+        -- rest go with no choice (spells_swift.lua enforce_balance). Which picks here leave one name
+        local held, names = {}, {}
+        for _, c in ipairs(hand_of(d.player_key)) do
+            if not held[c] then
+                names[#names + 1] = c
+            end
+            held[c] = (held[c] or 0) + 1
+        end
+        table.sort(names)
+        local more = tonumber(ctx.remaining) or 0
+        local choose = "you choose each card"
+        if more > 1 then
+            local leaves = {}
+            for _, n in ipairs(names) do
+                -- discarding the last copy of `n` leaves one name when exactly one other name is held
+                if held[n] == 1 and #names == 2 then
+                    for _, o in ipairs(names) do
+                        if o ~= n then
+                            leaves[#leaves + 1] = "discarding " .. n .. " leaves only " .. o
+                        end
+                    end
+                end
+            end
+            choose = "you choose while your hand holds two or more card names; once one name is left the rest are "
+                .. "discarded with no choice"
+                .. ((#leaves > 0) and (" (" .. table.concat(leaves, "; ") .. ")") or "")
+        elseif more == 1 then
+            choose = "you choose this card"
+        end
         return "ENFORCE BALANCE (the enemy's swift): you discard one card at a time while you hold more cards than the "
             .. "enemy; you hold "
             .. #hand_of(d.player_key)
@@ -16994,7 +17221,9 @@ do
             .. #((State.players[caster] or {}).hand or {})
             .. ": "
             .. tostring(ctx.remaining or "?")
-            .. ' more to discard, this answer discards one; you choose each card (FAQ ENFORCE BALANCE: "Does my '
+            .. " more to discard, this answer discards one; "
+            .. choose
+            .. ' (FAQ ENFORCE BALANCE: "Does my '
             .. 'opponent get to choose which cards they discard? A: Yes."); the discards go to your face-up discard pile'
     end
 
@@ -26540,6 +26769,32 @@ do
         AV.journal_note(owner_of(tid), "result", text)
     end
 
+    ---S256 (probe 6): a heal, in the damage line's shape: "M1 (Cabra Mauler) 8 -> 11 hp (healed 3, Heal) from M2".
+    function H.on_health_recovered(p)
+        if type(p) ~= "table" or type(p.unit_id) ~= "string" then
+            return
+        end
+        local now, amt = tonumber(p.health), tonumber(p.amount)
+        if not (now and amt) or amt <= 0 then
+            return
+        end
+        local what = (type(p.skill_name) == "string" and p.skill_name ~= "") and p.skill_name
+            or ((type(p.source) == "string" and p.source ~= "" and p.source ~= "spell") and p.source or nil)
+        local text = mark(p.unit_id)
+            .. " "
+            .. tostring(now - amt)
+            .. " -> "
+            .. tostring(now)
+            .. " hp (healed "
+            .. tostring(amt)
+            .. (what and (", " .. what) or "")
+            .. ")"
+        if type(p.source_unit_id) == "string" and p.source_unit_id ~= p.unit_id and State.units[p.source_unit_id] then
+            text = text .. " from " .. mark(p.source_unit_id)
+        end
+        AV.journal_note(owner_of(p.unit_id), "result", text)
+    end
+
     function H.on_unit_defeated(p)
         if type(p) ~= "table" or type(p.unit_id) ~= "string" then
             return
@@ -26666,8 +26921,15 @@ do
     end
 
     function H.on_card_discarded(p)
-        local t = type(p) == "table" and AV.deck_discard_line(p) or nil
-        if t then
+        if type(p) ~= "table" then
+            return
+        end
+        local t, own = AV.deck_discard_line(p)
+        if t and own then
+            -- S256: the discarding seat reads its own wording (AV.journal_events: own_text)
+            AV.journal_note(p.player_key, "result", t)
+            J.lines[#J.lines].own_text = own
+        elseif t then
             AV.journal_note(nil, "result", t)
         end
     end
@@ -26696,6 +26958,7 @@ do
         "on_attack_result",
         "on_damage_about_to_be_dealt",
         "on_damage_dealt",
+        "on_health_recovered",
         "on_unit_defeated",
         "on_spell_played",
         "on_unit_deployed",
@@ -26873,7 +27136,7 @@ do
                 end
             elseif not (own and (ln.kind == "decision" or ln.kind == "action")) then
                 local indent = (head ~= nil and ln.act == head) and "  " or ""
-                out[#out + 1] = render(indent .. ln.text)
+                out[#out + 1] = render(indent .. ((own and ln.own_text) or ln.text))
             end
         end
         AV.C.me = saved

@@ -207,6 +207,17 @@ do
         return State.current_activation == nil or Bot._own_act(seat)
     end
 
+    ---S256: a single-slot plan whose reader uses it only when it is the current activation's. In the asking seat's
+    ---own activation it is read through Bot._plan_read: a withheld plan (not the seat's unit) cannot be this
+    ---activation's, so the reader refuses it in TTS too. Otherwise (no seat, or the other seat's activation: an
+    ---Everkeep offer to an attack's target) the field itself, as before.
+    function Bot._seat_plan(field, seat)
+        if seat ~= nil and Bot._own_act(seat) then
+            return Bot._plan_read(field)
+        end
+        return Bot[field]
+    end
+
     ---S224 fix round (F2): the `why` of the Nar'Tak and Mad Jonru cast plans (PP.triumph_plan, PP.mastercraft_plan,
     ---Chimer Improvement's, Body Harvest's, Whispers from the Epitaph's; S224 second fix pass: Lobotomy's reaction
     ---plan, Bot.lobotomy_plan, and Warana's, Break the Striga's, Ritual of the Bloodfruit's), checked by FORMAT: each
@@ -20687,9 +20698,10 @@ do
         return M5.easy(d, "soul_tethering", out)
     end
 
-    ---The tether plan, when it is this activation's and for `card_name`.
-    function M5.tether_plan(card_name)
-        local p = Bot._tether_plan
+    ---The tether plan, when it is this activation's and for `card_name`. S256: `seat`, the asking seat
+    ---(Bot._seat_plan).
+    function M5.tether_plan(card_name, seat)
+        local p = Bot._seat_plan("_tether_plan", seat)
         if p and p.act == State.current_activation and p.card_name == card_name then
             return p
         end
@@ -20699,7 +20711,7 @@ do
     ---soul_tethering_ally (C), step 2: the activating unit, from the plan.
     function M5.soul_tethering_ally(d)
         local ctx = d.context or {}
-        local p = M5.tether_plan(ctx.card_name)
+        local p = M5.tether_plan(ctx.card_name, d.player_key)
         if not p then
             return {}
         end
@@ -20715,7 +20727,7 @@ do
     ---on offer for the ally (never a skill worth nothing).
     function M5.soul_tethering_skill(d)
         local ctx = d.context or {}
-        local p = M5.tether_plan(ctx.card_name)
+        local p = M5.tether_plan(ctx.card_name, d.player_key)
         local ally = ctx.ally_id or (p and p.unit_id)
         local out = {}
         if p then
@@ -23131,9 +23143,9 @@ do
         end
     end
 
-    ---The plan for THIS activation, of `kind`, or nil.
-    function S2.plan(kind)
-        local p = Bot._m6_plan
+    ---The plan for THIS activation, of `kind`, or nil. S256: `seat`, the asking seat (Bot._seat_plan).
+    function S2.plan(kind, seat)
+        local p = Bot._seat_plan("_m6_plan", seat)
         local act = State.current_activation
         if p and act and p.act == act and p.unit_id == act.unit_id and p.kind == kind then
             return p
@@ -23859,7 +23871,7 @@ do
         end
         local tag = "m6_relic:Fang of the Damned"
         local out, seen = {}, {}
-        local p = S2.plan("fang")
+        local p = S2.plan("fang", d.player_key)
         local painted = {}
         for _, t in ipairs(ctx.valid_targets or {}) do
             painted[(type(t) == "table") and t.unit_id or t] = true
@@ -23905,7 +23917,7 @@ do
         for _, n in ipairs(ctx.valid_spells or {}) do
             offered[n] = true
         end
-        local p = S2.plan("spelleater")
+        local p = S2.plan("spelleater", d.player_key)
         local name = (p and offered[p.spell_name] and p.spell_name)
             or S2.spelleater_pick(ctx.unit_id, d.player_key, ctx.valid_spells)
         if not name then
@@ -23932,7 +23944,7 @@ do
         for _, n in ipairs(ctx.available_relics or {}) do
             offered[n] = true
         end
-        local p = S2.plan("everkeep")
+        local p = S2.plan("everkeep", d.player_key)
         local name = (p and offered[p.relic_name] and p.relic_name)
             or S2.everkeep_pick(ctx.unit_id, ctx.available_relics)
         if not name then
@@ -23961,7 +23973,7 @@ do
         for _, e in ipairs(ctx.entries or {}) do
             listed[(type(e) == "table") and e.name or e] = true
         end
-        local p = S2.plan("runefold")
+        local p = S2.plan("runefold", pk)
         local name = p and listed[p.card_name] and p.card_name or nil
         if not name then
             local rf = S2.runefold_pick(ctx.unit_id, pk)
@@ -23992,7 +24004,7 @@ do
             end
             return false
         end
-        local p = S2.plan("recall")
+        local p = S2.plan("recall", pk)
         local pick = (p and listed(p.spell_name, p.from_player))
                 and { name = p.spell_name, from_player = p.from_player }
             or nil
@@ -24033,7 +24045,7 @@ do
         if Bot.is_easy(d.player_key) then
             return {}
         end
-        local p = S2.plan("reforge")
+        local p = S2.plan("reforge", d.player_key)
         -- S93 fix round (review #5): ONCE per plan. A cancelled / refused
         -- target step re-opens THIS picker (Phases._prompt_skill_reforge_target);
         -- answering it again would alternate item <-> target forever (two keys,
@@ -24060,7 +24072,7 @@ do
         if Bot.is_easy(d.player_key) then
             return {}
         end
-        local p = S2.plan("reforge")
+        local p = S2.plan("reforge", d.player_key)
         for _, t in ipairs(ctx.valid_targets or {}) do
             if p and t.unit_id == p.target_id and ctx.item_name == p.item then
                 return {
@@ -24082,7 +24094,7 @@ do
         if Bot.is_easy(d.player_key) then
             return {}
         end
-        local p = S2.plan("necromancy")
+        local p = S2.plan("necromancy", d.player_key)
         for _, e in ipairs(ctx.valid_cards or {}) do
             if p and e.name == p.card_name then
                 return { S2.a({ choice = e.name }, "raise " .. e.name, "m6_necromancy", S2.accept_spent) }
