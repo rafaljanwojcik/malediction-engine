@@ -149,16 +149,6 @@ waiting panel, a spectator and manual mode, the Game log tab, a leave-and-return
 - After a reload a hidden card (staged deploy, bid) may show to the opponent until it is picked up again: whether TTS
   keeps `setHiddenFrom` across a load is not measured.
 
-**Connector setup on a clean machine.** The installer (`scripts/agent_bridge/install.py`) was run in check and
-dry-run mode against one real install (the packaged Windows build of the Claude desktop app, which keeps its config
-under `%LOCALAPPDATA%\Claude-Data\claude_*\`). macOS done 2026-12-05 (old installer): on the owner's Mac (git clone of main
-1aeeda4, Python 3.12) `install.py` registered the connector, TTS reached it at 127.0.0.1:8766, pairing worked and a
-game played correctly. The installer now makes its own environment and installs lupa (2026-12-05); it was run for
-real on Windows against a scratch config only. The new installer on the Mac: done by the owner with v0.2.1 on
-2026-12-16, it works. Still owed: the new installer on the packaged Windows
-build, a person following the README on a machine that never had Python or the connector (the python.org install
-step), and a run from a fresh Python.
-
 ## Connector (the Hard opponent)
 
 - **Husk tray cue read as a thin yellow line (owner's screenshot, 2026-12-16). Fixed 2026-12-16, on the Workshop
