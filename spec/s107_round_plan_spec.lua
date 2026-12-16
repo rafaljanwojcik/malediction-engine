@@ -406,7 +406,17 @@ describe("S107 1: deny the enemy's claim", function()
         assert.is_truthy(v.destination, "a move or a charge")
         local p = v.destination
         report("1d new dest (%.2f, %.2f) target %s", p[1], p[3], tostring(target_of(new[1])))
-        assert.are.equal("end activation", old[1].label, "fixture: the old menu ended")
+        -- AMENDED S250: was `assert.are.equal("end activation", old[1].label)`.
+        -- The husk stands in the straight lane to the Archer; since 2026-12-15
+        -- a landing round its side keeps the base on a traced line (decisions.md,
+        -- "judged by its base") and S250 gives the bots that landing (the charge
+        -- aid's, measured (1.32, 1.92)) -- so the menu read WITHOUT the keys
+        -- charges the claimer too. The keys still never leave it idle.
+        -- (S250 fix round: pinned -- the measured fixture charges; with
+        -- Bot.SIDE_CHARGES = false it ends, and this goes red.)
+        assert.are.equal("charge arch", old[1].label, "the old menu charges the claimer")
+        local od = old[1].value.destination
+        assert.is_true(Phases._charge_landing("dev", "arch", od).valid, "the door accepts the old menu's landing")
         -- S114 amendment ("charge_flank"): a flank landing on the claimer the
         -- charge door accepts now exists -- the charge engages it at once.
         if v.action == "charge" then

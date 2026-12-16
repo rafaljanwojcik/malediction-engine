@@ -304,7 +304,24 @@ describe("S129 LG -- every charge landing the bot proposes is one the engine tak
             local res = Movement.validate_charge_destination(uid, c.target_id, c.destination)
             assert.is_true(res.valid, tostring(res.reason))
             local tgt = State.units[c.target_id]
-            assert.is_true(Movement.on_charge_trajectory(State.units[uid].position, c.destination, tgt))
+            -- AMENDED S250: was Movement.on_charge_trajectory (the landing's
+            -- CENTRE on a ray to the target's base, the 2026-11-15 ruling). The
+            -- landing rule since 2026-12-15 (decisions.md, "judged by its base")
+            -- is the base touching a traced line; the bots now offer side
+            -- landings, so this reads the engine's current test.
+            local u = State.units[uid]
+            assert.is_true(
+                (
+                    Movement.charge_base_on_traced_line(
+                        uid,
+                        u,
+                        c.target_id,
+                        tgt,
+                        c.destination,
+                        Movement.base_radius_of(u)
+                    )
+                )
+            )
             assert.is_true(Phases._charge_landing(uid, c.target_id, c.destination).valid)
         end
         return list
@@ -328,15 +345,23 @@ describe("S129 LG -- every charge landing the bot proposes is one the engine tak
             assert.is_true(got.far and true or false, "the new range is charged")
         end)
 
-        it("LG2. a wall under the straight-in landing: no flank, no charge (" .. level .. ")", function()
+        -- AMENDED S250: was "no flank, no charge". Since 2026-12-15 this board
+        -- has a legal landing round the wall's side (the base stays on a traced
+        -- line; spec/s114 C pins the 60-degree one), the one the click-to-charge
+        -- aid offers; S250 makes the bots take it. Still no flank: check_all
+        -- holds every offered landing to the engine's own tests.
+        it("LG2. a wall under the straight-in landing: the side landing, legal (" .. level .. ")", function()
             card_unit("me", "player1", "Cabra Mauler", 0, 0)
             card_unit("tg", "player2", "Knight of Astaris", 8, 0)
             low_wall("W", 6.0, -0.3, 6.6, 0.3)
             Bot.set_level("player1", level)
             activate("me")
             assert.is_true(Movement.validate_charge("me", "tg").valid, "fixture: declarable")
+            assert.is_nil((Movement.charge_door_landing("me", "tg")), "fixture: the straight-in landing is refused")
             H.reset()
-            assert.are.equal(0, #check_all("me"))
+            local list = check_all("me")
+            assert.are.equal(1, #list)
+            assert.is_true(math.abs(list[1].destination[3]) > 0.5, "round the wall's side")
         end)
 
         it("LG3. a crowded lane: whatever is offered is legal (" .. level .. ")", function()

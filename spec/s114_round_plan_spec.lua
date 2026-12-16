@@ -364,7 +364,7 @@ end)
 -- C: the flank charge -- REMOVED in S129
 -- ===========================================================================
 
-describe("S114 C (amended S129): a charge the straight-in door refuses has no flank", function()
+describe("S114 C (amended S129, S250): a charge the straight-in door refuses has no flank", function()
     -- Play-test M (G1 R4): charge_door_landing "destination overlaps
     -- obstacle" while validate_charge_destination accepted 133 landings.
     -- S114 answered with a flank landing round the wall. S128 (engine) /
@@ -416,8 +416,8 @@ describe("S114 C (amended S129): a charge the straight-in door refuses has no fl
         -- 0.67" from the clear tangent line: refused S128..S247 as a flank,
         -- on the trajectory now. (Its straight lane grazes the low wall, so
         -- the landing as a whole is still refused -- for the path, never as a
-        -- flank. The bot proposes only the straight-in door landing, so the
-        -- "no level offers" cases below pin the bot's search, not a rule.)
+        -- flank. AMENDED S250: the bots now take the charge aid's landing when
+        -- the straight-in one is refused -- the cases below.)
         local d60 = round_tg(60)
         local me, tg = State.units.me, State.units.tg
         assert.is_true((Movement.charge_base_on_traced_line("me", me, "tg", tg, d60, ru)))
@@ -431,11 +431,30 @@ describe("S114 C (amended S129): a charge the straight-in door refuses has no fl
         assert.is_true(res.off_trajectory == true, tostring(res.reason))
     end)
 
+    -- AMENDED S250: was "no level offers the charge". The landing rule follows
+    -- the rulebook since 2026-12-15 (the base stays on a traced line), so this
+    -- board has a legal charge round the wall's side -- the one the click-to-
+    -- charge aid offers (Movement.charge_targets). S250 (owner: the bots use
+    -- the side landings) makes every level offer it at the aid's landing; the
+    -- straight-in landing is still refused (the fixture above). The flank
+    -- itself stays illegal (the 90-degree case above).
     for _, level in ipairs({ "easy", "normal", "hard" }) do
-        it("no level offers the charge (" .. level .. ")", function()
+        it("every level offers the charge at the aid's side landing (" .. level .. ")", function()
             board(level)
             H.reset()
-            assert.are.equal(0, #charges(Bot.legal_actions("me", { moves = false })))
+            local c = charges(Bot.legal_actions("me", { moves = false }))
+            assert.are.equal(1, #c)
+            assert.are.equal("tg", c[1].target_id)
+            local aid = nil
+            for _, e in ipairs(Movement.charge_targets("me")) do
+                if e.target_id == "tg" then
+                    aid = e
+                end
+            end
+            assert.are.equal("ok", aid and aid.status)
+            assert.is_near(aid.landing[1], c[1].destination[1], 1e-9)
+            assert.is_near(aid.landing[3], c[1].destination[3], 1e-9)
+            assert.is_true(Phases._charge_landing("me", "tg", c[1].destination).valid)
         end)
     end
 

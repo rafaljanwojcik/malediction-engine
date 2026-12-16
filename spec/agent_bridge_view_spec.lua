@@ -1798,7 +1798,11 @@ describe("agent bridge: the seat's view", function()
             S187_OFF[k] = true
         end
         before_each(function()
-            Game.play_one({
+            -- AMENDED S250: the replay runs with the bots' side-landing charges off (Bot.SIDE_CHARGES): with them
+            -- the seed-7 game reaches round 2 on another board (the active unit at the table's edge), and the
+            -- cases below are built on the board they were written against. The cases themselves run with it on.
+            Bot.SIDE_CHARGES = false
+            local okp, errp = pcall(Game.play_one, {
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
@@ -1812,6 +1816,8 @@ describe("agent bridge: the seat's view", function()
                         and (State.round or 1) >= 2
                 end,
             })
+            Bot.SIDE_CHARGES = true
+            assert(okp, tostring(errp))
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)
             rawset(_G, "C", {
@@ -2460,7 +2466,11 @@ describe("agent bridge: the seat's view", function()
         -- S192: `flags` nil plays the bot's default setup (v2 for `hard`); OLD_SETUP the board the pocket cases were
         -- written against
         local function play(flags)
-            Game.play_one({
+            -- AMENDED S250: the replay runs with the bots' side-landing charges off (Bot.SIDE_CHARGES): with them
+            -- the seed-7 game reaches round 2 on another board (the active unit at the table's edge), and the
+            -- cases below are built on the board they were written against. The cases themselves run with it on.
+            Bot.SIDE_CHARGES = false
+            local okp, errp = pcall(Game.play_one, {
                 seed = 7,
                 p1 = { seeker = "sigrith", level = "hard", off = S187_OFF },
                 p2 = { seeker = "thundersteps", level = "hard", off = S187_OFF },
@@ -2474,6 +2484,8 @@ describe("agent bridge: the seat's view", function()
                         and (State.round or 1) >= 2
                 end,
             })
+            Bot.SIDE_CHARGES = true
+            assert(okp, tostring(errp))
             assert.is_nil(Bot.seat_flags, "S192: the harness ends the seat flags with the game")
             d = State.pending_decision
             rawset(_G, "GAME_REF", Game)

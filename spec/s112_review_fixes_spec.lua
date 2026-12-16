@@ -616,8 +616,10 @@ describe("S112 M2: the S109 fixes sit behind plan_gaps", function()
         )
         off("player2", { "plan_gaps" })
         local old = menu("mau")[1].value
-        assert.are.equal("move", type(old) == "table" and old.action)
-        assert.is_true(dist(old.destination, State.husks.h1.position) - R - 0.4 > 1.001, "off: the old deny walk")
+        -- AMENDED S250: with the fix off the unit still leaves its claim to deny, but since the bots
+        -- take the charge aid's landings it does so by a side charge onto the Archer (was: a deny walk).
+        assert.are.equal("charge", type(old) == "table" and old.action)
+        assert.is_true(dist(old.destination, State.husks.h1.position) - R - 0.4 > 1.001, "off: it leaves its claim")
     end)
 
     it("support: a kill from where it stands mutes the Pray lead only with plan_gaps", function()

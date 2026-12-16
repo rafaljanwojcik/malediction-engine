@@ -221,12 +221,10 @@ charge) and the Opus against Fable comparison. Ask before running either.
 
 ## Bots and the Hard agent
 
-- **Bots do not use side landings for a charge (owner, 2026-12-15: the next step after the 2.0 release, not in
-  it).** Since the landing rule follows the rulebook (the base stays on a traced line; decisions.md), a charge may
-  land round a blocker's side. The bots still try the straight-in landing only, so they pass on charges a player
-  can make. `s114` C and `s91` "fix 1 (every level)" pass on boards that now have a legal side charge.
-
-**Setup play follow-ups** (setup play itself shipped 2026-12-06, see `decisions.md`):
+- **Bots use the charge aid's side landings. Built 2026-12-16 (S250); see `docs/decisions.md`, "The bots charge
+  with the charge aid's landings".** Open: a Hard against Hard game on the first build showed one deployment
+  decision of 9.1 s (`deploy_place`), with no side-landing search in it; not compared with main, so its cause
+  is unknown. The budget of 6 searches can drop a side landing a follower would have had on a crowded board.
 - Target aimed at the pick and sub-cell reach: shipped 2026-12-06 (see `decisions.md`). Tuning left: the corner
   pick still sometimes takes a corner with one husk at its edge over one with two husks 4-8" out (judged boards
   P00359-01, -07, -08); Boosting pieces are not part of the terrain value; a board the bot reads as near-even gets

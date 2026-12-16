@@ -4227,10 +4227,15 @@ end
 ---@param target_id string
 ---@param target table
 ---@param dest table
+---S250 fix round: `geo_only` answers from the geometry alone -- true when
+---the centre is on a ray or within reach of one of the lines tried, without
+---tracing line of sight (Movement.charge_ring_open's cheap pre-check: false
+---there means false here for certain).
 ---@param charger_radius number inches
+---@param geo_only boolean|nil
 ---@return boolean
 ---@return table|nil line { O, P }: the traced line, only when the centre is off every ray (an adjusted landing)
-function Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, dest, charger_radius)
+function Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, dest, charger_radius, geo_only)
     -- The landing's centre on a traced ray (S128's test) is the common case and
     -- stays as cheap as it was: no line of sight is traced for it here. Its
     -- lane is swept by clause 2 (a clear swept base leaves no model on the
@@ -4296,6 +4301,9 @@ function Movement.charge_base_on_traced_line(unit_id, unit, target_id, target, d
     end
     if #near == 0 then
         return false
+    end
+    if geo_only then
+        return true
     end
     table.sort(near, function(a, b)
         return a.dist < b.dist
@@ -4549,26 +4557,38 @@ function Movement.charge_door_landing_any(unit_id, target_id, opts)
     if not Movement.validate_charge(unit_id, target_id).valid then
         return nil, nil, why
     end
-    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
-    local p = Movement._charge_ring_landing(unit_id, target_id, { 0.05, reach * 0.9 })
+    local p = Movement._charge_ring_landing(unit_id, target_id, Movement._charge_ring_gaps(unit_id))
     if p then
         return p, true, nil
     end
     return nil, nil, why
 end
 
----The landing search round the target shared by Movement.charge_door_landing_any
----(S172; S237 round 5 factored it out, unchanged): points at each rim `gap`,
----16 directions, within 2xSPD, nearest the charger first (then by direction),
----not on a base, passing the landing predicate and the charge door. The
----caller has already run the per-target gate.
+---The rim gaps (inches) of the landing search round the target that
+---Movement.charge_door_landing_any runs after the straight-in landing: base
+---contact, then nine tenths of the charger's melee reach. One place, so the
+---search and its cheap pre-check (Movement.charge_ring_open) cannot drift.
+---@param unit_id string
+---@return number[]
+function Movement._charge_ring_gaps(unit_id)
+    local reach = (Combat and Combat.melee_reach and Combat.melee_reach(unit_id)) or Config.MELEE_RANGE or 1
+    return { 0.05, reach * 0.9 }
+end
+
+---The candidate points of the landing search round the target
+---(Movement._charge_ring_landing): at each rim `gap`, 16 directions, within
+---2xSPD of the charger, nearest the charger first (then by direction). Each is
+---{ x, z, run_inches, direction }. Also returns the landing height and the
+---charger's radius the search uses. nil when either unit has no position.
 ---@param unit_id string
 ---@param target_id string
----@param gaps number[] rim gaps (inches)
----@return table|nil dest
-function Movement._charge_ring_landing(unit_id, target_id, gaps)
+---@param gaps number[]
+---@return table[]|nil cands
+---@return number|nil y
+---@return number|nil ru
+function Movement._charge_ring_candidates(unit_id, target_id, gaps)
     local u, e = State.units[unit_id], State.units[target_id]
-    if not (u and e and u.position and e.position and Phases and Phases._charge_landing) then
+    if not (u and e and u.position and e.position) then
         return nil
     end
     local ux, _, uz = Movement.xyz(u.position)
@@ -4591,6 +4611,82 @@ function Movement._charge_ring_landing(unit_id, target_id, gaps)
                 cands[#cands + 1] = { px, pz, run, k }
             end
         end
+    end
+    return cands, y, ru
+end
+
+---S250 fix round: the charge aid's cheap pre-check. false only when the
+---landing search round the target (the one the aid runs once the straight-in
+---landing is refused: Movement.charge_door_landing_any's ring, the same gaps
+---and candidates) cannot accept any point, for a reason seen with plain
+---distance tests -- no candidate within 2xSPD, or every candidate's base is on
+---another model or husk (Movement.position_blocked_by_model, the search's own
+---first test), off the battlefield or on a tall / short region (clauses 0 and 1
+---of Movement.validate_charge_destination, the search's second test, on the
+---same point), or its centre is off every traced ray and out of reach of every
+---line clause 3b tries (Movement.charge_base_on_traced_line's geometry, no
+---line of sight: clause 3b runs for every accepted landing, the straight lane's
+---and a dodge route's alike). No line of sight, no swept path, no door. true
+---when a candidate survives or anything is unreadable (then the full search
+---decides). Sound by construction: every clause it refutes a candidate on is
+---one the search requires of that same point
+---(spec/s250_bot_side_charge_spec.lua G).
+---@param unit_id string
+---@param target_id string
+---@return boolean open
+function Movement.charge_ring_open(unit_id, target_id)
+    local okc, cands, y, ru =
+        pcall(Movement._charge_ring_candidates, unit_id, target_id, Movement._charge_ring_gaps(unit_id))
+    if not okc or type(cands) ~= "table" then
+        return true
+    end
+    local unit, target = State.units[unit_id], State.units[target_id]
+    local rc = Movement.base_radius_of(unit)
+    for _, q in ipairs(cands) do
+        local p = { q[1], y, q[2] }
+        local okb, blocked = pcall(Movement.position_blocked_by_model, p, ru, { [unit_id] = true })
+        if not okb then
+            return true
+        end
+        if not blocked then
+            local inside = Movement.finite_xz(p) and Movement.base_in_bounds(p, rc)
+            if inside then
+                local over = false
+                if Terrain and Terrain.circle_overlaps_region then
+                    local okt, hit = pcall(Terrain.circle_overlaps_region, p, rc, KIND_TALL_OR_SHORT)
+                    over = okt and hit and true or false
+                end
+                if not over then
+                    local okl, on_line =
+                        pcall(Movement.charge_base_on_traced_line, unit_id, unit, target_id, target, p, rc, true)
+                    if not okl or on_line then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+---The landing search round the target shared by Movement.charge_door_landing_any
+---(S172; S237 round 5 factored it out, unchanged): points at each rim `gap`,
+---16 directions, within 2xSPD, nearest the charger first (then by direction),
+---not on a base, passing the landing predicate and the charge door. The
+---caller has already run the per-target gate.
+---@param unit_id string
+---@param target_id string
+---@param gaps number[] rim gaps (inches)
+---@return table|nil dest
+function Movement._charge_ring_landing(unit_id, target_id, gaps)
+    if not (Phases and Phases._charge_landing) then
+        return nil
+    end
+    -- (S250 fix round: the candidates factored out, unchanged, so the cheap
+    -- pre-check Movement.charge_ring_open reads the same points)
+    local cands, y, ru = Movement._charge_ring_candidates(unit_id, target_id, gaps)
+    if not cands then
+        return nil
     end
     table.sort(cands, function(a, b)
         if a[3] ~= b[3] then
@@ -4873,6 +4969,36 @@ end
 ---way round exists (Movement.charge_targets).
 Movement.CHARGE_OFF_LINE_SUFFIX = ", and going round it would take the base off the line of sight"
 
+---S250 (factored out of Movement.charge_targets, unchanged): the landing the
+---charge aid offers for a charge by `unit_id` on `target_id` once the
+---per-target gate (Movement.validate_charge) passed -- the bots ask the same
+---question (Bot.charge_landing) when the straight-in landing is refused. S237
+---round 5: the click's landing prefers base contact (same verdict as the
+---default search, Movement.charge_door_landing_any; only WHICH landing). S237
+---round 3 (R3): kept only when the click's own check
+---(Phases.charge_landing_accepts: the drag door's verdict on that landing names
+---this enemy) accepts it, so a green ring / Charge button and the click cannot
+---disagree. Not pure on its own (the door reads the engagement): callers wrap
+---it in Movement.pure_query.
+---@param unit_id string
+---@param target_id string
+---@return boolean ok false when the search threw (then `dest` is the error)
+---@return table|nil dest the landing {x, y, z}, nil when none is accepted
+---@return string|nil why the refusal when there is no landing
+function Movement.charge_aid_landing(unit_id, target_id)
+    local ok, dest, _, why = pcall(Movement.charge_door_landing_any, unit_id, target_id, { prefer_contact = true })
+    if
+        ok
+        and dest
+        and Phases
+        and Phases.charge_landing_accepts
+        and not Phases.charge_landing_accepts(unit_id, target_id, dest)
+    then
+        ok, dest, why = true, nil, "no landing the charge accepts"
+    end
+    return ok, dest, why
+end
+
 ---S237 (the charge aid's rings): every enemy `unit_id` could charge by range,
 ---and whether it can actually charge it now. One entry per enemy within
 ---charge range (Movement.charge_range_inches, measured as validate_charge
@@ -4930,23 +5056,7 @@ function Movement.charge_targets(unit_id)
                     entry.reason = Movement.plain_charge_reason(Movement.charge_refusal_text(check) or "refused")
                     entry.blocker_name = check.blocked_by
                 else
-                    -- S237 round 5: the click's landing prefers base contact
-                    -- (same verdict as the default search; only WHICH landing).
-                    local ok, dest, _, why =
-                        pcall(Movement.charge_door_landing_any, unit_id, eid, { prefer_contact = true })
-                    -- S237 round 3 (R3): "ok" only when the click's own check
-                    -- (Phases.charge_landing_accepts: the drag door's verdict
-                    -- on that landing names this enemy) accepts it, so a green
-                    -- ring / Charge button and the click cannot disagree.
-                    if
-                        ok
-                        and dest
-                        and Phases
-                        and Phases.charge_landing_accepts
-                        and not Phases.charge_landing_accepts(unit_id, eid, dest)
-                    then
-                        ok, dest, why = true, nil, "no landing the charge accepts"
-                    end
+                    local ok, dest, why = Movement.charge_aid_landing(unit_id, eid)
                     if ok and dest then
                         entry.status = "ok"
                         entry.landing = dest
