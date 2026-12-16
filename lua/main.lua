@@ -354,6 +354,13 @@ function onLoad(saved_data)
         Setup.ensure_faction_assets()
     end
     local base_xml = _strip_engine_xml(UI.getXml() or "")
+    -- S253: the mod's Tooltip text row gets an id here, so the Deck Importer's instructions can be made taller
+    -- (UI_Engine.name_tooltip_row; Setup.show_importer_help reads the flag).
+    do
+        local named_xml, named = UI_Engine.name_tooltip_row(base_xml)
+        base_xml = named_xml
+        UI_Engine._tooltip_row_named = named
+    end
     UI.setXml(
         base_xml
             .. ENGINE_XML_START

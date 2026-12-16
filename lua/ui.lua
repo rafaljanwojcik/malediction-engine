@@ -2005,6 +2005,48 @@ function UI_Engine.get_xml()
     return ENGINE_XML
 end
 
+--- Whether the installed document's Tooltip text row carries the id "tooltipTextRow" (set by onLoad, main.lua,
+--- which installs the document).
+UI_Engine._tooltip_row_named = nil
+
+---Give the text row of the mod's Tooltip window the id "tooltipTextRow" (S253). The mod's row has none, and a
+---row's height cannot be set without one; the Deck Importer's instructions need a taller row
+---(Setup.show_importer_help). The row is the last `<Row preferredHeight="120"` before the window's scroll view,
+---with no other row between. Anything else is returned unchanged.
+---@param xml string
+---@return string xml
+---@return boolean named the row carries the id (now or already)
+function UI_Engine.name_tooltip_row(xml)
+    if type(xml) ~= "string" then
+        return xml, false
+    end
+    -- the scroll view is the mod's element: its id is spelled in two pieces so that the render fence (s37) does
+    -- not read this search string as a declaration of ours
+    local scroll = xml:find('id="' .. "tooltipTextScroll" .. '"', 1, true)
+    if not scroll then
+        return xml, false
+    end
+    local head = xml:sub(1, scroll)
+    local row, at
+    at = 0
+    repeat
+        row = at
+        at = head:find("<Row", at + 1, true)
+    until not at
+    if row == 0 then
+        return xml, false
+    end
+    local named = '<Row id="tooltipTextRow" preferredHeight="120"'
+    if head:sub(row, row + #named - 1) == named then
+        return xml, true
+    end
+    local plain = '<Row preferredHeight="120"'
+    if head:sub(row, row + #plain - 1) ~= plain then
+        return xml, false
+    end
+    return xml:sub(1, row - 1) .. named .. xml:sub(row + #plain), true
+end
+
 ---Initialize engine HUD by appending XML to existing UI.
 function UI_Engine.init()
     local existing = UI.getXml() or ""
