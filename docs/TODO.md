@@ -68,6 +68,14 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   matched the built save, the item loaded from the Workshop list, and a game with both seats on Easy bots played
   setup, deploy and round 1 into round 2 with 0 Lua errors and no permission prompt waiting. The change note is on
   the Steam page. Not checked from the item: the Lessons, online play, the Hard opponent's pairing.
+- The Workshop item was uploaded again on 2026-12-16 at 07:14 (built from main `2e48c74`, stamp `2e48c7418`): the
+  Lessons' WATCH / YOUR TURN banner and narration (131 clips), and the bots charging with the charge aid's landings.
+  After it: the installed item's Global script equals the built one, the item loaded from the Workshop list, two
+  Easy bots played into round 2, then both seats on Normal played on into round 4 (22-20) with 0 Lua errors and
+  no permission prompt waiting. Not checked from the item: a Lesson played, the narration heard (the owner has
+  not listened to it yet), online play. No change note written on the Steam page for this upload. The verify
+  stage ran before the game had rewritten the installed file and reported a false difference; it now waits for
+  a file newer than the build.
 - Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
   save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
   claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
