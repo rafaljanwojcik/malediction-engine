@@ -147,6 +147,15 @@ step), and a run from a fresh Python.
 
 ## Connector (the Hard opponent)
 
+- **Pairing without going back to the chat (owner, 2026-12-16). Built in the connector; not released.** Claude
+  writes the code and waits in the same turn; the wait ends when the code is typed (decisions.md). Open: no real
+  Claude session has been run with it (tests only), so whether the model writes the code before it waits is
+  unproven (the first wait still answers at once with the code if it did not); players get it only with a new
+  `malediction.mcpb` on a GitHub release and a reinstall, and the owner's own install needs the same.
+- **Husk tray cue reads as a thin yellow line (owner's screenshot, 2026-12-16). Not fixed.** The strip "HUSKS: drag
+  one onto the battlefield" beside the husk tray (`Bridge.show_husk_tray_cue`) is stretched by its block's scale
+  (6 by 0.8) until the text is a line. Its size was never checked in the game (the code says so). Needs a live
+  look to size it; the owner was playing when it was found.
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.

@@ -134,7 +134,8 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
 2. In a new chat, ask Claude to play Malediction **with you in Tabletop Simulator**. (Without those words it may
    start a headless practice game against the built-in bot instead.) Say how you want it to play if you care:
    aggressive, careful, talkative, quiet.
-3. Claude shows a 6-digit pairing code. Type it into the mod's pairing panel.
+3. Claude shows a 6-digit pairing code. Type it into the mod's pairing panel. Claude sees the pairing by itself;
+   you do not have to go back to the chat.
 4. Pick the seekers and start the game. You are Red; the AI plays Blue.
 
 ## Other entry points

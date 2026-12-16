@@ -22,9 +22,10 @@ the end score nothing.
 
 ## Live TTS games
 - `start_mod_game` (CLI: `serve --mod`) makes you Blue in the player's TTS game. Its reply has a 6-digit pairing
-  code: write it in the chat and end your turn (they see no tool results). They turn the Rules engine on,
-  pick Clash vs Bot, Hard, and type it in TTS. A code works once, for 5 minutes; 5 wrong codes lock pairing until
-  the bridge restarts.
+  code: write it in the chat (they see no tool results), then call `wait_for_turn` in the same turn. It waits for
+  the pairing: do not ask the player to say when the code is typed. They turn the Rules engine on, pick Clash vs
+  Bot, Hard, and type it in TTS. While it says "not paired yet", call it again; if the code expired unused, end
+  your turn and ask. A code works once, for 5 minutes; 5 wrong codes lock pairing until the bridge restarts.
   `pair` gives a fresh code (it expired, or TTS reloaded and asks for one: re-pair, the game goes on).
 - `NOTICE:` lines at the top of a reply are the link's news: a new code, the mod connected or reconnected (after
   a reload unit codes may be renumbered: read the next view fresh), a new game replaced the old one, how long the
