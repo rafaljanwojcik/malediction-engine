@@ -4553,19 +4553,37 @@ function SpellsSwift._after_roll_window(context, on_done)
                 return
             end
             -- The second pass may run after the printed pass's prompt, outside any caller's pcall:
-            -- a throw is logged and the roll goes on with the printed pass's result, once.
+            -- a throw in the PASS's own work is logged and the roll goes on with the printed pass's
+            -- result, once. S258: only the pass is protected. A result it delivers inline is held
+            -- and handed back after the pcall, so a throw in the caller's continuation (resolve,
+            -- damage, callbacks) reaches the caller as it did before S257.
+            local inside = true
+            local held = nil
             local ok, err = pcall(function()
                 context._aar_pass = "any_seat"
                 context._aar_seat = other_seat
                 _check_timing_window_once("after_attack_roll", context, function(r2)
+                    if inside then
+                        held = { r2 }
+                        return
+                    end
                     hand_back(combine(r1, r2))
                 end)
             end)
+            inside = false
             if not ok then
                 if printToAll then
                     printToAll("[after_attack_roll] second pass failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
                 end
-                hand_back(r1)
+                if held then
+                    hand_back(combine(r1, held[1]))
+                else
+                    hand_back(r1)
+                end
+                return
+            end
+            if held then
+                hand_back(combine(r1, held[1]))
             end
         end)
         return combined
