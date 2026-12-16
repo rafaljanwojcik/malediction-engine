@@ -86,6 +86,11 @@ do
     ---turn comes back. Short, so a watched part is not held up by them.
     Lesson.VOICE_WATCH = { key = "lesson_watch", say = "Watch this part." }
     Lesson.VOICE_TURN = { key = "lesson_your_turn", say = "Your turn." }
+    ---Are those two lines spoken? Off since 2026-12-16 (owner's playtest:
+    ---said at every hand-over they sound odd). The banner, its colours and the
+    ---pointer's pulse carry the turn state; the steps' own narration and the
+    ---"the lesson answers this for you" lines are still spoken.
+    Lesson.VOICE_CUES = false
     ---How long a line is taken to last: its words at this pace, plus a pad.
     ---The game's one music player cannot say when a clip ends, so the next
     ---line waits this long (Lesson._play_voice).
@@ -302,6 +307,12 @@ do
 
     ---Reset the per-run state.
     function Lesson._reset_run()
+        -- The loading bar starts again with each run (and is hidden until
+        -- the next preparation paints it).
+        Lesson._load_pct = nil
+        if Lesson._set then -- not yet defined at the first call (file load)
+            Lesson._set("engineLessonLoad", "active", "false")
+        end
         Lesson.mode = nil -- "boot" | "ff" | "teach" | "end" | "failed"
         Lesson.chapter = nil
         Lesson.target = nil
@@ -2327,6 +2338,7 @@ do
     function Lesson._tick(dt)
         Lesson._tick_step(dt)
         Lesson._voice_tick(dt)
+        Lesson.paint_loading()
         Lesson.sync_turn(true)
     end
 
@@ -3023,7 +3035,8 @@ do
             }
         end
         local look = Lesson.TURN_LOOK.watch
-        local label = "WATCH"
+        -- The table being prepared is a wait, not something to watch.
+        local label = why == "setup" and "LOADING" or "WATCH"
         local text = Lesson.WATCH_TEXT[why] or Lesson.WATCH_TEXT.busy
         if why == "beats" and cur ~= nil then
             local k, n, follows = Lesson.watch_run(cur)
@@ -3079,7 +3092,7 @@ do
         local d = Lesson._auto_d
         if why == "auto" and d ~= nil then
             Lesson._play_voice(Lesson.auto_voice_key(Lesson.AUTO_NOTE[d.type] and d.type or "default"), "state")
-        else
+        elseif Lesson.VOICE_CUES then
             Lesson._play_voice(Lesson.VOICE_WATCH.key, "state")
         end
     end
@@ -3140,8 +3153,12 @@ do
                         -- Queued now (ahead of the step's own line), started
                         -- by the poll: taken back if the watch resumes first.
                         Lesson._turn_due = true
-                        Lesson._play_voice(Lesson.VOICE_TURN.key, "state", true)
-                        Lesson._turn_pushed = Lesson._vo_dropped
+                        if Lesson.VOICE_CUES then
+                            Lesson._play_voice(Lesson.VOICE_TURN.key, "state", true)
+                            Lesson._turn_pushed = Lesson._vo_dropped
+                        else
+                            Lesson._turn_pushed = nil
+                        end
                     end
                     Lesson.paint_input(cur and Lesson.input_of(cur) or nil)
                 end
@@ -3187,6 +3204,102 @@ do
         end
     end
 
+    -- The loading bar (owner, 2026-12-16: a jump to chapter 4 looked frozen).
+    -- A jump to a chapter plays the chapters before it by script: measured
+    -- at about 45 s for chapter 4 with only "Preparing the table" on screen.
+    -- The bar counts the scripted steps done of those to play.
+
+    ---Width of the bar's track (ui.lua, engineLessonLoad).
+    Lesson.LOAD_BAR_W = 264
+    ---The share of the bar the start takes (decks laid out) before step 1,
+    ---and how long that was measured to take.
+    Lesson.LOAD_BOOT_SHARE = 0.2
+    Lesson.LOAD_BOOT_S = 9
+    ---Seconds one unit of step weight is taken to last: a step still running
+    ---creeps the bar toward the next step at that pace.
+    Lesson.LOAD_UNIT_S = 1
+    ---A watched step's weight (it waits for the opponent's scripted moves).
+    Lesson.LOAD_WATCH_WEIGHT = 4
+
+    ---How much of the bar a scripted step takes: `load_weight` when the step
+    ---sets one (a long one: chapter 2's round 1), else by its kind.
+    function Lesson.load_weight(step)
+        if type(step) ~= "table" then
+            return 0
+        end
+        if type(step.load_weight) == "number" then
+            return step.load_weight
+        end
+        return step.watch and Lesson.LOAD_WATCH_WEIGHT or 1
+    end
+
+    ---How far the table preparation is, 0..1; nil when nothing is being
+    ---prepared (not boot / fast-forward).
+    ---@return number|nil
+    function Lesson.load_fraction()
+        local m = Lesson.mode
+        if not Lesson.on or (m ~= "boot" and m ~= "ff") then
+            return nil
+        end
+        local boot = Lesson.LOAD_BOOT_SHARE
+        if m == "boot" then
+            -- The clock runs while the decks are laid out: creep to the share.
+            return boot * math.min(1, (Lesson._clock or 0) / Lesson.LOAD_BOOT_S)
+        end
+        local target = Lesson.target or 0
+        local total, done, running = 0, 0, 0
+        for i = 0, target do
+            local ch = Lesson.CHAPTERS[i]
+            local steps = ch and ch.steps or {}
+            local n = #steps
+            if i == target then
+                n = math.min(n, math.max(0, (Lesson.target_step or 1) - 1))
+            end
+            for k = 1, n do
+                local w = Lesson.load_weight(steps[k])
+                total = total + w
+                if i < (Lesson.chapter or 0) or (i == Lesson.chapter and k < (Lesson.step_i or 1)) then
+                    done = done + w
+                elseif i == Lesson.chapter and k == Lesson.step_i then
+                    running = w
+                end
+            end
+        end
+        if total <= 0 then
+            return 1
+        end
+        local cur = Lesson._cur
+        local creep = 0
+        if cur and running > 0 then
+            creep = running * math.min(0.9, (cur.elapsed or 0) / (running * Lesson.LOAD_UNIT_S))
+        end
+        return boot + (1 - boot) * math.min(1, (done + creep) / total)
+    end
+
+    ---Show the loading bar at the current fraction, or hide it. It never
+    ---moves back within one preparation.
+    function Lesson.paint_loading()
+        local f = Lesson.load_fraction()
+        if f == nil then
+            if Lesson._load_pct ~= nil then
+                Lesson._load_pct = nil
+                Lesson._set("engineLessonLoad", "active", "false")
+            end
+            return
+        end
+        local pct = math.floor(math.max(0, math.min(1, f)) * 100 + 0.5)
+        local was = Lesson._load_pct
+        if was ~= nil and pct <= was then
+            return
+        end
+        Lesson._load_pct = pct
+        Lesson._set("engineLessonLoadFill", "width", tostring(math.max(2, math.floor(Lesson.LOAD_BAR_W * pct / 100))))
+        Lesson._set("engineLessonLoadText", "text", "Loading: " .. tostring(pct) .. "%")
+        if was == nil then
+            Lesson._set("engineLessonLoad", "active", "true")
+        end
+    end
+
     ---Paint the caption (the current step, or `text` over it) and the list.
     function Lesson.paint(text)
         local cur = Lesson._cur
@@ -3214,6 +3327,7 @@ do
         Lesson.paint_input(cur and Lesson.mode == "teach" and Lesson.input_of(cur) or nil)
         Lesson.paint_next()
         Lesson.paint_list()
+        Lesson.paint_loading()
         Lesson.sync_turn()
     end
 
