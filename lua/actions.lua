@@ -2210,11 +2210,15 @@ local _depth_epoch = 0
 local _depth_said = false
 
 ---Zero the attack-window depth (new game, load, activation start). Windows
----still open from before do not decrement afterwards.
+---still open from before do not decrement afterwards. The Divine Retribution
+---chain stop (Legacies) is zeroed with it.
 function Actions.reset_attack_window_depth()
     Actions._attack_window_depth = 0
     _depth_epoch = _depth_epoch + 1
     _depth_said = false
+    if Legacies and Legacies.reset_divine_retribution_chain then
+        Legacies.reset_divine_retribution_chain()
+    end
 end
 
 ---The single door for the three attack windows (attack_declared,
@@ -2226,6 +2230,23 @@ end
 ---@param on_done fun(result: table)|nil
 ---@return table|nil
 function Actions.open_attack_window(window_type, ctx, on_done)
+    -- S258 review: both `attack_declared` cards are "As an opponent declares"
+    -- (Rush of Salvation, Shifting Winds), so an attack on the attacker's own
+    -- side (a Tempest Scepter path ally, a redirect onto its own unit) opens no
+    -- declared window. The controller counts: Entrap the Mind's unit "is an
+    -- ally while using its actions and abilities" (`owner` is the controller).
+    -- The roll and hit windows stay open (Brewing Fate, Disembody: "an ally").
+    if window_type == "attack_declared" and type(ctx) == "table" then
+        local a = State.units[ctx.attacker_id]
+        local t = State.units[ctx.target_id]
+        if a and t and a.owner ~= nil and a.owner == t.owner then
+            local none = { responded = false }
+            if on_done then
+                on_done(none)
+            end
+            return none
+        end
+    end
     local depth = Actions._attack_window_depth or 0
     local cap = Actions.ATTACK_WINDOW_MAX_DEPTH or 8
     if depth >= cap then
@@ -2390,13 +2411,19 @@ end
 ---@param result table Combat.resolve_attack's result (mutated)
 ---@param stat_ctx table|nil the stat context (`retaliation = true` for one)
 ---@param on_done fun()
-function Actions.hit_scored_then(attacker_id, target_id, attack_type, result, stat_ctx, on_done)
+---@param extras table|nil S258 review: damage the caller adds after this window, for readers of the window
+---  (the agent view): `extra_damage` on every result (Smite's +5), `hit_extra` on a hit only (Wild Strike's +2)
+function Actions.hit_scored_then(attacker_id, target_id, attack_type, result, stat_ctx, on_done, extras)
     local rt = type(result) == "table" and result.result_type or nil
     if rt ~= "hit" and rt ~= "crit_hit" then
         on_done()
         return
     end
     local ctx = { attacker_id = attacker_id, target_id = target_id, attack_type = attack_type, result = result }
+    if type(extras) == "table" then
+        ctx.extra_damage = tonumber(extras.extra_damage)
+        ctx.hit_extra = tonumber(extras.hit_extra)
+    end
     _attack_window("hit_scored", ctx, function()
         if ctx.converted_to_graze and State.units[attacker_id] then
             result.result_type = "graze"

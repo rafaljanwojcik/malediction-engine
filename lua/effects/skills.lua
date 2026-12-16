@@ -1431,6 +1431,8 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
             opts = opts,
             finish = finish,
         }
+        -- S258 review: the extras ride on the hit window so its readers (the agent view) see the real figure.
+        local extras = { extra_damage = opts.bonus, hit_extra = opts.hit_bonus }
         Actions.hit_scored_then(unit_id, target_id, attack_type, result, nil, function()
             local dealt = false
             local function deal(extra)
@@ -1459,7 +1461,7 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
             else
                 deal(nil)
             end
-        end)
+        end, extras)
     end
 
     local function roll()

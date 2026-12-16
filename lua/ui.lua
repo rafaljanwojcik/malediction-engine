@@ -9796,6 +9796,9 @@ function UI_Decision._show_swift_reaction(d)
         trigger_label = attacker .. " hit " .. target
         local dmg = trigger.result and tonumber(trigger.result.damage)
         if dmg then
+            -- S258: a skill attack's extra damage is added after this window (Smite's +5,
+            -- Wild Strike's +2 on a hit); the context carries it so the figure shown is what lands
+            dmg = dmg + (tonumber(trigger.extra_damage) or 0) + (tonumber(trigger.hit_extra) or 0)
             trigger_label = trigger_label .. " for " .. tostring(dmg)
         end
     elseif window_type == "action_resolved" then

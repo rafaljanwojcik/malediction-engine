@@ -531,7 +531,7 @@ movement effects.)" Code: `APSkills.DEFINITIONS["Demand Spell"]`, `APSkills.dema
 `spec/s205_demand_spell_spec.lua`, `spec/s205_heavy_spec.lua` and `spec/s205_helena_bot_spec.lua`.
 - **Demand Spell is a skill attack, melee only** ("performs a melee attack"): a target Helena could melee now, never
   a shot (`APSkills.skill_attack_type` kind `"melee"`). Like Feign Opening and Discharge Spell it does not use up the
-  unit's attack action and opens no declaration window (no skill attack does).
+  unit's attack action. Since S258 it opens the declaration window, as every skill attack does.
 - **The defender's owner answers after the roll is final and before any damage step** ("Before resolving damage"):
   after the after-the-roll swifts (Brutal Outburst), before Knockback's push and before the damage pipeline's
   prevention prompts (Distract, Protection, Andravon's Protection), which then see the total. Every result deals
@@ -1334,9 +1334,9 @@ The owner's answers to the open rule questions (they were in `docs/TODO.md`). Bu
   delegated ruling 30's "does NOT open" half (`docs/reference/game_rules.md` 6.6). A ranged free attack that provokes
   free hits is declared first, then the free hits (rules 6.3). Spellbreaker: a redirected shot that hits still cancels
   the spell (builder's reading: the card says "On a hit", the attack hit). The engine's `undeclared` option is gone.
-  Not yet built: the attacks built on their own roll (the AP skill attacks such as Wild Strike, Smite, Onslaught,
-  Sweep, Overwhelm, Bombardment and Spirit Master's, Trial of Stone, Rebounding Throw, Divine Retribution's attack,
-  Tempest Scepter's path attacks) open no attack window of the defender's at all.
+  Built in S258 for the attacks built on their own roll (the AP skill attacks, Trial of Stone, Rebounding Throw,
+  Divine Retribution's attack, Tempest Scepter's path attacks): each opens the three windows
+  (`spec/s258_*_attack_windows_spec.lua`).
 - **Fortune's Favor and Brewing Fate are offered to the attacker's seat too** (the cards say "After a player makes an
   attack roll"; before, only the defender's seat was asked). Order: the defender's seat first, then the attacker's
   seat, each once per roll; the attacker's seat is not asked when the defender's cast cancelled the attack, when a
@@ -1351,6 +1351,65 @@ The owner's answers to the open rule questions (they were in `docs/TODO.md`). Bu
 - **Warana and Break the Striga ask a Spell Immune defender** (see "Owner rulings built 2026-12-12 (spells)").
 - **Duplicate's "no copy left" line stays public**, and **Warding Insight's top-or-bottom placement stays public**.
   Confirmed as built; no code change.
+
+#### Built on the owner's behalf while he was away (2026-12-16), for his review
+
+Calls made in S258 and its review where the texts were silent or only implied the answer. Each is code he can
+overrule; the open questions are marked.
+- **Skill-attack bonus damage follows the damage to a Rush of Salvation absorber; riders naming "the defender" stay
+  with the defender.** Rush of Salvation: "... it absorbs the damage that would be dealt to the defender." Smite's
+  "deals 5 extra damage" is part of that damage. Overwhelm: "If the defender is of this unit's rank or lower, exhaust
+  the defender."; Bombardment: "On a hit, it deals 3 damage to each other unit within 3 inches of the defender." --
+  the defender is exhausted / the centre, not the absorber. After a Shifting Winds redirect the new target is the
+  defender. Code: `_run_skill_attack` (`lua/effects/skills.lua`); spec: `spec/s258_skill_attack_windows_spec.lua` W2,
+  R1-R3.
+- **Onslaught and Sweep are separate attacks, each with its own windows; Bombardment's splash is not an attack.**
+  Onslaught: "up to three separate melee attacks"; Sweep: "two separate melee attacks". Spec: s258 skill M1, M3.
+- **Wild Strike's +2 is read after the hit window.** "On a hit, this attack deals 2 extra damage." A Disembody graze
+  ("treat that hit as a graze") gets none. Spec: s258 skill W5 (Wild Strike).
+- **Rebounding Throw: the item returns even if the target leaves during a window; a redirect keeps the +2 POW and the
+  6 inches are not re-checked.** "After resolving the attack, return the equipped item to its owner's hand."; FAQ p23
+  (Shifting Winds: range and LoS not re-checked). Spec: `spec/s258_spell_attack_windows_spec.lua` RT3, RT6, RT7.
+- **Trial of Stone: damage absorbed by Rush of Salvation counts as damage dealt** ("The owner of the unit that dealt
+  the highest damage draws a card"; extends FAQ p24). Spec: s258 spell TS2.
+- **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows;
+  its path damage stays tagged relic damage, so a fully prevented path attack does not trigger Divine Retribution.
+  *Open question.* Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
+- **Divine Retribution's attack still fires no on_attack_resolved** (so no Tempest Scepter path attacks, Hit and Run
+  or Cleave from it; Hit and Run is offered at the removal instead, S176). *Open question.*
+- **The relic penalty for a relic carrier defeated while controlled by Entrap the Mind is charged to the real owner**
+  (rules 11: "Owner loses 10 mastery"; FAQ: a controlled unit is "just an ally"), as the Entrap entry above says.
+  *For the owner to confirm.* Code: `combat.lua` (`_entrapped_true_owner or owner`).
+- **"As an opponent declares" cards are not offered on a same-owner attack** (Rush of Salvation, Shifting Winds; a
+  Tempest Scepter path ally, a redirect onto the attacker's own unit). The roll window (Brewing Fate: "After a player
+  makes an attack roll") and the hit window (Disembody: "As a hit is scored against an ally") stay open. The
+  controller counts for an Entrap the Mind unit ("it is an ally while using its actions and abilities"), so an
+  attack between it and its controller's units opens no declared window. Code: `Actions.open_attack_window`; spec:
+  `spec/s258_review_fixes_spec.lua` SO1-SO3.
+- **Safety nets, not rules.** (1) The reaction nesting stop: `Actions.ATTACK_WINDOW_MAX_DEPTH = 8` attack windows open
+  inside each other; past it the window is not opened and one line is printed per chain ("Reaction chain too deep
+  (N): no further reactions are offered for this attack."). (2) The Divine Retribution chain stop:
+  `Legacies.DIVINE_RETRIBUTION_MAX_CHAIN = 6` answers chained from one attack; past it no further attack is offered,
+  one line per chain ("Divine Retribution: the chain of answers is too long (N), so no further attack is offered.").
+  Both counters are zeroed by State.init (new game, load), Actions.reset and an activation start; neither is saved.
+  Specs: `spec/s258_reaction_depth_spec.lua`, `spec/s258_review_fixes_spec.lua` DR1-DR9. Every way an attack can
+  cause another, and what bounds it:
+
+  | Loop | Bound |
+  |---|---|
+  | Rush of Salvation run -> Overwatch shot on the runner -> Rush ... | Rush cards in hand; Overwatch exhausts; the depth stop |
+  | Hit and Run move -> Overwatch | Overwatch exhausts |
+  | Cleave (a kill gives a free attack) | one kill per link |
+  | Counterattack / Riposte | a retaliation fires on_retaliation_resolved, never answered in turn |
+  | Tempest Scepter path attacks | they fire no on_attack_resolved (no new path) |
+  | Trial of Stone | two swings, one answer each |
+  | Feign Opening | one retaliation, one attack |
+  | Fang of the Damned, Spellbreaker, Bloodboil, Arcane Mirroring, Echo of Sarstan, Retribution, Brewing Fate, Fortune's Favor, Shifting Winds, Disembody | one per trigger, or a card each |
+  | Divine Retribution <-> Divine Retribution (both seats, Phasing or another full prevention; also through a Counterattack / Riposte retaliation) | only the dice; now the chain stop |
+- **Still open, not built:** whether the real owner's Overwatch or Counterattack may hit its own Entrap-controlled
+  unit (only engagement free hits are blocked); whether an engaged unit using Rebounding Throw draws ranged free hits;
+  Overwhelm exhausts only on a hit, though its text has no hit condition (existing); Bombardment with a Rush absorber:
+  the absorber is "another unit within 3 inches of the defender" and also takes the 3 splash.
 
 ## Design calls
 

@@ -628,7 +628,7 @@ PROMPT_HELP = {
     "deploy_equip_target": "choose the unit that receives the item",
     # round 13b (engine S160, review10d X6): the attachment swap's two pickers
     "deploy_swap_source": "attachment swap: choose the first unit (its items and relics are listed), or cancel",
-    "deploy_swap_target": "attachment swap: choose the unit that swaps with it, or cancel",
+    "deploy_swap_target": "attachment swap: choose the ally that takes the one attachment (no free slot: it gives one of the same kind back), or cancel",
     "relic_claim": "a unit at a husk claims a relic: choose which relic (texts below); the relic gives 10 "
     "mastery and its effect; 'claim deck' takes the top of the relic deck unseen; a husk gives one claim only",
     # review9 B11: FAQ CHAOTIC IMPULSE "do I still need to spend echo to play it? A: Yes."

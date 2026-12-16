@@ -172,6 +172,10 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **A thrown error inside Trial of Stone leaves the cast unfinished (found 2026-12-16, not built).** If an engine
+  error is thrown in the damage, outcome or defeat step of either swing, the spell's callback never runs and the
+  game waits. It needs an engine error first; no rule is wrong. Give the resolver the same guard the skill attacks
+  have (`_guarded` in `lua/effects/skills.lua`).
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
   animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
   Repeated by the owner on 2026-12-14: a sound and an animation per effect type (channels, swifts, attacks, charges
@@ -258,13 +262,9 @@ on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
 
-### Built on 2026-12-12, not yet on the Workshop
+### Open from the 2026-12-12 round
 
-The owner's answers of 2026-12-10 and the player reports of 2026-12-12 are built (decisions.md, the three sections
-dated 2026-12-12). Open from that round:
 - **Charge aid (player idea):** show the swept band of a charge and name the unit that blocks it. Not built.
-- **Connector text:** `scripts/agent_bridge/core.py` still describes `deploy_swap_target` as "choose the unit that
-  swaps with it"; reword with the next connector release.
 - **The standard deck list the agent reads** is the seat's deck as it stood at the start, so a box deck altered by
   hand before the start is shown as altered.
 

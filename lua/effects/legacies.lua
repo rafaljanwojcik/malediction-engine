@@ -3330,6 +3330,78 @@ Legacies._handlers["Caldera's Fist"] = Legacies._register_calderas_fist
 --           ATTACK tail does not, so an entry pushed here would simply sit
 --           there.
 --     A two-button HUD prompt is ~8 lines of UI and gets the rules right.
+--
+--     S258 review (a safety net, not a rule; the owner's worry about endless
+--     reaction loops): two seats holding it, two Phasing units and a graze
+--     each time answered each other forever. Each offer resolves INSIDE the
+--     attack it answers (it hangs on that attack's damage continuations), so
+--     `_divine_retribution_chain` counts the offers open right now: +1 when one
+--     is enqueued, -1 at its `finish`. Past DIVINE_RETRIBUTION_MAX_CHAIN no
+--     further attack is offered, with one line per chain. Not saved; zeroed
+--     with the attack-window depth (State.init, Actions.reset, activation
+--     start); an offer still open across a reset does not decrement afterwards.
+Legacies.DIVINE_RETRIBUTION_MAX_CHAIN = 6
+Legacies._divine_retribution_chain = 0
+local _dr_epoch = 0
+local _dr_said = false
+
+---Zero the Divine Retribution chain (Actions.reset_attack_window_depth calls it).
+function Legacies.reset_divine_retribution_chain()
+    Legacies._divine_retribution_chain = 0
+    _dr_epoch = _dr_epoch + 1
+    _dr_said = false
+end
+
+---Open one link of the chain: a release function, or nil (and the line, once per chain) past the cap.
+---@return fun()|nil
+local function _dr_chain_open()
+    local n = (Legacies._divine_retribution_chain or 0) + 1
+    if n > (Legacies.DIVINE_RETRIBUTION_MAX_CHAIN or 6) then
+        if not _dr_said then
+            -- (a stop with no open link is a chain of its own: nothing would clear the flag)
+            _dr_said = n > 1
+            if printToAll then
+                printToAll(
+                    "Divine Retribution: the chain of answers is too long ("
+                        .. tostring(n)
+                        .. "), so no further attack is offered.",
+                    { r = 1, g = 0.7, b = 0.4 }
+                )
+            end
+        end
+        return nil
+    end
+    Legacies._divine_retribution_chain = n
+    local epoch = _dr_epoch
+    local open = true
+    return function()
+        if not open then
+            return
+        end
+        open = false
+        if epoch == _dr_epoch then
+            Legacies._divine_retribution_chain = math.max(0, (Legacies._divine_retribution_chain or 1) - 1)
+            if Legacies._divine_retribution_chain == 0 then
+                _dr_said = false
+            end
+        end
+    end
+end
+
+---`fn` with the link released if it throws (the throw goes on as before).
+---@param release fun()
+---@param fn fun(choice: any)
+---@return fun(choice: any)
+local function _dr_release_on_throw(release, fn)
+    return function(choice)
+        local ok, err = pcall(fn, choice)
+        if not ok then
+            release()
+            error(err, 0)
+        end
+    end
+end
+
 function Legacies._register_divine_retribution(player_key)
     Events.on("on_damage_prevented", function(data)
         -- Only attack damage
@@ -3395,7 +3467,14 @@ function Legacies._register_divine_retribution(player_key)
             -- the former case would raise a SECOND action prompt over the
             -- tail's own.
             local raise_returned = false
+            -- S258 review: the chain stop (see DIVINE_RETRIBUTION_MAX_CHAIN).
+            local release = _dr_chain_open()
+            if not release then
+                done()
+                return
+            end
             local finish = _one_shot(function()
+                release()
                 done()
                 if raise_returned then
                     _resume_owning_flow(had_activation, owner_at_raise)
@@ -3433,7 +3512,7 @@ function Legacies._register_divine_retribution(player_key)
                 on_refused = function()
                     finish()
                 end,
-                callback = function(choice)
+                callback = _dr_release_on_throw(release, function(choice)
                     if not choice or not choice.attack then
                         finish()
                         return
@@ -3662,7 +3741,7 @@ function Legacies._register_divine_retribution(player_key)
                             finish()
                         end)
                     end)
-                end,
+                end),
             })
             raise_returned = true
         end
@@ -9111,6 +9190,7 @@ Legacies._handlers["Salvage the Flesh"] = Legacies._register_salvage_the_flesh
 -- =========================================================
 
 function Legacies.reset()
+    Legacies.reset_divine_retribution_chain()
     Legacies._chain_sources = {}
     Legacies._entrap_restores = {}
     Legacies._last_wail_active = false

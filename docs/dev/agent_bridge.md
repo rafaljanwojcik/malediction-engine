@@ -2358,6 +2358,10 @@ choices; no bot behaviour changed.
   renders both. The row's `text` no longer repeats it.
 - **The brief's "hit windows" list:** `attack_declared` and `after_attack_roll` carry no damage (not rolled / not
   scored); only `hit_scored` carries `result` (a hit or a critical hit; the graze path opens no hit window).
+  *S258 review: since S258 the three windows open for every attack (skill, card and legacy attacks too; no declared
+  window on a same-owner attack). A skill attack's `hit_scored` also carries `extra_damage` (on every result) and
+  `hit_extra` (a hit only), the damage added after the window; `AB.prompt_stakes` and `AB.attack_window_result` add
+  them (Smite at die 19: "hit for 10; as a graze 8").*
 - **Warding Insight was hand-gated, not unclassified:** its trigger is a played spell and the placement is seen at
   a table; it is now public in words, never the card (s154 J8 amended).
 
