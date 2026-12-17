@@ -13,7 +13,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   the same fix from its author.
 - The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
   official mod's version of 11 November 2026 (Fury and Dread).
-- Last Workshop upload: 2026-12-16 at 20:05, built from main `3408565` (stamp `3408565a2`). Everything merged up to
+- Last Workshop upload: 2026-12-17 at 00:31, built from main `b711cb6` (stamp `b711cb697`). The connector's
+  GitHub release for it is v0.2.2. Everything merged up to
   that commit is on the Workshop. Each upload's change note is on the item's Steam page; uploads follow
   `docs/dev/workshop_release.md`.
 - The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
@@ -79,6 +80,20 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 
 ## Connector (the Hard opponent)
 
+- **Text faults seen by the agent in the test game of 2026-12-17 (headless, two seats, Sigrith 40 to Auric 33 in
+  round 5). Not reproduced or fixed yet.**
+  - Knockback prompt after a Wild Strike hit: the event line said "hit, damage=5", the prompt said
+    "pending_damage 3" and "AT STAKE: ... damage 3". The unit lost 5 (the +2 of a hit is added after the prompt).
+  - After a Counterattack: "AFTER YOUR retaliation_offer ANSWER: E5 hp 13 -> 13 (unchanged)" while the event was
+    "hit, damage=5" and the unit went to 8.
+  - Caldera's Fist that destroys Horned Helmet: the line said "this attack deals 2 extra damage (6 -> 8)" and the
+    target lost 7 (the destroyed helmet's own bonus leaves with it; the figure does not say so).
+  - Call to Arms, "equip the item to which ally?": the prompt does not name the revealed item.
+  - Round-1 echo: the head line said "echo 4" before Call to Arms, the reply said "ECHO 3 -> 2 (spent 1)".
+  - Hit and Run's move after a kill was labelled "GRANT Valorous Command".
+  - "BEST SHOTS: ... no unit of yours that can move can still act" while a unit that could move had not activated.
+  - A move stopped for leaving a husk does not show the exposure at the destination until it is sent with "!".
+  - Divine Retribution prompt: "answer the damage your unit took" when all of it was prevented.
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
