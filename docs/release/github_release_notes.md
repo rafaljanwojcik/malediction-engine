@@ -1,9 +1,28 @@
-# GitHub release notes (v0.2.1, 2026-12-16; v0.2.0 was published 2026-12-11, v0.1.0 on 2026-12-07)
+# GitHub release notes (v0.2.2, 2026-12-17; v0.2.1 was published 2026-12-16, v0.2.0 on 2026-12-11, v0.1.0 on 2026-12-07)
 
 Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 `malediction.mcpb` lets Claude play Blue against you in the Malediction + Rules Engine mod for Tabletop Simulator
 (Steam Workshop item 3850136294). It is one file: no terminal, Python or git.
+
+## New in v0.2.2
+
+Built for the Workshop update of 17 December 2026. Claude is told more, and more accurately, about what is
+happening at the table:
+
+- It is told when the built-in bot had to take one of its decisions, when a discard was forced on it, and when a
+  unit was healed.
+- A planned move that would step away from a husk it is holding now stops and asks first.
+- "Move toward" no longer walks into a dead end when no route exists.
+- It finds attack positions it used to miss behind terrain, and compares a shot with a charge by the chance to
+  kill.
+- Prompts show the damage a skill attack will really deal, the die that stands after Fortune's Favor, and what is
+  at stake when Reaper's Edge meets Everlasting Heart.
+- The end-of-game text says when mastery was checked.
+
+The mod itself now lets the defender react to every attack (see the Workshop change note). If you installed an
+earlier version, install this file the same way; it replaces the old one. Older versions still work with the
+updated game, without the improvements above.
 
 ## New in v0.2.1
 
