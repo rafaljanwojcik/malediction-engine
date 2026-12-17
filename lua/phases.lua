@@ -7797,6 +7797,15 @@ function Phases._prompt_relic_swap(uid, relic_name, opts)
                     if State.units[uid] then
                         State.units[uid].relic_card_guid = new_card_guid
                     end
+                    -- S262: the table cue for the trade (a gold glow on the unit, no
+                    -- mastery text: a trade pays none). The `transfer` equip above
+                    -- fires nothing for a relic, so the cue is asked for here.
+                    -- Cosmetic and read-only; pcall'd, and absent in a build
+                    -- without lua/cues.lua (the bot-match harness).
+                    local cues = rawget(_G, "Cues")
+                    if type(cues) == "table" and type(cues.relic_taken) == "function" then
+                        pcall(cues.relic_taken, uid)
+                    end
 
                     local refill_name = Endgame and Endgame.draw_from_relic_deck and Endgame.draw_from_relic_deck()
                     if refill_name then

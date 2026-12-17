@@ -40,6 +40,7 @@ debug_overlay.lua
 hud_compat.lua
 loading.lua
 ui.lua
+cues.lua
 setup.lua
 setup_compat.lua
 test_harness.lua

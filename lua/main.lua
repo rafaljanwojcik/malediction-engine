@@ -186,6 +186,12 @@ function onLoad(saved_data)
     if engine_on and Lesson and Lesson.after_load and type(loaded) == "table" then
         pcall(Lesson.after_load, loaded.lesson)
     end
+    -- S262: the table cues switch back; a cue text a save kept destroyed, a
+    -- standee saved mid-glow given its old lines. Not gated on the engine: a
+    -- leftover text goes either way.
+    if Cues and Cues.after_load then
+        pcall(Cues.after_load, type(loaded) == "table" and loaded.cues or nil)
+    end
 
     -- Recompute hot-seat mode from the LIVE seat map, and do it HERE -- after
     -- both State.init() and State.deserialize() have had their say. Neither of
@@ -853,6 +859,14 @@ function onSave()
         local ok_l, lf = pcall(Lesson.save_fields)
         if ok_l and type(lf) == "table" then
             data.lesson = lf
+        end
+    end
+    -- S262: the table cues switch when off, and a standee's lines a glow is
+    -- drawing over at this instant (Cues.save_fields); nil = nothing to keep.
+    if Cues and Cues.save_fields then
+        local ok_c, cf = pcall(Cues.save_fields)
+        if ok_c and type(cf) == "table" then
+            data.cues = cf
         end
     end
     -- S99: State.encode_save is JSON.encode with the terrain outlines' text

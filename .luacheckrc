@@ -112,6 +112,8 @@ globals = {
     "Pointer",
     -- S244: lua/lesson.lua (+ lua/lessons/*.lua), the scripted lessons.
     "Lesson",
+    -- S262: lua/cues.lua, the table cues (glows, rising numbers, the HUD count).
+    "Cues",
     -- S154 (agent connector S-C): lua/agent_view.lua, the agent seat's view, options and journal.
     "AgentView",
     -- S156 (agent connector S-D): lua/agent_link.lua, the mod's link to the agent bridge.
@@ -155,6 +157,8 @@ globals = {
     "onRelicsToggle",
     -- S32 Stage C: the per-seat reaction-prompt switch on the engine HUD.
     "onSwiftPromptsToggle",
+    -- S262: the table cues switch on the engine HUD.
+    "onCuesToggle",
     -- S28 Stage E: the engineLegacies panel (legacy-granted abilities;
     -- today only Runefold Acquisition).
     "onLegacyBtn1Click",
