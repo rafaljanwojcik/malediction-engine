@@ -5068,13 +5068,14 @@ end
 
 ---S258 (owner, 2026-12-16: "any attack is an attack regardless if its granted"): a spell's own attack,
 ---from its declaration to its hit window, in a normal attack's order: the `attack_declared` window (Rush of
----Salvation, Shifting Winds), Penance, the die, the `after_attack_roll` windows (Brewing Fate, Fortune's
----Favor; then the attacker's after-roll step), the roll scored, the `hit_scored` window (Disembody).
+---Salvation, Shifting Winds), a ranged attack's free hits from the attacker's engaged enemies (S259), Penance,
+---the die, the `after_attack_roll` windows (Brewing Fate, Fortune's Favor; then the attacker's after-roll
+---step), the roll scored, the `hit_scored` window (Disembody).
 ---The shared helpers in actions.lua open the windows; with nothing castable each delivers inline.
 ---Exactly one of the three continuations runs, once:
 ---  k.hit(result, target_id, absorber_id) -- target_id after a redirect; absorber_id a Rush absorber or nil
----  k.gone() -- a unit left in a window (before the roll or after it): no attack result
----  k.self_defeated() -- the attacker's own Penance defeated it
+---  k.gone() -- a unit left in a window or during the free hits (the attacker still standing): no attack result
+---  k.self_defeated() -- the attacker was defeated before its roll: its own Penance, or (S259) a free hit
 ---`k.before_roll(target_id)` (optional) runs once the target is final, before Penance and the die.
 ---@param attacker_id string
 ---@param target_id string
@@ -5095,11 +5096,7 @@ local function _spell_attack(attacker_id, target_id, attack_type, kind, roll_ctx
     end
     local hit, gone, self_defeated = once(k.hit), once(k.gone), once(k.self_defeated)
 
-    local function after_declared(tid, absorber_id)
-        if not State.units[attacker_id] or not State.units[tid] then
-            gone()
-            return
-        end
+    local function roll_part(tid, absorber_id)
         if k.before_roll then
             k.before_roll(tid)
         end
@@ -5142,6 +5139,35 @@ local function _spell_attack(attacker_id, target_id, attack_type, kind, roll_ctx
         end, function()
             self_defeated()
         end)
+    end
+
+    local function after_declared(tid, absorber_id)
+        if not State.units[attacker_id] or not State.units[tid] then
+            gone()
+            return
+        end
+        -- S259 (owner, 2026-12-17; FAQ p11 "Can units make ranged attacks while
+        -- engaged? A: Yes, provoking retaliation."): a RANGED attack by an engaged
+        -- unit gives each engaged enemy its free hit, after the declared window
+        -- and before Penance and the die (rules 6.3; the skill attacks' and
+        -- Overwatch's order), through the one mechanism. An attacker the free
+        -- hits defeat makes no attack: self_defeated (FAQ REBOUNDING THROW:
+        -- defeated "before resolving that attack ... A: No." -- the item is not
+        -- returned); a target gone meanwhile: gone. A melee attack provokes
+        -- nothing (ranged_free_hits_then calls on at once).
+        if attack_type == "ranged" and Actions and Actions.ranged_free_hits_then then
+            Actions.ranged_free_hits_then(attacker_id, attack_type, tid, function()
+                roll_part(tid, absorber_id)
+            end, function()
+                if State.units[attacker_id] then
+                    gone()
+                else
+                    self_defeated()
+                end
+            end, "attacker defeated by a free hit")
+            return
+        end
+        roll_part(tid, absorber_id)
     end
 
     if Actions and Actions.attack_declared_then then
@@ -5523,7 +5549,8 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
     -- target owner's reaction windows (_spell_attack): the declared window
     -- (Rush of Salvation absorbs; Shifting Winds redirects it -- a ranged
     -- attack -- and the throw goes on against the new target, the 6 inches not
-    -- re-checked, FAQ p23), then Penance (S76, PN-1 / PN-4), the die, the
+    -- re-checked, FAQ p23), then (S259) an engaged thrower's free hits, then
+    -- Penance (S76, PN-1 / PN-4), the die, the
     -- after-roll windows, the hit window. The card returns the item "After
     -- resolving the attack", whoever it hit, so a redirect changes only the
     -- target.
@@ -5588,6 +5615,11 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
         -- S76 FM-4: the thrower's own Penance defeated it -- no throw. The +2 POW
         -- handler must not leak; the item is not returned (the defeat already
         -- discarded it); the cast happened, so nothing is refunded.
+        -- S259 (owner, 2026-12-17): the same for an engaged thrower a free hit
+        -- defeats before the throw (FAQ REBOUNDING THROW: "If a unit performing
+        -- an attack as the result of this spell is defeated before resolving
+        -- that attack (such as by suffering retaliation), can I still return the
+        -- item to my hand? A: No.").
         self_defeated = function()
             drop_pow()
             if resolver_done then

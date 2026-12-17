@@ -766,7 +766,9 @@ describe("S146 R3 -- Counterattack / Riposte answer the card attacks", function(
     )
 
     it("RT1. Rebounding Throw: a hit on a Counterattack unit within its reach is answered", function()
-        card_unit("xb", "player1", { 0, 1, 0 }, XBOW)
+        -- S259: the thrower stands engaged with rv, so rv's free hit lands first (4) and the answer after (4):
+        -- 30 health keeps the thrower standing for the item's return (before S259: no free hit, printed health).
+        card_unit("xb", "player1", { 0, 1, 0 }, XBOW, 30)
         card_unit("rv", "player2", { 1.6, 1, 0 }, REVENANT)
         local ok = EffectRegistry.equip_attachment("xb", "Horned Helmet", nil, { reason = "transfer" })
         assert.is_true(ok and true or false, "fixture: equipped")
@@ -1245,7 +1247,9 @@ describe("S146 fix round -- the minors", function()
     end)
 
     it("RT3. Rebounding Throw: a thrower the answer defeats loses the item (answer before the return)", function()
-        card_unit("xb", "player1", { 0, 1, 0 }, XBOW, 2)
+        -- S259: the thrower stands engaged with rv, so rv's free hit (4) lands before the throw: 6 health survives
+        -- it and falls to the answer (4) after the throw (before S259: 2 health, no free hit).
+        card_unit("xb", "player1", { 0, 1, 0 }, XBOW, 6)
         card_unit("rv", "player2", { 1.6, 1, 0 }, REVENANT)
         EffectRegistry.equip_attachment("xb", "Horned Helmet", nil, { reason = "transfer" })
         activate("xb")

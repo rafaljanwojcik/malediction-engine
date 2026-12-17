@@ -252,13 +252,12 @@ function Engagement.get_retaliators(acting_unit_id, action_type)
     -- there too (effects/templates.lua) and must keep its reach.
     local engaged = Engagement.get_engaged_enemies(acting_unit_id)
     -- S257 (owner, 2026-12-16): a unit controlled through Entrap the Mind
-    -- draws no free hit from its real owner's units.
-    local true_owner = unit and unit._entrapped_true_owner
-    if true_owner ~= nil and true_owner ~= unit.owner then
+    -- draws no free hit from its real owner's units (S259: the shared
+    -- State.is_real_owner_unit_of_controlled, also Overwatch / Counterattack).
+    if unit and unit._entrapped_true_owner ~= nil then
         local kept = {}
         for _, rid in ipairs(engaged) do
-            local r = State.units[rid]
-            if not (r and r.owner == true_owner) then
+            if not State.is_real_owner_unit_of_controlled(rid, unit) then
                 table.insert(kept, rid)
             end
         end

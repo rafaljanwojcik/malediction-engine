@@ -1357,11 +1357,19 @@ local _attack_trigger_checks = {
 ---not Ranged Only (S121: "This unit cannot perform melee attacks of any kind.").
 ---Split out in S125 so Divine Retribution's attack (legacies.lua) asks the
 ---same question the on_attack_resolved template asks.
+---S259 (owner, 2026-12-17): and the defender is not a unit of the real owner of
+---an attacker Entrap the Mind controls -- the real owner's units do not
+---Counterattack or Riposte their own unit. Every Counterattack / Riposte answer
+---asks here (the template below, Templates.answer_card_attack, Divine
+---Retribution's counter step, the agent view's exposure read).
 ---@param defender_id string
 ---@param attacker_id string
 ---@return boolean
 function Templates.retaliation_reaches(defender_id, attacker_id)
     if not (State.units[defender_id] and State.units[attacker_id]) then
+        return false
+    end
+    if State.is_real_owner_unit_of_controlled(defender_id, attacker_id) then
         return false
     end
     local range = Combat.retaliation_range(defender_id)
@@ -3773,6 +3781,8 @@ local function _overwatch_next(mover_owner)
             and not holder.exhausted
             and mover
             and mover.owner ~= holder.owner
+            -- S259: not its real owner's holder while Entrap the Mind controls it
+            and not State.is_real_owner_unit_of_controlled(holder, mover)
             and _overwatch_in_band(entry.holder_id, entry.mover_id)
         then
             _overwatch_prompt(entry.holder_id, entry.mover_id, mover_owner)
@@ -3922,7 +3932,14 @@ _overwatch_prompt = function(holder_id, mover_id, mover_owner)
             if type(entry) == "table" and h and m then
                 entry.context = Templates.overwatch_context(holder_id, mover_id)
             end
-            if not h or h.exhausted or not m or m.owner == h.owner or not _overwatch_in_band(holder_id, mover_id) then
+            if
+                not h
+                or h.exhausted
+                or not m
+                or m.owner == h.owner
+                or State.is_real_owner_unit_of_controlled(h, m) -- S259
+                or not _overwatch_in_band(holder_id, mover_id)
+            then
                 -- G1: the drain's silent-drop path (state.lua:893) fires neither
                 -- on_refused nor the callback, so chain back HERE or the mover's
                 -- flow is stranded -- the same freeze this conversion closes.
@@ -4133,6 +4150,12 @@ local function _create_overwatch_handler(effect)
         end
         local mover = State.units[data.unit_id]
         if not mover or mover.owner == holder.owner then
+            return
+        end
+        -- S259 (owner, 2026-12-17): the real owner's units do not Overwatch
+        -- their own unit while Entrap the Mind controls it. The same test at
+        -- _overwatch_next and at the prompt's revalidate.
+        if State.is_real_owner_unit_of_controlled(holder, mover) then
             return
         end
         -- Did the mover end nearby or within the holder's RNG?

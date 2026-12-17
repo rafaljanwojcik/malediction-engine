@@ -2121,7 +2121,12 @@ end
 ---at once. NOT the reactive free attacks (Actions._resolve_free_attack: Cleave,
 ---Overwatch, the reactive charge) -- ruling SA-b, s76_f2_spec. S138 (owner
 ---ruling): the spell- and skill-granted and mirrored attacks
----(Actions.execute_granted_attack) DO route through here now.
+---(Actions.execute_granted_attack) DO route through here now. S125 / S206: an
+---engaged holder's ranged Overwatch shot and a Spellbreaker Hunter's ranged
+---attack do too (effects/templates.lua), after their declared window. S259
+---(owner, 2026-12-17): so does a spell's own ranged attack (effects/spells.lua
+---`_spell_attack`: Rebounding Throw), after its declared window; a thrower the
+---free hits defeat makes no throw.
 ---@param unit_id string the attacker
 ---@param attack_type string "melee"|"ranged"
 ---@param target_id string|nil the defender the attack will roll against

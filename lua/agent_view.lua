@@ -13173,6 +13173,32 @@ do
                     o.text = "(does nothing: " .. miss .. ")" .. (o.text and (" " .. o.text) or "")
                 end
             end
+            -- S259 (owner, 2026-12-17): Rebounding Throw's thrower (slot 1, told by the slot walk's own prompt: the
+            -- context carries no slot index) draws its engaged enemies' free hits before the throw (FAQ p11), and a
+            -- thrower they defeat does not throw and its item is not returned (FAQ REBOUNDING THROW). The
+            -- provoking-skill rows' shape (AB.menu_warnings).
+            local rt_def = ctx.card_name == "Rebounding Throw"
+                and Spells
+                and Spells.DEFINITIONS
+                and Spells.DEFINITIONS["Rebounding Throw"]
+            local rt_slot1 = rt_def and type(rt_def.target_slots) == "table" and rt_def.target_slots[1]
+            if rt_slot1 and ctx.prompt ~= nil and ctx.prompt == rt_slot1.prompt then
+                for _, o in ipairs(out) do
+                    local tid = o.target and AB.uid_of(o.target)
+                    local okf, fh = false, nil
+                    if tid and State.units[tid] then
+                        okf, fh = pcall(AB.free_hit_fact, tid, "ranged_attack")
+                    end
+                    if okf and fh then
+                        local ft = fh.text .. "; a thrower defeated first does not throw and its item is not returned"
+                        o.text = ft .. (o.text and ("; " .. o.text) or "")
+                        if fh.kill > 0 then
+                            o.stops = o.stops or {}
+                            o.stops[#o.stops + 1] = { text = ft, kind = "free_hit" }
+                        end
+                    end
+                end
+            end
         end
         if d and d.type == "dreadful_command" then
             -- round 11 (review8 B9): each ally by its code, with what its one granted action can do from where it
@@ -20496,7 +20522,13 @@ do
         local ok, err = pcall(function()
             for _, hid in ipairs(all_ids()) do
                 local h = State.units[hid]
-                if hid ~= uid and h.owner ~= u.owner and not h.exhausted then
+                -- S259: not the real owner's holder of a unit Entrap the Mind controls (the handler's own test)
+                if
+                    hid ~= uid
+                    and h.owner ~= u.owner
+                    and not h.exhausted
+                    and not State.is_real_owner_unit_of_controlled(h, u)
+                then
                     local okh, has = pcall(EffectRegistry.has_skill, hid, "Overwatch")
                     if okh and has then
                         local inb = Movement.is_within(hid, uid, 1)

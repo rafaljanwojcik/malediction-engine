@@ -426,10 +426,12 @@ end)
 
 -- =========================================================================
 describe("S76 FM -- Penance on a SPELL attack (effects/spells.lua)", function()
-    local function cast_board(ally_health)
+    ---`tg_x`: the target's x (default 2, engaged with pb -- Trial of Stone's melee). S259: a Rebounding Throw by
+    ---an ENGAGED thrower now draws the target's free hit first, so the throw tests stand the target 4" off.
+    local function cast_board(ally_health, tg_x)
         card_unit("pb", "player1", { 0, 1, 0 }, RAIDER, ally_health)
         card_unit("cst", "player1", { 0, 1, -12 }, RAIDER)
-        card_unit("tg", "player2", { 2, 1, 0 }, RAIDER)
+        card_unit("tg", "player2", { tg_x or 2, 1, 0 }, RAIDER)
         equip("pb", SCOURGE)
         activate("cst")
         State.players.player1.echo = 30
@@ -508,7 +510,7 @@ describe("S76 FM -- Penance on a SPELL attack (effects/spells.lua)", function()
     end)
 
     it("SP4. Rebounding Throw: a Penance self-kill -- no throw, the +2 POW handler removed (FM-4)", function()
-        cast_board(2)
+        cast_board(2, 4)
         table.insert(State.players.player1.hand, "Rebounding Throw")
         auto({ { card_name = "2" } })
         Spells.play_spell("player1", "Rebounding Throw", { "pb", "tg", SCOURGE })
@@ -521,7 +523,7 @@ describe("S76 FM -- Penance on a SPELL attack (effects/spells.lua)", function()
     end)
 
     it("SP5. Rebounding Throw: 1 paid -> 1 extra on the throw", function()
-        cast_board()
+        cast_board(nil, 4)
         table.insert(State.players.player1.hand, "Rebounding Throw")
         auto({ { card_name = "1" } })
         Spells.play_spell("player1", "Rebounding Throw", { "pb", "tg", SCOURGE })

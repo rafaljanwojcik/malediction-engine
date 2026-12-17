@@ -2529,7 +2529,9 @@ describe("Phase 2E-1", function()
             assert.is_true(State.units["ow_target"].exhausted)
         end)
 
-        it("does not exhaust on graze", function()
+        -- S259 (owner, 2026-12-17): Overwhelm exhausts on every result, a graze included (the card names no
+        -- result). Was "does not exhaust on graze"; spec/s259_rulings_1217_spec.lua OW1 / OW2.
+        it("exhausts on a graze too", function()
             Combat._die_override = 2
             CARD_DB["OW_User2"] = { card_type = "unit", rank = "elite", echo_cost = 3 }
             CARD_DB["OW_Target2"] = { card_type = "unit", rank = "basic", echo_cost = 2 }
@@ -2549,8 +2551,12 @@ describe("Phase 2E-1", function()
             })
             activate(uid)
 
-            APSkills.use_skill(uid, "Overwhelm", { "ow_target" }, function() end)
-            assert.is_false(State.units["ow_target"].exhausted)
+            local res = nil
+            APSkills.use_skill(uid, "Overwhelm", { "ow_target" }, function(r)
+                res = r
+            end)
+            assert.are.equal("graze", res and res.result_type, "fixture: a graze")
+            assert.is_true(State.units["ow_target"].exhausted)
         end)
 
         it("does not exhaust higher-rank defender", function()
