@@ -9,8 +9,9 @@
 --   F3  Caldera's Fist destroying the ATTACKER's Horned Helmet: the [OPP] line said "deals 2 extra damage (6 -> 8)"
 --       and the target lost 7. The destroyed item's own Power 1 leaves with it (July 2026 FAQ p24-25, WILL OF THE
 --       FORGE: "does the increase in [POW] or damage still apply? A: No."; effects/legacies.lua recomputes it).
---   F4  Call to Arms' "equip the item to which ally?" names no item: none is revealed yet (the resolver reveals after
---       the last slot), and the prompt now says so.
+--   F4  Call to Arms' "equip the item to which ally?" named no item. S261 (amended): the card now reveals FIRST and
+--       asks after (spec/s261_call_to_arms_order_spec.lua), so both prompts name the revealed item and its text; the
+--       S260 line ("no item is revealed yet") described the old blind order and is gone.
 --   F6  Hit and Run's free move after a kill was labelled with the last grant card in the lines (Valorous Command).
 --   F7  BEST SHOTS said "no unit of yours that can move can still act" while one that could move had not activated:
 --       a Totem read first took the mobile unit's slot (`mobile and best or still`).
@@ -307,35 +308,46 @@ describe("S260 F3: Caldera's Fist names the damage that lands", function()
 end)
 
 -- =========================================================================
-describe("S260 F4: Call to Arms' prompts say the item is not revealed yet", function()
+describe("S260 F4 (amended S261): Call to Arms' prompts name the revealed item", function()
     before_each(fresh)
     after_each(teardown)
 
-    it("F4. the mode prompt and the ally prompt both say no item is revealed yet", function()
-        card_unit("c", "player1", { 0, 1, 0 }, RAIDER)
-        card_unit("b", "player1", { 6, 1, 0 }, RAIDER)
-        card_unit("e", "player2", { 30, 1, 0 }, RAIDER)
-        State.players.player1.hand = { CALL }
-        activate("c")
-        Phases._action_spell("player1", CALL, nil)
-        local pd = State.pending_decision
-        assert.is_table(pd, "PRECONDITION: the mode prompt")
-        assert.are.equal("action_select_spell_slot_mode", pd.type)
-        local AV = view("player1")
-        local info1 = text_of(AV.prompt_info({ pk = "player1", kind = "decision", decision = pd }, pd, pd.context, {}))
-        State.resolve_decision({ card_name = "play" })
-        local pd2 = State.pending_decision
-        assert.is_table(pd2, "PRECONDITION: the ally prompt")
-        assert.are.equal("action_select_spell_target", pd2.type)
-        assert.are.equal(Spells.DEFINITIONS[CALL].target_slots[2].prompt, pd2.context.prompt)
-        local info2 =
-            text_of(AV.prompt_info({ pk = "player1", kind = "decision", decision = pd2 }, pd2, pd2.context, {}))
-        for _, s in ipairs({ info1, info2 }) do
-            assert.truthy(s:find("CALL TO ARMS: no item is revealed yet", 1, true), s)
+    it(
+        "F4. the mode prompt and the ally prompt both name the item, with its text; nothing says 'not revealed'",
+        function()
+            local BOOTS = "Scout's Boots"
+            card_unit("c", "player1", { 0, 1, 0 }, RAIDER)
+            card_unit("b", "player1", { 6, 1, 0 }, RAIDER)
+            card_unit("e", "player2", { 30, 1, 0 }, RAIDER)
+            State.players.player1.hand = { CALL }
+            State.players.player1.deck = { "Healing Light", BOOTS, "Healing Light" }
+            activate("c")
+            Phases._action_spell("player1", CALL, nil)
+            local pd = State.pending_decision
+            assert.is_table(pd, "PRECONDITION: the mode prompt")
+            assert.are.equal("action_select_spell_slot_mode", pd.type)
+            local AV = view("player1")
+            local info1 =
+                text_of(AV.prompt_info({ pk = "player1", kind = "decision", decision = pd }, pd, pd.context, {}))
+            State.resolve_decision({ card_name = "play" })
+            local pd2 = State.pending_decision
+            assert.is_table(pd2, "PRECONDITION: the ally prompt")
+            assert.are.equal("action_select_spell_target", pd2.type)
+            assert.truthy(pd2.context.prompt:find(BOOTS, 1, true), pd2.context.prompt)
+            local info2 =
+                text_of(AV.prompt_info({ pk = "player1", kind = "decision", decision = pd2 }, pd2, pd2.context, {}))
+            local text = CARD_DB[BOOTS].ability_text
+            for _, s in ipairs({ info1, info2 }) do
+                assert.truthy(s:find("CALL TO ARMS: revealed " .. BOOTS, 1, true), s)
+                if type(text) == "string" and text ~= "" then
+                    assert.truthy(s:find(text, 1, true), s)
+                end
+                assert.falsy(s:find("not revealed", 1, true) or s:find("no item is revealed yet", 1, true), s)
+            end
+            -- the reveal is a read: the deck holds every card until the answer
+            assert.are.equal(3, #State.players.player1.deck)
         end
-        -- what the text says is so: the deck still holds every card (nothing revealed or taken)
-        assert.are.equal(3, #State.players.player1.deck)
-    end)
+    )
 end)
 
 -- =========================================================================

@@ -477,6 +477,28 @@ describe("S260 RG -- a throw inside Rebounding Throw's attack ends the cast once
         assert.are.equal(12 - 6, State.units.d.health, "the throw landed: " .. s)
     end)
 
+    it("RG8. the cleanup hands back (a held-defeat release settling at once) and the cast's tail throws", function()
+        -- TG10's rule, inside the cleanup: the release settles synchronously, so the hand-back -- and the cast's own
+        -- tail -- runs inside the guard's pcall(cleanup). A throw there is the tail's, not the cleanup's: it reaches
+        -- the caller, and is not printed as "its cleanup failed too".
+        board()
+        dice({ 19 })
+        throw_on(EffectRegistry, "unequip_attachment", 1)
+        local tails = 0
+        local ok, perr = pcall(function()
+            Spells.play_spell("player1", THROW, { "x", "d", BOOTS }, function()
+                tails = tails + 1
+                error(BOOM .. " (tail)")
+            end)
+        end)
+        local s = chat()
+        assert.are.equal(1, tails, "PRECONDITION: the cast handed back: " .. s)
+        assert.is_true(reported("Rebounding Throw"), "PRECONDITION: the return's throw was caught: " .. s)
+        assert.is_false(ok, "the tail's own throw reaches the caller: " .. s)
+        assert.is_truthy(tostring(perr):find("(tail)", 1, true), tostring(perr))
+        assert.is_falsy(s:find("its cleanup failed too", 1, true), s)
+    end)
+
     it("RG7. the item's return throws after a deferred Counterattack answer (its own stack)", function()
         board()
         -- The answer step stands in for a prompt (a Counterattack's retaliation offer): its `after` runs later,
@@ -522,4 +544,278 @@ describe("S260 RG -- a throw inside Rebounding Throw's attack ends the cast once
         assert.is_true(reported("Rebounding Throw"), s)
         assert.are.equal(0, pow_left(), s)
     end)
+end)
+
+-- =========================================================================
+-- SU. S261 (S260 review): the guards that matter only once a step runs on a stack of its own
+-- =========================================================================
+--
+-- The tests above throw on the same stack as the first guarded `hit`, so a guard further down the chain is never
+-- the one that catches. Here each step is reached from a SUSPENSION first -- a `damage_about_to_be_dealt` window
+-- (Ward of Valcaris in the damaged unit's owner's hand, passed through State.resolve_decision), an async defeat, or
+-- a deferred Counterattack / Riposte answer -- so only the guard at that step stands between the throw and a cast
+-- that never ends.
+
+local WARD = "Ward of Valcaris" -- swift, damage_about_to_be_dealt, allies
+
+describe("S261 SU -- a throw after a suspension still ends the cast once", function()
+    local function trial_board(x_health, d_health)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER, x_health)
+        card_unit("d", "player2", { 1.6, 1, 0 }, RAIDER, d_health)
+        State.players.player1.echo = 10
+        State.players.player2.echo = 10
+        State.players.player1.hand = { TRIAL }
+        State.players.player2.hand = {}
+        activate("x")
+    end
+
+    local function throw_board(d_health)
+        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("d", "player2", { 4, 1, 0 }, RAIDER, d_health)
+        assert.is_true(EffectRegistry.equip_attachment("x", BOOTS, nil, { reason = "transfer" }) and true or false)
+        State.players.player1.echo = 10
+        State.players.player2.echo = 10
+        State.players.player1.hand = { THROW }
+        State.players.player2.hand = {}
+        activate("x")
+    end
+
+    ---Pass every prompt until the damage window on `pk`'s seat is up (returns true), or nothing is pending.
+    local function to_ward_window(pk)
+        for _ = 1, 40 do
+            local pd = State.pending_decision
+            if not pd then
+                return false
+            end
+            local w = pd.type == "swift_reaction" and pd.context and pd.context.window_type
+            if w == "damage_about_to_be_dealt" and pd.player_key == pk then
+                return true
+            end
+            State.resolve_decision(nil)
+        end
+        return false
+    end
+
+    local function pass_all()
+        drive(function()
+            return nil
+        end)
+    end
+
+    ---`Templates.answer_card_attack`'s `nth` call keeps its `after` for the test to run (the others go through).
+    local function defer_answer(nth)
+        local real = Templates.answer_card_attack
+        local calls = 0
+        local box = {}
+        Templates.answer_card_attack = function(a, d, r, after)
+            calls = calls + 1
+            if calls == nth then
+                box.after = after
+                return
+            end
+            return real(a, d, r, after)
+        end
+        restores[#restores + 1] = function()
+            Templates.answer_card_attack = real
+        end
+        return box
+    end
+
+    it("SU1. Trial: the ally's damage waits on Blue's Ward window; then the defeat check throws", function()
+        trial_board()
+        State.players.player2.hand = { WARD }
+        dice({ 19, 19 })
+        local got, err = cast("player1", TRIAL, { "x", "d" })
+        assert.is_nil(err, tostring(err))
+        assert.is_true(to_ward_window("player2"), "precondition: Blue's damage window is up: " .. chat())
+        assert.are.equal(0, #got, "precondition: the cast waits on the window")
+        throw_on(Combat, "check_defeat", 1)
+        pass_all()
+        local s = chat()
+        assert_settled(got, nil, s)
+        assert.is_true(reported("Trial of Stone"), s)
+    end)
+
+    it("SU2. Trial: the ally's damage waits on Blue's Ward window; then the defender's answer throws", function()
+        trial_board()
+        State.players.player2.hand = { WARD }
+        dice({ 19, 19 })
+        local got = cast("player1", TRIAL, { "x", "d" })
+        assert.is_true(to_ward_window("player2"), chat())
+        throw_on(Templates, "answer_card_attack", 1)
+        pass_all()
+        local s = chat()
+        assert_settled(got, nil, s)
+        assert.is_true(reported("Trial of Stone"), s)
+        assert.are.equal(12, State.units.x.health, "no swing back after the throw: " .. s)
+    end)
+
+    it("SU3. Trial: the swing back's damage waits on Red's Ward window; then its answer throws", function()
+        trial_board()
+        State.players.player1.hand = { TRIAL, WARD }
+        dice({ 19, 19 })
+        local got = cast("player1", TRIAL, { "x", "d" })
+        assert.is_true(to_ward_window("player1"), chat())
+        assert.are.equal(12 - 4, State.units.d.health, "precondition: the ally's swing landed")
+        throw_on(Templates, "answer_card_attack", 1)
+        pass_all()
+        local s = chat()
+        assert_settled(got, nil, s)
+        assert.is_true(reported("Trial of Stone"), s)
+    end)
+
+    it("SU4. Trial: the defender's defeat completes later (async); then the next step throws", function()
+        trial_board(nil, 3)
+        dice({ 19, 19 })
+        local later = nil
+        local real_pd = Combat.process_defeat
+        Combat.process_defeat = function(uid, killer, on_done)
+            return real_pd(uid, killer, function()
+                later = on_done
+            end)
+        end
+        restores[#restores + 1] = function()
+            Combat.process_defeat = real_pd
+        end
+        local got = cast("player1", TRIAL, { "x", "d" })
+        pass_all()
+        assert.is_function(later, "precondition: the defeat's completion was held: " .. chat())
+        assert.are.equal(0, #got, "precondition: the cast waits on the defeat")
+        throw_on(Templates, "answer_card_attack", 1)
+        local ok, perr = pcall(later)
+        local s = chat()
+        assert_settled(got, (not ok) and tostring(perr) or nil, s)
+        assert.is_true(reported("Trial of Stone"), s)
+    end)
+
+    it("SU5. Trial: the defender's answer is deferred; then the swing back (its `after`) throws", function()
+        trial_board()
+        dice({ 19, 19 })
+        local box = defer_answer(1)
+        local got = cast("player1", TRIAL, { "x", "d" })
+        assert.is_function(box.after, "precondition: the answer was deferred: " .. chat())
+        assert.are.equal(0, #got)
+        throw_on(Combat, "has_melee_stats", 1)
+        local ok, perr = pcall(box.after)
+        local s = chat()
+        assert_settled(got, (not ok) and tostring(perr) or nil, s)
+        assert.is_true(reported("Trial of Stone"), s)
+        assert.are.equal(12, State.units.x.health, "no swing back: " .. s)
+    end)
+
+    it(
+        "SU6. Trial: the ally's answer to the swing back is deferred; then the comparison (its `after`) throws",
+        function()
+            trial_board()
+            dice({ 19, 19 })
+            local box = defer_answer(2)
+            local got = cast("player1", TRIAL, { "x", "d" })
+            assert.is_function(box.after, "precondition: the second answer was deferred: " .. chat())
+            assert.are.equal(0, #got)
+            throw_on(Combat, "fire_attack_outcome", 1)
+            local ok, perr = pcall(box.after)
+            local s = chat()
+            assert_settled(got, (not ok) and tostring(perr) or nil, s)
+            assert.is_true(reported("Trial of Stone"), s)
+        end
+    )
+
+    it(
+        "SU7. Trial: after one caught throw, a continuation run later does nothing (the swing back never comes)",
+        function()
+            trial_board()
+            dice({ 19, 19 })
+            -- the defender's answer keeps its `after` (the swing back) and then throws: caught, the cast ends
+            local real = Templates.answer_card_attack
+            local kept = nil
+            Templates.answer_card_attack = function(a_id, d_id, res, after)
+                if not kept then
+                    kept = after
+                    error(BOOM .. " (answer)")
+                end
+                return real(a_id, d_id, res, after)
+            end
+            restores[#restores + 1] = function()
+                Templates.answer_card_attack = real
+            end
+            local got, err = cast("player1", TRIAL, { "x", "d" })
+            assert.is_nil(err, tostring(err))
+            assert.are.equal(1, #got, "the throw ended the cast: " .. chat())
+            assert.is_function(kept)
+            -- a second, stale continuation: it must not swing (nor throw: the cast is over)
+            local ok, perr = pcall(kept)
+            local s = chat()
+            assert.is_true(ok, tostring(perr))
+            assert.is_nil(State.pending_decision, s)
+            assert.are.equal(12, State.units.x.health, "the swing back never came: " .. s)
+            assert.are.equal(1, #got, s)
+        end
+    )
+
+    it("SU8. Rebounding Throw: the throw's damage waits on Blue's Ward window; then its outcome throws", function()
+        throw_board()
+        State.players.player2.hand = { WARD }
+        dice({ 19 })
+        local got = cast("player1", THROW, { "x", "d", BOOTS })
+        assert.is_true(to_ward_window("player2"), "precondition: Blue's damage window is up: " .. chat())
+        assert.are.equal(0, #got)
+        throw_on(Combat, "fire_attack_outcome", 1)
+        pass_all()
+        local s = chat()
+        assert_settled(got, nil, s)
+        assert.is_true(reported("Rebounding Throw"), s)
+    end)
+
+    it("SU9. Rebounding Throw: the target's defeat completes later (async); then the outcome throws", function()
+        throw_board(3)
+        dice({ 19 })
+        local later = nil
+        local real_pd = Combat.process_defeat
+        Combat.process_defeat = function(uid, killer, on_done)
+            return real_pd(uid, killer, function()
+                later = on_done
+            end)
+        end
+        restores[#restores + 1] = function()
+            Combat.process_defeat = real_pd
+        end
+        local got = cast("player1", THROW, { "x", "d", BOOTS })
+        pass_all()
+        assert.is_function(later, "precondition: the defeat's completion was held: " .. chat())
+        assert.are.equal(0, #got)
+        throw_on(Combat, "fire_attack_outcome", 1)
+        local ok, perr = pcall(later)
+        local s = chat()
+        assert_settled(got, (not ok) and tostring(perr) or nil, s)
+        assert.is_true(reported("Rebounding Throw"), s)
+    end)
+
+    it(
+        "SU10. Rebounding Throw: a throw under the HP-defeat hold hands back only once the release has settled",
+        function()
+            throw_board()
+            dice({ 19 })
+            throw_on(EffectRegistry, "unequip_attachment", 1)
+            -- the release's settle completes later (a Persist prompt would): its `done` is kept
+            local real_rel = EffectRegistry.release_hp_defeats
+            local settled_later = nil
+            EffectRegistry.release_hp_defeats = function(done)
+                return real_rel(function()
+                    settled_later = done
+                end)
+            end
+            restores[#restores + 1] = function()
+                EffectRegistry.release_hp_defeats = real_rel
+            end
+            local got, err = cast("player1", THROW, { "x", "d", BOOTS })
+            assert.is_nil(err, tostring(err))
+            local s = chat()
+            assert.is_true(reported("Rebounding Throw"), s)
+            assert.are.equal(0, EffectRegistry._hp_hold or 0, "the hold is released: " .. s)
+            assert.are.equal(0, #got, "the cast waits on the release's settle: " .. s)
+            assert.is_function(settled_later, s)
+            settled_later()
+            assert_settled(got, nil, chat())
+        end
+    )
 end)

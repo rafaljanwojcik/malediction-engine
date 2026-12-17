@@ -3689,6 +3689,9 @@ function Legacies._register_divine_retribution(player_key)
                                                     attack_result = result.result_type,
                                                     attack = result,
                                                     no_attack_resolved = true,
+                                                    -- S261 review: melee or ranged as chosen above (Caldera's
+                                                    -- Fist recounts a destroyed item's bonus with it, FAQ p25).
+                                                    attack_type = attack_type,
                                                 },
                                             }, function()
                                                 post_damage()

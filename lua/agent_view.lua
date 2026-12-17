@@ -17168,12 +17168,36 @@ do
             and type(ctx) == "table"
             and ctx.card_name == "Call to Arms"
         then
-            -- S260 (fault 4): Call to Arms reveals at its resolution (effects/spells.lua "call_to_arms"), after
-            -- every slot: no item is revealed while these prompts are up, so none can be named
-            out[#out + 1] = "CALL TO ARMS: no item is revealed yet: when the spell resolves (after the last of its "
-                .. "prompts) cards are revealed one at a time from the top of your deck until the first item, which "
-                .. "is then equipped free to the ally you pick or added to your hand, as the mode says (the other "
-                .. "revealed cards are put back)"
+            -- S261 (owner rule fault, 2026-12-17): Call to Arms reveals FIRST, then asks (effects/spells.lua
+            -- "call_to_arms"): both prompts are raised after the reveal, so the item is named -- with its text, so the
+            -- seat can judge "play it or keep it" and which ally wants it. (Replaces S260 fault 4's "no item is
+            -- revealed yet", which described the old blind order.)
+            local revealed_item = ctx.revealed_item or ctx.equip_aid_item
+            if type(revealed_item) == "string" then
+                local cd = CARD_DB[revealed_item] or {}
+                local text = cd.ability_text or cd.text
+                local line = "CALL TO ARMS: revealed "
+                    .. revealed_item
+                    .. " ("
+                    .. tostring(cd.card_type == "attachment" and "item" or cd.card_type or "?")
+                    .. ", "
+                    .. cost_of(revealed_item)
+                    .. ")"
+                if type(text) == "string" and text ~= "" then
+                    line = line .. ': "' .. text .. '"'
+                end
+                if ty == "action_select_spell_slot_mode" then
+                    line = line
+                        .. ". play = equip it free to one of your allies that may take it (not engaged, not Clumsy, a "
+                        .. "free item slot; the next prompt lists them); hand = add it to your hand. The other revealed "
+                        .. "cards are shuffled back into your deck either way"
+                else
+                    line = line
+                        .. ". The listed allies are the ones that may take it (not engaged, not Clumsy, a "
+                        .. "free item slot)"
+                end
+                out[#out + 1] = line
+            end
         end
         if ty == "setup_bid" then
             out[#out + 1] = 'RULES 3.7: "Players bid to choose EITHER their deployment zone OR initiative for round 1. '
@@ -21609,8 +21633,13 @@ do
                 end
             end
         end
+        -- S261 (S260 review): a tie along the line goes by unit id, as the engine's path sort does
+        -- (legacies.lua _register_tempest_scepter); without it Lua's sort permutes level units
         table.sort(hits, function(p, q)
-            return p[2] < q[2]
+            if p[2] ~= q[2] then
+                return p[2] < q[2]
+            end
+            return p[1] < q[1]
         end)
         local out = {}
         for _, h in ipairs(hits) do

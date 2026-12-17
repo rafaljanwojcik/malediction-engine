@@ -1213,6 +1213,41 @@ describe("S259 TS -- a Tempest Scepter path attack is attack damage", function()
             end)
         end
 
+        -- S261 (S260 review): the agent view's line (AgentView.tempest_line) breaks a tie along the line the engine's
+        -- way, by unit id (legacies.lua's path sort), so units level on the line (five: Lua's sort permutes equal keys
+        -- from four up) read in the order they are attacked whatever order they were created in.
+        local made_orders = { { "c", "b", "a", "e", "d" }, { "a", "b", "c", "d", "e" }, { "e", "d", "c", "b", "a" } }
+        for _, made in ipairs(made_orders) do
+            it(
+                "TS8c. five units level along the line, made "
+                    .. table.concat(made)
+                    .. ": the agent's line is "
+                    .. "the engine's order, by unit id",
+                function()
+                    die(19)
+                    card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, BIG)
+                    local z = { a = 0.4, b = 0.2, c = 0, d = -0.2, e = -0.4 }
+                    for _, id in ipairs(made) do
+                        card_unit(id, "player2", { 4, 1, z[id] }, RAIDER, BIG)
+                    end
+                    card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+                    local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+                    assert(ok, tostring(why))
+                    activate("pb")
+                    dofile("lua/agent_view.lua")
+                    local AV = AgentView
+                    AV.C.me = "player1"
+                    local line = AV.tempest_line("pb", "en")
+                    rawset(_G, "AgentView", nil)
+                    assert.are.same({ "a", "b", "c", "d", "e" }, line)
+                    local order = rolled_order()
+                    shoot()
+                    drive(pass)
+                    assert.are.same(line, order, chat())
+                end
+            )
+        end
+
         for _, ids in ipairs({ { "a", "b" }, { "b", "a" } }) do
             it(
                 "TS9. near "

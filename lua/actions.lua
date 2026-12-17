@@ -1672,9 +1672,11 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 Combat.apply_damage(damage_absorber_id, absorb, {
                                     source = "attack",
                                     source_unit_id = attacker_id,
+                                    -- S261: + attack_type (Caldera's Fist's recompute, FAQ p25), as the defender's hit
                                     source_context = {
                                         attack_result = result.result_type,
                                         attack = result,
+                                        attack_type = attack_type,
                                         absorbed = true,
                                         absorbed_for = target_id,
                                     },
@@ -2829,7 +2831,13 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                         Actions.apply_attack_damage(unit_id, target_id, k.absorber_id, result, {
                             source = "attack",
                             source_unit_id = unit_id,
-                            source_context = { attack_result = result.result_type, attack = result },
+                            -- S261: + attack_type (Caldera's Fist's recompute, FAQ p25),
+                            -- as perform_attack passes it
+                            source_context = {
+                                attack_result = result.result_type,
+                                attack = result,
+                                attack_type = attack_type,
+                            },
                         }, _post_damage)
                     end)
                 end)
@@ -3325,7 +3333,13 @@ local function _granted_action_attack_declared(unit_id, target_id, attack_type, 
                             Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                 source = "attack",
                                 source_unit_id = unit_id,
-                                source_context = { attack_result = result.result_type, attack = result },
+                                -- S261: + attack_type (Caldera's Fist's recompute, FAQ p25),
+                                -- as perform_attack passes it
+                                source_context = {
+                                    attack_result = result.result_type,
+                                    attack = result,
+                                    attack_type = attack_type,
+                                },
                             }, _post_damage)
                         end)
                     end)
@@ -4432,7 +4446,13 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                         Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                             source = "attack",
                                             source_unit_id = unit_id,
-                                            source_context = { attack_result = result.result_type, attack = result },
+                                            -- S261: + attack_type (Caldera's Fist's recompute, FAQ p25),
+                                            -- as perform_attack passes it
+                                            source_context = {
+                                                attack_result = result.result_type,
+                                                attack = result,
+                                                attack_type = attack_type,
+                                            },
                                         }, _post_damage)
                                     end)
                                 end)

@@ -1256,7 +1256,8 @@ end
 ---absorbed_by)`.
 ---@param after fun(absorber_defeated: boolean|nil, absorber_nearby: boolean|nil, absorbed_by: string|nil)
 ---@param absorber_id string|nil
-local function _apply_skill_attack_damage(attacker_id, target_id, amount, result, after, absorber_id)
+---@param attack_type string "melee"|"ranged" (S261: the damage's source_context and the pre-damage event carry it)
+local function _apply_skill_attack_damage(attacker_id, target_id, amount, result, after, absorber_id, attack_type)
     State.clear_undo()
     -- S99 F3: a skill attack had no chat line (live: Smite defeated its target
     -- and the chat showed only the die). `amount` carries the skill's bonus.
@@ -1273,7 +1274,9 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
         Actions.apply_attack_damage(attacker_id, target_id, absorber_id, { damage = amount }, {
             source = "attack",
             source_unit_id = attacker_id,
-            source_context = { attack_result = result.result_type, attack = result },
+            -- S261: + attack_type, for Caldera's Fist's recompute of a destroyed item's POW (FAQ p25), as
+            -- Actions.perform_attack passes it
+            source_context = { attack_result = result.result_type, attack = result, attack_type = attack_type },
         }, after)
     end
     -- S113: the pre-damage window every other attack path opens (perform_attack,
@@ -1284,7 +1287,8 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
         Actions.fire_pre_damage({
             attacker_id = attacker_id,
             target_id = target_id,
-            attack_type = result.attack_type,
+            -- S261: the attack's type (Combat.resolve_attack's result has no `attack_type`: this was always nil)
+            attack_type = attack_type,
             result = result,
             -- S260 (fault 1): the damage this hit lands, the skill's extra included (Wild Strike's +2, Smite's +5
             -- are added to `amount`, not to result.damage): Knockback's prompt reads it as its pending damage
@@ -1459,7 +1463,7 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
                 end
                 _apply_skill_attack_damage(unit_id, target_id, amount, result, function(ad, an, ab)
                     _skill_attack_tail(a, ad, an, ab)
-                end, absorber_id)
+                end, absorber_id, attack_type)
             end
             if opts.before_damage then
                 opts.before_damage(result, deal)

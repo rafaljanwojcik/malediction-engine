@@ -1449,6 +1449,29 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
   it (built in S121); the real owner cannot cast a channel spell during the controller's paused activation. The
   unit stays its real owner's card throughout. No code change.
 
+#### Built with the rulings of 2026-12-17 (S260, S261)
+
+- **Call to Arms reveals first, then asks.** Card: "Reveal one card at a time from the top of your deck until you
+  reveal an item. You may play it without spending echo or add it to your hand. Shuffle the rest of the cards
+  revealed this way into your deck." Before, the caster chose play or hand and the ally before anything was
+  revealed. Now: the reveal (public), then "play <item> or add it to your hand", then "equip <item> to which ally?"
+  with only the allies that may carry that item (FAQ: not an engaged unit). No legal bearer: the item goes to the
+  hand with no question. A cancel no longer undoes the cast (the questions come after it is paid): a declined
+  question ends in the hand. A reload with a question open takes the hand branch and shuffles. If the deck changed
+  while a question was open, the reveal runs again. The Hard bot's planned bearer is matched by
+  `ctx.equip_aid_item` (the one bot.lua change; its play is as before). Spec: `spec/s261_call_to_arms_order_spec.lua`.
+- **Tempest Scepter's path units are attacked nearest first**, ties by unit id (it was table order). The order
+  matters since a path attack can draw a lethal answer onto the bearer. Spec: s259 TS8, TS8b, TS9.
+- **Caldera's Fist's recount knows the attack type on every attack path** (free, granted, Fang, skill, absorbed,
+  retaliation, Divine Retribution's): a destroyed Hunter's Bow's Ranged Expert +1 now leaves with it there too
+  (FAQ WILL OF THE FORGE). Spec: `spec/s261_caldera_attack_type_spec.lua`.
+- **The Knockback prompt after a skill attack shows the damage that lands** (Wild Strike's +2, Smite's +5
+  included); the push still comes before the damage. The built-in bot reads the same figure, so it no longer
+  pushes a unit the hit will defeat.
+- **Trial of Stone, Rebounding Throw and Call to Arms survive an engine error mid-cast**: one "[Engine] <spell>
+  failed" line, what the cast holds is released, and the game goes on (`_spell_attack_guard`,
+  `lua/effects/spells.lua`). Spec: `spec/s260_trial_of_stone_guard_spec.lua`.
+
 ## Design calls
 
 At the table:
