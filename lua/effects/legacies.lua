@@ -7573,7 +7573,20 @@ function Legacies._register_tempest_scepter(player_key)
                                     -- skills.lua's _apply_skill_attack_damage). Without it
                                     -- Phasing ("whenever a graze is scored against this
                                     -- unit") and Distract ("a hit would be scored") never
-                                    -- saw this attack. `source` stays "relic" (unchanged).
+                                    -- saw this attack.
+                                    -- S259 (owner ruling 2026-12-17, "it's a regular attack"):
+                                    -- `source = "attack"` (was "relic"), so every reader of
+                                    -- attack damage reads a path attack as any ranged attack:
+                                    -- Retribution / Echo of Sarstan (the path unit's seat),
+                                    -- Divine Retribution on a full prevention, Caldera's Fist,
+                                    -- Spell Immunity's bonus question, Hit and Run. With the
+                                    -- shape Actions.perform_attack's ranged arm passes:
+                                    -- `attack_type` (Caldera's Fist recomputes POW by it), and
+                                    -- `no_attack_resolved` -- a path attack fires no
+                                    -- on_attack_resolved (see _post_damage), so Hit and Run
+                                    -- must not count its kill on `result._hr_kills` (read
+                                    -- only in that drain) but offer the move after the
+                                    -- defeat, as for Divine Retribution's attack (S176).
                                     -- S258: the hit window (Disembody) first; then the damage,
                                     -- a Rush of Salvation absorber taking all of it.
                                     Actions.hit_scored_then(attacker_id, tid, "ranged", result, nil, function()
@@ -7582,9 +7595,14 @@ function Legacies._register_tempest_scepter(player_key)
                                             return
                                         end
                                         Actions.apply_attack_damage(attacker_id, tid, absorber_id, result, {
-                                            source = "relic",
+                                            source = "attack",
                                             source_unit_id = attacker_id,
-                                            source_context = { attack_result = result.result_type, attack = result },
+                                            source_context = {
+                                                attack_result = result.result_type,
+                                                attack = result,
+                                                attack_type = "ranged",
+                                                no_attack_resolved = true,
+                                            },
                                         }, function()
                                             _post_damage()
                                         end)
