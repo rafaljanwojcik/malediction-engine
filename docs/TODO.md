@@ -15,8 +15,7 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   official mod's version of 11 November 2026 (Fury and Dread).
 - Last Workshop upload: 2026-12-17 at 00:31, built from main `b711cb6` (stamp `b711cb697`). The connector's
   GitHub release for it is v0.2.2. Everything merged up to
-  that commit is on the Workshop. Merged since and not uploaded: the owner's rulings of 2026-12-17 (Rebounding
-  Throw's free hits, Overwhelm, Bombardment's runner, Entrap the Mind reactions; decisions.md). Each upload's change note is on the item's Steam page; uploads follow
+  that commit is on the Workshop. Each upload's change note is on the item's Steam page; uploads follow
   `docs/dev/workshop_release.md`.
 - The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
   2026-12-07: the DECK IMPORTER button opens the New Importer tiles, and an unnamed sideboard pile is not counted
@@ -81,20 +80,6 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
 
 ## Connector (the Hard opponent)
 
-- **Text faults seen by the agent in the test game of 2026-12-17 (headless, two seats, Sigrith 40 to Auric 33 in
-  round 5). Not reproduced or fixed yet.**
-  - Knockback prompt after a Wild Strike hit: the event line said "hit, damage=5", the prompt said
-    "pending_damage 3" and "AT STAKE: ... damage 3". The unit lost 5 (the +2 of a hit is added after the prompt).
-  - After a Counterattack: "AFTER YOUR retaliation_offer ANSWER: E5 hp 13 -> 13 (unchanged)" while the event was
-    "hit, damage=5" and the unit went to 8.
-  - Caldera's Fist that destroys Horned Helmet: the line said "this attack deals 2 extra damage (6 -> 8)" and the
-    target lost 7 (the destroyed helmet's own bonus leaves with it; the figure does not say so).
-  - Call to Arms, "equip the item to which ally?": the prompt does not name the revealed item.
-  - Round-1 echo: the head line said "echo 4" before Call to Arms, the reply said "ECHO 3 -> 2 (spent 1)".
-  - Hit and Run's move after a kill was labelled "GRANT Valorous Command".
-  - "BEST SHOTS: ... no unit of yours that can move can still act" while a unit that could move had not activated.
-  - A move stopped for leaving a husk does not show the exposure at the destination until it is sent with "!".
-  - Divine Retribution prompt: "answer the damage your unit took" when all of it was prevented.
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
@@ -188,16 +173,6 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-- **Owner's call awaited: is Tempest Scepter's path damage attack damage? (asked 2026-12-17.)** Each path attack is
-  an attack with its own roll and reaction windows, but its damage is tagged `relic`, not `attack`
-  (`lua/effects/legacies.lua`). So the cards that read attack damage do not see it: Retribution, Echo of Sarstan,
-  Caldera's Fist, Divine Retribution (a fully prevented path attack), Hit and Run on a kill, and the Spell Immunity
-  question for a "next attack" bonus. Tagging it `attack` would switch all of these on for path attacks.
-
-- **A thrown error inside Trial of Stone leaves the cast unfinished (found 2026-12-16, not built).** If an engine
-  error is thrown in the damage, outcome or defeat step of either swing, the spell's callback never runs and the
-  game waits. It needs an engine error first; no rule is wrong. Give the resolver the same guard the skill attacks
-  have (`_guarded` in `lua/effects/skills.lua`).
 - **Visual and sound cues for effects and actions (owner's idea, 2026-12-13). Not built.** Damage numbers, small
   animations and sound effects on the table for different effects and actions, like the ones added in the shorts.
   Repeated by the owner on 2026-12-14: a sound and an animation per effect type (channels, swifts, attacks, charges

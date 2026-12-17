@@ -3689,6 +3689,9 @@ function Legacies._register_divine_retribution(player_key)
                                                     attack_result = result.result_type,
                                                     attack = result,
                                                     no_attack_resolved = true,
+                                                    -- S261 review: melee or ranged as chosen above (Caldera's
+                                                    -- Fist recounts a destroyed item's bonus with it, FAQ p25).
+                                                    attack_type = attack_type,
                                                 },
                                             }, function()
                                                 post_damage()
@@ -7444,7 +7447,7 @@ function Legacies._register_tempest_scepter(player_key)
                             )
                         )
                         if perp <= r then
-                            table.insert(path_targets, uid)
+                            table.insert(path_targets, { uid = uid, t = t })
                         end
                     end
                 end
@@ -7454,6 +7457,22 @@ function Legacies._register_tempest_scepter(player_key)
 
         if #path_targets == 0 then
             return
+        end
+        -- S259 review: the path is attacked in order ALONG THE LINE, the unit
+        -- nearest the bearer first (`t`, the fraction of the segment), ties by
+        -- unit id -- never in `pairs(State.units)` hash order. A path attack can
+        -- draw an answer that defeats the bearer (Retribution, Divine
+        -- Retribution, Counterattack), and then the rest of the path is not
+        -- attacked, so the order decides who is. The agent view's
+        -- AB.tempest_line (lua/agent_view.lua) lists the line in the same order.
+        table.sort(path_targets, function(p, q)
+            if p.t ~= q.t then
+                return p.t < q.t
+            end
+            return p.uid < q.uid
+        end)
+        for i = 1, #path_targets do
+            path_targets[i] = path_targets[i].uid
         end
 
         local attacker_id = data.attacker_id
@@ -7573,7 +7592,20 @@ function Legacies._register_tempest_scepter(player_key)
                                     -- skills.lua's _apply_skill_attack_damage). Without it
                                     -- Phasing ("whenever a graze is scored against this
                                     -- unit") and Distract ("a hit would be scored") never
-                                    -- saw this attack. `source` stays "relic" (unchanged).
+                                    -- saw this attack.
+                                    -- S259 (owner ruling 2026-12-17, "it's a regular attack"):
+                                    -- `source = "attack"` (was "relic"), so every reader of
+                                    -- attack damage reads a path attack as any ranged attack:
+                                    -- Retribution / Echo of Sarstan (the path unit's seat),
+                                    -- Divine Retribution on a full prevention, Caldera's Fist,
+                                    -- Spell Immunity's bonus question, Hit and Run. With the
+                                    -- shape Actions.perform_attack's ranged arm passes:
+                                    -- `attack_type` (Caldera's Fist recomputes POW by it), and
+                                    -- `no_attack_resolved` -- a path attack fires no
+                                    -- on_attack_resolved (see _post_damage), so Hit and Run
+                                    -- must not count its kill on `result._hr_kills` (read
+                                    -- only in that drain) but offer the move after the
+                                    -- defeat, as for Divine Retribution's attack (S176).
                                     -- S258: the hit window (Disembody) first; then the damage,
                                     -- a Rush of Salvation absorber taking all of it.
                                     Actions.hit_scored_then(attacker_id, tid, "ranged", result, nil, function()
@@ -7582,9 +7614,14 @@ function Legacies._register_tempest_scepter(player_key)
                                             return
                                         end
                                         Actions.apply_attack_damage(attacker_id, tid, absorber_id, result, {
-                                            source = "relic",
+                                            source = "attack",
                                             source_unit_id = attacker_id,
-                                            source_context = { attack_result = result.result_type, attack = result },
+                                            source_context = {
+                                                attack_result = result.result_type,
+                                                attack = result,
+                                                attack_type = "ranged",
+                                                no_attack_resolved = true,
+                                            },
                                         }, function()
                                             _post_damage()
                                         end)

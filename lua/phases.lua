@@ -8183,7 +8183,9 @@ function Phases._prompt_spell_target(pk, card_name, def, opts)
             -- S241 (equip aid): a bearer slot's rows and the item its reason
             -- line names. Absent on every other picker.
             equip_aid = aid_rows,
-            equip_aid_item = aid_rows and def.equip_aid_item or nil,
+            -- S261 review: the item is named whether or not its rows built (the bot's Call to Arms bearer fallback
+            -- and the agent's item line read it; every rows reader gates on `equip_aid` itself).
+            equip_aid_item = type(def.equip_aid_item) == "string" and def.equip_aid_item or nil,
         },
         -- 2026-08-04 Phase C Task 4 fix round 1, finding 1 (G1): a caller
         -- running this picker as a continuation under an advance-on-failure

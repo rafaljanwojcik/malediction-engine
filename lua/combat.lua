@@ -4277,9 +4277,14 @@ function Combat.resolve_retaliation(retaliator_id, target_id, callback, kind, op
                                     source_unit_id = retaliator_id,
                                     -- S132: `retaliation` -- no on_attack_resolved follows a
                                     -- retaliation, so Hit and Run offers its kill at removal.
+                                    -- S261: + attack_type, for Caldera's Fist's recount of a destroyed
+                                    -- item's bonus (FAQ p25). Every retaliation and free hit resolves as
+                                    -- a melee attack (the resolve_attack call above), Counterattack and
+                                    -- Riposte included.
                                     source_context = {
                                         attack_result = result.result_type,
                                         attack = result,
+                                        attack_type = "melee",
                                         retaliation = true,
                                     },
                                 }

@@ -17798,7 +17798,14 @@ do
         -- (matched by the slot's prompt), or nothing; a slot it did not plan
         -- is answered below as Normal answers it.
         local seeker = plan and plan.seeker_plan
-        local want = seeker and seeker.picks and seeker.picks[M7.slot_index(def, ctx.prompt) or 0]
+        local slot_i = M7.slot_index(def, ctx.prompt)
+        -- S261: Call to Arms asks its bearer AFTER the reveal, from its resolver, with a prompt that names the
+        -- revealed item (effects/spells.lua "call_to_arms") -- not the declared slot-2 text. That picker is the
+        -- only one of the card's that carries the item (equip_aid_item): it is slot 2's question.
+        if slot_i == nil and name == "Call to Arms" and ctx.equip_aid_item ~= nil then
+            slot_i = 2
+        end
+        local want = seeker and seeker.picks and seeker.picks[slot_i or 0]
         if want ~= nil then
             for _, id in ipairs(_offered_ids(ctx)) do
                 if id == want then

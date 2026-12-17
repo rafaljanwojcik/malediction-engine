@@ -1372,10 +1372,9 @@ overrule; the open questions are marked.
   (Shifting Winds: range and LoS not re-checked). Spec: `spec/s258_spell_attack_windows_spec.lua` RT3, RT6, RT7.
 - **Trial of Stone: damage absorbed by Rush of Salvation counts as damage dealt** ("The owner of the unit that dealt
   the highest damage draws a card"; extends FAQ p24). Spec: s258 spell TS2.
-- **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows;
-  its path damage stays tagged relic damage, so a fully prevented path attack does not trigger Divine Retribution.
-  *Open question: the owner asked on 2026-12-17 why the tag matters; answered, his call is awaited (see
-  `docs/TODO.md`).* Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
+- **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows.
+  Its path damage was tagged relic damage here; overruled by the owner on 2026-12-17 (see the rulings of that day
+  below). Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
 - **Divine Retribution's attack still fires no on_attack_resolved** (so no Tempest Scepter path attacks, Hit and Run
   or Cleave from it; Hit and Run is offered at the removal instead, S176). Confirmed by the owner, 2026-12-17.
 - **The relic penalty for a relic carrier defeated while controlled by Entrap the Mind is charged to the real owner**
@@ -1436,10 +1435,42 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
   runner also take the splash?" Owner: "No". Other units within 3 inches of the defender take the 3 as before.
   A runner that absorbed nothing (a Relentless attacker's damage cannot be absorbed; an attack for 0) is a unit
   standing within 3 inches like any other and takes the splash. Code: `bombardment` (`lua/effects/skills.lua`).
+- **Tempest Scepter's path attacks deal attack damage.** Owner: "it should work then, its a regular attack". Card:
+  "Whenever this unit performs a ranged attack, it resolves a free ranged attack against each unit through which
+  line of sight was traced." Each path attack is now answered like any ranged attack: Retribution and Echo of
+  Sarstan are offered to the path unit's seat, Caldera's Fist to either side, Divine Retribution when a path attack
+  on an enemy is fully prevented (FAQ ANDRAVON: it "allow[s] ranged attacks"; the chain stop bounds it), and Hit
+  and Run after a path kill. A path attack still fires no "attack resolved" effects (no new path, no Cleave), and
+  a "next attack" bonus is spent by the main shot, never by a path attack. The bearer's own unit on the path is
+  treated as an own unit hit by a redirected shot is. The chat and the agent's journal no longer mark the damage
+  "(relic)". Code: `Legacies._register_tempest_scepter` (`lua/effects/legacies.lua`); spec: s259 TS0-TS6.
 - **Gift of Flesh and a controlled unit: nothing to decide.** The owner left it to the developer. The card says
   "Choose an ally you own", and the FAQ says a controlled enemy is "just an ally", so the controller cannot choose
   it (built in S121); the real owner cannot cast a channel spell during the controller's paused activation. The
   unit stays its real owner's card throughout. No code change.
+
+#### Built with the rulings of 2026-12-17 (S260, S261)
+
+- **Call to Arms reveals first, then asks.** Card: "Reveal one card at a time from the top of your deck until you
+  reveal an item. You may play it without spending echo or add it to your hand. Shuffle the rest of the cards
+  revealed this way into your deck." Before, the caster chose play or hand and the ally before anything was
+  revealed. Now: the reveal (public), then "play <item> or add it to your hand", then "equip <item> to which ally?"
+  with only the allies that may carry that item (FAQ: not an engaged unit). No legal bearer: the item goes to the
+  hand with no question. A cancel no longer undoes the cast (the questions come after it is paid): a declined
+  question ends in the hand. A reload with a question open takes the hand branch and shuffles. If the deck changed
+  while a question was open, the reveal runs again. The Hard bot's planned bearer is matched by
+  `ctx.equip_aid_item` (the one bot.lua change; its play is as before). Spec: `spec/s261_call_to_arms_order_spec.lua`.
+- **Tempest Scepter's path units are attacked nearest first**, ties by unit id (it was table order). The order
+  matters since a path attack can draw a lethal answer onto the bearer. Spec: s259 TS8, TS8b, TS9.
+- **Caldera's Fist's recount knows the attack type on every attack path** (free, granted, Fang, skill, absorbed,
+  retaliation, Divine Retribution's): a destroyed Hunter's Bow's Ranged Expert +1 now leaves with it there too
+  (FAQ WILL OF THE FORGE). Spec: `spec/s261_caldera_attack_type_spec.lua`.
+- **The Knockback prompt after a skill attack shows the damage that lands** (Wild Strike's +2, Smite's +5
+  included); the push still comes before the damage. The built-in bot reads the same figure, so it no longer
+  pushes a unit the hit will defeat.
+- **Trial of Stone, Rebounding Throw and Call to Arms survive an engine error mid-cast**: one "[Engine] <spell>
+  failed" line, what the cast holds is released, and the game goes on (`_spell_attack_guard`,
+  `lua/effects/spells.lua`). Spec: `spec/s260_trial_of_stone_guard_spec.lua`.
 
 ## Design calls
 

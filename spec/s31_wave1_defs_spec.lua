@@ -461,9 +461,13 @@ describe("S31 Stage B Wave 1 target slots", function()
             -- card text "If you do [return an item], ... equip it to any ally you
             -- own" (asked only after a return; see s130 BT).
             local barter = Spells.DEFINITIONS["Barter"].target_slots[3]
-            assert.are.equal("function", type(cta.filter), "Call to Arms slot 2 is filtered per answer")
-            assert.are.equal("owned_allies", cta.filter({ "play" }), "under 'play' it is the owned-ally list")
-            assert.is_nil(cta.filter({ "hand" }), "and under 'hand' it contributes nothing at all")
+            -- S261 (amended): Call to Arms' slot 2 is never asked by the walk any more (the card reveals first and
+            -- its resolver asks after); its filter is nil whatever the answers. The bearer picker the resolver
+            -- raises spells the job `owned_allies`, as Barter does.
+            assert.are.equal("function", type(cta.filter), "Call to Arms slot 2 still declares its filter")
+            assert.is_nil(cta.filter({ "play" }), "the walk never asks it")
+            assert.is_nil(cta.filter({ "hand" }), "under no answer")
+            assert.are.equal("owned_allies", Spells.call_to_arms_bearer_def("Scout's Boots").target_filter)
             assert.are.equal(
                 "owned_allies",
                 barter.filter({ "X", "u1|Y" }),
@@ -1126,8 +1130,13 @@ describe("S31 Stage B Wave 1 target slots", function()
             Engagement.update()
         end
 
-        it("asks play-or-hand first, and offers exactly those two", function()
+        -- S261 (amended, owner rule fault 2026-12-17): the card REVEALS FIRST and asks after. The walk asks
+        -- nothing (both slots skip; slot 1 contributes "reveal"), the resolver reveals, then raises the same
+        -- two prompts -- naming the item -- from its own continuation. These tests pin that order now; the
+        -- full set is spec/s261_call_to_arms_order_spec.lua.
+        it("reveals first, then asks play-or-hand, and offers exactly those two", function()
             seed_board()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
 
             cast("player1", "Call to Arms")
 
@@ -1142,6 +1151,7 @@ describe("S31 Stage B Wave 1 target slots", function()
 
         it("opens an ally slot under 'play'", function()
             seed_board()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
 
             cast("player1", "Call to Arms")
             assert_pending("action_select_spell_slot_mode", "Call to Arms -- slot 1 never opened")
@@ -1150,16 +1160,27 @@ describe("S31 Stage B Wave 1 target slots", function()
             assert_candidates({ "u1", "a1" }, "Call to Arms slot 2 under 'play'")
         end)
 
-        it("hands the resolver [1] = 'play', [2] = the ally to equip", function()
+        it("the walk asks nothing and hands the resolver { 'reveal' }", function()
             seed_board()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
             capture_casts()
 
             cast("player1", "Call to Arms")
-            assert_pending("action_select_spell_slot_mode", "Call to Arms -- slot 1 never opened")
+
+            assert.is_nil(State.pending_decision, "no question before the reveal")
+            assert_targets({ "reveal" }, "Call to Arms, the walk's answers")
+        end)
+
+        it("under 'play' the item goes onto the picked ally", function()
+            seed_board()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
+
+            cast("player1", "Call to Arms")
+            assert_pending("action_select_spell_slot_mode", "Call to Arms -- the mode prompt never opened")
             answer({ card_name = "play" })
             answer({ target_id = "a1" })
 
-            assert_targets({ "play", "a1" }, "Call to Arms, play branch")
+            assert.are.same({ "equipped:a1" }, where_is("Scout's Boots"), located("Scout's Boots"))
         end)
 
         it("SKIPS the ally slot entirely under 'hand'", function()
@@ -1168,28 +1189,40 @@ describe("S31 Stage B Wave 1 target slots", function()
             -- printed card never asks -- and the answer would land in
             -- targets[2], which the resolver ignores.
             seed_board()
-            capture_casts()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
 
             cast("player1", "Call to Arms")
             assert_pending("action_select_spell_slot_mode", "Call to Arms -- slot 1 never opened")
             answer({ card_name = "hand" })
 
-            assert.is_nil(State.pending_decision, "no second prompt may be raised under 'hand'")
-            assert_targets({ "hand" }, "Call to Arms, hand branch")
+            assert.is_true(
+                State.pending_decision == nil or State.pending_decision.type == "action_choose_action",
+                "no second prompt may be raised under 'hand'"
+            )
+            assert.are.same({ "player1.hand" }, where_is("Scout's Boots"), located("Scout's Boots"))
         end)
 
-        it("charges nothing when the walk is cancelled at slot 2", function()
+        -- S261 (amended): the questions come AFTER the reveal, i.e. after the cast is paid and resolving -- a
+        -- declined bearer picker cannot un-cast it. It is compelled (asked again, bounded); past the bound the
+        -- item takes the card's other branch, the hand.
+        it("a cancelled ally prompt cannot undo the cast: past the re-ask bound the item goes to the hand", function()
             seed_board()
             State.players.player1.echo = 10
-            spy_casts()
+            State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
 
             cast("player1", "Call to Arms")
             assert_pending("action_select_spell_slot_mode", "Call to Arms -- slot 1 never opened")
             answer({ card_name = "play" })
             assert_pending("action_select_spell_target")
-            answer("cancel")
+            for _ = 1, 20 do
+                if not State.pending_decision or State.pending_decision.type ~= "action_select_spell_target" then
+                    break
+                end
+                answer("cancel")
+            end
 
-            assert_aborted_clean("Call to Arms")
+            assert.are.same({ "player1.hand" }, where_is("Scout's Boots"), located("Scout's Boots"))
+            assert.are.equal(8, State.players.player1.echo, "the cast was paid before the question")
         end)
 
         it("never paints a bearer the equip is about to refuse", function()
@@ -1228,10 +1261,10 @@ describe("S31 Stage B Wave 1 target slots", function()
             State.players.player1.deck = { "Twin Flames", "Scout's Boots", "Unmake" }
 
             cast("player1", "Call to Arms")
-            assert_pending("action_select_spell_slot_mode", "Call to Arms -- slot 1 never opened")
-            answer({ card_name = "play" })
+            -- S261 (amended): with no ally able to take it, nothing is asked at all -- not even play-or-hand
+            -- ("play" would be a choice with no effect); the item goes to the hand
 
-            assert_pending("action_choose_action", "no ally slot may be raised when no ally can take the item")
+            assert_pending("action_choose_action", "no prompt may be raised when no ally can take the item")
             assert.are.same(
                 { "player1.hand" },
                 where_is("Scout's Boots"),

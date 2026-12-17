@@ -823,3 +823,460 @@ describe("S259 EN -- Entrap the Mind: no Overwatch, Counterattack or Riposte fro
         end)
     end)
 end)
+
+-- =========================================================================
+-- TS. Tempest Scepter path attacks deal ATTACK damage (owner ruling 2026-12-17: "it's a regular attack")
+-- =========================================================================
+-- The card: "Whenever this unit performs a ranged attack, it resolves a free ranged attack against each unit through
+-- which line of sight was traced." Each path attack's damage is `source = "attack"` (was "relic"), so everything
+-- that reads attack damage reads it: Retribution and Echo of Sarstan (the path unit's seat), Divine Retribution on
+-- a fully prevented path attack, Caldera's Fist, Hit and Run (offered after the defeat: a path attack fires no
+-- on_attack_resolved, `source_context.no_attack_resolved`).
+
+describe("S259 TS -- a Tempest Scepter path attack is attack damage", function()
+    ---Red's pb (Tempest Scepter) shoots Blue's en at 8"; `mid` stands on the line at 4" (Blue's unless `mid_owner`).
+    local function board(opts)
+        opts = opts or {}
+        card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, opts.pb_health or BIG)
+        card_unit("mid", opts.mid_owner or "player2", { 4, 1, 0 }, opts.mid_card or RAIDER, opts.mid_health or BIG)
+        card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+        for _, item in ipairs(opts.items or {}) do
+            local ok, why = EffectRegistry.equip_attachment("pb", item, nil, { reason = "transfer" })
+            assert(ok, tostring(why))
+        end
+        local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+        assert(ok, tostring(why))
+        activate("pb")
+        assert.is_true(Combat.validate_ranged_attack("pb", "en").valid, "PRECONDITION: pb can shoot en")
+    end
+
+    local function shoot()
+        local calls = { n = 0 }
+        Actions.perform_attack("pb", "en", "ranged", function()
+            calls.n = calls.n + 1
+        end)
+        return calls
+    end
+
+    ---A swift prompt's window and the defender it names (nil for another prompt).
+    local function window_of(pd)
+        if pd.type ~= "swift_reaction" then
+            return nil, nil
+        end
+        local tc = pd.context and pd.context.trigger_context or {}
+        return pd.context.window_type, tc.target_id
+    end
+
+    ---Every damage context the path unit `uid` is dealt (on_damage_about_to_be_dealt payloads).
+    local function damage_spy(uid)
+        local seen = {}
+        Events.on("on_damage_about_to_be_dealt", function(p)
+            if p.target_id == uid then
+                seen[#seen + 1] = { source = p.source, sc = p.source_context, by = p.source_unit_id }
+            end
+        end, { source_id = "spec:s259_ts_spy", priority = 1 })
+        return seen
+    end
+
+    it("TS0. the path attack's damage carries source 'attack' and a ranged attack's source_context", function()
+        die(19)
+        board()
+        local seen = damage_spy("mid")
+        local calls = shoot()
+        drive(pass)
+        assert.are.equal(1, #seen, chat())
+        assert.are.equal("attack", seen[1].source)
+        assert.are.equal("pb", seen[1].by)
+        assert.are.equal("ranged", seen[1].sc.attack_type, "Caldera's Fist recomputes by it")
+        assert.is_table(seen[1].sc.attack)
+        assert.are.equal(seen[1].sc.attack.result_type, seen[1].sc.attack_result)
+        assert.is_true(seen[1].sc.no_attack_resolved, "a path attack fires no on_attack_resolved")
+        assert.are.equal(1, calls.n)
+    end)
+
+    it("TS1. an enemy path unit's seat is offered Retribution as it suffers the damage; it reflects on pb", function()
+        die(19)
+        board()
+        State.players.player2.hand = { "Retribution" }
+        local offered, played = 0, 0
+        local calls = shoot()
+        local seen = drive(function(pd)
+            local w, tid = window_of(pd)
+            if w == "damage_suffered" and tid == "mid" then
+                offered = offered + 1
+                played = played + 1
+                return { card_name = "Retribution" }
+            end
+            return nil
+        end)
+        local s = table.concat(seen, ", ") .. "\n" .. chat()
+        assert.are.equal(1, offered, s)
+        local lost = BIG - State.units.mid.health
+        assert.is_true(lost > 0, s)
+        assert.are.equal(BIG - lost, State.units.pb.health, "the same amount back to the bearer: " .. s)
+        assert.are.equal(1, calls.n, s)
+    end)
+
+    it("TS1b. an enemy path unit's seat is offered Echo of Sarstan before the damage", function()
+        die(19)
+        board()
+        State.players.player2.hand = { "Echo of Sarstan" }
+        local offered = 0
+        local calls = shoot()
+        local seen = drive(function(pd)
+            local w, tid = window_of(pd)
+            if w == "damage_about_to_be_dealt" and tid == "mid" then
+                offered = offered + 1
+            end
+            return nil
+        end)
+        assert.are.equal(1, offered, table.concat(seen, ", "))
+        assert.are.equal(1, calls.n)
+    end)
+
+    it(
+        "TS1c. the bearer's OWN unit on the path: its seat (the bearer's) is offered Retribution, as for any "
+            .. "attack damage on a unit (the window's responder is the damaged unit's owner)",
+        function()
+            die(19)
+            board({ mid_owner = "player1" })
+            State.players.player1.hand = { "Retribution" }
+            local offered = 0
+            local calls = shoot()
+            local seen = drive(function(pd)
+                local w, tid = window_of(pd)
+                if w == "damage_suffered" and tid == "mid" then
+                    offered = offered + 1
+                    assert.are.equal("player1", pd.player_key)
+                end
+                return nil
+            end)
+            assert.are.equal(1, offered, table.concat(seen, ", "))
+            assert.are.equal(1, calls.n)
+        end
+    )
+
+    describe("Divine Retribution", function()
+        ---Every on_damage_about_to_be_dealt on `uid` is fully prevented (a stand-in for a ward).
+        local function prevent_on(uid)
+            Events.on("on_damage_about_to_be_dealt", function(p)
+                if p.target_id == uid then
+                    p.amount = 0
+                end
+            end, { source_id = "spec:s259_ts_ward", priority = 1 })
+        end
+
+        it(
+            "TS2. a fully prevented path attack on an enemy offers that enemy Divine Retribution; it attacks pb",
+            function()
+                die(19)
+                Legacies.register("player2", "Divine Retribution")
+                board({ mid_card = ARSONIST })
+                prevent_on("mid")
+                local offers = 0
+                local calls = shoot()
+                local seen = drive(function(pd)
+                    if pd.type == "divine_retribution" then
+                        offers = offers + 1
+                        return { attack = true }
+                    end
+                    return nil
+                end)
+                local s = table.concat(seen, ", ") .. "\n" .. chat()
+                assert.are.equal(1, offers, s)
+                assert.are.equal(BIG, State.units.mid.health, "prevented: " .. s)
+                assert.is_true(State.units.pb.health < BIG, "mid's Divine Retribution attack hit pb: " .. s)
+                assert.are.equal(1, calls.n, s)
+            end
+        )
+
+        it(
+            "TS2b. the bearer's own unit on the path, fully prevented: no Divine Retribution (not an enemy attack; "
+                .. "the ally cannot attack a friendly unit)",
+            function()
+                die(19)
+                Legacies.register("player1", "Divine Retribution")
+                board({ mid_owner = "player1", mid_card = ARSONIST })
+                prevent_on("mid")
+                local offers = 0
+                local calls = shoot()
+                drive(function(pd)
+                    if pd.type == "divine_retribution" then
+                        offers = offers + 1
+                        return { attack = true }
+                    end
+                    return nil
+                end)
+                assert.are.equal(0, offers, chat())
+                assert.are.equal(1, calls.n)
+            end
+        )
+
+        it(
+            "TS2c. both seats hold Divine Retribution and every attack is prevented: the chain stops; one hand-back",
+            function()
+                die(19)
+                Legacies.register("player1", "Divine Retribution")
+                Legacies.register("player2", "Divine Retribution")
+                board({ mid_card = ARSONIST })
+                prevent_on("mid")
+                prevent_on("pb")
+                local offers = 0
+                local calls = shoot()
+                drive(function(pd)
+                    if pd.type == "divine_retribution" then
+                        offers = offers + 1
+                        return { attack = true }
+                    end
+                    return nil
+                end, 200)
+                assert.is_true(offers >= 2, "the answer is answered: " .. offers)
+                assert.is_true(offers <= Legacies.DIVINE_RETRIBUTION_MAX_CHAIN + 1, "bounded: " .. offers)
+                assert.are.equal(1, calls.n, chat())
+                assert.are.equal(0, Legacies._divine_retribution_chain or 0, "every link released")
+            end
+        )
+    end)
+
+    it("TS3. a path attack that defeats an enemy offers the bearer's Hit and Run (Scout's Boots)", function()
+        die(19)
+        board({ items = { BOOTS }, mid_health = 1 })
+        assert.is_truthy(EffectRegistry.has_skill("pb", "Hit and Run"), "fixture: Scout's Boots")
+        local offers = 0
+        local calls = shoot()
+        local seen = drive(function(pd)
+            if pd.type == "action_granted_move" and pd.context and pd.context.title == "Hit and Run" then
+                offers = offers + 1
+            end
+            return nil
+        end)
+        local s = table.concat(seen, ", ") .. "\n" .. chat()
+        assert.is_nil(State.units.mid, "the path attack defeated mid: " .. s)
+        assert.are.equal(1, offers, s)
+        assert.are.equal(1, calls.n, s)
+    end)
+
+    it("TS4. Caldera's Fist is offered on a path attack's damage (the bearer's item)", function()
+        die(19)
+        Legacies.register("player1", "Caldera's Fist")
+        board({ items = { BOOTS } })
+        local offers = 0
+        local calls = shoot()
+        drive(function(pd)
+            if pd.type == "calderas_fist" and pd.context.target_id == "mid" then
+                offers = offers + 1
+            end
+            return nil
+        end)
+        assert.are.equal(1, offers, chat())
+        assert.are.equal(1, calls.n)
+    end)
+
+    it("TS5. a 'next attack' bonus (Rites of Might) is spent by the main shot; the path attack gets none", function()
+        die(19)
+        board()
+        Spells.arm_activation_effect("rites_of_might", { target_id = "pb", engaged_count = 2, used = false })
+        local bonus = {}
+        local real_resolve = Combat.resolve_attack
+        stub(Combat, "resolve_attack", function(a, t, ty, d, o)
+            local r = real_resolve(a, t, ty, d, o)
+            if not (o and o.preview) then
+                bonus[#bonus + 1] = t .. "=" .. tostring(r.bonus_damage or 0)
+            end
+            return r
+        end)
+        local calls = shoot()
+        drive(pass)
+        assert.are.same({ "en=2", "mid=0" }, bonus)
+        assert.are.equal(1, calls.n)
+    end)
+
+    it("TS6. the agent's journal line for the path damage carries no '(relic)' tag", function()
+        die(19)
+        board()
+        dofile("lua/agent_view.lua")
+        local AV = AgentView
+        AV.C.me = "player1"
+        AV._rc = {}
+        AV.install("player1")
+        local calls = shoot()
+        drive(pass)
+        local all = table.concat(AV.journal_events("player1"), " | ")
+        rawset(_G, "AgentView", nil)
+        assert.is_true(State.units.mid.health < BIG, all)
+        assert.is_falsy(all:find("(relic)", 1, true), all)
+        assert.are.equal(1, calls.n)
+    end)
+
+    it(
+        "TS7. Caldera's Fist destroys the bearer's Hunter's Bow on a path attack: +2, and the bow's ranged POW comes "
+            .. "off (the recompute reads attack_type = ranged)",
+        function()
+            die(19)
+            Legacies.register("player1", "Caldera's Fist")
+            board({ items = { "Hunter's Bow" } })
+            -- the figures from the real stats, not assumed: the path hit with the bow, and without it
+            local with_bow = Combat.resolve_attack("pb", "mid", "ranged", 19, { preview = true })
+            assert.are.equal("hit", with_bow.result_type)
+            -- no attack_type: Ranged Expert does not apply
+            local bow_pow = with_bow.damage - Legacies._attack_damage_now("pb", "mid", with_bow, nil)
+            assert.is_true(bow_pow > 0, "PRECONDITION: the bow's Ranged Expert adds POW on a ranged attack")
+            local expected = with_bow.damage - bow_pow + 2
+            local picked = 0
+            local calls = shoot()
+            local seen = drive(function(pd)
+                if pd.type == "calderas_fist" and pd.context.target_id == "mid" then
+                    for _, o in ipairs(pd.context.options) do
+                        if o.label:find("Hunter's Bow (+2", 1, true) then
+                            picked = picked + 1
+                            return { card_name = o.name }
+                        end
+                    end
+                end
+                return nil
+            end)
+            local s = table.concat(seen, ", ") .. "\n" .. chat()
+            assert.are.equal(1, picked, s)
+            assert.are.equal(expected, BIG - State.units.mid.health, "with the bow " .. with_bow.damage .. ": " .. s)
+            assert.are.equal(BIG - with_bow.damage, State.units.en.health, "the main shot had the bow: " .. s)
+            assert.are.equal(1, calls.n, s)
+        end
+    )
+
+    describe("the path is attacked in order along the line, nearest the bearer first", function()
+        ---pb shoots en at 8"; `near` at 3" and `far` at 5.5" on the line, created in `order`.
+        local function line_board(near, far, near_first, pb_health)
+            card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, pb_health or BIG)
+            local spots = { { near, 3 }, { far, 5.5 } }
+            if not near_first then
+                spots = { spots[2], spots[1] }
+            end
+            for _, sp in ipairs(spots) do
+                card_unit(sp[1], "player2", { sp[2], 1, 0 }, RAIDER, BIG)
+            end
+            card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+            local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+            assert(ok, tostring(why))
+            activate("pb")
+        end
+
+        local function rolled_order()
+            local order = {}
+            local real_resolve = Combat.resolve_attack
+            stub(Combat, "resolve_attack", function(a, t, ty, d, o)
+                if not (o and o.preview) and t ~= "en" then
+                    order[#order + 1] = t
+                end
+                return real_resolve(a, t, ty, d, o)
+            end)
+            return order
+        end
+
+        for _, ids in ipairs({ { "a", "b" }, { "b", "a" }, { "p1", "p2" }, { "p2", "p1" } }) do
+            for _, near_first in ipairs({ true, false }) do
+                local near, far = ids[1], ids[2]
+                it(
+                    "TS8. near "
+                        .. near
+                        .. ", far "
+                        .. far
+                        .. ", "
+                        .. (near_first and "near" or "far")
+                        .. " created first: the near unit is rolled first",
+                    function()
+                        die(19)
+                        line_board(near, far, near_first)
+                        local order = rolled_order()
+                        shoot()
+                        drive(pass)
+                        assert.are.same({ near, far }, order)
+                    end
+                )
+            end
+        end
+
+        for _, first in ipairs({ "b", "a" }) do
+            it("TS8b. two units level along the line (same t): by unit id, " .. first .. " created first", function()
+                die(19)
+                card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, BIG)
+                local other = first == "a" and "b" or "a"
+                card_unit(first, "player2", { 4, 1, first == "a" and 0.4 or -0.4 }, RAIDER, BIG)
+                card_unit(other, "player2", { 4, 1, other == "a" and 0.4 or -0.4 }, RAIDER, BIG)
+                card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+                local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+                assert(ok, tostring(why))
+                activate("pb")
+                local order = rolled_order()
+                shoot()
+                drive(pass)
+                assert.are.same({ "a", "b" }, order, chat())
+            end)
+        end
+
+        -- S261 (S260 review): the agent view's line (AgentView.tempest_line) breaks a tie along the line the engine's
+        -- way, by unit id (legacies.lua's path sort), so units level on the line (five: Lua's sort permutes equal keys
+        -- from four up) read in the order they are attacked whatever order they were created in.
+        local made_orders = { { "c", "b", "a", "e", "d" }, { "a", "b", "c", "d", "e" }, { "e", "d", "c", "b", "a" } }
+        for _, made in ipairs(made_orders) do
+            it(
+                "TS8c. five units level along the line, made "
+                    .. table.concat(made)
+                    .. ": the agent's line is "
+                    .. "the engine's order, by unit id",
+                function()
+                    die(19)
+                    card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, BIG)
+                    local z = { a = 0.4, b = 0.2, c = 0, d = -0.2, e = -0.4 }
+                    for _, id in ipairs(made) do
+                        card_unit(id, "player2", { 4, 1, z[id] }, RAIDER, BIG)
+                    end
+                    card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+                    local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+                    assert(ok, tostring(why))
+                    activate("pb")
+                    dofile("lua/agent_view.lua")
+                    local AV = AgentView
+                    AV.C.me = "player1"
+                    local line = AV.tempest_line("pb", "en")
+                    rawset(_G, "AgentView", nil)
+                    assert.are.same({ "a", "b", "c", "d", "e" }, line)
+                    local order = rolled_order()
+                    shoot()
+                    drive(pass)
+                    assert.are.same(line, order, chat())
+                end
+            )
+        end
+
+        for _, ids in ipairs({ { "a", "b" }, { "b", "a" } }) do
+            it(
+                "TS9. near "
+                    .. ids[1]
+                    .. ": the bearer killed by Retribution on the NEAR unit's damage does not "
+                    .. "attack the far one",
+                function()
+                    local near, far = ids[1], ids[2]
+                    die(19)
+                    line_board(near, far, false, 5)
+                    State.players.player2.hand = { "Retribution" }
+                    local reflected_for = nil
+                    local calls = shoot()
+                    local seen = drive(function(pd)
+                        local w, tid = window_of(pd)
+                        if w == "damage_suffered" and (tid == near or tid == far) and reflected_for == nil then
+                            reflected_for = tid
+                            return { card_name = "Retribution" }
+                        end
+                        return nil
+                    end)
+                    local s = table.concat(seen, ", ") .. "\n" .. chat()
+                    assert.are.equal(near, reflected_for, s)
+                    assert.is_nil(State.units.pb, "Retribution defeated the bearer: " .. s)
+                    assert.is_true(State.units[near].health < BIG, s)
+                    assert.are.equal(BIG, State.units[far].health, "the far unit is not attacked: " .. s)
+                    assert.are.equal(1, calls.n, s)
+                end
+            )
+        end
+    end)
+end)

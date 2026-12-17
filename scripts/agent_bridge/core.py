@@ -646,7 +646,10 @@ PROMPT_HELP = {
     # round 14 (review11d Q14): the discarded card's own text does not apply (a discarded Shield prevents 3, not 10)
     "andravons_protection": "Andravon's Protection (legacy): discard a card from your hand to prevent up to 3 of the "
     "damage about to hit your unit (any card prevents 3: a discarded swift gives up its own cast), or decline",
-    "divine_retribution": "Divine Retribution: answer the damage your unit took with the card's effect, or decline",
+    # S260 (fault 9): the legacy fires on a FULL prevention ("Whenever you fully prevent the damage that would be dealt
+    # by an enemy attack against an ally you own, that ally may perform an attack against that enemy"): no damage taken
+    "divine_retribution": "Divine Retribution (legacy): you fully prevented an enemy attack's damage: your unit may "
+    "attack that enemy, or decline",
     # round 16 (review13c G6, ruling 37): every bid card is banished whoever wins (rules, Bidding Mechanic); an
     # unopposed bid wins (rules 4.1)
     "initiative_bid_challenger": "bid a card face-down for initiative this round, or pass (you keep your card and the "
@@ -1839,6 +1842,8 @@ class Core:
         self.last_full: tuple | None = None  # (decision id, text) of the last 'state full' reply
         self.kp_footer = False  # the kill plan's fixed footer was shown this game
         self.echo_pending = None  # the echo before a cast whose prompts are still open (its line waits for it)
+        # S260 fix round: the card of a cast step whose prompts were still open, unpaid, at the end of the last reply
+        self.cast_unpaid: str | None = None
         self.own_claim: dict = {}  # husk id -> the seat's units the view says can claim it now
         # round 13b: the last view's race.me.attackable (the Lua side's reach check for every unit; None: not sent)
         self.race_attackable: list | None = None
@@ -5607,8 +5612,18 @@ class Core:
             # where it lands: the moved point is said first
             st.insert(0, clean_nudge(q["nudged"]))
         if st and not force:
+            # S260 (fault 8: a move stopped for leaving a husk showed the landing's exposure only once resent with
+            # '!'): the stop carries the landing's facts the sent step would have shown, when no stop already says them
+            land = []
+            joined = " ".join(st)
+            if q.get("exposed") and "exposed there to" not in joined:
+                land.append(f"exposed there to: {_join(q['exposed'])}")
+            ex = self._exposure_text(q)
+            if ex and ex not in joined and "EXPOSURE " not in joined:
+                land.append(ex)
             return (
                 "; ".join(st)
+                + ("" if not land else " | AT THE LANDING: " + "; ".join(land))
                 + ("" if not ow else " | OVERWATCH at the landing: " + "; ".join(ow))
                 + (tail or f" (nothing was sent: {unit} keeps its AP; end the step with '!' to send it as written)")
             )
@@ -6223,6 +6238,7 @@ class Core:
         self.end_all_round = None  # the agent plays on: a paused 'end all' is over (a new one sets it again)
         d = self.cur
         react = self._reaction_before(d)
+        d_react = d  # the reaction prompt the plan's first step answers (its option labels)
         start_unit = d.get("unit") if d.get("type") == "action_choose_action" else None
         log, stop = [], None
         self.alarms = []
@@ -6245,6 +6261,9 @@ class Core:
         activated = False
         sent = False  # S181 item 5: a step of this plan was sent (a later stop says "this step was not sent")
         pend_moves: list = []  # round 15: (log index, move_waiting, the seat's own next prompt, events index, step, no)
+        # S260 fix round: (card, events index when sent, sent in this plan) of the plan's last cast step, or the cast
+        # an earlier reply left open and unpaid (its "[spell] ... casts" line, read from index 0, says it paid)
+        cast_mark = (self.cast_unpaid, 0, False) if self.cast_unpaid else None
         i = 0
         while i < len(plan):
             step = plan[i]
@@ -6503,6 +6522,12 @@ class Core:
                 state_note = True
                 d = nxt if nxt.get("status") == "decision" else d
                 break
+            if isinstance(step, str):
+                mcs = CAST_STEP.match(step.strip())
+                if mcs and mcs.group(1).lower() == "cast":
+                    cast_mark = (mcs.group(2).strip().lower(), n_ev, True)
+                elif cast_mark and "cancel" in step.lower():
+                    cast_mark = None  # the open cast is cancelled: it never pays
             # round 9 (review6 c18): the LAST step's reaction window is waited for too, so what the enemy's reaction
             # did (a unit dying to Overwatch) is in this reply, not the next wait
             last = i + 1 >= len(plan)
@@ -6858,9 +6883,19 @@ class Core:
         rendered = self._changes() if waiting else self._render(d, False)
         for k, mw, own, n_ev0, st0, no in pend_moves:
             log[k] = f"step {no} {st0!r}: " + self._move_settled(mw, own, evs[n_ev0:])
-        after = self._reaction_after(react, d)
+        # S260 (fault 2: "E5 hp 13 -> 13 (unchanged)" after a retaliation that hit for 5, read while the opponent's
+        # pre-damage prompt held the damage): with the opponent deciding, the unit's hp now is not the outcome
+        # S260 fix round: "not settled" only when the answer's own events show a hit on the stake unit that has not
+        # landed yet; a decline, a pass or a miss is "unchanged so far"
+        held = bool(react) and waiting and not self._declines(d_react, plan) and self._stake_hit(react, evs)
+        after = self._reaction_after(react, d, opp_first=waiting, held=held)
         done_steps = plan[:i] if i < len(plan) else plan
-        outcome = self._plan_outcome(done_steps, echo0, units0, start_unit, d) if self.view_no > view0 else ""
+        unpaid, new_cast = self._unpaid_cast(cast_mark, evs, d.get("seat"))
+        outcome = (
+            self._plan_outcome(done_steps, echo0, units0, start_unit, d, unpaid=unpaid, new_cast=new_cast)
+            if self.view_no > view0
+            else ""
+        )
         if waiting:
             # efficiency pass (trails v41-v44: 30 to 84 'act' replies a seat said "the turn passed" or "waiting", each
             # followed by a wait call): a two-seat act waits on for this seat's next decision in the same call (the
@@ -6882,6 +6917,9 @@ class Core:
                             f"plan done; DECISION #{self._shown_no(cur)} below is yours now: act on it (no wait needed)"
                         )
                     d = cur
+                    if react:
+                        # S260 (fault 2): the fold read the board again at this seat's next decision: the hp now
+                        after = self._reaction_after(react, cur, settled=True)
                 else:
                     # an 'end all' went on meanwhile and is waiting again: its lines, and the wait's own STATUS
                     rendered += "WAITED (this act waited through the opponent's play):\n" + folded
@@ -6911,7 +6949,37 @@ class Core:
         enemy attack's answer, is not the seat's cast even though it rides `optional_discard`)."""
         return bool(d and d.get("status") == "decision" and cls.CAST_OPEN.search(prompt_key(d)))
 
-    def _plan_outcome(self, plan: list, echo0, units0: dict, start_unit, d: dict | None = None) -> str:
+    # S260 fix round: a cast line with its seat word ("[spell] Red casts X", "[swift] Blue (you) casts X")
+    OWN_CAST = re.compile(r"^\[(?:swift|spell)\] (\S+)(?: \((you|enemy)\))? casts ")
+
+    def _unpaid_cast(self, cast_mark: tuple | None, evs: list, seat: str | None = None) -> tuple[str | None, bool]:
+        """S260 fix round: (the card of the plan's last cast if no "[spell]/[swift] <this seat> casts <card>" line
+        followed its step: it has not paid yet; whether that cast step was sent in this plan). Only this seat's own
+        line counts: the other seat may cast the same card (a swift in response)."""
+        if not cast_mark:
+            return None, False
+        card, k, new = cast_mark
+        mine = SEAT_WORDS.get(seat or self.seat or "", (None,))[0]
+        for e in evs[k:]:
+            line = WALK_MARK.sub("", str(e))
+            m = CAST_DONE.match(line)
+            c = m.group(1).strip().lower() if m else ""
+            w = self.OWN_CAST.match(line)
+            own = bool(w) and (w.group(2) == "you" or (w.group(2) is None and (mine is None or w.group(1) == mine)))
+            if c and own and (c == card or c.startswith(card + " ") or card.startswith(c + " ")):
+                return None, new
+        return card, new
+
+    def _plan_outcome(
+        self,
+        plan: list,
+        echo0,
+        units0: dict,
+        start_unit,
+        d: dict | None = None,
+        unpaid: str | None = None,
+        new_cast: bool = False,
+    ) -> str:
         """Round 12b (review9 B14, pilot complaints): after a plan with a cast or a cancel, the seat's echo before and
         now (a cancelled cast's refund, as the view counts it), and the units whose position changed since the plan
         began other than the plan's own unit (a push, a pull, a teleport), with the rim distance from the active unit
@@ -6926,10 +6994,26 @@ class Core:
         cancel = any("cancel" in w for w in words)
         out = []
         e1 = self.echo_now
-        open_ = self._cast_open(d)
-        if (cast or cancel or self.echo_pending is not None) and open_:
-            if self.echo_pending is None:
-                self.echo_pending = echo0
+        # S260 fix round: the echo line waits only for a cast still open AND unpaid (no "[spell] ... casts" line for
+        # it yet: the engine pays in play_spell before that line and before the resolver). A cast that paid and left
+        # another prompt open (a skill's target, a resolver's own choice) is told now
+        open_ = self._cast_open(d) and unpaid is not None
+        self.cast_unpaid = unpaid if open_ else None
+        if open_:
+            if new_cast or self.echo_pending is None:
+                # S260 (fault 5: "ECHO 3 -> 2 (spent 1)" for a 2-echo Call to Arms after a Pray's +1 in the same plan):
+                # this plan's cast step opened the cast and it has not paid, so the echo now is its "before"; what
+                # the steps before it changed (an earlier cast of this plan included) is said now, as its own line
+                # (echo0 is the echo at this reply's start: a cast left open by an earlier reply paid in this one
+                # when this plan's cast step was sent after it, so its spend is among "the steps before the cast")
+                self.echo_pending = e1 if e1 is not None else echo0
+                if echo0 is not None and e1 is not None and e1 != echo0:
+                    ch = e1 - echo0
+                    out.append(
+                        f"ECHO {_num(echo0)} -> {_num(e1)} ("
+                        + (f"gained {_num(ch)}" if ch > 0 else f"spent {_num(-ch)}")
+                        + " by the steps before the cast; the cast pays when it resolves)"
+                    )
             cast = cancel = False
         elif self.echo_pending is not None:
             echo0, self.echo_pending = self.echo_pending, None
@@ -6984,10 +7068,76 @@ class Core:
             return ty, str(st["unit"]), st["hp"], bool(st.get("pre_damage")), ab
         return None
 
-    def _reaction_after(self, react: tuple | None, d_now: dict | None = None) -> str:
+    # S260 fix round: an attack line of the engine (combat.lua: "<seat> <card> vs <target> (<label>) — d20=..." and
+    # "<seat> <card> retaliates vs / free-hits <target> — d20=..."): its target card, result and damage
+    ATTACK_LINE = re.compile(r"(?:\bvs|\bfree-hits) (.+?)(?: \([^()]*\))? — d20=.*?(?:→|->) \w+, damage=(\d+)")
+
+    @staticmethod
+    def _declines(d: dict | None, plan: list) -> bool:
+        """S260 fix round: the plan's first step declines (or passes) the reaction prompt `d` (its option label)."""
+        if not plan or not isinstance(plan[0], str):
+            return False
+        s = plan[0].strip().lower().rstrip("!").strip()
+        lab = next(
+            (str(o.get("label") or "").lower() for o in (d or {}).get("options") or [] if str(o.get("code")) == s),
+            s,
+        )
+        return bool(re.match(r"^(?:decline|pass|no|skip|don't|do not)\b", lab))
+
+    # S260 fix round: what took a pending hit after its attack line (the hit resolved, nothing waits to land):
+    # agent_view's "[prevent] <ward> prevented N of M damage to E1 (Raider)"; legacies.lua's "Andravon's Protection
+    # prevented N of M" (no unit: the damage pending then, the hit before it); an absorb, as the other seat's answer
+    # "[OPP] damage_absorb -> E3 (X) absorbs N damage for E1 (Raider) (Protection Lv 2)" or the engine's "Red Herald
+    # of Salvation absorbs N damage for Raider (Rush of Salvation)"
+    PREVENT_TO = re.compile(r"^\[prevent\] .+? prevented \d+ of \d+ damage to (\S+) \(")
+    ANDRAVON_PREVENTED = re.compile(r"^Andravon's Protection prevented \d+ of \d+")
+    ABSORB_FOR = re.compile(r"\babsorbs \d+ damage(?: of [^()]+?)? for (?:([ME]\d+) \([^()]*\)|([^()]+?)) \(")
+
+    def _stake_hit(self, react: tuple | None, evs: list) -> bool:
+        """S260 fix round: an attack line among `evs` hits (damage above 0) the reaction's stake unit and nothing took
+        that hit after it (a prevention, an absorb). The attack line names the target by card only: claimed only when
+        no other unit in play has that card (else it may be another unit's hit)."""
+        if not react:
+            return False
+        unit = react[1]
+        card = str((self.units_now.get(unit) or {}).get("card") or "").lower()
+        if not card or sum(1 for x in self.units_now.values() if str(x.get("card") or "").lower() == card) != 1:
+            return False
+        pending = False
+        for e in evs:
+            s = str(e)
+            m = self.ATTACK_LINE.search(s)
+            if m:
+                if m.group(1).strip().lower() == card and int(m.group(2)) > 0:
+                    pending = True
+                continue
+            if not pending:
+                continue
+            mp = self.PREVENT_TO.match(s)
+            ma = self.ABSORB_FOR.search(s)
+            if (
+                (mp and mp.group(1) == unit)
+                or self.ANDRAVON_PREVENTED.match(s)
+                or (ma and (ma.group(1) == unit or (ma.group(2) or "").strip().lower() == card))
+            ):
+                pending = False
+        return pending
+
+    def _reaction_after(
+        self,
+        react: tuple | None,
+        d_now: dict | None = None,
+        opp_first: bool = False,
+        settled: bool = False,
+        held: bool = False,
+    ) -> str:
         """What the answered reaction left, as a fact of the board now: the unit at stake's health before and now.
         Round 18 (review15d T5: "M3 hp 4 -> 4 (unchanged)" printed while the swift's next slot was still to answer):
-        while the seat's own cast still asks (a spell slot prompt), no result is claimed."""
+        while the seat's own cast still asks (a spell slot prompt), no result is claimed.
+        S260 (fault 2): `opp_first`, the opponent decides now (a prompt of its own came before the answer's damage, as
+        its Andravon's Protection before a retaliation's hit): an unchanged hp is not the outcome. `settled`, the hp
+        read again at this seat's next decision (after the opponent's play): said so. S260 fix round: `held`, the
+        answer's own events show a hit on the unit that has not landed (only then "not settled yet")."""
         if not react:
             return ""
         ty, unit, hp0, pre, ab = react
@@ -7003,14 +7153,28 @@ class Core:
             ua = self.units_now.get(ab[0])
             tail = f"; absorber {ab[0]} hp {_num(ab[1])} -> " + (_num(ua.get("hp")) if ua else "defeated")
         u = self.units_now.get(unit)
+        when = " (read at your next decision, after the opponent's play)" if settled else ""
         if u is None:
-            return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board)" + tail
+            return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board)" + when + tail
         hp1 = u.get("hp")
         what = "unchanged" if hp1 == hp0 else f"lost {_num((hp0 or 0) - (hp1 or 0))}" if (hp1 or 0) < hp0 else ""
         if pre and hp1 == hp0:
             # round 11b: the pre-damage window (stakes.pre_damage): the hit lands after the window, not before
             what = "damage not applied yet: it lands after this window"
-        return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> {_num(hp1)}" + (f" ({what})" if what else "") + tail
+        elif opp_first and not settled and hp1 == hp0:
+            # S260 fix round: "not settled" only for a hit on this unit the answer's events show, not landed yet (a
+            # decline, a pass, a miss: nothing of the answer is waiting to land)
+            what = (
+                "not settled yet: the hit the events below show has not landed; the opponent answers a prompt first"
+                if held
+                else "unchanged so far; the opponent's play goes on"
+            )
+        return (
+            f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> {_num(hp1)}"
+            + (f" ({what})" if what else "")
+            + when
+            + tail
+        )
 
     def _own_snapshot(self) -> dict | None:
         """The seat's units (hp, engaged) and the enemy's mastery now, to tell what the enemy did meanwhile."""

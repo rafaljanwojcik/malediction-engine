@@ -847,9 +847,9 @@ describe("S100 call_to_arms -- Hard casts Call to Arms for a free item", functio
         assert.are.equal("ally", castable_names("player2", "me")[CTA].seeker_plan.picks[2])
     end)
 
-    it("the whole cast through the seat's door: the item is equipped to the planned bearer", function()
-        cta_board()
-        local plan = castable_names("player2", "me")[CTA].seeker_plan
+    -- S261: Call to Arms reveals FIRST and asks after (effects/spells.lua "call_to_arms"); its bearer picker names
+    -- the revealed item, and bot.lua reads it as slot 2's question by its equip_aid_item, so the plan's pick holds.
+    local function cast_and_wear(plan_pick)
         Phases._prompt_action()
         assert.is_true(tick_until(function()
             return in_discard("player2", CTA)
@@ -858,13 +858,29 @@ describe("S100 call_to_arms -- Hard casts Call to Arms for a free item", functio
             return State.pending_decision ~= nil and State.pending_decision.type == "action_choose_action"
         end)
         local worn = false
-        for _, a in ipairs(State.units[plan.picks[2]].attachments or {}) do
+        for _, a in ipairs(State.units[plan_pick].attachments or {}) do
             if a == BOOTS then
                 worn = true
             end
         end
-        assert.is_true(worn, "the Boots went onto the planned bearer")
+        return worn
+    end
+
+    it("the whole cast through the seat's door: the item is equipped to the planned bearer", function()
+        cta_board()
+        local plan = castable_names("player2", "me")[CTA].seeker_plan
+        assert.is_true(cast_and_wear(plan.picks[2]), "the Boots went onto the planned bearer")
         assert.are.equal(18, State.players.player2.echo, "2 echo, the item free")
+    end)
+
+    -- S261: the plan, not the generic ally ranking (most damaged first), decides: the Mauler is hurt, so the
+    -- generic answer would be the Mauler; the plan names Auric, and Auric gets the item
+    it("the planned bearer is followed where the generic ally ranking would pick another", function()
+        cta_board()
+        State.units.ally.health = State.units.ally.max_health - 3
+        local plan = castable_names("player2", "me")[CTA].seeker_plan
+        assert.are.equal("me", plan.picks[2], "precondition: the plan names Auric")
+        assert.is_true(cast_and_wear("me"), "the Boots went onto the planned bearer, not the hurt Mauler")
     end)
 
     it("no item left in the deck: not cast", function()

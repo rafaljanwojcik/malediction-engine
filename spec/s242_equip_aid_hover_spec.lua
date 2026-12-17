@@ -476,7 +476,8 @@ describe("S242 H. the hover area replaces the Why? button", function()
         State.resolve_decision({ card_name = "play" })
         UI_Decision.show(State.pending_decision)
         local btip = assert_area("B").tooltip
-        assert.are.equal("Cannot equip the revealed item to " .. FREE .. ": engaged with " .. FOE, btip)
+        -- S261 (amended): the item is revealed before this picker now, so the line names it
+        assert.are.equal("Cannot equip " .. HELMET .. " to " .. FREE .. ": engaged with " .. FOE, btip)
         assert.are.equal(btip, click_line("B"))
     end)
 

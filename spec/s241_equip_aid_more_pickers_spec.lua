@@ -717,17 +717,9 @@ describe("S241 SB. Barter's and Call to Arms' ally slot reasons", function()
         card_unit("A", "player1", FREE, { 0, 1, 0 })
         card_unit("K", "player1", CLUMSY, { 30, 1, 0 })
         card_unit("E", "player2", FOE, { 10, 1, 1 })
-        local def = Spells.DEFINITIONS["Call to Arms"]
-        local synth = Phases._unit_slot_synth(
-            "Call to Arms",
-            def,
-            def.target_slots[2],
-            2,
-            { "play" },
-            {},
-            nil,
-            "player1"
-        )
+        -- S261 (amended): the bearer picker is the resolver's own, raised after the reveal with the item named
+        -- (Spells.call_to_arms_bearer_def); the walk's slot 2 is never asked any more
+        local synth = Spells.call_to_arms_bearer_def(HELMET)
         local list, blocked = Phases._get_valid_spell_targets("player1", synth)
         assert.are.equal(1, #list)
         assert.are.equal("A", list[1].unit_id)
@@ -735,7 +727,7 @@ describe("S241 SB. Barter's and Call to Arms' ally slot reasons", function()
         assert.are.equal("K", blocked[1].unit_id)
         assert.are.equal("blocked", blocked[1].status)
         assert.are.equal("Clumsy", blocked[1].reason)
-        assert.are.equal("the revealed item", synth.equip_aid_item)
+        assert.are.equal(HELMET, synth.equip_aid_item)
     end)
 end)
 
@@ -912,14 +904,15 @@ describe("S241 UI. the pickers get the equip aid", function()
         UI_Decision.show(d)
         assert_why("B")
         assert.are.equal(
-            "Cannot equip the revealed item to " .. FREE .. ": engaged with " .. FOE,
+            -- S261 (amended): revealed before the picker, so the line names the item
+            "Cannot equip " .. HELMET .. " to " .. FREE .. ": engaged with " .. FOE,
             buttons_on("B")[1].tooltip
         )
         assert.truthy(prompt_text:find("(1 of 2 can take it)", 1, true), prompt_text)
         told = {}
         onUnitTargetClick(objects.standee_B, "Red")
         assert.are.equal(d, State.pending_decision)
-        assert.are.equal("Cannot equip the revealed item to " .. FREE .. ": engaged with " .. FOE, told[1].msg)
+        assert.are.equal("Cannot equip " .. HELMET .. " to " .. FREE .. ": engaged with " .. FOE, told[1].msg)
         assert.is_not_nil(ring_at(last_lines(), 10, 1, is_red))
     end)
 
@@ -943,17 +936,9 @@ describe("S241 UI. the pickers get the equip aid", function()
         State.current_phase = "action"
         card_unit("A", "player1", FREE, { 0, 1, 0 })
         card_unit("K", "player1", CLUMSY, { 6, 1, 0 })
-        local def = Spells.DEFINITIONS["Call to Arms"]
-        local synth = Phases._unit_slot_synth(
-            "Call to Arms",
-            def,
-            def.target_slots[2],
-            2,
-            { "play" },
-            {},
-            nil,
-            "player1"
-        )
+        -- S261 (amended): the bearer picker is the resolver's own, raised after the reveal with the item named
+        -- (Spells.call_to_arms_bearer_def); the walk's slot 2 is never asked any more
+        local synth = Spells.call_to_arms_bearer_def(HELMET)
         local picked = nil
         Phases._prompt_spell_target("player1", "Call to Arms", synth, {
             on_targets = function(t)

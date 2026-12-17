@@ -3020,7 +3020,23 @@ Spells.DEFINITIONS = {
         },
     },
     -- "Reveal one card at a time from the top of your deck until you reveal an
-    -- item. You may play it without spending echo or add it to your hand."
+    -- item. You may play it without spending echo or add it to your hand.
+    -- Shuffle the rest of the cards revealed this way into your deck."
+    --
+    -- 🔴 S261: NEITHER SLOT IS EVER ASKED AT THE CAST. The card reveals FIRST
+    -- and the caster decides with the item in view; until S261 both questions
+    -- ("play or hand", "which ally") were this walk's, asked blind before the
+    -- reveal. The resolver now reveals, then asks "play <item> or add it to your
+    -- hand", then (played) "equip <item> to which ally?" with only the allies
+    -- that may take THAT item (_resolvers["call_to_arms"]). Both slots below
+    -- resolve to a skip (an empty optional slot: the walk accepts nothing), so
+    -- a seat's walk hands the resolver an EMPTY targets array, which is what
+    -- makes it ask. They stay declared for their readers: slot 2's
+    -- candidate_filter is the one bearer rule (the resolver's picker and the
+    -- Hard bot's plan, bot.lua M7.CAST_PLANS["Call to Arms"], read it), and the
+    -- bot's shape reading (Bot.spell_exclusion) is unchanged. A SCRIPTED caller
+    -- that names the mode itself ({ "play", ally } / { "hand" }) is still
+    -- honoured as before (the scripted door; every gate re-checked).
     ["Call to Arms"] = {
         spell_type = "channel",
         echo_cost = 2,
@@ -3029,28 +3045,25 @@ Spells.DEFINITIONS = {
         target_slots = {
             {
                 kind = "mode",
-                -- The CASTER chooses; this card gives the opponent no say.
+                -- S261: never asked here (an empty option list on an optional
+                -- slot skips it); the resolver asks after the reveal. The skip
+                -- contributes "reveal" (Spells.CALL_TO_ARMS_ASK): the walk's
+                -- default door refuses an EMPTY answer array ("Nothing to target",
+                -- phases.lua, its recursion guard), and "reveal" is also what tells
+                -- the resolver to ask rather than read a scripted mode.
+                optional = true,
+                skip_value = "reveal",
                 prompt = "Call to Arms -- what happens to the revealed item?",
-                options = {
-                    { value = "play", label = "Equip it to an ally, free" },
-                    { value = "hand", label = "Add it to your hand" },
-                },
+                options = function()
+                    return {}
+                end,
             },
             {
                 kind = "unit",
-                -- 🔴 THE MECHANISM'S ONLY SHIPPED USER OF THE NIL-FILTER SKIP.
-                -- Under "hand" the printed card asks no second question, so this
-                -- slot must contribute NOTHING -- not a nil placeholder. A
-                -- `filter` that resolves to nil yields an empty candidate list,
-                -- which on an `optional` slot skips the slot outright and leaves
-                -- the answers array at length ONE, which is what the resolver's
-                -- `targets[2]`-only-under-"play" reading needs.
-                --
-                -- (This is why `target_filter` is deliberately the one synth
-                -- field with no `or def.X` fallback in the walk. A def-level
-                -- fallback would resurrect the slot the day this def gained a
-                -- def-level target_filter -- which is also why there is none
-                -- above.)
+                -- S261: never asked here either -- the filter is nil whatever the
+                -- answers (an empty candidate list on an optional slot skips it).
+                -- The resolver raises its own bearer picker after the reveal,
+                -- with this slot's candidate_filter and the revealed item named.
                 optional = true,
                 prompt = "Call to Arms -- equip the item to which ally?",
                 -- ⚠️ `owned_allies` WAS THE ONLY OWNERSHIP ENFORCEMENT ON THIS
@@ -3068,10 +3081,11 @@ Spells.DEFINITIONS = {
                 -- phases.lua's target scan), so this is vocabulary and not
                 -- behaviour -- but two spellings for one job is how a reader
                 -- comes to believe there is a distinction.
-                filter = function(answers)
-                    if answers[1] == "play" then
-                        return "owned_allies"
-                    end
+                --
+                -- S261: the walk's filter is nil whatever the answers (the slot
+                -- is never asked here); the resolver's picker scans
+                -- `owned_allies` with the candidate_filter below.
+                filter = function()
                     return nil
                 end,
                 -- S31 Stage B fix round F1, the PICKER half. `equip_attachment`
@@ -3096,8 +3110,8 @@ Spells.DEFINITIONS = {
                 candidate_filter = function(unit_id)
                     return Spells.call_to_arms_bearer_verdict(unit_id)
                 end,
-                -- S241: the item the hover text line names (unknown until revealed).
-                equip_aid = "the revealed item",
+                -- S261: no `equip_aid` here any more: the resolver's picker names
+                -- the revealed item itself (its synth's equip_aid_item).
             },
         },
     },
@@ -5181,13 +5195,21 @@ end
 ---rule: the absorber takes the whole figure; a Relentless attacker's damage is not absorbed), keeping the
 ---spell's own damage context (Trial of Stone's tally counts an absorb, FAQ p24). The unit that took it is
 ---checked for defeat (the attacker credited), then `on_done()`.
+---S261 (S260 review): `wrap` is the resolver's _spell_attack_guard. The damage can suspend (a
+---`damage_about_to_be_dealt` window, an async defeat such as a Persist prompt) and resume from
+---State.resolve_decision, a stack no guard of the resolver's is on: the landed damage's step (the defeat check,
+---the defeat, `on_done`) and the defeat's own completion are each wrapped, so a throw there still ends the cast.
 ---@param attacker_id string
 ---@param target_id string
 ---@param absorber_id string|nil
 ---@param amount number
 ---@param ctx table
 ---@param on_done fun()
-local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount, ctx, on_done)
+---@param wrap? fun(fn: function): function
+local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount, ctx, on_done, wrap)
+    wrap = wrap or function(fn)
+        return fn
+    end
     local hit_id = target_id
     local c = ctx
     local absorber = absorber_id and State.units[absorber_id]
@@ -5225,13 +5247,76 @@ local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount,
         on_done()
         return
     end
-    Combat.apply_damage(hit_id, amount, c, function()
-        if State.units[hit_id] and Combat.check_defeat(hit_id) then
-            Combat.process_defeat(hit_id, attacker_id, on_done)
-        else
-            on_done()
+    Combat.apply_damage(
+        hit_id,
+        amount,
+        c,
+        wrap(function()
+            if State.units[hit_id] and Combat.check_defeat(hit_id) then
+                Combat.process_defeat(hit_id, attacker_id, wrap(on_done))
+            else
+                on_done()
+            end
+        end)
+    )
+end
+
+---S260: a guard for the continuations of a spell that builds its own attacks (Trial of Stone, Rebounding Throw).
+---Those continuations run from a die answer (State.resolve_decision's pcall logs a throw and marks the flow given
+---up) or from a swift cast's completion (SpellsSwift logs it: "failed mid-resolution -- the interrupted action
+---continues"), so a throw in the damage, defeat or outcome step never reached the cast: its `resolver_done` never
+---ran and the game waited. The skill attacks' `_guarded` (effects/skills.lua) only releases and re-raises; here the
+---throw is reported on one chat line, `cleanup()` releases what the resolver holds, and `hand_back()` ends the cast,
+---once -- the throw is NOT re-raised, because the flow does go on (re-raised, resolve_decision would mark a flow
+---given up that is not). A throw after the cast has handed back (`handed_back()` true: its own tail) is not the
+---resolver's and is re-raised unchanged. When nothing throws, nothing changes.
+---Returns `wrap(fn)`: `fn` guarded; once a throw is caught, every guarded continuation is a no-op.
+---S261 (S260 review): `cleanup(hand_back)` returning true takes the hand-back over (it calls `hand_back` itself,
+---e.g. once a held HP-defeat settle has finished); otherwise, or if it throws, the guard hands back at once.
+---@param label string the spell's name, for the chat line
+---@param cleanup fun(hand_back: fun()): boolean|nil
+---@param hand_back fun() one-shot: runs the resolver's `resolver_done`
+---@param handed_back fun(): boolean
+---@return fun(fn: function): function
+local function _spell_attack_guard(label, cleanup, hand_back, handed_back)
+    local failed = false
+    return function(fn)
+        return function(...)
+            if failed then
+                return
+            end
+            local ok, err = pcall(fn, ...)
+            if ok then
+                return
+            end
+            if failed or handed_back() then
+                error(err, 0)
+            end
+            failed = true
+            if printToAll then
+                printToAll("[Engine] " .. label .. " failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+            end
+            if cleanup then
+                local ok_c, took_over = pcall(cleanup, hand_back)
+                -- S261 review: a cleanup that took the hand-back over may have run it synchronously (a held
+                -- release with nothing to settle), and with it the cast's own tail: a throw after that is not the
+                -- cleanup's -- re-raised, as TG10 re-raises a throw after the hand-back.
+                if not ok_c and handed_back() then
+                    error(took_over, 0)
+                end
+                if not ok_c and printToAll then
+                    printToAll(
+                        "[Engine] " .. label .. ": its cleanup failed too: " .. tostring(took_over),
+                        { r = 1, g = 0.4, b = 0.4 }
+                    )
+                end
+                if ok_c and took_over == true then
+                    return
+                end
+            end
+            hand_back()
         end
-    end)
+    end
 end
 
 -- Trial of Stone: ally performs melee vs defender, defender retaliates, compare damage, winner draws
@@ -5326,6 +5411,14 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             resolver_done()
         end
     end
+    -- S260: every continuation below that runs the damage, the defeat or the outcomes is guarded -- a throw there is
+    -- reported and the cast hands back once (_spell_attack_guard). Trial of Stone holds nothing to release.
+    -- S261: the guarded entry points are the ones that can run on a stack of their own: each swing's `hit` (a die
+    -- prompt), the damage's landed step and its defeat's completion (_spell_attack_damage's `wrap`: a damage
+    -- window, an async defeat), `defender_swing` and `do_draws` (the `after` of a Counterattack / Riposte answer).
+    local guard = _spell_attack_guard("Trial of Stone", nil, hand_back, function()
+        return handed_back
+    end)
 
     -- S75 F2: each swing is an attack resolution -> on_attack_outcome
     -- (Mockery). Fired once BOTH damages and defeats have resolved (the
@@ -5340,7 +5433,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- The comparison and the draw: the higher damage dealer's owner draws,
     -- a tie draws nothing. Every draw goes through Phases.draw_card so the
     -- REAL card leaves the deck box too (S40 / CA-46).
-    local function do_draws()
+    local do_draws = guard(function()
         if handed_back then
             return
         end
@@ -5357,7 +5450,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             end
         end
         hand_back()
-    end
+    end)
 
     -- S146 R3 (owner ruling 2026-11-17): each of the two attacks is a
     -- card attack, not a retaliation, so the attacked unit's
@@ -5378,11 +5471,12 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- absorber) with its own killer credit. The on_complete lets a deferred
     -- Persist prompt resolve before the chain advances.
     local function damage_ally(amount, absorber_id)
+        -- S261: not guarded itself -- it runs inside the damage's wrapped step (_spell_attack_damage's `wrap`)
         local function answered()
             answer_then(defender_id, ally_id, result2, do_draws)
         end
         if State.units[ally_id] then
-            _spell_attack_damage(defender_id, ally_id, absorber_id, amount, defender_ctx, answered)
+            _spell_attack_damage(defender_id, ally_id, absorber_id, amount, defender_ctx, answered, guard)
         else
             do_draws()
         end
@@ -5390,7 +5484,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
 
     -- Then the defender performs its melee attack against the ally -- only
     -- if both are still on the table after the ally's hit.
-    local function defender_swing()
+    local defender_swing = guard(function()
         local defender = State.units[defender_id]
         if not defender or not State.units[ally_id] then
             do_draws()
@@ -5418,21 +5512,22 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             attacker_card = defender.card_name or defender_id,
             target_card = ally_now and ally_now.card_name or ally_id,
         }, {
-            hit = function(res, _tid, absorber_id)
+            hit = guard(function(res, _tid, absorber_id)
                 result2 = res
                 defender_ctx.dealt_for = res
                 damage_ally(res.damage, absorber_id)
-            end,
+            end),
             -- a unit left in a window: the swing back deals 0
             gone = do_draws,
             -- S76 FM-3: the DEFENDER's own Penance defeated it before its
             -- swing back -- it never swings and deals 0.
             self_defeated = do_draws,
         })
-    end
+    end)
 
     -- The ally's hit lands first, with the ally's killer credit.
     -- S146 R3: then the defender's answer, then its swing back.
+    -- S261: not guarded itself -- it runs inside the damage's wrapped step (_spell_attack_damage's `wrap`)
     local function answered_then_swing()
         answer_then(ally_id, defender_id, result1, defender_swing)
     end
@@ -5442,7 +5537,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
         attacker_card = ally and ally.card_name or ally_id,
         target_card = defender_start and defender_start.card_name or defender_id,
     }, {
-        hit = function(res, tid, absorber_id)
+        hit = guard(function(res, tid, absorber_id)
             -- the defender is the unit attacked (a redirect cannot reach a
             -- melee attack today; kept for the rule's sake)
             if tid ~= defender_id then
@@ -5453,11 +5548,19 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             result1 = res
             ally_ctx.dealt_for = res
             if State.units[defender_id] then
-                _spell_attack_damage(ally_id, defender_id, absorber_id, res.damage, ally_ctx, answered_then_swing)
+                _spell_attack_damage(
+                    ally_id,
+                    defender_id,
+                    absorber_id,
+                    res.damage,
+                    ally_ctx,
+                    answered_then_swing,
+                    guard
+                )
             else
                 defender_swing()
             end
-        end,
+        end),
         -- a unit left in a window: no swing, no swing back; 0 against 0, nobody
         -- draws (the cast happened, nothing is refunded)
         gone = do_draws,
@@ -5519,13 +5622,48 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
     local ally = State.units[ally_id]
     local target_unit = State.units[target_id]
 
-    local function _return_item()
+    -- S260: the cast hands back once, whichever path ends it (a throw included).
+    local handed_back = false
+    local function hand_back()
+        if handed_back then
+            return
+        end
+        handed_back = true
+        if resolver_done then
+            resolver_done()
+        end
+    end
+    -- S260: true while _return_item holds the HP defeats (released by the guard if a throw cuts it short).
+    local holding = false
+    -- S260: the damage, the defeat, the outcome and the item's return are guarded: a throw there is reported, the
+    -- +2 POW handler and the HP-defeat hold are released, and the cast hands back once (_spell_attack_guard).
+    -- S261 (S260 review): the cleanup releases the hold and hands back from the release's completion (an async
+    -- settle -- a Persist prompt -- finishes before the cast ends). No drop_pow() here: `hit`, the only guarded step
+    -- the +2 POW is live in, drops it before anything else runs.
+    local guard = _spell_attack_guard(
+        "Rebounding Throw",
+        function(done)
+            if holding then
+                holding = false
+                EffectRegistry.release_hp_defeats(done)
+                return true
+            end
+            return false
+        end,
+        hand_back,
+        function()
+            return handed_back
+        end
+    )
+
+    local _return_item = guard(function()
         -- S131 (item 1): an Amulet of Vigor thrown and returned takes its
         -- +HP with it (RB p27 "Health: A unit's health is their [HP]
         -- minus the damage they have suffered"), which can defeat the
         -- thrower. The defeat is judged after the return and the spell's
         -- tail runs from ITS completion, never beside an unfinished one.
         EffectRegistry.hold_hp_defeats()
+        holding = true
         if attachment_name and State.units[ally_id] then
             -- S43 / CA-50: the item goes back to its owner's HAND, so this
             -- is a `returned`, never a destroy -- a Hammerhaft seat must not
@@ -5538,12 +5676,9 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
                 table.insert(State.players[player_key].hand, attachment_name)
             end
         end
-        EffectRegistry.release_hp_defeats(function()
-            if resolver_done then
-                resolver_done()
-            end
-        end)
-    end
+        holding = false
+        EffectRegistry.release_hp_defeats(hand_back)
+    end)
 
     -- S258 (owner, 2026-12-16: "any attack is an attack"): the throw opens the
     -- target owner's reaction windows (_spell_attack): the declared window
@@ -5572,7 +5707,7 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
             )
             pow_on = true
         end,
-        hit = function(result, tid, absorber_id)
+        hit = guard(function(result, tid, absorber_id)
             -- The POW boost is only needed for the attack roll and the hit
             -- window's graze (Disembody); drop it before damage so it can't
             -- leak across the deferred Persist window.
@@ -5590,22 +5725,31 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
                 source_unit_id = ally_id,
                 source_context = { rebounding_throw = true, attack = result, attack_type = "ranged" },
             }
-            _spell_attack_damage(ally_id, tid, absorber_id, result.damage, throw_ctx, function()
-                -- S75 F2: the throw is a ranged attack the ally resolves ->
-                -- on_attack_outcome (Repelled pushes, Mockery reads a graze),
-                -- after the damage and any defeat. NOT on_attack_resolved (an
-                -- unruled emitter conversion).
-                Combat.fire_attack_outcome(ally_id, tid, "ranged", result, false)
-                -- S146 R3 (owner ruling 2026-11-17): the target's Counterattack /
-                -- Riposte answers the throw (within its melee reach), before the
-                -- item comes back.
-                if Templates and Templates.answer_card_attack then
-                    Templates.answer_card_attack(ally_id, tid, result, _return_item)
-                else
-                    _return_item()
-                end
-            end)
-        end,
+            _spell_attack_damage(
+                ally_id,
+                tid,
+                absorber_id,
+                result.damage,
+                throw_ctx,
+                -- S261: not guarded itself -- it runs inside the damage's wrapped step (`wrap` below)
+                function()
+                    -- S75 F2: the throw is a ranged attack the ally resolves ->
+                    -- on_attack_outcome (Repelled pushes, Mockery reads a graze),
+                    -- after the damage and any defeat. NOT on_attack_resolved (an
+                    -- unruled emitter conversion).
+                    Combat.fire_attack_outcome(ally_id, tid, "ranged", result, false)
+                    -- S146 R3 (owner ruling 2026-11-17): the target's Counterattack /
+                    -- Riposte answers the throw (within its melee reach), before the
+                    -- item comes back.
+                    if Templates and Templates.answer_card_attack then
+                        Templates.answer_card_attack(ally_id, tid, result, _return_item)
+                    else
+                        _return_item()
+                    end
+                end,
+                guard
+            )
+        end),
         -- S258: a unit left in a window -- no throw lands; the spell's last step
         -- still runs (the item comes back to a thrower still standing).
         gone = function()
@@ -5622,9 +5766,7 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
         -- item to my hand? A: No.").
         self_defeated = function()
             drop_pow()
-            if resolver_done then
-                resolver_done()
-            end
+            hand_back()
         end,
     })
     return true
@@ -10090,14 +10232,32 @@ _resolvers["rippling_potential"] = function(_def, targets, player_key, on_comple
     end
 end
 
--- Call to Arms: reveal from top until attachment found, play free or add to hand, shuffle rest
-_resolvers["call_to_arms"] = function(_def, targets, player_key)
-    local choice = targets[1] -- "play" or "hand"
-    local ally_id = targets[2] -- if "play", equip to this ally
-    if not choice then
-        return
+-- Call to Arms: reveal from top until attachment found, play free or add to hand, shuffle rest.
+---S261 review: does `player_key`'s deck still start with `revealed` (the cards a prompt was raised on, the item
+---last)? A prompt answered on a deck that has changed since would deliver another item than it named.
+---@param player_key string
+---@param revealed string[]
+---@return boolean
+local function _call_to_arms_deck_matches(player_key, revealed)
+    local deck = State.players[player_key] and State.players[player_key].deck or {}
+    for i, c in ipairs(revealed) do
+        if deck[i] ~= c then
+            return false
+        end
     end
+    return true
+end
 
+-- S261: the body that moves the cards, once the mode (and the ally, under "play") is known -- the pre-S261
+-- resolver's body, unchanged. `choice` "play" or "hand"; `ally_id` the bearer under "play".
+-- S261 review: `seen` (optional), the reveal a seat's prompt was raised on ({ revealed = {...}, item = name }): when
+-- the deck no longer starts with those cards nothing moves and "stale" is returned (the caller reveals again).
+local function _call_to_arms_apply(player_key, choice, ally_id, seen)
+    if type(seen) == "table" and type(seen.revealed) == "table" then
+        if not _call_to_arms_deck_matches(player_key, seen.revealed) then
+            return "stale"
+        end
+    end
     local deck = State.players[player_key].deck
     local revealed = {}
     local found_item = nil
@@ -10358,6 +10518,336 @@ _resolvers["call_to_arms"] = function(_def, targets, player_key)
         -- earlier cast. Same three arms as everywhere else; see
         -- Phases.shuffle_deck_if_synced.
         Phases.shuffle_deck_if_synced(player_key, "[Call to Arms] nothing was found")
+    end
+end
+
+---S261: what Call to Arms reveals, READ without moving a card: the cards from the top of `player_key`'s deck down to
+---and including the first item (card_type "attachment"; the whole deck when none), and that item or nil. Nothing
+---leaves the deck until the caster has answered (_call_to_arms_apply pops the same cards then), so a reload with a
+---question open loses only the question -- the deck is as it was (flow.lua: the slot prompts are class B).
+---@param player_key string
+---@return string[] revealed
+---@return string|nil item
+function Spells.call_to_arms_reveal(player_key)
+    local revealed = {}
+    local pdata = State.players and State.players[player_key]
+    for _, c in ipairs((pdata and pdata.deck) or {}) do
+        revealed[#revealed + 1] = c
+        local cd = CARD_DB and CARD_DB[c]
+        if cd and cd.card_type == "attachment" then
+            return revealed, c
+        end
+    end
+    return revealed, nil
+end
+
+---S261: the bearer picker's synth for the revealed `item`: the caster's own units the item may legally be equipped to
+---(the def's slot-2 candidate_filter: not engaged -- FAQ July 2026 CALL TO ARMS "Can this spell equip an item to a
+---unit that is engaged? A: No." -- not Clumsy, a free item slot), the item named for the equip aid's hover text.
+---@param item string
+---@return table
+function Spells.call_to_arms_bearer_def(item)
+    local slot = Spells.DEFINITIONS["Call to Arms"].target_slots[2]
+    return {
+        target_filter = "owned_allies",
+        candidate_filter = slot.candidate_filter,
+        max_targets = 1,
+        equip_aid_item = item,
+    }
+end
+
+---S261: the units `player_key` may equip the revealed `item` to (ids, in the picker's order), and why there are
+---none. An item the engine cannot run (S56 / CA-38: every printed skill without engine code) has no bearer: the
+---card's "or add it to your hand" takes it, as the equip branch always did.
+---@param player_key string
+---@param item string
+---@return string[] bearers
+---@return string|nil why_none
+function Spells.call_to_arms_bearers(player_key, item)
+    if EffectRegistry.attachment_implementation and EffectRegistry.attachment_implementation(item).dead then
+        return {}, "it is not implemented in the engine yet"
+    end
+    local ok, valid = pcall(Phases._get_valid_spell_targets, player_key, Spells.call_to_arms_bearer_def(item))
+    local out = {}
+    for _, e in ipairs((ok and type(valid) == "table") and valid or {}) do
+        if type(e) == "table" and e.unit_id ~= nil then
+            out[#out + 1] = e.unit_id
+        end
+    end
+    if #out == 0 then
+        return out, "no ally you own can be equipped with it (engaged, Clumsy or no free item slot)"
+    end
+    return out, nil
+end
+
+---S261 (owner rule fault, 2026-12-17): Call to Arms REVEALS FIRST, then asks. Card: "Reveal one card at a time from the
+---top of your deck until you reveal an item. You may play it without spending echo or add it to your hand. Shuffle
+---the rest of the cards revealed this way into your deck." Until S261 the walk asked "play or hand" and "which ally"
+---before anything was revealed, so the caster decided blind.
+---
+---A seat's cast arrives as { "reveal" } (the def's two slots always skip; slot 1's skip_value), a bare cast as {}:
+---either way the resolver reveals in public (one chat line: every revealed card, the item last), then:
+---  * no item: today's no-item path (nothing moves; the deck is shuffled);
+---  * an item no ally may take (or one the engine cannot run): no question -- it goes to the hand with one line, the
+---    reading the engine has always given a choice with no effect (the old picker emptied its list and the walk
+---    skipped the slot; Hunter's Sense takes a lone option without asking);
+---  * otherwise "play <item> or add it to your hand" (action_select_spell_slot_mode, compelled), then under "play"
+---    "equip <item> to which ally?" (action_select_spell_target, compelled, only the legal bearers, the item named
+---    for the equip aid). A refused render, or a decline that outlasts the re-prompt bound, takes the hand.
+---A scripted caller that names the mode itself ({ "play", ally } / { "hand" }) is honoured as before.
+---A throw in the answer's continuation is reported and the cast still ends, once (_spell_attack_guard); an item it
+---had popped and not placed goes to the caster's hand (the card's own alternative), so it is never lost.
+---S261 review: an answer is acted on only while the deck still starts with what was revealed; otherwise the deck is
+---revealed again and the caster asked again (a stale prompt named another item, and its bearers were for that one).
+---While a question is open the cast's tail record carries `call_to_arms` (Spells.call_to_arms_mark_tail), so a
+---reload that loses the question takes the hand branch (Spells.settle_cast_tails).
+_resolvers["call_to_arms"] = function(_def, targets, player_key, resolver_done)
+    local choice = targets and targets[1]
+    if choice == "play" or choice == "hand" then
+        -- The scripted door (Phases._action_spell's targets array from a driver, the harness): the pre-S261 shape.
+        _call_to_arms_apply(player_key, choice, targets[2])
+        return
+    end
+
+    -- From here the cast may wait on the caster: it hands back once, whichever answer ends it.
+    local finished = false
+    local function finish()
+        if finished then
+            return
+        end
+        finished = true
+        Spells.call_to_arms_mark_tail(player_key, nil)
+        if resolver_done then
+            resolver_done()
+        end
+    end
+    -- The item an answer is placing, and how many copies of it existed before: a throw inside the placing
+    -- (an equip, a mirror) must not lose the popped card.
+    local placing = nil
+    local guard = _spell_attack_guard(
+        "Call to Arms",
+        function()
+            local p = placing
+            placing = nil
+            if p and Spells.call_to_arms_copies(player_key, p.item) < p.before then
+                table.insert(State.players[player_key].hand, p.item)
+                if printToAll then
+                    printToAll(
+                        "[Call to Arms] " .. p.item .. " goes to your hand instead.",
+                        { r = 1, g = 0.7, b = 0.4 }
+                    )
+                end
+                pcall(Phases.mirror_deck_take_to_hand, player_key, p.item)
+            end
+            return false
+        end,
+        finish,
+        function()
+            return finished
+        end
+    )
+
+    local ask -- forward: raises the questions for one reveal
+    ---Reveal in public and ask; true when a question is now up (the cast waits), false when it settled at once.
+    local function reveal_and_ask()
+        local revealed, item = Spells.call_to_arms_reveal(player_key)
+        if printToAll then
+            local pdata = State.players[player_key] or {}
+            local seat = tostring(pdata.color or player_key)
+            local what = #revealed > 0 and table.concat(revealed, ", ") or "nothing (the deck is empty)"
+            printToAll(
+                "[Call to Arms] " .. seat .. " reveals " .. what .. (item and "" or " -- no item"),
+                { r = 0.75, g = 0.85, b = 1 }
+            )
+        end
+        if GameLog and GameLog.note and #revealed > 0 then
+            local seat = (GameLog.seat and GameLog.seat(player_key)) or tostring(player_key)
+            pcall(GameLog.note, "Call to Arms: " .. seat .. " reveals " .. table.concat(revealed, ", "))
+        end
+        if not item then
+            _call_to_arms_apply(player_key, "hand", nil)
+            return false
+        end
+        local bearers, why_none = Spells.call_to_arms_bearers(player_key, item)
+        if #bearers == 0 then
+            if printToAll then
+                printToAll(
+                    "[Call to Arms] " .. item .. ": " .. tostring(why_none) .. " -- it goes to your hand.",
+                    { r = 1, g = 0.7, b = 0.4 }
+                )
+            end
+            _call_to_arms_apply(player_key, "hand", nil)
+            return false
+        end
+        ask({ revealed = revealed, item = item })
+        return true
+    end
+
+    ---The deck changed while the question was open: say so and reveal again; the cast ends when nothing is asked.
+    local function stale()
+        if printToAll then
+            printToAll(
+                "[Call to Arms] the deck changed while you were choosing -- revealing again.",
+                { r = 1, g = 0.7, b = 0.4 }
+            )
+        end
+        if not reveal_and_ask() then
+            finish()
+        end
+    end
+
+    local function settle(mode, ally_id, seen)
+        Spells.call_to_arms_mark_tail(player_key, nil)
+        placing = { item = seen.item, before = Spells.call_to_arms_copies(player_key, seen.item) }
+        local r = _call_to_arms_apply(player_key, mode, ally_id, seen)
+        placing = nil
+        if r == "stale" then
+            stale()
+            return
+        end
+        finish()
+    end
+
+    -- S261 follow-up: NO shortcut for a bot seat without the loop (State.bot_undriven). The two questions are
+    -- raised for every seat, exactly as the walk raised them before S261, so the bot's own answer code (a Hard
+    -- plan's bearer, bot.lua M7.CAST_PLANS["Call to Arms"]) answers them; a first-bearer shortcut here skipped it.
+    ask = function(seen)
+        local item = seen.item
+        Spells.call_to_arms_mark_tail(player_key, seen)
+        local to_hand = guard(function()
+            settle("hand", nil, seen)
+        end)
+        local function ask_ally()
+            Phases._prompt_spell_target(player_key, "Call to Arms", Spells.call_to_arms_bearer_def(item), {
+                prompt = "Call to Arms -- equip " .. item .. " to which ally?",
+                mandatory = true,
+                on_targets = guard(function(picked)
+                    settle("play", type(picked) == "table" and picked[1] or nil, seen)
+                end),
+                on_cancel = to_hand,
+                on_refused = to_hand,
+            })
+        end
+        Phases._prompt_spell_slot_choice(player_key, "action_select_spell_slot_mode", {
+            card_name = "Call to Arms",
+            prompt = "Call to Arms -- you revealed "
+                .. item
+                .. ": play it without spending echo (equip it to an ally) or add it to your hand?",
+            options = {
+                { value = "play", label = "Play " .. item .. " free (equip it to an ally)" },
+                { value = "hand", label = "Add " .. item .. " to your hand" },
+            },
+            mandatory = true,
+            -- the revealed item, for the readers of the prompt (the agent view)
+            revealed_item = item,
+            revealed = seen.revealed,
+        }, {
+            on_pick = guard(function(value)
+                if value ~= "play" then
+                    settle("hand", nil, seen)
+                elseif not _call_to_arms_deck_matches(player_key, seen.revealed) then
+                    -- the bearers would be asked for an item that is no longer the one revealed
+                    Spells.call_to_arms_mark_tail(player_key, nil)
+                    stale()
+                else
+                    ask_ally()
+                end
+            end),
+            on_cancel = to_hand,
+            on_refused = to_hand,
+        })
+    end
+
+    if reveal_and_ask() then
+        return true
+    end
+end
+
+---S261 review: every copy of `item` `player_key` holds -- deck, hand, discard, banish, and on any unit.
+---@param player_key string
+---@param item string
+---@return integer
+function Spells.call_to_arms_copies(player_key, item)
+    local p = State.players[player_key] or {}
+    local n = 0
+    local function add(list)
+        for _, c in ipairs(type(list) == "table" and list or {}) do
+            if c == item then
+                n = n + 1
+            end
+        end
+    end
+    add(p.deck)
+    add(p.hand)
+    add(p.discard)
+    -- (spelled as a read the banish census sees as one: s213 BS11 -- no pile but in `#` / `ipairs(`)
+    for _, c in ipairs(p.banish or {}) do
+        if c == item then
+            n = n + 1
+        end
+    end
+    for _, u in pairs(State.units or {}) do
+        add(u.attachments)
+    end
+    return n
+end
+
+---S261 review (the reload hook): while a Call to Arms question is open, the cast's open card tail (the innermost
+---one for this caster's Call to Arms, Spells._open_tails) carries `call_to_arms = { revealed, item }`; nil clears it.
+---A reload loses the question with the VM, and Spells.settle_cast_tails then takes the card's alternative -- the
+---item to the hand, the rest shuffled -- instead of leaving the revealed cards on top in their known order and the
+---paid-for item out of reach.
+---@param player_key string
+---@param seen table|nil
+function Spells.call_to_arms_mark_tail(player_key, seen)
+    for i = #Spells._open_tails, 1, -1 do
+        local e = Spells._open_tails[i]
+        if
+            type(e) == "table"
+            and e.kind ~= "nested"
+            and e.player_key == player_key
+            and e.card_name == "Call to Arms"
+        then
+            if type(seen) == "table" then
+                local revealed = {}
+                for _, c in ipairs(seen.revealed or {}) do
+                    revealed[#revealed + 1] = c
+                end
+                e.call_to_arms = { revealed = revealed, item = seen.item }
+            else
+                e.call_to_arms = nil
+            end
+            return
+        end
+    end
+end
+
+---S261 review: the hand branch for a Call to Arms question a reload abandoned (`ca` = the tail's `call_to_arms`). The
+---card's alternative: the first item from the top goes to the hand and the rest is shuffled back -- the revealed
+---item when the deck still starts with the reveal, else a fresh reveal (the card reveals until an item).
+---@param player_key string
+---@param ca table
+function Spells.call_to_arms_settle_abandoned(player_key, ca)
+    if not (State.players and State.players[player_key]) then
+        return
+    end
+    local _, item = Spells.call_to_arms_reveal(player_key)
+    _call_to_arms_apply(player_key, "hand", nil)
+    if printToAll then
+        local pdata = State.players[player_key]
+        local who = pdata.color and (pdata.color .. "'s ") or "the "
+        local what = item and (item .. " goes to the hand and the rest is shuffled into the deck")
+            or "no item is left to take; the deck is shuffled"
+        printToAll(
+            "Reloaded: "
+                .. who
+                .. "Call to Arms question (revealed "
+                .. tostring(type(ca) == "table" and ca.item or "an item")
+                .. ") was abandoned: "
+                .. what
+                .. ".",
+            { r = 1, g = 0.75, b = 0.3 }
+        )
     end
 end
 
@@ -12808,6 +13298,11 @@ function Spells.open_cast_tails_record()
                 pile = e.pile,
                 pile_owner = e.pile_owner,
                 source = e.source,
+                -- S261 review: an open Call to Arms question (Spells.call_to_arms_mark_tail)
+                call_to_arms = type(e.call_to_arms) == "table" and {
+                    revealed = e.call_to_arms.revealed,
+                    item = e.call_to_arms.item,
+                } or nil,
             })
         end
     end
@@ -12898,6 +13393,11 @@ function Spells.settle_cast_tails(list)
             _settle_nested(e, discarded[key] and "discard" or "hand")
         else
             Spells._settle_card_tail(e, discarded)
+            -- S261 review: a Call to Arms question the reload lost takes the hand branch (after the card's own
+            -- settle, as the live answer ran before the cast's terminal discarded it -- the order does not matter).
+            if type(e) == "table" and type(e.call_to_arms) == "table" then
+                Spells.call_to_arms_settle_abandoned(e.player_key, e.call_to_arms)
+            end
         end
     end
 end
