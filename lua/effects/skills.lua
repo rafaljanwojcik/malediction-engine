@@ -1348,7 +1348,7 @@ end
 local function _skill_attack_tail(a, absorber_defeated, absorber_nearby, absorbed_by)
     local opts, result = a.opts, a.result
     if opts.after_damage then
-        opts.after_damage(result, a.target_id)
+        opts.after_damage(result, a.target_id, absorbed_by)
     end
     Actions.attack_defeat_then(a.unit_id, a.target_id, absorber_defeated, absorber_nearby, function(defeated)
         if opts.before_event then
@@ -1395,7 +1395,9 @@ end
 ---  bonus       extra damage on every result, kept as result.extra_damage
 ---  hit_bonus   extra damage on a hit only (Wild Strike), read after Disembody
 ---  before_damage(result, deal)  must call deal(extra) once (Demand Spell)
----  after_damage(result, target_id)  right after the damage, before the defeat
+---  after_damage(result, target_id, absorbed_by)  right after the damage, before
+---  the defender's defeat (absorbed_by: the Rush absorber that took the damage,
+---  else nil; S259 Bombardment)
 ---  before_event(result, defeated, target_id)  before note_hit (Overwhelm)
 ---  (target_id: the defender after a Shifting Winds redirect; `defeated` is
 ---  Actions.attack_defeat_then's table)
@@ -1792,13 +1794,13 @@ _skill_resolvers["overwhelm"] = function(_def, unit_id, _level, targets, callbac
     _run_skill_attack(unit_id, target_id, "ranged", {
         reason = "overwhelm",
         kind = "Overwhelm attack",
-        before_event = function(result, defeated, tid)
-            -- On hit (not graze), exhaust if rank <= own rank
+        before_event = function(_result, defeated, tid)
+            -- S259 (owner, 2026-12-17: "if the card doesnt specify then on a
+            -- hit, graze or even crit graze"): the card names no result, so
+            -- every result exhausts (hit, graze, crit hit, crit graze), damage
+            -- prevented or not. Only a rolled attack reaches here: one
+            -- cancelled before its roll ends without this step.
             if defeated.defender or not State.units[tid] then
-                return
-            end
-            local rt = result.result_type
-            if rt ~= "hit" and rt ~= "crit_hit" then
                 return
             end
             -- 🔴 S35 F10: Config.RANK_ORDER -- the same stale literal and the
@@ -1849,11 +1851,13 @@ _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callb
     _run_skill_attack(unit_id, target_id, "ranged", {
         reason = "bombardment",
         kind = "Bombardment attack",
-        after_damage = function(result, tid)
+        after_damage = function(result, tid, absorbed_by)
             local rt = result.result_type
             if (rt == "hit" or rt == "crit_hit") and State.units[tid] then
                 for uid in pairs(State.units) do
-                    if uid ~= tid and Movement.is_within(tid, uid, 3) then
+                    -- S259 (owner, 2026-12-17): the Rush of Salvation runner that
+                    -- took this attack's damage does not also take the splash.
+                    if uid ~= tid and uid ~= absorbed_by and Movement.is_within(tid, uid, 3) then
                         table.insert(splash_targets, uid)
                     end
                 end

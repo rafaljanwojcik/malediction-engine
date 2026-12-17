@@ -275,14 +275,10 @@ local SKILLS = {
         kind = "ranged",
         d = RANGED_D,
         targets = { "d" },
-        -- "On a hit, it deals 3 damage to each other unit within 3 inches of the defender": an absorber standing
-        -- nearby the defender is such a unit.
-        extra = function(r, absorber)
-            if absorber and (r.result_type == "hit" or r.result_type == "crit_hit") then
-                return 3
-            end
-            return 0
-        end,
+        -- "On a hit, it deals 3 damage to each other unit within 3 inches of the defender". S259 (owner,
+        -- 2026-12-17): the Rush of Salvation absorber that took the attack's damage does NOT also take the splash
+        -- (before S259 it did: 3 more here). spec/s259_rulings_1217_spec.lua BB1 / BB2.
+        extra = zero,
     },
     {
         name = "Spirit Master",

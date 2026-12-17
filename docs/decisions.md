@@ -1374,12 +1374,13 @@ overrule; the open questions are marked.
   the highest damage draws a card"; extends FAQ p24). Spec: s258 spell TS2.
 - **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows;
   its path damage stays tagged relic damage, so a fully prevented path attack does not trigger Divine Retribution.
-  *Open question.* Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
+  *Open question: the owner asked on 2026-12-17 why the tag matters; answered, his call is awaited (see
+  `docs/TODO.md`).* Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
 - **Divine Retribution's attack still fires no on_attack_resolved** (so no Tempest Scepter path attacks, Hit and Run
-  or Cleave from it; Hit and Run is offered at the removal instead, S176). *Open question.*
+  or Cleave from it; Hit and Run is offered at the removal instead, S176). Confirmed by the owner, 2026-12-17.
 - **The relic penalty for a relic carrier defeated while controlled by Entrap the Mind is charged to the real owner**
   (rules 11: "Owner loses 10 mastery"; FAQ: a controlled unit is "just an ally"), as the Entrap entry above says.
-  *For the owner to confirm.* Code: `combat.lua` (`_entrapped_true_owner or owner`).
+  Confirmed by the owner, 2026-12-17 ("yes, of course"). Code: `combat.lua` (`_entrapped_true_owner or owner`).
 - **"As an opponent declares" cards are not offered on a same-owner attack** (Rush of Salvation, Shifting Winds; a
   Tempest Scepter path ally, a redirect onto the attacker's own unit). The roll window (Brewing Fate: "After a player
   makes an attack roll") and the hit window (Disembody: "As a hit is scored against an ally") stay open. The
@@ -1406,10 +1407,39 @@ overrule; the open questions are marked.
   | Feign Opening | one retaliation, one attack |
   | Fang of the Damned, Spellbreaker, Bloodboil, Arcane Mirroring, Echo of Sarstan, Retribution, Brewing Fate, Fortune's Favor, Shifting Winds, Disembody | one per trigger, or a card each |
   | Divine Retribution <-> Divine Retribution (both seats, Phasing or another full prevention; also through a Counterattack / Riposte retaliation) | only the dice; now the chain stop |
-- **Still open, not built:** whether the real owner's Overwatch or Counterattack may hit its own Entrap-controlled
-  unit (only engagement free hits are blocked); whether an engaged unit using Rebounding Throw draws ranged free hits;
-  Overwhelm exhausts only on a hit, though its text has no hit condition (existing); Bombardment with a Rush absorber:
-  the absorber is "another unit within 3 inches of the defender" and also takes the 3 splash.
+
+#### Owner rulings of 2026-12-17 (S259)
+
+The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1217_spec.lua`.
+- **The real owner's units do not Overwatch, Counterattack or Riposte their own unit while Entrap the Mind controls
+  it.** Asked: "May the real owner's units Overwatch or Counterattack their own unit while the enemy controls it?"
+  Owner: "No". Riposte is included by the developer as the same kind of answer as Counterattack (both go through
+  `Templates.retaliation_reaches`, so the answer to a card attack and Divine Retribution's counter step follow).
+  Not covered, left as they were: the controlled unit's own Overwatch against its real owner's units, and the real
+  owner's Spellbreaker and Bloodboil against it. Code: `State.is_real_owner_unit_of_controlled` (`lua/state.lua`),
+  used by `lua/effects/templates.lua` (Overwatch's three gates, `retaliation_reaches`), `lua/engagement.lua` and the
+  agent's Overwatch warning (`AB.overwatch_at`).
+- **Rebounding Throw by an engaged thrower gives its engaged enemies their free hits first.** The owner asked
+  whether the FAQ settles it; it does. FAQ p11: "Can units make ranged attacks while engaged? A: Yes, provoking
+  retaliation."; FAQ REBOUNDING THROW: "If a unit performing an attack as the result of this spell is defeated
+  before resolving that attack (such as by suffering retaliation), can I still return the item to my hand? A: No."
+  A thrower defeated by a free hit does not throw and the item does not return. Order: the declared window, the
+  free hits, then the +2 POW, Penance and the roll (the order of the ranged skill attacks). The agent seat's
+  thrower rows say who hits first. The built-in bot never casts the card. Code: `_spell_attack`
+  (`lua/effects/spells.lua`), through `Actions.ranged_free_hits_then`.
+- **Overwhelm exhausts the defender on every result** (hit, graze, crit hit, crit graze), when the defender is of
+  the user's rank or lower. Owner: "if the card doesnt specify then on a hit, graze or even crit graze". Card:
+  "This unit performs a ranged attack. If the defender is of this unit's rank or lower, exhaust the defender."
+  Before, only a hit exhausted. The built-in bot's scoring of Overwhelm is unchanged. Code: `overwhelm`
+  (`lua/effects/skills.lua`).
+- **Bombardment's splash does not also hit the Rush of Salvation runner that absorbed the attack.** Asked: "does the
+  runner also take the splash?" Owner: "No". Other units within 3 inches of the defender take the 3 as before.
+  A runner that absorbed nothing (a Relentless attacker's damage cannot be absorbed; an attack for 0) is a unit
+  standing within 3 inches like any other and takes the splash. Code: `bombardment` (`lua/effects/skills.lua`).
+- **Gift of Flesh and a controlled unit: nothing to decide.** The owner left it to the developer. The card says
+  "Choose an ally you own", and the FAQ says a controlled enemy is "just an ally", so the controller cannot choose
+  it (built in S121); the real owner cannot cast a channel spell during the controller's paused activation. The
+  unit stays its real owner's card throughout. No code change.
 
 ## Design calls
 

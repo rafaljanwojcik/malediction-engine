@@ -556,6 +556,32 @@ function State.owns(unit, player_key)
     return unit._entrapped_true_owner == nil or unit._entrapped_true_owner == player_key
 end
 
+---S259 (owner, 2026-12-17): is `a` a unit of the REAL owner of `b` while Entrap
+---the Mind controls `b` (`b.owner` the controller, `b._entrapped_true_owner`
+---the real owner)? Such a unit makes no reaction attack on `b`: no engagement
+---free hit (S257, Engagement.get_retaliators), no Overwatch shot, no
+---Counterattack or Riposte (effects/templates.lua). False when `b` is not
+---controlled away from its owner. Tables or unit ids; false for nil.
+---@param a table|string|nil
+---@param b table|string|nil
+---@return boolean
+function State.is_real_owner_unit_of_controlled(a, b)
+    if type(a) == "string" then
+        a = State.units and State.units[a]
+    end
+    if type(b) == "string" then
+        b = State.units and State.units[b]
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    local true_owner = b._entrapped_true_owner
+    if true_owner == nil or true_owner == b.owner then
+        return false
+    end
+    return a.owner == true_owner
+end
+
 ---S152: does the BOT choose for this seat, silently where the engine lets a
 ---bot (a bot seat that is not remote)? Every CHOICE read of the audit
 ---(docs/progress/phase_4b.md) reads this; physical reads keep State.is_bot.

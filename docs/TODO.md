@@ -15,7 +15,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   official mod's version of 11 November 2026 (Fury and Dread).
 - Last Workshop upload: 2026-12-17 at 00:31, built from main `b711cb6` (stamp `b711cb697`). The connector's
   GitHub release for it is v0.2.2. Everything merged up to
-  that commit is on the Workshop. Each upload's change note is on the item's Steam page; uploads follow
+  that commit is on the Workshop. Merged since and not uploaded: the owner's rulings of 2026-12-17 (Rebounding
+  Throw's free hits, Overwhelm, Bombardment's runner, Entrap the Mind reactions; decisions.md). Each upload's change note is on the item's Steam page; uploads follow
   `docs/dev/workshop_release.md`.
 - The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
   2026-12-07: the DECK IMPORTER button opens the New Importer tiles, and an unnamed sideboard pile is not counted
@@ -186,6 +187,12 @@ return (and its re-play echo) is a tuning change: ask the owner. Source: 2026-12
 built-in bot (see decisions.md, dead ends). Data and code are in the research repo. Pick up only with the owner.
 
 ## Engine and table behaviour
+
+- **Owner's call awaited: is Tempest Scepter's path damage attack damage? (asked 2026-12-17.)** Each path attack is
+  an attack with its own roll and reaction windows, but its damage is tagged `relic`, not `attack`
+  (`lua/effects/legacies.lua`). So the cards that read attack damage do not see it: Retribution, Echo of Sarstan,
+  Caldera's Fist, Divine Retribution (a fully prevented path attack), Hit and Run on a kill, and the Spell Immunity
+  question for a "next attack" bonus. Tagging it `attack` would switch all of these on for path attacks.
 
 - **A thrown error inside Trial of Stone leaves the cast unfinished (found 2026-12-16, not built).** If an engine
   error is thrown in the damage, outcome or defeat step of either swing, the spell's callback never runs and the
