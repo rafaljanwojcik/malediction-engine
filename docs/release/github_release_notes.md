@@ -1,9 +1,22 @@
-# GitHub release notes (v0.2.2, 2026-12-17; v0.2.1 was published 2026-12-16, v0.2.0 on 2026-12-11, v0.1.0 on 2026-12-07)
+# GitHub release notes (v0.2.3, 2026-12-17; v0.2.2 was published 2026-12-17, v0.2.1 on 2026-12-16, v0.2.0 on 2026-12-11, v0.1.0 on 2026-12-07)
 
 Title: **Malediction Hard opponent: installer for the Claude desktop app**
 
 `malediction.mcpb` lets Claude play Blue against you in the Malediction + Rules Engine mod for Tabletop Simulator
 (Steam Workshop item 3850136294). It is one file: no terminal, Python or git.
+
+## New in v0.2.3
+
+Built for the second Workshop update of 17 December 2026. Fixes to what Claude is told, found in a test game:
+
+- After answering a reaction, it is told the health that results, not the health before the opponent's play.
+- The echo line no longer mixes an earlier step's gain with a spell's cost.
+- A planned move that stops for leaving a husk now shows the danger at the landing point at once.
+- Divine Retribution's prompt says the damage was fully prevented.
+- Call to Arms shows the revealed item before the choice, and Caldera's Fist shows the damage that will land.
+
+If you installed an earlier version, install this file the same way; it replaces the old one. Older versions still
+work with the updated game, without these fixes.
 
 ## New in v0.2.2
 

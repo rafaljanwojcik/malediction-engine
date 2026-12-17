@@ -13,8 +13,8 @@ add what it left or found. Deliberate choices that must not be "fixed" are in [d
   the same fix from its author.
 - The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
   official mod's version of 11 November 2026 (Fury and Dread).
-- Last Workshop upload: 2026-12-17 at 00:31, built from main `b711cb6` (stamp `b711cb697`). The connector's
-  GitHub release for it is v0.2.2. Everything merged up to
+- Last Workshop upload: 2026-12-17 at 13:26, built from main `371769c` (stamp `371769cb7`). The connector's
+  GitHub release for it is v0.2.3. Everything merged up to
   that commit is on the Workshop. Each upload's change note is on the item's Steam page; uploads follow
   `docs/dev/workshop_release.md`.
 - The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
