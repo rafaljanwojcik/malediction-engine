@@ -648,8 +648,8 @@ PROMPT_HELP = {
     "damage about to hit your unit (any card prevents 3: a discarded swift gives up its own cast), or decline",
     # S260 (fault 9): the legacy fires on a FULL prevention ("Whenever you fully prevent the damage that would be dealt
     # by an enemy attack against an ally you own, that ally may perform an attack against that enemy"): no damage taken
-    "divine_retribution": "Divine Retribution (legacy): you fully prevented the damage an enemy attack would have "
-    "dealt to your unit (it took none); that unit may now perform an attack against that enemy, or decline",
+    "divine_retribution": "Divine Retribution (legacy): you fully prevented an enemy attack's damage: your unit may "
+    "attack that enemy, or decline",
     # round 16 (review13c G6, ruling 37): every bid card is banished whoever wins (rules, Bidding Mechanic); an
     # unopposed bid wins (rules 4.1)
     "initiative_bid_challenger": "bid a card face-down for initiative this round, or pass (you keep your card and the "

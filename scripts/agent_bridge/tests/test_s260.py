@@ -413,9 +413,7 @@ class TestFault9DivineRetributionWords(unittest.TestCase):
         c = Core(Fake([]))
         d = prompt(1, "divine_retribution", [{"code": "1", "label": "retribution"}, {"code": "2", "label": "decline"}])
         text = c._decision_text(d)
-        self.assertIn(
-            "you fully prevented the damage an enemy attack would have dealt to your unit (it took none)", text
-        )
+        self.assertIn("you fully prevented an enemy attack's damage: your unit may attack that enemy", text)
         self.assertNotIn("the damage your unit took", text)
 
 

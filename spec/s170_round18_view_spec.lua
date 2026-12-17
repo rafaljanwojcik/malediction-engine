@@ -154,7 +154,10 @@ local DOORS = {
     ["lua/phases.lua"] = { walk = 4, prompt = 5, recall = 2, play = 1, fire = 0 },
     -- S215 B4: play counts `pcall(Spells.play_spell, ...)` too (legacies: Runefold; spells: cast_from_discard)
     ["lua/effects/legacies.lua"] = { walk = 2, prompt = 2, recall = 0, play = 3, fire = 0 },
-    ["lua/effects/spells.lua"] = { walk = 3, prompt = 4, recall = 0, play = 3, fire = 1 },
+    -- S261: prompt 5 -- Call to Arms' "equip <item> to which ally?" (spells.lua _resolvers.call_to_arms) is asked
+    -- INSIDE the played cast, after on_spell_played, as Spells._damage_in_caster_order's pick (the caster orders
+    -- the damage) is: no cast starts there, so no CAST_STARTS entry (s261 P5b: the journal shows it at once)
+    ["lua/effects/spells.lua"] = { walk = 3, prompt = 5, recall = 0, play = 3, fire = 1 },
     ["lua/effects/spells_swift.lua"] = { walk = 3, prompt = 3, recall = 0, play = 2, fire = 2 },
     ["lua/effects/skills.lua"] = { walk = 0, prompt = 0, recall = 0, play = 0, fire = 1 },
     ["lua/effects/mystic_reverberation.lua"] = { walk = 1, prompt = 0, recall = 0, play = 0, fire = 0 },

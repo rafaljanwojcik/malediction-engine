@@ -26816,6 +26816,26 @@ do
             local paid = AV.andravon_paid_text(type(d.context) == "table" and d.context or {}, choice)
             w = paid and paid:gsub("%s+%[revealed%]$", "") or w
         end
+        -- S261: Call to Arms reveals in public, then asks (spells.lua _resolvers.call_to_arms): the answer's line names
+        -- the revealed cards (the chat's reveal line never reaches the journal) and the option taken, in its words
+        local cctx = type(d.context) == "table" and d.context or {}
+        if
+            d.type == "action_select_spell_slot_mode"
+            and cctx.card_name == "Call to Arms"
+            and type(cctx.revealed) == "table"
+            and #cctx.revealed > 0
+        then
+            local v = type(choice) == "table" and choice.card_name or choice
+            local label = nil
+            for _, o in ipairs(type(cctx.options) == "table" and cctx.options or {}) do
+                if type(o) == "table" and o.value == v then
+                    label = o.label
+                end
+            end
+            if label then
+                w = "Call to Arms reveals " .. table.concat(cctx.revealed, ", ") .. "; " .. tostring(label)
+            end
+        end
         if not w then
             return
         end

@@ -654,6 +654,40 @@ describe("S261 P -- cancel, replay, free cast, reload, agent seat, bot seat", fu
         assert.are.equal(1, #got)
     end)
 
+    it(
+        "P5b. the other seat's journal: the cast, then the reveal and the choice, then the equip (no held walk)",
+        function()
+            -- the reveal questions are asked INSIDE a played cast (on_spell_played fired), so they are no cast start
+            -- (s170 R1's CAST_STARTS): the journal's walk sees the played card and shows each answer at once
+            board()
+            dofile("lua/agent_view.lua")
+            local AV = AgentView
+            AV.C.me = "player2"
+            AV._rc = {}
+            AV.journal_ensure()
+            Phases._prompt_action = real_prompt_action
+            Phases._prompt_action()
+            assert.are.equal("action_choose_action", pending_type())
+            UI_Decision.resolve({ action = "spell", card_name = CALL })
+            assert.are.equal("action_select_spell_slot_mode", pending_type())
+            UI_Decision.resolve({ card_name = "play" })
+            assert.are.equal("action_select_spell_target", pending_type())
+            UI_Decision.resolve({ target_id = "b" })
+            local ev = table.concat(AV.journal_events("player2"), "\n")
+            local cast_at = ev:find("casts " .. CALL, 1, true)
+            local reveal_at = ev:find("Call to Arms reveals " .. FILLER .. ", " .. RAIDER .. ", " .. BOOTS, 1, true)
+            local pick_at = ev:find("action select spell target:", 1, true)
+            local equip_at = ev:find("equips " .. BOOTS, 1, true)
+            assert.truthy(cast_at, ev)
+            assert.truthy(reveal_at and reveal_at > cast_at, "the reveal and the choice follow the cast: " .. ev)
+            assert.truthy(ev:find(BOOTS .. "; Play", 1, true), "the option taken (the line is cut for length): " .. ev)
+            assert.truthy(pick_at and pick_at > reveal_at, ev)
+            assert.truthy(equip_at, ev)
+            assert.falsy(ev:find("{walk=", 1, true), "no cast walk is held: " .. ev)
+            assert.is_true(wears("b", BOOTS))
+        end
+    )
+
     it("P6. a Hard bot seat casts Call to Arms through its own door and the cast finishes", function()
         card_unit("me", "player2", { 0, 1, 0 })
         card_unit("ally", "player2", { 2.5, 1, 0 })

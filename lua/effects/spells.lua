@@ -10780,7 +10780,12 @@ function Spells.call_to_arms_copies(player_key, item)
     add(p.deck)
     add(p.hand)
     add(p.discard)
-    add(p.banish)
+    -- (spelled as a read the banish census sees as one: s213 BS11 -- no pile but in `#` / `ipairs(`)
+    for _, c in ipairs(p.banish or {}) do
+        if c == item then
+            n = n + 1
+        end
+    end
     for _, u in pairs(State.units or {}) do
         add(u.attachments)
     end

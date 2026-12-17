@@ -127,8 +127,8 @@
    "update": 469
   },
   "divine_retribution": {
-   "full": 8396,
-   "update": 325
+   "full": 8427,
+   "update": 356
   },
   "dreadful_command": {
    "full": 10430,
@@ -227,8 +227,8 @@
   "v43-player2": {
    "chars": 354089,
    "measured": {
-    "chars": 321899,
-    "per_step": 1962.8,
+    "chars": 321930,
+    "per_step": 1963.0,
     "steps": 164
    },
    "per_step": 2159.1
