@@ -1,0 +1,1602 @@
+-- S262: table cues (lua/cues.lua). Short visual signals for what just happened:
+-- a glow round a standee, a rising number or word, the HUD's Echo / Mastery
+-- figures counting to their new value. Purely cosmetic: no State write, no
+-- decision, no throw into the engine; silent in a lesson, in the in-TTS test
+-- runner, with the engine off, switched off, and with no TTS world at all.
+--
+-- The damage, heal, defeat, item and relic rows are driven through the REAL
+-- engine (Actions.perform_attack with a forced die, Combat.recover_health,
+-- Spells.play_spell's Healing Light, EffectRegistry.equip_attachment,
+-- Endgame.claim_relic), so the payloads are the fire sites' own. The swift and
+-- the no-unit channel rows fire on_spell_played with the field set of the
+-- swift doors (effects/spells_swift.lua, the proactive and the reactive door).
+--
+-- busted's mock is "no TTS world" for Cues (Cues.headless); these specs set
+-- Cues._live_in_mock to draw into fake objects, and drive the clock (Time.time)
+-- and the loop's tick (Cues._tick) by hand.
+
+require("config")
+require("cards")
+require("state")
+require("events")
+require("game_log")
+require("effects.registry")
+require("effects.stat_mods")
+require("movement")
+require("geometry")
+require("engagement")
+require("hud_compat")
+require("combat")
+require("effects.templates")
+require("actions")
+require("endgame")
+require("effects.spells")
+require("effects.resolution")
+require("effects.spells_swift")
+require("effects.skills")
+require("effects.legacies")
+require("terrain")
+require("bridge")
+require("phases")
+require("ui")
+require("cues")
+require("pointer")
+_G.Setup = _G.Setup or {}
+_G.Setup.init_ui = _G.Setup.init_ui or function()
+    return ""
+end
+require("main")
+
+local function near(a, b, eps)
+    return math.abs(a - b) <= (eps or 1e-6)
+end
+
+describe("S262 table cues", function()
+    local world, texts_spawned, ui_writes
+
+    ---A fake TTS object on top of the mock's, with what Cues touches.
+    local function fake(guid, x, y, z, opts)
+        opts = opts or {}
+        local o = _tts_mock.make_object({ guid = guid })
+        o.pos = { x = x or 0, y = y or 1, z = z or 0 }
+        o.lines = opts.lines or {}
+        o.set_lines = 0
+        o.dead = false
+        o.notes = ""
+        o.text = nil
+        o.size = nil
+        o.locked = false
+        o.getPosition = function()
+            if o.dead then
+                error("CLR NullReferenceException")
+            end
+            return { x = o.pos.x, y = o.pos.y, z = o.pos.z }
+        end
+        o.setPosition = function(p)
+            o.pos = { x = p.x or p[1], y = p.y or p[2], z = p.z or p[3] }
+        end
+        o.setRotation = function(r)
+            o.rot = r
+        end
+        o.getScale = function()
+            return { x = 1.2, y = 0.75, z = 1.2 }
+        end
+        o.getBoundsNormalized = function()
+            return { size = { x = 1.5, y = 3, z = 1.5 }, center = o.pos, offset = { x = 0, y = 0, z = 0 } }
+        end
+        o.getVectorLines = function()
+            return o.lines
+        end
+        o.setVectorLines = function(l)
+            if o.dead then
+                error("CLR NullReferenceException")
+            end
+            o.lines = l
+            o.set_lines = o.set_lines + 1
+        end
+        o.isDestroyed = function()
+            return o.dead
+        end
+        o.destruct = function()
+            o.dead = true
+            world[guid] = nil
+        end
+        o.setGMNotes = function(n)
+            o.notes = n
+        end
+        o.getGMNotes = function()
+            return o.notes
+        end
+        o.setLock = function(v)
+            o.locked = v
+        end
+        o.invisible_to = nil
+        o.setInvisibleTo = function(list)
+            o.invisible_to = list
+        end
+        o.TextTool = {
+            setValue = function(s)
+                o.text = s
+            end,
+            setFontSize = function(n)
+                o.size = n
+            end,
+            setFontColor = function() end,
+        }
+        world[guid] = o
+        return o
+    end
+
+    local function tick_at(t)
+        _G.Time.time = t
+        Cues._tick()
+    end
+
+    local function texts()
+        return Cues._state().texts
+    end
+
+    local function glows_on(guid)
+        local out = {}
+        for _, g in ipairs(Cues._state().glows) do
+            if g.guid == guid then
+                out[#out + 1] = g
+            end
+        end
+        return out
+    end
+
+    local function text_values()
+        local out = {}
+        for _, tx in ipairs(texts()) do
+            out[#out + 1] = tx.value
+        end
+        return out
+    end
+
+    ---A deep copy of State's data (functions dropped), for the no-write checks.
+    local function copy(v, seen)
+        seen = seen or {}
+        if type(v) ~= "table" then
+            return v
+        end
+        if seen[v] then
+            return seen[v]
+        end
+        local out = {}
+        seen[v] = out
+        for k, x in pairs(v) do
+            if type(x) ~= "function" then
+                out[k] = copy(x, seen)
+            end
+        end
+        return out
+    end
+    local function state_copy()
+        local out = {}
+        for k, v in pairs(State) do
+            if type(v) ~= "function" then
+                out[k] = copy(v)
+            end
+        end
+        return out
+    end
+
+    local saved_globals
+
+    before_each(function()
+        _tts_mock.snapshot()
+        -- the silence switches are globals the mock does not isolate
+        saved_globals = {
+            Lesson = rawget(_G, "Lesson"),
+            Tutorial = rawget(_G, "Tutorial"),
+            TestRunner = rawget(_G, "TestRunner"),
+            EngineMode = rawget(_G, "EngineMode"),
+        }
+        State.init()
+        State.current_phase = "action"
+        Events.reset()
+        EffectRegistry.reset()
+        Engagement.reset()
+        Combat.reset()
+        Actions.reset()
+        Spells.reset()
+        SpellsSwift.reset()
+        if Legacies.reset then
+            Legacies.reset()
+        end
+        State._decision_auto_resolver = nil
+        GameLog.register()
+        Cues.register()
+        Cues._reset()
+        Cues._live_in_mock = true
+        State.players.player1.color = "Red"
+        State.players.player2.color = "Blue"
+        _G.printToAll = function() end
+        world = {}
+        texts_spawned = {}
+        ui_writes = {}
+        _G.Time.time = 0
+        _G.getObjectFromGUID = function(g)
+            return world[g]
+        end
+        _G.getAllObjects = function()
+            local out = {}
+            for _, o in pairs(world) do
+                out[#out + 1] = o
+            end
+            return out
+        end
+        local n = 0
+        _G.spawnObject = function(params)
+            n = n + 1
+            local p = params.position or { 0, 0, 0 }
+            local o = fake("spawn" .. n, p[1] or p.x, p[2] or p.y, p[3] or p.z)
+            o.params = params
+            if params.type == "3DText" then
+                texts_spawned[#texts_spawned + 1] = o
+            end
+            if params.callback_function then
+                params.callback_function(o)
+            end
+            return o
+        end
+        _G.UI.setAttribute = function(id, attr, value)
+            ui_writes[#ui_writes + 1] = { id = id, attr = attr, value = value }
+        end
+    end)
+
+    after_each(function()
+        for k, v in pairs(saved_globals) do
+            rawset(_G, k, v)
+        end
+        for _, k in ipairs({ "Lesson", "Tutorial", "TestRunner", "EngineMode" }) do
+            if saved_globals[k] == nil then
+                rawset(_G, k, nil)
+            end
+        end
+        Cues._live_in_mock = false
+        Cues._reset()
+        Combat._die_override = nil
+        Combat._die_override_persist = nil
+        State._decision_auto_resolver = nil
+        _tts_mock.restore()
+    end)
+
+    -- two units in melee, each with a standee
+    local function duel(def_health)
+        fake("std_atk", 5, 1.1, 5)
+        fake("std_def", 5.5, 1.1, 5)
+        State.add_test_unit({
+            unit_id = "atk",
+            guid = "std_atk",
+            owner = "player1",
+            position = { 5, 1, 5 },
+            stats = { acc = 3, pow = "5/2", rng = 0, spd = 4, def = 12, hp = 10 },
+        })
+        State.add_test_unit({
+            unit_id = "def",
+            guid = "std_def",
+            owner = "player2",
+            position = { 5.5, 1, 5 },
+            health = def_health or 10,
+            max_health = 10,
+            card_name = "Abyssal Hybrid",
+            stats = { acc = 0, pow = "3/1", rng = 0, spd = 4, def = 10, hp = 10 },
+        })
+        State.initiative = "player1"
+        Actions.begin_activation("atk")
+    end
+
+    local function attack(die)
+        Combat._die_override = die
+        local res = nil
+        Actions.perform_attack("atk", "def", "melee", function(r)
+            res = r
+        end)
+        assert.is_true(res and res.valid, "PRECONDITION: the attack resolved")
+        return res
+    end
+
+    -- =================================================================
+    describe("plans (the cue table, row by row)", function()
+        it("a critical hit: red glow, then CRIT, then the number 0.45 s later", function()
+            duel()
+            local res = attack(20)
+            assert.are.equal("crit_hit", res.result_type)
+            assert.are.equal(3, State.units.def.health, "the engine: 10 - 7")
+            assert.are.same({ "CRIT", "-7" }, text_values())
+            local word, num = texts()[1], texts()[2]
+            assert.are.equal("ffc94a", word.hex)
+            assert.are.equal(36, word.size)
+            assert.is_nil(word.edge)
+            assert.are.equal("ff1a1a", num.hex)
+            assert.are.equal("3a0000", num.edge)
+            assert.are.equal(37, num.size)
+            assert.is_true(near(word.start, 0))
+            assert.is_true(near(num.start, 0.45), "the prototype's 3.2 -> 3.65")
+            local g = glows_on("std_def")
+            assert.are.equal(1, #g)
+            assert.are.same(Cues.RED, g[1].col)
+            assert.are.equal(0.5, g[1].alpha)
+            assert.are.equal(0, #glows_on("std_atk"), "nothing on the attacker")
+        end)
+
+        it("a critical graze: CRIT GRAZE, then the number", function()
+            duel()
+            local res = attack(1)
+            assert.are.equal("crit_graze", res.result_type)
+            assert.are.same({ "CRIT GRAZE", "-" .. tostring(res.damage) }, text_values())
+        end)
+
+        it("a plain hit: the number alone, no word", function()
+            duel()
+            local res = attack(15)
+            assert.are.equal("hit", res.result_type)
+            assert.are.same({ "-5" }, text_values())
+            assert.are.equal(1, #glows_on("std_def"))
+        end)
+
+        it("nothing lost, nothing shown (a miss, a blow prevented to 0)", function()
+            duel()
+            assert.are.same({}, Cues.plan("health_lost", { unit_id = "def", amount = 0, context = {} }))
+            assert.are.same({}, Cues.plan("health_lost", { unit_id = "nobody", amount = 3 }))
+            Cues.health_lost("def", 0, { source = "attack", source_context = { attack_result = "crit_hit" } })
+            assert.are.equal(0, #texts())
+            assert.are.equal(0, #Cues._state().glows)
+        end)
+
+        it("an absorbed share takes no CRIT word (the absorber was not the target)", function()
+            duel()
+            local plan = Cues.plan("health_lost", {
+                unit_id = "def",
+                amount = 4,
+                context = { source = "attack", source_context = { attack_result = "crit_hit", absorbed = true } },
+            })
+            assert.are.equal(2, #plan)
+            assert.are.equal("-4", plan[2].text)
+        end)
+
+        it("a heal: green glow and +N (Combat.recover_health)", function()
+            duel(4)
+            Combat.recover_health("def", 3, { source = "skill", skill_name = "Regeneration" })
+            assert.are.equal(7, State.units.def.health)
+            assert.are.same({ "+3" }, text_values())
+            assert.are.equal("3fe060", texts()[1].hex)
+            assert.are.equal("0b3d16", texts()[1].edge)
+            local g = glows_on("std_def")
+            assert.are.same(Cues.GREEN, g[1].col)
+            assert.are.equal(0.5, g[1].alpha)
+        end)
+
+        it("a channel on a unit: light blue at full opacity on the target (a real Healing Light)", function()
+            fake("std_ally", 0, 1.1, 0)
+            State.add_test_unit({
+                unit_id = "ally1",
+                guid = "std_ally",
+                owner = "player1",
+                card_name = "Sigrith Andravos",
+                max_health = 18,
+            })
+            State.units.ally1.health = 10
+            State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+            Actions.begin_activation("ally1")
+            State.players.player1.echo = 10
+            table.insert(State.players.player1.hand, "Healing Light")
+            Spells.play_spell("player1", "Healing Light", { "ally1" }, function() end)
+            assert.are.equal(15, State.units.ally1.health, "PRECONDITION: the heal resolved")
+            local g = glows_on("std_ally")
+            assert.are.equal(2, #g, "the channel's blue and the heal's green, drawn together")
+            assert.are.same(Cues.BLUE, g[1].col)
+            assert.are.equal(1, g[1].alpha)
+            assert.are.same(Cues.GREEN, g[2].col)
+            assert.are.same({ "+5" }, text_values())
+        end)
+
+        it("a channel with no unit target: nothing", function()
+            duel()
+            Events.fire("on_spell_played", {
+                player_key = "player1",
+                card_name = "Mind Harvest",
+                card_type = "channel",
+                targets = { "Some Card", { x = 1, y = 1, z = 1 } },
+            })
+            assert.are.equal(0, #Cues._state().glows)
+        end)
+
+        it("a swift: lilac at full opacity on the unit it affects; none on no unit", function()
+            duel()
+            Events.fire("on_spell_played", {
+                player_key = "player2",
+                card_name = "Retribution",
+                card_type = "swift",
+                targets = { "def" },
+                reactive = true,
+            })
+            local g = glows_on("std_def")
+            assert.are.equal(1, #g)
+            assert.are.same(Cues.LILAC, g[1].col)
+            assert.are.equal(1, g[1].alpha)
+            Events.fire(
+                "on_spell_played",
+                { player_key = "player1", card_name = "X", card_type = "swift", targets = {} }
+            )
+            assert.are.equal(1, #Cues._state().glows)
+        end)
+
+        it(
+            "a defeat: the number, DEFEATED, +cost MASTERY, -10 MASTERY for a relic, 0.9 s apart, where it stood",
+            function()
+                CARD_DB["Cues Test Relic"] = { card_type = "relic", name = "Cues Test Relic", skills = {} }
+                duel(3)
+                table.insert(State.units.def.attachments, "Cues Test Relic")
+                State.players.player2.mastery = 15
+                local m_before = State.players.player1.mastery
+                attack(15)
+                CARD_DB["Cues Test Relic"] = nil
+                assert.is_nil(State.units.def, "PRECONDITION: defeated")
+                assert.are.equal(5, State.players.player2.mastery, "the engine charged the carrier's owner 10")
+                local gain = Combat.defeat_mastery("Abyssal Hybrid")
+                assert.are.equal(4, gain)
+                assert.are.equal(m_before + gain, State.players.player1.mastery, "the engine paid the opponent")
+                assert.are.same({ "-5", "DEFEATED", "+4 MASTERY", "-10 MASTERY" }, text_values())
+                for i, tx in ipairs(texts()) do
+                    assert.is_true(near(tx.start, (i - 1) * Cues.STAGGER), "start of " .. tx.value)
+                    assert.is_true(near(tx.pos.x, 5.5) and near(tx.pos.z, 5), "rises where the unit stood")
+                end
+                assert.are.equal("b8b8b8", texts()[2].hex)
+                assert.are.equal(34, texts()[2].size)
+                assert.is_nil(texts()[2].edge)
+                assert.are.equal("ffd24a", texts()[3].hex)
+                assert.are.equal("4a3200", texts()[3].edge)
+                assert.are.equal(21, texts()[3].size)
+            end
+        )
+
+        it("an item equipped: a white glow at half opacity; a rollback shows nothing", function()
+            duel()
+            EffectRegistry.equip_attachment("atk", "Horned Helmet", nil, { reason = "play" })
+            local g = glows_on("std_atk")
+            assert.are.equal(1, #g)
+            assert.are.same(Cues.WHITE, g[1].col)
+            assert.are.equal(0.5, g[1].alpha)
+            assert.are.same(
+                {},
+                Cues.plan(
+                    "on_item_equipped",
+                    { unit_id = "atk", item_name = "X", owner = "player1", reason = "rollback" }
+                )
+            )
+        end)
+
+        it("a relic claimed: gold glow on the claimer and +10 MASTERY from it; nothing on the husk", function()
+            fake("std_u1", 0, 1.1, 0)
+            local husk = fake("std_husk", 0.5, 1.1, 0)
+            State.add_test_unit({ unit_id = "u1", guid = "std_u1", owner = "player1", position = { 0, 1, 0 } })
+            State.add_test_husk({ husk_id = "h1", guid = "std_husk", position = { 0.5, 1, 0 } })
+            State.relic_deck = { "Boots of Celerity" }
+            local ok = Endgame.claim_relic("u1", "h1", { type = "deck" })
+            assert.is_true(ok, "PRECONDITION: claimed")
+            local g = glows_on("std_u1")
+            assert.are.equal(1, #g)
+            assert.are.same(Cues.GOLD, g[1].col)
+            assert.are.equal(1, g[1].alpha)
+            assert.are.equal(0, #glows_on("std_husk"))
+            assert.are.same({ "+10 MASTERY" }, text_values())
+            assert.are.equal("u1", texts()[1].key)
+            assert.is_true(near(texts()[1].pos.x, 0), "from the unit, not the husk at 0.5")
+            assert.is_nil(husk.text)
+        end)
+
+        it("moves, activations and unknown events plan nothing", function()
+            duel()
+            assert.are.same({}, Cues.plan("on_move_resolved", { unit_id = "atk" }))
+            assert.are.same({}, Cues.plan("on_activation_start", { unit_id = "atk" }))
+            assert.are.same({}, Cues.plan("on_health_recovered", nil))
+        end)
+    end)
+
+    -- =================================================================
+    describe("drawing", function()
+        it("draws 3 outlines + 2 rings over the standee's own lines, then gives them back", function()
+            duel()
+            local std = world.std_def
+            local own = { { points = { { 0, 0, 0 }, { 1, 0, 0 } }, color = { 1, 1, 1 }, thickness = 0.1 } }
+            std.lines = own
+            attack(15)
+            tick_at(0.2)
+            assert.are.equal(6, #std.lines, "its own line + 5")
+            assert.are.equal(own[1], std.lines[1])
+            assert.are.same({ 90, 0, 0 }, std.lines[2].rotation, "the outline stands upright")
+            assert.is_nil(std.lines[5].rotation, "the rings lie on the ground")
+            -- the prototype's numbers at q = 0.25, layer 0
+            local q = 0.25
+            assert.is_true(near(std.lines[2].thickness, 0.13 - 0.06 * q))
+            assert.is_true(near(std.lines[2].color[4], 0.5 * (1 - q * q)))
+            local grow = 0.04 + 0.55 * q
+            assert.is_true(near(std.lines[2].points[1][1], -(1.5 * 0.74 / 2 + grow) / 1.2))
+            tick_at(0.85)
+            assert.are.equal(own, std.lines, "the old lines back, the same table")
+        end)
+
+        it("a glow ends early when its standee moves (a defeated model going home)", function()
+            duel()
+            attack(15)
+            tick_at(0.1)
+            world.std_def.pos = { x = 40, y = 1, z = 40 }
+            tick_at(0.2)
+            assert.are.same({}, world.std_def.lines)
+            assert.are.equal(0, #Cues._state().glows)
+        end)
+
+        it("a standee destroyed mid-glow costs nothing", function()
+            duel()
+            attack(15)
+            tick_at(0.1)
+            world.std_def.destruct()
+            assert.has_no.errors(function()
+                tick_at(0.3)
+            end)
+            assert.are.equal(0, #Cues._state().glows)
+        end)
+
+        it("the number rises from 1.0 above the unit in 5 pieces (4 dark edges behind), coloured by BBCode", function()
+            duel()
+            attack(15)
+            tick_at(0.6)
+            assert.are.equal(5, #texts_spawned)
+            local main = texts_spawned[5]
+            assert.are.equal("[ff1a1a]-5[-]", main.text)
+            assert.are.equal(37, main.size)
+            local rise = 2.6 * (1 - (1 - 0.5) ^ 2)
+            assert.is_true(near(main.pos.y, 1.1 + 1.0 + rise))
+            assert.is_true(near(main.pos.z, 5 - 0.35))
+            for i = 1, 4 do
+                assert.are.equal("[3a0000]-5[-]", texts_spawned[i].text)
+                assert.is_true(near(texts_spawned[i].pos.z, 5 - 0.35 + 0.1), "behind the text")
+            end
+            for _, o in ipairs(texts_spawned) do
+                assert.are.equal(Cues.MARK, o.notes)
+                assert.is_false(o.interactable)
+                assert.is_true(o.locked)
+            end
+        end)
+
+        it("a text is parked empty at the end of its life, the pool reused, then destroyed when idle", function()
+            duel()
+            attack(15)
+            tick_at(0.1)
+            tick_at(1.5)
+            assert.are.equal(0, #texts())
+            for _, o in ipairs(texts_spawned) do
+                assert.are.equal(" ", o.text)
+                assert.is_true(o.pos.y < 0, "parked under the table")
+            end
+            -- a second cue reuses the pool
+            Cues.health_lost("def", 1, {})
+            tick_at(1.6)
+            assert.are.equal(5, #texts_spawned, "no new object")
+            tick_at(3.1)
+            tick_at(3.2)
+            tick_at(3.2 + Cues.POOL_IDLE + 0.01)
+            assert.are.equal(0, #Cues._state().pool)
+            for _, o in ipairs(texts_spawned) do
+                assert.is_true(o.dead, "destroyed when idle: a save holds none")
+            end
+        end)
+
+        it("faces a Blue viewer: yaw 180, offsets mirrored", function()
+            duel()
+            local saved = Bridge.viewer_seat
+            Bridge.viewer_seat = function()
+                return "player2"
+            end
+            attack(15)
+            Bridge.viewer_seat = saved
+            tick_at(0.6)
+            local main = texts_spawned[5]
+            assert.are.same({ Cues.TEXT_TILT, 180, 0 }, main.rot)
+            assert.is_true(near(main.pos.z, 5 + 0.35))
+            assert.is_true(near(texts_spawned[1].pos.z, 5 + 0.35 - 0.1))
+        end)
+    end)
+
+    -- =================================================================
+    describe("on / off and silence", function()
+        it("switched off: nothing planned plays; switching off mid-cue ends it and gives the lines back", function()
+            duel()
+            attack(15)
+            tick_at(0.2)
+            assert.are.equal(5, #world.std_def.lines)
+            Cues.set_enabled(false)
+            assert.are.same({}, world.std_def.lines)
+            assert.are.equal(0, #texts())
+            assert.are.equal("Cues: OFF", Cues.toggle_label())
+            Cues.health_lost("def", 2, {})
+            assert.are.equal(0, #texts())
+        end)
+
+        it("the HUD button flips the switch and repaints its own label", function()
+            onCuesToggle({ color = "Red" })
+            assert.is_false(Cues.enabled())
+            assert.are.equal("Cues: OFF", ui_writes[#ui_writes].value)
+            assert.are.equal("engineCuesToggleBtn", ui_writes[#ui_writes].id)
+            onCuesToggle({ color = "Blue" })
+            assert.is_true(Cues.enabled())
+            UI_Engine.update()
+            local found = false
+            for _, w in ipairs(ui_writes) do
+                if w.id == "engineCuesToggleBtn" and w.value == "Cues: ON" then
+                    found = true
+                end
+            end
+            assert.is_true(found, "UI_Engine.update paints the label")
+        end)
+
+        for _, case in ipairs({
+            {
+                "a Lesson runs",
+                function()
+                    _G.Lesson = { on = true }
+                end,
+            },
+            {
+                "the old Tutorial runs",
+                function()
+                    _G.Tutorial = { on = true }
+                end,
+            },
+            {
+                "the in-TTS test runner runs",
+                function()
+                    _G.TestRunner = { _running = true }
+                end,
+            },
+            {
+                "the rules engine is off",
+                function()
+                    _G.EngineMode = { enabled = false }
+                end,
+            },
+            {
+                "there is no TTS world (busted's mock, the agent mirror)",
+                function()
+                    Cues._live_in_mock = false
+                end,
+            },
+        }) do
+            it("silent while " .. case[1], function()
+                duel()
+                case[2]()
+                attack(20)
+                Combat.recover_health("def", 1, {})
+                local w_before = #ui_writes
+                assert.are.equal(0, #texts())
+                assert.are.equal(0, #Cues._state().glows)
+                assert.are.equal(0, #texts_spawned)
+                assert.is_false(Cues.hud_paint("player1", "P1", 1, 99, ""))
+                assert.is_false(Cues.hud_paint("player1", "P1", 1, 98, ""))
+                assert.are.equal(w_before, #ui_writes, "hud_paint painted nothing itself")
+            end)
+        end
+    end)
+
+    -- =================================================================
+    describe("faults and state", function()
+        it("a throwing standee costs the engine nothing", function()
+            duel()
+            local std = world.std_def
+            local function boom()
+                error("CLR NullReferenceException")
+            end
+            std.getPosition, std.getVectorLines, std.setVectorLines = boom, boom, boom
+            std.getBoundsNormalized, std.getScale = boom, boom
+            local res = nil
+            assert.has_no.errors(function()
+                res = attack(15)
+            end)
+            assert.are.equal(5, State.units.def.health, "the damage landed")
+            assert.has_no.errors(function()
+                tick_at(0.5)
+            end)
+            assert.is_not_nil(res)
+        end)
+
+        it("a bad payload or a planner fault is swallowed", function()
+            local saved = Cues._planners.on_unit_defeated
+            Cues._planners.on_unit_defeated = function()
+                error("boom")
+            end
+            assert.has_no.errors(function()
+                Events.fire("on_unit_defeated", { unit_id = 7 })
+                Events.fire("on_relic_claimed", "nonsense")
+                Events.fire("on_spell_played", nil)
+            end)
+            assert.are.same({}, Cues.plan("on_unit_defeated", { unit_id = "x" }))
+            Cues._planners.on_unit_defeated = saved
+        end)
+
+        it("cues never write State: a crit, a heal, the ticks and the HUD count leave it as it was", function()
+            duel()
+            attack(20)
+            Events.off(GameLog.SOURCE) -- the game log writes State.game_log; this is about Cues
+            local before = state_copy()
+            Cues.health_lost("def", 2, { source = "attack", source_context = { attack_result = "crit_hit" } })
+            Events.fire("on_health_recovered", { unit_id = "def", amount = 1, health = 4 })
+            Events.fire("on_spell_played", { player_key = "player1", card_type = "channel", targets = { "def" } })
+            Cues.hud_paint("player1", "P1", 1, 1, "")
+            Cues.hud_paint("player1", "P1", 2, 5, "")
+            for t = 0.1, 4, 0.1 do
+                tick_at(t)
+            end
+            assert.are.same(before, state_copy())
+        end)
+    end)
+
+    -- =================================================================
+    describe("the HUD count", function()
+        local function cell(pk)
+            local id = pk == "player2" and "engineP2Info" or "engineP1Info"
+            for i = #ui_writes, 1, -1 do
+                if ui_writes[i].id == id then
+                    return ui_writes[i].value
+                end
+            end
+            return nil
+        end
+
+        it("the first paint is plain; a real change counts in gold, 0.2 s steps, plain again by ~1.6 s", function()
+            State.players.player1.echo, State.players.player1.mastery = 7, 0
+            UI_Engine.update()
+            assert.are.equal("P1  Echo: 7  Mastery: 0", cell("player1"))
+            State.players.player1.mastery = 3
+            UI_Engine.update()
+            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>1</b></color>", cell("player1"))
+            tick_at(0.2)
+            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>2</b></color>", cell("player1"))
+            tick_at(0.4)
+            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
+            tick_at(1.5)
+            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
+            tick_at(1.6)
+            assert.are.equal("P1  Echo: 7  Mastery: 3", cell("player1"))
+        end)
+
+        it("Echo counts in light blue; a big change takes at most six steps", function()
+            State.players.player2.echo = 25
+            UI_Engine.update()
+            State.players.player2.echo = 1
+            UI_Engine.update()
+            assert.are.equal("P2  Echo: <color=#7FD0FF><b>21</b></color>  Mastery: 0", cell("player2"))
+            for i = 1, 6 do
+                tick_at(0.2 * i)
+            end
+            assert.are.equal("P2  Echo: <color=#7FD0FF><b>1</b></color>  Mastery: 0", cell("player2"))
+        end)
+
+        it("owns the figure while counting: another update mid-count does not flash the final value", function()
+            State.players.player1.mastery = 0
+            UI_Engine.update()
+            State.players.player1.mastery = 4
+            UI_Engine.update()
+            tick_at(0.2)
+            UI_Engine.update()
+            assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A><b>2</b></color>", cell("player1"))
+        end)
+
+        it("a newer change retargets the count, and the end shows the true final value", function()
+            State.players.player1.mastery = 0
+            UI_Engine.update()
+            State.players.player1.mastery = 10
+            UI_Engine.update()
+            tick_at(0.2)
+            State.players.player1.mastery = 3
+            _G.Time.time = 0.3
+            UI_Engine.update()
+            for t = 0.4, 1.25, 0.1 do
+                tick_at(t)
+            end
+            assert.are.equal(
+                "P1  Echo: 0  Mastery: <color=#FFD24A><b>3</b></color>",
+                cell("player1"),
+                "counted back down to the new target, still highlighted"
+            )
+            for t = 1.3, 3, 0.1 do
+                tick_at(t)
+            end
+            assert.are.equal("P1  Echo: 0  Mastery: 3", cell("player1"))
+        end)
+
+        it("switching off mid-count shows the final value at once", function()
+            State.players.player1.mastery = 0
+            UI_Engine.update()
+            State.players.player1.mastery = 6
+            UI_Engine.update()
+            Cues.set_enabled(false)
+            assert.are.equal("P1  Echo: 0  Mastery: 6", cell("player1"))
+        end)
+
+        it("keeps the [INIT] marker", function()
+            State.initiative_assigned = true
+            State.initiative = "player1"
+            UI_Engine.update()
+            State.players.player1.mastery = 2
+            UI_Engine.update()
+            assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A><b>1</b></color>  [INIT]", cell("player1"))
+        end)
+
+        for _, case in ipairs({
+            {
+                "in the setup phase",
+                function()
+                    State.current_phase = "setup"
+                end,
+            },
+            {
+                "after an Undo (State restored, then on_undo)",
+                function()
+                    State.players.player1.mastery = 9
+                    Events.fire("on_undo", {})
+                end,
+            },
+            {
+                "after a load",
+                function()
+                    Cues.after_load(nil)
+                end,
+            },
+            {
+                "in a new game",
+                function()
+                    local echo = State.players.player1.echo
+                    State.init()
+                    State.current_phase = "action"
+                    State.players.player1.echo = echo
+                end,
+            },
+        }) do
+            it("does not count " .. case[1], function()
+                State.players.player1.mastery = 0
+                UI_Engine.update()
+                case[2]()
+                State.players.player1.mastery = 9
+                UI_Engine.update()
+                assert.are.equal("P1  Echo: 0  Mastery: 9", cell("player1"))
+            end)
+        end
+    end)
+
+    -- =================================================================
+    describe("save, load and the loop", function()
+        it("the save keeps nothing by default, the switch when off, a standee's lines mid-glow", function()
+            assert.is_nil(Cues.save_fields())
+            duel()
+            local own = { { points = { { 0, 0, 0 }, { 1, 0, 0 } }, color = { 1, 1, 1 }, thickness = 0.1 } }
+            world.std_def.lines = own
+            attack(15)
+            tick_at(0.2)
+            local rec = Cues.save_fields()
+            assert.are.same({ std_def = own }, rec.hosts)
+            Cues.set_enabled(false)
+            assert.is_false(Cues.save_fields().enabled)
+        end)
+
+        it("a load restores the switch, destroys the texts a save kept, and gives a standee its old lines", function()
+            duel()
+            local left = fake("old_text", 0, 2, 0)
+            left.notes = Cues.MARK
+            local other = fake("other_text", 0, 2, 0)
+            other.notes = "something else"
+            world.std_def.lines = { "glow frozen in the save" }
+            Cues.after_load({ enabled = false, hosts = { std_def = { "its own line" } } })
+            assert.is_false(Cues.enabled())
+            assert.is_true(left.dead)
+            assert.is_false(other.dead)
+            assert.are.same({ "its own line" }, world.std_def.lines)
+            Cues.after_load(nil)
+            assert.is_true(Cues.enabled(), "no record: ON")
+        end)
+
+        it("one timer loop: it runs while anything is alive and stops by itself", function()
+            _tts_mock.wait_time_defer(true)
+            duel()
+            attack(15)
+            assert.are.equal(1, _tts_mock.wait_time_pending(), "one tick parked")
+            assert.are.equal(Cues.TICK, _tts_mock.wait_time_seconds(1))
+            local t = 0
+            local guard = 0
+            while _tts_mock.wait_time_pending() > 0 and guard < 1000 do
+                t = t + Cues.TICK
+                _G.Time.time = t
+                _tts_mock.wait_time_step()
+                guard = guard + 1
+            end
+            assert.is_true(guard < 1000, "the loop stopped")
+            assert.is_false(Cues._state().running)
+            assert.are.equal(0, #Cues._state().pool, "the pool went with it")
+            assert.are.same({}, world.std_def.lines)
+        end)
+
+        it("an inline Wait.time (a headless runner) cannot make the loop recurse", function()
+            duel()
+            local ticks = 0
+            local real_tick = Cues._tick
+            Cues._tick = function()
+                ticks = ticks + 1
+                return real_tick()
+            end
+            assert.has_no.errors(function()
+                attack(15)
+                Cues.health_lost("def", 1, {})
+            end)
+            Cues._tick = real_tick
+            assert.are.equal(0, ticks, "the inline callback was refused, not run")
+            assert.is_false(Cues._state().running)
+        end)
+
+        it("headless: a whole attack schedules nothing and spawns nothing", function()
+            Cues._live_in_mock = false
+            _tts_mock.wait_time_defer(true)
+            duel()
+            Combat._die_override = 15
+            Actions.perform_attack("atk", "def", "melee", function() end)
+            assert.are.equal(0, #texts_spawned)
+            assert.are.equal(0, #texts())
+            assert.is_false(Cues._state().running)
+        end)
+    end)
+
+    -- =================================================================
+    -- Fix round (review + the session owner's live test)
+    -- =================================================================
+    describe("fix round", function()
+        ---The text entries keyed on `key`, in start order.
+        local function texts_on(key)
+            local out = {}
+            for _, tx in ipairs(texts()) do
+                if tx.key == key then
+                    out[#out + 1] = tx
+                end
+            end
+            return out
+        end
+
+        local function values_on(key)
+            local out = {}
+            for _, tx in ipairs(texts_on(key)) do
+                out[#out + 1] = tx.value
+            end
+            return out
+        end
+
+        -- -------------------------------------------------------------
+        -- 1. the HUD button stays clear of the prompt and waiting bars
+        -- -------------------------------------------------------------
+        describe("1. the Cues button's rectangle", function()
+            local HUD_W = 520
+
+            ---The attributes of <Panel id="id" ...> in the engine XML.
+            local function panel(xml, id)
+                local s = xml:find('<Panel id="' .. id .. '"', 1, true)
+                assert.is_number(s, "no panel " .. id)
+                local e = xml:find(">", s, true)
+                local tag = xml:sub(s, e)
+                local function attr(name)
+                    return tag:match("%s" .. name .. '="([^"]*)"')
+                end
+                local ox, oy = (attr("offsetXY") or "0 0"):match("(%-?%d+)%s+(%-?%d+)")
+                return {
+                    w = tonumber(attr("width")),
+                    h = tonumber(attr("height")),
+                    align = attr("rectAlignment"),
+                    ox = tonumber(ox),
+                    oy = tonumber(oy),
+                }
+            end
+
+            ---The panel's rectangle in the HUD's frame (x right from the HUD's
+            ---left edge, y down from its top edge, negative).
+            local function rect(p)
+                local x0
+                if p.align == "UpperLeft" then
+                    x0 = p.ox
+                elseif p.align == "UpperRight" then
+                    x0 = HUD_W + p.ox - p.w
+                elseif p.align == "UpperCenter" then
+                    x0 = HUD_W / 2 + p.ox - p.w / 2
+                end
+                assert.is_number(x0, "an anchor this check knows: " .. tostring(p.align))
+                return { x0 = x0, x1 = x0 + p.w, y0 = p.oy, y1 = p.oy - p.h }
+            end
+
+            local function overlaps(a, b)
+                return a.x0 < b.x1 and b.x0 < a.x1 and a.y1 < b.y0 and b.y1 < a.y0
+            end
+
+            it("clears every engine HUD panel beside it, the prompt and waiting bars included", function()
+                local xml = UI_Engine.get_xml()
+                local hud = panel(xml, "engineHud")
+                assert.are.equal(HUD_W, hud.w)
+                local toggle = rect(panel(xml, "engineCuesToggle"))
+                for _, id in ipairs({
+                    "enginePrompt",
+                    "engineWaiting",
+                    "engineSkills",
+                    "engineActiveRelics",
+                    "engineLegacies",
+                    "engineReactionToggle",
+                    "engineBotToggle",
+                    "engineManualToggle",
+                    "engineTopBar",
+                    "engineHint",
+                    "enginePlayerInfo",
+                    "engineActivation",
+                }) do
+                    local other = rect(panel(xml, id))
+                    assert.is_false(
+                        overlaps(toggle, other),
+                        string.format(
+                            "engineCuesToggle x[%d..%d] y[%d..%d] overlaps %s x[%d..%d] y[%d..%d]",
+                            toggle.x0,
+                            toggle.x1,
+                            toggle.y0,
+                            toggle.y1,
+                            id,
+                            other.x0,
+                            other.x1,
+                            other.y0,
+                            other.y1
+                        )
+                    )
+                end
+            end)
+
+            it("its label fits the shorter button", function()
+                local xml = UI_Engine.get_xml()
+                local s = xml:find('<Panel id="engineCuesToggle"', 1, true)
+                local e = xml:find("</Panel>", s, true)
+                local block = xml:sub(s, e)
+                local h = tonumber(block:match('height="(%d+)"'))
+                local pad = tonumber(block:match('padding="(%d+)"')) or 0
+                local font = tonumber(block:match('fontSize="(%d+)"'))
+                assert.is_number(font)
+                assert.is_true(font + 4 <= h - 2 * pad, "font " .. font .. " in a " .. h .. " button, padding " .. pad)
+            end)
+        end)
+
+        -- -------------------------------------------------------------
+        -- 2. Everkeep Reliquary's trade: gold glow, no mastery text
+        -- -------------------------------------------------------------
+        it("2. an Everkeep Reliquary trade glows gold on the unit and says no mastery", function()
+            fake("std_herald", 2, 1.1, 2)
+            State.add_test_unit({
+                unit_id = "herald",
+                guid = "std_herald",
+                owner = "player1",
+                position = { 2, 1, 2 },
+                attachments = { "Everkeep Reliquary" },
+            })
+            State.relic_display = { "Ring of Time", "Veilpiercer" }
+            State.relic_deck = { "FillerA" }
+            State.initiative = "player1"
+            Actions.begin_activation("herald")
+            local m1, m2 = State.players.player1.mastery, State.players.player2.mastery
+            Phases._prompt_relic_swap("herald", "Everkeep Reliquary")
+            assert.are.equal("everkeep_reliquary", State.pending_decision.type, "PRECONDITION: the swap prompt")
+            State.resolve_decision({ relic_name = "Veilpiercer" })
+            local has = false
+            for _, a in ipairs(State.units.herald.attachments) do
+                has = has or a == "Veilpiercer"
+            end
+            assert.is_true(has, "PRECONDITION: traded")
+            local g = glows_on("std_herald")
+            assert.are.equal(1, #g)
+            assert.are.same(Cues.GOLD, g[1].col)
+            assert.are.equal(1, g[1].alpha)
+            assert.are.same({}, text_values(), "no mastery text: the trade pays none")
+            assert.are.equal(m1, State.players.player1.mastery)
+            assert.are.equal(m2, State.players.player2.mastery)
+        end)
+
+        it("2. Cues.relic_taken is safe on a unit that is gone", function()
+            assert.has_no.errors(function()
+                Cues.relic_taken("nobody")
+                Cues.relic_taken(nil)
+            end)
+            assert.are.equal(0, #Cues._state().glows)
+        end)
+
+        -- -------------------------------------------------------------
+        -- 3. the relic penalty: from where it is charged, the true amount
+        -- -------------------------------------------------------------
+        describe("3. the relic carrier's penalty", function()
+            local function carrier(owner_mastery)
+                CARD_DB["Cues Test Relic"] = { card_type = "relic", name = "Cues Test Relic", skills = {} }
+                duel(3)
+                table.insert(State.units.def.attachments, "Cues Test Relic")
+                State.players.player2.mastery = owner_mastery
+            end
+            after_each(function()
+                CARD_DB["Cues Test Relic"] = nil
+                Events.off("s262_spec")
+            end)
+
+            it("shows what was really lost: clamped at 0 (3 of the 10)", function()
+                carrier(3)
+                -- the model stands a little off its logical spot (physics): the
+                -- penalty rises in the same column as the defeat's texts
+                world.std_def.pos.x = 5.7
+                attack(15)
+                assert.are.equal(0, State.players.player2.mastery, "PRECONDITION: clamped")
+                assert.are.same({ "-5", "DEFEATED", "+4 MASTERY", "-3 MASTERY" }, values_on("def"))
+                local last = texts_on("def")[4]
+                assert.is_true(near(last.start, 3 * Cues.STAGGER), "staggered after +N MASTERY")
+                assert.is_true(near(texts_on("def")[2].pos.x, 5.7), "PRECONDITION: DEFEATED rose from the model")
+                assert.is_true(near(last.pos.x, 5.7) and near(last.pos.z, 5), "where the defeat cue rose")
+            end)
+
+            it("shows nothing when the owner had no mastery to lose", function()
+                carrier(0)
+                attack(15)
+                assert.are.same({ "-5", "DEFEATED", "+4 MASTERY" }, values_on("def"))
+            end)
+
+            it("shows nothing when Back for More took the relic in a later defeat window", function()
+                carrier(15)
+                State.players.player1.discard = { "Dead-at-Arms" }
+                State.players.player1.echo = 10
+                -- the enemy_defeated window, after the cue's own on_unit_defeated
+                -- handler (priority 5): the real resolver takes the relic
+                Events.on("on_unit_defeated", function(p)
+                    local u = State.units[p.unit_id]
+                    SpellsSwift._swift_resolvers["back_for_more"](nil, { "Dead-at-Arms" }, "player1", {
+                        unit_id = p.unit_id,
+                        position = { 5.5, 1, 5 },
+                        attachments = u and u.attachments,
+                    })
+                end, { source_id = "s262_spec", priority = 50 })
+                attack(15)
+                assert.are.equal(15, State.players.player2.mastery, "PRECONDITION: no penalty charged")
+                for _, v in ipairs(text_values()) do
+                    assert.is_nil(v:find("^%-%d+ MASTERY"), "no penalty text: " .. v)
+                end
+            end)
+
+            it("Gift of Flesh: +half MASTERY (the real resolver), then the penalty, where the ally stood", function()
+                CARD_DB["Cues Test Relic"] = { card_type = "relic", name = "Cues Test Relic", skills = {} }
+                fake("std_ally", 3, 1.1, 4)
+                State.add_test_unit({
+                    unit_id = "ally",
+                    guid = "std_ally",
+                    owner = "player1",
+                    position = { 3, 1, 4 },
+                    card_name = "Abyssal Hybrid",
+                    attachments = { "Cues Test Relic" },
+                })
+                State.players.player1.mastery = 12
+                assert.is_true(Spells._resolvers.gift_of_flesh(nil, { "ally" }, "player1", nil))
+                assert.is_nil(State.units.ally, "PRECONDITION: sacrificed")
+                assert.are.equal(2, State.players.player2.mastery, "PRECONDITION: half of 4")
+                assert.are.equal(2, State.players.player1.mastery, "PRECONDITION: the full penalty")
+                assert.are.same({ "DEFEATED", "+2 MASTERY", "-10 MASTERY" }, values_on("ally"))
+                for i, tx in ipairs(texts_on("ally")) do
+                    assert.is_true(near(tx.start, (i - 1) * Cues.STAGGER), "start of " .. tx.value)
+                    assert.is_true(near(tx.pos.x, 3) and near(tx.pos.z, 4), "where it stood: " .. tx.value)
+                end
+            end)
+        end)
+
+        -- -------------------------------------------------------------
+        -- 4. online: one copy per reading seat
+        -- -------------------------------------------------------------
+        describe("4. who reads the text", function()
+            local ALL = {
+                "White",
+                "Brown",
+                "Red",
+                "Orange",
+                "Yellow",
+                "Green",
+                "Teal",
+                "Blue",
+                "Purple",
+                "Pink",
+                "Grey",
+                "Black",
+            }
+            local function seated(colours)
+                local p = {}
+                for _, c in ipairs(colours) do
+                    p[c] = { color = c, seated = true }
+                end
+                _G.Player = p
+            end
+            local function has(list, c)
+                for _, x in ipairs(list or {}) do
+                    if x == c then
+                        return true
+                    end
+                end
+                return false
+            end
+
+            it("two seated humans online: a Red copy and a Blue copy, each hidden from the other", function()
+                State.hot_seat = false
+                seated({ "Red", "Blue" })
+                duel()
+                attack(15)
+                tick_at(0.6)
+                assert.are.equal(10, #texts_spawned, "2 copies x (4 edges + the text)")
+                local red, blue = {}, {}
+                for _, o in ipairs(texts_spawned) do
+                    local yaw = o.rot and o.rot[2]
+                    if yaw == 180 then
+                        blue[#blue + 1] = o
+                    else
+                        red[#red + 1] = o
+                    end
+                end
+                assert.are.equal(5, #red)
+                assert.are.equal(5, #blue)
+                for _, o in ipairs(red) do
+                    assert.are.same({ "Blue" }, o.invisible_to, "Red's copy: Blue does not see it")
+                    assert.is_true(o.pos.z < 5, "faces Red")
+                end
+                for _, o in ipairs(blue) do
+                    assert.is_false(has(o.invisible_to, "Blue"), "Blue sees its own copy")
+                    for _, c in ipairs(ALL) do
+                        if c ~= "Blue" then
+                            assert.is_true(has(o.invisible_to, c), "Blue's copy hidden from " .. c)
+                        end
+                    end
+                    assert.is_true(o.pos.z > 5, "faces Blue")
+                end
+                -- the edges follow their text: dark copies in both sets
+                local dark = 0
+                for _, o in ipairs(texts_spawned) do
+                    if o.text == "[3a0000]-5[-]" then
+                        dark = dark + 1
+                    end
+                end
+                assert.are.equal(8, dark)
+                -- cleaned the same: parked, then destroyed when idle
+                tick_at(1.5)
+                tick_at(1.6)
+                tick_at(1.6 + Cues.POOL_IDLE + 0.01)
+                for _, o in ipairs(texts_spawned) do
+                    assert.is_true(o.dead)
+                end
+            end)
+
+            it("a reused object is shown to everyone again in a hot-seat cue", function()
+                State.hot_seat = false
+                seated({ "Red", "Blue" })
+                duel()
+                attack(15)
+                tick_at(0.6)
+                tick_at(1.5)
+                State.hot_seat = true
+                Cues.health_lost("def", 1, {})
+                tick_at(1.6)
+                assert.are.equal(10, #texts_spawned, "reused, none spawned")
+                local shown = 0
+                for _, o in ipairs(texts_spawned) do
+                    if o.pos.y > 0 then
+                        shown = shown + 1
+                        assert.are.same({}, o.invisible_to, "visible to all")
+                    end
+                end
+                assert.are.equal(5, shown)
+            end)
+
+            it("online against a bot: one copy facing the human, visible to all", function()
+                State.hot_seat = false
+                State.bot_players = { player1 = true }
+                -- a colour seated at the bot's seat does not make it a reader
+                seated({ "Red", "Blue" })
+                duel()
+                attack(15)
+                tick_at(0.6)
+                assert.are.equal(5, #texts_spawned)
+                for _, o in ipairs(texts_spawned) do
+                    assert.are.equal(180, o.rot[2], "faces Blue, the one human")
+                    assert.is_true(o.invisible_to == nil or #o.invisible_to == 0)
+                end
+            end)
+
+            it("hot seat: one copy, visible to all", function()
+                seated({ "Red", "Blue" })
+                duel()
+                attack(15)
+                tick_at(0.6)
+                assert.are.equal(5, #texts_spawned)
+                for _, o in ipairs(texts_spawned) do
+                    assert.is_true(o.invisible_to == nil or #o.invisible_to == 0)
+                end
+            end)
+
+            it("the reading views, as Cues decides them", function()
+                assert.are.equal(1, #Cues.views(), "hot seat")
+                State.hot_seat = false
+                seated({ "Red", "Blue" })
+                local v = Cues.views()
+                assert.are.equal(2, #v)
+                assert.are.equal(0, v[1].yaw)
+                assert.are.same({ "Blue" }, v[1].hide)
+                assert.are.equal(180, v[2].yaw)
+                seated({})
+                assert.are.equal(1, #Cues.views(), "nobody seated: one copy")
+                assert.are.equal(0, Cues.views()[1].yaw, "facing Red")
+            end)
+        end)
+
+        -- -------------------------------------------------------------
+        -- 5. the button's gate
+        -- -------------------------------------------------------------
+        describe("5. who may press the Cues button", function()
+            it("a Lesson refuses it, as it refuses the other HUD toggles", function()
+                local asked = nil
+                _G.Lesson = {
+                    on = true,
+                    refuse = function(kind, detail)
+                        asked = { kind = kind, id = detail and detail.id }
+                        return true
+                    end,
+                }
+                onCuesToggle({ color = "Red" })
+                assert.is_true(Cues.enabled(), "unchanged")
+                assert.are.same({ kind = "hud_toggle", id = "cues" }, asked)
+            end)
+
+            it("a spectator cannot switch it; a seated player and a scripted call can", function()
+                local told = nil
+                _G.broadcastToColor = function(msg, colour)
+                    told = { msg = msg, colour = colour }
+                end
+                onCuesToggle({ color = "Grey" })
+                assert.is_true(Cues.enabled(), "a spectator changes nothing")
+                assert.are.equal("Grey", told and told.colour, "told why")
+                onCuesToggle({ color = "Blue" })
+                assert.is_false(Cues.enabled())
+                onCuesToggle(nil)
+                assert.is_true(Cues.enabled())
+            end)
+        end)
+
+        -- -------------------------------------------------------------
+        -- 6. the other health-loss writes, the save
+        -- -------------------------------------------------------------
+        describe("6. the other ways health is lost, and the save", function()
+            local function card_unit(id, owner, pos, card_name, guid)
+                local card = CARD_DB[card_name]
+                assert(card, "fixture drift: no CARD_DB row for " .. card_name)
+                local s = card.stats or {}
+                local skills = {}
+                for _, sk in ipairs(card.skills or {}) do
+                    skills[#skills + 1] = { name = sk.name, level = sk.level }
+                end
+                fake(guid, pos[1], 1.1, pos[3])
+                State.add_test_unit({
+                    unit_id = id,
+                    guid = guid,
+                    owner = owner,
+                    card_name = card_name,
+                    position = pos,
+                    skills = skills,
+                    stats = {
+                        acc = s.accuracy or 0,
+                        pow = (s.power_hit or 0) .. "/" .. (s.power_graze or 0),
+                        rng = s.range or 0,
+                        spd = s.speed,
+                        def = s.defense or 3,
+                        hp = s.health or 5,
+                    },
+                    max_health = s.health or 5,
+                    health = s.health or 5,
+                })
+                EffectRegistry.register_unit_skills(id)
+            end
+
+            local function absorb_yes()
+                State._decision_auto_resolver = function(d)
+                    if d.type == "damage_absorb" then
+                        return { absorb = true }
+                    end
+                    return nil
+                end
+            end
+
+            it("the Protection skill's absorb: -N and a red glow on the protector", function()
+                card_unit("KN", "player1", { 0, 1, 0 }, "Knight of Astaris", "std_kn")
+                card_unit("RG", "player1", { 1.5, 1, 0 }, "Rogarth, the Breaker", "std_rg")
+                card_unit("EN", "player2", { 2.6, 1, 0 }, "Truestone Exemplar", "std_en")
+                local before = State.units.KN.health
+                absorb_yes()
+                Combat.apply_damage("RG", 3, { source = "attack", source_unit_id = "EN" }, function() end)
+                local lost = before - State.units.KN.health
+                assert.is_true(lost > 0, "PRECONDITION: the Knight absorbed")
+                assert.are.same({ "-" .. lost }, values_on("KN"))
+                assert.are.equal(1, #glows_on("std_kn"))
+                assert.are.same(Cues.RED, glows_on("std_kn")[1].col)
+            end)
+
+            it("Martyr's Vexillum's absorb: -N on the bearer", function()
+                Legacies.register("player1", "Martyr's Vexillum")
+                fake("std_bearer", 0, 1.1, 0)
+                fake("std_ally2", 1, 1.1, 0)
+                State.add_test_unit({
+                    unit_id = "bearer",
+                    guid = "std_bearer",
+                    owner = "player1",
+                    card_name = "Standard Bearer",
+                    position = { 0, 1, 0 },
+                    health = 20,
+                    max_health = 20,
+                    attachments = { "Martyr's Vexillum" },
+                })
+                State.add_test_unit({
+                    unit_id = "ally2",
+                    guid = "std_ally2",
+                    owner = "player1",
+                    card_name = "Ally",
+                    position = { 1, 1, 0 },
+                    health = 10,
+                    max_health = 10,
+                })
+                absorb_yes()
+                Combat.apply_damage("ally2", 5, nil, function() end)
+                assert.are.equal(15, State.units.bearer.health, "PRECONDITION: the bearer absorbed")
+                assert.are.same({ "-5" }, values_on("bearer"))
+                assert.are.same({}, values_on("ally2"), "the ally lost nothing")
+            end)
+
+            it("Soul Sacrifice: -N on the unit that paid with health", function()
+                fake("std_g", 0, 1.1, 0)
+                State.add_test_unit({
+                    unit_id = "G",
+                    guid = "std_g",
+                    owner = "player1",
+                    card_name = "Griza, Lingering Wound",
+                    position = { 0, 1, 0 },
+                    skills = { { name = "Soul Sacrifice", level = 1 } },
+                    stats = { acc = 3, pow = "4/2", rng = 0, spd = 5, def = 10, hp = 14 },
+                    max_health = 14,
+                })
+                EffectRegistry.register_unit_skills("G")
+                State.current_activation = { unit_id = "G", ap = 2 }
+                State.players.player1.echo = 10
+                State._decision_auto_resolver = function(d)
+                    if d.type == "soul_sacrifice" then
+                        return { sacrifice = true }
+                    end
+                    return nil
+                end
+                local ok = nil
+                Spells.pay_cast_cost("player1", "Dimension Breach", 4, true, function(paid)
+                    ok = paid
+                end)
+                assert.is_true(ok)
+                assert.are.equal(10, State.units.G.health, "PRECONDITION: paid with health")
+                assert.are.same({ "-4" }, values_on("G"))
+            end)
+
+            it("Somber Surrender: -N on the sacrificed ally, +N on the healed one", function()
+                fake("std_a", 0, 1.1, 0)
+                fake("std_b", 2, 1.1, 0)
+                State.add_test_unit({ unit_id = "a", guid = "std_a", owner = "player1", health = 10, max_health = 10 })
+                State.add_test_unit({ unit_id = "b", guid = "std_b", owner = "player1", health = 4, max_health = 10 })
+                local def = Spells.DEFINITIONS["Somber Surrender"]
+                SpellsSwift._swift_resolvers.sacrifice_heal(def, { "a", "b", 3 }, "player1", nil, nil)
+                assert.are.equal(7, State.units.a.health, "PRECONDITION: sacrificed 3")
+                assert.are.same({ "-3" }, values_on("a"))
+                assert.are.same({ "+3" }, values_on("b"))
+            end)
+
+            it(
+                "a real save and load (main.lua onSave / onLoad) keep the switch and a glowing standee's lines",
+                function()
+                    local captured = nil
+                    _G.JSON.encode = function(val)
+                        captured = val
+                        return "ENCODED"
+                    end
+                    _G.JSON.decode = function(str)
+                        if str == "ENCODED" then
+                            return captured
+                        end
+                        return nil
+                    end
+                    duel()
+                    local own = { { points = { { 0, 0, 0 }, { 1, 0, 0 } }, color = { 1, 1, 1 }, thickness = 0.1 } }
+                    world.std_def.lines = own
+                    attack(15)
+                    tick_at(0.2)
+                    assert.are.equal(6, #world.std_def.lines, "PRECONDITION: mid-glow")
+                    local saved = onSave()
+                    assert.is_table(captured.cues, "the save carries the cues beside State")
+                    world.std_def.lines = { "the glow the save froze" }
+                    Cues._reset()
+                    onLoad(saved)
+                    assert.are.same(own, world.std_def.lines, "its own lines back")
+                    assert.is_true(Cues.enabled())
+
+                    Cues.set_enabled(false)
+                    saved = onSave()
+                    Cues._reset()
+                    assert.is_true(Cues.enabled())
+                    onLoad(saved)
+                    assert.is_false(Cues.enabled(), "the switch came back off")
+                end
+            )
+        end)
+
+        -- -------------------------------------------------------------
+        -- 7. small ones
+        -- -------------------------------------------------------------
+        describe("7. timing in the plan, one BBCode, Undo", function()
+            it("a plan's texts carry their real spacing (gap) and no dead delay field", function()
+                duel()
+                local plan = Cues.plan("health_lost", {
+                    unit_id = "def",
+                    amount = 7,
+                    context = { source = "attack", source_context = { attack_result = "crit_hit" } },
+                })
+                assert.is_true(#plan >= 3)
+                for _, c in ipairs(plan) do
+                    assert.is_nil(c.delay, "no delay field: " .. tostring(c.kind))
+                end
+                assert.are.equal(Cues.STAGGER, plan[2].gap)
+                assert.are.equal(Cues.CRIT_LEAD, plan[3].gap)
+            end)
+
+            it("the texts are coloured by Pointer.bbcode, the one BBCode writer", function()
+                assert.are.equal("[ff1a1a]-5[-]", Pointer.bbcode("ff1a1a", "-5"))
+                local calls = 0
+                local real = Pointer.bbcode
+                Pointer.bbcode = function(c, v)
+                    calls = calls + 1
+                    return real(c, v)
+                end
+                duel()
+                attack(15)
+                tick_at(0.6)
+                Pointer.bbcode = real
+                assert.are.equal(5, calls, "the text and its four edges")
+                assert.are.equal("[ff1a1a]-5[-]", texts_spawned[5].text)
+            end)
+
+            it("an Undo with no repaint after it does not swallow the next real count", function()
+                State.players.player1.mastery = 0
+                UI_Engine.update()
+                Events.fire("on_undo", {})
+                State.players.player1.mastery = 3
+                UI_Engine.update()
+                local last = nil
+                for i = #ui_writes, 1, -1 do
+                    if ui_writes[i].id == "engineP1Info" then
+                        last = ui_writes[i].value
+                        break
+                    end
+                end
+                assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A><b>1</b></color>", last)
+            end)
+
+            it("an Undo paints the restored figures plainly at once, ending a count", function()
+                State.players.player1.mastery = 0
+                UI_Engine.update()
+                State.players.player1.mastery = 6
+                UI_Engine.update()
+                State.players.player1.mastery = 0
+                Events.fire("on_undo", {})
+                local last = nil
+                for i = #ui_writes, 1, -1 do
+                    if ui_writes[i].id == "engineP1Info" then
+                        last = ui_writes[i].value
+                        break
+                    end
+                end
+                assert.are.equal("P1  Echo: 0  Mastery: 0", last)
+            end)
+        end)
+    end)
+end)

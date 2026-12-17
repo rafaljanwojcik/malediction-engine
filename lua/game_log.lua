@@ -530,7 +530,23 @@ function GameLog.cause(context, self_id)
     return text
 end
 
+---S262: the table cues (lua/cues.lua) see every health LOSS here: the three
+---functions below are already called at each of the five places health goes
+---down (Combat.apply_damage's write, the Protection and Martyr's Vexillum
+---absorbs, Soul Sacrifice and Somber Surrender's sacrifice). First and pcall'd:
+---a cue never costs a log line, a log fault never costs a cue.
+---@param unit_id string
+---@param amount number|nil
+---@param context table|nil the damage context (nil for an absorb or a sacrifice)
+local function cue_loss(unit_id, amount, context)
+    local cues = rawget(_G, "Cues")
+    if type(cues) == "table" and type(cues.health_lost) == "function" then
+        pcall(cues.health_lost, unit_id, amount, context)
+    end
+end
+
 function GameLog.damage(target_id, amount, before, after, original, context)
+    cue_loss(target_id, amount, context)
     GameLog.add(GameLog.damage_line(target_id, amount, before, after, original, context))
 end
 
@@ -545,6 +561,7 @@ function GameLog.health_lost(target_id, before, after, why)
     if not b or not a then
         return
     end
+    cue_loss(target_id, b - a, nil)
     GameLog.note(
         string.format("%s takes %s damage: %s -> %s (%s)", unit_name(target_id), tostring(b - a), b, a, tostring(why))
     )
@@ -559,6 +576,7 @@ end
 ---@param after number
 ---@param label string|nil the effect ("Protection Lv 2", "Martyr's Vexillum")
 function GameLog.absorb(absorber_id, target_id, amount, before, after, label)
+    cue_loss(absorber_id, amount, nil)
     GameLog.note(
         string.format(
             "%s absorbs %s damage for %s%s: %s -> %s",

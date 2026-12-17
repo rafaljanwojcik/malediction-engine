@@ -2731,7 +2731,17 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
 
     -- Owner loses mastery
     if opts.penalty ~= false then
+        local before = State.players[owner].mastery
         State.players[owner].mastery = math.max(0, State.players[owner].mastery - Config.RELIC_CARRIER_MASTERY_PENALTY)
+        -- S262: the table cue shows what was really lost (clamped at 0: nothing
+        -- when the owner had none). Here, where it is charged, not at
+        -- on_unit_defeated: a relic Back for More takes in the later
+        -- enemy_defeated window never reaches this line. Cosmetic, read-only,
+        -- pcall'd; absent in a build without lua/cues.lua.
+        local cues = rawget(_G, "Cues")
+        if type(cues) == "table" and type(cues.relic_penalty) == "function" then
+            pcall(cues.relic_penalty, unit_id, before - State.players[owner].mastery, unit)
+        end
     end
 
     -- The CALLER may already hold the position (a defeat that has to read it

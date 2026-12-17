@@ -136,6 +136,33 @@ local ENGINE_XML = [[
             fontSize="13" />
     </Panel>
 
+    <!-- S262: the table cues switch (glows, rising numbers, the HUD count;
+         lua/cues.lua). One setting for the whole table, saved with the game.
+         Under the manual play button, same width and the same overflow-left
+         placement; it keeps its place when that button is hidden.
+         24 high, not 36: the prompt and waiting bars (680 wide from the
+         HUD's right edge) start at y -146 and reach 160 px past the HUD's
+         left edge, under this button. Here it spans x -198 to -8, y -120
+         to -144, clear of them (spec/s262_cues_spec.lua checks every panel).
+         ASCII only, and no double hyphen in this comment (see above). -->
+    <Panel id="engineCuesToggle"
+        height="24"
+        width="190"
+        rectAlignment="UpperLeft"
+        offsetXY="-198 -120"
+        color="#1a1a2eEE"
+        outline="#6a6a8a"
+        padding="2">
+        <Button id="engineCuesToggleBtn"
+            text="Cues: ON"
+            tooltip="Glows and rising numbers on the table when something happens"
+            onClick="onCuesToggle"
+            textColor="#C8C8E0"
+            colors="#1a1a2a|#2a2a4a|#0a0a1a|#1a1a2a88"
+            fontStyle="Bold"
+            fontSize="11" />
+    </Panel>
+
     <!-- Hint: next-step guidance below the phase tracker.
          The `text` below is the PLACEHOLDER, shown between UI.setXml and the
          first UI_Engine.update(). It advertised "press Advance Phase" until
@@ -2837,6 +2864,86 @@ function UI_Engine.paint_bot_toggle()
     UI.setAttribute("engineBotToggle", "active", UI_Engine.bot_toggle_visible() and "true" or "false")
 end
 
+---S262: one seat's HUD info cell, "P1  Echo: 7  Mastery: 3  [INIT]". `echo` /
+---`mastery` may be rich text (lua/cues.lua highlights a figure that counts).
+---@param label string "P1" | "P2"
+---@param echo number|string
+---@param mastery number|string
+---@param suffix string|nil "  [INIT]" or ""
+---@return string
+function UI_Engine.player_info_text(label, echo, mastery, suffix)
+    return tostring(label) .. "  Echo: " .. tostring(echo) .. "  Mastery: " .. tostring(mastery) .. (suffix or "")
+end
+
+---S262: paint one seat's info cell. Cues.hud_paint takes it while a figure is
+---counting to a new value (it painted the cell itself and returns true); every
+---other time the plain text is written here, exactly as before.
+---@param pk string "player1" | "player2"
+---@param label string "P1" | "P2"
+---@param p table State.players[pk]
+---@param suffix string "  [INIT]" or ""
+function UI_Engine.paint_player_info(pk, label, p, suffix)
+    local id = (pk == "player1") and "engineP1Info" or "engineP2Info"
+    local cues = rawget(_G, "Cues")
+    if type(cues) == "table" and type(cues.hud_paint) == "function" then
+        local ok, owned = pcall(cues.hud_paint, pk, label, p.echo, p.mastery, suffix)
+        if ok and owned == true then
+            return
+        end
+    end
+    UI.setAttribute(id, "text", UI_Engine.player_info_text(label, p.echo, p.mastery, suffix))
+end
+
+---S262: the table cues button's label ("Cues: ON" when lua/cues.lua is absent).
+---@return string
+function UI_Engine.cues_toggle_label()
+    local cues = rawget(_G, "Cues")
+    if type(cues) == "table" and type(cues.toggle_label) == "function" then
+        local ok, label = pcall(cues.toggle_label)
+        if ok and type(label) == "string" then
+            return label
+        end
+    end
+    return "Cues: ON"
+end
+
+---S262: engineCuesToggleBtn -- table cues on / off, for the whole table (they
+---are drawn on shared objects, so there is no per-seat setting). Repaints its
+---own label; the setting rides the save (Cues.save_fields).
+---
+---Gated as the other HUD toggles are: a Lesson refuses it (Lesson.refuse
+---"hud_toggle", as onSwiftPromptsToggle / onBotSeatToggle / the manual play
+---button), and only a player seated at Red or Blue may switch it -- a
+---spectator is told why and changes nothing (UI_Engine.manual_click_allowed:
+---a scripted call with no Player is the session owner's driver and passes).
+---@param player any the clicking Player
+function onCuesToggle(player)
+    if player and Lesson and Lesson.on and Lesson.refuse("hud_toggle", { id = "cues" }) then
+        return -- the lesson keeps its own table
+    end
+    if not UI_Engine.manual_click_allowed(player) then
+        local colour = nil
+        pcall(function()
+            colour = player.color
+        end)
+        if colour and broadcastToColor then
+            pcall(
+                broadcastToColor,
+                "Table cues: only the Red and Blue players can switch them.",
+                colour,
+                { r = 1, g = 0.7, b = 0.4 }
+            )
+        end
+        return
+    end
+    local cues = rawget(_G, "Cues")
+    if type(cues) ~= "table" or type(cues.set_enabled) ~= "function" then
+        return
+    end
+    pcall(cues.set_enabled, not cues.enabled())
+    UI.setAttribute("engineCuesToggleBtn", "text", UI_Engine.cues_toggle_label())
+end
+
 ---Update all HUD values from current State.
 function UI_Engine.update()
     if not State then
@@ -2892,8 +2999,10 @@ function UI_Engine.update()
     local held = State.initiative_assigned == true
     local p1_init = held and State.initiative == "player1" and "  [INIT]" or ""
     local p2_init = held and State.initiative == "player2" and "  [INIT]" or ""
-    UI.setAttribute("engineP1Info", "text", "P1  Echo: " .. p1.echo .. "  Mastery: " .. p1.mastery .. p1_init)
-    UI.setAttribute("engineP2Info", "text", "P2  Echo: " .. p2.echo .. "  Mastery: " .. p2.mastery .. p2_init)
+    -- S262: through UI_Engine.paint_player_info, so a real change counts to
+    -- its new figure (lua/cues.lua); the text is otherwise the same.
+    UI_Engine.paint_player_info("player1", "P1", p1, p1_init)
+    UI_Engine.paint_player_info("player2", "P2", p2, p2_init)
 
     -- S32: the reaction-prompt switch, repainted FROM STATE on every update.
     --
@@ -2909,6 +3018,8 @@ function UI_Engine.update()
     UI_Engine.paint_bot_toggle()
     -- S95 B2: the manual-play button, the same rule again.
     UI_Engine.paint_manual_toggle()
+    -- S262: the table cues switch (its setting lives in lua/cues.lua).
+    UI.setAttribute("engineCuesToggleBtn", "text", UI_Engine.cues_toggle_label())
 
     -- Activation info (AP display)
     if State.current_activation then

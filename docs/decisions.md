@@ -2210,3 +2210,33 @@ Owner: after showing the pairing code, Claude told him to come back to the chat 
   the block. The label's button now sits above the block and is scaled by the inverse of the block's scale.
 - It lies below the tray's last husk, turned to read from Red's side. Its size was chosen in the game.
 
+## Table cues: quiet visual feedback for effects (2026-12-17)
+
+The owner chose every cue from animated mockups; the rule was "a nice quality of life addition, not something that
+distracts you from the game". The big numbers stay in Lessons only.
+
+- Damage: red glow and a small "-N" rising from the model. Heal: green glow and "+N". The number is the damage
+  dealt, overkill included, like the game log line.
+- Critical hit and critical graze: the word first, then the number. No word for a hit or a graze.
+- Channel spell: light blue glow on its unit targets, nothing when it has none. Swift: lilac glow on the unit it
+  affects. The glow shows when the spell is played, also when it is countered afterwards.
+- Item equipped: white glow. Relic claimed: gold glow and a small "+10 MASTERY" on the unit; nothing on the husk
+  (the claim removes it). Everkeep Reliquary's trade: gold glow, no text.
+- Defeat: "DEFEATED", then a small "+N MASTERY" where the unit stood, then "-N MASTERY" when a relic penalty was
+  really charged (the amount charged, nothing for 0).
+- Echo and mastery: the HUD figure counts to its new value, blue for echo, gold for mastery. Nothing else on the
+  HUD moves.
+- The glow spreads from the standee's own outline and from its base and fades in 0.8 s. Red, green and white are
+  at half opacity; blue, lilac and gold at full.
+- Refused by the owner, do not offer again: a ring on the ground instead of the glow; a glow on the HUD line; the
+  change written beside the HUD figure; a number flying from the table to the HUD (TTS cannot do it smoothly); a
+  separate cue on the husk.
+- One HUD button, "Cues: ON / OFF", saved with the game. Cues are silent in Lessons, the Tutorial and with the
+  engine off. Online, each seated player gets their own copy of a text, facing them.
+- `lua/cues.lua` only observes: it never writes game state. Damage reaches it from the game log's three loss
+  writers, because the damage event fires late and carries no attack result.
+- Not built: "EXHAUSTED" and stat-bonus texts. The engine has no single place where an effect exhausts a unit or
+  grants a bonus (eleven exhaust writes; bonuses are computed when read).
+- TTS 2.0: `TextTool.setFontColor` does nothing; text is coloured by BBCode in its value. Lesson pops were white
+  because of it and are coloured again.
+

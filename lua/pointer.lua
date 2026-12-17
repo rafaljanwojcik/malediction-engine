@@ -861,6 +861,26 @@ do
         return string.format("%.2f,%.2f", tonumber(target.x or target[1]) or 0, tonumber(target.z or target[3]) or 0)
     end
 
+    ---S262: `text` wrapped in a BBCode colour tag, "[ff5a4c]-3[-]", for a colour
+    ---{r,g,b} or {1,0.35,0.3} (0..1 each, clamped; a missing channel is 1), or
+    ---a six-digit hex string "ff5a4c". The one BBCode writer: the table cues
+    ---(lua/cues.lua) colour their 3DText through it too.
+    ---@param color table|string
+    ---@param text string
+    ---@return string
+    function Pointer.bbcode(color, text)
+        local function ch(v)
+            local n = tonumber(v) or 1
+            n = math.max(0, math.min(1, n))
+            return string.format("%02x", math.floor(n * 255 + 0.5))
+        end
+        if type(color) == "string" and color:match("^%x%x%x%x%x%x$") then
+            return "[" .. color:lower() .. "]" .. tostring(text) .. "[-]"
+        end
+        local c = type(color) == "table" and color or {}
+        return "[" .. ch(c[1] or c.r) .. ch(c[2] or c.g) .. ch(c[3] or c.b) .. "]" .. tostring(text) .. "[-]"
+    end
+
     ---A rising number: a 3DText over `target`, destroyed after its life. Pops on
     ---the same target stack upward instead of overlapping.
     ---@param target string|table a guid, or a position {x=,y=,z=} / {x,y,z}
@@ -916,8 +936,15 @@ do
             return false
         end
         local c = color or { 1, 1, 1 }
+        -- S262: TextTool.setFontColor does nothing in TTS 2.0 (measured
+        -- 2026-12-17), so a coloured pop is coloured by BBCode in its value;
+        -- setFontColor stays below for a client that honours it.
+        local value = tostring(text)
+        if color ~= nil then
+            value = Pointer.bbcode(c, value)
+        end
         pcall(function()
-            obj.TextTool.setValue(tostring(text))
+            obj.TextTool.setValue(value)
             obj.TextTool.setFontSize(tonumber(opts.font_size) or Pointer.POP_FONT_SIZE)
             obj.TextTool.setFontColor({ c[1] or c.r or 1, c[2] or c.g or 1, c[3] or c.b or 1 })
         end)
