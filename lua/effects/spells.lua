@@ -5234,6 +5234,53 @@ local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount,
     end)
 end
 
+---S260: a guard for the continuations of a spell that builds its own attacks (Trial of Stone, Rebounding Throw).
+---Those continuations run from a die answer (State.resolve_decision's pcall logs a throw and marks the flow given
+---up) or from a swift cast's completion (SpellsSwift logs it: "failed mid-resolution -- the interrupted action
+---continues"), so a throw in the damage, defeat or outcome step never reached the cast: its `resolver_done` never
+---ran and the game waited. The skill attacks' `_guarded` (effects/skills.lua) only releases and re-raises; here the
+---throw is reported on one chat line, `cleanup()` releases what the resolver holds, and `hand_back()` ends the cast,
+---once -- the throw is NOT re-raised, because the flow does go on (re-raised, resolve_decision would mark a flow
+---given up that is not). A throw after the cast has handed back (`handed_back()` true: its own tail) is not the
+---resolver's and is re-raised unchanged. When nothing throws, nothing changes.
+---Returns `wrap(fn)`: `fn` guarded; once a throw is caught, every guarded continuation is a no-op.
+---@param label string the spell's name, for the chat line
+---@param cleanup fun()|nil
+---@param hand_back fun() one-shot: runs the resolver's `resolver_done`
+---@param handed_back fun(): boolean
+---@return fun(fn: function): function
+local function _spell_attack_guard(label, cleanup, hand_back, handed_back)
+    local failed = false
+    return function(fn)
+        return function(...)
+            if failed then
+                return
+            end
+            local ok, err = pcall(fn, ...)
+            if ok then
+                return
+            end
+            if failed or handed_back() then
+                error(err, 0)
+            end
+            failed = true
+            if printToAll then
+                printToAll("[Engine] " .. label .. " failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+            end
+            if cleanup then
+                local ok_c, err_c = pcall(cleanup)
+                if not ok_c and printToAll then
+                    printToAll(
+                        "[Engine] " .. label .. ": its cleanup failed too: " .. tostring(err_c),
+                        { r = 1, g = 0.4, b = 0.4 }
+                    )
+                end
+            end
+            hand_back()
+        end
+    end
+end
+
 -- Trial of Stone: ally performs melee vs defender, defender retaliates, compare damage, winner draws
 _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done)
     local ally_id = targets[1]
@@ -5326,6 +5373,11 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             resolver_done()
         end
     end
+    -- S260: every continuation below that runs the damage, the defeat or the outcomes is guarded -- a throw there is
+    -- reported and the cast hands back once (_spell_attack_guard). Trial of Stone holds nothing to release.
+    local guard = _spell_attack_guard("Trial of Stone", nil, hand_back, function()
+        return handed_back
+    end)
 
     -- S75 F2: each swing is an attack resolution -> on_attack_outcome
     -- (Mockery). Fired once BOTH damages and defeats have resolved (the
@@ -5340,7 +5392,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- The comparison and the draw: the higher damage dealer's owner draws,
     -- a tie draws nothing. Every draw goes through Phases.draw_card so the
     -- REAL card leaves the deck box too (S40 / CA-46).
-    local function do_draws()
+    local do_draws = guard(function()
         if handed_back then
             return
         end
@@ -5357,7 +5409,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             end
         end
         hand_back()
-    end
+    end)
 
     -- S146 R3 (owner ruling 2026-11-17): each of the two attacks is a
     -- card attack, not a retaliation, so the attacked unit's
@@ -5378,9 +5430,9 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- absorber) with its own killer credit. The on_complete lets a deferred
     -- Persist prompt resolve before the chain advances.
     local function damage_ally(amount, absorber_id)
-        local function answered()
+        local answered = guard(function()
             answer_then(defender_id, ally_id, result2, do_draws)
-        end
+        end)
         if State.units[ally_id] then
             _spell_attack_damage(defender_id, ally_id, absorber_id, amount, defender_ctx, answered)
         else
@@ -5390,7 +5442,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
 
     -- Then the defender performs its melee attack against the ally -- only
     -- if both are still on the table after the ally's hit.
-    local function defender_swing()
+    local defender_swing = guard(function()
         local defender = State.units[defender_id]
         if not defender or not State.units[ally_id] then
             do_draws()
@@ -5418,31 +5470,31 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             attacker_card = defender.card_name or defender_id,
             target_card = ally_now and ally_now.card_name or ally_id,
         }, {
-            hit = function(res, _tid, absorber_id)
+            hit = guard(function(res, _tid, absorber_id)
                 result2 = res
                 defender_ctx.dealt_for = res
                 damage_ally(res.damage, absorber_id)
-            end,
+            end),
             -- a unit left in a window: the swing back deals 0
             gone = do_draws,
             -- S76 FM-3: the DEFENDER's own Penance defeated it before its
             -- swing back -- it never swings and deals 0.
             self_defeated = do_draws,
         })
-    end
+    end)
 
     -- The ally's hit lands first, with the ally's killer credit.
     -- S146 R3: then the defender's answer, then its swing back.
-    local function answered_then_swing()
+    local answered_then_swing = guard(function()
         answer_then(ally_id, defender_id, result1, defender_swing)
-    end
+    end)
     _spell_attack(ally_id, defender_id, "melee", "Trial of Stone attack", {
         reason = "trial_of_stone",
         attack_type = "melee",
         attacker_card = ally and ally.card_name or ally_id,
         target_card = defender_start and defender_start.card_name or defender_id,
     }, {
-        hit = function(res, tid, absorber_id)
+        hit = guard(function(res, tid, absorber_id)
             -- the defender is the unit attacked (a redirect cannot reach a
             -- melee attack today; kept for the rule's sake)
             if tid ~= defender_id then
@@ -5457,7 +5509,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
             else
                 defender_swing()
             end
-        end,
+        end),
         -- a unit left in a window: no swing, no swing back; 0 against 0, nobody
         -- draws (the cast happened, nothing is refunded)
         gone = do_draws,
@@ -5519,13 +5571,44 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
     local ally = State.units[ally_id]
     local target_unit = State.units[target_id]
 
-    local function _return_item()
+    -- S260: the cast hands back once, whichever path ends it (a throw included).
+    local handed_back = false
+    local function hand_back()
+        if handed_back then
+            return
+        end
+        handed_back = true
+        if resolver_done then
+            resolver_done()
+        end
+    end
+    -- S260: true while _return_item holds the HP defeats (released by the guard if a throw cuts it short).
+    local holding = false
+    -- S260: the damage, the defeat, the outcome and the item's return are guarded: a throw there is reported, the
+    -- +2 POW handler and the HP-defeat hold are released, and the cast hands back once (_spell_attack_guard).
+    local guard = _spell_attack_guard(
+        "Rebounding Throw",
+        function()
+            drop_pow()
+            if holding then
+                holding = false
+                EffectRegistry.release_hp_defeats(nil)
+            end
+        end,
+        hand_back,
+        function()
+            return handed_back
+        end
+    )
+
+    local _return_item = guard(function()
         -- S131 (item 1): an Amulet of Vigor thrown and returned takes its
         -- +HP with it (RB p27 "Health: A unit's health is their [HP]
         -- minus the damage they have suffered"), which can defeat the
         -- thrower. The defeat is judged after the return and the spell's
         -- tail runs from ITS completion, never beside an unfinished one.
         EffectRegistry.hold_hp_defeats()
+        holding = true
         if attachment_name and State.units[ally_id] then
             -- S43 / CA-50: the item goes back to its owner's HAND, so this
             -- is a `returned`, never a destroy -- a Hammerhaft seat must not
@@ -5538,12 +5621,9 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
                 table.insert(State.players[player_key].hand, attachment_name)
             end
         end
-        EffectRegistry.release_hp_defeats(function()
-            if resolver_done then
-                resolver_done()
-            end
-        end)
-    end
+        holding = false
+        EffectRegistry.release_hp_defeats(hand_back)
+    end)
 
     -- S258 (owner, 2026-12-16: "any attack is an attack"): the throw opens the
     -- target owner's reaction windows (_spell_attack): the declared window
@@ -5572,7 +5652,7 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
             )
             pow_on = true
         end,
-        hit = function(result, tid, absorber_id)
+        hit = guard(function(result, tid, absorber_id)
             -- The POW boost is only needed for the attack roll and the hit
             -- window's graze (Disembody); drop it before damage so it can't
             -- leak across the deferred Persist window.
@@ -5590,22 +5670,29 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
                 source_unit_id = ally_id,
                 source_context = { rebounding_throw = true, attack = result, attack_type = "ranged" },
             }
-            _spell_attack_damage(ally_id, tid, absorber_id, result.damage, throw_ctx, function()
-                -- S75 F2: the throw is a ranged attack the ally resolves ->
-                -- on_attack_outcome (Repelled pushes, Mockery reads a graze),
-                -- after the damage and any defeat. NOT on_attack_resolved (an
-                -- unruled emitter conversion).
-                Combat.fire_attack_outcome(ally_id, tid, "ranged", result, false)
-                -- S146 R3 (owner ruling 2026-11-17): the target's Counterattack /
-                -- Riposte answers the throw (within its melee reach), before the
-                -- item comes back.
-                if Templates and Templates.answer_card_attack then
-                    Templates.answer_card_attack(ally_id, tid, result, _return_item)
-                else
-                    _return_item()
-                end
-            end)
-        end,
+            _spell_attack_damage(
+                ally_id,
+                tid,
+                absorber_id,
+                result.damage,
+                throw_ctx,
+                guard(function()
+                    -- S75 F2: the throw is a ranged attack the ally resolves ->
+                    -- on_attack_outcome (Repelled pushes, Mockery reads a graze),
+                    -- after the damage and any defeat. NOT on_attack_resolved (an
+                    -- unruled emitter conversion).
+                    Combat.fire_attack_outcome(ally_id, tid, "ranged", result, false)
+                    -- S146 R3 (owner ruling 2026-11-17): the target's Counterattack /
+                    -- Riposte answers the throw (within its melee reach), before the
+                    -- item comes back.
+                    if Templates and Templates.answer_card_attack then
+                        Templates.answer_card_attack(ally_id, tid, result, _return_item)
+                    else
+                        _return_item()
+                    end
+                end)
+            )
+        end),
         -- S258: a unit left in a window -- no throw lands; the spell's last step
         -- still runs (the item comes back to a thrower still standing).
         gone = function()
@@ -5622,9 +5709,7 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
         -- item to my hand? A: No.").
         self_defeated = function()
             drop_pow()
-            if resolver_done then
-                resolver_done()
-            end
+            hand_back()
         end,
     })
     return true

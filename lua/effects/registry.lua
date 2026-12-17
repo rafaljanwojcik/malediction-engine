@@ -3336,7 +3336,8 @@ function EffectRegistry._register_knockback_generic()
                     target_id = data.target_id,
                     max_inches = n,
                     -- S93 (M6): the hit this push precedes, for the bot's kill read
-                    pending_damage = data.result.damage,
+                    -- S260 (fault 1): the emitter's landing figure when it sends one (a skill attack's extra)
+                    pending_damage = tonumber(data.damage) or data.result.damage,
                     pending_result = rt,
                     on_resolve = function(distance)
                         if distance and distance > 0 and State.units[data.target_id] then

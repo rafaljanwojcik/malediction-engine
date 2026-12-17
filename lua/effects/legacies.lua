@@ -7444,7 +7444,7 @@ function Legacies._register_tempest_scepter(player_key)
                             )
                         )
                         if perp <= r then
-                            table.insert(path_targets, uid)
+                            table.insert(path_targets, { uid = uid, t = t })
                         end
                     end
                 end
@@ -7454,6 +7454,22 @@ function Legacies._register_tempest_scepter(player_key)
 
         if #path_targets == 0 then
             return
+        end
+        -- S259 review: the path is attacked in order ALONG THE LINE, the unit
+        -- nearest the bearer first (`t`, the fraction of the segment), ties by
+        -- unit id -- never in `pairs(State.units)` hash order. A path attack can
+        -- draw an answer that defeats the bearer (Retribution, Divine
+        -- Retribution, Counterattack), and then the rest of the path is not
+        -- attacked, so the order decides who is. The agent view's
+        -- AB.tempest_line (lua/agent_view.lua) lists the line in the same order.
+        table.sort(path_targets, function(p, q)
+            if p.t ~= q.t then
+                return p.t < q.t
+            end
+            return p.uid < q.uid
+        end)
+        for i = 1, #path_targets do
+            path_targets[i] = path_targets[i].uid
         end
 
         local attacker_id = data.attacker_id

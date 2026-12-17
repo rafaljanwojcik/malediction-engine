@@ -1372,10 +1372,9 @@ overrule; the open questions are marked.
   (Shifting Winds: range and LoS not re-checked). Spec: `spec/s258_spell_attack_windows_spec.lua` RT3, RT6, RT7.
 - **Trial of Stone: damage absorbed by Rush of Salvation counts as damage dealt** ("The owner of the unit that dealt
   the highest damage draws a card"; extends FAQ p24). Spec: s258 spell TS2.
-- **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows;
-  its path damage stays tagged relic damage, so a fully prevented path attack does not trigger Divine Retribution.
-  *Open question: the owner asked on 2026-12-17 why the tag matters; answered, his call is awaited (see
-  `docs/TODO.md`).* Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
+- **Tempest Scepter: one attack per path unit** ("a free ranged attack against each unit"), each with its windows.
+  Its path damage was tagged relic damage here; overruled by the owner on 2026-12-17 (see the rulings of that day
+  below). Spec: `spec/s258_legacy_attack_windows_spec.lua` T1-T9.
 - **Divine Retribution's attack still fires no on_attack_resolved** (so no Tempest Scepter path attacks, Hit and Run
   or Cleave from it; Hit and Run is offered at the removal instead, S176). Confirmed by the owner, 2026-12-17.
 - **The relic penalty for a relic carrier defeated while controlled by Entrap the Mind is charged to the real owner**
@@ -1436,6 +1435,15 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
   runner also take the splash?" Owner: "No". Other units within 3 inches of the defender take the 3 as before.
   A runner that absorbed nothing (a Relentless attacker's damage cannot be absorbed; an attack for 0) is a unit
   standing within 3 inches like any other and takes the splash. Code: `bombardment` (`lua/effects/skills.lua`).
+- **Tempest Scepter's path attacks deal attack damage.** Owner: "it should work then, its a regular attack". Card:
+  "Whenever this unit performs a ranged attack, it resolves a free ranged attack against each unit through which
+  line of sight was traced." Each path attack is now answered like any ranged attack: Retribution and Echo of
+  Sarstan are offered to the path unit's seat, Caldera's Fist to either side, Divine Retribution when a path attack
+  on an enemy is fully prevented (FAQ ANDRAVON: it "allow[s] ranged attacks"; the chain stop bounds it), and Hit
+  and Run after a path kill. A path attack still fires no "attack resolved" effects (no new path, no Cleave), and
+  a "next attack" bonus is spent by the main shot, never by a path attack. The bearer's own unit on the path is
+  treated as an own unit hit by a redirected shot is. The chat and the agent's journal no longer mark the damage
+  "(relic)". Code: `Legacies._register_tempest_scepter` (`lua/effects/legacies.lua`); spec: s259 TS0-TS6.
 - **Gift of Flesh and a controlled unit: nothing to decide.** The owner left it to the developer. The card says
   "Choose an ally you own", and the FAQ says a controlled enemy is "just an ally", so the controller cannot choose
   it (built in S121); the real owner cannot cast a channel spell during the controller's paused activation. The

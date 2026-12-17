@@ -1286,6 +1286,9 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             target_id = target_id,
             attack_type = result.attack_type,
             result = result,
+            -- S260 (fault 1): the damage this hit lands, the skill's extra included (Wild Strike's +2, Smite's +5
+            -- are added to `amount`, not to result.damage): Knockback's prompt reads it as its pending damage
+            damage = amount,
             continuations = {},
         }, apply)
     else

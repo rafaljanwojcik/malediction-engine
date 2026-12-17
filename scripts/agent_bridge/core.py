@@ -646,7 +646,10 @@ PROMPT_HELP = {
     # round 14 (review11d Q14): the discarded card's own text does not apply (a discarded Shield prevents 3, not 10)
     "andravons_protection": "Andravon's Protection (legacy): discard a card from your hand to prevent up to 3 of the "
     "damage about to hit your unit (any card prevents 3: a discarded swift gives up its own cast), or decline",
-    "divine_retribution": "Divine Retribution: answer the damage your unit took with the card's effect, or decline",
+    # S260 (fault 9): the legacy fires on a FULL prevention ("Whenever you fully prevent the damage that would be dealt
+    # by an enemy attack against an ally you own, that ally may perform an attack against that enemy"): no damage taken
+    "divine_retribution": "Divine Retribution (legacy): you fully prevented the damage an enemy attack would have "
+    "dealt to your unit (it took none); that unit may now perform an attack against that enemy, or decline",
     # round 16 (review13c G6, ruling 37): every bid card is banished whoever wins (rules, Bidding Mechanic); an
     # unopposed bid wins (rules 4.1)
     "initiative_bid_challenger": "bid a card face-down for initiative this round, or pass (you keep your card and the "
@@ -5607,8 +5610,18 @@ class Core:
             # where it lands: the moved point is said first
             st.insert(0, clean_nudge(q["nudged"]))
         if st and not force:
+            # S260 (fault 8: a move stopped for leaving a husk showed the landing's exposure only once resent with
+            # '!'): the stop carries the landing's facts the sent step would have shown, when no stop already says them
+            land = []
+            joined = " ".join(st)
+            if q.get("exposed") and "exposed there to" not in joined:
+                land.append(f"exposed there to: {_join(q['exposed'])}")
+            ex = self._exposure_text(q)
+            if ex and ex not in joined and "EXPOSURE " not in joined:
+                land.append(ex)
             return (
                 "; ".join(st)
+                + ("" if not land else " | AT THE LANDING: " + "; ".join(land))
                 + ("" if not ow else " | OVERWATCH at the landing: " + "; ".join(ow))
                 + (tail or f" (nothing was sent: {unit} keeps its AP; end the step with '!' to send it as written)")
             )
@@ -6858,7 +6871,9 @@ class Core:
         rendered = self._changes() if waiting else self._render(d, False)
         for k, mw, own, n_ev0, st0, no in pend_moves:
             log[k] = f"step {no} {st0!r}: " + self._move_settled(mw, own, evs[n_ev0:])
-        after = self._reaction_after(react, d)
+        # S260 (fault 2: "E5 hp 13 -> 13 (unchanged)" after a retaliation that hit for 5, read while the opponent's
+        # pre-damage prompt held the damage): with the opponent deciding, the unit's hp now is not the outcome
+        after = self._reaction_after(react, d, opp_first=waiting)
         done_steps = plan[:i] if i < len(plan) else plan
         outcome = self._plan_outcome(done_steps, echo0, units0, start_unit, d) if self.view_no > view0 else ""
         if waiting:
@@ -6882,6 +6897,9 @@ class Core:
                             f"plan done; DECISION #{self._shown_no(cur)} below is yours now: act on it (no wait needed)"
                         )
                     d = cur
+                    if react:
+                        # S260 (fault 2): the fold read the board again at this seat's next decision: the hp now
+                        after = self._reaction_after(react, cur, settled=True)
                 else:
                     # an 'end all' went on meanwhile and is waiting again: its lines, and the wait's own STATUS
                     rendered += "WAITED (this act waited through the opponent's play):\n" + folded
@@ -6929,7 +6947,17 @@ class Core:
         open_ = self._cast_open(d)
         if (cast or cancel or self.echo_pending is not None) and open_:
             if self.echo_pending is None:
-                self.echo_pending = echo0
+                # S260 (fault 5: "ECHO 3 -> 2 (spent 1)" for a 2-echo Call to Arms after a Pray's +1 in the same plan):
+                # the open cast has not paid yet (its echo is paid when it resolves), so the echo now is its "before";
+                # what the plan's earlier steps changed is said now, as its own line
+                self.echo_pending = e1 if e1 is not None else echo0
+                if echo0 is not None and e1 is not None and e1 != echo0:
+                    ch = e1 - echo0
+                    out.append(
+                        f"ECHO {_num(echo0)} -> {_num(e1)} ("
+                        + (f"gained {_num(ch)}" if ch > 0 else f"spent {_num(-ch)}")
+                        + " by the steps before the cast; the cast pays when it resolves)"
+                    )
             cast = cancel = False
         elif self.echo_pending is not None:
             echo0, self.echo_pending = self.echo_pending, None
@@ -6984,10 +7012,15 @@ class Core:
             return ty, str(st["unit"]), st["hp"], bool(st.get("pre_damage")), ab
         return None
 
-    def _reaction_after(self, react: tuple | None, d_now: dict | None = None) -> str:
+    def _reaction_after(
+        self, react: tuple | None, d_now: dict | None = None, opp_first: bool = False, settled: bool = False
+    ) -> str:
         """What the answered reaction left, as a fact of the board now: the unit at stake's health before and now.
         Round 18 (review15d T5: "M3 hp 4 -> 4 (unchanged)" printed while the swift's next slot was still to answer):
-        while the seat's own cast still asks (a spell slot prompt), no result is claimed."""
+        while the seat's own cast still asks (a spell slot prompt), no result is claimed.
+        S260 (fault 2): `opp_first`, the opponent decides now (a prompt of its own came before the answer's damage, as
+        its Andravon's Protection before a retaliation's hit): an unchanged hp is not the outcome. `settled`, the hp
+        read again at this seat's next decision (after the opponent's play): said so."""
         if not react:
             return ""
         ty, unit, hp0, pre, ab = react
@@ -7003,14 +7036,25 @@ class Core:
             ua = self.units_now.get(ab[0])
             tail = f"; absorber {ab[0]} hp {_num(ab[1])} -> " + (_num(ua.get("hp")) if ua else "defeated")
         u = self.units_now.get(unit)
+        when = " (read at your next decision, after the opponent's play)" if settled else ""
         if u is None:
-            return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board)" + tail
+            return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board)" + when + tail
         hp1 = u.get("hp")
         what = "unchanged" if hp1 == hp0 else f"lost {_num((hp0 or 0) - (hp1 or 0))}" if (hp1 or 0) < hp0 else ""
         if pre and hp1 == hp0:
             # round 11b: the pre-damage window (stakes.pre_damage): the hit lands after the window, not before
             what = "damage not applied yet: it lands after this window"
-        return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> {_num(hp1)}" + (f" ({what})" if what else "") + tail
+        elif opp_first and not settled and hp1 == hp0:
+            what = (
+                "not settled yet: the opponent answers a prompt first, and what your answer does can land after it "
+                "(the events below show what was rolled)"
+            )
+        return (
+            f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> {_num(hp1)}"
+            + (f" ({what})" if what else "")
+            + when
+            + tail
+        )
 
     def _own_snapshot(self) -> dict | None:
         """The seat's units (hp, engaged) and the enemy's mastery now, to tell what the enemy did meanwhile."""

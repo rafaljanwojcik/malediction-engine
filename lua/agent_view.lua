@@ -6380,7 +6380,12 @@ do
                     local t = State.units[tid]
                     if t and t.owner ~= seat and t.position then
                         local d = rim(a, t)
-                        local cur = mobile and best or still
+                        -- S260 (fault 7): `mobile and best or still` read the still unit's record while no mobile
+                        -- record existed yet, so a mobile unit farther than a Totem was never recorded
+                        local cur = still
+                        if mobile then
+                            cur = best
+                        end
                         if d and (not cur or d < cur.d - 1e-9) then
                             cur = { d = d, aid = aid, tid = tid, spd = spd, moves = mobile and n or 0 }
                             if mobile then
@@ -10071,6 +10076,12 @@ do
         -- resolve_entrap_the_mind); the recent lines named the last grant card seen instead
         if ctx.ap_balance then
             door = "Entrap the Mind"
+        end
+        -- S260 (fault 6): a grant that names itself on the prompt (ctx.title: Hit and Run's free move after a kill,
+        -- Templates.offer_hit_and_run; Arcane Mirroring) is that card or skill, not the last grant card in the lines
+        local title = type(ctx.title) == "string" and ctx.title or nil
+        if not door and title and (CARD_DB[title] or (SKILL_DB and SKILL_DB[title])) then
+            door = title
         end
         if door then
             src = door
@@ -13892,6 +13903,11 @@ do
         item = item and item:gsub("^%s+", "") or lab
         local dmg = tonumber(ctx.damage)
         local m = (sign == "+2") and 2 or -2
+        -- S260 (fault 3): the figure the engine lands (the attacker's destroyed item takes its own bonus with it)
+        local okc, after, share = pcall(AB.calderas_after, ctx, lab)
+        if not (okc and tonumber(after)) then
+            after, share = dmg and math.max(0, dmg + m) or nil, 0
+        end
         local who = (type(ctx.unit_id) == "string" and State.units[ctx.unit_id] and not lab:find(":", 1, true))
                 and (" on " .. unit_mark(ctx.unit_id))
             or ""
@@ -13899,13 +13915,15 @@ do
         if AB.has_legacy(d.player_key, "Hammerhaft's Heritage") then
             refund = "; Hammerhaft's Heritage: +" .. cost_of(item) .. " echo"
         end
+        local gone = ((tonumber(share) or 0) > 0) and ("; the " .. share .. " " .. item .. " added leaves with it")
+            or ""
         return "Caldera's Fist: destroys "
             .. item
             .. who
             .. ": this attack deals 2 "
             .. ((m > 0) and "extra" or "fewer")
             .. " damage"
-            .. (dmg and (" (" .. dmg .. " -> " .. math.max(0, dmg + m) .. ")") or "")
+            .. ((dmg and after) and (" (" .. dmg .. " -> " .. after .. gone .. ")") or "")
             .. refund
             .. "  [revealed]"
     end
@@ -14632,13 +14650,157 @@ do
         end
         local c = type(context) == "table" and context or {}
         local f = (c.source == "spell") and AB.spell_frame() or nil
+        -- S260 (fault 3): an attack's own result and type (source_context.attack / attack_type, as Caldera's Fist
+        -- reads them to recompute the attacker's damage once its item is destroyed)
+        local sc = type(c.source_context) == "table" and c.source_context or nil
+        local atk = sc and type(sc.attack) == "table" and sc.attack or nil
         AB._dsrc[tid] = {
             source = c.source,
             unit = c.source_unit_id,
             spell = (f and f.name) or c.spell_name,
             seat = f and f.seat or nil,
             caster = f and f.unit or nil,
+            attack = atk,
+            attack_type = sc and (sc.attack_type or (atk and atk.attack_type)) or nil,
         }
+    end
+
+    ---S260 (fault 3; July 2026 FAQ p24-25, WILL OF THE FORGE: an item's [POW] or damage increase does not apply once
+    ---Caldera's Fist destroys it): the damage the attack of `uid` on `tid` loses with ONE copy of `item` gone, read
+    ---as the engine reads it (Legacies._attack_damage_now, the attack's `result` and `attack_type`): its damage now
+    ---minus its damage with that copy's registry entries, its stat handlers (on_compute_stat, by the item's source
+    ---prefix: EffectRegistry.attachment_source_prefix, the copy unequip_attachment removes) and its slot set aside,
+    ---each put back exactly after. nil when it cannot be read.
+    ---@return number|nil
+    function AB.item_damage_share(uid, item, tid, result, attack_type)
+        local u = State.units[uid]
+        if
+            not (
+                u
+                and type(item) == "string"
+                and type(result) == "table"
+                and Legacies
+                and Legacies._attack_damage_now
+                and EffectRegistry
+                and EffectRegistry.attachment_source_prefix
+            )
+        then
+            return nil
+        end
+        local n = 0
+        for _, a in ipairs(u.attachments or {}) do
+            if a == item then
+                n = n + 1
+            end
+        end
+        if n == 0 then
+            return nil
+        end
+        local ok0, before = pcall(Legacies._attack_damage_now, uid, tid, result, attack_type)
+        if not (ok0 and tonumber(before)) then
+            return nil
+        end
+        local prefix = EffectRegistry.attachment_source_prefix(uid, item, n)
+        local function ours(sid)
+            return type(sid) == "string" and sid:sub(1, #prefix) == prefix
+        end
+        local kept, dropped = {}, false
+        for _, a in ipairs(u.attachments) do
+            if a == item and not dropped then
+                dropped = true
+            else
+                kept[#kept + 1] = a
+            end
+        end
+        local saved_att = u.attachments
+        local saved_list = EffectRegistry._by_unit[uid]
+        local saved_eff = {}
+        local list = {}
+        for _, sid in ipairs(saved_list or {}) do
+            if ours(sid) then
+                saved_eff[#saved_eff + 1] = { sid = sid, eff = EffectRegistry._effects[sid] }
+            else
+                list[#list + 1] = sid
+            end
+        end
+        local saved_h = Events and Events._handlers and Events._handlers.on_compute_stat or nil
+        local hl = {}
+        for _, h in ipairs(saved_h or {}) do
+            if not (type(h) == "table" and ours(h.source_id)) then
+                hl[#hl + 1] = h
+            end
+        end
+        local memo = Movement and Movement._query_memo
+        u.attachments = kept
+        if saved_list then
+            EffectRegistry._by_unit[uid] = list
+        end
+        for _, s in ipairs(saved_eff) do
+            EffectRegistry._effects[s.sid] = nil
+        end
+        if saved_h then
+            Events._handlers.on_compute_stat = hl
+        end
+        if Movement then
+            Movement._query_memo = nil
+        end
+        local ok1, after = pcall(Legacies._attack_damage_now, uid, tid, result, attack_type)
+        u.attachments = saved_att
+        EffectRegistry._by_unit[uid] = saved_list
+        for _, s in ipairs(saved_eff) do
+            EffectRegistry._effects[s.sid] = s.eff
+        end
+        if saved_h then
+            Events._handlers.on_compute_stat = saved_h
+        end
+        if Movement then
+            Movement._query_memo = memo
+        end
+        if not (ok1 and tonumber(after)) then
+            return nil
+        end
+        return math.max(0, before - after)
+    end
+
+    ---S260 (fault 3): what a Caldera's Fist option of decision context `ctx` makes the attack deal, as the engine's
+    ---callback makes it (effects/legacies.lua _register_calderas_fist): the attacker's own item first takes its share
+    ---of the damage with it (AB.item_damage_share), then the +2 / -2 (never below 0). Returns the damage after, the
+    ---item's share (0 when none or for a defender's item) and the item's name; nil when the label is not an option's.
+    ---@return number|nil after, number share, string item
+    function AB.calderas_after(ctx, lab)
+        local item, sign = tostring(lab or ""):match("([^:]+) %(([%+%-]2) dmg%)$")
+        local dmg = tonumber(ctx.damage)
+        if not (item and dmg) then
+            return nil, 0, item
+        end
+        item = item:gsub("^%s+", "")
+        local who = tostring(lab):match("^(.-): ")
+        local uid = ctx.unit_id
+        if who then
+            uid = nil
+            for _, k in ipairs({ "attacker_id", "target_id" }) do
+                local id = ctx[k]
+                if type(id) == "string" and State.units[id] and State.units[id].card_name == who then
+                    uid = id
+                    break
+                end
+            end
+        end
+        local share = 0
+        local aid = ctx.attacker_id
+        if type(uid) == "string" and uid == aid then
+            local rec = type(AB._dsrc) == "table" and AB._dsrc[ctx.target_id] or nil
+            if rec and type(rec.attack) == "table" then
+                share = AB.item_damage_share(aid, item, ctx.target_id, rec.attack, rec.attack_type) or 0
+            end
+        end
+        local after = math.max(0, dmg - share)
+        if sign == "+2" then
+            after = after + 2
+        else
+            after = math.max(0, after - 2)
+        end
+        return after, share, item
     end
 
     ---The words for a seat from the requesting seat's side.
@@ -17001,6 +17163,18 @@ do
                 .. "this deploy step ends (after 'done'), one prompt per item, not at each equip (FAQ WILL OF THE "
                 .. "FORGE: after all cards have been played)"
         end
+        if
+            (ty == "action_select_spell_slot_mode" or ty == "action_select_spell_target")
+            and type(ctx) == "table"
+            and ctx.card_name == "Call to Arms"
+        then
+            -- S260 (fault 4): Call to Arms reveals at its resolution (effects/spells.lua "call_to_arms"), after
+            -- every slot: no item is revealed while these prompts are up, so none can be named
+            out[#out + 1] = "CALL TO ARMS: no item is revealed yet: when the spell resolves (after the last of its "
+                .. "prompts) cards are revealed one at a time from the top of your deck until the first item, which "
+                .. "is then equipped free to the ally you pick or added to your hand, as the mode says (the other "
+                .. "revealed cards are put back)"
+        end
         if ty == "setup_bid" then
             out[#out + 1] = 'RULES 3.7: "Players bid to choose EITHER their deployment zone OR initiative for round 1. '
                 .. 'Winner chooses first; the other gets what remains." "Tie in setup bid -> roll a die to decide." The '
@@ -17098,6 +17272,24 @@ do
             -- Owner's ruling 2026-12-10: the option that destroys the attacker's ONLY source of Relentless
             -- (Combat.relentless_ends_with, the engine's read) ends Relentless for the rest of the hit.
             local aid = type(ctx) == "table" and ctx.attacker_id or nil
+            -- S260 (fault 3): an option whose item adds to the attacker's own damage takes that bonus with it (FAQ
+            -- p24-25 WILL OF THE FORGE): the damage it lands
+            for _, o in ipairs(type(ctx) == "table" and type(ctx.options) == "table" and ctx.options or {}) do
+                local lab = type(o) == "table" and tostring(o.label or "") or ""
+                local okc, after, share, it = pcall(AB.calderas_after, ctx, lab)
+                if okc and tonumber(after) and (tonumber(share) or 0) > 0 then
+                    out[#out + 1] = "'"
+                        .. lab
+                        .. "': "
+                        .. tostring(it)
+                        .. " adds "
+                        .. share
+                        .. " to this attack and that leaves with it: the attack deals "
+                        .. tostring(ctx.damage)
+                        .. " -> "
+                        .. after
+                end
+            end
             if type(aid) == "string" and Combat and Combat.relentless_ends_with then
                 for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
                     local lab = type(o) == "table" and tostring(o.label or "") or ""
@@ -27009,7 +27201,11 @@ do
             local tu = State.units and State.units[p.target_id]
             J.src[p.target_id] = { source = p.source, unit = p.source_unit_id, hp0 = tu and tonumber(tu.health) or nil }
             -- round 11 (review8 B4): the view's record of it, for a damage prompt that names no attacker
-            pcall(AV.note_damage, p.target_id, { source = p.source, source_unit_id = p.source_unit_id })
+            pcall(
+                AV.note_damage,
+                p.target_id,
+                { source = p.source, source_unit_id = p.source_unit_id, source_context = p.source_context }
+            )
         end
     end
 

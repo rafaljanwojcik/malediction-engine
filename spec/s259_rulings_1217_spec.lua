@@ -1107,4 +1107,141 @@ describe("S259 TS -- a Tempest Scepter path attack is attack damage", function()
         assert.is_falsy(all:find("(relic)", 1, true), all)
         assert.are.equal(1, calls.n)
     end)
+
+    it(
+        "TS7. Caldera's Fist destroys the bearer's Hunter's Bow on a path attack: +2, and the bow's ranged POW comes "
+            .. "off (the recompute reads attack_type = ranged)",
+        function()
+            die(19)
+            Legacies.register("player1", "Caldera's Fist")
+            board({ items = { "Hunter's Bow" } })
+            -- the figures from the real stats, not assumed: the path hit with the bow, and without it
+            local with_bow = Combat.resolve_attack("pb", "mid", "ranged", 19, { preview = true })
+            assert.are.equal("hit", with_bow.result_type)
+            -- no attack_type: Ranged Expert does not apply
+            local bow_pow = with_bow.damage - Legacies._attack_damage_now("pb", "mid", with_bow, nil)
+            assert.is_true(bow_pow > 0, "PRECONDITION: the bow's Ranged Expert adds POW on a ranged attack")
+            local expected = with_bow.damage - bow_pow + 2
+            local picked = 0
+            local calls = shoot()
+            local seen = drive(function(pd)
+                if pd.type == "calderas_fist" and pd.context.target_id == "mid" then
+                    for _, o in ipairs(pd.context.options) do
+                        if o.label:find("Hunter's Bow (+2", 1, true) then
+                            picked = picked + 1
+                            return { card_name = o.name }
+                        end
+                    end
+                end
+                return nil
+            end)
+            local s = table.concat(seen, ", ") .. "\n" .. chat()
+            assert.are.equal(1, picked, s)
+            assert.are.equal(expected, BIG - State.units.mid.health, "with the bow " .. with_bow.damage .. ": " .. s)
+            assert.are.equal(BIG - with_bow.damage, State.units.en.health, "the main shot had the bow: " .. s)
+            assert.are.equal(1, calls.n, s)
+        end
+    )
+
+    describe("the path is attacked in order along the line, nearest the bearer first", function()
+        ---pb shoots en at 8"; `near` at 3" and `far` at 5.5" on the line, created in `order`.
+        local function line_board(near, far, near_first, pb_health)
+            card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, pb_health or BIG)
+            local spots = { { near, 3 }, { far, 5.5 } }
+            if not near_first then
+                spots = { spots[2], spots[1] }
+            end
+            for _, sp in ipairs(spots) do
+                card_unit(sp[1], "player2", { sp[2], 1, 0 }, RAIDER, BIG)
+            end
+            card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+            local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+            assert(ok, tostring(why))
+            activate("pb")
+        end
+
+        local function rolled_order()
+            local order = {}
+            local real_resolve = Combat.resolve_attack
+            stub(Combat, "resolve_attack", function(a, t, ty, d, o)
+                if not (o and o.preview) and t ~= "en" then
+                    order[#order + 1] = t
+                end
+                return real_resolve(a, t, ty, d, o)
+            end)
+            return order
+        end
+
+        for _, ids in ipairs({ { "a", "b" }, { "b", "a" }, { "p1", "p2" }, { "p2", "p1" } }) do
+            for _, near_first in ipairs({ true, false }) do
+                local near, far = ids[1], ids[2]
+                it(
+                    "TS8. near "
+                        .. near
+                        .. ", far "
+                        .. far
+                        .. ", "
+                        .. (near_first and "near" or "far")
+                        .. " created first: the near unit is rolled first",
+                    function()
+                        die(19)
+                        line_board(near, far, near_first)
+                        local order = rolled_order()
+                        shoot()
+                        drive(pass)
+                        assert.are.same({ near, far }, order)
+                    end
+                )
+            end
+        end
+
+        for _, first in ipairs({ "b", "a" }) do
+            it("TS8b. two units level along the line (same t): by unit id, " .. first .. " created first", function()
+                die(19)
+                card_unit("pb", "player1", { 0, 1, 0 }, ARSONIST, BIG)
+                local other = first == "a" and "b" or "a"
+                card_unit(first, "player2", { 4, 1, first == "a" and 0.4 or -0.4 }, RAIDER, BIG)
+                card_unit(other, "player2", { 4, 1, other == "a" and 0.4 or -0.4 }, RAIDER, BIG)
+                card_unit("en", "player2", { 8, 1, 0 }, RAIDER, BIG)
+                local ok, why = EffectRegistry.equip_attachment("pb", "Tempest Scepter")
+                assert(ok, tostring(why))
+                activate("pb")
+                local order = rolled_order()
+                shoot()
+                drive(pass)
+                assert.are.same({ "a", "b" }, order, chat())
+            end)
+        end
+
+        for _, ids in ipairs({ { "a", "b" }, { "b", "a" } }) do
+            it(
+                "TS9. near "
+                    .. ids[1]
+                    .. ": the bearer killed by Retribution on the NEAR unit's damage does not "
+                    .. "attack the far one",
+                function()
+                    local near, far = ids[1], ids[2]
+                    die(19)
+                    line_board(near, far, false, 5)
+                    State.players.player2.hand = { "Retribution" }
+                    local reflected_for = nil
+                    local calls = shoot()
+                    local seen = drive(function(pd)
+                        local w, tid = window_of(pd)
+                        if w == "damage_suffered" and (tid == near or tid == far) and reflected_for == nil then
+                            reflected_for = tid
+                            return { card_name = "Retribution" }
+                        end
+                        return nil
+                    end)
+                    local s = table.concat(seen, ", ") .. "\n" .. chat()
+                    assert.are.equal(near, reflected_for, s)
+                    assert.is_nil(State.units.pb, "Retribution defeated the bearer: " .. s)
+                    assert.is_true(State.units[near].health < BIG, s)
+                    assert.are.equal(BIG, State.units[far].health, "the far unit is not attacked: " .. s)
+                    assert.are.equal(1, calls.n, s)
+                end
+            )
+        end
+    end)
 end)
