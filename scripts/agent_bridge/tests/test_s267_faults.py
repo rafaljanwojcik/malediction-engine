@@ -92,7 +92,7 @@ class TestLastWailNotGone(unittest.TestCase):
         v["units"][0] = dict(v["units"][0], hp=0, wail=True)
         ad.view_data = v
         lines = core._view_lines(v)
-        self.assertIn("DEFEATED (Last Wail: it acts once, then it is removed)", lines["u:M1"])
+        self.assertIn("DEFEATED (Last Wail: it may act once, then it is removed)", lines["u:M1"])
         out = core._render(menu(2), False)
         self.assertNotIn("GONE", out)
 
@@ -165,7 +165,7 @@ class TestRolledDamage(unittest.TestCase):
         core = Core(Fake([]))
         core.units_now = {"E1": {"id": "E1", "card": "Akhenzan Shieldmage", "skills": "Protection 1, Resistance 1"}}
         line = "Blue (enemy) Raider vs Akhenzan Shieldmage — d20=15 + acc=2 = 17 vs def=12 → hit, damage=4"
-        self.assertIn("→ hit, rolled damage 4, 3 after Resistance 1", core._rolled_damage([line])[0])
+        self.assertIn("→ hit, rolled damage 4; Resistance 1 applies", core._rolled_damage([line])[0])
 
     def test_unknown_landing_is_only_labelled(self):
         core = Core(Fake([]))
@@ -192,7 +192,7 @@ class TestFacts(unittest.TestCase):
         d["carriers_hit"] = ["M3 (-4)"]
         code, note = o.apply(d)
         self.assertEqual(code, "2")
-        self.assertIn("damaged your carrier M3 (-4)", note)
+        self.assertIn("after your carrier was damaged: M3 (-4)", note)  # S269 wording
         self.assertIn("'swift <card> at quiet points' asks you there", note)
         d.pop("carriers_hit")
         self.assertEqual(o.apply(d), ("2", None))

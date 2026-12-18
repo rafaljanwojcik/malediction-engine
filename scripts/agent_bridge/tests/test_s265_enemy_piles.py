@@ -38,7 +38,7 @@ PILES = {
     ],
     "text": "THE ENEMY'S DECK (Polinore, Prime Archivist's printed 30-card standard list, public; ...)\n"
     "STILL TO COME 29 (...): 2x Twin Flames (channel, 2)\n"
-    "IN ITS DISCARD 1 (these can come back): 1x Twin Flames\n"
+    "IN ITS DISCARD 1 (these can come back by Runefold Acquisition): 1x Twin Flames\n"
     "BANISHED 0 (gone for good): none\n"
     "DISCARD REUSE: Runefold Acquisition (its Legacy Runefold Gauntlet): plays a basic or elite spell from its own "
     "discard (1 extra echo; banished after); reaches in its discard now: 1x Twin Flames",
@@ -69,7 +69,7 @@ class TestDeckEnemyPiles(unittest.TestCase):
             "banished": [],
             "reuse": [],
             "text": "THE ENEMY'S DECK: its deck list is unknown (a custom deck); its public zones only\n"
-            "IN ITS DISCARD 0 (these can come back): empty",
+            "IN ITS DISCARD 0: empty",  # S269: no reuse effect of its known: no claim
         }
         out = Core(ad).state("deck enemy")
         self.assertTrue(out.startswith("THE ENEMY'S DECK: its deck list is unknown"), out)

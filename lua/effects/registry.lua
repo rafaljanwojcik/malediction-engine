@@ -3340,18 +3340,29 @@ function EffectRegistry._register_knockback_generic()
                     pending_damage = tonumber(data.damage) or data.result.damage,
                     pending_result = rt,
                     on_resolve = function(distance)
+                        -- S268: the push's on_move_resolved carries a queue
+                        -- drained BEFORE done(), so a Hazardous tick that kills
+                        -- the defender (Last Wail's offer included) completes
+                        -- before the attack goes on to its damage.
+                        local conts = {}
                         if distance and distance > 0 and State.units[data.target_id] then
-                            Movement.force_push(data.target_id, attacker_pos, distance, { by = by })
+                            Movement.force_push(
+                                data.target_id,
+                                attacker_pos,
+                                distance,
+                                { by = by, continuations = conts }
+                            )
                         end
-                        done()
+                        Events.drain_continuations(conts, done, "on_move_resolved")
                     end,
                 })
             else
                 -- No UI bound (unit tests with State._decision_auto_resolver
                 -- set to nil): fall back to applying the full push so the
                 -- engine behaves predictably without a UI layer.
-                Movement.force_push(data.target_id, attacker_pos, n, { by = by })
-                done()
+                local conts = {}
+                Movement.force_push(data.target_id, attacker_pos, n, { by = by, continuations = conts })
+                Events.drain_continuations(conts, done, "on_move_resolved")
             end
         end)
     end, {

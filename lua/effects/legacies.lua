@@ -7710,11 +7710,16 @@ Legacies._last_wail_active = false
 -- Transmuter above -- this is the same shape, wired to on_lethal_damage's
 -- continuations channel (combat.lua:516-552) instead of on_unit_defeated's.
 ---Is `unit` a Spirit ally `player_key` owns (Last Wail's subject)?
+---S268: "a Spirit ally you OWN" -- a unit held through Entrap the Mind is its
+---true owner's (`_entrapped_true_owner`), never the controller's. The lethal
+---door used to read the owner after Entrap's priority-0 restore; a defeat
+---without damage (Price of Devotion's sacrifice) has no restore, so both doors
+---read the true owner here.
 ---@param unit table|nil
 ---@param player_key string
 ---@return boolean
 local function _last_wail_spirit(unit, player_key)
-    if not unit or unit.owner ~= player_key then
+    if not unit or (unit._entrapped_true_owner or unit.owner) ~= player_key then
         return false
     end
     -- Spirit test (G5): `subtypes` is the real field -- `faction` never
@@ -7739,11 +7744,15 @@ end
 --     bare health write, so on_lethal_damage never fires), and any damage kill
 --     whose apply_damage was synchronous but whose defeat can wait.
 -- `unit._last_wail_offered` (saved with the unit) marks an offer made for the
--- defeat now under way: the lethal door sets it, so the defeat that follows is
--- not asked again; a reload's sweep (flow.lua `_sweep`, an ordinary defeat of a
--- 0-HP unit) is not asked again either (S68 Q5: a trigger raised and lost is
--- skipped). The before-defeat door honours the mark only for a unit at 0
--- health: a unit the mark was left on and that is standing again is asked.
+-- defeat now under way, and both doors honour it alike: the lethal door sets
+-- it, so the defeat that follows is not asked again; a reload's sweep (flow.lua
+-- `_sweep`, an ordinary defeat) is not asked again either (S68 Q5: a trigger
+-- raised and lost is skipped). S268: its lifetime is that defeat's. Every live
+-- path from an offer ends in the unit's removal (decline, the action's end, or
+-- a death during it); the one way the mark outlived its defeat was a reload
+-- with the offer (or the action) pending on a unit defeated STANDING (Pact of
+-- Demise, Gift of Flesh), which left it alive and marked. The reload's sweep
+-- now finishes that defeat (flow.lua `_sweep`), so no living unit keeps it.
 function Legacies._register_last_wail(player_key)
     Events.on("on_lethal_damage", function(data)
         local unit = State.units[data.target_id]
@@ -7811,7 +7820,9 @@ function Legacies._register_last_wail(player_key)
         if Legacies._last_wail_active then
             return
         end
-        if unit._last_wail_offered and (tonumber(unit.health) or 0) <= 0 then
+        -- S268: the same guard as the lethal door (the mark's lifetime is one
+        -- defeat; see the block above).
+        if unit._last_wail_offered then
             return
         end
         unit._last_wail_offered = true
@@ -7878,6 +7889,24 @@ function Legacies._last_wail_run(player_key, spirit_id, card_name)
                 end
 
                 Legacies._last_wail_active = true
+
+                -- S268: a Spirit still held through Entrap the Mind (defeated
+                -- without damage, so Entrap's on_lethal_damage restore never
+                -- ran) goes back to its owner before it acts for them -- the
+                -- lethal door's order (that restore fires first, priority 0).
+                -- Budget zeroed first, as Legacies.restore_entrap_on_abandon does.
+                if spirit_unit._entrapped_true_owner == player_key and spirit_unit.owner ~= player_key then
+                    local slot = Legacies._entrap_restores[spirit_id]
+                    if slot then
+                        if type(slot.entry) == "table" then
+                            slot.entry.ap_budget = 0
+                        end
+                        slot.restore("defeated")
+                    else
+                        Events.off("legacy:entrap_the_mind:" .. spirit_id)
+                        Legacies._arm_entrap_restore(spirit_unit.owner, spirit_id, player_key, {})("defeated")
+                    end
+                end
 
                 -- Fix round 1, Finding 1: snapshot who owns the
                 -- ABOUT-TO-BE-SAVED activation BEFORE begin_sub_activation

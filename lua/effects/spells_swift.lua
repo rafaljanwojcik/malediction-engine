@@ -1560,20 +1560,16 @@ _swift_resolvers["echo_of_sarstan"] = function(def, targets, player_key, trigger
         end
 
         -- S28 Wave 1 fix 3, clause 3 -- SAY SO WHEN IT CANNOT BE CAST.
-        -- ⚠️ S266: a CHANNEL is no longer refused here for timing (the
-        -- extra-channel grant above, owner ruling 2026-12-18); what still
-        -- refuses is everything else can_play_spell checks (Speak no Evil, an
-        -- unimplemented def ...). The S28 text below describes the old timing
-        -- refusal. 35 of
-        -- the offerable cards are channels, and Spells.can_play_spell refuses a
-        -- channel outside its owner's activation -- which a DEFENSIVE Echo, by
-        -- definition, usually is. That refusal is rules-correct and the card
-        -- still delivers its first half ("search... reveal it. Add it to your
-        -- hand." is printed BEFORE "Play the revealed spell"), so the card
-        -- stays in hand rather than being clawed back. What was missing was any
-        -- word of it: the card simply appeared in hand and the echo was gone.
-        -- Checked HERE rather than left to play_spell's own check so that an
-        -- uncastable card never raises a target picker for nothing.
+        -- Since S266 a CHANNEL is no longer refused here for timing: the
+        -- extra-channel grant above lifts the owner's-activation gate and the
+        -- one-channel limit for this one cast (owner ruling 2026-12-18). What
+        -- still refuses is everything else Spells.can_play_spell checks (Speak
+        -- no Evil, an unimplemented def ...). The card still delivers its first
+        -- half ("search... reveal it. Add it to your hand." is printed BEFORE
+        -- "Play the revealed spell"), so a card refused here stays in hand, and
+        -- the line below says so. Checked HERE rather than left to play_spell's
+        -- own check so that an uncastable card never raises a target picker for
+        -- nothing.
         local check = Spells.can_play_spell(player_key, chosen)
         if not check.valid then
             restore_free()

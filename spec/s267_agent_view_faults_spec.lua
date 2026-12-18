@@ -622,7 +622,7 @@ describe("S267 J / L: facts", function()
             end
         end
         assert.truthy(
-            tostring(txt):find("RELIC CARRIER: banishing it loses its relic, costs you 10 mastery", 1, true),
+            tostring(txt):find("equips the relic, banishing it loses its relic, costs you 10 mastery", 1, true),
             txt
         )
         assert.truthy(tostring(txt):find("husk at (", 1, true), txt)
@@ -648,9 +648,13 @@ describe("S267 J / L: facts", function()
         local AV = view("player1")
         AV.attack_watch_ensure()
         Combat.apply_damage("k", 2, { source = "spell" })
+        -- S269: a pure read (the connector keeps which rows it reported: test_s269_*.py)
         local hit = AV.quiet_carriers_hit("player1")
-        assert.are.same({ AV.code("k") .. " (-2)" }, hit)
-        assert.are.same({}, AV.quiet_carriers_hit("player1"))
+        assert.are.equal(1, #hit)
+        assert.are.equal(AV.code("k"), hit[1].unit)
+        assert.are.equal(2, hit[1].amount)
+        assert.are.equal("a spell", hit[1].source)
+        assert.are.same(hit, AV.quiet_carriers_hit("player1"))
     end)
 
     it("J4. Essence Burst's prompt says the printed cost", function()

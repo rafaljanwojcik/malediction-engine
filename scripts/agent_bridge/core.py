@@ -953,23 +953,62 @@ def seeker_key(name: str | None) -> str | None:
     Umberland"), any case; None when no standard Seeker has it."""
     if not name:
         return None
-    low = str(name).strip().lower()
+    low = _seeker_norm(name)
     keys = set(SEEKER_CARDS.values())
     if low in keys:
         return low
     for card, key in SEEKER_CARDS.items():
-        if card.lower() == low:
+        if _seeker_norm(card) == low:
             return key
-    return None
+    return SEEKER_ALIASES.get(low)
+
+
+def _seeker_norm(name) -> str:
+    """S269: a name as a person types it: case-free, apostrophes optional, spaces folded."""
+    return re.sub(r"\s+", " ", str(name or "").strip().lower().replace("'", "").replace("’", ""))
+
+
+def _seeker_aliases() -> dict:
+    """S269 (owner's request: "In'Gor", "Mad Jonru", "Nar'Tak"): the short names of each Seeker card -- the part
+    before the comma, its leading words ("Countess Morrida", lua/setup.lua's name) and each word of three letters or
+    more -- that name exactly ONE Seeker; a short name two Seekers share is no alias (it never matches two sections)."""
+    seen: dict = {}
+    for card, key in SEEKER_CARDS.items():
+        if card in SEEKER_LEGACIES:
+            continue
+        words = card.split(",")[0].split()
+        lead = {_seeker_norm(" ".join(words[:i])) for i in range(1, len(words) + 1)}
+        for a in lead | {_seeker_norm(w) for w in words if len(w) >= 3}:
+            seen.setdefault(a, set()).add(key)
+    return {a: next(iter(ks)) for a, ks in seen.items() if len(ks) == 1}
+
+
+# the Legacy cards of SEEKER_CARDS (full names only: "Will of the Forge" gives no "will" alias)
+SEEKER_LEGACIES = {
+    "Will of the Forge",
+    "Ihreniv",
+    "Effigy of Chaos",
+    "Malwat Cauldron",
+    "Ark of Lamentation",
+    "Soul-Stitcher",
+    "Guise of the Videre",
+    "Runefold Gauntlet",
+    "Andravon",
+    "Storm's Eye",
+    "Heartlock",
+}
+SEEKER_ALIASES = _seeker_aliases()
 
 
 def handbook_text(seeker: str | None = None) -> str:
     hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
     decks = HERE / "DECKS.md"
-    key = seeker_key(seeker) or (str(seeker).strip().lower() if seeker else None)
+    key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
     if key and decks.exists():
         for p in re.split(r"(?m)^(?=## )", decks.read_text(encoding="utf-8")):
-            if p.lower().startswith("## " + key):
+            # S269: the section whose key IS the name (never a prefix: "## i" would match two)
+            head = p.split("\n", 1)[0].strip().lower()
+            if head == "## " + key:
                 hb += "\n\n" + p
     return hb
 
@@ -1027,6 +1066,9 @@ class Orders:
         self.quiet_passed: set = set()
         # round 18c (X1): (round, activating unit, cards, units) of each quiet point the guard woke the seat for
         self.quiet_woken: set = set()
+        # S269: the Lua damage record's rows (their `seq`) already named with a quiet-point pass -> the decision id that
+        # named them (the same decision applied again names them again; any other does not). Reset per game.
+        self.hit_reported: dict = {}
         self.reserve = 0
         self.retaliate: dict = {}
         self.push: str | None = None
@@ -1485,6 +1527,36 @@ class Orders:
             return f" (your last {card} in hand: the order has no card now)"
         return ""
 
+    def _carrier_hits(self, d: dict) -> str:
+        """S269: the Lua side's `carriers_hit` rows (AB.quiet_carriers_hit: { seq, unit, amount, source }, a pure read
+        of this round's hits) not named yet, as "M3 (-3: an attack by E2)"; each row is named at one decision only
+        (the same decision applied again names it again). An older game side's plain strings are said as they come."""
+        rows = d.get("carriers_hit")
+        if not isinstance(rows, list):
+            return ""
+        did = d.get("id")
+        per: dict = {}
+        for h in rows:
+            if isinstance(h, str):
+                per.setdefault(h, [])
+                continue
+            if not isinstance(h, dict) or h.get("seq") is None:
+                continue
+            if self.hit_reported.get(h["seq"], did) != did:
+                continue
+            self.hit_reported[h["seq"]] = did
+            u = str(h.get("unit") or "?")
+            per.setdefault(u, []).append(h)
+        parts = []
+        for u, hs in per.items():
+            if not hs:
+                parts.append(u)
+                continue
+            srcs = [str(h["source"]) for h in hs if h.get("source")]
+            total = sum(int(h.get("amount") or 0) for h in hs)
+            parts.append(f"{u} (-{total}" + (f": {', '.join(dict.fromkeys(srcs))}" if srcs else "") + ")")
+        return ", ".join(parts)
+
     def apply(self, d: dict):
         """(option code, what it did) when an order answers this decision, else None (wake the agent)."""
         ty = str(d.get("type") or "")
@@ -1541,12 +1613,12 @@ class Orders:
                 return o[
                     "code"
                 ], f"passed {', '.join(sorted(trig))} at a quiet point after its event ({self._order_text(keys)})"
-            hit = d.get("carriers_hit")
-            if isinstance(hit, list) and hit:
-                # S267 (J): the step before this quiet point damaged the seat's relic carrier: said with the pass
+            hit = self._carrier_hits(d)
+            if hit:
+                # S267 (J): the seat's relic carrier was damaged since the last quiet point named it: said with the pass
                 names = ", ".join(sorted(c for c in cards if c))
                 return o["code"], (
-                    f"passed a quiet point after the enemy's step damaged your carrier {', '.join(map(str, hit))} "
+                    f"passed a quiet point after your carrier was damaged: {hit} "
                     f"({names} castable then; 'swift <card> at quiet points' asks you there)"
                 )
             return o["code"], None
@@ -1824,6 +1896,7 @@ class Core:
         self.two_seat = two_seat
         self.my_seeker: str | None = None  # S267 (L): the seat's Seeker key, from the first view (_view_lines)
         self._step_card: str | None = None  # S267 (E): the card of the agent's last explicit step (_deliver)
+        self._step_dec: tuple | None = None  # S269: once the act ended, the one prompt that card still names
         self.act_wait_s = 5.0 if two_seat else MAX_WAIT
         # two seats: how long a plan waits for the opponent to answer a reaction window one of its steps opened
         # mid-activation (a decline lets the plan go on; anything else stops it)
@@ -2000,6 +2073,7 @@ class Core:
         self.__dict__.update(keep)
         self.orders.quiet_passed = set()
         self.orders.quiet_woken = set()
+        self.orders.hit_reported = {}  # S269: the damage rows named belong to the old game
 
     def _check_new_game(self, d: dict) -> None:
         if d.get("status") != "decision":
@@ -2431,9 +2505,10 @@ class Core:
 
     def _rolled_damage(self, lines: list) -> list:
         """S267 (I): the engine's roll line says "damage=N", the damage ROLLED, before the target's Resistance and
-        Phasing (combat.lua; they apply in Combat.apply_damage). Said so ("rolled damage N"), with the figure that
-        lands when this reply knows it: the [Phasing] line after it (0), or the target's Resistance from its skills
-        (its card one unit only, an attacker without Relentless)."""
+        Phasing (combat.lua; they apply in Combat.apply_damage). Said so ("rolled damage N"), with the engine's own
+        figure when this reply carries it (the [Phasing] line after it: 0), else, for a target whose skills hold
+        Resistance (its card one unit only, an attacker without Relentless), "; Resistance K applies" with no
+        computed result (S269: Shielded, the Aegis aura and Protection apply in the same pipeline)."""
         out = []
         for i, x in enumerate(lines):
             m = self.ROLL_DAMAGE.match(x) if isinstance(x, str) else None
@@ -2460,8 +2535,9 @@ class Core:
                     if str(u.get("card")) == ac
                 )
                 if mr and not relentless:
-                    k = int(mr.group(1))
-                    tail = f", {max(0, n - k)} after Resistance {k}"
+                    # S269: never a computed figure: the same pipeline also applies Shielded, the Aegis aura and
+                    # Protection (combat.lua), which this reply does not know; the engine's own figures are its lines
+                    tail = f"; Resistance {int(mr.group(1))} applies"
             out.append(f"{m.group(1)}, rolled damage {n}{tail}{m.group(5)}")
         return out
 
@@ -3250,7 +3326,12 @@ class Core:
             ]
             if u.get("wail"):
                 # S267 (D): a Spirit at 0 health waiting on (or acting through) its Last Wail: still on the board
-                flags.append("DEFEATED (Last Wail: it acts once, then it is removed)")
+                # S269: while the offer is open it is a choice not yet made (the enemy's Spirit too): "may act once"
+                flags.append(
+                    "DEFEATED (Last Wail: acting now, its one action; then it is removed)"
+                    if u.get("wail_acting")
+                    else "DEFEATED (Last Wail: it may act once, then it is removed)"
+                )
             # S189 (item 1): a carried relic with its own text (the Lua side's relic_text: "<relic>: <text>")
             atts = [str(a) for a in u.get("att") or []]
             rt = str(u.get("relic_text") or "")
@@ -6152,6 +6233,10 @@ class Core:
         key = getattr(self, "_step_card", None)
         if not key or d.get("status") != "decision":
             return False
+        dec = getattr(self, "_step_dec", None)
+        if dec is not None:
+            # S269: the act is over: only the prompt it stopped at (the step's own) is still the agent's
+            return self._dkey(d) == dec
         about = self._card_key(d.get("about"))
         return key in (self._card_key(d.get("type")), prompt_key(d), about)
 
@@ -6161,9 +6246,11 @@ class Core:
         so = next((x for x in d.get("options") or [] if code is not None and x.get("code") == code), {})
         self._step_card = (
             self._card_key(so.get("card"))
-            if so.get("card") and so.get("kind") in ("relic", "legacy", "spell", "swift", "item")
+            # S269: an item step's option kind is "equip" (agent_view.lua), never "item"
+            if so.get("card") and so.get("kind") in ("relic", "legacy", "spell", "swift", "equip")
             else None
         )
+        self._step_dec = None  # S269: a new step: its own prompt is not known yet
         r = self.adapter.answer(d["id"], code=code, value=value)
         self._answered(d, r)
         self.stats["steps"] += 1
@@ -6389,7 +6476,22 @@ class Core:
 
     def act(self, plan) -> str:
         """Round 17 (J1): act, with no Lua table address in the reply (scrub)."""
-        return scrub(self._act(plan))
+        try:
+            return scrub(self._act(plan))
+        finally:
+            self._end_step_card()
+
+    def _end_step_card(self) -> None:
+        """S269 (E): the explicit step's card outlives neither its act nor its walk: kept only for the prompt the act
+        stopped at when that prompt is the step's own (the agent answers it next); any later prompt about the same
+        card (an Everkeep trade during an enemy attack, the enemy casting that card) is the standing orders' again."""
+        if getattr(self, "_step_dec", None) is not None:
+            return  # an act that sent nothing keeps the stop it was given
+        cur = self.cur
+        if isinstance(cur, dict) and self._step_prompt(cur):
+            self._step_dec = self._dkey(cur)
+        else:
+            self._step_card = None
 
     def _act(self, plan) -> str:
         """Run `plan` (a list of steps, or one step) on the current decision; see the module doc."""

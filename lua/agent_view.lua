@@ -3689,6 +3689,19 @@ do
         if p and AB.fang_ready(a) then
             p.n = (p.n or 0) + 1
             p.fang = true
+            p.fang_kind = (p.kind == "ranged") and "ranged" or "melee"
+        elseif not p and AB.fang_ready(a) then
+            -- S269: "Once during this unit's activation, it may suffer 3 damage to perform a free attack" (Actions.
+            -- use_fang: no AP, the active bearer, from where it stands): the plan with no AP left is that one attack
+            local act = State.current_activation
+            if act and act.unit_id == a then
+                local kind = (AB.attack_ok_from(a, t, nil, "melee") and "melee")
+                    or (AB.attack_ok_from(a, t, nil, "ranged") and "ranged")
+                    or nil
+                if kind then
+                    p, why = { via = "now", kind = kind, n = 1, fang = true, fang_kind = kind, fang_only = true }, nil
+                end
+            end
         end
         local okh, has = pcall(EffectRegistry.has_skill, a, "Spirit Master")
         if not (okh and has) then
@@ -3716,13 +3729,23 @@ do
             through = AB.code(pairs_[1].proxy),
             proxy = pairs_[1].proxy,
         }
+        -- S269: Fang's free attack is the bearer's own, from where it stands (Actions.use_fang): with a Spirit Master
+        -- plan (no move) it adds one only when the master can attack `t` itself now
+        if AB.fang_ready(a) then
+            local fk = (AB.attack_ok_from(a, t, nil, "melee") and "melee")
+                or (AB.attack_ok_from(a, t, nil, "ranged") and "ranged")
+                or nil
+            if fk then
+                sm.n, sm.fang, sm.fang_kind = sm.n + 1, true, fk
+            end
+        end
         if p then
             local function kill(plan)
-                local pr = AB.profile_at(a, t, plan)
-                if type(pr) ~= "table" then
+                local sw, pr = AB.plan_swings(a, t, plan)
+                if not sw then
                     return 0
                 end
-                local okk, pk = pcall(AB.swings_kill, AB.swings_of(pr, plan.n), pr.hp or State.units[t].health)
+                local okk, pk = pcall(AB.swings_kill, sw, pr.hp or State.units[t].health)
                 return (okk and tonumber(pk)) or 0
             end
             if kill(sm) <= kill(p) + 1e-9 then
@@ -3730,6 +3753,35 @@ do
             end
         end
         return sm
+    end
+
+    ---S269: the swings of `plan` (AB.attack_plan) of `a` on `t`: its own attacks with the plan's profile (`pr`, else
+    ---AB.profile_at), and Fang of the Damned's free attack (`plan.fang`) with the PLAIN attack profile the engine uses
+    ---for it (Actions.use_fang: Combat.resolve_attack, no skill, no charge bonus) at the plan's spot. swings, the
+    ---plan's profile; nil when there is no profile.
+    function AB.plan_swings(a, t, plan, pr)
+        pr = pr or AB.profile_at(a, t, plan)
+        if type(pr) ~= "table" then
+            return nil
+        end
+        local n = tonumber(plan.n) or 0
+        if not plan.fang then
+            return AB.swings_of(pr, n), pr
+        end
+        local fp = AB.profile_at(a, t, {
+            via = (plan.via == "now") and "now" or "move",
+            kind = plan.fang_kind or plan.kind or "melee",
+            x = plan.x,
+            z = plan.z,
+        })
+        if plan.fang_only then
+            pr = fp or pr
+        end
+        local sw = (plan.fang_only or n <= 1) and {} or AB.swings_of(pr, n - 1)
+        if type(fp) == "table" then
+            sw[#sw + 1] = { p = fp.p, dmg = (#sw == 0) and fp.dmg or (fp.dmg_next or fp.dmg) }
+        end
+        return sw, pr
     end
 
     ---S267 (A3): can `uid` still use Fang of the Damned this round (it carries it, its health is above the 3 it
@@ -3885,7 +3937,8 @@ do
         local out = {}
         local ids = {}
         for eid, e in pairs(State.units or {}) do
-            if e.owner ~= seat and e.position and (e.health == nil or e.health > 0) then
+            -- S269: not an enemy waiting on its Last Wail (defeated: no later target)
+            if e.owner ~= seat and e.position and (e.health == nil or e.health > 0) and not AB.last_wail_of(eid) then
                 ids[#ids + 1] = eid
             end
         end
@@ -5363,15 +5416,19 @@ do
         for _, uid in ipairs(wl) do
             local u = State.units[uid]
             do
-                local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
-                worth = (okw and tonumber(worth)) or 0
+                -- S269: what the engine will pay (a Gift of Flesh defeat: half, AB.wail_defeat_pay)
+                local pay = AB.wail_defeat_pay(uid) or {}
+                local worth = tonumber(pay.worth) or 0
                 local gain_side = opp_of(u.owner)
                 pend[gain_side] = (pend[gain_side] or 0) + worth
                 local txt = string.format("+%d for %s's defeat", worth, AB.code(uid))
+                    .. (pay.why and (" (" .. pay.why .. ")") or "")
                 if carrier(u) then
                     local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
-                    local have = tonumber((State.players[u.owner] or {}).mastery) or 0
-                    pend[u.owner] = (pend[u.owner] or 0) - math.min(pen, math.max(0, have))
+                    -- (Combat.lose_relic_on_defeat: the TRUE owner pays, S269)
+                    local tow = u._entrapped_true_owner or u.owner
+                    local have = tonumber((State.players[tow] or {}).mastery) or 0
+                    pend[tow] = (pend[tow] or 0) - math.min(pen, math.max(0, have))
                     txt = txt .. string.format(", -%d to its owner (relic carrier)", math.min(pen, math.max(0, have)))
                 end
                 pend_txt[#pend_txt + 1] = txt
@@ -6490,7 +6547,7 @@ do
                     local plan = (t and t.owner ~= seat) and AB.attack_plan(aid, tid) or nil
                     local pr = plan and AB.profile_at(aid, tid, plan) or nil
                     if pr then
-                        local sw = AB.swings_of(pr, plan.n)
+                        local sw = AB.plan_swings(aid, tid, plan, pr)
                         local hp = tonumber(t.health) or 0
                         local kf = AB.persist_ready(tid) and AB.swings_kill_persist or AB.swings_kill
                         local kill, mean = kf(sw, hp)
@@ -7611,12 +7668,12 @@ do
         local ok, err = pcall(function()
             for _, side in ipairs({ opp_of(pk), pk }) do
                 local rows = {}
-                for _, aid in ipairs(AB.all_ids_sorted()) do
+                for _, aid in ipairs(AB.later_ids_sorted()) do
                     local a = State.units[aid]
                     if a.owner == side and a.position and (a.health == nil or a.health > 0) then
                         saved[aid] = a.exhausted
                         a.exhausted = false
-                        for _, tid in ipairs(AB.all_ids_sorted()) do
+                        for _, tid in ipairs(AB.later_ids_sorted()) do
                             local t = State.units[tid]
                             if t.owner ~= side and t.position and (t.health == nil or t.health > 0) then
                                 AB._rc = {}
@@ -7922,12 +7979,13 @@ do
         end
         local ids, vids = {}, {}
         for uid, u in pairs(State.units or {}) do
-            if u.position and (u.health == nil or u.health > 0) then
-                ids[#ids + 1] = uid
+            if u.position and AB.last_wail_of(uid) then
+                -- S267 (D): a Spirit defeated and still on the board while its Last Wail is asked (or acted) is listed
+                -- (`wail`), not dropped as gone; the board's readers (the race, husks, plans) leave it out. S269: at
+                -- any health (S266: Pact of Demise and Gift of Flesh defeat it standing)
                 vids[#vids + 1] = uid
-            elseif u.position and AB.last_wail_of(uid) then
-                -- S267 (D): a Spirit at 0 health still on the board while its Last Wail is asked is listed (`wail`),
-                -- not dropped as gone; the board's readers (the race, husks, plans) leave it out
+            elseif u.position and (u.health == nil or u.health > 0) then
+                ids[#ids + 1] = uid
                 vids[#vids + 1] = uid
             end
         end
@@ -7955,8 +8013,19 @@ do
                 mine = u.owner == seat,
                 -- round 14 (review11b Z2): a Spirit acting through Last Wail is defeated (the engine's 1 health is
                 -- for the sub-activation only)
-                hp = (AB.last_wail_unit() == uid) and 0 or u.health,
+                -- S269: a damage kill acts at the engine's 1 (Combat._lethal_ctx holds its lethal damage: it is
+                -- defeated, 0); a unit defeated standing (Pact of Demise, Gift of Flesh) shows its true health
+                hp = (
+                    AB.last_wail_unit() == uid
+                    and Combat
+                    and type(Combat._lethal_ctx) == "table"
+                    and Combat._lethal_ctx[uid] ~= nil
+                )
+                        and 0
+                    or u.health,
                 wail = AB.last_wail_of(uid) or nil,
+                -- S269: acting through it now (else the offer is still open: it may act once)
+                wail_acting = (AB.last_wail_unit() == uid) or nil,
                 max_hp = u.max_health,
                 -- round 17b: an own unit's hp lost so far to damage its own side caused (its own Hazardous move or
                 -- tick, Decaying, Recoil, an own Death Throes: the console's damage log, scripts/agent_bridge/
@@ -8609,6 +8678,40 @@ do
                     end
                 end
             end
+            -- S269: Gift of Flesh defeats the ally it names (no damage): on a relic carrier the engine's own relic loss
+            -- (effects/spells.lua _gift_of_flesh_finish -> Combat.lose_relic_on_defeat: the owner -10, not below 0,
+            -- the relic to its deck, a husk where it stood), with the half award the card pays
+            local gdef = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card]
+            if card == "Gift of Flesh" and gdef and not seen[card] and not AB.cast_block(seat, card) then
+                seen[card] = true
+                local okt, ts = pcall(Phases._get_valid_spell_targets, seat, gdef)
+                for _, t in ipairs(okt and type(ts) == "table" and ts or {}) do
+                    local tid = type(t) == "table" and (t.unit_id or t.id) or t
+                    local u = type(tid) == "string" and State.units[tid] or nil
+                    if u and carrier(u) then
+                        local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
+                        local owner = u._entrapped_true_owner or u.owner
+                        local m = tonumber((State.players[owner] or {}).mastery) or 0
+                        local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
+                        local half = math.floor(((okw and tonumber(worth)) or 0) / 2)
+                        out[card] = out[card] or {}
+                        out[card][AB.code(tid)] = card
+                            .. " on "
+                            .. AB.code(tid)
+                            .. ": RELIC CARRIER: its defeat loses its relic, costs you "
+                            .. pen
+                            .. " mastery ("
+                            .. m
+                            .. " -> "
+                            .. math.max(0, m - pen)
+                            .. ") and leaves a husk where it stands; the enemy +"
+                            .. half
+                            .. " (half its cost), you +"
+                            .. half
+                            .. " echo"
+                    end
+                end
+            end
         end
         return out
     end
@@ -8998,7 +9101,7 @@ do
         r = tonumber(r) or 0.75
         local eng_r = tonumber(Config and Config.ENGAGEMENT_RANGE) or 1
         local eng_list, reach = {}, {}
-        for _, eid in ipairs(AB.enemy_ids(pk)) do
+        for _, eid in ipairs(AB.later_enemy_ids(pk)) do
             local e = State.units[eid]
             local dd = e and e.position and inches({ px, 1.1, pz }, e.position)
             if dd then
@@ -10993,6 +11096,18 @@ do
     end
     AB.all_ids_sorted = all_ids_sorted
 
+    ---S269: all_ids_sorted less the units waiting on (or acting through) their Last Wail: the ids of the helpers that
+    ---answer for a later turn (first strike, spell exposure, grants, exposure extras, the end stop, relocated reach).
+    function AB.later_ids_sorted()
+        local ids = {}
+        for _, uid in ipairs(all_ids_sorted()) do
+            if not AB.last_wail_of(uid) then
+                ids[#ids + 1] = uid
+            end
+        end
+        return ids
+    end
+
     ---Death Throes on `uid` (SKILL_DB: "When this unit is defeated, units within 3 inches suffer N damage." -- every
     ---unit, its own side's too; FAQ: the mastery of an own unit it defeats goes to the other side): its level and the
     ---units within 3" now (Movement.is_within, rim to rim), the requesting seat's own and the enemy's, each flagged
@@ -12027,6 +12142,18 @@ do
         return ids
     end
 
+    ---S269: AB.enemy_ids less the units waiting on (or acting through) their Last Wail: the enemies that can still
+    ---attack, engage or claim later (the exposure, free-hit, quiet-window and deploy-point readers).
+    function AB.later_enemy_ids(seat)
+        local ids = {}
+        for _, eid in ipairs(AB.enemy_ids(seat)) do
+            if not AB.last_wail_of(eid) then
+                ids[#ids + 1] = eid
+            end
+        end
+        return ids
+    end
+
     ---Why casting `card` now would be wasted, or nil: its benefit needs an attack, a move or a shot of the active unit
     ---this activation (AB.spell_needs) and the menu's own checks say none is possible.
     function AB.cast_warning(uid, card)
@@ -12125,11 +12252,21 @@ do
                 else
                     local okd, near = pcall(Movement.is_within_distance, uid, pid, 6)
                     if okd and near then
-                        local okl, line = pcall(Movement.has_loe, u.position, p.position)
-                        local names = {}
-                        for _, b in ipairs((okl and type(line) == "table" and line.blockers) or {}) do
-                            if type(b) == "table" then
-                                names[#names + 1] = tostring(b.card_name or b.name or "terrain")
+                        -- S269: the engine's own reading (Movement.units_in_loe: either centre to any point of the
+                        -- other's base), both directions blocked; the blockers of both named once each
+                        local names, said = {}, {}
+                        for _, dir in ipairs({ { u, p }, { p, u } }) do
+                            local okr, rad = pcall(Movement.base_radius_of, dir[2])
+                            local okl, line =
+                                pcall(Movement.has_loe_to_base, dir[1].position, dir[2].position, okr and rad or nil)
+                            for _, b in ipairs((okl and type(line) == "table" and line.blockers) or {}) do
+                                if type(b) == "table" then
+                                    local nm = tostring(b.card_name or b.name or "terrain")
+                                    if not said[nm] then
+                                        said[nm] = true
+                                        names[#names + 1] = nm
+                                    end
+                                end
                             end
                         end
                         blocked[#blocked + 1] = AB.code(pid)
@@ -12512,7 +12649,9 @@ do
                 end
                 -- S267 (J): a relic carrier banished leaves the battlefield like a defeat (RB p17: "removed from the
                 -- battlefield for any other reason"; combat.lua): its owner loses 10, the relic is lost, a husk is
-                -- left where it stood (the CARRIERS reading of that spot: AB.carrier_spot_text)
+                -- left where it stood (the CARRIERS reading of that spot: AB.carrier_spot_text). S269: only for a relic
+                -- no Spirit receives: a Spirit the cast deploys in its place equips the kit (Spells._reequip_snapshot)
+                -- and only what it refuses meets that fate (lua/effects/spells.lua _destroy_unreceived_kit)
                 if
                     def.effect == "deadly_bargain"
                     and State.units[tid].owner == item.pk
@@ -12520,7 +12659,8 @@ do
                 then
                     local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
                     local okc, spot = pcall(AB.carrier_spot_text, tid)
-                    notes[#notes + 1] = "RELIC CARRIER: banishing it loses its relic, costs you "
+                    notes[#notes + 1] = "RELIC CARRIER: unless a Spirit this cast deploys in its place (its echo paid) "
+                        .. "equips the relic, banishing it loses its relic, costs you "
                         .. pen
                         .. " mastery and leaves a husk where it stands"
                         .. ((okc and type(spot) == "string") and (" (" .. spot .. ")") or "")
@@ -15084,14 +15224,32 @@ do
 
     ---S267 (J): every damage dealt (Events "on_damage_dealt", amount above 0), numbered, with the round: what
     ---AB.quiet_carriers_hit reads. Registered with the attack record (AV.attack_watch_ensure).
-    AB._hits = AB._hits or { seq = 0, list = {}, seen = {} }
+    ---S269: each record also carries the game epoch (a new game's hits are its own) and the source the damage was
+    ---announced with (Events "on_damage_about_to_be_dealt": `source`, `source_unit_id`; AB.note_hit_source).
+    AB._hits = AB._hits or { seq = 0, list = {} }
+    AB._hit_src = AB._hit_src or {}
+    function AB.note_hit_source(p)
+        if type(p) == "table" and type(p.target_id) == "string" then
+            AB._hit_src[p.target_id] = { source = p.source, unit = p.source_unit_id }
+        end
+    end
     function AB.note_hit(p)
         if type(p) ~= "table" or type(p.target_id) ~= "string" or (tonumber(p.amount) or 0) <= 0 then
             return
         end
         local H = AB._hits
+        local src = AB._hit_src[p.target_id]
+        AB._hit_src[p.target_id] = nil
         H.seq = H.seq + 1
-        H.list[#H.list + 1] = { seq = H.seq, uid = p.target_id, round = State.round, amount = tonumber(p.amount) }
+        H.list[#H.list + 1] = {
+            seq = H.seq,
+            uid = p.target_id,
+            round = State.round,
+            epoch = State._game_epoch,
+            amount = tonumber(p.amount),
+            source = src and type(src.source) == "string" and src.source or nil,
+            by = src and type(src.unit) == "string" and src.unit or nil,
+        }
         if #H.list > 64 then
             local keep = {}
             for i = #H.list - 31, #H.list do
@@ -15101,26 +15259,31 @@ do
         end
     end
 
-    ---S267 (J): seat `pk`'s relic carriers that suffered damage this round since its last quiet window was read, by
-    ---code ("M3 (-4)"); the mark moves to now.
+    ---S267 (J), S269: seat `pk`'s relic carriers' damage this round in this game, one row per hit, oldest first:
+    ---{ seq (the record's number: the connector keeps which it has reported), unit (code), amount, source (the
+    ---announced source, as words, or nil) }. A pure read: nothing is marked (a build in the mirror writes nothing back,
+    ---and the console builds a view on every poll).
+    local HIT_SOURCE_WORDS = {
+        attack = "an attack",
+        reactive_charge = "a charge's attack",
+        terrain = "Hazardous terrain",
+        spell = "a spell",
+        skill_splash = "Bombardment's splash",
+        protection_redirect = "Protection (absorbed)",
+        vexillum_redirect = "Martyr's Vexillum (redirected)",
+    }
     function AB.quiet_carriers_hit(pk)
         local H = AB._hits
-        local from = H.seen[pk] or 0
-        H.seen[pk] = H.seq
-        local lost, order = {}, {}
+        local out = {}
         for _, h in ipairs(H.list) do
             local u = State.units[h.uid]
-            if h.seq > from and h.round == State.round and u and u.owner == pk and carrier(u) then
-                if not lost[h.uid] then
-                    order[#order + 1] = h.uid
+            if h.round == State.round and h.epoch == State._game_epoch and u and u.owner == pk and carrier(u) then
+                local what = h.source and (HIT_SOURCE_WORDS[h.source] or h.source) or nil
+                if what and h.by and State.units[h.by] then
+                    what = what .. " by " .. AB.code(h.by)
                 end
-                lost[h.uid] = (lost[h.uid] or 0) + h.amount
+                out[#out + 1] = { seq = h.seq, unit = AB.code(h.uid), amount = h.amount, source = what }
             end
-        end
-        table.sort(order)
-        local out = {}
-        for _, uid in ipairs(order) do
-            out[#out + 1] = AB.code(uid) .. " (-" .. lost[uid] .. ")"
         end
         return out
     end
@@ -15468,7 +15631,7 @@ do
         local aid = ctx.unit_id
         local au = type(aid) == "string" and State.units[aid] or nil
         local enemy_act = au ~= nil and au.owner ~= pk
-        local attackers = enemy_act and { aid } or AB.enemy_ids(pk)
+        local attackers = enemy_act and { aid } or AB.later_enemy_ids(pk)
         local win = tonumber(Config and Config.MASTERY_TO_WIN) or 40
         local mm = tonumber(State.players[pk].mastery) or 0
         local om = tonumber((State.players[opp_of(pk)] or {}).mastery) or 0
@@ -15512,7 +15675,7 @@ do
                     if plan then
                         local okp, pr = pcall(AB.profile_at, eid, uid, plan)
                         if okp and type(pr) == "table" and (plan.n or 0) > 0 then
-                            local okk, k = pcall(AB.swings_kill, AB.swings_of(pr, plan.n), u.health)
+                            local okk, k = pcall(AB.swings_kill, AB.plan_swings(eid, uid, plan, pr), u.health)
                             kill = okk and tonumber(k) or nil
                         end
                     end
@@ -19008,15 +19171,25 @@ do
         if u then
             okm, worth = pcall(Combat.defeat_mastery, u.card_name)
         end
+        -- S269: S266's two doors (effects/legacies.lua _last_wail_run): a unit at 0 (a damage kill) is lifted to 1
+        -- health for the action; a unit defeated standing (Pact of Demise, Gift of Flesh) acts at the health it has
+        local hp = u and tonumber(u.health) or 0
+        local how = (hp > 0) and ("defeated by an effect (it acts at its current health " .. tostring(u.health) .. ")")
+            or "defeated by damage (it acts at 1 health for that action only)"
+        local pay = AB.wail_defeat_pay(uid)
         return "LAST WAIL (your Legacy "
             .. tostring((State.players[item.pk] or {}).legacy_card or "")
             .. "): "
             .. (u and (AB.code(uid) .. " (" .. tostring(u.card_name) .. ")") or "the Spirit")
-            .. " is DEFEATED (hp 0; +"
-            .. tostring(okm and worth or "?")
-            .. " mastery to the enemy when it is removed). Before removal it may take ONE action costing up to "
+            .. " is "
+            .. how
+            .. "; +"
+            .. tostring(pay and pay.worth or (okm and worth) or "?")
+            .. " mastery to the enemy when it is removed"
+            .. ((pay and pay.why) and (" (" .. pay.why .. ")") or "")
+            .. ". Before removal it may take ONE action costing up to "
             .. tostring(ctx.ap or 2)
-            .. " AP (attack, move, charge, shift or skill; the engine gives it 1 health for that action only); it is "
+            .. " AP (attack, move, charge, shift or skill); it is "
             .. "removed right after it: it cannot claim, deny, retaliate or be attacked again"
     end
 
@@ -19917,10 +20090,19 @@ do
         return u and u.position and (u.health == nil or u.health > 0)
     end
 
+    ---S269: a unit waiting on (or acting through) its Last Wail is defeated: no later attacker, target, blocker of a
+    ---future turn or claimer (AB.last_wail_of). live() stays the present-tense test (it is on the table now).
+    local function later(uid)
+        return live(uid) and not AB.last_wail_of(uid)
+    end
+    AB.later = later
+
+    ---The units with a later turn (S269: not one waiting on its Last Wail). Read by the "this round / next turn"
+    ---helpers: spirit_masters_of, threats, overwatch_at, turn_order, _kill_plan, husk_race.
     local function all_ids()
         local ids = {}
         for uid in pairs(State.units or {}) do
-            if live(uid) then
+            if later(uid) then
                 ids[#ids + 1] = uid
             end
         end
@@ -20192,6 +20374,35 @@ do
         local pd = State.pending_decision
         local ctx = pd and type(pd.context) == "table" and pd.context or {}
         return pd ~= nil and pd.type == "last_wail" and (pd.unit_id == uid or ctx.unit_id == uid)
+    end
+
+    ---S269: the mastery the engine pays the enemy when the Spirit `uid` waiting on (or acting through) its Last Wail is
+    ---removed: Combat.defeat_mastery, except a Gift of Flesh defeat (effects/spells.lua gift_of_flesh: "the opponent
+    ---gains half", math.floor), read as the engine's own open spell frame (ResolutionStack: the cast stays open while
+    ---its defeat's Last Wail is asked) of that card, cast by the unit's owner, the unit still standing (the before-defeat
+    ---door; a damage kill inside that cast is at 0). { worth, why } or nil.
+    function AB.wail_defeat_pay(uid)
+        local u = uid and State.units[uid]
+        if not u then
+            return nil
+        end
+        local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
+        worth = (okw and tonumber(worth)) or 0
+        local stack = ResolutionStack and ResolutionStack._stack
+        if (tonumber(u.health) or 0) > 0 and type(stack) == "table" then
+            for i = #stack, 1, -1 do
+                local f = stack[i]
+                if
+                    type(f) == "table"
+                    and f.source_id == "Gift of Flesh"
+                    and type(f.context) == "table"
+                    and f.context.player_key == u.owner
+                then
+                    return { worth = math.floor(worth / 2), why = "Gift of Flesh: half its cost" }
+                end
+            end
+        end
+        return { worth = worth }
     end
 
     ---S267 (A2): the units of `p`'s side with Spirit Master that may attack through `p` (APSkills.spirit_proxy_ok:
@@ -20599,10 +20810,10 @@ do
     end
 
     ---S267 (H): the copies of `name` seat `pk` has on the table: its units by card and their attachments (the S265
-    ---readers AB.units_of / AB.att_name).
+    ---readers AB.cards_of / AB.att_name: by the card's true owner, S269).
     function AB.on_table_count(pk, name)
         local n = 0
-        for _, uid in ipairs(AB.units_of(pk)) do
+        for _, uid in ipairs(AB.cards_of(pk)) do
             local u = State.units[uid]
             if tostring(u.card_name) == name then
                 n = n + 1
@@ -20928,7 +21139,7 @@ do
         -- active one, or one not exhausted): the highest level, with the units that carry it (a public skill)
         local emp, emp_by, emp_uid = 0, {}, nil
         local act = State.current_activation
-        for _, uid in ipairs(all_ids_sorted()) do
+        for _, uid in ipairs(AB.later_ids_sorted()) do
             local u = State.units[uid]
             if u.owner == pk and (not u.exhausted or (act and act.unit_id == uid)) then
                 local lv = live_level(uid, "Empower Spell")
@@ -20972,7 +21183,7 @@ do
                 and not (pk ~= me() and AB.all_copies_gone(pk, s.name))
             then
                 local lethal, other = {}, {}
-                for _, uid in ipairs(all_ids_sorted()) do
+                for _, uid in ipairs(AB.later_ids_sorted()) do
                     local u = State.units[uid]
                     if u.owner ~= pk and (not only or only == uid) then
                         local got = AB.spell_damage_empowered(uid, dmg, emp, emp_uid)
@@ -21017,7 +21228,7 @@ do
                 out[#out + 1] = { name = s.name, from = s.from }
             end
         end
-        for _, uid in ipairs(all_ids_sorted()) do
+        for _, uid in ipairs(AB.later_ids_sorted()) do
             local u = State.units[uid]
             if u.owner == pk then
                 local cd = CARD_DB[u.card_name] or {}
@@ -21054,7 +21265,7 @@ do
         if #grants == 0 then
             return res
         end
-        for _, eid in ipairs(all_ids_sorted()) do
+        for _, eid in ipairs(AB.later_ids_sorted()) do
             local e = State.units[eid]
             if e.owner == pk and not (counted and counted[eid]) then
                 local can = AB.attack_ok_from(eid, t, nil, "melee") or AB.attack_ok_from(eid, t, nil, "ranged")
@@ -21308,7 +21519,7 @@ do
         AB.reengage()
         local ok, err = pcall(function()
             local counted = { [skip or ""] = true }
-            for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+            for _, eid in ipairs(AB.later_enemy_ids(u.owner)) do
                 local plan = eid ~= skip and AB.attack_plan(eid, uid) or nil
                 if plan then
                     -- round 12c (review9b N2): an engaged enemy that moves away to attack, with the free hits it draws
@@ -21336,7 +21547,7 @@ do
             -- round 18 (review15b R6(b), review15d T11(a)): one clause per effect, the enemies it could bring in
             -- together ("E1, E4 COULD with X"), not the clause again per enemy
             local by_w, w_order = {}, {}
-            for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+            for _, eid in ipairs(AB.later_enemy_ids(u.owner)) do
                 local e = State.units[eid]
                 if not counted[eid] and not granted[AB.code(eid)] and e and e.position then
                     local d = rim(u, e)
@@ -21598,7 +21809,7 @@ do
         local d3 = (#dest == 2) and { dest[1], 1.1, dest[2] } or dest
         -- cheap bound: an enemy base within 3" of the landing, else nothing to recompute
         local near = false
-        for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+        for _, eid in ipairs(AB.later_enemy_ids(u.owner)) do
             local dd = inches(d3, State.units[eid].position)
             if dd and dd - radius(u) - radius(State.units[eid]) <= 3 then
                 near = true
@@ -21618,7 +21829,13 @@ do
             end
             for _, k in ipairs(kinds) do
                 for _, rid in ipairs(Engagement.get_retaliators(uid, k) or {}) do
-                    if rid ~= skip and State.units[rid] and State.units[rid].owner ~= u.owner then
+                    -- S269: a unit waiting on its Last Wail gives no later free hit
+                    if
+                        rid ~= skip
+                        and State.units[rid]
+                        and State.units[rid].owner ~= u.owner
+                        and not AB.last_wail_of(rid)
+                    then
                         local c = AB.code(rid)
                         if not set[rid] then
                             set[rid] = true
@@ -21898,7 +22115,7 @@ do
             local w = {}
             local heals = {}
             local act = State.current_activation
-            for _, hid in ipairs(all_ids_sorted()) do
+            for _, hid in ipairs(AB.later_ids_sorted()) do
                 local h = State.units[hid]
                 local lv = (h.owner == u.owner) and live_level(hid, "Heal") or 0
                 -- S189 fix 2 (verify H5 / H6): the healer acting now (not the unit itself) heals with the AP it has
@@ -22459,7 +22676,7 @@ do
     function AB._kill_plan(t)
         local tu = State.units[t]
         local seat = me()
-        if not live(t) or tu.owner == seat then
+        if not later(t) or tu.owner == seat then
             return { error = "kill_plan <enemy unit>" }
         end
         local act = State.current_activation
@@ -22509,7 +22726,7 @@ do
                         uid = uid,
                         plan = plan,
                         pr = pr,
-                        swings = swings_of(pr, plan.n),
+                        swings = AB.plan_swings(uid, t, plan, pr),
                         active = act and act.unit_id == uid or nil,
                     }
                 elseif not quiet then
@@ -23618,7 +23835,7 @@ do
             pile = "opp",
             filter = "spell",
             does = "as an enemy is defeated in the holder's activation, plays a basic or elite spell from that enemy's "
-                .. "owner's discard (banished after)",
+                .. "owner's discard (paid; outside its channel limit; banished after)",
         },
         ["Necromancy"] = {
             pile = "own",
@@ -23632,8 +23849,9 @@ do
         },
         ["Deadly Bargain"] = {
             pile = "own",
-            filter = "unit",
-            does = "returns a unit from its own discard to its hand",
+            filter = "unit_card",
+            does = "returns a unit (or Seeker) card from its own discard to its hand; then may deploy a Spirit from its "
+                .. "hand (the returned card included) in the banished ally's place, paying the Spirit's echo",
         },
         ["Salvage"] = {
             pile = "own",
@@ -23652,8 +23870,8 @@ do
         },
         ["Necrophage"] = {
             pile = "any",
-            filter = "unit",
-            does = "banishes a unit from any discard to gain its abilities",
+            filter = "unit_card",
+            does = "banishes a unit (or Seeker) card from any discard to gain its abilities for its activation",
         },
     }
     ---The texts that name a discard pile but take no card out of it to use it (why, for the reader).
@@ -23667,7 +23885,8 @@ do
         ["Chaotic Impulse"] = "a trigger as a unit enters a discard",
         ["Molech's Augury"] = "a trigger after a spell played from a discard",
         ["Reversion"] = "keeps a spell out of the discard",
-        ["Expropriate"] = "banishes a discard card as a cost",
+        ["Expropriate"] = "cancels an enemy spell only by banishing a card of that spell's rank from its own discard; "
+            .. "it may then play the cancelled spell free (back to its owner's discard after)",
         ["Consume Carcass"] = "banishes a unit card from a discard for a heal",
         ["Body Harvest"] = "banishes a unit defeated this activation as a cost",
         ["Death Undone"] = "returns only a unit defeated this activation, never a card already lying there",
@@ -23705,6 +23924,26 @@ do
         return ids
     end
 
+    ---S269: the units on the table that are printed copies of seat `pk`'s deck, for the pile counts: by the card's TRUE
+    ---owner (Entrap the Mind moves `owner` to the controller and keeps `_entrapped_true_owner`: effects/legacies.lua;
+    ---Mind Harvest deploys the taken card under its own owner, effects/spells.lua), a unit waiting on or acting
+    ---through its Last Wail included (still on the table until removed). Sorted.
+    function AB.cards_of(pk)
+        local ids = {}
+        for uid, u in pairs(State.units or {}) do
+            if
+                (u._entrapped_true_owner or u.owner) == pk
+                and ((u.health == nil or u.health > 0) or (u.position and AB.last_wail_of(uid)))
+            then
+                ids[#ids + 1] = uid
+            end
+        end
+        table.sort(ids, function(a, b)
+            return tostring(a) < tostring(b)
+        end)
+        return ids
+    end
+
     function AB.att_name(a)
         return tostring(type(a) == "table" and (a.name or a.card_name) or a)
     end
@@ -23720,7 +23959,8 @@ do
     end
 
     ---Does the reuse `filter` allow card `name` (the engine's checks: Spells.cast_from_discard_refusal, Spell
-    ---Recall's, Necromancy's, Back for More's, Salvage's, Reforge's)? `src_rank`: the user's rank (Reforge).
+    ---Recall's, Necromancy's, Back for More's, Salvage's, Reforge's, Graft's, Necrophage's, Deadly Bargain's; each
+    ---compared card by card in spec/s269_discard_reuse_spec.lua)? `src_rank`: the user's rank (Reforge).
     function AB.reuse_allows(filter, name, src_rank)
         local cd = CARD_DB and CARD_DB[name]
         if type(cd) ~= "table" then
@@ -23750,6 +23990,9 @@ do
             return (t == "unit" or t == "seeker") and fallen
         elseif filter == "unit" then
             return t == "unit"
+        elseif filter == "unit_card" then
+            -- a unit or a Seeker card (Deadly Bargain's return slot, Necrophage.candidates)
+            return t == "unit" or t == "seeker"
         elseif filter == "be_nonunit" then
             return be and t ~= "unit" and t ~= "seeker"
         elseif filter == "item" then
@@ -23894,7 +24137,7 @@ do
                 ttotal = ttotal + 1
             end
         end
-        for _, uid in ipairs(AB.units_of(opp)) do
+        for _, uid in ipairs(AB.cards_of(opp)) do
             local u = State.units[uid]
             on_table(tostring(u.card_name))
             for _, a in ipairs(u.attachments or {}) do
@@ -24037,9 +24280,19 @@ do
         if p.on_table_n > 0 then
             lines[#lines + 1] = "ON THE TABLE OR EQUIPPED " .. p.on_table_n .. ": " .. AB.multiset(p.on_table)
         end
+        -- S269: "can come back" only when a reuse effect of that seat (its Legacy, a unit or item on the table, a card
+        -- still to come: AB.reuse_sources) reads its own discard; else the pile is listed without the claim
+        local back, said = {}, {}
+        for _, e in ipairs(p.reuse) do
+            if e.pile == "its" and not said[e.effect] then
+                said[e.effect] = true
+                back[#back + 1] = e.effect
+            end
+        end
         lines[#lines + 1] = "IN ITS DISCARD "
             .. p.discard_n
-            .. " (these can come back): "
+            .. ((#back > 0) and (" (these can come back by " .. table.concat(back, ", ") .. ")") or "")
+            .. ": "
             .. ((p.discard_n > 0) and AB.multiset(p.discard) or "empty")
         lines[#lines + 1] = "BANISHED "
             .. p.banished_n
@@ -24146,7 +24399,7 @@ do
             -- can attack it), in place of one call per enemy
             if tostring(req.target or req.unit or ""):lower() == "all" then
                 local lines = {}
-                for _, eid in ipairs(AB.enemy_ids(me())) do
+                for _, eid in ipairs(AB.later_enemy_ids(me())) do
                     local okp, kp = pcall(AB.kill_plan, eid)
                     if okp and type(kp) == "table" and type(kp.text) == "string" then
                         -- round 16 (review13a E4, review13b F6): the figure is the plan's own number (`kill`); the
@@ -25116,7 +25369,7 @@ do
             return nil
         end
         local by = {}
-        for _, eid in ipairs(all_ids_sorted()) do
+        for _, eid in ipairs(AB.later_ids_sorted()) do
             if State.units[eid].owner == opp and AB.attack_plan(eid, uid) then
                 by[#by + 1] = AB.code(eid)
             end
@@ -25271,7 +25524,7 @@ do
         AB._rc = {}
         AB.reengage()
         local ok, err = pcall(function()
-            for _, mid in ipairs(all_ids_sorted()) do
+            for _, mid in ipairs(AB.later_ids_sorted()) do
                 local m = State.units[mid]
                 if m.owner ~= e.owner and AB.attack_plan(eid, mid) then
                     local tags = {}
@@ -26015,7 +26268,7 @@ do
                 local pr = AB.profile_at(eid, uid, m.plan)
                 if pr then
                     local sw = others(eid)
-                    for _, s in ipairs(swings_of(pr, m.plan.n)) do
+                    for _, s in ipairs(AB.plan_swings(eid, uid, m.plan, pr)) do
                         sw[#sw + 1] = s
                     end
                     local k = AB.swings_kill(sw, hp)
@@ -26283,7 +26536,7 @@ do
                 for _, cls in ipairs(CLASSES) do
                     mean = mean + (pr.p[cls] or 0) * (pr.dmg[cls] or 0)
                 end
-                local own = swings_of(pr, plan.n)
+                local own = AB.plan_swings(eid, uid, plan, pr)
                 for _, s in ipairs(own) do
                     p.sw[#p.sw + 1] = s
                 end
@@ -26309,7 +26562,7 @@ do
                 end
             end
             local moved = { now = {}, next = {} }
-            for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+            for _, eid in ipairs(AB.later_enemy_ids(u.owner)) do
                 -- S189 (item 4a): the enemy the step attacks and likely defeats is left out (MoonSharp has no goto)
                 if eid ~= skip then
                     AB._rc = {}
@@ -28384,6 +28637,9 @@ do
         -- _skill_attack_tail) fires only on_attack_resolved; a retaliation fires on_retaliation_resolved (not
         -- counted: the defender's answer, not an attack the seat made). One attack is counted once, by its result
         -- table (the same table rides both events), the set kept for the round only.
+        -- S269: the result tables already counted are this closure's own (the last few: one attack's two events
+        -- come back to back), never the shipped record's; the record keeps only their count (`seq`)
+        local recent = {}
         local function note(p)
             pcall(function()
                 local by = type(p) == "table" and owner_of(p.attacker_id) or nil
@@ -28391,16 +28647,23 @@ do
                     return
                 end
                 local rec = AV.attack_record()
-                local rnd = tonumber(State.round) or 0
-                if rec.counted_round ~= rnd then
-                    rec.counted, rec.counted_round = {}, rnd
-                end
+                rec.counted, rec.counted_round = nil, nil
                 local key = type(p.result) == "table" and p.result or nil
-                if key and rec.counted[key] then
-                    return
-                end
                 if key then
-                    rec.counted[key] = true
+                    for _, r in ipairs(recent) do
+                        if r == key then
+                            return
+                        end
+                    end
+                    rec.seq = (tonumber(rec.seq) or 0) + 1
+                    recent[#recent + 1] = key
+                    if #recent > 8 then
+                        local keep = {}
+                        for i = #recent - 3, #recent do
+                            keep[#keep + 1] = recent[i]
+                        end
+                        recent = keep
+                    end
                 end
                 rec.last[by] = tonumber(State.round) or rec.last[by]
                 rec.n[by] = (rec.n[by] or 0) + 1
@@ -28448,6 +28711,8 @@ do
             -- S190 (live11 #40 / #66): the health before the damage, for the line's first figure
             local tu = State.units and State.units[p.target_id]
             J.src[p.target_id] = { source = p.source, unit = p.source_unit_id, hp0 = tu and tonumber(tu.health) or nil }
+            -- S269: the source of this damage for the quiet-window record (AB.note_hit reads it when it lands)
+            pcall(AV.note_hit_source, p)
             -- round 11 (review8 B4): the view's record of it, for a damage prompt that names no attacker
             pcall(
                 AV.note_damage,

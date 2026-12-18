@@ -507,7 +507,24 @@ describe("S44 CA-51 / CA-53: no kit and no relic leaves the game silently", func
         it("a named Spirit that is NOT in hand: nothing is deployed, the kit is still destroyed", function()
             local ally = two_item_ally()
 
-            cast("Deadly Bargain", { ally, "", SPIRIT_CARD })
+            -- S268: the scripted door now refuses this answer BEFORE the payment
+            -- (Deadly Bargain's `refuse_targets`), nothing spent and nothing
+            -- banished ...
+            State.players.player1.hand = { "Deadly Bargain" }
+            local echo0 = State.players.player1.echo
+            local res = Spells.play_spell("player1", "Deadly Bargain", { ally, "", SPIRIT_CARD })
+            assert.is_false(res ~= nil and res.valid == true, "S268: refused at the scripted door")
+            assert.is_not_nil(State.units[ally], "S268: nothing resolved")
+            assert.are.equal(echo0, State.players.player1.echo, "S268: nothing spent")
+            -- ... so CA-51's resolver exit (the backstop for any door past the
+            -- seam) is driven directly, the cast's 2 echo paid by hand to keep
+            -- the helper's arithmetic.
+            State.players.player1.echo = echo0 - 2
+            Spells._resolvers["deadly_bargain"](
+                Spells.DEFINITIONS["Deadly Bargain"],
+                { ally, "", SPIRIT_CARD },
+                "player1"
+            )
 
             assert.is_nil(State.units[ally], "PRECONDITION: the ally was banished")
             local spirit = nil
