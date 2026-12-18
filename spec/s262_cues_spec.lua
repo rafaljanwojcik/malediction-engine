@@ -1599,4 +1599,365 @@ describe("S262 table cues", function()
             end)
         end)
     end)
+
+    -- =================================================================
+    -- The HUD figure's glow: four transparent copies of the info line in the
+    -- same cell, only the counting number visible, offset diagonally and
+    -- spreading while they fade.
+    -- =================================================================
+    describe("the HUD figure glow", function()
+        local T = "<color=#00000000>"
+
+        local function glow_ids(pk)
+            local n = pk == "player2" and "engineP2InfoGlow" or "engineP1InfoGlow"
+            return { n .. "1", n .. "2", n .. "3", n .. "4" }
+        end
+
+        ---The latest value written to `id`'s `attr` (nil: never written).
+        local function last(id, attr)
+            for i = #ui_writes, 1, -1 do
+                local w = ui_writes[i]
+                if w.id == id and w.attr == attr then
+                    return w.value
+                end
+            end
+            return nil
+        end
+
+        ---The glow line of seat `pk` (all four copies must agree).
+        local function glow_text(pk)
+            local ids = glow_ids(pk)
+            local v = last(ids[1], "text")
+            for i = 2, 4 do
+                assert.are.equal(v, last(ids[i], "text"), "copy " .. i .. " agrees")
+            end
+            return v
+        end
+
+        local function offsets(pk)
+            local out = {}
+            for i, id in ipairs(glow_ids(pk)) do
+                out[i] = last(id, "offsetXY")
+            end
+            return out
+        end
+
+        local function glow_writes(pk, from)
+            local set = {}
+            for _, id in ipairs(glow_ids(pk)) do
+                set[id] = true
+            end
+            local n = 0
+            for i = (from or 0) + 1, #ui_writes do
+                if set[ui_writes[i].id] then
+                    n = n + 1
+                end
+            end
+            return n
+        end
+
+        local function cell(pk)
+            return last(pk == "player2" and "engineP2Info" or "engineP1Info", "text")
+        end
+
+        it("an Echo count: the number alone shows, light blue at 0.85, bold, over the base number", function()
+            State.players.player2.echo = 25
+            UI_Engine.update()
+            assert.is_nil(glow_text("player2"), "no glow on the first paint")
+            State.players.player2.echo = 1
+            UI_Engine.update()
+            assert.are.equal("P2  Echo: <color=#7FD0FF><b>21</b></color>  Mastery: 0", cell("player2"))
+            assert.are.equal(
+                T .. "P2  Echo: </color><color=#7FD0FF8C><b>21</b></color>" .. T .. "  Mastery: 0</color>",
+                glow_text("player2")
+            )
+            assert.are.same({ "-2.5 -2.5", "2.5 -2.5", "-2.5 2.5", "2.5 2.5" }, offsets("player2"))
+        end)
+
+        it("a Mastery count keeps the [INIT] suffix, transparent", function()
+            State.initiative_assigned = true
+            State.initiative = "player1"
+            UI_Engine.update()
+            State.players.player1.mastery = 2
+            UI_Engine.update()
+            assert.are.equal(
+                T .. "P1  Echo: 0  Mastery: </color><color=#FFD24A8C><b>1</b></color>" .. T .. "  [INIT]</color>",
+                glow_text("player1")
+            )
+        end)
+
+        it("five steps over 0.8 s: radius 2.5 to 3.7, alpha 0.55 down; it tracks the count; then empty", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 3
+            UI_Engine.update()
+            local function want(n, a)
+                return T .. "P1  Echo: 0  Mastery: </color><color=#FFD24A" .. a .. "><b>" .. n .. "</b></color>"
+            end
+            assert.are.equal(want(1, "8C"), glow_text("player1"))
+            for _, row in ipairs({
+                { 0.16, 1, "70", "2.8" },
+                { 0.2, 2, "70", "2.8" }, -- the count stepped: the glow shows it at once
+                { 0.32, 2, "54", "3.1" },
+                { 0.4, 3, "54", "3.1" },
+                { 0.48, 3, "38", "3.4" },
+                { 0.64, 3, "1C", "3.7" },
+            }) do
+                tick_at(row[1])
+                assert.are.equal(want(row[2], row[3]), glow_text("player1"), "at " .. row[1])
+                assert.are.same({
+                    "-" .. row[4] .. " -" .. row[4],
+                    row[4] .. " -" .. row[4],
+                    "-" .. row[4] .. " " .. row[4],
+                    row[4] .. " " .. row[4],
+                }, offsets("player1"), "at " .. row[1])
+                assert.are.equal(
+                    "P1  Echo: 0  Mastery: <color=#FFD24A><b>" .. row[2] .. "</b></color>",
+                    cell("player1"),
+                    "the base line is untouched"
+                )
+            end
+            for _, w in ipairs(ui_writes) do
+                if w.attr == "offsetXY" and w.id:find("InfoGlow", 1, true) then
+                    assert.is_truthy(
+                        w.value:match("^%-?%d%.%d %-?%d%.%d$"),
+                        "an offset is two short decimals, no float noise: " .. w.value
+                    )
+                end
+            end
+            tick_at(0.8)
+            assert.are.equal("", glow_text("player1"), "cleared at 0.8 s")
+            local n = #ui_writes
+            tick_at(0.85)
+            tick_at(1.0)
+            assert.are.equal(0, glow_writes("player1", n), "cleared once, then left alone")
+            tick_at(1.6)
+            assert.are.equal("P1  Echo: 0  Mastery: 3", cell("player1"), "the count ends as before")
+        end)
+
+        it("at most 8 writes per step per seat; an unchanged offset is not written again", function()
+            UI_Engine.update()
+            local n = #ui_writes
+            State.players.player1.mastery = 3
+            UI_Engine.update()
+            assert.are.equal(8, glow_writes("player1", n), "4 texts + 4 offsets")
+            n = #ui_writes
+            tick_at(0.05)
+            assert.are.equal(0, glow_writes("player1", n), "nothing changed")
+            for _, t in ipairs({ 0.16, 0.2, 0.32, 0.4, 0.48, 0.6, 0.64, 0.8 }) do
+                n = #ui_writes
+                tick_at(t)
+                assert.is_true(glow_writes("player1", n) <= 8, "at " .. t)
+            end
+            n = #ui_writes
+            UI_Engine.update() -- no change: no glow write
+            assert.are.equal(0, glow_writes("player1", n))
+            -- the count step at 0.2 changed the number, not the radius: texts only
+            UI_Engine.update()
+            State.players.player2.mastery = 3
+            _G.Time.time = 2
+            UI_Engine.update()
+            tick_at(2.16)
+            n = #ui_writes
+            tick_at(2.21)
+            assert.are.equal(4, glow_writes("player2", n), "texts only")
+        end)
+
+        it("a retarget restarts the glow", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 10
+            UI_Engine.update()
+            tick_at(0.2)
+            tick_at(0.48)
+            assert.are.equal("3.4 3.4", offsets("player1")[4])
+            State.players.player1.mastery = 3
+            _G.Time.time = 0.5
+            UI_Engine.update()
+            assert.is_truthy(glow_text("player1"):find("<color=#FFD24A8C>", 1, true))
+            assert.are.equal("2.5 2.5", offsets("player1")[4])
+        end)
+
+        it(
+            "both figures at once: one line, each number in its own colour and alpha; offsets from the younger",
+            function()
+                UI_Engine.update()
+                State.players.player1.echo = 2
+                State.players.player1.mastery = 2
+                UI_Engine.update()
+                assert.are.equal(
+                    T
+                        .. "P1  Echo: </color><color=#7FD0FF8C><b>1</b></color>"
+                        .. T
+                        .. "  Mastery: </color><color=#FFD24A8C><b>1</b></color>",
+                    glow_text("player1")
+                )
+                -- echo still glowing (older), mastery restarts: each keeps its own alpha
+                tick_at(0.32)
+                State.players.player1.mastery = 5
+                UI_Engine.update()
+                local s = glow_text("player1")
+                assert.is_truthy(s:find("<color=#7FD0FF54>", 1, true), s)
+                assert.is_truthy(s:find("<color=#FFD24A8C>", 1, true), s)
+                assert.are.equal("2.5 2.5", offsets("player1")[4], "the younger glow's radius")
+            end
+        )
+
+        it("the other figure, counting but no longer glowing, stays bold and transparent", function()
+            UI_Engine.update()
+            State.players.player1.echo = 12
+            UI_Engine.update()
+            for t = 0.2, 0.81, 0.2 do
+                tick_at(t)
+            end
+            tick_at(0.85)
+            assert.are.equal("", glow_text("player1"), "PRECONDITION: the echo glow ended")
+            State.players.player1.mastery = 2
+            _G.Time.time = 0.9
+            UI_Engine.update()
+            local a = Cues._state().hud.player1.anim
+            assert.is_table(a.echo, "PRECONDITION: echo still counting")
+            assert.are.equal(
+                T .. "P1  Echo: <b>" .. a.echo.cur .. "</b>  Mastery: </color><color=#FFD24A8C><b>1</b></color>",
+                glow_text("player1")
+            )
+        end)
+
+        local function glowing()
+            UI_Engine.update()
+            State.players.player1.mastery = 4
+            UI_Engine.update()
+            tick_at(0.16)
+            assert.is_truthy(glow_text("player1") ~= "", "PRECONDITION: glowing")
+        end
+
+        for _, case in ipairs({
+            {
+                "switching off",
+                function()
+                    Cues.set_enabled(false)
+                end,
+            },
+            {
+                "a Lesson starting (the next tick)",
+                function()
+                    _G.Lesson = { on = true }
+                    tick_at(0.2)
+                end,
+            },
+            {
+                "a new game",
+                function()
+                    State.init()
+                    State.current_phase = "action"
+                    UI_Engine.update()
+                end,
+            },
+            {
+                "the setup phase",
+                function()
+                    State.current_phase = "setup"
+                    State.players.player1.mastery = 5
+                    UI_Engine.update()
+                end,
+            },
+            {
+                "a load",
+                function()
+                    Cues.after_load(nil)
+                end,
+            },
+            {
+                "an Undo",
+                function()
+                    State.players.player1.mastery = 0
+                    Events.fire("on_undo", {})
+                end,
+            },
+            {
+                "stop_all",
+                function()
+                    Cues.stop_all()
+                end,
+            },
+        }) do
+            it("is cleared by " .. case[1], function()
+                glowing()
+                case[2]()
+                assert.are.equal("", glow_text("player1"))
+            end)
+        end
+
+        for _, case in ipairs({
+            {
+                "cues are off",
+                function()
+                    Cues.set_enabled(false)
+                end,
+            },
+            {
+                "a Lesson runs",
+                function()
+                    _G.Lesson = { on = true }
+                end,
+            },
+            {
+                "headless",
+                function()
+                    Cues._live_in_mock = false
+                end,
+            },
+            {
+                "after a load",
+                function()
+                    Cues.after_load(nil)
+                end,
+            },
+            {
+                "after an Undo",
+                function()
+                    State.players.player1.mastery = 7
+                    Events.fire("on_undo", {})
+                end,
+            },
+        }) do
+            it("does not glow when " .. case[1], function()
+                UI_Engine.update()
+                case[2]()
+                State.players.player1.mastery = 7
+                UI_Engine.update()
+                local v = glow_text("player1")
+                assert.is_true(v == nil or v == "", tostring(v))
+            end)
+        end
+
+        it("the XML: four glow texts before each base text, in its own cell; the base ids once", function()
+            local xml = UI_Engine.get_xml()
+            local s = xml:find('<Panel id="enginePlayerInfo"', 1, true)
+            local e = xml:find("</HorizontalLayout>", s, true)
+            local block = xml:sub(s, e)
+            for _, pk in ipairs({ "P1", "P2" }) do
+                local _, n = xml:gsub('id="engine' .. pk .. 'Info"', "")
+                assert.are.equal(1, n, pk .. " base id once")
+                local base = block:find('id="engine' .. pk .. 'Info"', 1, true)
+                assert.is_number(base)
+                -- the cell: the last <Panel before the base text
+                local cell_start = nil
+                local i = 1
+                while true do
+                    local p = block:find("<Panel", i, true)
+                    if not p or p > base then
+                        break
+                    end
+                    cell_start = p
+                    i = p + 1
+                end
+                assert.is_number(cell_start, pk .. " sits in a Panel cell")
+                local cell_xml = block:sub(cell_start, base)
+                for k = 1, 4 do
+                    local id = 'id="engine' .. pk .. "InfoGlow" .. k .. '"'
+                    assert.is_number(cell_xml:find(id, 1, true), id .. " in the cell, before the base")
+                end
+                assert.is_truthy(cell_xml:find('flexibleWidth="1"', 1, true), "the cell takes the width")
+            end
+        end)
+    end)
 end)

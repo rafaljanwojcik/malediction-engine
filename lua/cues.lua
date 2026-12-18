@@ -108,6 +108,16 @@ do
     C.HUD_MAX_STEPS = 6
     C.HUD_ECHO_HEX = "7FD0FF"
     C.HUD_MASTERY_HEX = "FFD24A"
+    ---The counting figure's glow: four transparent copies of the info line in
+    ---its cell (engineP1InfoGlow1..4 / engineP2InfoGlow1..4), only the number
+    ---visible, offset diagonally by r px. Step k (0..4) shows at k * GLOW_STEP
+    ---after the count starts: r = GLOW_R0 + k * GLOW_R_STEP, alpha =
+    ---GLOW_ALPHA * (1 - k / 5); the copies are emptied at GLOW_LIFE.
+    C.HUD_GLOW_STEP = 0.16
+    C.HUD_GLOW_LIFE = 0.8
+    C.HUD_GLOW_R0 = 2.5
+    C.HUD_GLOW_R_STEP = 0.3
+    C.HUD_GLOW_ALPHA = 0.55
 
     C.RED = { 1, 0.15, 0.1 }
     C.GREEN = { 0.2, 0.95, 0.35 }
@@ -617,7 +627,7 @@ do
 
     local function hud_active()
         for _, h in pairs(S.hud) do
-            if next(h.anim) ~= nil then
+            if next(h.anim) ~= nil or (h.glow and next(h.glow) ~= nil) then
                 return true
             end
         end
@@ -987,6 +997,12 @@ do
     -- ---------------------------------------------------------
 
     local HUD_IDS = { player1 = "engineP1Info", player2 = "engineP2Info" }
+    local GLOW_IDS = {
+        player1 = { "engineP1InfoGlow1", "engineP1InfoGlow2", "engineP1InfoGlow3", "engineP1InfoGlow4" },
+        player2 = { "engineP2InfoGlow1", "engineP2InfoGlow2", "engineP2InfoGlow3", "engineP2InfoGlow4" },
+    }
+    ---The four copies' offset signs: "-r -r", "r -r", "-r r", "r r".
+    local GLOW_SIGNS = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }
 
     local function info_text(label, e, m, suffix)
         local ui = rawget(_G, "UI_Engine")
@@ -1021,6 +1037,132 @@ do
         end
     end
 
+    local function set_glow_attr(id, attr, value)
+        pcall(UI.setAttribute, id, attr, value)
+    end
+
+    ---Empty seat `pk`'s glow copies (once: nothing is written when they are
+    ---already empty) and forget its glows.
+    local function clear_glow(pk, h)
+        if not h then
+            return
+        end
+        h.glow = {}
+        if h.glow_text ~= nil and h.glow_text ~= "" then
+            for _, id in ipairs(GLOW_IDS[pk] or {}) do
+                set_glow_attr(id, "text", "")
+            end
+        end
+        h.glow_text = ""
+    end
+
+    ---Step k of a glow started at `start`, or nil when it has ended.
+    local function glow_step(start, t)
+        local age = t - start
+        if age >= C.HUD_GLOW_LIFE - 1e-9 then
+            return nil
+        end
+        return math.max(0, math.floor(age / C.HUD_GLOW_STEP + 1e-6))
+    end
+
+    local function alpha_hex(k)
+        local a = C.HUD_GLOW_ALPHA * (1 - k / 5)
+        return string.format("%02X", math.floor(math.max(0, math.min(1, a)) * 255 + 0.5))
+    end
+
+    ---The glow line of seat `pk`: the base line's own parts (info_text with
+    ---the same label and suffix), every part transparent except each glowing
+    ---number, which is bold in its count colour at its step's alpha. A figure
+    ---counting without a glow keeps its bold, transparent, so the widths match.
+    local function glow_line(h, steps)
+        local base = info_text(h.label, "\1", "\2", h.suffix)
+        local a1 = base:find("\1", 1, true)
+        local a2 = base:find("\2", 1, true)
+        if not a1 or not a2 or a2 < a1 then
+            return nil
+        end
+        local parts = {}
+        local function clear_part(txt)
+            if txt ~= "" then
+                local last = parts[#parts]
+                if last and last.clear then
+                    last.s = last.s .. txt
+                else
+                    parts[#parts + 1] = { clear = true, s = txt }
+                end
+            end
+        end
+        local function figure(field, hex)
+            local a = h.anim[field]
+            local v = a and a.cur or h[field]
+            local k = steps[field]
+            if k then
+                parts[#parts + 1] = { s = "<color=#" .. hex .. alpha_hex(k) .. "><b>" .. tostring(v) .. "</b></color>" }
+            elseif a then
+                clear_part("<b>" .. tostring(v) .. "</b>")
+            else
+                clear_part(tostring(v))
+            end
+        end
+        clear_part(base:sub(1, a1 - 1))
+        figure("echo", C.HUD_ECHO_HEX)
+        clear_part(base:sub(a1 + 1, a2 - 1))
+        figure("mastery", C.HUD_MASTERY_HEX)
+        clear_part(base:sub(a2 + 1))
+        local out = {}
+        for _, part in ipairs(parts) do
+            out[#out + 1] = part.clear and ("<color=#00000000>" .. part.s .. "</color>") or part.s
+        end
+        return table.concat(out)
+    end
+
+    ---Paint seat `pk`'s glow at time `t`: at most 4 text writes (only when the
+    ---line changed) and 4 offset writes (only when the radius changed).
+    local function glow_paint(pk, h, t)
+        local steps, younger = {}, nil
+        for _, field in ipairs({ "echo", "mastery" }) do
+            local start = h.glow and h.glow[field]
+            if start then
+                local k = glow_step(start, t)
+                if k == nil or not h.anim[field] then
+                    h.glow[field] = nil
+                else
+                    steps[field] = k
+                    if younger == nil or k < younger then
+                        younger = k
+                    end
+                end
+            end
+        end
+        if younger == nil then
+            clear_glow(pk, h)
+            return
+        end
+        local line = glow_line(h, steps)
+        if not line then
+            clear_glow(pk, h)
+            return
+        end
+        local ids = GLOW_IDS[pk]
+        -- one decimal: 2.5 + 0.3 * k is not exact in binary, and "%g" or tostring
+        -- could leak the noise into the attribute
+        local r = string.format("%.1f", C.HUD_GLOW_R0 + younger * C.HUD_GLOW_R_STEP)
+        if h.glow_r ~= r then
+            for i, id in ipairs(ids) do
+                local sx = GLOW_SIGNS[i][1] < 0 and "-" or ""
+                local sy = GLOW_SIGNS[i][2] < 0 and "-" or ""
+                set_glow_attr(id, "offsetXY", sx .. r .. " " .. sy .. r)
+            end
+            h.glow_r = r
+        end
+        if h.glow_text ~= line then
+            for _, id in ipairs(ids) do
+                set_glow_attr(id, "text", line)
+            end
+            h.glow_text = line
+        end
+    end
+
     local function step(a)
         if a.cur < a.to then
             a.cur = math.min(a.to, a.cur + a.step)
@@ -1038,6 +1180,9 @@ do
         a.next_t = t + C.HUD_STEP
         a.hl_until = t + C.HUD_HOLD
         h.anim[field] = a
+        -- a count (or its retarget) starts its figure's glow afresh
+        h.glow = h.glow or {}
+        h.glow[field] = t
     end
 
     local function tick_hud(t)
@@ -1059,6 +1204,9 @@ do
             end
             if changed then
                 hud_write(pk)
+            end
+            if (h.glow and next(h.glow) ~= nil) or (h.glow_text ~= nil and h.glow_text ~= "") then
+                glow_paint(pk, h, t)
             end
         end
     end
@@ -1086,6 +1234,7 @@ do
         local h = S.hud[pk]
         local snap = C.silent() or h == nil or h.epoch ~= epoch or phase == "setup"
         if snap then
+            clear_glow(pk, h)
             S.hud[pk] = {
                 label = label,
                 echo = echo,
@@ -1109,6 +1258,7 @@ do
             return false
         end
         hud_write(pk)
+        glow_paint(pk, h, t)
         C._schedule()
         return true
     end
@@ -1126,6 +1276,7 @@ do
                 local e, m = tonumber(pdata.echo) or h.echo, tonumber(pdata.mastery) or h.mastery
                 local was = next(h.anim) ~= nil or e ~= h.echo or m ~= h.mastery
                 h.echo, h.mastery, h.anim = e, m, {}
+                clear_glow(pk, h)
                 if was and not C.silent() then
                     hud_write(pk)
                 end
@@ -1161,6 +1312,7 @@ do
         S.where = {}
         destroy_pool()
         for pk, h in pairs(S.hud) do
+            clear_glow(pk, h)
             if next(h.anim) ~= nil then
                 h.anim = {}
                 hud_write(pk)
@@ -1388,7 +1540,11 @@ do
     ---@param rec table|nil what save_fields wrote
     function C.after_load(rec)
         C._enabled = not (type(rec) == "table" and rec.enabled == false)
-        -- a fresh state: no HUD baseline, so the first paint after the load is plain
+        -- a fresh state: no HUD baseline, so the first paint after the load is
+        -- plain; a glow the old state was drawing is emptied first
+        for pk, h in pairs(S.hud) do
+            clear_glow(pk, h)
+        end
         S = fresh(S.gen + 1)
         if C.headless() then
             return
