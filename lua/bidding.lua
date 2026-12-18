@@ -167,6 +167,9 @@ function Bidding._reveal_and_pause(entries, settle, present)
     if Bridge and Bridge.reveal_bid_cards then
         Bridge.reveal_bid_cards()
     end
+    if rawget(_G, "Cues") and Cues.bids_revealed then
+        pcall(Cues.bids_revealed, entries)
+    end -- S264 table cue
 
     local parts = {}
     for _, e in ipairs(entries) do

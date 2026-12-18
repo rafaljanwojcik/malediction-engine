@@ -183,6 +183,7 @@ describe("S262 table cues", function()
     end
 
     local saved_globals
+    local saved_die
 
     before_each(function()
         _tts_mock.snapshot()
@@ -210,6 +211,13 @@ describe("S262 table cues", function()
         Cues.register()
         Cues._reset()
         Cues._live_in_mock = true
+        -- S264 added the d20 cue: an attack's forced die (Combat._die_override)
+        -- raises its value from the seat's die too. It is spec'd in
+        -- s264_cues_more_spec.lua; held off here so these rows (and their pool
+        -- counts) keep judging the unit's own cues.
+        saved_die = { Cues.die_value, Cues.die_read }
+        Cues.die_value = function() end
+        Cues.die_read = function() end
         State.players.player1.color = "Red"
         State.players.player2.color = "Blue"
         _G.printToAll = function() end
@@ -256,6 +264,7 @@ describe("S262 table cues", function()
             end
         end
         Cues._live_in_mock = false
+        Cues.die_value, Cues.die_read = saved_die[1], saved_die[2]
         Cues._reset()
         Combat._die_override = nil
         Combat._die_override_persist = nil
@@ -404,7 +413,7 @@ describe("S262 table cues", function()
             assert.are.equal(0, #Cues._state().glows)
         end)
 
-        it("a swift: lilac at full opacity on the unit it affects; none on no unit", function()
+        it("a swift: orange at full opacity on the unit it affects; none on no unit", function()
             duel()
             Events.fire("on_spell_played", {
                 player_key = "player2",
@@ -415,7 +424,8 @@ describe("S262 table cues", function()
             })
             local g = glows_on("std_def")
             assert.are.equal(1, #g)
-            assert.are.same(Cues.LILAC, g[1].col)
+            assert.are.same({ 1, 0.55, 0.1 }, Cues.ORANGE)
+            assert.are.same(Cues.ORANGE, g[1].col)
             assert.are.equal(1, g[1].alpha)
             Events.fire(
                 "on_spell_played",
@@ -776,11 +786,11 @@ describe("S262 table cues", function()
             UI_Engine.update()
             State.players.player2.echo = 1
             UI_Engine.update()
-            assert.are.equal("P2  Echo: <color=#7FD0FF><b>21</b></color>  Mastery: 0", cell("player2"))
+            assert.are.equal("P2  Echo: <color=#00E5FF><b>21</b></color>  Mastery: 0", cell("player2"))
             for i = 1, 6 do
                 tick_at(0.2 * i)
             end
-            assert.are.equal("P2  Echo: <color=#7FD0FF><b>1</b></color>  Mastery: 0", cell("player2"))
+            assert.are.equal("P2  Echo: <color=#00E5FF><b>1</b></color>  Mastery: 0", cell("player2"))
         end)
 
         it("owns the figure while counting: another update mid-count does not flash the final value", function()
@@ -1022,54 +1032,342 @@ describe("S262 table cues", function()
                 return a.x0 < b.x1 and b.x0 < a.x1 and a.y1 < b.y0 and b.y1 < a.y0
             end
 
-            it("clears every engine HUD panel beside it, the prompt and waiting bars included", function()
+            -- The HUD's left column, top to bottom: Reactions, Bot, Cues, Manual.
+            -- The rows that show stack from y 0 with no empty slot: full size
+            -- (36 high, 40 apart) for one to three rows, compact (27 high, 30
+            -- apart) for four. Reactions and Cues always show (nothing hides
+            -- them but the whole HUD); Bot follows UI_Engine.bot_toggle_visible,
+            -- Manual UI_Engine.manual_play_available.
+            local ROWS = { "engineReactionToggle", "engineBotToggle", "engineCuesToggle", "engineManualToggle" }
+            local function row(y, h, pad, font)
+                return { y = y, h = h, pad = pad, font = font }
+            end
+            local function full(y)
+                return row(y, 36, 4, 13)
+            end
+            local function compact(y)
+                return row(y, 27, 3, 12)
+            end
+            -- Every combination that can occur (both predicates are independent):
+            local COMBOS = {
+                {
+                    -- hot seat in setup / game over; any game with a bot seat
+                    -- (online too: a bot seat shows the toggle and hides Manual)
+                    name = "Bot shown, Manual hidden",
+                    bot = true,
+                    manual = false,
+                    rows = { full(0), full(-40), full(-80), nil },
+                },
+                {
+                    -- hot seat, two humans, past setup; online, two humans,
+                    -- past setup, Blue's seat absent (no bot yet)
+                    name = "all four shown",
+                    bot = true,
+                    manual = true,
+                    rows = { compact(0), compact(-30), compact(-60), compact(-90) },
+                },
+                {
+                    -- online, two humans seated, past setup
+                    name = "Bot hidden, Manual shown",
+                    bot = false,
+                    manual = true,
+                    rows = { full(0), nil, full(-40), full(-80) },
+                },
+                {
+                    -- online, two humans seated, in setup or after the game
+                    name = "Bot hidden, Manual hidden",
+                    bot = false,
+                    manual = false,
+                    rows = { full(0), nil, full(-40), nil },
+                },
+            }
+            local OTHER_PANELS = {
+                "enginePrompt",
+                "engineWaiting",
+                "engineSkills",
+                "engineActiveRelics",
+                "engineLegacies",
+                "engineTopBar",
+                "engineHint",
+                "enginePlayerInfo",
+                "engineActivation",
+            }
+            local LAYOUT_ATTRS = { offsetXY = true, height = true, padding = true, fontSize = true }
+
+            local function row_rect(r)
+                return rect({ w = 190, h = r.h, align = "UpperLeft", ox = -198, oy = r.y })
+            end
+
+            local function fmt(a)
+                return string.format("x[%d..%d] y[%d..%d]", a.x0, a.x1, a.y0, a.y1)
+            end
+
+            ---The last value written to `id`.`attr` since write `from`, and its index.
+            local function last(id, attr, from)
+                local v, at = nil, nil
+                for i = (from or 0) + 1, #ui_writes do
+                    local w = ui_writes[i]
+                    if w.id == id and w.attr == attr then
+                        v, at = w.value, i
+                    end
+                end
+                return v, at
+            end
+
+            ---Count the layout writes since `from` (to `id` and its button only,
+            ---when given), and the first and last index of any.
+            local function layout_writes(from, id)
+                local n, first, final = 0, nil, nil
+                for i = (from or 0) + 1, #ui_writes do
+                    local w = ui_writes[i]
+                    if LAYOUT_ATTRS[w.attr] and (id == nil or w.id == id or w.id == id .. "Btn") then
+                        n = n + 1
+                        first = first or i
+                        final = i
+                    end
+                end
+                return n, first, final
+            end
+
+            ---Assert the writes since `from` laid the column out for `c`: every
+            ---shown row exactly, no hidden row touched, Bot / Manual `active`.
+            local function assert_painted(c, from)
+                for i, id in ipairs(ROWS) do
+                    local r = c.rows[i]
+                    if r then
+                        local tag = c.name .. ": " .. id
+                        assert.are.equal("-198 " .. r.y, (last(id, "offsetXY", from)), tag .. " offsetXY")
+                        assert.are.equal(tostring(r.h), (last(id, "height", from)), tag .. " height")
+                        assert.are.equal(tostring(r.pad), (last(id, "padding", from)), tag .. " padding")
+                        assert.are.equal(tostring(r.font), (last(id .. "Btn", "fontSize", from)), tag .. "Btn fontSize")
+                    else
+                        assert.are.equal(0, (layout_writes(from, id)), c.name .. ": hidden " .. id .. " was laid out")
+                    end
+                end
+                assert.are.equal(tostring(c.bot), (last("engineBotToggle", "active", from)), c.name .. ": Bot active")
+                assert.are.equal(
+                    tostring(c.manual),
+                    (last("engineManualToggle", "active", from)),
+                    c.name .. ": Manual active"
+                )
+            end
+
+            local real_bot_visible
+            local function set(c)
+                UI_Engine.bot_toggle_visible = function()
+                    return c.bot
+                end
+                _G.EngineMode = {
+                    handover_refusal = function()
+                        if c.manual then
+                            return nil
+                        end
+                        return "not now"
+                    end,
+                }
+            end
+
+            before_each(function()
+                real_bot_visible = UI_Engine.bot_toggle_visible
+                UI_Engine.reset_side_rows()
+            end)
+
+            after_each(function()
+                UI_Engine.bot_toggle_visible = real_bot_visible
+                _G.UI.loading = nil
+            end)
+
+            it("the XML declares Bot shown, Manual hidden: three full rows, Manual hidden", function()
                 local xml = UI_Engine.get_xml()
-                local hud = panel(xml, "engineHud")
-                assert.are.equal(HUD_W, hud.w)
-                local toggle = rect(panel(xml, "engineCuesToggle"))
-                for _, id in ipairs({
-                    "enginePrompt",
-                    "engineWaiting",
-                    "engineSkills",
-                    "engineActiveRelics",
-                    "engineLegacies",
-                    "engineReactionToggle",
-                    "engineBotToggle",
-                    "engineManualToggle",
-                    "engineTopBar",
-                    "engineHint",
-                    "enginePlayerInfo",
-                    "engineActivation",
-                }) do
-                    local other = rect(panel(xml, id))
-                    assert.is_false(
-                        overlaps(toggle, other),
-                        string.format(
-                            "engineCuesToggle x[%d..%d] y[%d..%d] overlaps %s x[%d..%d] y[%d..%d]",
-                            toggle.x0,
-                            toggle.x1,
-                            toggle.y0,
-                            toggle.y1,
-                            id,
-                            other.x0,
-                            other.x1,
-                            other.y0,
-                            other.y1
-                        )
-                    )
+                local declared = { full(0), full(-40), full(-80), compact(-90) }
+                for i, id in ipairs(ROWS) do
+                    local r = declared[i]
+                    local p = panel(xml, id)
+                    assert.are.equal(190, p.w, id)
+                    assert.are.equal("UpperLeft", p.align, id)
+                    assert.are.equal(-198, p.ox, id)
+                    assert.are.equal(r.y, p.oy, id .. " y")
+                    assert.are.equal(r.h, p.h, id .. " height")
+                    local s = xml:find('<Panel id="' .. id .. '"', 1, true)
+                    local block = xml:sub(s, xml:find("</Panel>", s, true))
+                    assert.are.equal(r.pad, tonumber(block:match('padding="(%d+)"')), id .. " padding")
+                    assert.is_truthy(block:find('<Button id="' .. id .. 'Btn"', 1, true), id .. "Btn")
+                    assert.are.equal(r.font, tonumber(block:match('fontSize="(%d+)"')), id .. "Btn fontSize")
+                    local head = xml:sub(s, xml:find(">", s, true))
+                    assert.are.equal(i == 4, head:find('active="false"', 1, true) ~= nil, id .. " declared active")
                 end
             end)
 
-            it("its label fits the shorter button", function()
-                local xml = UI_Engine.get_xml()
-                local s = xml:find('<Panel id="engineCuesToggle"', 1, true)
-                local e = xml:find("</Panel>", s, true)
-                local block = xml:sub(s, e)
-                local h = tonumber(block:match('height="(%d+)"'))
-                local pad = tonumber(block:match('padding="(%d+)"')) or 0
-                local font = tonumber(block:match('fontSize="(%d+)"'))
-                assert.is_number(font)
-                assert.is_true(font + 4 <= h - 2 * pad, "font " .. font .. " in a " .. h .. " button, padding " .. pad)
+            for _, c in ipairs(COMBOS) do
+                it(c.name .. ": paints exactly its layout", function()
+                    set(c)
+                    UI_Engine.paint_side_column()
+                    assert_painted(c, 0)
+                end)
+
+                it(c.name .. ": no row overlaps another or any other HUD panel; labels fit", function()
+                    local xml = UI_Engine.get_xml()
+                    assert.are.equal(HUD_W, panel(xml, "engineHud").w)
+                    for i = 1, 4 do
+                        local r = c.rows[i]
+                        if r then
+                            assert.is_true(r.font + 4 <= r.h - 2 * r.pad, ROWS[i] .. " font " .. r.font)
+                            local a = row_rect(r)
+                            for j = i + 1, 4 do
+                                if c.rows[j] then
+                                    local b = row_rect(c.rows[j])
+                                    assert.is_false(
+                                        overlaps(a, b),
+                                        ROWS[i] .. " " .. fmt(a) .. " overlaps " .. ROWS[j] .. " " .. fmt(b)
+                                    )
+                                end
+                            end
+                            for _, id in ipairs(OTHER_PANELS) do
+                                local other = rect(panel(xml, id))
+                                assert.is_false(
+                                    overlaps(a, other),
+                                    ROWS[i] .. " " .. fmt(a) .. " overlaps " .. id .. " " .. fmt(other)
+                                )
+                            end
+                        end
+                    end
+                end)
+
+                it(c.name .. ": writes no layout while the set is unchanged (active is still painted)", function()
+                    set(c)
+                    UI_Engine.paint_side_column()
+                    local n = #ui_writes
+                    UI_Engine.paint_side_column()
+                    UI_Engine.paint_bot_toggle()
+                    UI_Engine.paint_manual_toggle()
+                    assert.are.equal(0, (layout_writes(n)))
+                    assert.are.equal(tostring(c.bot), (last("engineBotToggle", "active", n)))
+                    assert.are.equal(tostring(c.manual), (last("engineManualToggle", "active", n)))
+                end)
+            end
+
+            -- every transition between two combinations, in both directions
+            for _, a in ipairs(COMBOS) do
+                for _, b in ipairs(COMBOS) do
+                    if a ~= b then
+                        it("from " .. a.name .. " to " .. b.name .. ": hide, then move, then show", function()
+                            set(a)
+                            UI_Engine.paint_side_column()
+                            local n = #ui_writes
+                            set(b)
+                            UI_Engine.paint_side_column()
+                            assert_painted(b, n)
+                            local _, first, final = layout_writes(n)
+                            assert.is_number(first, "the layout was rewritten")
+                            for i, which in pairs({ [2] = "bot", [4] = "manual" }) do
+                                local _, at = last(ROWS[i], "active", n)
+                                if b[which] and not a[which] then
+                                    assert.is_true(at > final, ROWS[i] .. " shown before the rows moved")
+                                elseif a[which] and not b[which] then
+                                    assert.is_true(at < first, ROWS[i] .. " hidden after the rows moved")
+                                end
+                            end
+                        end)
+                    end
+                end
+            end
+
+            -- every caller that can change a row's visibility repaints the layout
+            for _, caller in ipairs({
+                {
+                    "UI_Engine.update",
+                    function()
+                        UI_Engine.update()
+                    end,
+                },
+                {
+                    "UI_Engine.paint_bot_toggle",
+                    function()
+                        UI_Engine.paint_bot_toggle()
+                    end,
+                },
+                {
+                    "UI_Engine.paint_manual_toggle",
+                    function()
+                        UI_Engine.paint_manual_toggle()
+                    end,
+                },
+                {
+                    "onPlayerDisconnect",
+                    function()
+                        onPlayerDisconnect(nil)
+                    end,
+                },
+                {
+                    "onPlayerConnect",
+                    function()
+                        onPlayerConnect(nil)
+                    end,
+                },
+                {
+                    "onPlayerChangeColor",
+                    function()
+                        onPlayerChangeColor("Blue")
+                    end,
+                },
+            }) do
+                it(caller[1] .. " lays the column out again when a row shows or hides", function()
+                    local refresh = Bridge.refresh_hot_seat
+                    Bridge.refresh_hot_seat = function() end
+                    local ok, err = pcall(function()
+                        set(COMBOS[1])
+                        UI_Engine.paint_side_column()
+                        for _, c in ipairs({ COMBOS[3], COMBOS[2], COMBOS[4], COMBOS[1] }) do
+                            local n = #ui_writes
+                            set(c)
+                            caller[2]()
+                            assert_painted(c, n)
+                        end
+                    end)
+                    Bridge.refresh_hot_seat = refresh
+                    assert(ok, err)
+                end)
+            end
+
+            for _, reset in ipairs({
+                {
+                    "building the document (UI_Engine.get_xml)",
+                    function()
+                        UI_Engine.get_xml()
+                    end,
+                },
+                {
+                    "installing it (UI_Engine.init)",
+                    function()
+                        UI_Engine.init()
+                    end,
+                },
+                { "UI_Engine.reset_side_rows", UI_Engine.reset_side_rows },
+            }) do
+                it("repaints the layout after " .. reset[1], function()
+                    for _, c in ipairs(COMBOS) do
+                        set(c)
+                        UI_Engine.paint_side_column()
+                        reset[2]()
+                        local n = #ui_writes
+                        UI_Engine.paint_side_column()
+                        assert_painted(c, n)
+                    end
+                end)
+            end
+
+            it("a paint while the document is still loading is repeated by the next paint", function()
+                set(COMBOS[2])
+                _G.UI.loading = true
+                UI_Engine.paint_side_column()
+                assert_painted(COMBOS[2], 0)
+                _G.UI.loading = nil
+                local n = #ui_writes
+                UI_Engine.paint_side_column()
+                assert_painted(COMBOS[2], n)
+                n = #ui_writes
+                UI_Engine.paint_side_column()
+                assert.are.equal(0, (layout_writes(n)))
             end)
         end)
 
@@ -1667,12 +1965,12 @@ describe("S262 table cues", function()
             State.players.player2.echo = 1
             UI_Engine.update()
             assert.are.equal(
-                "P2  Echo: <color=#7FD0FF00><b>21</b></color>  Mastery: 0",
+                "P2  Echo: <color=#00E5FF00><b>21</b></color>  Mastery: 0",
                 cell("player2"),
                 "the base figure is hidden (alpha 00, same markup) while the overlay shows it grown"
             )
             assert.are.equal(
-                T .. "P2  Echo: </color>" .. grown("7FD0FF", 20, 21) .. T .. "  Mastery: 0</color>",
+                T .. "P2  Echo: </color>" .. grown("00E5FF", 20, 21) .. T .. "  Mastery: 0</color>",
                 overlay("player2")
             )
             -- right-anchored: the growth pushes the figure left by its whole extra
@@ -1808,7 +2106,7 @@ describe("S262 table cues", function()
                 -- visible: the count colour, a fade colour (any opaque 6-digit), or plain
                 local shown = cell("player1"):match("<color=#%x%x%x%x%x%x><b>(%-?%d+)</b>")
                     or cell("player1"):match("^P1  Echo: (%-?%d+)  ")
-                local hidden = cell("player1"):match("<color=#7FD0FF00><b>(%-?%d+)</b>")
+                local hidden = cell("player1"):match("<color=#00E5FF00><b>(%-?%d+)</b>")
                 local grown_n = ov and ov:match("<size=%d+><b>(%-?%d+)</b>")
                 -- exactly one of: the base figure visible, the overlay's grown figure
                 assert.is_true((shown ~= nil) ~= (grown_n ~= nil), "at " .. t .. ": " .. cell("player1"))
@@ -1831,7 +2129,7 @@ describe("S262 table cues", function()
             UI_Engine.update()
             State.players.player1.echo = 13
             UI_Engine.update()
-            assert.is_truthy(overlay("player1"):find(grown("7FD0FF", 20, 23), 1, true), overlay("player1"))
+            assert.is_truthy(overlay("player1"):find(grown("00E5FF", 20, 23), 1, true), overlay("player1"))
             assert.are.equal("-3.6 0", offset("player1"))
             tick_at(0.05)
             assert.are.equal("-5.4 0", offset("player1"))
@@ -1853,7 +2151,7 @@ describe("S262 table cues", function()
             UI_Engine.update()
             State.players.player1.echo = -2
             UI_Engine.update()
-            assert.is_truthy(overlay("player1"):find(grown("7FD0FF", 20, -1), 1, true), overlay("player1"))
+            assert.is_truthy(overlay("player1"):find(grown("00E5FF", 20, -1), 1, true), overlay("player1"))
             assert.are.equal("-3.6 0", offset("player1"))
         end)
 
@@ -1952,7 +2250,7 @@ describe("S262 table cues", function()
             UI_Engine.update()
             -- both changed on this tick: Echo, the first in the line
             assert.are.equal(
-                T .. "P1  Echo: </color>" .. grown("7FD0FF", 20, 1) .. T .. "  Mastery: <b>1</b></color>",
+                T .. "P1  Echo: </color>" .. grown("00E5FF", 20, 1) .. T .. "  Mastery: <b>1</b></color>",
                 overlay("player1")
             )
             tick_at(0.05)
@@ -2116,14 +2414,14 @@ describe("S262 table cues", function()
         local FADE = {
             player1 = {
                 mastery = { "FFBD51", "FFA957", "FF945E", "FF8064" },
-                echo = { "99BCE1", "B2A8C4", "CC93A6", "E57F89" },
+                echo = { "33CDE1", "66B4C4", "999CA6", "CC8389" },
             },
             player2 = {
                 mastery = { "E1C96E", "C4BF92", "A6B6B7", "89ACDB" },
-                echo = { "7BC7FF", "77BEFF", "73B5FF", "6FACFF" },
+                echo = { "15D8FF", "2BCBFF", "40BDFF", "56B0FF" },
             },
         }
-        local COUNT_HEX = { echo = "7FD0FF", mastery = "FFD24A" }
+        local COUNT_HEX = { echo = "00E5FF", mastery = "FFD24A" }
 
         local function base_id(pk)
             return pk == "player2" and "engineP2Info" or "engineP1Info"

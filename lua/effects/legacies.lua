@@ -69,6 +69,9 @@ local function glog(text)
     if GameLog and GameLog.note then
         GameLog.note(text)
     end
+    if rawget(_G, "Cues") and Cues.legacy_line then
+        pcall(Cues.legacy_line, text)
+    end -- S264 table cue
 end
 local function gseat(pk)
     if GameLog and GameLog.seat then
@@ -506,6 +509,9 @@ function Legacies._register_essence_burst(player_key)
                         { r = 0.8, g = 0.6, b = 1 }
                     )
                 end
+                if rawget(_G, "Cues") and Cues.legacy_used then
+                    pcall(Cues.legacy_used, player_key, "Essence Burst")
+                end -- S264
                 Combat.apply_damage_seq(
                     { target_id },
                     cost,
@@ -2708,6 +2714,9 @@ function Legacies._register_andravons_protection(player_key)
                             local before = payload.amount
                             local prevented = math.min(3, before)
                             payload.amount = math.max(0, before - prevented)
+                            if rawget(_G, "Cues") and Cues.legacy_used then
+                                pcall(Cues.legacy_used, player_key, "Andravon's Protection")
+                            end -- S264
                             -- S193 (item 4.3): the outcome, public (the paid
                             -- discard and the amount are public: delegated ruling 21).
                             if printToAll then
@@ -3531,6 +3540,9 @@ function Legacies._register_divine_retribution(player_key)
                         return
                     end
                     local swinger = State.units[ally_id]
+                    if rawget(_G, "Cues") and Cues.legacy_used then
+                        pcall(Cues.legacy_used, player_key, "Divine Retribution")
+                    end -- S264
                     -- Free attack (retaliation-style)
                     -- S76 FM-6: the attack type is decided BEFORE the Penance
                     -- offer (it was decided inside the roll callback, from the

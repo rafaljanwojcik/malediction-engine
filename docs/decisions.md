@@ -2218,7 +2218,7 @@ distracts you from the game". The big numbers stay in Lessons only.
 - Damage: red glow and a small "-N" rising from the model. Heal: green glow and "+N". The number is the damage
   dealt, overkill included, like the game log line.
 - Critical hit and critical graze: the word first, then the number. No word for a hit or a graze.
-- Channel spell: light blue glow on its unit targets, nothing when it has none. Swift: lilac glow on the unit it
+- Channel spell: light blue glow on its unit targets, nothing when it has none. Swift: orange (lilac until 2026-12-18) glow on the unit it
   affects. The glow shows when the spell is played, also when it is countered afterwards.
 - Item equipped: white glow. Relic claimed: gold glow and a small "+10 MASTERY" on the unit; nothing on the husk
   (the claim removes it). Everkeep Reliquary's trade: gold glow, no text.
@@ -2233,7 +2233,7 @@ distracts you from the game". The big numbers stay in Lessons only.
   is bugged"), and one fainter, larger copy behind the digit. A Text outline cannot be used: TTS 2.0 outlines
   transparent glyphs too.
 - The glow spreads from the standee's own outline and from its base and fades in 0.8 s. Red, green and white are
-  at half opacity; blue, lilac and gold at full.
+  at half opacity; blue, orange and gold at full.
 - Refused by the owner, do not offer again: a ring on the ground instead of the glow; a glow on the HUD line; the
   change written beside the HUD figure; a number flying from the table to the HUD (TTS cannot do it smoothly); a
   separate cue on the husk.
@@ -2245,6 +2245,23 @@ distracts you from the game". The big numbers stay in Lessons only.
   grants a bonus (eleven exhaust writes; bonuses are computed when read).
 - TTS 2.0: `TextTool.setFontColor` does nothing; text is coloured by BBCode in its value. Lesson pops were white
   because of it and are coloured again.
+
+## Table cues, second round (2026-12-18)
+
+Owner's requests after the first release of the cues.
+
+- Skill used (a unit actively uses a skill: AP skills, granted skills, charge skills): the skill's name rises above
+  the unit, with a glow in the Skills panel's purple. Passive triggers get no cue (owner: "only active skills and
+  active effects of legacies").
+- Legacy used: a teal-green outline (the Legacies panel's colour) around that seat's legacy card and the ability's
+  name rising from it. Always-on legacy bonuses get no cue.
+- Die: the value rises above the die when the engine reads a roll, for every roll and every kind of seat.
+- Bids: at the reveal each bid card shows its value (the card's echo cost) in gold. Size as damage numbers (owner:
+  "bid numbers are ok").
+- Swift spells glow orange, not lilac: lilac was too close to the skill purple.
+- The HUD echo highlight is cyan (00E5FF); the light blue did not stand out on Blue's line.
+- The HUD's left button column is laid out from the rows that are shown: up to three rows full size, four rows
+  compact, never an empty slot. The Cues button used to hang under an empty slot.
 
 ## Terrain placement is judged against what lies on the mat (2026-12-18)
 

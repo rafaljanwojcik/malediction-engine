@@ -110,21 +110,57 @@ local ENGINE_XML = [[
             fontSize="13" />
     </Panel>
 
-    <!-- S95 B2 (ruling R-9): hand this game over to manual play. Directly
-         under the bot toggle, same width and the same overflow-left placement,
-         because it is the same kind of control: who runs the game. Shown only
-         while an engine game is in progress and no seat is a bot
-         (UI_Engine.manual_play_available, painted by UI_Engine.update). The
-         click opens engineManualConfirm; nothing changes until that confirm.
+    <!-- S262: the table cues switch (glows, rising numbers, the HUD count;
+         lua/cues.lua). One setting for the whole table, saved with the game.
+         The third row of the left column, a full size row under the bot
+         toggle, same width and the same overflow-left placement.
+         The column (Reactions, Bot, Cues, Manual) is laid out from the rows
+         it shows by UI_Engine.paint_side_column (UI_Engine.SIDE_ROW_LAYOUT):
+         the shown rows stack from y 0 with no empty slot, 36 high, padding 4,
+         fontSize 13, 40 apart while one to three show; 27 high, padding 3,
+         fontSize 12, 30 apart when all four show, the last ending at y -117.
+         Declared here is the usual set, Bot shown and Manual hidden: three
+         rows at y 0, -40 and -80. The prompt and waiting bars (680 wide from
+         the HUD's right edge) start at y -146 and reach 160 px past the HUD's
+         left edge, under this column, so every layout stays clear of them
+         (spec/s262_cues_spec.lua checks every panel in every layout).
          ASCII only, and no double hyphen in this comment (see above). -->
-    <Panel id="engineManualToggle"
+    <Panel id="engineCuesToggle"
         height="36"
         width="190"
         rectAlignment="UpperLeft"
         offsetXY="-198 -80"
         color="#1a1a2eEE"
+        outline="#6a6a8a"
+        padding="4">
+        <Button id="engineCuesToggleBtn"
+            text="Cues: ON"
+            tooltip="Glows and rising numbers on the table when something happens"
+            onClick="onCuesToggle"
+            textColor="#C8C8E0"
+            colors="#1a1a2a|#2a2a4a|#0a0a1a|#1a1a2a88"
+            fontStyle="Bold"
+            fontSize="13" />
+    </Panel>
+
+    <!-- S95 B2 (ruling R-9): hand this game over to manual play. The fourth
+         and last row of the left column, under the cues switch, same width
+         and the same overflow-left placement. Shown only while an engine game
+         is in progress and no seat is a bot (UI_Engine.manual_play_available,
+         painted by UI_Engine.update). Declared hidden, in its place in the
+         four row layout (y -90, 27 high, padding 3, fontSize 12); the paint
+         that shows it lays the whole column out again (see the cues switch
+         comment above). The click opens engineManualConfirm;
+         nothing changes until that confirm.
+         ASCII only, and no double hyphen in this comment (see above). -->
+    <Panel id="engineManualToggle"
+        height="27"
+        width="190"
+        rectAlignment="UpperLeft"
+        offsetXY="-198 -90"
+        color="#1a1a2eEE"
         outline="#a08a4a"
-        padding="4"
+        padding="3"
         active="false">
         <Button id="engineManualToggleBtn"
             text="Switch to manual play"
@@ -133,34 +169,7 @@ local ENGINE_XML = [[
             textColor="#E0C080"
             colors="#2a2a1a|#4a4a2a|#1a1a0a|#2a2a1a88"
             fontStyle="Bold"
-            fontSize="13" />
-    </Panel>
-
-    <!-- S262: the table cues switch (glows, rising numbers, the HUD count;
-         lua/cues.lua). One setting for the whole table, saved with the game.
-         Under the manual play button, same width and the same overflow-left
-         placement; it keeps its place when that button is hidden.
-         24 high, not 36: the prompt and waiting bars (680 wide from the
-         HUD's right edge) start at y -146 and reach 160 px past the HUD's
-         left edge, under this button. Here it spans x -198 to -8, y -120
-         to -144, clear of them (spec/s262_cues_spec.lua checks every panel).
-         ASCII only, and no double hyphen in this comment (see above). -->
-    <Panel id="engineCuesToggle"
-        height="24"
-        width="190"
-        rectAlignment="UpperLeft"
-        offsetXY="-198 -120"
-        color="#1a1a2eEE"
-        outline="#6a6a8a"
-        padding="2">
-        <Button id="engineCuesToggleBtn"
-            text="Cues: ON"
-            tooltip="Glows and rising numbers on the table when something happens"
-            onClick="onCuesToggle"
-            textColor="#C8C8E0"
-            colors="#1a1a2a|#2a2a4a|#0a0a1a|#1a1a2a88"
-            fontStyle="Bold"
-            fontSize="11" />
+            fontSize="12" />
     </Panel>
 
     <!-- Hint: next-step guidance below the phase tracker.
@@ -2057,6 +2066,9 @@ end
 ---Return the engine HUD panel XML string.
 ---@return string
 function UI_Engine.get_xml()
+    -- The document is built to be installed (main.lua's onLoad setXml), and an
+    -- installed document puts the left column back in its declared layout.
+    UI_Engine.reset_side_rows()
     return ENGINE_XML
 end
 
@@ -2104,6 +2116,7 @@ end
 
 ---Initialize engine HUD by appending XML to existing UI.
 function UI_Engine.init()
+    UI_Engine.reset_side_rows()
     local existing = UI.getXml() or ""
     UI.setXml(existing .. ENGINE_XML)
 end
@@ -2459,9 +2472,96 @@ function UI_Engine.manual_click_allowed(player)
     return colour == red or colour == blue
 end
 
----Show or hide the manual-play button from the predicate.
+---The HUD's left column, top to bottom (panel ids; each button is id .. "Btn").
+UI_Engine.SIDE_ROW_IDS = { "engineReactionToggle", "engineBotToggle", "engineCuesToggle", "engineManualToggle" }
+
+---Row sizes. The rows that are shown stack from y 0 with no empty slot:
+---`full` for one to three of them, `compact` for all four, which ends at
+---y -117, clear of the prompt bar at y -146 (spec/s262_cues_spec.lua).
+UI_Engine.SIDE_ROW_LAYOUT = {
+    full = { height = 36, padding = 4, font = 13, pitch = 40 },
+    compact = { height = 27, padding = 3, font = 12, pitch = 30 },
+}
+
+---Which rows are shown, in SIDE_ROW_IDS order. Reactions and Cues are never
+---hidden on their own (only with the whole HUD); Bot follows
+---UI_Engine.bot_toggle_visible, Manual UI_Engine.manual_play_available.
+---@return boolean[]
+function UI_Engine.side_rows_visible()
+    return { true, UI_Engine.bot_toggle_visible() == true, true, UI_Engine.manual_play_available() == true }
+end
+
+---The visibility set last laid out ("1101" style, SIDE_ROW_IDS order), nil =
+---lay out on the next paint. nil at every script load; reset by
+---UI_Engine.get_xml / UI_Engine.init, because an installed document is back in
+---its declared layout (Bot shown, Manual hidden: three full rows).
+UI_Engine._side_rows_painted = nil
+
+---Forget the painted layout, so the next paint writes it all again.
+function UI_Engine.reset_side_rows()
+    UI_Engine._side_rows_painted = nil
+end
+
+---Move and size the shown rows for the visibility set `vis`. Hidden rows are
+---not written (they take no slot; a row is laid out again when it shows,
+---because the set then differs). Writes nothing while the set is the one last
+---laid out. A layout written while the document is still being applied
+---(`UI.loading`) is not remembered: the document's declared state may land
+---over it, so the next paint repeats it.
+---@param vis boolean[]
+function UI_Engine.paint_side_rows(vis)
+    local key, count = "", 0
+    for i = 1, #UI_Engine.SIDE_ROW_IDS do
+        key = key .. (vis[i] and "1" or "0")
+        count = count + (vis[i] and 1 or 0)
+    end
+    if UI_Engine._side_rows_painted == key then
+        return
+    end
+    local size = count >= #UI_Engine.SIDE_ROW_IDS and UI_Engine.SIDE_ROW_LAYOUT.compact
+        or UI_Engine.SIDE_ROW_LAYOUT.full
+    local slot = 0
+    for i, id in ipairs(UI_Engine.SIDE_ROW_IDS) do
+        if vis[i] then
+            UI_Engine.menu_set_attr(id, "offsetXY", "-198 " .. tostring(-slot * size.pitch))
+            UI_Engine.menu_set_attr(id, "height", tostring(size.height))
+            UI_Engine.menu_set_attr(id, "padding", tostring(size.padding))
+            UI_Engine.menu_set_attr(id .. "Btn", "fontSize", tostring(size.font))
+            slot = slot + 1
+        end
+    end
+    local loading = false
+    local ui = rawget(_G, "UI")
+    pcall(function()
+        loading = ui ~= nil and ui.loading == true
+    end)
+    UI_Engine._side_rows_painted = (not loading) and key or nil
+end
+
+---Paint the left column from its predicates: rows that hide go first, then
+---the shown rows move, then rows that show appear (so no row is seen in a
+---stale place). Bot's and Manual's `active` are written on every call (a
+---projection of State, never read back); the layout only when the set changed.
+---The one entry point for every row visibility change.
+function UI_Engine.paint_side_column()
+    local vis = UI_Engine.side_rows_visible()
+    local toggled = { { 2, "engineBotToggle" }, { 4, "engineManualToggle" } }
+    for _, t in ipairs(toggled) do
+        if not vis[t[1]] then
+            UI_Engine.menu_set_attr(t[2], "active", "false")
+        end
+    end
+    UI_Engine.paint_side_rows(vis)
+    for _, t in ipairs(toggled) do
+        if vis[t[1]] then
+            UI_Engine.menu_set_attr(t[2], "active", "true")
+        end
+    end
+end
+
+---Show or hide the manual-play button from the predicate (the whole column).
 function UI_Engine.paint_manual_toggle()
-    UI_Engine.menu_set_attr("engineManualToggle", "active", UI_Engine.manual_play_available() and "true" or "false")
+    UI_Engine.paint_side_column()
 end
 
 ---The confirm's question, naming the round play continues from.
@@ -2889,7 +2989,8 @@ end
 ---S193 F5: paint the toggle panel's visibility from the predicate. Called by
 ---UI_Engine.update and by the seat-map callbacks (a seat emptying shows it).
 function UI_Engine.paint_bot_toggle()
-    UI.setAttribute("engineBotToggle", "active", UI_Engine.bot_toggle_visible() and "true" or "false")
+    -- The whole column: Bot showing or hiding moves the rows under it.
+    UI_Engine.paint_side_column()
 end
 
 ---S262: one seat's HUD info cell, "P1  Echo: 7  Mastery: 3  [INIT]". `echo` /
@@ -3042,10 +3143,10 @@ function UI_Engine.update()
     UI.setAttribute("engineReactionToggleBtn", "text", UI_Engine.reaction_toggle_label())
     -- S81 (BOT-f): the same projection-of-State rule for the bot toggle.
     UI.setAttribute("engineBotToggleBtn", "text", UI_Engine.bot_toggle_label())
-    -- S193 (6.9): online with no bot seat, the toggle panel hides.
-    UI_Engine.paint_bot_toggle()
-    -- S95 B2: the manual-play button, the same rule again.
-    UI_Engine.paint_manual_toggle()
+    -- S193 (6.9): online with no bot seat, the toggle panel hides. S95 B2:
+    -- the manual-play button, the same rule again. One paint for both: the
+    -- left column is laid out from the rows it shows.
+    UI_Engine.paint_side_column()
     -- S262: the table cues switch (its setting lives in lua/cues.lua).
     UI.setAttribute("engineCuesToggleBtn", "text", UI_Engine.cues_toggle_label())
 

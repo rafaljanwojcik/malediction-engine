@@ -41,7 +41,7 @@
 --     Combat.lose_relic_on_defeat at the subtraction with what was really lost
 --     (clamped at 0; nothing when 0, nothing when Back for More took the relic
 --     first). It rises where the defeat cue rose, after it.
---   * spells: on_spell_played (channel: light blue, swift: lilac, on each unit
+--   * spells: on_spell_played (channel: light blue, swift: orange, on each unit
 --     target). items: on_item_equipped. relic claim: on_relic_claimed. An
 --     Everkeep Reliquary trade: Cues.relic_taken (phases.lua), a gold glow.
 --   * Echo / Mastery: UI_Engine.update hands each seat's figures to
@@ -109,7 +109,8 @@ do
     C.HUD_STEP = 0.2
     C.HUD_HOLD = 1.6
     C.HUD_MAX_STEPS = 6
-    C.HUD_ECHO_HEX = "7FD0FF"
+    ---Cyan (owner, 2026-12-18: the old light blue 7FD0FF did not read on the HUD).
+    C.HUD_ECHO_HEX = "00E5FF"
     C.HUD_MASTERY_HEX = "FFD24A"
     ---Each seat's line colour: the base Text's XML `color` (lua/ui.lua,
     ---engineP1Info / engineP2Info; a spec pins they are equal).
@@ -139,9 +140,21 @@ do
     C.RED = { 1, 0.15, 0.1 }
     C.GREEN = { 0.2, 0.95, 0.35 }
     C.BLUE = { 0.45, 0.78, 1 }
-    C.LILAC = { 0.86, 0.55, 1 }
+    C.ORANGE = { 1, 0.55, 0.1 }
     C.GOLD = { 1, 0.8, 0.25 }
     C.WHITE = { 1, 1, 1 }
+    ---A unit using a skill (the Skills panel's outline, ui.lua engineSkills
+    ---#9a6acc; a spec pins it). The glow is drawn only while C.SKILL_GLOW.
+    C.SKILL = { 0.60, 0.42, 0.80 }
+    C.SKILL_GLOW = true
+    ---A Seeker's legacy used (the Legacies panel's outline, ui.lua
+    ---engineLegacies #6acc9a; a spec pins it): drawn round the legacy CARD.
+    C.LEGACY = { 0.42, 0.80, 0.60 }
+    ---One legacy use writes several log lines (a reveal, then a discard...):
+    ---the same seat's same legacy within this many seconds is one cue.
+    C.LEGACY_ONCE = 2
+    ---How near its seat's legacy slot a card is looked for first.
+    C.LEGACY_NEAR = 3
 
     C.STYLE = {
         damage = { hex = "ff1a1a", edge = "3a0000", size = 37 },
@@ -149,6 +162,10 @@ do
         crit = { hex = "ffc94a", size = 36 },
         defeated = { hex = "b8b8b8", size = 34 },
         mastery = { hex = "ffd24a", edge = "4a3200", size = 21 },
+        skill = { hex = "c39bff", edge = "2a1640", size = 30 },
+        legacy = { hex = "8ff0c0", edge = "12382a", size = 30 },
+        die = { hex = "ffffff", edge = "202020", size = 37 },
+        bid = { hex = "ffd24a", edge = "4a3200", size = 37 },
     }
 
     -- =========================================================
@@ -173,6 +190,7 @@ do
             where = {}, -- unit id -> where its latest text rose (a defeated unit's place)
             idle_since = nil,
             hud = {}, -- pk -> { label, echo, mastery, suffix, epoch, anim }
+            legacy_seen = {}, -- pk .. "|" .. name -> when its cue last played
         }
     end
     S = fresh(0)
@@ -367,6 +385,44 @@ do
                 points = pts,
                 color = { col[1], col[2], col[3], alpha * (1 - q * q) * (1 - layer * 0.45) },
                 thickness = 0.11 - 0.05 * q,
+            }
+        end
+        return lines
+    end
+
+    ---A card lying flat (the legacy card): three rounded rectangles spreading
+    ---from its edge, just above its face, in the card's local space (no line
+    ---rotation). `w` x `d` is its size on the table, `sc` its scale.
+    ---@return table lines
+    function C.card_glow_lines(w, d, sc, col, alpha, q)
+        local lines = {}
+        if q == nil then
+            return lines
+        end
+        local sx, sy, sz = sc.x or sc[1] or 1, sc.y or sc[2] or 1, sc.z or sc[3] or 1
+        local lift = 0.05 / sy
+        for layer = 0, 2 do
+            local grow = (0.04 + 0.45 * q) * (1 + layer * 0.35)
+            local hw, hd = w / 2 + grow, d / 2 + grow
+            local r = math.min(0.15 + grow * 0.5, hw, hd)
+            local pts = {}
+            local corners = {
+                { hw - r, hd - r, 0 },
+                { -hw + r, hd - r, math.pi / 2 },
+                { -hw + r, -hd + r, math.pi },
+                { hw - r, -hd + r, 3 * math.pi / 2 },
+            }
+            for _, c in ipairs(corners) do
+                for i = 0, 4 do
+                    local a = c[3] + (i / 4) * (math.pi / 2)
+                    pts[#pts + 1] = { (c[1] + math.cos(a) * r) / sx, lift, (c[2] + math.sin(a) * r) / sz }
+                end
+            end
+            pts[#pts + 1] = { pts[1][1], pts[1][2], pts[1][3] }
+            lines[#lines + 1] = {
+                points = pts,
+                color = { col[1], col[2], col[3], alpha * (1 - q * q) * (1 - layer * 0.33) },
+                thickness = 0.1 - 0.05 * q,
             }
         end
         return lines
@@ -574,10 +630,10 @@ do
     end
 
     ---on_spell_played { player_key, card_name, card_type, targets, ... }: a glow
-    ---on each unit target (channel light blue, swift lilac). No unit: nothing.
+    ---on each unit target (channel light blue, swift orange). No unit: nothing.
     function P.on_spell_played(p)
         local out = {}
-        local col = (p.card_type == "channel" and C.BLUE) or (p.card_type == "swift" and C.LILAC) or nil
+        local col = (p.card_type == "channel" and C.BLUE) or (p.card_type == "swift" and C.ORANGE) or nil
         if not col then
             return out
         end
@@ -609,6 +665,60 @@ do
         push(out, glow(uid, C.GOLD, 1))
         local bonus = (Config and Config.RELIC_CLAIM_MASTERY_BONUS) or 10
         push(out, text(uid, C.unit_position(uid), "+" .. tostring(bonus) .. " MASTERY", C.STYLE.mastery))
+        return out
+    end
+
+    ---on_skill_used { unit_id, skill_name, level, targets } (APSkills.use_skill,
+    ---APSkills.use_skill_from_grant, a charge skill in phases.lua): the skill's
+    ---name rising from the user, and (C.SKILL_GLOW) a purple glow on it. It is
+    ---planned before the skill resolves, so its damage numbers come after.
+    function P.on_skill_used(p)
+        local out = {}
+        local uid, name = p.unit_id, p.skill_name
+        if type(uid) ~= "string" or type(name) ~= "string" or name == "" or not units()[uid] then
+            return out
+        end
+        push(out, text(uid, C.unit_position(uid), string.upper(name), C.STYLE.skill))
+        if C.SKILL_GLOW then
+            push(out, glow(uid, C.SKILL, 1))
+        end
+        return out
+    end
+
+    ---die_read { player_key, value, position }: the value read off a seat's d20
+    ---rising from its die. No glow; a 20 or a 1 is a number like any other.
+    function P.die_read(p)
+        local out = {}
+        local v = tonumber(p.value)
+        if type(p.player_key) ~= "string" or not v or type(p.position) ~= "table" then
+            return out
+        end
+        push(out, text("die:" .. p.player_key, p.position, tostring(v), C.STYLE.die))
+        return out
+    end
+
+    ---bid_revealed { bids = { { player_key, value, position } } }: each revealed
+    ---bid card's value (its printed echo cost) rising from it.
+    function P.bid_revealed(p)
+        local out = {}
+        for _, b in ipairs(type(p.bids) == "table" and p.bids or {}) do
+            local v = type(b) == "table" and tonumber(b.value) or nil
+            if v and type(b.player_key) == "string" and type(b.position) == "table" then
+                push(out, text("bid:" .. b.player_key, b.position, tostring(v), C.STYLE.bid))
+            end
+        end
+        return out
+    end
+
+    ---legacy_used { player_key, name, guid, position }: a teal-green outline
+    ---round the seat's legacy card and the legacy's name rising from it.
+    function P.legacy_used(p)
+        local out = {}
+        if type(p.player_key) ~= "string" or type(p.name) ~= "string" or type(p.guid) ~= "string" then
+            return out
+        end
+        push(out, { kind = "glow", shape = "card", guid = p.guid, colour = C.LEGACY, alpha = 1 })
+        push(out, text("legacy:" .. p.player_key, p.position, string.upper(p.name), C.STYLE.legacy))
         return out
     end
 
@@ -746,7 +856,7 @@ do
         end)
         local size = ok and type(b) == "table" and b.size or nil
         if size and tonumber(size.x) and tonumber(size.y) and type(sc) == "table" then
-            g.w, g.h = size.x, size.y
+            g.w, g.h, g.d = size.x, size.y, tonumber(size.z) or size.x
             g.sc = { x = sc.x or sc[1] or 1, y = sc.y or sc[2] or 1, z = sc.z or sc[3] or 1 }
             g.pos0 = pos_of(o)
             return true
@@ -770,7 +880,9 @@ do
                 else
                     local list = frame[g.guid] or {}
                     frame[g.guid] = list
-                    for _, l in ipairs(C.glow_lines(g.w, g.h, g.sc, g.col, g.alpha, q)) do
+                    local drawn = (g.shape == "card") and C.card_glow_lines(g.w, g.d, g.sc, g.col, g.alpha, q)
+                        or C.glow_lines(g.w, g.h, g.sc, g.col, g.alpha, q)
+                    for _, l in ipairs(drawn) do
                         list[#list + 1] = l
                     end
                 end
@@ -1497,6 +1609,7 @@ do
             if c.kind == "glow" and type(c.guid) == "string" then
                 S.glows[#S.glows + 1] = {
                     guid = c.guid,
+                    shape = c.shape,
                     col = c.colour,
                     alpha = tonumber(c.alpha) or 0.5,
                     start = t,
@@ -1566,6 +1679,249 @@ do
     ---@param unit_id string
     function C.relic_taken(unit_id)
         pcall(on_event, "relic_taken", { unit_id = unit_id })
+    end
+
+    -- ---------------------------------------------------------
+    -- dice, bids, legacies: where on the table (read only)
+    -- ---------------------------------------------------------
+
+    local function xyz(v)
+        if type(v) ~= "table" then
+            return nil
+        end
+        local x, y, z = tonumber(v.x or v[1]), tonumber(v.y or v[2]), tonumber(v.z or v[3])
+        if x and y and z then
+            return { x = x, y = y, z = z }
+        end
+        return nil
+    end
+
+    local function all_objects()
+        local ok, all = pcall(getAllObjects)
+        return (ok and type(all) == "table") and all or {}
+    end
+
+    ---Where seat `pk`'s d20 lies: a d20 of its tint on the table (the
+    ---engine's own tint test, Combat / Bridge.get_player_die), else the seat's
+    ---die spot. Never spawns or moves a die.
+    local function die_position(pk)
+        local want_red = pk == "player1"
+        for _, o in ipairs(all_objects()) do
+            local ok, p = pcall(function()
+                if o.name ~= "Die_20" then
+                    return nil
+                end
+                local t = o.getColorTint() or {}
+                local r, g, b = t.r or 0, t.g or 0, t.b or 0
+                local mine = (want_red and r > 0.5 and g < 0.3 and b < 0.3) or (not want_red and b > 0.5 and r < 0.3)
+                if not mine then
+                    return nil
+                end
+                local pos = pos_of(o)
+                if pos and math.abs(pos.x) < 20 then
+                    return pos
+                end
+                return nil
+            end)
+            if ok and p then
+                return p
+            end
+        end
+        local br = rawget(_G, "Bridge")
+        return xyz(type(br) == "table" and type(br.DIE_SPOTS) == "table" and br.DIE_SPOTS[pk] or nil)
+    end
+
+    local function die_cue(pk, value)
+        if C.silent() or (pk ~= "player1" and pk ~= "player2") then
+            return
+        end
+        local v = tonumber(value)
+        if not v or v ~= math.floor(v) then
+            return
+        end
+        C.play(C.plan("die_read", { player_key = pk, value = v, position = die_position(pk) }))
+    end
+
+    C.DIE_DECISIONS = { die_roll = true, setup_bid_tiebreak_roll = true }
+
+    ---A d20 roll the engine reads: State.resolve_decision calls it with the
+    ---decision it resolves and the answer (every human, bot and agent roll is
+    ---a die_roll / setup_bid_tiebreak_roll decision answered with the value).
+    ---Anything else is ignored. Never throws.
+    ---@param decision table
+    ---@param choice any
+    function C.die_read(decision, choice)
+        pcall(function()
+            if type(decision) ~= "table" or not C.DIE_DECISIONS[decision.type] then
+                return
+            end
+            local ctx = type(decision.context) == "table" and decision.context or {}
+            die_cue(ctx.roll_for or decision.player_key, choice)
+        end)
+    end
+
+    ---A d20 value the engine took without a decision (Combat.roll_die with
+    ---Combat._die_override set). Never throws.
+    ---@param pk string
+    ---@param value number
+    function C.die_value(pk, value)
+        pcall(die_cue, pk, value)
+    end
+
+    ---The bid cards turned face up (Bidding._reveal_and_pause, after
+    ---Bridge.reveal_bid_cards): each card's bid value (Bidding._echo_cost, the
+    ---card's printed echo cost) rising from it. Never throws.
+    ---@param entries table { { player_key, card_name } }
+    function C.bids_revealed(entries)
+        pcall(function()
+            if C.silent() or type(entries) ~= "table" then
+                return
+            end
+            local bids = {}
+            local br, bd = rawget(_G, "Bridge"), rawget(_G, "Bidding")
+            for _, e in ipairs(entries) do
+                local pk = type(e) == "table" and e.player_key or nil
+                local obj = type(br) == "table" and type(br._bid_card_objects) == "table" and br._bid_card_objects[pk]
+                    or nil
+                local ok_v, v = false, nil
+                if type(bd) == "table" and type(bd._echo_cost) == "function" and e.card_name ~= nil then
+                    ok_v, v = pcall(bd._echo_cost, e.card_name)
+                end
+                local pos = nil
+                if obj then
+                    local ok_d, dead = pcall(function()
+                        return obj.isDestroyed and obj.isDestroyed()
+                    end)
+                    if not (ok_d and dead) then
+                        pos = pos_of(obj)
+                    end
+                end
+                if ok_v and tonumber(v) and pos then
+                    bids[#bids + 1] = { player_key = pk, value = tonumber(v), position = pos }
+                end
+            end
+            C.play(C.plan("bid_revealed", { bids = bids }))
+        end)
+    end
+
+    local function card_name_of(o)
+        local ok, name = pcall(function()
+            local data = o.getData()
+            if type(data) == "table" and data.CardID and Config and Config.map_card_id then
+                local n = Config.map_card_id(data.CardID, data.CustomDeck)
+                if type(n) == "string" and n ~= "" then
+                    return n
+                end
+            end
+            return o.getName()
+        end)
+        return ok and name or nil
+    end
+
+    ---Seat `pk`'s legacy card on the table: a card named its legacy
+    ---(State.players[pk].legacy_card; setup records the name, not the GUID),
+    ---the one nearest its seat's legacy slot (Setup._asset_positions) when
+    ---there are several. nil when none is found.
+    ---@return string|nil guid, table|nil position
+    function C.legacy_card(pk)
+        local st = rawget(_G, "State")
+        local pl = type(st) == "table" and type(st.players) == "table" and st.players[pk] or nil
+        local name = type(pl) == "table" and pl.legacy_card or nil
+        if type(name) ~= "string" then
+            return nil
+        end
+        local slot = nil
+        local su = rawget(_G, "Setup")
+        if type(su) == "table" and type(su._asset_positions) == "function" then
+            local ok, all = pcall(su._asset_positions)
+            local seat = ok and type(all) == "table" and all[pk == "player2" and "Blue" or "Red"] or nil
+            slot = xyz(type(seat) == "table" and type(seat.legacy) == "table" and seat.legacy.position or nil)
+        end
+        local best, best_d, best_pos = nil, nil, nil
+        for _, o in ipairs(all_objects()) do
+            local ok_t, is_card = pcall(function()
+                return o.type == "Card"
+            end)
+            local pos = ok_t and is_card and pos_of(o) or nil
+            if pos then
+                local d = slot and ((pos.x - slot.x) ^ 2 + (pos.z - slot.z) ^ 2) or 0
+                if (best_d == nil or d < best_d) and card_name_of(o) == name then
+                    local ok_g, g = pcall(function()
+                        return o.getGUID()
+                    end)
+                    if ok_g and type(g) == "string" then
+                        best, best_d, best_pos = g, d, pos
+                    end
+                end
+            end
+        end
+        return best, best_pos
+    end
+
+    ---Seat `pk` used its legacy ability `name`: the card glows, the name rises.
+    ---Once per C.LEGACY_ONCE seconds per seat and name. Nothing when the card
+    ---is not on the table. Never throws.
+    ---@param pk string
+    ---@param name string
+    function C.legacy_used(pk, name)
+        pcall(function()
+            if C.silent() or type(pk) ~= "string" or type(name) ~= "string" then
+                return
+            end
+            local key, t = pk .. "|" .. name, now()
+            local last = S.legacy_seen[key]
+            if last and t - last < C.LEGACY_ONCE and t >= last then
+                return
+            end
+            local guid, pos = C.legacy_card(pk)
+            if not guid then
+                return
+            end
+            S.legacy_seen[key] = t
+            C.play(C.plan("legacy_used", { player_key = pk, name = name, guid = guid, position = pos }))
+        end)
+    end
+
+    ---A legacy's game log line (effects/legacies.lua's one log helper): every
+    ---line starts "<ability>: ". The seat is the one whose legacy holds that
+    ---ability (Legacies.seat_has_legacy_skill); when both do, the one the line
+    ---names (GameLog.seat). A line naming no legacy ability is ignored.
+    ---Never throws.
+    ---@param line string
+    function C.legacy_line(line)
+        pcall(function()
+            if C.silent() or type(line) ~= "string" then
+                return
+            end
+            local name = line:match("^([^:]+): ")
+            local lg = rawget(_G, "Legacies")
+            if not name or type(lg) ~= "table" or type(lg.seat_has_legacy_skill) ~= "function" then
+                return
+            end
+            local seats = {}
+            for _, pk in ipairs({ "player1", "player2" }) do
+                local ok, has = pcall(lg.seat_has_legacy_skill, pk, name)
+                if ok and has then
+                    seats[#seats + 1] = pk
+                end
+            end
+            if #seats == 2 then
+                local gl = rawget(_G, "GameLog")
+                local named = {}
+                for _, pk in ipairs(seats) do
+                    local ok, label = pcall(function()
+                        return gl.seat(pk)
+                    end)
+                    if ok and type(label) == "string" and line:find(label, 1, true) then
+                        named[#named + 1] = pk
+                    end
+                end
+                seats = named
+            end
+            if #seats == 1 then
+                C.legacy_used(seats[1], name)
+            end
+        end)
     end
 
     -- =========================================================
@@ -1682,6 +2038,7 @@ do
         "on_spell_played",
         "on_item_equipped",
         "on_relic_claimed",
+        "on_skill_used",
     }
 
     ---Subscribe (module load; again after an Events.reset). Idempotent. The
