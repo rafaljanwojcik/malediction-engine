@@ -433,7 +433,9 @@ describe("S102 deadly_bargain -- levels, the key and the spare status", function
             end
         end
         assert.is_not_nil(spirit, "the Spirit is on the board")
-        assert.are.equal(18, State.players.player2.echo, "2 echo; the Spirit free")
+        -- S266 (owner ruling 2026-12-18, R-17): the Spirit is PLAYED, so it costs
+        -- its echo -- 2 for Deadly Bargain, 3 for Tragedy of Greed.
+        assert.are.equal(15, State.players.player2.echo, "2 echo for the spell, 3 for the Spirit")
     end)
 
     it("a Seeker card offered in either card slot is declined (the plan names unit cards only)", function()

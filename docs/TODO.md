@@ -140,6 +140,9 @@ wrong by RB p26); the precon sigils question (waits on sigil data).
 (`docs/dev/mod_patches.md`) have no `ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
 proves easy to forget.
 
+**New logo (owner, 2026-12-18).** Redo our logo by mixing the current logo with the spinning Malediction logo
+used on each side of the seeker picking panel.
+
 **README: make it attractive.** Owner, 2026-12-03: a visually stronger front page (banner, badges, screenshots or a
 short clip, clear sections).
 

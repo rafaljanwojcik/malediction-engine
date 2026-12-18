@@ -339,6 +339,8 @@ describe("S28 B1 attachment GUID hand-off", function()
             local ally = unit_from_card("db_ally", "player1", "Astaris Battlemaster", { 4, 1, 4 })
             EffectRegistry.equip_attachment(ally, "Scout's Boots", "boots_guid")
             table.insert(State.players.player1.hand, "Tragedy of Greed")
+            -- S266 (owner ruling 2026-12-18): the Spirit is played, so it costs its echo.
+            State.players.player1.echo = CARD_DB["Tragedy of Greed"].echo_cost
 
             Spells._resolvers["deadly_bargain"](nil, { ally, nil, "Tragedy of Greed" }, "player1")
 

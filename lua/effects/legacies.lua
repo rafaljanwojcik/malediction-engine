@@ -7709,22 +7709,45 @@ Legacies._last_wail_active = false
 -- continuation shape used by Death's Whisper / Call the Fallen / Liastrum
 -- Transmuter above -- this is the same shape, wired to on_lethal_damage's
 -- continuations channel (combat.lua:516-552) instead of on_unit_defeated's.
+---Is `unit` a Spirit ally `player_key` owns (Last Wail's subject)?
+---@param unit table|nil
+---@param player_key string
+---@return boolean
+local function _last_wail_spirit(unit, player_key)
+    if not unit or unit.owner ~= player_key then
+        return false
+    end
+    -- Spirit test (G5): `subtypes` is the real field -- `faction` never
+    -- contains "Spirit" (Fallen/Spirit are subtypes, not factions, so
+    -- string.find(card.faction, "Spirit") was always false). Keep the
+    -- unit.spirit_type fallback (set by Umberland Lantern).
+    local is_spirit = EffectRegistry.card_has_subtype(unit.card_name, "Spirit")
+    if not is_spirit and unit.spirit_type then
+        is_spirit = true
+    end
+    return is_spirit == true
+end
+
+-- S266 (triage #8): TWO DOORS, ONE OFFER PER DEFEAT. The legacy reads
+-- "Whenever a Spirit ally you own is defeated", whatever defeated it:
+--   * on_lethal_damage (below) -- a damage kill whose caller can wait (the
+--     attack paths): offered before the HUD sync and the caller's defeat,
+--     exactly as before S266;
+--   * on_before_defeat (Combat.offer_before_defeat, at the start of
+--     Combat.process_defeat's async arm and of Gift of Flesh) -- every other
+--     defeat: Pact of Demise, Gift of Flesh, Somber Surrender's sacrifice (a
+--     bare health write, so on_lethal_damage never fires), and any damage kill
+--     whose apply_damage was synchronous but whose defeat can wait.
+-- `unit._last_wail_offered` (saved with the unit) marks an offer made for the
+-- defeat now under way: the lethal door sets it, so the defeat that follows is
+-- not asked again; a reload's sweep (flow.lua `_sweep`, an ordinary defeat of a
+-- 0-HP unit) is not asked again either (S68 Q5: a trigger raised and lost is
+-- skipped). The before-defeat door honours the mark only for a unit at 0
+-- health: a unit the mark was left on and that is standing again is asked.
 function Legacies._register_last_wail(player_key)
     Events.on("on_lethal_damage", function(data)
         local unit = State.units[data.target_id]
-        if not unit or unit.owner ~= player_key then
-            return
-        end
-
-        -- Spirit test (G5): `subtypes` is the real field -- `faction` never
-        -- contains "Spirit" (Fallen/Spirit are subtypes, not factions, so
-        -- string.find(card.faction, "Spirit") was always false). Keep the
-        -- unit.spirit_type fallback (set by Umberland Lantern).
-        local is_spirit = EffectRegistry.card_has_subtype(unit.card_name, "Spirit")
-        if not is_spirit and unit.spirit_type then
-            is_spirit = true
-        end
-        if not is_spirit then
+        if not _last_wail_spirit(unit, player_key) then
             return
         end
 
@@ -7733,6 +7756,10 @@ function Legacies._register_last_wail(player_key)
         -- a second Spirit ally). Decline silently -- never touch
         -- data.continuations, so the live sub-activation is undisturbed.
         if Legacies._last_wail_active then
+            return
+        end
+        -- S266: already offered for this defeat (a second lethal hit before it).
+        if unit._last_wail_offered then
             return
         end
 
@@ -7760,192 +7787,8 @@ function Legacies._register_last_wail(player_key)
             return
         end
 
-        local spirit_id = data.target_id
-        local card_name = unit.card_name
-
-        local function run(done)
-            local done_called = false
-            local function done_once()
-                if done_called then
-                    return
-                end
-                done_called = true
-                done()
-            end
-
-            State.enqueue_decision({
-                type = "last_wail",
-                player_key = player_key,
-                context = { unit_id = spirit_id, card_name = card_name, ap = 2 },
-                -- The spirit could vanish between enqueue and promotion (an
-                -- earlier continuation on this same lethal hit resolves
-                -- first and removes it some other way). G1 forbids
-                -- stranding a queued entry: if this drops the entry, it
-                -- must be the one calling done() for it.
-                revalidate = function(_entry)
-                    if not State.units[spirit_id] then
-                        done_once()
-                        return false
-                    end
-                    return true
-                end,
-                on_refused = function()
-                    done_once()
-                end,
-                callback = function(choice)
-                    if not choice or choice.last_wail ~= true then
-                        -- No -- nothing was ever mutated; the death proceeds.
-                        done_once()
-                        return
-                    end
-
-                    local spirit_unit = State.units[spirit_id]
-                    if not spirit_unit then
-                        done_once()
-                        return
-                    end
-
-                    Legacies._last_wail_active = true
-
-                    -- Fix round 1, Finding 1: snapshot who owns the
-                    -- ABOUT-TO-BE-SAVED activation BEFORE begin_sub_activation
-                    -- overwrites State.current_activation into
-                    -- Actions._saved_activation. finish() needs this because
-                    -- the saved activation's OWN unit can die DURING the
-                    -- sub-activation (the spirit's parting shot kills its own
-                    -- attacker) -- at that moment State.current_activation
-                    -- names the SPIRIT, not the saved unit, so combat.lua's
-                    -- _finalize_defeat comparison
-                    -- (current_activation.unit_id == unit_id) never matches
-                    -- and never runs its own "record last_player" bookkeeping
-                    -- for the saved unit. finish() has to pick that up itself
-                    -- when it detects the saved unit is gone (below).
-                    local pre_activation = State.current_activation
-                    local pre_activation_owner = nil
-                    if pre_activation and pre_activation.unit_id then
-                        local pre_unit = State.units[pre_activation.unit_id]
-                        pre_activation_owner = pre_unit and pre_unit.owner
-                    end
-
-                    -- Restore 1 HP so the unit can act, then hand it a 2 AP
-                    -- sub-activation. begin_sub_activation saves whatever
-                    -- State.current_activation currently is (including nil,
-                    -- if the spirit died outside anyone's activation) into
-                    -- Actions._saved_activation.
-                    spirit_unit.health = 1
-                    -- S194: a health write outside Combat.apply_damage. The return
-                    -- to 0 in `finish` below is followed by the defeat's own line.
-                    glog("Last Wail: " .. tostring(card_name) .. " acts once more at 1 health (up to 2 AP)")
-                    local began = Actions.begin_sub_activation(spirit_id, 2, { controlled_by = player_key })
-                    if not began then
-                        -- Unit vanished in this same synchronous frame
-                        -- (should not happen -- just checked above) --
-                        -- bail without leaving the re-entrancy flag stuck.
-                        Legacies._last_wail_active = false
-                        done_once()
-                        return
-                    end
-
-                    table.insert(State.current_activation.granted_actions, {
-                        unit_id = spirit_id,
-                        action = "ap_action",
-                        ap_budget = 2,
-                        -- S133: read by APSkills.grant_refusal (FAQ IHRENIV: an
-                        -- ability that costs AP may be used through Last Wail).
-                        last_wail = true,
-                        -- S151 (owner ruling 2026-11-20, game_rules.md 6.7):
-                        -- "an action that costs up to 2 AP" includes a charge
-                        -- and a shift. ONE action, like Unstoppable Rush.
-                        allow_charge = true,
-                        allow_shift = true,
-                    })
-                    local entry = State.current_activation.granted_actions[#State.current_activation.granted_actions]
-
-                    local finished = false
-                    local function finish()
-                        if finished then
-                            return
-                        end
-                        finished = true
-
-                        -- Actions.end_sub_activation() early-returns false
-                        -- (doing NOTHING) when Actions._saved_activation is
-                        -- nil -- exactly what happens here when the spirit
-                        -- died outside anyone's activation. Restore
-                        -- unconditionally rather than trusting that
-                        -- helper's truthiness, or the sub-activation stays
-                        -- live on current_activation forever.
-                        local saved = Actions._saved_activation
-                        Actions._saved_activation = nil
-
-                        if saved and saved.unit_id and State.units[saved.unit_id] then
-                            State.current_activation = saved
-                        else
-                            -- Fix round 1, Finding 1: the saved activation's
-                            -- own unit died WHILE the sub-activation was live
-                            -- (e.g. the spirit's parting shot killed its own
-                            -- attacker). Restoring it verbatim would leave a
-                            -- PHANTOM activation on State.current_activation:
-                            -- Phases._prompt_action early-returns silently
-                            -- because State.units[saved.unit_id] is nil, and
-                            -- every tail that only checks `if
-                            -- State.current_activation then` (e.g.
-                            -- Phases._action_attack) sees it as still truthy
-                            -- and never falls into its "activation ended,
-                            -- hand off via _action_after_activation" branch --
-                            -- freezing the UI on a turn nobody can resume.
-                            -- Clear it instead, mirroring what combat.lua's
-                            -- _finalize_defeat would have done had
-                            -- current_activation still pointed at this unit
-                            -- the moment it died.
-                            State.current_activation = nil
-                            if saved and State.activation_order and pre_activation_owner then
-                                State.activation_order.last_player = pre_activation_owner
-                            end
-                            -- S69 ADJ-7: the parent's activation ended here
-                            -- without on_activation_end -- end what it
-                            -- started exactly as State.end_activation_if_active
-                            -- does: its activation-scoped records, and the
-                            -- control Entrap the Mind gave it. Nil-guarded:
-                            -- a spec can load this file without spells'
-                            -- abandon (and before S69's fix B it did not exist).
-                            if Spells and Spells.abandon_activation_effects then
-                                Spells.abandon_activation_effects()
-                            end
-                            Legacies.restore_entrap_on_abandon()
-                        end
-
-                        -- Health back to 0 so the caller's own
-                        -- check_defeat/process_defeat (run after this
-                        -- decision's done() resumes the on_lethal_damage
-                        -- drain) processes the death normally.
-                        local su = State.units[spirit_id]
-                        if su then
-                            su.health = 0
-                        end
-
-                        Legacies._last_wail_active = false
-                        done_once()
-                    end
-
-                    -- _run_granted_ap_action (phases.lua) already provides
-                    -- the full sub-activation UI (attack-target buttons,
-                    -- drag-to-move, the affordable-skills panel, an End
-                    -- button) and treats the grant as ONE action whose cost
-                    -- fits the budget -- exactly "an action that costs up
-                    -- to 2 AP". Routing the spirit's parting shot through
-                    -- the same execute_granted_ap_action path Unstoppable
-                    -- Rush uses (rather than a hand-rolled attack) is what
-                    -- lets the normal post-hit chain (on_attack_resolved,
-                    -- defeat processing) apply to it uniformly.
-                    Phases._run_granted_ap_action(entry, finish)
-                end,
-            })
-        end
-
-        -- data.continuations is guaranteed non-nil here -- the early return
-        -- above already handled the nil case (Finding 3).
-        table.insert(data.continuations, run)
+        unit._last_wail_offered = true
+        table.insert(data.continuations, Legacies._last_wail_run(player_key, data.target_id, unit.card_name))
     end, {
         source_id = "legacy:last_wail:" .. player_key,
         owner = player_key,
@@ -7958,6 +7801,230 @@ function Legacies._register_last_wail(player_key)
         -- bearer at 1 HP so on_lethal_damage never fires.
         priority = 2,
     })
+
+    -- S266: the second door -- every defeat the lethal door did not offer.
+    Events.on("on_before_defeat", function(data)
+        local unit = State.units[data.unit_id]
+        if not _last_wail_spirit(unit, player_key) then
+            return
+        end
+        if Legacies._last_wail_active then
+            return
+        end
+        if unit._last_wail_offered and (tonumber(unit.health) or 0) <= 0 then
+            return
+        end
+        unit._last_wail_offered = true
+        table.insert(data.continuations, Legacies._last_wail_run(player_key, data.unit_id, unit.card_name))
+    end, {
+        source_id = "legacy:last_wail:" .. player_key,
+        owner = player_key,
+        priority = 2,
+    })
+end
+
+---S266: Last Wail's offer and the spirit's action, as one `function(done)`
+---continuation (the G2 shape) for either door. `done` runs once the player
+---declines, or once the spirit's action ends (its health then 0 when the door
+---found it at 0 -- a damage kill -- so the caller's defeat goes on).
+---@param player_key string
+---@param spirit_id string
+---@param card_name string
+---@return fun(done: fun())
+function Legacies._last_wail_run(player_key, spirit_id, card_name)
+    local function run(done)
+        local done_called = false
+        local function done_once()
+            if done_called then
+                return
+            end
+            done_called = true
+            done()
+        end
+
+        State.enqueue_decision({
+            type = "last_wail",
+            player_key = player_key,
+            context = { unit_id = spirit_id, card_name = card_name, ap = 2 },
+            -- The spirit could vanish between enqueue and promotion (an
+            -- earlier continuation on this same lethal hit resolves
+            -- first and removes it some other way). G1 forbids
+            -- stranding a queued entry: if this drops the entry, it
+            -- must be the one calling done() for it.
+            revalidate = function(_entry)
+                if not State.units[spirit_id] then
+                    done_once()
+                    return false
+                end
+                return true
+            end,
+            on_refused = function()
+                done_once()
+            end,
+            callback = function(choice)
+                if not choice or choice.last_wail ~= true then
+                    -- No -- nothing was ever mutated; the death proceeds.
+                    done_once()
+                    return
+                end
+
+                local spirit_unit = State.units[spirit_id]
+                -- S266: a second offer promoted while another Last Wail is
+                -- live (two defeats queued at once) cannot open a second
+                -- sub-activation over the single saved slot: it lapses.
+                if not spirit_unit or Legacies._last_wail_active then
+                    done_once()
+                    return
+                end
+
+                Legacies._last_wail_active = true
+
+                -- Fix round 1, Finding 1: snapshot who owns the
+                -- ABOUT-TO-BE-SAVED activation BEFORE begin_sub_activation
+                -- overwrites State.current_activation into
+                -- Actions._saved_activation. finish() needs this because
+                -- the saved activation's OWN unit can die DURING the
+                -- sub-activation (the spirit's parting shot kills its own
+                -- attacker) -- at that moment State.current_activation
+                -- names the SPIRIT, not the saved unit, so combat.lua's
+                -- _finalize_defeat comparison
+                -- (current_activation.unit_id == unit_id) never matches
+                -- and never runs its own "record last_player" bookkeeping
+                -- for the saved unit. finish() has to pick that up itself
+                -- when it detects the saved unit is gone (below).
+                local pre_activation = State.current_activation
+                local pre_activation_owner = nil
+                if pre_activation and pre_activation.unit_id then
+                    local pre_unit = State.units[pre_activation.unit_id]
+                    pre_activation_owner = pre_unit and pre_unit.owner
+                end
+
+                -- Restore 1 HP so the unit can act, then hand it a 2 AP
+                -- sub-activation. begin_sub_activation saves whatever
+                -- State.current_activation currently is (including nil,
+                -- if the spirit died outside anyone's activation) into
+                -- Actions._saved_activation.
+                -- S266: only a unit at 0 (a damage kill) is lifted to 1; a
+                -- unit defeated standing (Pact of Demise, Gift of Flesh)
+                -- acts at the health it has.
+                local was_down = (tonumber(spirit_unit.health) or 0) <= 0
+                if was_down then
+                    spirit_unit.health = 1
+                    -- S194: a health write outside Combat.apply_damage. The return
+                    -- to 0 in `finish` below is followed by the defeat's own line.
+                    glog("Last Wail: " .. tostring(card_name) .. " acts once more at 1 health (up to 2 AP)")
+                else
+                    glog("Last Wail: " .. tostring(card_name) .. " acts once more before it is removed (up to 2 AP)")
+                end
+                local began = Actions.begin_sub_activation(spirit_id, 2, { controlled_by = player_key })
+                if not began then
+                    -- Unit vanished in this same synchronous frame
+                    -- (should not happen -- just checked above) --
+                    -- bail without leaving the re-entrancy flag stuck.
+                    Legacies._last_wail_active = false
+                    done_once()
+                    return
+                end
+
+                table.insert(State.current_activation.granted_actions, {
+                    unit_id = spirit_id,
+                    action = "ap_action",
+                    ap_budget = 2,
+                    -- S133: read by APSkills.grant_refusal (FAQ IHRENIV: an
+                    -- ability that costs AP may be used through Last Wail).
+                    last_wail = true,
+                    -- S151 (owner ruling 2026-11-20, game_rules.md 6.7):
+                    -- "an action that costs up to 2 AP" includes a charge
+                    -- and a shift. ONE action, like Unstoppable Rush.
+                    allow_charge = true,
+                    allow_shift = true,
+                })
+                local entry = State.current_activation.granted_actions[#State.current_activation.granted_actions]
+
+                local finished = false
+                local function finish()
+                    if finished then
+                        return
+                    end
+                    finished = true
+
+                    -- Actions.end_sub_activation() early-returns false
+                    -- (doing NOTHING) when Actions._saved_activation is
+                    -- nil -- exactly what happens here when the spirit
+                    -- died outside anyone's activation. Restore
+                    -- unconditionally rather than trusting that
+                    -- helper's truthiness, or the sub-activation stays
+                    -- live on current_activation forever.
+                    local saved = Actions._saved_activation
+                    Actions._saved_activation = nil
+
+                    if saved and saved.unit_id and State.units[saved.unit_id] then
+                        State.current_activation = saved
+                    else
+                        -- Fix round 1, Finding 1: the saved activation's
+                        -- own unit died WHILE the sub-activation was live
+                        -- (e.g. the spirit's parting shot killed its own
+                        -- attacker). Restoring it verbatim would leave a
+                        -- PHANTOM activation on State.current_activation:
+                        -- Phases._prompt_action early-returns silently
+                        -- because State.units[saved.unit_id] is nil, and
+                        -- every tail that only checks `if
+                        -- State.current_activation then` (e.g.
+                        -- Phases._action_attack) sees it as still truthy
+                        -- and never falls into its "activation ended,
+                        -- hand off via _action_after_activation" branch --
+                        -- freezing the UI on a turn nobody can resume.
+                        -- Clear it instead, mirroring what combat.lua's
+                        -- _finalize_defeat would have done had
+                        -- current_activation still pointed at this unit
+                        -- the moment it died.
+                        State.current_activation = nil
+                        if saved and State.activation_order and pre_activation_owner then
+                            State.activation_order.last_player = pre_activation_owner
+                        end
+                        -- S69 ADJ-7: the parent's activation ended here
+                        -- without on_activation_end -- end what it
+                        -- started exactly as State.end_activation_if_active
+                        -- does: its activation-scoped records, and the
+                        -- control Entrap the Mind gave it. Nil-guarded:
+                        -- a spec can load this file without spells'
+                        -- abandon (and before S69's fix B it did not exist).
+                        if Spells and Spells.abandon_activation_effects then
+                            Spells.abandon_activation_effects()
+                        end
+                        Legacies.restore_entrap_on_abandon()
+                    end
+
+                    -- Health back to 0 so the caller's own
+                    -- check_defeat/process_defeat (run after this
+                    -- decision's done() resumes the on_lethal_damage
+                    -- drain) processes the death normally.
+                    -- S266: a unit defeated standing keeps its health; its
+                    -- defeat goes on all the same.
+                    local su = State.units[spirit_id]
+                    if su and was_down then
+                        su.health = 0
+                    end
+
+                    Legacies._last_wail_active = false
+                    done_once()
+                end
+
+                -- _run_granted_ap_action (phases.lua) already provides
+                -- the full sub-activation UI (attack-target buttons,
+                -- drag-to-move, the affordable-skills panel, an End
+                -- button) and treats the grant as ONE action whose cost
+                -- fits the budget -- exactly "an action that costs up
+                -- to 2 AP". Routing the spirit's parting shot through
+                -- the same execute_granted_ap_action path Unstoppable
+                -- Rush uses (rather than a hand-rolled attack) is what
+                -- lets the normal post-hit chain (on_attack_resolved,
+                -- defeat processing) apply to it uniformly.
+                Phases._run_granted_ap_action(entry, finish)
+            end,
+        })
+    end
+    return run
 end
 Legacies._handlers["Last Wail"] = Legacies._register_last_wail
 

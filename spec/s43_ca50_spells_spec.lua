@@ -709,7 +709,13 @@ describe("S43 CA-50: an item event says WHY the item moved", function()
             assert.is_not_nil(spirit, "PRECONDITION: the Spirit was deployed")
             assert.are.same({ ITEM }, State.units[spirit].attachments, "PRECONDITION: it inherited the kit")
 
-            assert.are.equal(28, State.players.player1.echo, "Deadly Bargain costs 2 and the kit was transferred")
+            -- S266 (owner ruling 2026-12-18, R-17): the Spirit is PLAYED and
+            -- costs its own echo too -- 30 - 2 - the Spirit's cost.
+            assert.are.equal(
+                28 - CARD_DB[SPIRIT_CARD].echo_cost,
+                State.players.player1.echo,
+                "Deadly Bargain costs 2, the Spirit its echo, and the kit was transferred"
+            )
             assert.are.equal(0, #raises, "a transfer is not a play")
             assert.are.same({}, State.players.player1.hand, "nothing was drawn")
         end)

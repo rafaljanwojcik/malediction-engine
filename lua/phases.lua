@@ -9750,6 +9750,29 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 else
                     pile = Phases._card_name_pile(slot, owner, source)
                 end
+                -- S266 (Deadly Bargain, triage #2): `also_names` -- a function of
+                -- the answers so far naming cards an EARLIER slot of this same
+                -- cast puts into this pile before the resolver reads it (slot 2
+                -- returns a unit from the discard to the hand; slot 3 plays a
+                -- Spirit from the hand). The resolver applies the clauses in
+                -- order, so the name is in the pile by then. A faulted or
+                -- non-table answer adds nothing. Never written into the pile
+                -- itself: a copy.
+                if slot.also_names ~= nil and source ~= "peek" then
+                    local extra, extra_faulted = resolve_field(slot.also_names)
+                    if not extra_faulted and type(extra) == "table" and #extra > 0 then
+                        local merged = {}
+                        for k, name in ipairs(pile) do
+                            merged[k] = name
+                        end
+                        for _, name in ipairs(extra) do
+                            if type(name) == "string" and name ~= "" then
+                                table.insert(merged, name)
+                            end
+                        end
+                        pile = merged
+                    end
+                end
                 local seen = {}
                 options = {}
                 for _, name in ipairs(pile) do

@@ -70,6 +70,24 @@ local function _rank_value(card_name)
     return (card and _RANK_ORDER[card.rank]) or 1
 end
 
+---Could Pact of Demise take `enemy_id` with `ally_id`: engaged with each other,
+---and the enemy's rank the same or lower (the resolver's two board clauses,
+---through `_rank_value`, so slot 1, slot 2 and the resolver cannot disagree).
+---@param ally_id string
+---@param enemy_id string
+---@return boolean
+local function _pact_pair_ok(ally_id, enemy_id)
+    local ally = State.units[ally_id]
+    local enemy = State.units[enemy_id]
+    if not ally or not enemy then
+        return false
+    end
+    if Engagement and not Engagement.is_engaged_with(ally_id, enemy_id) then
+        return false
+    end
+    return _rank_value(enemy.card_name) <= _rank_value(ally.card_name)
+end
+
 ---Does this unit carry at least one NON-RELIC attachment?
 ---
 ---The predicate half of Rebounding Throw's slot 1, spelled with the same
@@ -2109,6 +2127,23 @@ Spells.DEFINITIONS = {
                 -- printed exclusion is on the ALLY only.
                 card_type_exclude = "seeker",
                 prompt = "Pact of Demise -- which ally is sacrificed?",
+                -- S266 (triage #16): only an ally slot 2 could pair -- engaged
+                -- with an enemy (a unit the caster does not own) of the same rank
+                -- or lower. With none, the walk refuses "No valid targets" before
+                -- anything is spent: that is how a target spell is uncastable.
+                candidate_filter = function(unit_id, _answers, _per_slot, pk)
+                    local ally = State.units[unit_id]
+                    if not ally then
+                        return false
+                    end
+                    local seat = pk or ally.owner
+                    for eid, e in pairs(State.units) do
+                        if eid ~= unit_id and e.owner ~= seat and not e._defeating and _pact_pair_ok(unit_id, eid) then
+                            return true
+                        end
+                    end
+                    return false, "engaged with no enemy of the same rank or lower"
+                end,
             },
             {
                 kind = "unit",
@@ -2128,15 +2163,10 @@ Spells.DEFINITIONS = {
                 -- resolver then silently refuses at full echo.
                 candidate_filter = function(unit_id, answers)
                     local ally_id = answers and answers[1]
-                    local ally = ally_id and State.units[ally_id]
-                    local enemy = State.units[unit_id]
-                    if not ally or not enemy then
+                    if not ally_id then
                         return false
                     end
-                    if Engagement and not Engagement.is_engaged_with(ally_id, unit_id) then
-                        return false
-                    end
-                    return _rank_value(enemy.card_name) <= _rank_value(ally.card_name)
+                    return _pact_pair_ok(ally_id, unit_id)
                 end,
             },
         },
@@ -2713,16 +2743,44 @@ Spells.DEFINITIONS = {
                 decline_skips = true,
                 skip_value = "",
                 prompt = "Deadly Bargain -- deploy a Spirit in its place? (Cancel = skip)",
+                -- S266 (triage #2): "If you do, you may return one unit from
+                -- your discard to your hand. You may play one Spirit unit" --
+                -- in sequence, so the unit slot 2 returns is in the hand by
+                -- now and may be the Spirit (the resolver returns it first).
+                also_names = function(answers)
+                    local back = answers and answers[2]
+                    if type(back) == "string" and back ~= "" then
+                        return { back }
+                    end
+                    return {}
+                end,
                 -- unit/seeker + the Spirit SUBTYPE (never the faction string --
                 -- the Back for More lesson). Also excludes the cast card
                 -- itself, a channel (B-R3 class, verified in spec).
-                card_filter = function(card)
-                    return card ~= nil
-                        and (card.card_type == "unit" or card.card_type == "seeker")
-                        and EffectRegistry.card_has_subtype(card, "Spirit")
+                -- S266 (owner ruling 2026-12-18): PLUS echo affordability after
+                -- the spell's own cost, as Answer the Call's slot 1 -- the
+                -- resolver charges the Spirit's echo.
+                card_filter = function(card, name, _answers, _per_slot, pk)
+                    if
+                        card == nil
+                        or (card.card_type ~= "unit" and card.card_type ~= "seeker")
+                        or not EffectRegistry.card_has_subtype(card, "Spirit")
+                    then
+                        return false
+                    end
+                    return _hand_unit_affordable(pk, "Deadly Bargain", card, name)
                 end,
             },
         },
+        -- S266: the Spirit's echo, reserved at the payment seam (the Answer the
+        -- Call / Dimension Breach `echo_reserve`), read from slot 3.
+        echo_reserve = function(targets)
+            local card = targets and type(targets[3]) == "string" and CARD_DB and CARD_DB[targets[3]]
+            if card and (card.card_type == "unit" or card.card_type == "seeker") then
+                return card.echo_cost or 0
+            end
+            return 0
+        end,
     },
     -- "As an enemy is defeated, play a Fallen unit from your discard pile and
     -- deploy it in the defeated enemy's place. The deployed unit equips any
@@ -7042,59 +7100,84 @@ _resolvers["gift_of_flesh"] = function(_def, targets, player_key, resolver_done)
         return
     end
 
-    local opponent = (player_key == "player1") and "player2" or "player1"
-
-    -- S121: "the mastery they would normally gain for defeating that unit" is
-    -- July 2026 rulebook p16's "mastery equal to the defeated unit's cost" --
-    -- no attachment term (Combat.defeat_mastery).
-    local mastery = (Combat and Combat.defeat_mastery) and Combat.defeat_mastery(unit.card_name) or 0
-    local half_mastery = math.floor(mastery / 2)
-
-    -- Fire defeat event (for triggers). S113: with a continuations list and
-    -- DRAINED before the removal, exactly as Combat.process_defeat does. The
-    -- bare fire let every on_unit_defeated handler take its sync fallback, so a
-    -- prompt it queued (Chaotic Impulse's "play the revealed spell") surfaced
-    -- only after this resolver had removed the unit and -- when the caster ate
-    -- the ACTIVE unit -- ended the activation: the prompt offered Play and the
-    -- answer was refused "(the activation ended)", the revealed spell lost.
-    -- S220: "It is defeated" -- an Everlasting Heart carrier's card returns to
-    -- its owner's hand (Combat.heart_returns_to_hand), decided now, at the defeat.
-    local to_hand = (Combat and Combat.heart_returns_to_hand and Combat.heart_returns_to_hand(unit)) or false
-    local defeat_payload = {
-        unit_id = ally_id,
-        killer_id = nil,
-        owner = unit.owner,
-        card_name = unit.card_name,
-        source = "gift_of_flesh",
-        returns_to_hand = to_hand or nil,
-        continuations = {},
-    }
-    -- Read NOW: a continuation can suspend the drain past the replay's frame.
+    -- S266: "It is defeated" -- Last Wail's "before removing it from the
+    -- battlefield" comes first (Combat.offer_before_defeat); the rest of the
+    -- defeat runs once that drain ends, or inline when nothing was offered.
+    -- Read NOW: the door below can suspend past the replay's frame.
     local replaying = Spells.is_replaying()
-    -- S117: "It is defeated" -- while the drain below runs the unit is, by the
-    -- rules, already off the battlefield (game_rules.md section 11), so no
-    -- spell target list may offer it (Phases._get_valid_spell_targets). A
-    -- module-local mark, not State: a reload mid-drain loses the drain anyway.
-    Spells._leaving[ally_id] = true
-    Events.fire_ordered("on_unit_defeated", defeat_payload)
-    Events.drain_continuations(defeat_payload.continuations, function()
-        Spells._leaving[ally_id] = nil
-        Spells._gift_of_flesh_finish(ally_id, unit, to_hand)
-
-        -- Award half mastery to opponent
-        State.players[opponent].mastery = State.players[opponent].mastery + half_mastery
-
-        -- Caster gains half as echo
-        -- "You gain echo equal to that amount": a PLAYER-level clause, not repeated
-        -- by a replay (S73 F2; Spells.is_replaying). The opponent's mastery above
-        -- stays: it is the defeated unit's own reward ("instead" of the usual one).
-        if not replaying then
-            State.players[player_key].echo = State.players[player_key].echo + half_mastery
+    -- The defeat proper, run inline or once the door's drain ends. An inner
+    -- closure (not a sibling function) so this resolver's echo clause stays in
+    -- its own body -- spec/s73_f2_fixes_spec.lua F-A reads it there.
+    local function defeat()
+        if Combat and Combat._before_defeat_done then
+            Combat._before_defeat_done[ally_id] = nil
         end
-        if resolver_done then
-            resolver_done()
+        local opponent = (player_key == "player1") and "player2" or "player1"
+
+        -- S121: "the mastery they would normally gain for defeating that unit" is
+        -- July 2026 rulebook p16's "mastery equal to the defeated unit's cost" --
+        -- no attachment term (Combat.defeat_mastery).
+        local mastery = (Combat and Combat.defeat_mastery) and Combat.defeat_mastery(unit.card_name) or 0
+        local half_mastery = math.floor(mastery / 2)
+
+        -- Fire defeat event (for triggers). S113: with a continuations list and
+        -- DRAINED before the removal, exactly as Combat.process_defeat does. The
+        -- bare fire let every on_unit_defeated handler take its sync fallback, so a
+        -- prompt it queued (Chaotic Impulse's "play the revealed spell") surfaced
+        -- only after this resolver had removed the unit and -- when the caster ate
+        -- the ACTIVE unit -- ended the activation: the prompt offered Play and the
+        -- answer was refused "(the activation ended)", the revealed spell lost.
+        -- S220: "It is defeated" -- an Everlasting Heart carrier's card returns to
+        -- its owner's hand (Combat.heart_returns_to_hand), decided now, at the defeat.
+        local to_hand = (Combat and Combat.heart_returns_to_hand and Combat.heart_returns_to_hand(unit)) or false
+        local defeat_payload = {
+            unit_id = ally_id,
+            killer_id = nil,
+            owner = unit.owner,
+            card_name = unit.card_name,
+            source = "gift_of_flesh",
+            returns_to_hand = to_hand or nil,
+            continuations = {},
+        }
+        -- S117: "It is defeated" -- while the drain below runs the unit is, by the
+        -- rules, already off the battlefield (game_rules.md section 11), so no
+        -- spell target list may offer it (Phases._get_valid_spell_targets). A
+        -- module-local mark, not State: a reload mid-drain loses the drain anyway.
+        Spells._leaving[ally_id] = true
+        Events.fire_ordered("on_unit_defeated", defeat_payload)
+        Events.drain_continuations(defeat_payload.continuations, function()
+            Spells._leaving[ally_id] = nil
+            Spells._gift_of_flesh_finish(ally_id, unit, to_hand)
+
+            -- Award half mastery to opponent
+            State.players[opponent].mastery = State.players[opponent].mastery + half_mastery
+
+            -- Caster gains half as echo
+            -- "You gain echo equal to that amount": a PLAYER-level clause, not repeated
+            -- by a replay (S73 F2; Spells.is_replaying). The opponent's mastery above
+            -- stays: it is the defeated unit's own reward ("instead" of the usual one).
+            if not replaying then
+                State.players[player_key].echo = State.players[player_key].echo + half_mastery
+            end
+            if resolver_done then
+                resolver_done()
+            end
+        end, "on_unit_defeated")
+    end
+
+    if Combat and Combat.offer_before_defeat then
+        local asked = Combat.offer_before_defeat(ally_id, nil, function()
+            if State.units[ally_id] then
+                defeat()
+            elseif resolver_done then
+                resolver_done()
+            end
+        end)
+        if asked then
+            return true
         end
-    end, "on_unit_defeated")
+    end
+    defeat()
     return true
 end
 
@@ -8985,10 +9068,31 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
                 break
             end
         end
+        -- S266 (OWNER RULING 2026-12-18, closes R-17): "You may PLAY one Spirit
+        -- unit" -- played, so it costs its echo, as Answer the Call and
+        -- Dimension Breach charge for "play". The slot offers only a Spirit
+        -- the seat can afford after the spell; a scripted array naming one it
+        -- cannot is refused here, loud, the Answer the Call shape. The banish
+        -- and the return have resolved; the kit takes the no-Spirit exit.
+        local unit_cost = spirit_data.echo_cost or 0
+        local echo_now = State.players[player_key].echo or 0
+        if found_idx and echo_now < unit_cost then
+            printToAll(
+                "[Deadly Bargain] "
+                    .. tostring(spirit_card)
+                    .. " costs "
+                    .. tostring(unit_cost)
+                    .. " echo and only "
+                    .. tostring(echo_now)
+                    .. " remains -- nothing is deployed in the ally's place.",
+                _REFUSE_COLOR
+            )
+            found_idx = nil
+        end
         if found_idx then
             table.remove(hand, found_idx)
-            local new_id =
-                Spells._deploy_unit(player_key, spirit_card, snap_position, { free = true, card_source = "hand" })
+            State.players[player_key].echo = echo_now - unit_cost
+            local new_id = Spells._deploy_unit(player_key, spirit_card, snap_position, { card_source = "hand" })
             -- Transfer snapshotted attachments, bindings and cards included.
             -- ⚠️ A Spirit is usually a BASIC unit (one item slot) while the
             -- banished ally may be an elite with Man-at-Arms carrying two, so

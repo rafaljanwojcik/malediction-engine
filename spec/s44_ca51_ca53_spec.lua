@@ -526,7 +526,8 @@ describe("S44 CA-51 / CA-53: no kit and no relic leaves the game silently", func
             -- play -- the case the old comment called deliberate. R-S44-2
             -- overrides it: what the Spirit does not take is destroyed.
             --
-            -- ARITHMETIC. 30 - 2 cast + 2 for the refused Charm = 30.
+            -- ARITHMETIC. 30 - 2 cast - the Spirit's echo (S266) + 2 for the
+            -- refused Charm.
             local ally = two_item_ally()
 
             cast("Deadly Bargain", { ally, "", SPIRIT_CARD }, { SPIRIT_CARD })
@@ -551,7 +552,12 @@ describe("S44 CA-51 / CA-53: no kit and no relic leaves the game silently", func
                 "only the refused card is walked to the discard pile"
             )
             assert.are.equal(0, #raises, "the transfer is not a play and the destroy offers no draw")
-            assert.are.equal(30, State.players.player1.echo, "30 - 2 cast + 2 for the refused Charm")
+            -- S266 (owner ruling 2026-12-18, R-17): minus the Spirit's own echo.
+            assert.are.equal(
+                30 - CARD_DB[SPIRIT_CARD].echo_cost,
+                State.players.player1.echo,
+                "30 - 2 cast - the Spirit + 2 for the refused Charm"
+            )
         end)
 
         it("🔴 R-S44-6: a relic no Spirit receives goes to the RELIC DECK, not out of the game", function()

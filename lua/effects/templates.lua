@@ -5140,6 +5140,19 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 3,
         })
+        -- S266 (OWNER RULING 2026-12-18, triage #18): Dash -- "During this
+        -- unit's activation, it may perform a free move." -- gained DURING the
+        -- bearer's own activation (a relic exchange handing it Boots of
+        -- Celerity) is usable in that activation. The flag only goes up; a
+        -- Dash already used this activation stays used (`dash_used`), so
+        -- losing and regaining the item gives no second free move. Dash only:
+        -- the other set_flag trigger (Single Minded) is not covered by the ruling.
+        if def.effect == "set_flag" and def.flag == "dash_available" then
+            local act = State.current_activation
+            if act and act.unit_id == effect.unit_id then
+                act.dash_available = true
+            end
+        end
     elseif def.type == "on_activate_aura" then
         -- Owned by the AURA SOURCE's seat (S71: a queued Fumes / Dire hit or
         -- Bestow Regeneration heal is that seat's trigger, one per emitter).

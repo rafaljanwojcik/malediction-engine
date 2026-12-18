@@ -1250,6 +1250,9 @@ do
         AgentView = {
             J = "redacted",
             _dsrc = "public",
+            -- S267: the grant sources the engine announced (on_free_action_granted) and the damage dealt this round
+            _free_src = "public",
+            _hits = "public",
             _l = "public",
             _named_cast = "redacted",
             _prevent_hooked = "public",

@@ -373,7 +373,11 @@ describe("S204 fix F1 -- the cast's own hand cards are never its discount's disc
     end)
 
     it("F1-7. Deadly Bargain: a skippable Spirit slot reserves nothing until it is answered", function()
-        board(0)
+        -- S266 (owner ruling 2026-12-18, R-17): the Spirit now costs its echo
+        -- (3 for Umberland Shade, reserved at the seam), so the seat holds
+        -- exactly that: the spell itself must still come down to 0 through
+        -- Syphon's discard for the cast to go through.
+        board(3)
         State.players.player1.hand = { DBARG, SPIRIT }
         assert.are.equal(0, Spells.catalyst_min_cost("player1", 2, DBARG), "the Spirit may be left in hand")
         local seen = recorder()
