@@ -10821,6 +10821,14 @@ do
             local fp = Bot.piece_footprint(st.guid)
             if fp and fp.origin and fp.polygons then
                 st.fp = fp
+                -- S263: the pieces lying on the mat unrecorded, probed ONCE
+                -- per search (a probe is a raycast sweep) and handed to every
+                -- validator call of it. Empty in a game without strays, which
+                -- is then judged exactly as before.
+                if Placement and Placement.stray_obstacles then
+                    st.strays = Placement.stray_obstacles(st.guid)
+                    st.vopts = { guid = st.guid, strays = st.strays }
+                end
                 st.stage = "coarse"
             else
                 st.done = true
@@ -10918,7 +10926,10 @@ do
             local function legal(x, z)
                 spent = spent + 1
                 local ok, yes = pcall(function()
-                    return Placement.validate_terrain_placement(Geometry.transform_footprint(st.fp, { x, z }, c.yaw))
+                    return Placement.validate_terrain_placement(
+                        Geometry.transform_footprint(st.fp, { x, z }, c.yaw),
+                        st.vopts
+                    )
                 end)
                 return ok and yes == true
             end
@@ -10979,9 +10990,19 @@ do
     end
 
     ---The signature a finished driver search must match to be reused: the
-    ---piece, the placement, and how much terrain is down.
+    ---piece, the placement, and how much terrain is down. S263: and the strays
+    ---(pieces on the mat the records do not hold, and a foreign pending drop),
+    ---by guid, rounded position and yaw -- read without a probe, so it costs
+    ---a few position reads a tick. "" without strays: the old signature.
     local function _search_sig(guid)
-        return tostring(guid) .. ":" .. #(State.terrain_pieces or {})
+        local strays = ""
+        if Placement and Placement.stray_signature then
+            strays = Placement.stray_signature(guid)
+        end
+        if strays == "" then
+            return tostring(guid) .. ":" .. #(State.terrain_pieces or {})
+        end
+        return tostring(guid) .. ":" .. #(State.terrain_pieces or {}) .. ":" .. strays
     end
 
     ---S85 fix round 2 (BOT3-y): drive the terrain search for the bot's
@@ -10998,6 +11019,13 @@ do
         local st = Bot._terrain_search
         local sig = _search_sig(guid)
         if not (st and st.sig == sig and st.placement == State.placement) then
+            -- S263 (owner decision): a new search starts with the mat swept
+            -- (never the bot's own piece); a piece still gliding home is read
+            -- where it lies, and its arrival changes the signature again.
+            if Placement and Placement._sweep_in_terrain_stage then
+                Placement._sweep_in_terrain_stage(guid)
+                sig = _search_sig(guid)
+            end
             st = Bot.terrain_search_begin(guid, Bot.TERRAIN_KEEP)
             Bot._setup_search_purpose(st, item.pk)
             st.sig = sig
@@ -13198,6 +13226,11 @@ do
         if not obj then
             Bot._last_carry = { guid = guid, pk = pk, outcome = "destroyed" }
             return false
+        end
+        -- S263 (owner decision): a terrain carry starts with the mat swept
+        -- (never the carried piece). Not for a husk.
+        if Placement and Placement._find_tray_entry and Placement._find_tray_entry(guid) then
+            pcall(Placement._sweep_in_terrain_stage, guid)
         end
         local y, rot_y = Bot.CARRY_MIN_Y, nil
         pcall(function()
