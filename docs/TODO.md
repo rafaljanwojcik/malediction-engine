@@ -105,6 +105,12 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Bots and the Hard opponent build their own decks (owner's idea, 2026-12-18).** Today every bot and the
+  agent play the standard box deck. Players' winning lists differ a lot from it: Griza's strength is mixing her two
+  factions (the list that went 4-0 at a December 2026 tournament keeps Brighthold Custodian, Tragedy of Greed, Rush
+  of Salvation and Pact of Demise and replaces the rest with Dead-at-Arms, Mashr, Valcarist Priest, Masarin
+  Deathsinger, Stitched Corpse, Drown in Oblivion, Unmake and others). Deck lists and inclusion rates per seeker
+  are on maledictionstats.app.
 - **2v2 Clash (owner's idea, 2026-12-14).** Teams of two in these line-ups: four humans; two humans against two
   bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
 - **Lessons: not taught yet.** Line of sight, critical rolls (20 and 1), reinforcing beside your own units, a

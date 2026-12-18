@@ -186,7 +186,7 @@ TOOLS = [
         "name": "deck",
         "title": "Your deck",
         "description": "Your own remaining deck as a sorted list with counts (the order is never shown); side "
-        "'enemy': the enemy Seeker's standard deck list as printed (not what is left; not for a custom deck).",
+        "'enemy': its standard list's copies still to come, its discard and banish piles, its discard reuse effects.",
         "inputSchema": {
             "type": "object",
             "properties": {"side": {"type": "string", "enum": ["mine", "enemy"]}},

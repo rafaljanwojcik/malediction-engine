@@ -2980,6 +2980,11 @@ class Core:
             # round 18b (review15a P4, review15d T3, review15c question 1): the Lua public deck-list fact, kept here
             # so a view read elsewhere cannot swallow it; the line shows again only when it changes
             L["std_list"] = self.std_list
+        dr = op.get("discard_reuse")
+        if isinstance(dr, str) and dr and v.get("phase") != "game_over":
+            # S265: the Lua ENEMY DISCARD fact (its piles, the live reuse effects and what each reaches), sent every
+            # view; shown again only when it changes
+            L["enemy_discard"] = dr
         ck = v.get("clock")
         self.deck_alarm = None
         self.view_no += 1
@@ -7978,6 +7983,10 @@ class Core:
             q = self.adapter.query("deck", name="enemy")
         except (BadValue, ValueError, KeyError):
             q = {}
+        if isinstance(q, dict) and q.get("piles") and isinstance(q.get("text"), str) and q["text"]:
+            # S265: the Lua side's pile-aware answer (still to come, its discard and banish piles, the discard reuse
+            # notes), built from the enemy's public zones; one renderer, the Lua one (its structured fields ride along)
+            return q["text"]
         cards = q.get("cards") if isinstance(q, dict) else None
         if not isinstance(cards, list) or not cards:
             why = q.get("error") if isinstance(q, dict) and q.get("error") else "the game side has no enemy deck list"

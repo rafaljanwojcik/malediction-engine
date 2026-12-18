@@ -796,18 +796,23 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
     end)
 
     it(
-        "ruling 24. the enemy's standard deck list, a multiset by name; refused when not known to be standard",
+        "ruling 24. the enemy's standard deck list, a multiset by name; piles only when not known to be standard",
         function()
             local AV = board("player1")
             local r = AV.query({ op = "deck", side = "enemy" })
-            assert.truthy(r.error and r.error:find("no enemy deck list", 1, true), AV.json(r))
+            -- S265: not refused: the list is unknown, the enemy's public piles are still answered
+            assert.is_false(r.standard, AV.json(r))
+            assert.truthy(r.text:find("its deck list is unknown", 1, true), r.text)
             AV.standard_deck = function(pk)
                 assert.are.equal("player2", pk)
                 return { "Unmake", RAIDER, "Unmake" }
             end
             local r2 = AV.query({ op = "deck", side = "enemy" })
             assert.is_true(r2.standard)
-            assert.are.same({ card = "Unmake", n = 2, type = "channel", cost = CARD_DB.Unmake.echo_cost }, r2.cards[2])
+            assert.are.same(
+                { card = "Unmake", n = 2, left = 2, type = "channel", cost = CARD_DB.Unmake.echo_cost },
+                r2.cards[2]
+            )
             assert.truthy(r2.text:find("2x Unmake", 1, true), r2.text)
             -- the own deck query is unchanged
             State.players.player1.deck = { RAIDER }
@@ -901,8 +906,8 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
         local rp = AV.query({ op = "reach_point", unit = AV.code("A"), target = AV.code("B") })
         assert.truthy(rp.x, AV.json(rp))
         assert.truthy(rp.exposed and table.concat(rp.exposed, ","):find(AV.code("B"), 1, true), AV.json(rp))
-        -- the deck query by name, as core.py sends it
-        assert.truthy(AV.query({ op = "deck", name = "enemy" }).error)
+        -- the deck query by name, as core.py sends it (S265: an unknown list is answered with the piles, not refused)
+        assert.is_false(AV.query({ op = "deck", name = "enemy" }).standard)
     end)
 
     it("engine S160 mirror: the deploy swap rows, a retaliation's attack window, an out-of-turn grant", function()

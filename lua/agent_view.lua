@@ -7629,6 +7629,12 @@ do
                 v.opp.standard_list = slf
             end
         end
+        -- S265: the ENEMY DISCARD fact (its piles' sizes, the live reuse effects and what each reaches), every view
+        -- (computed from the piles now; the console shows it when it changed)
+        do
+            local okr, rf = pcall(AB.discard_reuse_fact, seat)
+            v.opp.discard_reuse = (okr and type(rf) == "string") and rf or nil
+        end
         -- round 14 (review11a Y3): the seat's own Legacy card with EVERY skill's text (Storm's Eye: Relentless Surge
         -- and Brutal Charge)
         if pl.legacy_card and CARD_DB[pl.legacy_card] then
@@ -22916,41 +22922,534 @@ do
             return nil, "the enemy does not play a standard Seeker deck (a custom deck's list is hidden)"
         end
 
-    ---`deck enemy`: the enemy Seeker's standard deck list as a multiset of names (the printed list: never what is
-    ---left in its deck, its hand or the order).
-    function AB.enemy_deck_list()
-        local opp = opp_of(me())
-        local ok, names, why = pcall(AB.standard_deck, opp)
-        if not (ok and type(names) == "table" and #names > 0) then
-            return { error = "no enemy deck list: " .. tostring(ok and why or names) }
+    -- -----------------------------------------------------------------------
+    -- S265 (owner's request 2026-12-18): THE ENEMY'S PUBLIC PILES. `deck enemy` and two view facts count the
+    -- standard list's copies still to come (printed, minus the copies on the table, equipped, in its face-up discard
+    -- and banish piles: rules 2.4), list both piles, and name the enemy's effects that take a card out of a discard
+    -- pile (its own or yours) with the cards each reaches now. Computed from live state on every call (no cache);
+    -- never the enemy's hand or deck.
+    -- -----------------------------------------------------------------------
+
+    ---Every card or skill whose text names a discard pile is in exactly one of these two tables
+    ---(spec/s265_enemy_piles_spec.lua walks CARD_DB and SKILL_DB). REUSE: the effect takes a card out of a discard
+    ---pile to use it. `pile`: whose discard ("own": its holder's, "opp": an opponent's, "any": either); `filter`: the
+    ---cards the engine's own check allows (AB.reuse_allows, from lua/effects); `does`: the fact as worded.
+    AB.DISCARD_REUSE = {
+        ["Runefold Acquisition"] = {
+            pile = "own",
+            filter = "spell",
+            does = "plays a basic or elite spell from its own discard (1 extra echo; banished after)",
+        },
+        ["Spell Recall"] = {
+            pile = "any",
+            filter = "spell",
+            does = "plays a basic or elite spell from any discard without echo (2 AP; banished after)",
+        },
+        ["Spell Plunder"] = {
+            pile = "opp",
+            filter = "spell",
+            does = "plays a basic or elite spell from an opponent's discard without echo (banished after)",
+        },
+        ["Reclaim Spell"] = {
+            pile = "opp",
+            filter = "spell",
+            does = "as an enemy is defeated in the holder's activation, plays a basic or elite spell from that enemy's "
+                .. "owner's discard (banished after)",
+        },
+        ["Necromancy"] = {
+            pile = "own",
+            filter = "basic_fallen",
+            does = "plays and deploys a basic Fallen unit from its own discard without echo",
+        },
+        ["Back for More"] = {
+            pile = "own",
+            filter = "fallen",
+            does = "as an enemy is defeated, plays a Fallen unit from its own discard in that enemy's place (paid)",
+        },
+        ["Deadly Bargain"] = {
+            pile = "own",
+            filter = "unit",
+            does = "returns a unit from its own discard to its hand",
+        },
+        ["Salvage"] = {
+            pile = "own",
+            filter = "be_nonunit",
+            does = "returns a basic or elite non-unit card from its own discard to its hand",
+        },
+        ["Reforge"] = {
+            pile = "own",
+            filter = "item",
+            does = "plays and equips an item of the user's rank or lower from its own discard without echo",
+        },
+        ["Graft"] = {
+            pile = "own",
+            filter = "unit",
+            does = "banishes a unit from its own discard (or hand) to lend one of its abilities or stats",
+        },
+        ["Necrophage"] = {
+            pile = "any",
+            filter = "unit",
+            does = "banishes a unit from any discard to gain its abilities",
+        },
+    }
+    ---The texts that name a discard pile but take no card out of it to use it (why, for the reader).
+    AB.DISCARD_NOT_REUSE = {
+        ["Arcane Precision"] = "counts the spells in a discard",
+        ["Break the Striga"] = "counts the spells in a discard",
+        ["Resonant Guard"] = "counts the spells in a discard",
+        ["Whispers from the Epitaph"] = "counts the cards in a discard",
+        ["Undertaker"] = "counts the units in a discard",
+        ["Feverish Study"] = "counts the units in a discard",
+        ["Chaotic Impulse"] = "a trigger as a unit enters a discard",
+        ["Molech's Augury"] = "a trigger after a spell played from a discard",
+        ["Reversion"] = "keeps a spell out of the discard",
+        ["Expropriate"] = "banishes a discard card as a cost",
+        ["Consume Carcass"] = "banishes a unit card from a discard for a heal",
+        ["Body Harvest"] = "banishes a unit defeated this activation as a cost",
+        ["Death Undone"] = "returns only a unit defeated this activation, never a card already lying there",
+    }
+
+    ---The names in seat `pk`'s face-up pile `pile` ("discard" or "banish" only): counts, sorted names, the total.
+    function AB.pile_tally(pk, pile)
+        local n, order, total = {}, {}, 0
+        if pile ~= "discard" and pile ~= "banish" then
+            return n, order, total
         end
-        local n, order = {}, {}
-        for _, c in ipairs(names) do
-            local name = tostring(c)
+        for _, c in ipairs((State.players[pk] or {})[pile] or {}) do
+            local name = tostring(type(c) == "table" and (c.name or c.card_name) or c)
             if not n[name] then
                 order[#order + 1] = name
             end
             n[name] = (n[name] or 0) + 1
+            total = total + 1
         end
         table.sort(order)
-        local parts, cards = {}, {}
-        for _, name in ipairs(order) do
-            local cd = CARD_DB and CARD_DB[name] or {}
-            parts[#parts + 1] = n[name] .. "x " .. name
-            cards[#cards + 1] = { card = name, n = n[name], type = cd.card_type, cost = cd.echo_cost }
+        return n, order, total
+    end
+
+    ---Seat `pk`'s units in play, by uid (sorted: the same text every call).
+    function AB.units_of(pk)
+        local ids = {}
+        for uid, u in pairs(State.units or {}) do
+            if u.owner == pk and (u.health == nil or u.health > 0) then
+                ids[#ids + 1] = uid
+            end
         end
-        local seeker = (State.players[opp] or {}).seeker_card
-        return {
-            cards = cards,
-            standard = true,
-            seeker = seeker,
-            text = "THE ENEMY'S STANDARD DECK LIST ("
-                .. tostring(seeker or "?")
-                .. "'s printed "
-                .. #names
-                .. "-card list, public; not what is left in its deck or hand): "
-                .. table.concat(parts, ", "),
+        table.sort(ids, function(a, b)
+            return tostring(a) < tostring(b)
+        end)
+        return ids
+    end
+
+    function AB.att_name(a)
+        return tostring(type(a) == "table" and (a.name or a.card_name) or a)
+    end
+
+    ---A card the deck list may hold (not the Seeker, its Legacy, a relic or terrain).
+    function AB.deck_card(name, pl)
+        local cd = CARD_DB and CARD_DB[name]
+        if name == pl.seeker_card or name == pl.legacy_card then
+            return false
+        end
+        local t = cd and cd.card_type
+        return t ~= "seeker" and t ~= "legacy" and t ~= "relic" and t ~= "terrain"
+    end
+
+    ---Does the reuse `filter` allow card `name` (the engine's checks: Spells.cast_from_discard_refusal, Spell
+    ---Recall's, Necromancy's, Back for More's, Salvage's, Reforge's)? `src_rank`: the user's rank (Reforge).
+    function AB.reuse_allows(filter, name, src_rank)
+        local cd = CARD_DB and CARD_DB[name]
+        if type(cd) ~= "table" then
+            return false
+        end
+        local t, rk = cd.card_type, cd.rank
+        local be = rk == "basic" or rk == "elite"
+        local fallen = false
+        for _, st in ipairs(type(cd.subtypes) == "table" and cd.subtypes or {}) do
+            fallen = fallen or st == "Fallen"
+        end
+        if filter == "spell" then
+            if not ((t == "channel" or t == "swift") and be) then
+                return false
+            end
+            local okr, ro = pcall(function()
+                return SpellsSwift and SpellsSwift.is_reaction_only and SpellsSwift.is_reaction_only(name)
+            end)
+            if okr and ro then
+                return false
+            end
+            local defs = Spells and Spells.DEFINITIONS
+            return not (defs and (defs[name] == nil or defs[name].effect == "unimplemented"))
+        elseif filter == "basic_fallen" then
+            return t == "unit" and rk == "basic" and fallen
+        elseif filter == "fallen" then
+            return (t == "unit" or t == "seeker") and fallen
+        elseif filter == "unit" then
+            return t == "unit"
+        elseif filter == "be_nonunit" then
+            return be and t ~= "unit" and t ~= "seeker"
+        elseif filter == "item" then
+            if t ~= "attachment" then
+                return false
+            end
+            local order = Config and Config.RANK_ORDER or {}
+            local a, b = order[rk], order[src_rank]
+            return not (a and b and a > b)
+        end
+        return false
+    end
+
+    ---The enemy `opp`'s public or still possible sources of each AB.DISCARD_REUSE effect: its Legacy, its units on the
+    ---table (their skills and their attachments' skills), and with a standard list (`left`: name -> copies still to
+    ---come) a card still to come that is the effect or carries it. { effect -> { from = { texts }, rank } }.
+    function AB.reuse_sources(opp, left)
+        local src, said = {}, {}
+        local order = Config and Config.RANK_ORDER or {}
+        local function add(effect, text, rank)
+            if not AB.DISCARD_REUSE[effect] or said[effect .. "|" .. text] then
+                return
+            end
+            said[effect .. "|" .. text] = true
+            src[effect] = src[effect] or { from = {} }
+            local s = src[effect]
+            s.from[#s.from + 1] = text
+            if rank and (not s.rank or (order[rank] or 0) > (order[s.rank] or 0)) then
+                s.rank = rank
+            end
+        end
+        local function skills_of(card)
+            local out = {}
+            for _, sk in ipairs((CARD_DB and CARD_DB[card] or {}).skills or {}) do
+                out[#out + 1] = type(sk) == "table" and sk.name or sk
+            end
+            return out
+        end
+        local pl = State.players[opp] or {}
+        if pl.legacy_card then
+            for _, sk in ipairs(skills_of(pl.legacy_card)) do
+                add(sk, "its Legacy " .. pl.legacy_card)
+            end
+        end
+        for _, uid in ipairs(AB.units_of(opp)) do
+            local u = State.units[uid]
+            local rank = (CARD_DB and CARD_DB[u.card_name] or {}).rank
+            -- the code the seat already knows the unit by (never assigned here: AB.code numbers on first sight)
+            local code = AB.codes and AB.codes.unit and AB.codes.unit[uid]
+            local label = ((u.card_name == pl.seeker_card) and "its Seeker " or "")
+                .. tostring(u.card_name)
+                .. " ("
+                .. (code and (code .. ", ") or "")
+                .. "on the table)"
+            add(u.card_name, label, rank)
+            for _, sk in ipairs(u.skills or {}) do
+                add(type(sk) == "table" and sk.name or sk, label, rank)
+            end
+            for _, sk in ipairs(skills_of(u.card_name)) do
+                add(sk, label, rank)
+            end
+            for _, a in ipairs(u.attachments or {}) do
+                local an = AB.att_name(a)
+                local al = an .. " (equipped on " .. (code or tostring(u.card_name)) .. ")"
+                add(an, al, rank)
+                for _, sk in ipairs(skills_of(an)) do
+                    add(sk, al, rank)
+                end
+            end
+        end
+        if type(left) == "table" then
+            local names = {}
+            for name in pairs(left) do
+                names[#names + 1] = name
+            end
+            table.sort(names)
+            for _, name in ipairs(names) do
+                if left[name] > 0 then
+                    local lbl = "if it still holds " .. name .. " (" .. left[name] .. " still to come)"
+                    local rank = (CARD_DB and CARD_DB[name] or {}).rank
+                    add(name, lbl, rank)
+                    for _, sk in ipairs(skills_of(name)) do
+                        add(sk, lbl, rank)
+                    end
+                end
+            end
+        end
+        return src
+    end
+
+    ---The reuse notes for `viewer`'s enemy: per live effect and per discard it reads ("its" / "yours"), the cards its
+    ---filter allows there now. { { effect, pile, from, does, cards = { { card, n } }, n } }, sorted by effect.
+    function AB.discard_reuse(viewer, left)
+        local opp = opp_of(viewer)
+        local src = AB.reuse_sources(opp, left)
+        local effects = {}
+        for eff in pairs(src) do
+            effects[#effects + 1] = eff
+        end
+        table.sort(effects)
+        local out = {}
+        for _, eff in ipairs(effects) do
+            local def = AB.DISCARD_REUSE[eff]
+            local piles = (def.pile == "own" and { opp }) or (def.pile == "opp" and { viewer }) or { opp, viewer }
+            for _, pk in ipairs(piles) do
+                local n, order = AB.pile_tally(pk, "discard")
+                local cards, k = {}, 0
+                for _, c in ipairs(order) do
+                    if AB.reuse_allows(def.filter, c, src[eff].rank) then
+                        cards[#cards + 1] = { card = c, n = n[c] }
+                        k = k + n[c]
+                    end
+                end
+                out[#out + 1] = {
+                    effect = eff,
+                    pile = (pk == opp) and "its" or "yours",
+                    from = src[eff].from,
+                    does = def.does,
+                    cards = cards,
+                    n = k,
+                }
+            end
+        end
+        return out
+    end
+
+    ---The enemy of `viewer`, from its public zones only: its piles, its cards on the table and equipped, and with a
+    ---standard list each card's printed copies and the copies still to come (never below zero; a card seen more often
+    ---than printed, or not on the list, is in `over`), and the reuse notes.
+    function AB.enemy_piles(viewer)
+        local opp = opp_of(viewer)
+        local pl = State.players[opp] or {}
+        local dn, dorder, dtotal = AB.pile_tally(opp, "discard")
+        local bn, border, btotal = AB.pile_tally(opp, "banish")
+        local tn, torder, ttotal = {}, {}, 0
+        local function on_table(name)
+            if AB.deck_card(name, pl) then
+                if not tn[name] then
+                    torder[#torder + 1] = name
+                end
+                tn[name] = (tn[name] or 0) + 1
+                ttotal = ttotal + 1
+            end
+        end
+        for _, uid in ipairs(AB.units_of(opp)) do
+            local u = State.units[uid]
+            on_table(tostring(u.card_name))
+            for _, a in ipairs(u.attachments or {}) do
+                on_table(AB.att_name(a))
+            end
+        end
+        table.sort(torder)
+        local function rows(n, order)
+            local out = {}
+            for _, name in ipairs(order) do
+                local cd = CARD_DB and CARD_DB[name] or {}
+                out[#out + 1] = { card = name, n = n[name], type = cd.card_type, cost = cd.echo_cost }
+            end
+            return out
+        end
+        local res = {
+            opp = opp,
+            seeker = pl.seeker_card,
+            discard = rows(dn, dorder),
+            banished = rows(bn, border),
+            on_table = rows(tn, torder),
+            discard_n = dtotal,
+            banished_n = btotal,
+            on_table_n = ttotal,
+            cards = {},
+            over = {},
         }
+        local ok, names, why = pcall(AB.standard_deck, opp)
+        res.standard = ok and type(names) == "table" and #names > 0 or false
+        if res.standard then
+            local printed, order = {}, {}
+            for _, c in ipairs(names) do
+                local name = tostring(c)
+                if not printed[name] then
+                    order[#order + 1] = name
+                end
+                printed[name] = (printed[name] or 0) + 1
+            end
+            table.sort(order)
+            res.printed_n = #names
+            res.left = {}
+            res.left_n = 0
+            for _, name in ipairs(order) do
+                local cd = CARD_DB and CARD_DB[name] or {}
+                local seen = (dn[name] or 0) + (bn[name] or 0) + (tn[name] or 0)
+                local left = math.max(0, printed[name] - seen)
+                res.left[name] = left
+                res.left_n = res.left_n + left
+                res.cards[#res.cards + 1] =
+                    { card = name, n = printed[name], left = left, type = cd.card_type, cost = cd.echo_cost }
+                if seen > printed[name] then
+                    res.over[#res.over + 1] = { card = name, seen = seen, n = printed[name] }
+                end
+            end
+            -- seen, not on the printed list (a stolen or copied card; or the list does not describe this deck)
+            local extra, eorder = {}, {}
+            for _, set in ipairs({ dn, bn, tn }) do
+                for name, k in pairs(set) do
+                    if not printed[name] and AB.deck_card(name, pl) then
+                        if not extra[name] then
+                            eorder[#eorder + 1] = name
+                        end
+                        extra[name] = (extra[name] or 0) + k
+                    end
+                end
+            end
+            table.sort(eorder)
+            for _, name in ipairs(eorder) do
+                res.over[#res.over + 1] = { card = name, seen = extra[name], n = 0 }
+            end
+        else
+            res.why = tostring(ok and why or names or "no list")
+        end
+        res.reuse = AB.discard_reuse(viewer, res.left)
+        return res
+    end
+
+    function AB.multiset(rows)
+        local parts = {}
+        for _, r in ipairs(rows) do
+            parts[#parts + 1] = r.n .. "x " .. r.card
+        end
+        return table.concat(parts, ", ")
+    end
+
+    ---One reuse note as text.
+    function AB.reuse_text(e)
+        return e.effect
+            .. " ("
+            .. table.concat(e.from, "; ")
+            .. "): "
+            .. e.does
+            .. "; reaches in "
+            .. ((e.pile == "its") and "its" or "your")
+            .. " discard now: "
+            .. ((#e.cards > 0) and AB.multiset(e.cards) or "nothing")
+    end
+
+    ---`deck enemy`: from the enemy's public zones (rules 2.4: its discard and banish piles are face up; ruling 24: a
+    ---standard Seeker deck's printed list is public): with a standard list, each card's copies still to come (in its
+    ---deck or hand: printed minus on the table, equipped, in its discard, banished); its discard and banish piles; the
+    ---reuse notes. A custom deck: its list is unknown; the piles and the publicly sourced reuse notes only. Never its
+    ---hand, its deck or their order.
+    function AB.enemy_deck_list()
+        local p = AB.enemy_piles(me())
+        local lines = {}
+        if p.standard then
+            lines[1] = "THE ENEMY'S DECK ("
+                .. tostring(p.seeker or "?")
+                .. "'s printed "
+                .. p.printed_n
+                .. "-card standard list, public; counted from the table and its face-up discard and banish piles, "
+                .. "never its hand or deck)"
+            local left, gone = {}, {}
+            for _, c in ipairs(p.cards) do
+                if c.left > 0 then
+                    left[#left + 1] = c.left
+                        .. "x "
+                        .. c.card
+                        .. " ("
+                        .. tostring(c.type or "?")
+                        .. (c.cost and (", " .. c.cost) or "")
+                        .. ")"
+                else
+                    gone[#gone + 1] = c.card .. " (" .. c.n .. ")"
+                end
+            end
+            lines[#lines + 1] = "STILL TO COME "
+                .. p.left_n
+                .. " (printed copies not on the table, equipped, in its discard or banished: in its deck or hand): "
+                .. ((#left > 0) and table.concat(left, ", ") or "none")
+            if #gone > 0 then
+                lines[#lines + 1] = "ALL ACCOUNTED FOR: " .. table.concat(gone, ", ")
+            end
+        else
+            lines[1] = "THE ENEMY'S DECK: its deck list is unknown ("
+                .. p.why
+                .. "); its public zones only, never its hand or deck"
+        end
+        if p.on_table_n > 0 then
+            lines[#lines + 1] = "ON THE TABLE OR EQUIPPED " .. p.on_table_n .. ": " .. AB.multiset(p.on_table)
+        end
+        lines[#lines + 1] = "IN ITS DISCARD "
+            .. p.discard_n
+            .. " (these can come back): "
+            .. ((p.discard_n > 0) and AB.multiset(p.discard) or "empty")
+        lines[#lines + 1] = "BANISHED "
+            .. p.banished_n
+            .. " (gone for good): "
+            .. ((p.banished_n > 0) and AB.multiset(p.banished) or "none")
+        if #p.over > 0 then
+            local parts = {}
+            for _, o in ipairs(p.over) do
+                parts[#parts + 1] = o.card
+                    .. " ("
+                    .. o.seen
+                    .. " seen, "
+                    .. ((o.n > 0) and (o.n .. " printed") or "not on the list")
+                    .. ")"
+            end
+            lines[#lines + 1] = "SEEN BEYOND THE PRINTED LIST: " .. table.concat(parts, ", ")
+        end
+        if #p.reuse > 0 then
+            for _, e in ipairs(p.reuse) do
+                lines[#lines + 1] = "DISCARD REUSE: " .. AB.reuse_text(e)
+            end
+        else
+            lines[#lines + 1] = "DISCARD REUSE: none of its public or still possible cards takes a card from a discard"
+        end
+        return {
+            piles = true,
+            cards = p.cards,
+            standard = p.standard,
+            seeker = p.seeker,
+            discard = p.discard,
+            banished = p.banished,
+            on_table = p.on_table,
+            over = p.over,
+            reuse = p.reuse,
+            text = table.concat(lines, "\n"),
+        }
+    end
+
+    ---The view's ENEMY DISCARD fact for `viewer`: its pile sizes and each live reuse effect that reaches a card now
+    ---(how many, and which); nil when none reaches one.
+    function AB.discard_reuse_fact(viewer)
+        local p = AB.enemy_piles(viewer)
+        local parts = {}
+        for _, e in ipairs(p.reuse) do
+            if e.n > 0 then
+                local names = {}
+                for _, c in ipairs(e.cards) do
+                    names[#names + 1] = c.card
+                end
+                if #names > 6 then
+                    local k = #names
+                    names = { names[1], names[2], names[3], names[4], names[5], names[6], "+" .. (k - 6) .. " more" }
+                end
+                parts[#parts + 1] = e.effect
+                    .. " ("
+                    .. e.from[1]
+                    .. ((#e.from > 1) and (" +" .. (#e.from - 1) .. " more") or "")
+                    .. ") reaches "
+                    .. e.n
+                    .. " in "
+                    .. ((e.pile == "its") and "its" or "your")
+                    .. " discard: "
+                    .. table.concat(names, ", ")
+            end
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return "ENEMY DISCARD: "
+            .. p.discard_n
+            .. " cards, banished "
+            .. p.banished_n
+            .. "; reuse: "
+            .. table.concat(parts, "; ")
     end
 
     function AB.query(req)
@@ -25021,8 +25520,8 @@ do
     end
 
     ---Round 18b (review15a P4, review15d T3): the enemy's standard list's cancels (Spells.DEFINITIONS effect
-    ---"counter_spell") and preventions ("prevent_damage"): the list's copies and how many of them are seen played (its
-    ---face-up piles or a cast this game, at most the copies). Other answers (Reversion, Resonant Guard ...) have
+    ---"counter_spell") and preventions ("prevent_damage"): the list's copies and how many of them are still to come
+    ---(S265: printed minus its face-up piles). Other answers (Reversion, Resonant Guard ...) have
     ---per-card effects and are not counted. nil without a standard list.
     function AB.standard_list_fact(viewer)
         local opp = opp_of(viewer)
@@ -25043,20 +25542,21 @@ do
             end
         end
         table.sort(order)
-        local seen, parts = 0, {}
+        -- S265: the copies still to come (printed minus its face-up discard and banish piles, never below zero), in
+        -- place of "seen played": a copy back in its hand (Reversion) or played from its discard counts by its pile
+        local left, parts = 0, {}
         for _, c in ipairs(order) do
-            local s = math.max(AB.pile_count(opp, c), tonumber((AB.played[opp] or {})[c]) or 0)
-            seen = seen + math.min(cnt[c], s)
+            left = left + math.max(0, cnt[c] - AB.pile_count(opp, c))
             parts[#parts + 1] = cnt[c] .. "x " .. c
         end
         if n == 0 then
             return "enemy standard list: no cancels / preventions"
         end
         return string.format(
-            "enemy standard list: %d cancels / preventions (%s), %d seen played",
+            "enemy standard list: %d cancels / preventions (%s), %d still to come",
             n,
             table.concat(parts, ", "),
-            seen
+            left
         )
     end
 
