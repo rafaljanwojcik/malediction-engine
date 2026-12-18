@@ -394,6 +394,11 @@ clones the husks, so the Global script copies code that can write scripts, which
 - `AuraSweepOld()` runs before each `showAura()` call and removes a ring this model left in a save (the follower
   used to remove itself on load; a ring without a script cannot).
 
+**Leftover rings (2026-12-18).** The author's file holds four rings off the table (x = -151) that still carry
+the old follower script. From the 2.0 build of 2026-12-18 their `onLoad` reports "could not get field 'set' of a
+nil value" (the collider is not there yet while the model loads). The patcher adds a nil check to those scripts
+and prints the count ("leftover rings given a nil check 4"); the rings still remove themselves on load.
+
 **Command.** `python scripts/fix_aura_script_write.py [--target PATH ...]`, default targets as above. Idempotent:
 a second run reports 0 patched.
 

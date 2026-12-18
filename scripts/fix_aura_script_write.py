@@ -49,6 +49,17 @@ TARGETS = [
 
 MARK = "AuraFollowTick"
 
+# A ring the author left in the save keeps the old follower script. Its onLoad
+# switches the collider off with no nil check; from the 2.0 build of 2026-12-18
+# getComponent answers nil while the model loads, and each ring reports
+# "could not get field 'set' of a nil value". The ring removes itself on its
+# first onUpdate (it has no parent), so only the check is added.
+RING_SET = "(self.getComponent('BoxCollider') or self.getComponent('MeshCollider')).set('enabled',false)"
+RING_SET_NEW = (
+    "local c = self.getComponent('BoxCollider') or self.getComponent('MeshCollider') "
+    "if c ~= nil then c.set('enabled',false) end"
+)
+
 # The follower install inside showAura's callback, with the setVar before it.
 SET_PARENT = re.compile(r"[\t ]*b\.setVar\('parent',[\t ]*self\);?[\t ]*\r?\n")
 INSTALL = re.compile(r"b\.setLuaScript\(\[\[.*?\]\]\)", re.S)
@@ -97,7 +108,9 @@ HELPERS = (
 
 
 def patch_script(script: str) -> tuple[str, str]:
-    """Return (new_script, state): 'patched', 'already' or 'n/a'."""
+    """Return (new_script, state): 'patched', 'ring', 'already' or 'n/a'."""
+    if "setLuaScript" not in script and RING_SET in script:
+        return script.replace(RING_SET, RING_SET_NEW), "ring"
     if "setLuaScript" not in script:
         return script, ("already" if MARK in script else "n/a")
     if "function showAura()" not in script:
@@ -127,7 +140,7 @@ def walk(obj: dict, tally: collections.Counter) -> None:
     if isinstance(script, str) and script:
         new, state = patch_script(script)
         tally[state] += 1
-        if state == "patched":
+        if state in ("patched", "ring"):
             obj["LuaScript"] = new
     for child in obj.get("ContainedObjects") or []:
         walk(child, tally)
@@ -146,7 +159,8 @@ def patch_file(path: pathlib.Path) -> bool:
         walk(obj, tally)
     print(f"  {path}:")
     print(f"    patched {tally['patched']}, already patched {tally['already']}, other scripts {tally['n/a']}")
-    if tally["patched"] == 0:
+    print(f"    leftover rings given a nil check {tally['ring']}")
+    if tally["patched"] == 0 and tally["ring"] == 0:
         return True
     with path.open("w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
