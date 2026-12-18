@@ -199,82 +199,46 @@ local ENGINE_XML = [[
         color="#1a1a2eCC"
         outline="#4a4a6a"
         padding="4">
-        <!-- S262: each seat's line sits in its own cell with four glow
-             copies under it (declared first, so drawn behind). A copy carries
+        <!-- S262: each seat's line sits in its own cell with one overlay
+             over it (declared after it, so drawn on top). The overlay carries
              the same line with everything transparent except the counting
-             number, offset diagonally; lua/cues.lua spreads and fades them
-             while a figure counts. Empty text when no glow runs, so the cell
-             shows exactly the base line. No double hyphen in this comment. -->
+             figure, drawn opaque and larger by a size tag, while the base line
+             hides that figure, so the figure seems to grow and snap back
+             (lua/cues.lua, the HUD pulse). Overflow on both axes, or the grown
+             glyph is clipped by the cell. Empty text when no pulse runs, so
+             the cell shows exactly the base line. No double hyphen here. -->
         <HorizontalLayout spacing="8">
             <Panel flexibleWidth="1">
-                <Text id="engineP1InfoGlow1"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleLeft"
-                    offsetXY="-1 -1"
-                    raycastTarget="false" />
-                <Text id="engineP1InfoGlow2"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleLeft"
-                    offsetXY="1 -1"
-                    raycastTarget="false" />
-                <Text id="engineP1InfoGlow3"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleLeft"
-                    offsetXY="-1 1"
-                    raycastTarget="false" />
-                <Text id="engineP1InfoGlow4"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleLeft"
-                    offsetXY="1 1"
-                    raycastTarget="false" />
                 <Text id="engineP1Info"
                     text="P1  Echo: 0  Mastery: 0"
                     color="#FF6B6B"
                     fontSize="14"
                     alignment="MiddleLeft" />
+                <Text id="engineP1InfoGlow1"
+                    text=""
+                    color="#FFFFFF"
+                    fontSize="14"
+                    alignment="MiddleLeft"
+                    offsetXY="0 0"
+                    verticalOverflow="Overflow"
+                    horizontalOverflow="Overflow"
+                    raycastTarget="false" />
             </Panel>
             <Panel flexibleWidth="1">
-                <Text id="engineP2InfoGlow1"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleRight"
-                    offsetXY="-1 -1"
-                    raycastTarget="false" />
-                <Text id="engineP2InfoGlow2"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleRight"
-                    offsetXY="1 -1"
-                    raycastTarget="false" />
-                <Text id="engineP2InfoGlow3"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleRight"
-                    offsetXY="-1 1"
-                    raycastTarget="false" />
-                <Text id="engineP2InfoGlow4"
-                    text=""
-                    color="#FFFFFF"
-                    fontSize="14"
-                    alignment="MiddleRight"
-                    offsetXY="1 1"
-                    raycastTarget="false" />
                 <Text id="engineP2Info"
                     text="P2  Echo: 0  Mastery: 0"
                     color="#6BA3FF"
                     fontSize="14"
                     alignment="MiddleRight" />
+                <Text id="engineP2InfoGlow1"
+                    text=""
+                    color="#FFFFFF"
+                    fontSize="14"
+                    alignment="MiddleRight"
+                    offsetXY="0 0"
+                    verticalOverflow="Overflow"
+                    horizontalOverflow="Overflow"
+                    raycastTarget="false" />
             </Panel>
         </HorizontalLayout>
     </Panel>

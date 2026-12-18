@@ -16,7 +16,10 @@
 --          nothing in TTS 2.0), with a dark edge made of four dark copies
 --          offset 0.03 behind it (3DText has no outline)
 --   HUD    the Echo / Mastery figure counts to its new value in ~0.2 s steps,
---          highlighted (rich text) ~1.6 s, then plain again
+--          highlighted (rich text) ~1.6 s, then fades to the line's colour
+--          (5 steps of 0.1 s) and is plain again; each time the
+--          shown figure changes it pops (sizes 20, 23, 18 over 0.15 s, then
+--          normal) by an overlay Text in its cell (owner's design, 2026-12-18)
 --
 -- WHERE THE CUES COME FROM.
 --   * health LOST (damage, an absorb, a sacrifice): Cues.health_lost, called by
@@ -108,16 +111,30 @@ do
     C.HUD_MAX_STEPS = 6
     C.HUD_ECHO_HEX = "7FD0FF"
     C.HUD_MASTERY_HEX = "FFD24A"
-    ---The counting figure's glow: four transparent copies of the info line in
-    ---its cell (engineP1InfoGlow1..4 / engineP2InfoGlow1..4), only the number
-    ---visible, offset diagonally by r px. Step k (0..4) shows at k * GLOW_STEP
-    ---after the count starts: r = GLOW_R0 + k * GLOW_R_STEP, alpha =
-    ---GLOW_ALPHA * (1 - k / 5); the copies are emptied at GLOW_LIFE.
-    C.HUD_GLOW_STEP = 0.16
-    C.HUD_GLOW_LIFE = 0.8
-    C.HUD_GLOW_R0 = 2.5
-    C.HUD_GLOW_R_STEP = 0.3
-    C.HUD_GLOW_ALPHA = 0.55
+    ---Each seat's line colour: the base Text's XML `color` (lua/ui.lua,
+    ---engineP1Info / engineP2Info; a spec pins they are equal).
+    C.HUD_LINE_HEX = { player1 = "FF6B6B", player2 = "6BA3FF" }
+    ---After the hold the counted figure fades from the count colour to the
+    ---line colour: HUD_FADE_STEPS writes HUD_FADE_STEP apart, the first when the
+    ---hold ends, the last the plain value (bold dropped with it).
+    C.HUD_FADE_STEPS = 5
+    C.HUD_FADE_STEP = 0.1
+    ---The counting figure's pulse: one overlay Text in its cell
+    ---(engineP1InfoGlow1 / engineP2InfoGlow1) carries the line with only the
+    ---figure visible, opaque and larger, so the figure seems to grow and snap
+    ---back. One size per HUD_PULSE_STEP seconds, then the overlay is emptied.
+    ---Every change of the shown figure pops it: one size per HUD_PULSE_STEP
+    ---from the moment the value changed, then the overlay is emptied. 3 sizes
+    ---x 0.05 s + the clear at 0.15 s fit inside one count step (HUD_STEP 0.2),
+    ---so the figure is at its normal size for a tick before the next change.
+    C.HUD_PULSE_STEP = 0.05
+    C.HUD_PULSE_SIZES = { 20, 23, 18 }
+    ---The base line's font size (the XML's fontSize="14").
+    C.HUD_PULSE_BASE = 14
+    ---Above this the grown figure covers the words beside it.
+    C.HUD_PULSE_MAX = 24
+    ---Extra width per character per font-size step (px), measured live.
+    C.HUD_PULSE_WIDTH = 0.6
 
     C.RED = { 1, 0.15, 0.1 }
     C.GREEN = { 0.2, 0.95, 0.35 }
@@ -627,7 +644,7 @@ do
 
     local function hud_active()
         for _, h in pairs(S.hud) do
-            if next(h.anim) ~= nil or (h.glow and next(h.glow) ~= nil) then
+            if next(h.anim) ~= nil or (h.pulse and next(h.pulse) ~= nil) then
                 return true
             end
         end
@@ -997,12 +1014,8 @@ do
     -- ---------------------------------------------------------
 
     local HUD_IDS = { player1 = "engineP1Info", player2 = "engineP2Info" }
-    local GLOW_IDS = {
-        player1 = { "engineP1InfoGlow1", "engineP1InfoGlow2", "engineP1InfoGlow3", "engineP1InfoGlow4" },
-        player2 = { "engineP2InfoGlow1", "engineP2InfoGlow2", "engineP2InfoGlow3", "engineP2InfoGlow4" },
-    }
-    ---The four copies' offset signs: "-r -r", "r -r", "-r r", "r r".
-    local GLOW_SIGNS = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }
+    ---The pulse overlay of each seat's cell.
+    local PULSE_IDS = { player1 = "engineP1InfoGlow1", player2 = "engineP2InfoGlow1" }
 
     local function info_text(label, e, m, suffix)
         local ui = rawget(_G, "UI_Engine")
@@ -1016,8 +1029,46 @@ do
         return "<color=#" .. hex .. "><b>" .. tostring(v) .. "</b></color>"
     end
 
+    ---`from` -> `to` (6-digit hex) at fraction `f`: linear per channel, rounded,
+    ---upper case.
+    local function mix_hex(from, to, f)
+        local out = ""
+        for i = 1, 5, 2 do
+            local a = tonumber(from:sub(i, i + 1), 16) or 0
+            local b = tonumber(to:sub(i, i + 1), 16) or 0
+            out = out .. string.format("%02X", math.floor(a + (b - a) * f + 0.5))
+        end
+        return out
+    end
+
+    ---One figure of the base line: highlighted while counting; while the pulse
+    ---overlay shows it grown, the same markup at alpha 00 (same width, so the
+    ---line does not move, and no small glyph peeks through the grown one);
+    ---after the hold, fading toward the line colour of seat `pk`.
+    local function base_figure(h, pk, field, hex)
+        local a = h.anim[field]
+        if not a then
+            return tostring(h[field])
+        end
+        if h.hidden == field then
+            return "<color=#" .. hex .. "00><b>" .. tostring(a.cur) .. "</b></color>"
+        end
+        if a.fade_k and C.HUD_LINE_HEX[pk] then
+            return hl(a.cur, mix_hex(hex, C.HUD_LINE_HEX[pk], a.fade_k / C.HUD_FADE_STEPS))
+        end
+        return hl(a.cur, hex)
+    end
+
+    local function base_text(h, pk)
+        local e = base_figure(h, pk, "echo", C.HUD_ECHO_HEX)
+        local m = base_figure(h, pk, "mastery", C.HUD_MASTERY_HEX)
+        return info_text(h.label, e, m, h.suffix)
+    end
+
     ---The text the HUD cell of seat `pk` shows now (its count, highlighted, while
-    ---a figure is counting; the plain figures otherwise). Specs read it.
+    ---a figure is counting, hidden while it pops; the plain figures otherwise).
+    ---Only this module writes or reads it (the HUD cell is write-only; the
+    ---agent view and the game log read State, not the HUD).
     ---@param pk string
     ---@return string|nil
     function C.hud_text(pk)
@@ -1025,56 +1076,77 @@ do
         if not h then
             return nil
         end
-        local e = h.anim.echo and hl(h.anim.echo.cur, C.HUD_ECHO_HEX) or tostring(h.echo)
-        local m = h.anim.mastery and hl(h.anim.mastery.cur, C.HUD_MASTERY_HEX) or tostring(h.mastery)
-        return info_text(h.label, e, m, h.suffix)
+        return base_text(h, pk)
     end
 
-    local function hud_write(pk)
-        local id, txt = HUD_IDS[pk], C.hud_text(pk)
-        if id and txt then
-            pcall(UI.setAttribute, id, "text", txt)
+    ---Write seat `pk`'s base line from `h` (default: its current HUD state).
+    local function hud_write(pk, h)
+        h = h or S.hud[pk]
+        local id = HUD_IDS[pk]
+        if id and h then
+            pcall(UI.setAttribute, id, "text", base_text(h, pk))
         end
     end
 
-    local function set_glow_attr(id, attr, value)
+    local function set_pulse_attr(id, attr, value)
         pcall(UI.setAttribute, id, attr, value)
     end
 
-    ---Empty seat `pk`'s glow copies (once: nothing is written when they are
-    ---already empty) and forget its glows.
-    local function clear_glow(pk, h)
+    ---Empty seat `pk`'s overlay (once: nothing is written when it is already
+    ---empty) and forget its pulses. A figure the base line hid is shown again
+    ---FIRST, then the overlay is emptied, so no frame has the figure nowhere.
+    local function clear_pulse(pk, h)
         if not h then
             return
         end
-        h.glow = {}
-        if h.glow_text ~= nil and h.glow_text ~= "" then
-            for _, id in ipairs(GLOW_IDS[pk] or {}) do
-                set_glow_attr(id, "text", "")
-            end
+        h.pulse = {}
+        if h.hidden ~= nil then
+            h.hidden = nil
+            hud_write(pk, h)
         end
-        h.glow_text = ""
+        if h.pulse_text ~= nil and h.pulse_text ~= "" and PULSE_IDS[pk] then
+            set_pulse_attr(PULSE_IDS[pk], "text", "")
+        end
+        h.pulse_text = ""
     end
 
-    ---Step k of a glow started at `start`, or nil when it has ended.
-    local function glow_step(start, t)
-        local age = t - start
-        if age >= C.HUD_GLOW_LIFE - 1e-9 then
+    ---Step k (1-based) of a pulse started at `start`, or nil when it has ended.
+    local function pulse_step(start, t)
+        local k = math.floor((t - start) / C.HUD_PULSE_STEP + 1e-6) + 1
+        if k > #C.HUD_PULSE_SIZES then
             return nil
         end
-        return math.max(0, math.floor(age / C.HUD_GLOW_STEP + 1e-6))
+        return math.max(1, k)
     end
 
-    local function alpha_hex(k)
-        local a = C.HUD_GLOW_ALPHA * (1 - k / 5)
-        return string.format("%02X", math.floor(math.max(0, math.min(1, a)) * 255 + 0.5))
+    ---The font size of step k, capped at HUD_PULSE_MAX.
+    local function pulse_size(k)
+        return math.min(tonumber(C.HUD_PULSE_SIZES[k]) or C.HUD_PULSE_BASE, C.HUD_PULSE_MAX)
     end
 
-    ---The glow line of seat `pk`: the base line's own parts (info_text with
-    ---the same label and suffix), every part transparent except each glowing
-    ---number, which is bold in its count colour at its step's alpha. A figure
-    ---counting without a glow keeps its bold, transparent, so the widths match.
-    local function glow_line(h, steps)
+    ---The overlay's x shift (px) that keeps a figure of `digits` characters,
+    ---drawn at `size` instead of the base size, centred on the base figure.
+    ---The grown figure is wider by HUD_PULSE_WIDTH * digits * (size - base):
+    ---  left cell (MiddleLeft): the figure's left edge stays, so its centre
+    ---    moves right by half of that: shift left by half;
+    ---  right cell (MiddleRight): the text after the figure stays and the
+    ---    figure's left edge moves left by all of it, so its centre moves left
+    ---    by half: shift right by half.
+    ---One decimal, so no float noise reaches the attribute.
+    ---@return string offsetXY
+    function C.pulse_offset(pk, digits, size)
+        local half = C.HUD_PULSE_WIDTH / 2 * digits * (size - C.HUD_PULSE_BASE)
+        local x = (pk == "player2") and half or -half
+        return string.format("%.1f", x) .. " 0"
+    end
+
+    ---The overlay line of seat `pk`: the base line's own parts (info_text with
+    ---the same label and suffix), every part transparent except the pulsing
+    ---figure, opaque in its count colour inside a size tag, bold as in the
+    ---base. A figure counting but not pulsing keeps its bold, transparent, so
+    ---the widths before the pulsing figure match the base line.
+    ---@return string|nil line, integer|nil digits of the pulsing figure
+    local function pulse_line(h, field_on, size)
         local base = info_text(h.label, "\1", "\2", h.suffix)
         local a1 = base:find("\1", 1, true)
         local a2 = base:find("\2", 1, true)
@@ -1082,6 +1154,7 @@ do
             return nil
         end
         local parts = {}
+        local digits = nil
         local function clear_part(txt)
             if txt ~= "" then
                 local last = parts[#parts]
@@ -1094,14 +1167,16 @@ do
         end
         local function figure(field, hex)
             local a = h.anim[field]
-            local v = a and a.cur or h[field]
-            local k = steps[field]
-            if k then
-                parts[#parts + 1] = { s = "<color=#" .. hex .. alpha_hex(k) .. "><b>" .. tostring(v) .. "</b></color>" }
+            local v = tostring(a and a.cur or h[field])
+            if field == field_on then
+                digits = #v
+                parts[#parts + 1] = {
+                    s = "<color=#" .. hex .. "FF><size=" .. size .. "><b>" .. v .. "</b></size></color>",
+                }
             elseif a then
-                clear_part("<b>" .. tostring(v) .. "</b>")
+                clear_part("<b>" .. v .. "</b>")
             else
-                clear_part(tostring(v))
+                clear_part(v)
             end
         end
         clear_part(base:sub(1, a1 - 1))
@@ -1113,53 +1188,63 @@ do
         for _, part in ipairs(parts) do
             out[#out + 1] = part.clear and ("<color=#00000000>" .. part.s .. "</color>") or part.s
         end
-        return table.concat(out)
+        return table.concat(out), digits
     end
 
-    ---Paint seat `pk`'s glow at time `t`: at most 4 text writes (only when the
-    ---line changed) and 4 offset writes (only when the radius changed).
-    local function glow_paint(pk, h, t)
-        local steps, younger = {}, nil
+    ---Paint seat `pk`'s overlay at time `t`: one text write when the line
+    ---changed and one offset write when the shift changed. Only the figure
+    ---that changed most recently grows (a tie, two counts stepping on the same
+    ---tick: Echo, the first in the line): one overlay has one offset, and two
+    ---grown figures would need two.
+    ---`base_dirty`: the base line's figures changed and it needs a write. The
+    ---base line is written here, AFTER the overlay when a figure is grown (the
+    ---overlay shows it before the base hides it) and BEFORE the overlay is
+    ---emptied (clear_pulse shows it first).
+    local function pulse_paint(pk, h, t, base_dirty)
+        local on, on_start, on_k = nil, nil, nil
         for _, field in ipairs({ "echo", "mastery" }) do
-            local start = h.glow and h.glow[field]
+            local start = h.pulse and h.pulse[field]
             if start then
-                local k = glow_step(start, t)
+                local k = pulse_step(start, t)
                 if k == nil or not h.anim[field] then
-                    h.glow[field] = nil
-                else
-                    steps[field] = k
-                    if younger == nil or k < younger then
-                        younger = k
-                    end
+                    h.pulse[field] = nil
+                elseif on == nil or start > on_start then
+                    on, on_start, on_k = field, start, k
                 end
             end
         end
-        if younger == nil then
-            clear_glow(pk, h)
+        local function done()
+            if h.hidden == nil and base_dirty then
+                hud_write(pk, h)
+            end
+            clear_pulse(pk, h)
+        end
+        if on == nil then
+            done()
             return
         end
-        local line = glow_line(h, steps)
-        if not line then
-            clear_glow(pk, h)
+        local size = pulse_size(on_k)
+        local line, digits = pulse_line(h, on, size)
+        if not line or not digits then
+            done()
             return
         end
-        local ids = GLOW_IDS[pk]
-        -- one decimal: 2.5 + 0.3 * k is not exact in binary, and "%g" or tostring
-        -- could leak the noise into the attribute
-        local r = string.format("%.1f", C.HUD_GLOW_R0 + younger * C.HUD_GLOW_R_STEP)
-        if h.glow_r ~= r then
-            for i, id in ipairs(ids) do
-                local sx = GLOW_SIGNS[i][1] < 0 and "-" or ""
-                local sy = GLOW_SIGNS[i][2] < 0 and "-" or ""
-                set_glow_attr(id, "offsetXY", sx .. r .. " " .. sy .. r)
-            end
-            h.glow_r = r
+        local id = PULSE_IDS[pk]
+        local off = C.pulse_offset(pk, digits, size)
+        if h.pulse_off ~= off then
+            set_pulse_attr(id, "offsetXY", off)
+            h.pulse_off = off
         end
-        if h.glow_text ~= line then
-            for _, id in ipairs(ids) do
-                set_glow_attr(id, "text", line)
-            end
-            h.glow_text = line
+        if h.pulse_text ~= line then
+            set_pulse_attr(id, "text", line)
+            h.pulse_text = line
+        end
+        if h.hidden ~= on then
+            h.hidden = on
+            base_dirty = true
+        end
+        if base_dirty then
+            hud_write(pk, h)
         end
     end
 
@@ -1180,9 +1265,12 @@ do
         a.next_t = t + C.HUD_STEP
         a.hl_until = t + C.HUD_HOLD
         h.anim[field] = a
-        -- a count (or its retarget) starts its figure's glow afresh
-        h.glow = h.glow or {}
-        h.glow[field] = t
+        -- the shown figure changed: it pops (a retarget onto the value the count
+        -- already shows changes nothing and leaves a running pop alone)
+        if a.cur ~= cur then
+            h.pulse = h.pulse or {}
+            h.pulse[field] = t
+        end
     end
 
     local function tick_hud(t)
@@ -1195,18 +1283,32 @@ do
                         step(a)
                         a.next_t = t + C.HUD_STEP
                         changed = true
+                        -- every count step changes the shown figure: a new pop
+                        -- timed from this tick
+                        h.pulse = h.pulse or {}
+                        h.pulse[field] = t
                     end
                     if a.cur == a.to and t >= a.hl_until then
-                        h.anim[field] = nil
-                        changed = true
+                        -- the fade: step k from the hold's end, one write per
+                        -- step; the last step is the plain value
+                        local k = math.floor((t - a.hl_until) / C.HUD_FADE_STEP + 1e-6) + 1
+                        if k >= C.HUD_FADE_STEPS then
+                            h.anim[field] = nil
+                            changed = true
+                        elseif a.fade_k ~= k then
+                            a.fade_k = k
+                            changed = true
+                        end
                     end
                 end
             end
-            if changed then
+            local popping = (h.pulse and next(h.pulse) ~= nil)
+                or (h.pulse_text ~= nil and h.pulse_text ~= "")
+                or h.hidden ~= nil
+            if popping then
+                pulse_paint(pk, h, t, changed)
+            elseif changed then
                 hud_write(pk)
-            end
-            if (h.glow and next(h.glow) ~= nil) or (h.glow_text ~= nil and h.glow_text ~= "") then
-                glow_paint(pk, h, t)
             end
         end
     end
@@ -1234,7 +1336,7 @@ do
         local h = S.hud[pk]
         local snap = C.silent() or h == nil or h.epoch ~= epoch or phase == "setup"
         if snap then
-            clear_glow(pk, h)
+            clear_pulse(pk, h)
             S.hud[pk] = {
                 label = label,
                 echo = echo,
@@ -1257,8 +1359,7 @@ do
         if next(h.anim) == nil then
             return false
         end
-        hud_write(pk)
-        glow_paint(pk, h, t)
+        pulse_paint(pk, h, t, true)
         C._schedule()
         return true
     end
@@ -1276,7 +1377,7 @@ do
                 local e, m = tonumber(pdata.echo) or h.echo, tonumber(pdata.mastery) or h.mastery
                 local was = next(h.anim) ~= nil or e ~= h.echo or m ~= h.mastery
                 h.echo, h.mastery, h.anim = e, m, {}
-                clear_glow(pk, h)
+                clear_pulse(pk, h)
                 if was and not C.silent() then
                     hud_write(pk)
                 end
@@ -1312,7 +1413,7 @@ do
         S.where = {}
         destroy_pool()
         for pk, h in pairs(S.hud) do
-            clear_glow(pk, h)
+            clear_pulse(pk, h)
             if next(h.anim) ~= nil then
                 h.anim = {}
                 hud_write(pk)
@@ -1541,9 +1642,9 @@ do
     function C.after_load(rec)
         C._enabled = not (type(rec) == "table" and rec.enabled == false)
         -- a fresh state: no HUD baseline, so the first paint after the load is
-        -- plain; a glow the old state was drawing is emptied first
+        -- plain; a pulse the old state was drawing is emptied first
         for pk, h in pairs(S.hud) do
-            clear_glow(pk, h)
+            clear_pulse(pk, h)
         end
         S = fresh(S.gen + 1)
         if C.headless() then
