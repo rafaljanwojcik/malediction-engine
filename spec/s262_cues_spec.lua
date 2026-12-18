@@ -735,32 +735,41 @@ describe("S262 table cues", function()
 
     -- =================================================================
     describe("the HUD count", function()
+        ---The base cell as the count draws it. While a figure pops the base hides
+        ---it (alpha 00, same markup; "the HUD figure pulse" pins that); this
+        ---block is about the count, so it reads the figure with the pop's hiding
+        ---taken off.
         local function cell(pk)
             local id = pk == "player2" and "engineP2Info" or "engineP1Info"
             for i = #ui_writes, 1, -1 do
                 if ui_writes[i].id == id then
-                    return ui_writes[i].value
+                    return (ui_writes[i].value:gsub("(<color=#%x%x%x%x%x%x)00>", "%1>"))
                 end
             end
             return nil
         end
 
-        it("the first paint is plain; a real change counts in gold, 0.2 s steps, plain again by ~1.6 s", function()
-            State.players.player1.echo, State.players.player1.mastery = 7, 0
-            UI_Engine.update()
-            assert.are.equal("P1  Echo: 7  Mastery: 0", cell("player1"))
-            State.players.player1.mastery = 3
-            UI_Engine.update()
-            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>1</b></color>", cell("player1"))
-            tick_at(0.2)
-            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>2</b></color>", cell("player1"))
-            tick_at(0.4)
-            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
-            tick_at(1.5)
-            assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
-            tick_at(1.6)
-            assert.are.equal("P1  Echo: 7  Mastery: 3", cell("player1"))
-        end)
+        it(
+            "the first paint is plain; a real change counts in gold, 0.2 s steps, fades from 1.6 s, plain at 2.0 s",
+            function()
+                State.players.player1.echo, State.players.player1.mastery = 7, 0
+                UI_Engine.update()
+                assert.are.equal("P1  Echo: 7  Mastery: 0", cell("player1"))
+                State.players.player1.mastery = 3
+                UI_Engine.update()
+                assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>1</b></color>", cell("player1"))
+                tick_at(0.2)
+                assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>2</b></color>", cell("player1"))
+                tick_at(0.4)
+                assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
+                tick_at(1.5)
+                assert.are.equal("P1  Echo: 7  Mastery: <color=#FFD24A><b>3</b></color>", cell("player1"))
+                tick_at(1.6)
+                assert.are.equal("P1  Echo: 7  Mastery: <color=#FFBD51><b>3</b></color>", cell("player1"), "the fade")
+                tick_at(2.0)
+                assert.are.equal("P1  Echo: 7  Mastery: 3", cell("player1"))
+            end
+        )
 
         it("Echo counts in light blue; a big change takes at most six steps", function()
             State.players.player2.echo = 25
@@ -1578,7 +1587,8 @@ describe("S262 table cues", function()
                         break
                     end
                 end
-                assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A><b>1</b></color>", last)
+                -- counting (the figure pops, so the base hides it this tick)
+                assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A00><b>1</b></color>", last)
             end)
 
             it("an Undo paints the restored figures plainly at once, ending a count", function()
@@ -1597,6 +1607,745 @@ describe("S262 table cues", function()
                 end
                 assert.are.equal("P1  Echo: 0  Mastery: 0", last)
             end)
+        end)
+    end)
+
+    -- =================================================================
+    -- The HUD figure pulse: one overlay Text in each seat's cell carries the
+    -- base line with everything transparent except the counting figure, drawn
+    -- opaque and larger (a size tag), so the figure itself seems to grow and
+    -- snap back. The base line is never touched.
+    -- =================================================================
+    describe("the HUD figure pulse", function()
+        local T = "<color=#00000000>"
+
+        local function overlay_id(pk)
+            return pk == "player2" and "engineP2InfoGlow1" or "engineP1InfoGlow1"
+        end
+
+        ---The latest value written to `id`'s `attr` (nil: never written).
+        local function last(id, attr)
+            for i = #ui_writes, 1, -1 do
+                local w = ui_writes[i]
+                if w.id == id and w.attr == attr then
+                    return w.value
+                end
+            end
+            return nil
+        end
+
+        local function overlay(pk)
+            return last(overlay_id(pk), "text")
+        end
+
+        local function offset(pk)
+            return last(overlay_id(pk), "offsetXY")
+        end
+
+        local function writes(pk, from)
+            local n = 0
+            for i = (from or 0) + 1, #ui_writes do
+                if ui_writes[i].id == overlay_id(pk) then
+                    n = n + 1
+                end
+            end
+            return n
+        end
+
+        local function cell(pk)
+            return last(pk == "player2" and "engineP2Info" or "engineP1Info", "text")
+        end
+
+        local function grown(hex, size, n)
+            return "<color=#" .. hex .. "FF><size=" .. size .. "><b>" .. tostring(n) .. "</b></size></color>"
+        end
+
+        it("an Echo count in the right-hand cell: the figure opaque, size 20, shifted right", function()
+            State.players.player2.echo = 25
+            UI_Engine.update()
+            assert.is_nil(overlay("player2"), "nothing on the first paint")
+            State.players.player2.echo = 1
+            UI_Engine.update()
+            assert.are.equal(
+                "P2  Echo: <color=#7FD0FF00><b>21</b></color>  Mastery: 0",
+                cell("player2"),
+                "the base figure is hidden (alpha 00, same markup) while the overlay shows it grown"
+            )
+            assert.are.equal(
+                T .. "P2  Echo: </color>" .. grown("7FD0FF", 20, 21) .. T .. "  Mastery: 0</color>",
+                overlay("player2")
+            )
+            -- right-anchored: the growth pushes the figure left by its whole extra
+            -- width (0.6 * 2 * 6 = 7.2), so its centre moved 3.6 left: shift +3.6
+            assert.are.equal("3.6 0", offset("player2"))
+        end)
+
+        it("a Mastery count in the left-hand cell keeps [INIT]; shifted left", function()
+            State.initiative_assigned = true
+            State.initiative = "player1"
+            UI_Engine.update()
+            State.players.player1.mastery = 2
+            UI_Engine.update()
+            assert.are.equal(
+                T .. "P1  Echo: 0  Mastery: </color>" .. grown("FFD24A", 20, 1) .. T .. "  [INIT]</color>",
+                overlay("player1")
+            )
+            assert.are.equal("-1.8 0", offset("player1"), "-0.3 * 1 * (20 - 14)")
+        end)
+
+        it("a count 0 -> 3 pops on each of its three values: 20, 23, 18, then normal for a tick", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 3
+            UI_Engine.update() -- t = 0: the first value, 1
+            local function want(size, n)
+                return T .. "P1  Echo: 0  Mastery: </color>" .. grown("FFD24A", size, n)
+            end
+            assert.are.equal(want(20, 1), overlay("player1"))
+            assert.are.equal("-1.8 0", offset("player1"))
+            local OFF = { [20] = "-1.8 0", [23] = "-2.7 0", [18] = "-1.2 0" }
+            for _, row in ipairs({
+                { 0.05, 23, 1 },
+                { 0.1, 18, 1 },
+                { 0.15, nil, 1 }, -- normal size for one tick
+                { 0.2, 20, 2 }, -- the count steps: a new pop
+                { 0.25, 23, 2 },
+                { 0.3, 18, 2 },
+                { 0.35, nil, 2 },
+                { 0.4, 20, 3 }, -- the last step, onto the final value: it pops too
+                { 0.45, 23, 3 },
+                { 0.5, 18, 3 },
+                { 0.55, nil, 3 },
+            }) do
+                tick_at(row[1])
+                if row[2] then
+                    assert.are.equal(want(row[2], row[3]), overlay("player1"), "at " .. row[1])
+                    assert.are.equal(OFF[row[2]], offset("player1"), "at " .. row[1])
+                else
+                    assert.are.equal("", overlay("player1"), "at " .. row[1])
+                end
+                -- the base hides the figure while it is grown, shows it otherwise
+                local alpha = row[2] and "00" or ""
+                assert.are.equal(
+                    "P1  Echo: 0  Mastery: <color=#FFD24A" .. alpha .. "><b>" .. row[3] .. "</b></color>",
+                    cell("player1"),
+                    "the base at " .. row[1]
+                )
+            end
+        end)
+
+        it("the writes are ordered: overlay first, then hide the base; on the clear, show the base first", function()
+            UI_Engine.update()
+            local function index_of(from, id, pred)
+                for i = from + 1, #ui_writes do
+                    local w = ui_writes[i]
+                    if w.id == id and w.attr == "text" and pred(w.value) then
+                        return i
+                    end
+                end
+                return nil
+            end
+            local n = #ui_writes
+            State.players.player1.mastery = 3
+            UI_Engine.update()
+            local ov = index_of(n, "engineP1InfoGlow1", function(v)
+                return v ~= ""
+            end)
+            local hide = index_of(n, "engineP1Info", function(v)
+                return v:find("FFD24A00", 1, true) ~= nil
+            end)
+            assert.is_number(ov)
+            assert.is_number(hide)
+            assert.is_true(ov < hide, "the overlay is written before the base hides the figure")
+            assert.is_nil(
+                index_of(n, "engineP1Info", function(v)
+                    return v:find("<color=#FFD24A><b>", 1, true) ~= nil
+                end),
+                "the new value is never shown small on the change tick"
+            )
+            tick_at(0.05)
+            tick_at(0.1)
+            n = #ui_writes
+            tick_at(0.15)
+            local show = index_of(n, "engineP1Info", function(v)
+                return v:find("<color=#FFD24A><b>1</b>", 1, true) ~= nil
+            end)
+            local clear = index_of(n, "engineP1InfoGlow1", function(v)
+                return v == ""
+            end)
+            assert.is_number(show)
+            assert.is_number(clear)
+            assert.is_true(show < clear, "the base shows the figure before the overlay empties")
+        end)
+
+        it("no pop during the hold: after the last pop the overlay stays empty and unwritten", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 1
+            UI_Engine.update()
+            tick_at(0.05)
+            tick_at(0.1)
+            tick_at(0.15)
+            assert.are.equal("", overlay("player1"))
+            local n = #ui_writes
+            for t = 0.2, 1.55, 0.05 do
+                tick_at(t)
+            end
+            assert.are.equal(0, writes("player1", n), "the hold runs with no pop")
+            assert.are.equal("P1  Echo: 0  Mastery: <color=#FFD24A><b>1</b></color>", cell("player1"))
+            tick_at(1.6)
+            tick_at(2.0)
+            assert.are.equal("P1  Echo: 0  Mastery: 1", cell("player1"), "the count ends (after the fade)")
+            assert.are.equal(0, writes("player1", n), "the fade does not touch the overlay")
+        end)
+
+        it("the enlarged number is always the base's number, over a long count that jumps", function()
+            UI_Engine.update()
+            State.players.player1.echo = 10 -- 0, 2, 4, 6, 8, 10: steps of 2 (HUD_MAX_STEPS)
+            UI_Engine.update()
+            local pops, last_value = 0, nil
+            local t = 0
+            for _ = 1, 40 do
+                local ov = overlay("player1")
+                -- visible: the count colour, a fade colour (any opaque 6-digit), or plain
+                local shown = cell("player1"):match("<color=#%x%x%x%x%x%x><b>(%-?%d+)</b>")
+                    or cell("player1"):match("^P1  Echo: (%-?%d+)  ")
+                local hidden = cell("player1"):match("<color=#7FD0FF00><b>(%-?%d+)</b>")
+                local grown_n = ov and ov:match("<size=%d+><b>(%-?%d+)</b>")
+                -- exactly one of: the base figure visible, the overlay's grown figure
+                assert.is_true((shown ~= nil) ~= (grown_n ~= nil), "at " .. t .. ": " .. cell("player1"))
+                if ov and ov ~= "" then
+                    local big = grown_n
+                    assert.are.equal(hidden, big, "at " .. t .. ": " .. ov)
+                    if big ~= last_value and ov:find("<size=20>", 1, true) then
+                        pops = pops + 1
+                        last_value = big
+                    end
+                end
+                t = t + 0.05
+                tick_at(t)
+            end
+            assert.are.equal(5, pops, "one pop per value: 2, 4, 6, 8, 10")
+        end)
+
+        it("a two-digit figure shifts twice as far (left cell)", function()
+            State.players.player1.echo = 25
+            UI_Engine.update()
+            State.players.player1.echo = 13
+            UI_Engine.update()
+            assert.is_truthy(overlay("player1"):find(grown("7FD0FF", 20, 23), 1, true), overlay("player1"))
+            assert.are.equal("-3.6 0", offset("player1"))
+            tick_at(0.05)
+            assert.are.equal("-5.4 0", offset("player1"))
+            tick_at(0.1)
+            assert.are.equal("-2.4 0", offset("player1"))
+        end)
+
+        it("a one-digit figure in the right cell shifts right by 0.3 per size step", function()
+            UI_Engine.update()
+            State.players.player2.mastery = 3
+            UI_Engine.update()
+            assert.are.equal(T .. "P2  Echo: 0  Mastery: </color>" .. grown("FFD24A", 20, 1), overlay("player2"))
+            assert.are.equal("1.8 0", offset("player2"))
+            tick_at(0.05)
+            assert.are.equal("2.7 0", offset("player2"))
+        end)
+
+        it("a negative figure counts its minus sign as a character", function()
+            UI_Engine.update()
+            State.players.player1.echo = -2
+            UI_Engine.update()
+            assert.is_truthy(overlay("player1"):find(grown("7FD0FF", 20, -1), 1, true), overlay("player1"))
+            assert.are.equal("-3.6 0", offset("player1"))
+        end)
+
+        it("the size never passes the cap", function()
+            for _, s in ipairs(Cues.HUD_PULSE_SIZES) do
+                assert.is_true(s <= Cues.HUD_PULSE_MAX, "size " .. s)
+            end
+            local saved = Cues.HUD_PULSE_SIZES
+            Cues.HUD_PULSE_SIZES = { 30 }
+            UI_Engine.update()
+            State.players.player1.mastery = 1
+            UI_Engine.update()
+            Cues.HUD_PULSE_SIZES = saved
+            assert.is_truthy(overlay("player1"):find("<size=" .. Cues.HUD_PULSE_MAX .. ">", 1, true))
+        end)
+
+        it("offsets are short decimals, no float noise", function()
+            State.players.player1.echo = 99
+            UI_Engine.update()
+            State.players.player1.echo = 1
+            UI_Engine.update()
+            for t = 0.05, 1.3, 0.05 do
+                tick_at(t)
+            end
+            local seen = 0
+            for _, w in ipairs(ui_writes) do
+                if w.attr == "offsetXY" and w.id:find("InfoGlow", 1, true) then
+                    seen = seen + 1
+                    assert.is_truthy(w.value:match("^%-?%d+%.%d 0$"), "offset " .. w.value)
+                end
+            end
+            assert.is_true(seen >= 4)
+        end)
+
+        it("at most 2 writes per tick per seat while a pop runs; none when nothing changed", function()
+            UI_Engine.update()
+            local n = #ui_writes
+            State.players.player1.mastery = 3
+            UI_Engine.update()
+            assert.are.equal(2, writes("player1", n), "text + offset")
+            n = #ui_writes
+            UI_Engine.update()
+            assert.are.equal(0, writes("player1", n), "a repaint with no change writes nothing")
+            local per_step, base_step = 0, 0
+            for _, t in ipairs({ 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35 }) do
+                n = #ui_writes
+                tick_at(t)
+                local w = writes("player1", n)
+                assert.is_true(w <= 2, "at " .. t)
+                if t >= 0.2 then
+                    per_step = per_step + w
+                    for i = n + 1, #ui_writes do
+                        if ui_writes[i].id == "engineP1Info" then
+                            base_step = base_step + 1
+                        end
+                    end
+                end
+            end
+            assert.are.equal(7, per_step, "one count step: 2 + 2 + 2 + 1 (the clear)")
+            assert.are.equal(2, base_step, "the base: new value hidden at the change, shown at the clear")
+            n = #ui_writes
+            tick_at(0.37) -- inside a size: nothing changed
+            assert.are.equal(0, writes("player1", n))
+        end)
+
+        it("a retarget that does not change the shown number does not restart the pop", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 10
+            UI_Engine.update() -- shows 2
+            tick_at(0.05)
+            assert.is_truthy(overlay("player1"):find("<size=23><b>2</b>", 1, true))
+            -- a new target the count already stands on: no change, no restart
+            State.players.player1.mastery = 2
+            _G.Time.time = 0.07
+            UI_Engine.update()
+            assert.is_truthy(overlay("player1"):find("<size=23><b>2</b>", 1, true), overlay("player1"))
+            tick_at(0.1)
+            assert.is_truthy(overlay("player1"):find("<size=18><b>2</b>", 1, true), overlay("player1"))
+        end)
+
+        it("a retarget that changes the shown number pops it", function()
+            UI_Engine.update()
+            State.players.player1.mastery = 10
+            UI_Engine.update() -- shows 2
+            tick_at(0.05)
+            State.players.player1.mastery = 3
+            _G.Time.time = 0.07
+            UI_Engine.update() -- shows 3 at once
+            assert.is_truthy(overlay("player1"):find("<size=20><b>3</b>", 1, true), overlay("player1"))
+        end)
+
+        it("both figures counting: the most recently changed one grows; Echo on a tie", function()
+            UI_Engine.update()
+            State.players.player1.echo = 2
+            State.players.player1.mastery = 2
+            UI_Engine.update()
+            -- both changed on this tick: Echo, the first in the line
+            assert.are.equal(
+                T .. "P1  Echo: </color>" .. grown("7FD0FF", 20, 1) .. T .. "  Mastery: <b>1</b></color>",
+                overlay("player1")
+            )
+            tick_at(0.05)
+            State.players.player1.mastery = 5
+            _G.Time.time = 0.07
+            UI_Engine.update() -- mastery changes now, after echo's change
+            local a = Cues._state().hud.player1.anim
+            assert.are.equal(
+                T .. "P1  Echo: <b>" .. a.echo.cur .. "</b>  Mastery: </color>" .. grown("FFD24A", 20, a.mastery.cur),
+                overlay("player1")
+            )
+            assert.are.equal("-1.8 0", offset("player1"), "the changed figure's own shift")
+        end)
+
+        local function pulsing()
+            UI_Engine.update()
+            State.players.player1.mastery = 4
+            UI_Engine.update()
+            tick_at(0.05)
+            assert.is_truthy(overlay("player1") ~= "", "PRECONDITION: pulsing")
+        end
+
+        for _, case in ipairs({
+            {
+                "switching off",
+                function()
+                    Cues.set_enabled(false)
+                end,
+            },
+            {
+                "a Lesson starting (the next tick)",
+                function()
+                    _G.Lesson = { on = true }
+                    tick_at(0.1)
+                end,
+            },
+            {
+                "a new game",
+                function()
+                    State.init()
+                    State.current_phase = "action"
+                    UI_Engine.update()
+                end,
+            },
+            {
+                "the setup phase",
+                function()
+                    State.current_phase = "setup"
+                    State.players.player1.mastery = 5
+                    UI_Engine.update()
+                end,
+            },
+            {
+                "a load",
+                function()
+                    Cues.after_load(nil)
+                end,
+            },
+            {
+                "an Undo",
+                function()
+                    State.players.player1.mastery = 0
+                    Events.fire("on_undo", {})
+                end,
+            },
+            {
+                "stop_all",
+                function()
+                    Cues.stop_all()
+                end,
+            },
+        }) do
+            it("is cleared by " .. case[1], function()
+                pulsing()
+                case[2]()
+                assert.are.equal("", overlay("player1"))
+                assert.is_nil(cell("player1"):find("00><b>", 1, true), "the base figure visible: " .. cell("player1"))
+            end)
+        end
+
+        for _, case in ipairs({
+            {
+                "cues are off",
+                function()
+                    Cues.set_enabled(false)
+                end,
+            },
+            {
+                "a Lesson runs",
+                function()
+                    _G.Lesson = { on = true }
+                end,
+            },
+            {
+                "headless",
+                function()
+                    Cues._live_in_mock = false
+                end,
+            },
+            {
+                "after a load",
+                function()
+                    Cues.after_load(nil)
+                end,
+            },
+            {
+                "after an Undo",
+                function()
+                    State.players.player1.mastery = 7
+                    Events.fire("on_undo", {})
+                end,
+            },
+        }) do
+            it("does not pulse when " .. case[1], function()
+                UI_Engine.update()
+                case[2]()
+                State.players.player1.mastery = 7
+                UI_Engine.update()
+                local v = overlay("player1")
+                assert.is_true(v == nil or v == "", tostring(v))
+            end)
+        end
+
+        it("the XML: one overlay after each base text in its cell, both overflows set; no Glow2..4", function()
+            local xml = UI_Engine.get_xml()
+            local s = xml:find('<Panel id="enginePlayerInfo"', 1, true)
+            local e = xml:find("</HorizontalLayout>", s, true)
+            local block = xml:sub(s, e)
+            for _, pk in ipairs({ "P1", "P2" }) do
+                local _, n = xml:gsub('id="engine' .. pk .. 'Info"', "")
+                assert.are.equal(1, n, pk .. " base id once")
+                local _, g = xml:gsub('id="engine' .. pk .. 'InfoGlow1"', "")
+                assert.are.equal(1, g, pk .. " overlay once")
+                for k = 2, 4 do
+                    assert.is_nil(xml:find("engine" .. pk .. "InfoGlow" .. k, 1, true), pk .. " Glow" .. k .. " gone")
+                end
+                local base = block:find('id="engine' .. pk .. 'Info"', 1, true)
+                local ov = block:find('id="engine' .. pk .. 'InfoGlow1"', 1, true)
+                assert.is_true(ov > base, "the overlay is declared after its base: drawn on top")
+                local cell_start = nil
+                local i = 1
+                while true do
+                    local p = block:find("<Panel", i, true)
+                    if not p or p > base then
+                        break
+                    end
+                    cell_start = p
+                    i = p + 1
+                end
+                assert.is_true(cell_start ~= nil and cell_start < ov, pk .. " overlay in the base's cell")
+                local tag = block:sub(ov, block:find(">", ov, true))
+                assert.is_truthy(tag:find('verticalOverflow="Overflow"', 1, true), pk .. " vertical overflow")
+                assert.is_truthy(tag:find('horizontalOverflow="Overflow"', 1, true), pk .. " horizontal overflow")
+            end
+            assert.is_nil(xml:find("InfoGlow2", 1, true))
+        end)
+
+        -- ---------------------------------------------------------
+        -- the fade from the count colour back to the line's colour
+        -- ---------------------------------------------------------
+        local FADE = {
+            player1 = {
+                mastery = { "FFBD51", "FFA957", "FF945E", "FF8064" },
+                echo = { "99BCE1", "B2A8C4", "CC93A6", "E57F89" },
+            },
+            player2 = {
+                mastery = { "E1C96E", "C4BF92", "A6B6B7", "89ACDB" },
+                echo = { "7BC7FF", "77BEFF", "73B5FF", "6FACFF" },
+            },
+        }
+        local COUNT_HEX = { echo = "7FD0FF", mastery = "FFD24A" }
+
+        local function base_id(pk)
+            return pk == "player2" and "engineP2Info" or "engineP1Info"
+        end
+
+        local function line(pk, echo, mastery)
+            return (pk == "player2" and "P2" or "P1") .. "  Echo: " .. echo .. "  Mastery: " .. mastery
+        end
+
+        local function fig(hex, n)
+            return "<color=#" .. hex .. "><b>" .. n .. "</b></color>"
+        end
+
+        local function base_writes(pk, from)
+            local n = 0
+            for i = (from or 0) + 1, #ui_writes do
+                if ui_writes[i].id == base_id(pk) then
+                    n = n + 1
+                end
+            end
+            return n
+        end
+
+        ---Change seat `pk`'s `field` 0 -> 1 at t = 0 and tick every 0.05 s to 1.55
+        ---(the pop is long over; the hold still runs).
+        local function hold_to_1_55(pk, field)
+            UI_Engine.update()
+            State.players[pk][field] = 1
+            UI_Engine.update()
+            for i = 1, 31 do
+                tick_at(i * 0.05)
+            end
+        end
+
+        for _, pk in ipairs({ "player1", "player2" }) do
+            for _, field in ipairs({ "echo", "mastery" }) do
+                it("fade: " .. pk .. " " .. field .. " fades to the line colour in 5 steps of 0.1 s", function()
+                    hold_to_1_55(pk, field)
+                    local function want(f)
+                        if field == "echo" then
+                            return line(pk, f, 0)
+                        end
+                        return line(pk, 0, f)
+                    end
+                    assert.are.equal(want(fig(COUNT_HEX[field], 1)), cell(pk), "the hold, unchanged, to 1.55")
+                    local steps = FADE[pk][field]
+                    for _, row in ipairs({
+                        { 1.6, fig(steps[1], 1) },
+                        { 1.65, fig(steps[1], 1) },
+                        { 1.7, fig(steps[2], 1) },
+                        { 1.75, fig(steps[2], 1) },
+                        { 1.8, fig(steps[3], 1) },
+                        { 1.9, fig(steps[4], 1) },
+                        { 1.95, fig(steps[4], 1) },
+                        { 2.0, "1" },
+                        { 2.5, "1" },
+                    }) do
+                        tick_at(row[1])
+                        assert.are.equal(want(row[2]), cell(pk), "at " .. row[1])
+                    end
+                end)
+            end
+        end
+
+        it("fade: one base write per fade step, none between steps; nothing after the plain value", function()
+            hold_to_1_55("player1", "mastery")
+            local n = #ui_writes
+            local per = {}
+            local t = 1.55
+            for _ = 1, 20 do
+                t = t + 0.05
+                local before = #ui_writes
+                tick_at(t)
+                per[#per + 1] = base_writes("player1", before)
+            end
+            assert.are.equal(5, base_writes("player1", n), "5 writes for the fading figure")
+            assert.are.same({ 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, per)
+            assert.are.equal(0, writes("player1", n), "the overlay is not written by the fade")
+        end)
+
+        it("fade: a change mid-fade is a new count (full colour, a pop) and fades after its own hold", function()
+            hold_to_1_55("player1", "mastery")
+            tick_at(1.6)
+            tick_at(1.7)
+            assert.are.equal(line("player1", 0, fig("FFA957", 1)), cell("player1"), "PRECONDITION: mid-fade")
+            _G.Time.time = 1.75
+            State.players.player1.mastery = 2
+            UI_Engine.update()
+            assert.are.equal(line("player1", 0, "<color=#FFD24A00><b>2</b></color>"), cell("player1"), "it pops")
+            assert.are.equal(T .. "P1  Echo: 0  Mastery: </color>" .. grown("FFD24A", 20, 2), overlay("player1"))
+            tick_at(1.9)
+            assert.are.equal(line("player1", 0, fig("FFD24A", 2)), cell("player1"), "full count colour again")
+            tick_at(3.3)
+            assert.are.equal(line("player1", 0, fig("FFD24A", 2)), cell("player1"), "a new hold, from the change")
+            tick_at(3.36)
+            assert.are.equal(line("player1", 0, fig("FFBD51", 2)), cell("player1"), "then the fade again")
+            tick_at(3.76)
+            assert.are.equal(line("player1", 0, "2"), cell("player1"))
+        end)
+
+        it("fade: both figures fading with different start times, each on its own clock", function()
+            UI_Engine.update()
+            State.players.player1.echo = 1
+            UI_Engine.update() -- t = 0
+            tick_at(0.05)
+            tick_at(0.1)
+            tick_at(0.15)
+            tick_at(0.2)
+            _G.Time.time = 0.25
+            State.players.player1.mastery = 1
+            UI_Engine.update() -- t = 0.25
+            for i = 6, 31 do
+                tick_at(i * 0.05)
+            end
+            local E, M = FADE.player1.echo, FADE.player1.mastery
+            for _, row in ipairs({
+                { 1.61, fig(E[1], 1), fig("FFD24A", 1) },
+                { 1.71, fig(E[2], 1), fig("FFD24A", 1) },
+                { 1.81, fig(E[3], 1), fig("FFD24A", 1) },
+                { 1.86, fig(E[3], 1), fig(M[1], 1) },
+                { 1.91, fig(E[4], 1), fig(M[1], 1) },
+                { 1.96, fig(E[4], 1), fig(M[2], 1) },
+                { 2.01, "1", fig(M[2], 1) },
+                { 2.06, "1", fig(M[3], 1) },
+                { 2.16, "1", fig(M[4], 1) },
+                { 2.26, "1", "1" },
+            }) do
+                tick_at(row[1])
+                assert.are.equal(line("player1", row[2], row[3]), cell("player1"), "at " .. row[1])
+            end
+        end)
+
+        for _, case in ipairs({
+            {
+                "switching off",
+                function()
+                    Cues.set_enabled(false)
+                end,
+                1,
+            },
+            {
+                "a Lesson starting (the next tick)",
+                function()
+                    _G.Lesson = { on = true }
+                    tick_at(1.75)
+                end,
+                1,
+            },
+            {
+                "a new game",
+                function()
+                    State.init()
+                    State.current_phase = "action"
+                    UI_Engine.update()
+                end,
+                0,
+            },
+            {
+                "the setup phase",
+                function()
+                    State.current_phase = "setup"
+                    State.players.player1.mastery = 5
+                    UI_Engine.update()
+                end,
+                5,
+            },
+            {
+                "a load",
+                function()
+                    Cues.after_load(nil)
+                    UI_Engine.update()
+                end,
+                1,
+            },
+            {
+                "an Undo",
+                function()
+                    State.players.player1.mastery = 0
+                    Events.fire("on_undo", {})
+                end,
+                0,
+            },
+            {
+                "stop_all",
+                function()
+                    Cues.stop_all()
+                end,
+                1,
+            },
+        }) do
+            it("fade: ended at the plain value by " .. case[1], function()
+                hold_to_1_55("player1", "mastery")
+                tick_at(1.7)
+                assert.are.equal(line("player1", 0, fig("FFA957", 1)), cell("player1"), "PRECONDITION: mid-fade")
+                case[2]()
+                assert.are.equal(line("player1", 0, case[3]), cell("player1"))
+                local n = #ui_writes
+                tick_at(1.8)
+                tick_at(1.9)
+                assert.is_nil(cell("player1"):find("<color", 1, true), "no colour after: " .. cell("player1"))
+                assert.are.equal(0, base_writes("player1", n), "the fade does not resume")
+            end)
+        end
+
+        it("fade: the line colours are the XML's base Text colours (one source, pinned)", function()
+            local xml = UI_Engine.get_xml()
+            for pk, id in pairs({ player1 = "engineP1Info", player2 = "engineP2Info" }) do
+                local s = xml:find('id="' .. id .. '"', 1, true)
+                local tag = xml:sub(s, xml:find(">", s, true))
+                local col = tag:match('color="#(%x%x%x%x%x%x)"')
+                assert.are.equal(col, Cues.HUD_LINE_HEX[pk], pk)
+            end
+            assert.are.equal(5, Cues.HUD_FADE_STEPS)
+            assert.are.equal(0.1, Cues.HUD_FADE_STEP)
+            assert.are.equal(1.6, Cues.HUD_HOLD)
+        end)
+
+        it("the old glow constants are gone", function()
+            assert.is_nil(Cues.HUD_GLOW_R0)
+            assert.is_nil(Cues.HUD_GLOW_ALPHA)
+            assert.is_nil(Cues.HUD_GLOW_STEP)
+            assert.is_number(Cues.HUD_PULSE_STEP)
         end)
     end)
 end)

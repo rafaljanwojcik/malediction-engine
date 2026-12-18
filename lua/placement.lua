@@ -1374,6 +1374,10 @@ function Placement._advance_turn()
         -- The banner read the proposal ("... asks to end terrain placement"): repaint it.
         Events.fire("on_placement_stage_change", { stage = State.placement.stage })
     end
+    -- S263 (owner decision): the next seat starts clean. The one sweep covers
+    -- a turn change and a sub-stage change (_enter_next_stage is reached only
+    -- from here); none once the stage is husks.
+    Placement._sweep_in_terrain_stage(nil)
 end
 
 -- =========================================================
@@ -2194,6 +2198,9 @@ function Placement._handle_drop(dropped_obj, player_color)
         if Placement._refuse_second_drop(guid, tray_entry.tray_pos, player_color) then
             return true
         end
+        -- S263 (owner decision): every other unrecorded piece lying on the
+        -- mat goes back to its tray first (never the piece dropped).
+        Placement._sweep_in_terrain_stage(guid)
         -- Build a footprint at the drop position. Probe first; on miss, fall
         -- back to OBB derived from the piece's bounds.
         local fp = Geometry.probe_footprint(guid, { resolution = 0.25 })
@@ -2348,11 +2355,323 @@ function Placement.check_size_order(guid)
     return false, "place your largest remaining terrain piece first (large, then medium, then small)"
 end
 
----Validate a candidate terrain footprint. Returns (true) or (false, reason_string).
+---S263: is (x, z) inside the battlefield envelope `_handle_drop` honours
+---(the bounds +/- 0.5")? A drop released outside it is ignored on purpose.
+---@param x number
+---@param z number
+---@return boolean
+function Placement._in_drop_envelope(x, z)
+    local bb = Config.BATTLEFIELD_BOUNDS
+    return not (x < bb.min_x - 0.5 or x > bb.max_x + 0.5 or z < bb.min_z - 0.5 or z > bb.max_z + 0.5)
+end
+
+---S263: does a tray piece lie at its own tray slot (`entry.tray_pos`, within
+---the auto-correct tolerance in x/z)? Such a piece is never a stray, however
+---far a turned large piece reaches: the slots sit 4" off the mat (z = +/-19),
+---a piece resting in one is in its tray.
+---@param entry table tray entry
+---@param x number
+---@param z number
+---@return boolean
+function Placement._at_tray_slot(entry, x, z)
+    local tp = entry and entry.tray_pos
+    if type(tp) ~= "table" then
+        return false
+    end
+    local tx, tz = tp[1] or tp.x, tp[3] or tp.z
+    if type(tx) ~= "number" or type(tz) ~= "number" then
+        return false
+    end
+    local dx, dz = x - tx, z - tz
+    return math.sqrt(dx * dx + dz * dz) <= Placement._tolerance() + 1e-9
+end
+
+---S263 (owner decision): a piece whose CENTRE lies outside the drop envelope
+---still counts when its bounds reach onto the battlefield rectangle. Read from
+---the OBB of its normalised bounds at its yaw (no probe: cheap enough for the
+---bot's per-tick signature); the box's x/z extents against the rectangle, so a
+---turned piece's corner region can count a little early -- conservative.
+---@param obj table
+---@param x number
+---@param y number
+---@param z number
+---@param yaw number
+---@return boolean
+function Placement._bounds_reach_mat(obj, x, y, z, yaw)
+    local ok, reach = pcall(function()
+        local bounds = obj.getBoundsNormalized and obj.getBoundsNormalized()
+        if not (bounds and bounds.size) then
+            return false
+        end
+        local b = Geometry.obb_footprint({ x = x, y = y, z = z }, bounds.size, yaw or 0).bounds
+        local bb = Config.BATTLEFIELD_BOUNDS
+        return b.max_x > bb.min_x and b.min_x < bb.max_x and b.max_z > bb.min_z and b.min_z < bb.max_z
+    end)
+    return ok and reach == true
+end
+
+---S263: the terrain pieces that lie on the mat but are not in
+---`State.terrain_pieces` -- "strays" -- as cheap candidates (no probe): every
+---piece of either seat's tray that is not recorded and not `exclude_guid`, and
+---  * is the PENDING terrain drop (an obstacle at its pending footprint), or
+---  * is live, not held by a player (`held_by_color`), not the bot's piece in
+---    its carry (`Bot._carrying.guid`), not resting at its own tray slot
+---    (`_at_tray_slot`), and lies inside the drop envelope -- or, centre
+---    outside it, its bounds reach onto the battlefield (`_bounds_reach_mat`).
+---Sorted seat by seat, then by guid, so the walk is deterministic.
+---How a piece comes to lie there unrecorded is not known (a drop released
+---outside the envelope that then slid onto the mat, a lost drop event); the
+---engine judges placement against what is on the mat all the same.
+---@param exclude_guid string|nil the piece being judged
+---@return table[] { guid, entry, pending = pending_drop } or { guid, entry, obj, x, y, z, yaw }
+function Placement._stray_candidates(exclude_guid)
+    local recorded = {}
+    for _, e in ipairs(State.terrain_pieces or {}) do
+        if e.guid then
+            recorded[e.guid] = true
+        end
+    end
+    local pd = State.placement and State.placement.pending_drop
+    local carry = Bot and Bot._carrying
+    local carried = type(carry) == "table" and carry.guid or nil
+    local out, seen = {}, {}
+    for _, player in ipairs({ "player1", "player2" }) do
+        local list = {}
+        for _, e in pairs((State.terrain_trays and State.terrain_trays[player]) or {}) do
+            if type(e) == "table" and e.guid then
+                table.insert(list, e)
+            end
+        end
+        table.sort(list, function(a, b)
+            return tostring(a.guid) < tostring(b.guid)
+        end)
+        for _, e in ipairs(list) do
+            local g = e.guid
+            if g ~= exclude_guid and not recorded[g] and not seen[g] then
+                seen[g] = true
+                if pd and pd.kind == "terrain" and pd.guid == g then
+                    if pd.footprint then
+                        table.insert(out, { guid = g, entry = e, pending = pd })
+                    end
+                elseif g ~= carried then
+                    local obj = getObjectFromGUID and getObjectFromGUID(g)
+                    local live = obj ~= nil
+                    if live then
+                        local okd, dead = pcall(function()
+                            return obj.isDestroyed and obj.isDestroyed()
+                        end)
+                        live = not (okd and dead == true)
+                    end
+                    local held = nil
+                    if live then
+                        local okh, h = pcall(function()
+                            return obj.held_by_color
+                        end)
+                        held = okh and h or nil
+                    end
+                    if live and (held == nil or held == "") then
+                        local okp, pos = pcall(function()
+                            return obj.getPosition()
+                        end)
+                        local x = okp and type(pos) == "table" and (pos.x or pos[1]) or nil
+                        local y = okp and type(pos) == "table" and (pos.y or pos[2]) or nil
+                        local z = okp and type(pos) == "table" and (pos.z or pos[3]) or nil
+                        if type(x) == "number" and type(z) == "number" and not Placement._at_tray_slot(e, x, z) then
+                            local yaw = 0
+                            pcall(function()
+                                local r = obj.getRotation and obj.getRotation()
+                                yaw = (r and (r.y or r[2])) or 0
+                            end)
+                            if
+                                Placement._in_drop_envelope(x, z)
+                                or Placement._bounds_reach_mat(obj, x, y or 0, z, yaw)
+                            then
+                                table.insert(
+                                    out,
+                                    { guid = g, entry = e, obj = obj, x = x, y = y or 0, z = z, yaw = yaw }
+                                )
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+---S263: the stray terrain obstacles for judging piece `exclude_guid`, as
+---footprints (see `_stray_candidates`): the pending footprint for a pending
+---drop; else the piece probed where it lies (`Geometry.probe_footprint`,
+---falling back to the OBB of its bounds, exactly as `_handle_drop` builds a
+---drop's footprint). A piece neither yields is left out. Costs one probe per
+---stray: callers that validate many times (the bot's search) compute it ONCE
+---and pass it as `opts.strays`.
+---@param exclude_guid string|nil
+---@return table[] { guid, footprint, card_name }
+function Placement.stray_obstacles(exclude_guid)
+    local out = {}
+    for _, c in ipairs(Placement._stray_candidates(exclude_guid)) do
+        local fp = c.pending and c.pending.footprint or nil
+        if not c.pending then
+            local okp, got = pcall(Geometry.probe_footprint, c.guid, { resolution = 0.25 })
+            fp = okp and got or nil
+            if not fp then
+                pcall(function()
+                    local bounds = c.obj.getBoundsNormalized and c.obj.getBoundsNormalized()
+                    if bounds and bounds.size then
+                        fp = Geometry.obb_footprint({ x = c.x, y = c.y, z = c.z }, bounds.size, c.yaw or 0)
+                    end
+                end)
+            end
+        end
+        if fp then
+            local name = c.entry and c.entry.card_name
+            if name == "" then
+                name = nil
+            end
+            table.insert(out, { guid = c.guid, footprint = fp, card_name = name })
+        end
+    end
+    return out
+end
+
+---S263: a cheap signature of the strays for judging `exclude_guid` (no probe):
+---each candidate's guid with its position rounded to 0.1" and its yaw to the
+---degree (a pending drop by its pending position and yaw). "" when there are
+---none. The bot's search reuse signature carries it, so a finished search is
+---not reused once a piece appears on, moves on, turns on or leaves the mat.
+---@param exclude_guid string|nil
+---@return string
+function Placement.stray_signature(exclude_guid)
+    local parts = {}
+    for _, c in ipairs(Placement._stray_candidates(exclude_guid)) do
+        local x, z, yaw, tag = c.x, c.z, c.yaw, "@"
+        if c.pending then
+            local p = c.pending.position or {}
+            x, z, yaw, tag = p[1] or p.x or 0, p[3] or p.z or 0, c.pending.rotation_y or 0, "@p"
+        end
+        local deg = math.floor((tonumber(yaw) or 0) + 0.5) % 360
+        table.insert(parts, string.format("%s%s%.1f,%.1f,%d", tostring(c.guid), tag, x, z, deg))
+    end
+    return table.concat(parts, "|")
+end
+
+---S263 (owner decision): send every stray back to its tray. A stray here is
+---a `_stray_candidates` piece that is NOT the pending drop (the pending piece
+---is the placer's, awaiting its confirm), and not `opts.except`; held and
+---carried pieces are never candidates. A piece already smooth-moving is left
+---(it is on its way; TTS swallows a second smooth move). Each goes to its
+---`tray_pos` by `setPositionSmooth`, unlocked first if locked; every object
+---call is pcalled (a stale handle is skipped). ONE public chat line per sweep
+---names how many went back; nothing at all when there are none. Until a swept
+---piece has glided off the mat it still blocks (the validator reads its live
+---position).
+---@param opts table|nil { except = guid }
+---@return string[] the guids sent home
+function Placement.sweep_strays(opts)
+    local except = type(opts) == "table" and opts.except or nil
+    local sent = {}
+    for _, c in ipairs(Placement._stray_candidates(except)) do
+        local tp = c.entry and c.entry.tray_pos
+        if not c.pending and c.obj and type(tp) == "table" then
+            local okm, moving = pcall(function()
+                return c.obj.isSmoothMoving and c.obj.isSmoothMoving()
+            end)
+            if not (okm and moving == true) then
+                local ok = pcall(function()
+                    local locked = true
+                    if c.obj.getLock then
+                        locked = c.obj.getLock() == true
+                    end
+                    if locked and c.obj.setLock then
+                        c.obj.setLock(false)
+                    end
+                    c.obj.setPositionSmooth({ tp[1] or tp.x, tp[2] or tp.y, tp[3] or tp.z })
+                end)
+                if ok then
+                    table.insert(sent, c.guid)
+                end
+            end
+        end
+    end
+    if #sent > 0 and printToAll then
+        local msg
+        if #sent == 1 then
+            msg = "A terrain piece was on the battlefield without being placed: returned to its tray."
+        else
+            msg = tostring(#sent)
+                .. " terrain pieces were on the battlefield without being placed: returned to their trays."
+        end
+        printToAll(msg, { r = 1, g = 0.7, b = 0.3 })
+    end
+    return sent
+end
+
+---S263: sweep (`sweep_strays`) only while a TERRAIN sub-stage runs. Husk
+---stage: the unplaced pieces were destroyed at the switch
+---(`_destruct_unplaced_and_bags`), so there is nothing to sweep.
+---@param except string|nil
+---@return string[]
+function Placement._sweep_in_terrain_stage(except)
+    local pl = State.placement
+    if not (pl and _is_terrain_stage(pl.stage)) then
+        return {}
+    end
+    return Placement.sweep_strays({ except = except })
+end
+
+---The spacing refusal of footprint `fp` against obstacle footprint `ofp`
+---(named `name`), or nil when it keeps the spacing.
 ---@param fp Footprint
+---@param ofp Footprint
+---@param name string|nil
+---@return string|nil reason
+function Placement._spacing_refusal(fp, ofp, name)
+    -- S98: the box gap is a lower bound on the edge distance, so a piece
+    -- whose box is already the spacing away cannot refuse; skip its edge walk
+    -- (measured ~10 ms a validation live; the bot's search runs thousands).
+    local gap = Geometry.bounds_gap(fp, ofp)
+    if gap and gap >= Placement.MIN_TERRAIN_SPACING then
+        return nil
+    end
+    -- Already rim-to-rim: polygon_min_distance is edge-to-edge (G6).
+    local d = Geometry.polygon_min_distance(fp, ofp)
+    if d < Placement.MIN_TERRAIN_SPACING then
+        return "must be at least " .. tostring(Placement.MIN_TERRAIN_SPACING) .. '" from ' .. (name or "other terrain")
+    end
+    return nil
+end
+
+---S263: the strays `opts` asks for: `opts.strays` as given (a list computed
+---once by the caller), else a fresh walk for `opts.guid`, else none (an
+---fp-only call is the record-only check it always was).
+---@param opts table|nil
+---@return table[]|nil
+function Placement._opts_strays(opts)
+    if type(opts) ~= "table" then
+        return nil
+    end
+    if opts.strays ~= nil then
+        return opts.strays
+    end
+    if opts.guid ~= nil then
+        return Placement.stray_obstacles(opts.guid)
+    end
+    return nil
+end
+
+---Validate a candidate terrain footprint. Returns (true) or (false, reason_string).
+---S263: `opts` (optional) also judges it against the STRAYS -- pieces lying on
+---the mat that the records do not hold (`Placement.stray_obstacles`), with the
+---same spacing rule and message: `opts.guid` is the piece being judged (never
+---its own obstacle); `opts.strays` a precomputed stray list (else one is walked
+---fresh for `opts.guid`). Without `opts`, today's record-only check.
+---@param fp Footprint
+---@param opts table|nil { guid = string|nil, strays = table[]|nil }
 ---@return boolean ok
 ---@return string|nil reason
-function Placement.validate_terrain_placement(fp)
+function Placement.validate_terrain_placement(fp, opts)
     local bb = Config.BATTLEFIELD_BOUNDS
     if not Geometry.footprint_inside_rect(fp, bb) then
         return false, "must be fully on battlefield"
@@ -2364,19 +2683,22 @@ function Placement.validate_terrain_placement(fp)
         end
     end
     for _, entry in ipairs(State.terrain_pieces) do
-        -- S98: the box gap is a lower bound on the edge distance, so a piece
-        -- whose box is already the spacing away cannot refuse; skip its edge walk
-        -- (measured ~10 ms a validation live; the bot's search runs thousands).
-        local gap = entry.footprint and Geometry.bounds_gap(fp, entry.footprint)
-        if entry.footprint and not (gap and gap >= Placement.MIN_TERRAIN_SPACING) then
-            -- Already rim-to-rim: polygon_min_distance is edge-to-edge (G6).
-            local d = Geometry.polygon_min_distance(fp, entry.footprint)
-            if d < Placement.MIN_TERRAIN_SPACING then
-                return false,
-                    "must be at least "
-                        .. tostring(Placement.MIN_TERRAIN_SPACING)
-                        .. '" from '
-                        .. (entry.card_name or "other terrain")
+        if entry.footprint then
+            local why = Placement._spacing_refusal(fp, entry.footprint, entry.card_name)
+            if why then
+                return false, why
+            end
+        end
+    end
+    local strays = Placement._opts_strays(opts)
+    if strays then
+        local judged = opts.guid
+        for _, s in ipairs(strays) do
+            if s.footprint and (judged == nil or s.guid ~= judged) then
+                local why = Placement._spacing_refusal(fp, s.footprint, s.card_name)
+                if why then
+                    return false, why
+                end
             end
         end
     end
@@ -2442,10 +2764,19 @@ end
 -- Auto-correct (single-pass projection within tolerance)
 -- =========================================================
 
+---S263: with `opts` (as `validate_terrain_placement`'s), the push also moves
+---away from the strays, and the final check judges against the same list
+---(walked once here when only `opts.guid` is given).
 ---@param fp Footprint
 ---@param rotation_y number
+---@param opts table|nil { guid = string|nil, strays = table[]|nil }
 ---@return Footprint|nil
-function Placement.project_terrain_to_legal(fp, rotation_y)
+function Placement.project_terrain_to_legal(fp, rotation_y, opts)
+    local strays = Placement._opts_strays(opts)
+    local vopts = nil
+    if strays then
+        vopts = { guid = opts.guid, strays = strays }
+    end
     local dx, dz = 0, 0
     local bb = Config.BATTLEFIELD_BOUNDS
     for _, poly in ipairs(fp.polygons) do
@@ -2477,18 +2808,27 @@ function Placement.project_terrain_to_legal(fp, rotation_y)
             end
         end
     end
+    local obstacles = {}
     for _, entry in ipairs(State.terrain_pieces) do
         if entry.footprint then
-            local d = Geometry.polygon_min_distance(fp, entry.footprint)
-            if d < Placement.MIN_TERRAIN_SPACING then
-                local cx = fp.origin[1] - entry.footprint.origin[1]
-                local cz = fp.origin[2] - entry.footprint.origin[2]
-                local dist = math.sqrt(cx * cx + cz * cz)
-                if dist > 1e-6 then
-                    local push = (Placement.MIN_TERRAIN_SPACING + 0.05) - d
-                    dx = dx + (cx / dist) * push
-                    dz = dz + (cz / dist) * push
-                end
+            table.insert(obstacles, entry.footprint)
+        end
+    end
+    for _, s in ipairs(strays or {}) do
+        if s.footprint and (vopts.guid == nil or s.guid ~= vopts.guid) then
+            table.insert(obstacles, s.footprint)
+        end
+    end
+    for _, ofp in ipairs(obstacles) do
+        local d = Geometry.polygon_min_distance(fp, ofp)
+        if d < Placement.MIN_TERRAIN_SPACING then
+            local cx = fp.origin[1] - ofp.origin[1]
+            local cz = fp.origin[2] - ofp.origin[2]
+            local dist = math.sqrt(cx * cx + cz * cz)
+            if dist > 1e-6 then
+                local push = (Placement.MIN_TERRAIN_SPACING + 0.05) - d
+                dx = dx + (cx / dist) * push
+                dz = dz + (cz / dist) * push
             end
         end
     end
@@ -2498,7 +2838,7 @@ function Placement.project_terrain_to_legal(fp, rotation_y)
     end
     local new_pos = { fp.origin[1] + dx, fp.origin[2] + dz }
     local corrected = Geometry.transform_footprint(fp, new_pos, rotation_y)
-    local ok = Placement.validate_terrain_placement(corrected)
+    local ok = Placement.validate_terrain_placement(corrected, vopts)
     if not ok then
         return nil
     end
@@ -2610,10 +2950,13 @@ function Placement.on_drop_terrain(guid, drop_pos, fp, player_color)
         Placement._hide_keepout_lines()
         return
     end
-    local ok, reason = Placement.validate_terrain_placement(fp)
+    -- S263: judged against the pieces lying on the mat unrecorded too (walked
+    -- fresh on each drop; the dropped piece is never its own obstacle).
+    local vopts = { guid = guid, strays = Placement.stray_obstacles(guid) }
+    local ok, reason = Placement.validate_terrain_placement(fp, vopts)
     local final_fp, final_pos = fp, drop_pos
     if not ok then
-        local corrected = Placement.project_terrain_to_legal(fp, fp.rotation_y)
+        local corrected = Placement.project_terrain_to_legal(fp, fp.rotation_y, vopts)
         if corrected then
             final_fp = corrected
             final_pos = { corrected.origin[1], drop_pos[2], corrected.origin[2] }
@@ -2840,7 +3183,9 @@ function Placement._repend_where_it_rests(p, obj, x, y, z)
         if not fp then
             return false
         end
-        local okv, legal = pcall(Placement.validate_terrain_placement, fp)
+        -- S263: against the strays too, walked fresh (the pending piece is
+        -- the one judged, so never its own obstacle).
+        local okv, legal = pcall(Placement.validate_terrain_placement, fp, { guid = p.guid })
         if not (okv and legal == true) then
             return false
         end
@@ -2875,6 +3220,11 @@ function Placement.confirm_pending()
     local p = State.placement.pending_drop
     if not p then
         return
+    end
+    -- S263 (owner decision): unrecorded pieces on the mat go home (never the
+    -- pending piece).
+    if p.kind == "terrain" then
+        Placement._sweep_in_terrain_stage(p.guid)
     end
     -- S85 fix round 1 (F1, ruling BOT3-t): the physical piece must still be
     -- where the pending drop says. A piece knocked or dragged away between the
@@ -3033,6 +3383,8 @@ function Placement.request_skip(player)
     if State.placement.skip_request[key] then
         return -- already flagged; wait for the other player
     end
+    -- S263 (owner decision): unrecorded pieces on the mat go home first.
+    Placement._sweep_in_terrain_stage(nil)
     State.placement.skip_request[key] = true
     if State.placement.skip_request.p1 and State.placement.skip_request.p2 then
         -- Both players agreed → end terrain placement, jump to husks.

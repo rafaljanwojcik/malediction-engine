@@ -2226,6 +2226,12 @@ distracts you from the game". The big numbers stay in Lessons only.
   really charged (the amount charged, nothing for 0).
 - Echo and mastery: the HUD figure counts to its new value, blue for echo, gold for mastery. Nothing else on the
   HUD moves.
+  Since 2026-12-18 the figure also grows and snaps back on every number change (about 1.6 times its size, 0.15 s),
+  and after the last number the highlight fades into the line's own colour over 0.4 s. The enlarged figure is a
+  second Text drawn over the line while the line's own figure is hidden, so the words beside it never move.
+  Refused on the way (owner, 2026-12-18): a glow made of four offset copies of the digit ("looks like something
+  is bugged"), and one fainter, larger copy behind the digit. A Text outline cannot be used: TTS 2.0 outlines
+  transparent glyphs too.
 - The glow spreads from the standee's own outline and from its base and fades in 0.8 s. Red, green and white are
   at half opacity; blue, lilac and gold at full.
 - Refused by the owner, do not offer again: a ring on the ground instead of the glow; a glow on the HUD line; the
@@ -2240,3 +2246,19 @@ distracts you from the game". The big numbers stay in Lessons only.
 - TTS 2.0: `TextTool.setFontColor` does nothing; text is coloured by BBCode in its value. Lesson pops were white
   because of it and are coloured again.
 
+## Terrain placement is judged against what lies on the mat (2026-12-18)
+
+A player reported the Normal bot placing its terrain on top of theirs, and a piece stuck tilted through the mat
+later in that game. Reproduced: a tray piece lying on the mat with no record (no pending drop, not placed) was
+invisible to the placement check, so the bot built over it; such a piece is never locked, so the two collide.
+How the player's piece lost its record is not known. One way is confirmed: a drop released with the piece's
+centre more than 0.5" past the mat edge is ignored on purpose, yet the piece can lie partly on the mat.
+
+- Owner's rule: at each terrain placement moment (a drop, a confirm, Skip rest, a turn change, the bot's search
+  and its carry) every unplaced terrain piece on the mat goes back to its tray, with one chat line. Left alone:
+  a piece a player holds, the piece waiting for Confirm, the bot's carried piece, and pieces resting in their
+  tray slots.
+- Until a returned piece has left the mat it still blocks placement, for the bot and for players.
+- With no such piece the bot's search and picks are unchanged.
+- Not covered: the agent opponent's offered terrain spots (`AB.place_check`) use the records only; its real drop
+  is checked like any other.

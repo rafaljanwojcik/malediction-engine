@@ -2038,7 +2038,10 @@ describe("Placement", function()
             State.husk_tray = { husk_a = { position = { x = 20, y = 1, z = 0 }, rotation_y = 0 } }
             saved_get = _G.getObjectFromGUID
             _G.getObjectFromGUID = function(g) -- luacheck: ignore 122
-                local o = mk_obj(g, 0, 0)
+                -- S263: each tray piece rests in its own slot (a piece left at
+                -- the mat's centre is a stray, and blocks the other seat's drop).
+                local home = ({ p1_piece = { -8, -19 }, p2_piece = { 8, 19 } })[g]
+                local o = home and mk_obj(g, home[1], home[2]) or mk_obj(g, 0, 0)
                 o.setPositionSmooth = function(pos)
                     snapped[g] = pos
                 end
