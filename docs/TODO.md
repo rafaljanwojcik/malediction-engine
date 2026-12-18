@@ -1,86 +1,12 @@
 # To do
 
-The one list of open work, carry-overs and open questions. Every pull request updates it: remove what it finished,
-add what it left or found. Deliberate choices that must not be "fixed" are in [decisions.md](decisions.md).
-
-## State
-
-- **Tabletop Simulator 2.0 (v20.0, 2026-12-15).** 2.0 stopped the Global script at setup (the standees' range
-  ring wrote a script; decisions.md). The fix is on the Workshop since 2026-12-16 00:11. Measured on v20.0.6 with
-  the fixed build: Lessons, Easy, Normal, Hard through the connector and a hot-seat start, all to the end with no
-  Lua error. The owner played an online game on 2026-12-15 and reported it was OK (no findings given). Known on 2.0 and left: the main menu covers part of the game's own Permissions panel (the Allow
-  button stays clickable); bot decisions are no faster than before. The official mod has the same fault and needs
-  the same fix from its author.
-- The release is on the Steam Workshop as item 3850136294 ("Malediction + Rules Engine (fanmade)"), built on the
-  official mod's version of 11 November 2026 (Fury and Dread).
-- Last Workshop upload: 2026-12-17 at 13:26, built from main `371769c` (stamp `371769cb7`). The connector's
-  GitHub release for it is v0.2.3. Everything merged up to
-  that commit is on the Workshop. Each upload's change note is on the item's Steam page; uploads follow
-  `docs/dev/workshop_release.md`.
-- The Deck Importer works with the official deck builder's new home (malediction.gg/play-network/decks) since
-  2026-12-07: the DECK IMPORTER button opens the New Importer tiles, and an unnamed sideboard pile is not counted
-  into the deck (decisions.md).
-- GitHub release `v0.1.0` (2026-12-07) carries the Hard opponent's installer: `malediction.mcpb` and
-  `Install-on-Windows.cmd`.
-- The release trailer, the release overview and the bots trailer were re-cut on 2026-12-07 (online 1v1, the Hard
-  install steps) and are on YouTube; the README links the new release trailer. The Steam page text is the one in
-  `docs/release/workshop_description.md`.
-- This repo and the research repo are public (2026-12-04). Development happens here, by pull request.
-- The older diary (progress logs, session notes) stays behind in a private archive and is not needed to continue.
-- The player-report and rulings round was merged on 2026-12-13 (main `69cd85e`, PR #93): the one-attachment swap,
-  Martyr's Vexillum, spell kills, the Spell Immunity cases, hidden triggers. It went to the Workshop on 2026-12-13 at 01:08
-  (built from main `d4d15aa`; in-game suite 190 of 190 on that build; the item loaded from the Workshop list and a
-  Clash game started with both decks and four display relics). No connector release was made. Checked live on the dev build: a relic-for-relic exchange and a
-  one-item hand-over through the real prompts; Bloodboil offered and its attack raised when the opponent played
-  Barter with Nar'Tak beside the active enemy; the Vexillum gate off for a lone bearer and on with an ally 1.3"
-  away.
-- Seen once on 2026-12-13, not reproduced in four more starts: on the first game start after loading the release
-  save, "[Setup] Relic display scan gave up after 10 attempts: found 2 of 4 display cards". After that line relic
-  claims do not move a card, which matches a player's report of the relic deck not dealing. Cause not found.
-  Tried again on 2026-12-16: eight fresh loads of the release save built from `b3429a5`, the game mode button
-  pressed each time: four cards found and bound in all eight, no pile. Thirteen starts now, one fault.
-  Safety net built the same day (cause still not found; on the Workshop since 20:05): a scan that gives up is tried
-  again about ten seconds later and once more when the first end phase opens, before any claim, and it is dropped
-  once a relic has left the display or the deck (`Setup.retry_relic_display_scan`, `spec/s254_relic_rescan_spec.lua`).
-- Equip aid, second round (2026-12-14; on the Workshop since 2026-12-14 13:58, built from main `f0a3fcb`):
-  - The aid covers the swap source and partner pickers, the relic claim, Barter and Call to Arms.
-  - After the owner's review: no "Why?" button. A blocked unit carries an invisible area the size of its red ring;
-    hovering shows the reason, a click prints it. Swap source marks only units that carry an attachment; swap partner
-    rings the chosen unit amber.
-  - Checks: suite 17,446 / 0 plain and shuffled; in-game suite 192 of 192; real mouse clicks on the dev build (ring
-    click changed nothing, the Target beside it swapped). On the Workshop copy: the area was read back on a blocked
-    unit (alpha 0, the reason as tooltip, no other button on that unit); the blocked row there was seeded by script.
-  - Not captured live this round: Reforge, Barter and Call to Arms (same painter; specs only).
-  - Known limits: the area is as wide as the ring, so a click just outside a blocked unit's base still shows its
-    reason; a blocked standee cannot be picked up by its base while the picker is open.
-  - Connector, next release: the terrain prompt wording (a skip only proposes) is in `core.py`; players' installed
-    connectors still print the old sentence, which is harmless now that the option is not offered.
-  - From the pilot's game, not fixed (agent interface, none new today): the exposure guard missed a `move to reach`
-    that expanded into Dash plus a move (carrier at 94% kill, sent without `!`); `move to reach` gives up after one
-    blocked destination; a plan stops when the enemy activates between its steps; `summary` reports 0 refusals
-    beside NOT CARRIED OUT replies; a `?` for an arrow in a standing-order line; a stale piece label at terrain_2;
-    duplicate cleave options; husk options marked "not evaluated" inside the listed 14.
-- Charge aid (2026-12-13; on the Workshop since 2026-12-13 15:46, built from main `62cde6a`, with the confirm step and the base-contact landing for a click; in-game suite 190 of 190 on that build; the item loaded from the Workshop list and a Nar'Tak against Mad Jonru bot game played through setup into the action phase with four display relics): in Charge mode each enemy in charge range has a ring and a
-  Charge button, green or red; a green click arms the charge (lane held, Confirm on the target and in the prompt
-  row) and Confirm charges with the engine's landing, the standee gliding there; a red click spends nothing, prints
-  the reason and shows the red lane; a drag shows the lane and the reason as it moves. Design in
-  `docs/decisions.md` ("Charge aid"). Seen live: rings and buttons, both click outcomes, both drag lane colours.
-- The dev save "first game" has no Nar'Tak or Mad Jonru deck box: choosing either there starts a seat with no
-  deck. Use the save "Malediction + Rules Engine" for those two Seekers.
-
-## Known online limits (no fix planned)
-
-- A remaining player can still change colour to an empty seat's colour in TTS and see that seat's hand. The engine
-  cannot stop TTS's own colour change; it only stops itself moving anyone.
-- The loading overlay closes on the host's ready point, not when a client's model download finishes; the host cannot
-  see a client's downloads.
-- HP bars repaint when a reaction chain closes, not at the damage line. Expected, not a lost sync.
-- After a reload a hidden card (staged deploy, bid) may show to the opponent until it is picked up again: whether TTS
-  keeps `setHiddenFrom` across a load is not measured.
+The list of work we have agreed to do, with the detail each item needs. An item is removed when it is built; an
+item is added when the owner agrees to it. Deliberate choices that must not be "fixed", and known limits, are in
+[decisions.md](decisions.md).
 
 ## Connector (the Hard opponent)
 
-- **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13). Not built.** A dedicated guide per
+- **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13).** A dedicated guide per
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
 
@@ -100,20 +26,26 @@ for a planned shot an own unit would block.
 **Deferred by the owner:** agent tuning (the later-tuning list, first item: Unstoppable Rush's grant offering no
 charge) and the Opus against Fable comparison. Ask before running either.
 
+**Agent interface faults from the pilot's game (2026-12-14).** The exposure guard missed a `move to reach` that
+expanded into Dash plus a move (carrier at 94% kill, sent without `!`); `move to reach` gives up after one blocked
+destination; a plan stops when the enemy activates between its steps; `summary` reports 0 refusals beside NOT
+CARRIED OUT replies; a `?` for an arrow in a standing-order line; a stale piece label at terrain_2; duplicate
+cleave options; husk options marked "not evaluated" inside the listed 14.
+
+**The standard deck list the agent reads** is the seat's deck as it stood at the start, so a box deck altered by
+hand before the start is shown as altered.
+
 ## Bots and the Hard agent
 
-- **Bots use the charge aid's side landings. Built 2026-12-16 (S250); see `docs/decisions.md`, "The bots charge
-  with the charge aid's landings".** Open: a Hard against Hard game on the first build showed one deployment
-  decision of 9.1 s (`deploy_place`), with no side-landing search in it; not compared with main, so its cause
-  is unknown. The budget of 6 searches can drop a side landing a follower would have had on a crowded board.
-- Target aimed at the pick and sub-cell reach: shipped 2026-12-06 (see `decisions.md`). Tuning left: the corner
-  pick still sometimes takes a corner with one husk at its edge over one with two husks 4-8" out (judged boards
-  P00359-01, -07, -08); Boosting pieces are not part of the terrain value; a board the bot reads as near-even gets
-  its cheapest bid (also at a 10" edge).
+- **Bots' side charges.** A Hard against Hard game showed one deployment decision of 9.1 s (`deploy_place`), with
+  no side-landing search in it; cause unknown. The budget of 6 searches can drop a side landing a follower would
+  have had on a crowded board.
+- **Setup play tuning.** The corner pick still sometimes takes a corner with one husk at its edge over one with two
+  husks 4-8" out (judged boards P00359-01, -07, -08); Boosting pieces are not part of the terrain value; a board
+  the bot reads as near-even gets its cheapest bid (also at a 10" edge).
 - The agent's options at seed 7's decision 5 on the new default setup board offered a move with the S186 keys off
   but not on (`spec/s177_agent_options_spec.lua` now plays that game on the old setup's board). Not investigated.
-- Live agent games with setup play: three played 2026-12-06 (agent won 41-21 and 42-33, lost 21-43). The judge
-  rated game 2's Normal setup good on all three and the agent's corner pick "not good" (0.55).
+
 
 **The agent boxes in its own units.** Owner, 2026-12-01: in game 4 Thundersteps (base radius 1.18) hardly moved in
 round 1, blocked by its own husk, a terrain piece and its own units deployed in front. To build, as facts in the
@@ -173,51 +105,11 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
-- **Sound cues for effects and actions (owner's idea, 2026-12-13; split from the visual cues 2026-12-17). Not
-  built.** A script cannot simply play a sound: the one music player would cut the player's music, so a sound
-  needs an object that carries effects, made in Unity or in the TTS 2.0 Custom Object editor (not documented;
-  to be explored in the game first).
-- **2v2 Clash (owner's idea, 2026-12-14). Not built.** Teams of two in these line-ups: four humans; two humans
-  against two bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
-- **Tutorial revamp (owner's request, 2026-12-14). Built 2026-12-15 as "Lessons"; open points below.** Learn to
-  play now offers "Lessons (start here)": eight chapters on one scripted game (the table, setup, deploy, an
-  activation, charge, cards, end of round, hand-over), with a pointer, an input picture, a step list, Skip step and
-  refused wrong clicks. Design and measurements: `docs/decisions.md`, "Lessons: the scripted tutorial".
-  Later additions (the WATCH / YOUR TURN banner, narration, the loading bar) are in decisions.md too.
-  - **Not taught:** line of sight, critical rolls (20 and 1), reinforcing beside your own units, a defeated seeker
-    returning to its zone, retaliation when walking out of engagement (said in a caption only).
-  - The zoom step completes on time, because TTS cannot report the camera.
-
-**Known limit: a take-back does not re-run activation-start offers.** After taking back Relentless Surge's or
-Command Beast's move, activation-start triggers that already ran are not offered again. Example from the S191
-review: Relentless Surge moved a unit out of Command Beast range, so the Command Beast offer was skipped; after the
-take-back the unit is back in range, but Command Beast is not offered.
-
-**The faults from Workshop test game B (2026-12-03) were checked against the code of 2026-12-16** (three read-only
-checks with probes in a scratch copy; the game's positions were never recorded, so none is a replay). Gone or by
-design, entries removed: deploy and reinforcement points for the wrong base (0 of the offered points refused, for
-bases 0.59 and 0.89, single and staged together, round 1 and reinforcement); a move across Hazardous terrain with
-no warning (rows walk round the piece or carry the warning, and the damage taken equalled the damage stated);
-"now pending: nil for nil"; bid, Ward of Valcaris, Andravon's Protection and Battle Cry rows missing from the
-agent's lists; Wild Strike and Relentless Surge rows that do nothing (still listed, each now says so); a Cleave row
-naming a far target (1,500 random boards, 289 targets listed, none beyond melee reach); "31.4 in left" on a
-move-toward row (the walking distance round blockers, as built). Fixed the same day:
-
-- **The charge search missed some landings. Fixed 2026-12-16, on the Workshop since 20:05 that day.** In 4,000 random placements
-  (3,601 valid charges) every open-field charge was offered; with blockers or a wall by the target 72 got no row,
-  and a finer grid found a landing for 23 of those. The search now runs a second pass when the first accepts
-  nothing (48 directions; contact, half reach, just inside reach; at most 24 points reach the door,
-  `Movement.CHARGE_RING_FINE_CAP`). Same probe after: 46 with no row, 3 of them findable by the grid. Bots and the
-  click aid read the same search.
-- **Reactive and granted charges took the straight-in landing only. Fixed 2026-12-16, on the Workshop since 20:05 that day.**
-  Sentinel / Unleash and a granted charge with no destination now read the ordinary charge's set
-  (`Movement.charge_door_landing_any`: straight in, else round the side). Cases RC1-RC6 in
-  `spec/s172b_frenzied_flank_spec.lua`; `spec/s92_charge_loe_spec.lua` R1 amended (the stop with no line of effect
-  is still never offered; a side landing the door accepts now is).
-- **Knockback was offered when the push could not move. Fixed 2026-12-16, on the Workshop since 20:05 that day.** With a base or
-  an obstacle right behind the target (`Movement.push_room` under 0.05 in) there is no prompt and chat says
-  "Knockback: <unit> cannot be pushed (a base or an obstacle is right behind it), so no push is offered."
-  (owner: the message must be there). Cases KB1-KB2 in `spec/s205_heavy_spec.lua`. Pull was not changed.
+- **2v2 Clash (owner's idea, 2026-12-14).** Teams of two in these line-ups: four humans; two humans against two
+  bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
+- **Lessons: not taught yet.** Line of sight, critical rolls (20 and 1), reinforcing beside your own units, a
+  defeated seeker returning to its zone, retaliation when walking out of engagement (said in a caption only).
+- **Charge aid (player idea, 2026-12-12):** show the swept band of a charge and name the unit that blocks it.
 
 **FAQ features not built** (each needs a design choice first; `docs/reference/faq_july2026_engine_check.md` §1g):
 Soul Tethering offered "any time ... in response to any game step"; Shadow Shroud's Ambush when equipped at
@@ -233,37 +125,8 @@ any harness measurement that involves husk claims.
 
 ## Content
 
-**Fury and Dread: the two new seekers.** The official update of 11 November 2026 added two seeker decks. Nar'Tak is
-on the engine's seeker list since 2026-12-08, Mad Jonru since 2026-12-09.
-- Nar'Tak Bluebane: deck box `c6c7e7`, CardIDs 18100 to 19700, terrain Astarian Pathways. Units: Knight of the
-  Takras, Hunter's Scenthound, Striga Hunter, Helena Bane of the Striga, Anga Pummeler, Anga Ravager, Ka'Raa Eyes
-  of Avakra. All 17 cards built and the seeker selectable (stage 15, [dev/nartak_deck_plan.md](dev/nartak_deck_plan.md)).
-- Mad Jonru, Starving Maw: deck box `ec27f7`, CardIDs 18000 to 18031 in the official file, 92800 to 92831 after
-  `fix_pack_card_ids.py`; terrain Deathshroud Mire. Units: Jonru's Collector, Abyssal Hybrid, Chimer
-  Fleshgrafter, Experiment 2 Alekia, Corpseleech, Preserved Atrocity, Epitaph Librarian. All 17 cards built and the
-  seeker selectable (stage 13, [dev/jonru_deck_plan.md](dev/jonru_deck_plan.md)). Done live on 2026-12-09: a Clash started with Mad Jonru from the menu (30 cards, Malwat Cauldron and 20 echo,
-  the standees, the five Deathshroud Mire tokens), one whole bot game on the table with no stall, the terrain capture
-  (`Game.TERRAIN_STAND_INS` is empty again), each card by hand in set-up scenes, and Normal bots headless. Left: the
-  owner's hot-seat game of Nar'Tak against Mad Jonru before any Workshop upload.
-- Work: card data for the 64 cards (names and texts are on the card images only), `CARD_ID_MAP` rows, both seekers
-  in `SEEKER_LIST` and the selection panel, every new skill and spell (order: equipment, unit skills, legacies,
-  spells), bot deck knowledge, and the harness's `seeker_decks.lua`.
-- Scoped 2026-12-07 in [dev/new_seeker_decks_scope.md](dev/new_seeker_decks_scope.md): 34 different cards (the
-  texts are in the deck builder's data, copied there), 25 skills new to the engine, proposed stages. The
-  Reinforcement Packs are not part of the gap: all 28 of their cards are built. Since 2026-12-07 the deck scan names, per seat, the
-  cards it has no row for (a player's In'Gor deck with Anga Ravager, Anga Pummeler, Anga-Kith Fangs and Expropriate
-  found the gap); the cards stay in the deck and their rules are not applied. Three data differences on older cards are listed there to check against the card faces. Order (owner,
-  2026-12-07): the warning first, then Nar'Tak before Mad Jonru. Data is in since 2026-12-07 (34 rows marked
-  `unsupported`, 25 skill texts, both bags' CardIDs); next is the Nar'Tak deck's rules (17 cards, 15 new skills).
-
 **Deck rules not built.** The side deck; deck sigil legality (`CARD_DB` holds one faction per card, and Auric is
 wrong by RB p26); the precon sigils question (waits on sigil data).
-
-### Open from the 2026-12-12 round
-
-- **Charge aid (player idea):** show the swept band of a charge and name the unit that blocks it. Not built.
-- **The standard deck list the agent reads** is the seat's deck as it stood at the start, so a box deck altered by
-  hand before the start is shown as altered.
 
 ## Release routine and checks
 
@@ -272,11 +135,7 @@ wrong by RB p26); the precon sigils question (waits on sigil data).
 proves easy to forget.
 
 **README: make it attractive.** Owner, 2026-12-03: a visually stronger front page (banner, badges, screenshots or a
-short clip, clear sections), with the engine trailer linked once it is re-cut and on the channel.
-
-**Engine trailer re-cut** (in the trailer repository; listed here so it is not lost). Owner, 2026-12-03: more
-energy, like the bots trailer, with battle music; honest about the limits; opens on a title screen, not on the
-bot; shows the item as its own mod in the game's Workshop list and the engine on by default.
+short clip, clear sections).
 
 **Each official mod update:** follow `docs/dev/workshop_release.md`. The local dev save is still made from an
-older official version than the release; rebuild it on the current one when convenient.
+older official version than the release (it has no Nar'Tak or Mad Jonru deck box); rebuild it on the current one.
