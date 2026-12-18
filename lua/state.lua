@@ -1780,6 +1780,9 @@ function State.resolve_decision(choice)
     -- way to know the callback already ran, and fires on_refused too --
     -- exactly the double-done() this whole mechanism exists to forbid.
     decision._resolved = true
+    if rawget(_G, "Cues") and Cues.die_read then
+        pcall(Cues.die_read, decision, choice)
+    end -- S264: a d20 read
     local ok, err = pcall(decision.callback, choice)
     if not ok then
         if printToAll then

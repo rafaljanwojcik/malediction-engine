@@ -848,6 +848,9 @@ function Combat.roll_die(player_key, callback, context)
         if not Combat._die_override_persist then
             Combat._die_override = nil
         end
+        if rawget(_G, "Cues") and Cues.die_value then
+            pcall(Cues.die_value, player_key, val)
+        end -- S264
         callback(val)
         return
     end
