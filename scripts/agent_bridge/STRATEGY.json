@@ -11,10 +11,10 @@
    "How her wins usually go:",
    "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner often decide this before a unit moves.",
    "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes the husks the other cannot reach.",
-   "melee with the target, within 6\" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available.",
+   "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in melee with the target, within 6\" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available.",
    "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
    "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
-   "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With Dilemma of Fate the opponent picks the effect, so count on the one that helps you less at that moment.",
+   "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
    "",
    "How her losses usually go:",
    "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last round of games she was leading.",
@@ -25,7 +25,7 @@
    "What beats this deck (by effect; `deck enemy` and the ENEMY DISCARD line show whether the enemy has it and how many are still to come):",
    "- Damage that needs no attack roll (damage spells, damage skills, area damage): her DEF 16 and a carrier standing at the back do not stop it. Against it, health matters more than distance, and a wounded carrier is in reach wherever it stands.",
    "- Casting again from a discard pile: a damage spell already used is not gone if the enemy can replay it. The DISCARD REUSE line names such effects and what they reach now.",
-   "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. Count the enemy's cancels still to come before spending Griza's whole activation on one target.",
+   "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. `deck enemy` lists the enemy's cancels still to come.",
    "- Healing on the enemy's side undoes chip damage: several small hits on different units achieve less than a kill.",
    "- Outranging: a deck that shoots at 8\" or more hits Spirits on their way in. Terrain that blocks line of effect and arriving together shorten that.",
    "- Wide cheap deployment: more bodies than you take more husks. Claims are counted at the end of the round, so a late contest matters as much as an early claim.",
@@ -40,7 +40,9 @@
    "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear of Gold drawn late have no legal bearer in a melee.",
    "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its activation.",
    "- Echo of Sarstan plays the spell it finds at once and free, a channel included, even in the enemy's turn. A spell with no legal target at that moment stays in hand.",
-   "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk."
+   "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk.",
+   "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or charge it lies where that action ended.",
+   "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either side to claim."
   ],
   "when": [
    "carrier_low",

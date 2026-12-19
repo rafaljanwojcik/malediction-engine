@@ -327,15 +327,19 @@ STRATEGY = {
             "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
             "the husks the other cannot reach.",
             # Movement.is_within (APSkills.spirit_proxy_ok) is distance AND line of effect (rulebook p11)
-            'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself '
-            "stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A "
+            "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in "
+            'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, '
+            "and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A "
             "Spirit sent in first, with Griza activating after it, is what makes it available.",
             "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
             "it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
             "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo "
             "for swifts in the enemy's turn. Outside her activation it cannot.",
+            # Combat.recover_health (combat.lua 2367-2406): an ally that recovers nothing (full health) is not listed in
+            # the cast's healed_ids, which Essence Burst reads (effects/legacies.lua 404-416)
             "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With "
-            "Dilemma of Fate the opponent picks the effect, so count on the one that helps you less at that moment.",
+            "Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged "
+            "ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
             "",
             "How her losses usually go:",
             "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last "
@@ -351,8 +355,8 @@ STRATEGY = {
             "carrier is in reach wherever it stands.",
             "- Casting again from a discard pile: a damage spell already used is not gone if the enemy can replay it. "
             "The DISCARD REUSE line names such effects and what they reach now.",
-            "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. Count the "
-            "enemy's cancels still to come before spending Griza's whole activation on one target.",
+            "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. `deck enemy` "
+            "lists the enemy's cancels still to come.",
             "- Healing on the enemy's side undoes chip damage: several small hits on different units achieve less "
             "than a kill.",
             '- Outranging: a deck that shoots at 8" or more hits Spirits on their way in. Terrain that blocks line '
@@ -378,6 +382,14 @@ STRATEGY = {
             "turn. A spell with no legal target at that moment stays in hand.",
             "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in "
             "its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk.",
+            # Combat.offer_before_defeat (combat.lua 28-35) runs Last Wail before anything of the defeat; the husk is
+            # placed at unit.position when the relic is lost (Combat.lose_relic_on_defeat, combat.lua 2799-2810)
+            "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or "
+            "charge it lies where that action ended.",
+            # Pact of Demise defeats both through Combat.process_defeat (effects/spells.lua 7067-7069); the husk where
+            # the carrier stood (combat.lua 3370-3388, 2799-2810) is claimed as normal (rules 11, Losing Relics)
+            "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either "
+            "side to claim.",
         ],
         "when": ["carrier_low", "last_round_claims", "swift_unpayable"],
     },

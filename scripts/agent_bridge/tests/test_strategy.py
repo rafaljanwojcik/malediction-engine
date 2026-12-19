@@ -30,8 +30,7 @@ from core import STRATEGY_CARD, STRATEGY_HEAD, STRATEGY_NOTE, Core, handbook_tex
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 
 GRIZA = strategy_of("griza")
-# the approved Griza card is 469 characters (the brief asked for at most 450; the owner's wording is kept verbatim
-# and the overshoot reported): a later card may not grow past this
+# the round card's cap (the Griza card was trimmed under it in review)
 CARD_CAP = 460
 
 
@@ -78,6 +77,31 @@ class TestData(unittest.TestCase):
             self.assertTrue(set(e["when"]) <= set(C.STRATEGY_TRIGGERS), key)
             self.assertTrue(e["guide"] and all(isinstance(x, str) for x in e["guide"]), key)
         self.assertLess(len((HERE / "STRATEGY.json").read_bytes()), 12000)
+
+    def test_every_guide_line_is_a_bullet_or_a_heading(self):
+        # in the rendered handbook: after the title line, every non-blank line is a whole "- " sentence or a heading
+        # ending in ":" (a line cut off mid-sentence, or left without its bullet, fails)
+        for key in decks.STRATEGY:
+            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "0"}):
+                notes = handbook_text(key).split(STRATEGY_HEAD + "\n", 1)[1]
+            lines = notes.rstrip("\n").split("\n")
+            self.assertTrue(lines[0])
+            for ln in lines[1:]:
+                if not ln:
+                    continue
+                ok = (ln.startswith("- ") and ln.endswith(".")) or (not ln.startswith("-") and ln.endswith(":"))
+                self.assertTrue(ok, f"{key}: {ln!r}")
+
+    def test_no_order_wording_and_no_enemy_names(self):
+        text = " ".join(GRIZA["guide"]) + " " + GRIZA["card"]
+        for s in ("Count the enemy's cancels", "count on the one that helps you less"):
+            self.assertNotIn(s, text)
+        self.assertIn("play the position in front of you", text)
+        own = set(decks.TAGS["decks"]["griza"])
+        for seeker, deck in decks.TAGS["decks"].items():
+            if seeker != "griza":
+                for name in set(deck) - own:
+                    self.assertNotIn(name, text, f"an enemy card or Seeker name: {name}")
 
     def test_decks_md_holds_no_strategy_text(self):
         dk = (HERE / "DECKS.md").read_text(encoding="utf-8")
@@ -170,6 +194,39 @@ class TestRoundCard(On):
         self.assertEqual(c.wait_for_turn(1).count(STRATEGY_CARD), 1, "the next round: again, once")
         # 'state full' in the same round does not repeat it
         self.assertNotIn(STRATEGY_CARD, c.state("full"))
+
+    def test_round_one_has_two_slots(self):
+        setup = prompt(1, "turn:placement:terrain_1", [{"code": "1", "label": "place"}])
+        dep = prompt(2, "deploy_unit", [{"code": "1", "label": "deploy"}])
+        c = self.core([setup, dep, menu(3), menu(4), menu(5)], view(rnd=1, phase="setup"))
+        self.assertEqual(c.wait_for_turn(1).count(STRATEGY_CARD), 1, "the game's first prompt")
+        c.adapter.queue.pop(0)
+        c.adapter.view_data = view(rnd=1, phase="deploy")
+        self.assertNotIn(STRATEGY_CARD, c.wait_for_turn(1))
+        c.adapter.queue.pop(0)
+        c.adapter.view_data = view(rnd=1, phase="action")
+        self.assertEqual(c.wait_for_turn(1).count(STRATEGY_CARD), 1, "round 1's first activation-phase decision")
+        c.adapter.queue.pop(0)
+        c.adapter.view_data = view(rnd=1, phase="end_phase")
+        self.assertNotIn(STRATEGY_CARD, c.wait_for_turn(1), "round 1's end phase: not again")
+        c.adapter.queue.pop(0)
+        c.adapter.view_data = view(rnd=2, phase="deploy")
+        self.assertEqual(c.wait_for_turn(1).count(STRATEGY_CARD), 1, "round 2 from its first decision")
+
+    def test_the_off_switch_survives_a_new_game_and_a_re_pair(self):
+        from session import carry_numbering
+
+        c = self.core([menu(1)], game_id="g1")
+        c.strategy = False
+        self.assertNotIn(STRATEGY_CARD, c.wait_for_turn(1))
+        c.adapter.queue = [menu(2)]
+        c.adapter.game_id = "g2"  # a new game in the same Core (Core._new_game)
+        self.assertNotIn(STRATEGY_CARD, c.wait_for_turn(1))
+        self.assertFalse(c.strategy)
+        new = self.core([menu(3)], game_id="g2")
+        carry_numbering(c, new)
+        self.assertNotIn(STRATEGY_CARD, new.wait_for_turn(1))
+        self.assertFalse(new.strategy)
 
     def test_only_a_seeker_with_an_entry(self):
         for sk in ("polinore", None):
@@ -313,12 +370,64 @@ class TestTriggers(On):
         self.assertEqual(
             notes,
             [
-                "Your Seeker M1 is at 7/14; the enemy can still deal damage without an attack roll (its deck list is "
-                "unknown, so what is still to come cannot be counted; none reachable in a discard now)"
+                "Your Seeker M1 is at 7/14; the enemy may deal damage without an attack roll (its deck list is "
+                "unknown, so what is still to come cannot be counted; the count covers the printed standard decks' "
+                "cards only)"
             ],
         )
+        self.assertNotIn("none", notes[0])
         notes, _ = self.notes(v, piles={"error": "the game is busy"})
         self.assertTrue(notes[0].startswith("Your Seeker M1 is at 7/14; the enemy's piles are not available now"))
+
+    def test_carrier_low_never_says_none_and_names_what_the_count_covers(self):
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        # a reuse effect reaching a card outside the classification (a custom card): the count covers tagged ones
+        piles = copy.deepcopy(self.PILES)
+        piles["reuse"][0]["cards"].append({"card": "Some Custom Spell", "n": 1})
+        notes, _ = self.notes(v, piles=piles)
+        self.assertEqual(
+            notes,
+            [
+                "Carrier M1 is at 4/9; the enemy may deal damage without an attack roll (some of its cards are outside "
+                "the classification; the count covers the printed standard decks' cards only; counted: 2 still to "
+                "come: Twin Flames x2; 1 reachable in its discard: Liastrum Discharge)"
+            ],
+        )
+        # a custom deck whose reuse reaches a tagged card
+        custom = {"piles": True, "standard": False, "reuse": [{"pile": "its", "cards": [{"card": "Twin Flames"}]}]}
+        notes, _ = self.notes(v, piles=custom)
+        self.assertIn("counted: 1 reachable in its discard: Twin Flames", notes[0])
+        self.assertNotIn("none", notes[0])
+
+    def test_carrier_low_counts_enemy_units_on_the_table(self):
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        v["units"][1]["card"] = "Revalis Penitent"  # tagged damage_direct: Noxious Fumes, no attack roll
+        none_left = {"piles": True, "standard": True, "cards": [{"card": "Twin Flames", "n": 3, "left": 0}]}
+        self.assertEqual(
+            self.notes(v, piles=none_left)[0],
+            [
+                "Carrier M1 is at 4/9; the enemy can still deal damage without an attack roll (on the table: E1 "
+                "(Revalis Penitent))"
+            ],
+        )
+
+    def test_carrier_low_a_failing_query_is_not_sent_again_this_round(self):
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        c = self.core([menu(1), menu(2)], v)
+        calls = []
+
+        def boom(op, **kw):
+            calls.append(op)
+            raise RuntimeError("the link broke")
+
+        c.adapter.query = boom
+        self.assertEqual(self.notes(v, c=c)[0], [])
+        c.adapter.queue.pop(0)
+        self.assertEqual(self.notes(v, c=c)[0], [])
+        self.assertEqual(calls, ["deck"], "once a round, not on every reply")
 
     def test_carrier_low_once_a_round(self):
         v = view()
@@ -338,17 +447,49 @@ class TestTriggers(On):
         self.assertEqual(
             notes,
             [
-                "last round by the deck clock (the R13 Refresh ends the game): mastery you 20, enemy 25 (you are 5 "
-                "behind); husk claims in reach, +10 each at the end phase: you husk_1 (M1 now); the enemy none"
+                "last round by the deck clock (the R13 Refresh ends the game; BOTH short at the R13 Refresh: the "
+                "player with more mastery then wins, equal mastery is a draw (mastery now: you 20, enemy 25)): "
+                "mastery you 20, enemy 25, as things stand you lose; husk claims in reach, +10 each at the end phase, "
+                "change that: you husk_1 (M1 now); the enemy none"
             ],
         )
+
+    def test_last_round_claims_one_deck_short_first(self):
+        d = prompt(1, "end_phase_claim", [{"code": "1", "label": "pass"}])
+        # the enemy short first at R13: 20 to 25 is a win there whatever the claims (the clock line's rule)
+        v = self.base(rnd=12)
+        v["clock"] = {"first_short": "opp", "margin_rounds": 1, "me": {"short_round": 14}, "opp": {"short_round": 13}}
+        self.assertEqual(self.notes(v, d=d)[0], [])
+        # you short first at R13: 25 to 20 is a loss there; one claim (35) changes nothing
+        v = self.base(rnd=12)
+        v["me"]["mastery"], v["opp"]["mastery"] = 25, 20
+        v["clock"] = {"first_short": "me", "margin_rounds": 1, "me": {"short_round": 13}, "opp": {"short_round": 14}}
+        self.assertEqual(self.notes(v, d=d)[0], [])
+        # ... but at 30 one claim makes 40 and ahead at this End Phase: the game ends before the Refresh
+        v["me"]["mastery"] = 30
+        notes = self.notes(v, d=d)[0]
+        self.assertEqual(
+            notes,
+            [
+                "last round by the deck clock (the R13 Refresh ends the game; you come up short first, 1 Refresh(es) "
+                "before the enemy: that Refresh loses, whatever the mastery): mastery you 30, enemy 20, as things "
+                "stand you lose; husk claims in reach, +10 each at the end phase, change that: you husk_1 (M1 now); "
+                "the enemy none"
+            ],
+        )
+        # R13 is the enemy's own short Refresh, not the end: no line at R13 when you are short at R14
+        v = self.base(rnd=13)
+        v["clock"] = {"first_short": "opp", "margin_rounds": 1, "me": {"short_round": 15}, "opp": {"short_round": 14}}
+        v["me"]["mastery"], v["opp"]["mastery"] = 20, 31
+        v["race"]["opp"]["claims"] = [{"husk": "husk_9", "by": ["E2"], "denied_by": []}]
+        self.assertEqual(len(self.notes(v, d=d)[0]), 1, "the enemy at 31: a claim of its own reaches 41 and wins")
 
     def test_last_round_claims_negations(self):
         d = prompt(1, "end_phase_claim", [{"code": "1", "label": "pass"}])
         self.assertEqual(self.notes(self.base(rnd=11), d=d)[0], [], "not the last round")
         v = self.base(rnd=12)
         v["me"]["mastery"] = 0
-        self.assertEqual(self.notes(v, d=d)[0], [], "one claim does not change who is ahead (0 to 25)")
+        self.assertEqual(self.notes(v, d=d)[0], [], "one claim does not change the result (0 to 25)")
         v = self.base(rnd=12)
         v["race"]["me"]["claims"][0]["denied_by"] = ["E1"]
         self.assertEqual(self.notes(v, d=d)[0], [], "a denied claim is not in reach")
@@ -362,9 +503,10 @@ class TestTriggers(On):
         self.assertEqual(
             self.notes(v, d=d)[0],
             [
-                "last round by the deck clock (the R13 Refresh ends the game): mastery you 25, enemy 20 (you are 5 "
-                "ahead); husk claims in reach, +10 each at the end phase: you husk_2 (M2 after moves); the enemy "
-                "husk_2 (E3 after moves)"
+                "last round by the deck clock (the R13 Refresh ends the game; BOTH short at the R13 Refresh: the "
+                "player with more mastery then wins, equal mastery is a draw (mastery now: you 25, enemy 20)): "
+                "mastery you 25, enemy 20, as things stand you win; husk claims in reach, +10 each at the end phase, "
+                "change that: you husk_2 (M2 after moves); the enemy husk_2 (E3 after moves)"
             ],
         )
 
@@ -379,8 +521,8 @@ class TestTriggers(On):
         self.assertEqual(
             self.notes(v)[0],
             [
-                "you hold Rush of Salvation (3) with 1 echo at your last activation this round: it cannot be paid in "
-                "the enemy's activations after it unless your echo rises"
+                "you hold Rush of Salvation (printed cost 3) with 1 echo at your last activation this round: at that "
+                "cost it cannot be paid in the enemy's activations after it unless your echo rises"
             ],
         )
 
@@ -395,6 +537,26 @@ class TestTriggers(On):
         v["units"][-1]["exhausted"] = True
         self.assertEqual(len(self.notes(v)[0]), 1, "now it is")
         self.assertEqual(self.notes(view(), d=prompt(1, "swift_reaction", [{"code": "1", "label": "pass"}]))[0], [])
+        v["units"][-1]["exhausted"] = True
+        other = menu(1)
+        other["unit_mine"] = False  # the enemy's unit menu shown to this seat: not its own last activation
+        self.assertEqual(self.notes(v, d=other)[0], [])
+
+    def test_no_notes_once_the_game_is_over(self):
+        v = view(phase="game_over")
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        v["me"]["echo"] = 1
+        v["me"]["hand"] = [{"card": "Rush of Salvation", "type": "swift", "cost": 3}]
+        c = self.core([menu(1)], v, query_reply={"deck": self.PILES})
+        t = c.wait_for_turn(1)
+        self.assertNotIn(STRATEGY_NOTE, t)
+        self.assertNotIn(STRATEGY_CARD, t)
+
+    def test_direct_damage_leaves_legacies_out(self):
+        tags = decks.TAGS["cards"]
+        self.assertIn("damage_direct", tags["Ihreniv"]["tags"])
+        self.assertNotIn("Ihreniv", C.direct_damage_cards())
+        self.assertIn("Twin Flames", C.direct_damage_cards())
 
     def test_a_seeker_without_the_trigger_gets_no_line(self):
         v = view(seeker="polinore")
@@ -439,7 +601,7 @@ class TestGoldens(unittest.TestCase):
             self.assertEqual([strip_notes(t) for t in got], self.gold[key], key)
             rounds = {st["view"].get("round") for st in seq["steps"] if isinstance(st.get("view"), dict)}
             n = sum(t.count(STRATEGY_CARD) for t in got)
-            self.assertLessEqual(n, len(rounds), key)
+            self.assertLessEqual(n, len(rounds) + (1 if 1 in rounds else 0), key)
             cards += n
         self.assertGreater(cards, 0)
 

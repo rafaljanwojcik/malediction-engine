@@ -1030,6 +1030,7 @@ STRATEGY_NOTE = "NOTE: "
 STRATEGY_TRIGGERS = ("carrier_low", "last_round_claims", "swift_unpayable")
 _STRATEGY: dict | None = None
 _DIRECT: set | None = None
+_TAGGED: set | None = None
 
 
 def strategy_on() -> bool:
@@ -1052,18 +1053,26 @@ def strategy_of(key: str | None) -> dict | None:
 def direct_damage_cards() -> set:
     """The cards data/card_effect_tags.json tags `damage_direct` (damage with no attack roll), Legacies left out (no
     Legacy is drawn or discarded): the classification the decks' "good at" line already uses."""
-    global _DIRECT
+    global _DIRECT, _TAGGED
     if _DIRECT is None:
         try:
             cards = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8")).get("cards") or {}
         except (OSError, ValueError):
             cards = {}
+        _TAGGED = set(cards)
         _DIRECT = {
             n
             for n, c in cards.items()
             if isinstance(c, dict) and "damage_direct" in (c.get("tags") or []) and c.get("type") != "legacy"
         }
     return _DIRECT
+
+
+def tagged_cards() -> set:
+    """Every card data/card_effect_tags.json classifies (the twelve standard decks' cards only): a card outside it is
+    never counted by direct_damage_cards, so a count over such cards is a count of the tagged ones only."""
+    direct_damage_cards()
+    return _TAGGED or set()
 
 
 class Orders:
@@ -2684,15 +2693,10 @@ class Core:
         first, rnd = ck.get("first_short"), v.get("round") or 0
         m = (v.get("me") or {}).get("mastery") or 0
         o = (v.get("opp") or {}).get("mastery") or 0
-        if first == "me":
-            s += f" | you come up short first, {ck.get('margin_rounds')} Refresh(es) before the enemy: that Refresh loses, whatever the mastery"
-        elif first == "opp":
-            s += f" | the enemy comes up short first, {ck.get('margin_rounds')} Refresh(es) before you"
-        elif first == "both" and ck.get("both_short_round"):
-            s += (
-                f" | BOTH short at the R{ck['both_short_round']} Refresh: {BOTH_SHORT_RULE} (mastery now: you "
-                f"{_num(m)}, enemy {_num(o)})"
-            )
+        # who comes up short first, in the words the strategy layer's last_round_claims line repeats
+        ft = self._clock_first_text(ck, m, o)
+        if ft:
+            s += " | " + ft
         short = [me.get("short_round"), op.get("short_round")]
         if any(r and r - rnd <= 2 for r in short):
             s = "!!! " + s
@@ -3862,10 +3866,21 @@ class Core:
             return text[: -len(notes)] + add + notes
         return text + add
 
+    @staticmethod
+    def _strategy_slot(v: dict):
+        """The round card's slot for this view: round 1 has two (the game's first prompt, setup or deploy, and the
+        seat's first decision of round 1's activation phase); every later round one, at its first decision."""
+        rnd = v.get("round")
+        if rnd == 1:
+            # before the activation phase (setup, deploy) one slot; the activation phase and after it the other
+            return (1, "setup" if v.get("phase") in ("setup", "deploy") else "action")
+        return rnd
+
     def _strategy_lines(self, d: dict, v: dict) -> list[str]:
         """The strategy layer's lines for this reply: the seat's Seeker's round card in the first decision reply of
-        each round, then each situational line its entry lists whose trigger holds (each at most once a round). The
-        Seeker is this seat's own (the view's `me`, Core.my_seeker), never the other seat's. Never raises."""
+        each card slot (_strategy_slot), then each situational line its entry lists whose trigger holds (each at most
+        once a round, a trigger that failed included). The Seeker is this seat's own (the view's `me`,
+        Core.my_seeker), never the other seat's. Never raises."""
         if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
             return []
         st = strategy_of(self.my_seeker)
@@ -3873,15 +3888,17 @@ class Core:
         if not st or not isinstance(rnd, int):
             return []
         out = []
-        if st.get("card") and self.strat_round != rnd:
-            self.strat_round = rnd
+        slot = self._strategy_slot(v)
+        if st.get("card") and self.strat_round != slot:
+            self.strat_round = slot
             out.append(STRATEGY_CARD + str(st["card"]))
         for trig in st.get("when") or []:
             if trig not in STRATEGY_TRIGGERS or self.strat_said.get(trig) == rnd:
                 continue
             try:
                 line = getattr(self, "_trig_" + trig)(d, v)
-            except Exception:  # a note never breaks a reply
+            except Exception:  # a note never breaks a reply; a failed trigger is not tried again this round
+                self.strat_said[trig] = rnd
                 line = None
             if line:
                 self.strat_said[trig] = rnd
@@ -3898,10 +3915,10 @@ class Core:
 
     def _trig_carrier_low(self, d: dict, v: dict) -> str | None:
         """carrier_low: a relic carrier of this seat, or its Seeker, at half its health or less, while the enemy has
-        damage that needs no attack roll (cards tagged damage_direct, direct_damage_cards) still to come or reachable
-        in a discard by a live reuse effect. The enemy's piles are the `deck enemy` answer (the Lua AB.enemy_deck_list:
-        its standard list's copies still to come, its reuse effects and what each reaches); a custom or unknown list:
-        the line says only what is known."""
+        damage that needs no attack roll: a card tagged damage_direct (direct_damage_cards; data/card_effect_tags.json
+        classifies the twelve standard decks' cards only) still to come in its standard list, reachable in a discard
+        by a live reuse effect, or an enemy unit on the table whose card is so tagged (its skill deals the damage). The
+        piles are the `deck enemy` answer (the Lua AB.enemy_deck_list). Only what is known is stated: never "none"."""
         low = []
         for u in self._own_units(v):
             hp, mx = u.get("hp"), u.get("max_hp")
@@ -3922,23 +3939,42 @@ class Core:
             self._strat_deck = (key, q if isinstance(q, dict) else {})
         q = self._strat_deck[1]
         who = "; ".join(low[:1] + [x[0].lower() + x[1:] for x in low[1:]])
+        dd, tagged = direct_damage_cards(), tagged_cards()
+        table = sorted(
+            f"{u.get('id')} ({u.get('card')})"
+            for u in v.get("units") or []
+            if isinstance(u, dict)
+            and not (u.get("mine") or str(u.get("id", "")).startswith("M"))
+            and u.get("card") in dd
+        )
         if not q.get("piles"):
+            if not table:
+                return (
+                    f"{who}; the enemy's piles are not available now, so its damage without an attack roll cannot be "
+                    "counted (`deck enemy` shows them)"
+                )
             return (
-                f"{who}; the enemy's piles are not available now, so its damage without an attack roll cannot be "
-                "counted (`deck enemy` shows them)"
+                f"{who}; the enemy can deal damage without an attack roll (on the table: {', '.join(table)}; its piles "
+                "are not available now)"
             )
-        dd = direct_damage_cards()
         left = {}
+        untagged = False
         if q.get("standard"):
             for c in q.get("cards") or []:
-                if isinstance(c, dict) and c.get("card") in dd and (c.get("left") or 0) > 0:
+                if not isinstance(c, dict):
+                    continue
+                untagged = untagged or c.get("card") not in tagged
+                if c.get("card") in dd and (c.get("left") or 0) > 0:
                     left[str(c["card"])] = int(c["left"])
         reach: dict = {}
         for e in q.get("reuse") or []:
             if not isinstance(e, dict):
                 continue
             for c in e.get("cards") or []:
-                if isinstance(c, dict) and c.get("card") in dd:
+                if not isinstance(c, dict):
+                    continue
+                untagged = untagged or c.get("card") not in tagged
+                if c.get("card") in dd:
                     k = (str(e.get("pile") or "its"), str(c["card"]))
                     reach[k] = max(reach.get(k, 0), int(c.get("n") or 1))
 
@@ -3946,39 +3982,87 @@ class Core:
             return ", ".join(f"{n} x{k}" if k > 1 else n for n, k in sorted(m.items()))
 
         parts = []
-        if q.get("standard"):
-            if left:
-                parts.append(f"{sum(left.values())} still to come: {names(left)}")
-        else:
-            parts.append("its deck list is unknown, so what is still to come cannot be counted")
+        if left:
+            parts.append(f"{sum(left.values())} still to come: {names(left)}")
         for pile in ("its", "yours"):
             m = {c: k for (p, c), k in reach.items() if p == pile}
             if m:
                 parts.append(f"{sum(m.values())} reachable in {'its' if pile == 'its' else 'your'} discard: {names(m)}")
-        if q.get("standard") and not left and not reach:
-            return None
-        if not q.get("standard") and not reach:
-            parts.append("none reachable in a discard now")
-        return f"{who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+        if table:
+            parts.append(f"on the table: {', '.join(table)}")
+        if q.get("standard") and not untagged:
+            if not parts:
+                return None
+            return f"{who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+        # a custom deck, or cards outside the classification: say what the count covers
+        cover = (
+            "its deck list is unknown, so what is still to come cannot be counted"
+            if not q.get("standard")
+            else "some of its cards are outside the classification"
+        )
+        counted = f"; counted: {'; '.join(parts)}" if parts else ""
+        return (
+            f"{who}; the enemy may deal damage without an attack roll ({cover}; the count covers the printed standard "
+            f"decks' cards only{counted})"
+        )
+
+    @staticmethod
+    def _clock_end(ck: dict) -> tuple[str | None, int | None]:
+        """(first_short, the round of the Refresh that ends the game) as the clock line reads them: the seat short
+        first (`me` / `opp`) at its own short Refresh, both at `both_short_round`; (None, None) without one."""
+        first = ck.get("first_short")
+        r = (
+            (ck.get("me") or {}).get("short_round")
+            if first == "me"
+            else (ck.get("opp") or {}).get("short_round")
+            if first == "opp"
+            else ck.get("both_short_round")
+            if first == "both"
+            else None
+        )
+        return (first, r) if isinstance(r, int) else (None, None)
+
+    @staticmethod
+    def _clock_first_text(ck: dict, m, o) -> str | None:
+        """Who comes up short first, the clock line's own words (Core._clock_line)."""
+        first = ck.get("first_short")
+        if first == "me":
+            return (
+                f"you come up short first, {ck.get('margin_rounds')} Refresh(es) before the enemy: that Refresh loses, "
+                "whatever the mastery"
+            )
+        if first == "opp":
+            return f"the enemy comes up short first, {ck.get('margin_rounds')} Refresh(es) before you"
+        if first == "both" and ck.get("both_short_round"):
+            return (
+                f"BOTH short at the R{ck['both_short_round']} Refresh: {BOTH_SHORT_RULE} (mastery now: you {_num(m)}, "
+                f"enemy {_num(o)})"
+            )
+        return None
+
+    @staticmethod
+    def _deck_end_result(first: str, m, o, win) -> str:
+        """This seat's result at the end of the last round's End Phase, then that Refresh: 40 or more and ahead wins
+        at the End Phase (Relic victory is checked there); else the seat short first loses at the Refresh (the clock
+        line's rule), and both short: more mastery wins, equal is a draw (BOTH_SHORT_RULE)."""
+        if max(m, o) >= win and m != o:
+            return "you win" if m > o else "you lose"
+        if first == "me":
+            return "you lose"
+        if first == "opp":
+            return "you win"
+        return "you win" if m > o else "a draw" if m == o else "you lose"
 
     def _trig_last_round_claims(self, d: dict, v: dict) -> str | None:
         """last_round_claims: by the deck clock this is the last round before the Refresh that ends the game, and the
         claims in reach (the RACE claims now, race.me / race.opp `claims`, and the HUSKS facts' claimers after moves,
-        `could`) would change who is ahead: +10 a husk."""
+        `could`; +10 a husk) would change the result there (Core._deck_end_result, the clock line's rule)."""
         ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
         rnd = v.get("round")
         if not ck or v.get("phase") in ("setup", "game_over") or not isinstance(rnd, int):
             return None
-        shorts = [
-            r
-            for r in (
-                ck.get("both_short_round"),
-                (ck.get("me") or {}).get("short_round"),
-                (ck.get("opp") or {}).get("short_round"),
-            )
-            if isinstance(r, int)
-        ]
-        if not shorts or rnd != min(shorts) - 1:
+        first, end = self._clock_end(ck)
+        if first is None or rnd != end - 1:
             return None
         rc = v.get("race") if isinstance(v.get("race"), dict) else {}
         reach: dict = {"me": {}, "opp": {}}
@@ -3995,29 +4079,27 @@ class Core:
                     reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
         me, op = v.get("me") or {}, v.get("opp") or {}
         m, o = me.get("mastery"), op.get("mastery")
+        win = v.get("win_at") or WIN_AT
         if not (_number(m) and _number(o)) or not (reach["me"] or reach["opp"]):
             return None
-
-        def sign(x) -> int:
-            return (x > 0) - (x < 0)
-
-        now = sign(m - o)
-        if sign(m + 10 * len(reach["me"]) - o) == now and sign(m - o - 10 * len(reach["opp"])) == now:
+        a, b = 10 * len(reach["me"]), 10 * len(reach["opp"])
+        now = self._deck_end_result(first, m, o, win)
+        if all(self._deck_end_result(first, m + x, o + y, win) == now for x, y in ((a, 0), (0, b), (a, b))):
             return None
-        stand = "level" if now == 0 else f"you are {_num(abs(m - o))} {'ahead' if now > 0 else 'behind'}"
 
         def side_text(who: str, r: dict) -> str:
-            return f"{who} " + ("; ".join(f"{h} ({', '.join(b)})" for h, b in sorted(r.items())) or "none")
+            return f"{who} " + ("; ".join(f"{h} ({', '.join(bb)})" for h, bb in sorted(r.items())) or "none")
 
         return (
-            f"last round by the deck clock (the R{min(shorts)} Refresh ends the game): mastery you {_num(m)}, enemy "
-            f"{_num(o)} ({stand}); husk claims in reach, +10 each at the end phase: "
-            + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"])))
+            f"last round by the deck clock (the R{end} Refresh ends the game; {self._clock_first_text(ck, m, o)}): "
+            f"mastery you {_num(m)}, enemy {_num(o)}, as things stand {now}; husk claims in reach, +10 each at the end "
+            "phase, change that: " + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"])))
         )
 
     def _trig_swift_unpayable(self, d: dict, v: dict) -> str | None:
         """swift_unpayable: at the seat's last activation of the round (its unit menu, every other own unit
-        exhausted: Core._last_unit) its echo is below the cost of a swift it holds."""
+        exhausted: Core._last_unit) its echo is below the PRINTED cost of a swift it holds (the view's me.hand cost
+        is the card's echo_cost; no effective cost is sent)."""
         if d.get("type") != "action_choose_action" or not d.get("unit_mine", True) or not self._last_unit(d):
             return None
         me = v.get("me") or {}
@@ -4027,12 +4109,12 @@ class Core:
         held: dict = {}
         for c in me.get("hand") or []:
             if isinstance(c, dict) and c.get("type") == "swift" and _number(c.get("cost")) and c["cost"] > echo:
-                held.setdefault(f"{c.get('card')} ({_num(c['cost'])})", None)
+                held.setdefault(f"{c.get('card')} (printed cost {_num(c['cost'])})", None)
         if not held:
             return None
         cards = ", ".join(held)
         return (
-            f"you hold {cards} with {_num(echo)} echo at your last activation this round: "
+            f"you hold {cards} with {_num(echo)} echo at your last activation this round: at that cost "
             + ("it cannot" if len(held) == 1 else "they cannot")
             + " be paid in the enemy's activations after it unless your echo rises"
         )
