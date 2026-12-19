@@ -18,11 +18,17 @@ the engine `Core._hint_lines` that decides which lines a reply shows.
 
 ## Two groups
 
-- **General** hints run for every seat and every Seeker; each checks its own condition. The strategy switch
-  (`AGENT_BRIDGE_NO_STRATEGY=1`, `serve --no-strategy`) does **not** turn them off; `AGENT_BRIDGE_HINTS_OFF=general`
-  does.
+- **General** hints run for every seat and every Seeker; each checks its own condition. The strategy switch does
+  not touch them; `AGENT_BRIDGE_HINTS_OFF=general` turns them off.
 - **Per-Seeker** hints run only for a Seeker whose entry in `decks.py` `STRATEGY` lists them (`plays` for its plays,
   `when` for its risks), and only with the strategy switch on.
+
+The strategy switch (the per-Seeker layer: the round card, the `handbook <seeker>` notes and the per-Seeker hints)
+is **off by default** (owner decision, 2026-12-19: a 40-game Griza comparison showed that the per-Seeker hints and
+the guide / round card did not change the agent's play). Turn it on with `AGENT_BRIDGE_STRATEGY=1`,
+`cli.py serve --strategy` or `mcp_server.py --strategy`. The old switch (`AGENT_BRIDGE_NO_STRATEGY`, `--no-strategy`)
+is still accepted and changes nothing. `summary` says which layers ran (`layers`: `general_hints`, `seeker_layer`).
+`audit_hints.py` and `capture_fixtures.py` turn the layer on for their own runs.
 
 Why each surviving hint sits in its group: `low_health`, `one_defeat_to_40`, `last_round_claims`, `lone_engager` are
 about the score, a carrier, the Seeker or a defeat, which every deck faces. `husk_lands`, `self_damage_reach`,
@@ -42,6 +48,9 @@ unit and an enemy, a heal that triggers on-heal damage) that another Seeker's en
   plays, a game 12 risks and 8 plays, and each hint has its own caps (the table). A fact that is no longer true leaves
   the queue; one not shown by the end of its round is dropped and fires again only when it becomes true again or worse.
 - Priorities: a relic carrier or the Seeker dying, or the game ending at the next End Phase, rank top.
+- A fact that loses the game at the next End Phase (`DECISIVE_HINTS`: `one_defeat_to_40`'s own-loss side, the
+  deploy prompt's included) is exempt from the round caps (the kind's 3 and its own); the two lines a reply and the
+  game caps still hold. (h3p_s1: it came true in R6 after three risks had been shown, and was never seen.)
 - A hint that raises an error shows nothing, is not run again that round and is counted (below).
 - A re-paired connector in the same game keeps the hints' state, caps and counts, whatever the Seeker and the switch.
 
@@ -54,10 +63,10 @@ under 500 characters.
 | name | kind | group | tier | priority | per round / game | precondition | line | reads | why |
 |---|---|---|---|---|---|---|---|---|---|
 | proxy_attack | play | seeker | decision | 92 | 2 / 4 | BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit Master) for the active unit or one that has not activated; or me.spirit_master says one move of the master brings an engaged Spirit within reach. | NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2 | me.best_shots / me.gains rows skill/through/n/kill/mean/worth/via; me.spirit_master rows master/spirit/rim/within/one_move; units exhausted/active/engaged/engaged_with | Spirit Master, the deck's main damage, went unused while a Spirit stood in melee. |
-| pact_line | play | seeker | decision | 88 | 1 / 3 | A payable channel that defeats an own non-Seeker ally and an engaged enemy of its rank or lower (Pact of Demise), where the enemy carries a relic or the ally is a Spirit with Last Wail. | NOTE (play): Pact of Demise (2) on M3 and E4 (engaged): both defeated; you +3, the enemy +3; E4 carries a relic: the enemy -10, a husk at (x,z) where it stood; net +10 for you; M3 acts once first (Last Wail) | me.hand/echo/legacy, units engaged/traits/defeat/carrier/x/z (engaged_with when sent), race carriers, best shots, card text | Removal of a relic carrier swings about 20 mastery; the deck's Pact sat in hand. |
+| pact_line | play | seeker | decision | 88 | 1 / 3 | A payable channel that defeats an own non-Seeker ally and an engaged enemy of its rank or lower (Pact of Demise), where the enemy carries a relic or the ally is a Spirit with Last Wail (an own carrier's -10 is counted in the net). | NOTE (play): Pact of Demise (2) on M3 and E4 (engaged): both defeated; you +3, the enemy +3; E4 carries a relic: the enemy -10, a husk at (x,z) where it stood; net +10 for you; M3 acts once first (Last Wail) | me.hand/echo/legacy, units engaged/traits/defeat/carrier/x/z (engaged_with when sent), race carriers, best shots, card text | Removal of a relic carrier swings about 20 mastery; the deck's Pact sat in hand. |
 | heal_burst | play | seeker | decision | 86 | 1 / 3 | Essence Burst, a payable heal spell, and a wounded own unit engaged with an enemy whose health is at or below the spell's cost. | NOTE (play): Somber Surrender (3) heals M3 (hp 4/10), engaged with E2: Essence Burst then deals 3 to one of them, which defeats E2 (hp 3, +4) (before its reductions); 1 from M4 (10 -> 9) first | me.legacy/hand/echo, units hp/engaged/x/z (engaged_with when sent), card tags and text | The heal-as-damage finisher was not seen by pilots who called it the deck's most reliable kill. |
 | low_health | risk | general | decision | 100 | 2 / 12 | A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that needs no attack roll still to come, reachable in a discard or on the table. | LOW HEALTH: carrier M2 at 4/10; the enemy can still deal damage without an attack roll (counts and names) | units hp/max_hp/carrier/seeker; `deck enemy` piles; card tags | Carriers and Seekers at low health died to spells that needed no roll. |
-| one_defeat_to_40 | risk | general | early | 95 | 1 / 4 | One defeat of the cheapest unit of a side (its row's defeat worth) takes the other side's mastery to the win total. | NOTE: the enemy 33/40: one defeat of your M4 (Card, +7) gives the enemy 40, 40 or more at the next End Phase if ahead then | me/opp mastery, win_at, units defeat/carrier | Games ended at the End Phase after one defeat nobody had counted. |
+| one_defeat_to_40 | risk | general | early | 95 | 1 / 4 | One defeat of any unit of a side (its row's defeat worth), or of the unit a deploy prompt places (its option text), takes the other side's mastery to the win total; the losing side's fact is exempt from the round caps. | NOTE: the enemy 33/40: one defeat of your M4 (Card, +7) gives the enemy 40, 40 or more at the next End Phase if ahead then | me/opp mastery, win_at, units defeat/carrier, deploy_place option text | Games ended at the End Phase after one defeat nobody had counted. |
 | last_round_claims | risk | general | decision | 85 | 1 / 2 | The deck clock's last round before the deciding Refresh, and the husk claims in reach (one per unit) change the result. | NOTE: last round by the deck clock (...): mastery you 20, enemy 25, as things stand you lose; husk claims in reach ... change that: ... | clock, race claims, husks could, mastery | Last-round claims were left on the table in games lost by less than 10. |
 | husk_lands | risk | seeker | decision | 90 | 2 / 6 | A Last Wail prompt of an own carrier, an own carrier's menu with a move or charge while an enemy can attack it this round, or a Pact of Demise target prompt with an enemy carrier on the table. | NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it | decision type/unit/options, race carriers text | A carrier's husk fell where the enemy claimed it. |
 | self_damage_reach | risk | seeker | decision | 80 | 2 / 4 | A prompt asks how much damage to deal to an own unit up to its health (Somber Surrender's amount), and the enemy has damage without an attack roll. | NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an attack roll counted (Card) | decision options/unit, units hp, `deck enemy` piles, card tags | Somber Surrender's damage left the own unit in reach of a small damage spell. |

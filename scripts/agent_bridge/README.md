@@ -144,7 +144,8 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
   whole headless game through it.
 - `HANDBOOK.md` and `DECKS.md`: what the AI is given to read.
 - `STRATEGY.json` (written by `decks.py`): per-Seeker strategy notes (a round card, the full notes in
-  `handbook <seeker>`, situational lines); `AGENT_BRIDGE_NO_STRATEGY=1` or `serve --no-strategy` turns them off.
+  `handbook <seeker>`, the per-Seeker hints): OFF by default; `AGENT_BRIDGE_STRATEGY=1`, `serve --strategy` or
+  `mcp_server.py --strategy` turns them on (`--no-strategy`, the old switch, is accepted and changes nothing).
 - Hints (short factual lines a reply may carry: risks and the deck's plays): `docs/dev/agent_hints.md`.
   `audit_hints.py` replays recorded games through them; `capture_fixtures.py` captures the real views their tests use.
 - `tests/`: `python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"`.

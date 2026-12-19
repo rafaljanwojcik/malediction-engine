@@ -112,7 +112,8 @@ COMBOS = {
         "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "
         "one of them: Dilemma of Fate's heal (3), Somber Surrender (3, swift: hurt one ally, heal another).",
         "Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both "
-        "defeated; each side gains the other's cost (unverified): sacrifice a cheap unit for a dearer one of its rank.",
+        "defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's "
+        "owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.",
         "Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge "
         "or a shift (a skill of up to 2 AP too); it ends after that action.",
     ],
@@ -320,8 +321,14 @@ STRATEGY = {
             # Movement.is_within (APSkills.spirit_proxy_ok) is distance AND line of effect (rulebook p11)
             "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in "
             'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, '
-            "and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A "
-            "Spirit sent in first, with Griza activating after it, is what makes it available.",
+            "and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying "
+            "Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available; so "
+            "does a cheap Spirit deployed engaged with the target (a unit may be deployed engaged with an enemy).",
+            # rules 6.7 Extra Actions: "Do not interfere with normal activation. Can be performed even if the unit is
+            # exhausted."; the Spirit Master resolver never exhausts the proxy (effects/skills.lua 1982-2200)
+            "- The Spirit's attack for Spirit Master is an extra action: the Spirit may be already exhausted (after its "
+            "own activation, or a charge), and one not yet activated is not used up: it can still activate this "
+            "round.",
             # EffectRegistry's Spirit Master swap (effects/registry.lua 298-330) and APSkills.spirit_master_pair_check
             # (effects/skills.lua 470-475): the attack uses the master's abilities (Reach included), not the Spirit's
             "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills "
@@ -330,8 +337,10 @@ STRATEGY = {
             # effects/legacies.lua 7767 / 7820: no offer while another Last Wail action is live (Legacies._last_wail_active)
             "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
             "it, except a Spirit defeated during another Spirit's Last Wail action: that one gets none. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
-            "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo "
-            "for swifts in the enemy's turn. Outside her activation it cannot.",
+            # Soul Sacrifice: "During this unit's activation, whenever you play a spell" (a swift is a spell;
+            # effects/spells_swift.lua 3007 pays swifts with it)
+            "- In Griza's own activation a spell, a swift included, can be paid with her health (Soul Sacrifice), "
+            "which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
             # Combat.recover_health (combat.lua 2367-2406): an ally that recovers nothing (full health) is not listed in
             # the cast's healed_ids, which Essence Burst reads (effects/legacies.lua 404-416)
             "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With "
@@ -347,11 +356,12 @@ STRATEGY = {
             "that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy "
             "engaged with it.",
             # Pact of Demise: "Defeat a non-Seeker ally you own and an enemy of the same rank or lower that are engaged
-            # with each other" (card text); both through Combat.process_defeat (effects/spells.lua 7067-7069): each
-            # side gains the other's cost; an enemy carrier's owner -10 and a husk (rules 11, Losing Relics)
-            "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower: each side "
-            "gains the other's cost, and an enemy relic carrier costs its owner 10 more. On a Spirit, Last Wail gives it "
-            "its one action first.",
+            # with each other" (card text); both through Combat.process_defeat (effects/spells.lua 7067-7069), seen in
+            # b3a_s8 / b3p_s8: each defeat scores as usual; a carrier's owner -10 and a husk (rules 11, Losing Relics)
+            "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower, each defeat "
+            "scored as usual: you gain the enemy's cost and the enemy gains your ally's. A relic carrier on either "
+            "side costs its owner 10 and leaves a husk where it stood, which either side may claim. On a Spirit, "
+            "Last Wail gives it its one action first.",
             "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
             "often decide this before a unit moves.",
             "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
@@ -394,6 +404,9 @@ STRATEGY = {
             "- If a DISCARD REUSE effect is live, the discard is a second hand for that effect: read which cards it "
             "reaches, and whether banishing follows the reuse.",
             "- Your own discard feeds Deadly Bargain (a unit returns to hand) and is public to the enemy too.",
+            # FAQ July 2026 (Mastery): banishing a unit without defeating it gives the opponent no mastery
+            "- Deadly Bargain banishes the ally: a banished unit is not defeated, so its cost goes to nobody. On an "
+            "ally that would die anyway, that is mastery the enemy does not get.",
             "",
             "Card facts that cost games:",
             "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear "
@@ -410,6 +423,12 @@ STRATEGY = {
             # placed at unit.position when the relic is lost (Combat.lose_relic_on_defeat, combat.lua 2799-2810)
             "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or "
             "charge it lies where that action ended.",
+            # skill texts (data/skill_taxonomy.json): Draining Presence 1, Noxious Fumes 2, Decaying 2
+            "- Tragedy of the Wronged (Draining Presence): an enemy engaged with it, when it activates, cannot spend "
+            "more than 1 AP in that activation.",
+            '- Revalis Penitent: Noxious Fumes deals 2 to each enemy within 6" when that enemy activates; Decaying '
+            "deals 2 to the Penitent itself whenever it activates, so at 2 health or less its own activation defeats "
+            "it.",
             # Pact of Demise defeats both through Combat.process_defeat (effects/spells.lua 7067-7069); the husk where
             # the carrier stood (combat.lua 3370-3388, 2799-2810) is claimed as normal (rules 11, Losing Relics)
             "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either "

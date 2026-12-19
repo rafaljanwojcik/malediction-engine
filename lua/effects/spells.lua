@@ -2738,6 +2738,14 @@ Spells.DEFINITIONS = {
                 optional = true,
                 decline_skips = true,
                 skip_value = "",
+                -- S272 (owner ruling 2026-12-19, docs/decisions.md): "You may
+                -- play one Spirit unit" includes a Seeker typed Spirit (Griza),
+                -- from the Seeker zone -- a Seeker "can be played from the Seeker
+                -- zone like a unit from hand" (game_rules §2.1), as Answer the
+                -- Call / Dimension Breach (S103). The card_filter below keeps
+                -- the Spirit subtype and her echo; the resolver takes her card
+                -- from the zone (_locate_played_unit).
+                include_seeker = true,
                 prompt = "Deadly Bargain -- deploy a Spirit in its place? (Cancel = skip)",
                 -- S266 (triage #2): "If you do, you may return one unit from
                 -- your discard to your hand. You may play one Spirit unit" --
@@ -2802,7 +2810,19 @@ Spells.DEFINITIONS = {
                     end
                 end
             end
-            return tostring(name) .. " is not in your hand (Deadly Bargain plays the Spirit from the hand)"
+            -- S272: the seat's own Seeker, in her zone (the slot's
+            -- include_seeker; the resolver's _locate_played_unit), and only a
+            -- Spirit: the picker never offers another Seeker, so a scripted one
+            -- is refused here with nothing spent.
+            if Bridge and Bridge.seeker_in_zone and Bridge.seeker_in_zone(pk, name) then
+                if EffectRegistry.card_has_subtype(CARD_DB and CARD_DB[name], "Spirit") then
+                    return nil
+                end
+                return tostring(name) .. " is not a Spirit (Deadly Bargain plays a Spirit unit)"
+            end
+            return tostring(name)
+                .. " is not in your hand or your Seeker zone (Deadly Bargain plays the Spirit from the hand"
+                .. " or a Spirit Seeker from the Seeker zone)"
         end,
     },
     -- "As an enemy is defeated, play a Fallen unit from your discard pile and
@@ -9484,13 +9504,12 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
             return
         end
         local hand = State.players[player_key].hand
-        local found_idx = nil
-        for i, c in ipairs(hand) do
-            if c == spirit_card then
-                found_idx = i
-                break
-            end
-        end
+        -- S272 (owner ruling 2026-12-19): the hand first (the unit slot 2
+        -- returned is there by now), else a Spirit Seeker from her Seeker zone
+        -- -- the Answer the Call / Dimension Breach lookup. `found` is true for
+        -- either; `found_idx` names a hand entry only.
+        local source, found_idx = _locate_played_unit(player_key, spirit_card)
+        local found = source ~= nil
         -- S266 (OWNER RULING 2026-12-18, closes R-17): "You may PLAY one Spirit
         -- unit" -- played, so it costs its echo, as Answer the Call and
         -- Dimension Breach charge for "play". The slot offers only a Spirit
@@ -9499,7 +9518,7 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
         -- and the return have resolved; the kit takes the no-Spirit exit.
         local unit_cost = spirit_data.echo_cost or 0
         local echo_now = State.players[player_key].echo or 0
-        if found_idx and echo_now < unit_cost then
+        if found and echo_now < unit_cost then
             printToAll(
                 "[Deadly Bargain] "
                     .. tostring(spirit_card)
@@ -9510,12 +9529,17 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
                     .. " remains -- nothing is deployed in the ally's place.",
                 _REFUSE_COLOR
             )
-            found_idx = nil
+            found = false
         end
-        if found_idx then
-            table.remove(hand, found_idx)
+        if found then
+            -- A Seeker from her zone has no hand entry: she stays tracked by
+            -- `seeker_card` (dimension_breach's note), and her physical card is
+            -- taken from the zone slot (card_source "seeker_zone").
+            if found_idx then
+                table.remove(hand, found_idx)
+            end
             State.players[player_key].echo = echo_now - unit_cost
-            local new_id = Spells._deploy_unit(player_key, spirit_card, snap_position, { card_source = "hand" })
+            local new_id = Spells._deploy_unit(player_key, spirit_card, snap_position, { card_source = source })
             -- Transfer snapshotted attachments, bindings and cards included.
             -- ⚠️ A Spirit is usually a BASIC unit (one item slot) while the
             -- banished ally may be an elite with Man-at-Arms carrying two, so

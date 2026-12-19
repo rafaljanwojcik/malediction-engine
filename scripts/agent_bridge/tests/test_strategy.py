@@ -1,8 +1,10 @@
 """The strategy layer (owner-approved 2026-12-19) and the hints (docs/dev/agent_hints.md).
 
 The strategy layer: a round card per Seeker with a STRATEGY entry, the full notes in `handbook <seeker>`, and the
-per-Seeker hints its entry lists. AGENT_BRIDGE_NO_STRATEGY=1 (`serve --no-strategy`) turns those off. The GENERAL hints
-stay on with it (AGENT_BRIDGE_HINTS_OFF=general turns them off), so the recorded goldens hold them.
+per-Seeker hints its entry lists. Owner decision 2026-12-19: that layer is OFF unless AGENT_BRIDGE_STRATEGY=1
+(`serve --strategy`, `mcp_server.py --strategy`); `--no-strategy` / AGENT_BRIDGE_NO_STRATEGY, the old switch, change
+nothing. The GENERAL hints stay on either way (AGENT_BRIDGE_HINTS_OFF=general turns them off), so the recorded goldens
+hold them.
 
 python -m unittest scripts.agent_bridge.tests.test_strategy
 """
@@ -58,7 +60,7 @@ class On(unittest.TestCase):
     """Each test runs with the switch on (whatever the environment says), unless it sets it itself."""
 
     def setUp(self):
-        p = mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "0"})
+        p = mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "1"})
         p.start()
         self.addCleanup(p.stop)
 
@@ -118,7 +120,7 @@ class TestData(unittest.TestCase):
         # in the rendered handbook: after the title line, every non-blank line is a whole "- " sentence or a heading
         # ending in ":" (a line cut off mid-sentence, or left without its bullet, fails)
         for key in decks.STRATEGY:
-            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "0"}):
+            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "1"}):
                 notes = handbook_text(key).split(STRATEGY_HEAD + "\n", 1)[1]
             lines = notes.rstrip("\n").split("\n")
             self.assertTrue(lines[0])
@@ -164,7 +166,7 @@ class TestHandbook(On):
 
     def test_switch_off_is_the_old_text(self):
         on = handbook_text("griza")
-        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1"}):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0"}):
             off = handbook_text("griza")
         self.assertNotIn(STRATEGY_HEAD, off)
         self.assertNotIn(GRIZA["guide"][0], off)
@@ -202,23 +204,26 @@ class TestHandbook(On):
         self.assertNotIn("strategy", out.getvalue())
         import tempfile
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}):
-            argv = [
-                "--token-file", str(Path(tmp) / "tok"), "serve", "--no-game", "--no-strategy", "--hints-off", "long_range"
-            ]  # fmt: skip
-            said = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
-            with (
-                mock.patch.object(cli, "make_httpd", side_effect=RuntimeError("stop")),
-                contextlib.redirect_stdout(said),
-                self.assertRaises(RuntimeError),
-            ):
-                cli.main(argv)
-            self.assertEqual(os.environ.get("AGENT_BRIDGE_NO_STRATEGY"), "1")
-            self.assertFalse(C.strategy_on())
-            self.assertEqual(C.hints_off(), {"long_range"})
-            self.assertFalse(Core(Fake([])).strategy)
-        said.flush()
-        self.assertNotIn(b"strateg", said.buffer.getvalue().lower(), "the host's own lines do not say the mode")
+        for flag, on in (("--no-strategy", False), ("--strategy", True)):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}):
+                os.environ.pop("AGENT_BRIDGE_STRATEGY", None)  # the default: off
+                argv = [
+                    "--token-file", str(Path(tmp) / "tok"), "serve", "--no-game", flag, "--hints-off", "long_range"
+                ]  # fmt: skip
+                said = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+                with (
+                    mock.patch.object(cli, "make_httpd", side_effect=RuntimeError("stop")),
+                    contextlib.redirect_stdout(said),
+                    self.assertRaises(RuntimeError),
+                ):
+                    cli.main(argv)
+                # --no-strategy (the old switch) is accepted and changes nothing; --strategy turns the layer on
+                self.assertEqual(os.environ.get("AGENT_BRIDGE_STRATEGY"), "1" if on else None, flag)
+                self.assertEqual(C.strategy_on(), on, flag)
+                self.assertEqual(C.hints_off(), {"long_range"})
+                self.assertEqual(Core(Fake([])).strategy, on, flag)
+            said.flush()
+            self.assertNotIn(b"strateg", said.buffer.getvalue().lower(), "the host's own lines do not say the mode")
 
 
 class TestRoundCard(On):
@@ -323,7 +328,7 @@ class TestRoundCard(On):
         self.assertIn(STRATEGY_CARD, c.wait_for_turn(1))
 
     def test_switch_off_no_text_anywhere(self):
-        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1", "AGENT_BRIDGE_HINTS_OFF": "general"}):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0", "AGENT_BRIDGE_HINTS_OFF": "general"}):
             c = self.core([menu(1), menu(2)], v=self._all_triggers_view())
             self.assertFalse(c.strategy)
             t = c.wait_for_turn(1) + c.state("full")
@@ -331,7 +336,7 @@ class TestRoundCard(On):
         self.assertNotIn(STRATEGY_NOTE, t)
         self.assertEqual(c.adapter.queries, [], "no enemy-deck query either")
         # and the very reply a seat whose Seeker has no entry reads
-        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1", "AGENT_BRIDGE_HINTS_OFF": "general"}):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0", "AGENT_BRIDGE_HINTS_OFF": "general"}):
             v2 = self._all_triggers_view()
             v2["me"]["seeker_key"] = NO_ENTRY
             c2 = self.core([menu(1), menu(2)], v=v2)
@@ -517,7 +522,7 @@ class TestTriggers(On):
         v["me"]["seeker_key"] = "griza"
         self.assertEqual(len(hint_lines(self.core([menu(1)], v).wait_for_turn(1))), 1)
         # the strategy switch off: the seeker group off
-        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1"}):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0"}):
             self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
 
 
@@ -592,10 +597,10 @@ class TestLowHealth(On):
 
     def test_every_seeker_and_the_switch_off(self):
         r = REAL["low"]
-        for sk, env in ((NO_ENTRY, "0"), ("griza", "1"), (NO_ENTRY, "1")):
+        for sk, env in ((NO_ENTRY, "1"), ("griza", "0"), (NO_ENTRY, "0")):
             v = copy.deepcopy(r["view"])
             v["me"]["seeker_key"] = sk
-            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": env}):
+            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": env}):
                 c = self.core([r["decision"]], v, query_reply={"deck": r["deck_enemy"]})
                 self.assertEqual(lows(c.wait_for_turn(1)), r["expect"]["low_health"], (sk, env))
 
@@ -869,22 +874,32 @@ class TestHintRegistry(unittest.TestCase):
     def test_the_mcp_server_takes_both_switches(self):
         import mcp_server
 
-        for argv in (["--no-strategy", "--hints-off", "long_range,deck_clock"], ["--hints-off=long_range,deck_clock"]):
+        for argv in (
+            ["--strategy", "--hints-off", "long_range,deck_clock"],
+            ["--no-strategy", "--hints-off=long_range,deck_clock"],
+            ["--hints-off=long_range,deck_clock"],
+        ):
             with (
                 mock.patch.dict(os.environ, {}),
                 mock.patch.object(mcp_server, "Server") as srv,
                 mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
             ):
+                os.environ.pop("AGENT_BRIDGE_STRATEGY", None)  # the default: off
                 mcp_server.main(argv)
                 self.assertEqual(C.hints_off(), {"long_range", "deck_clock"})
-                self.assertEqual(C.strategy_on(), "--no-strategy" not in argv)
+                self.assertEqual(C.strategy_on(), "--strategy" in argv, argv)
                 srv.assert_called_once()
 
     def test_the_run_time_switch(self):
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_HINTS_OFF": "general"}):
+            os.environ.pop("AGENT_BRIDGE_STRATEGY", None)
             c = Core(Fake([]))
             c.my_seeker = "griza"
+            # the per-Seeker layer is off by default (owner, 2026-12-19): with the general group off, nothing runs
+            self.assertFalse(c.strategy)
+            self.assertEqual(c._hints_active(), [])
+            c.strategy = True
             self.assertEqual({C.HINTS[n].group for n in c._hints_active()}, {"seeker"})
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_HINTS_OFF": "low_health, long_range"}):
             act = c._hints_active()
@@ -1008,10 +1023,10 @@ class TestReviewFixes(On):
     def test_a_re_pair_keeps_the_hints_for_any_seeker_and_the_switch_off(self):
         from session import carry_numbering
 
-        for sk, env in ((NO_ENTRY, "0"), ("griza", "1")):
+        for sk, env in ((NO_ENTRY, "1"), ("griza", "0")):
             with (
-                self.subTest(seeker=sk, switch_off=env),
-                mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": env}),
+                self.subTest(seeker=sk, switch=env),
+                mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": env}),
             ):
                 self.only("one_defeat_to_40")
                 v = view(seeker=sk)
@@ -1597,7 +1612,7 @@ class TestGoldens(unittest.TestCase):
         return out
 
     def test_off_is_the_golden_text(self):
-        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1"}):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0"}):
             for seq in self.data["sequences"]:
                 key = f"seq:{seq['game']}-{seq['seat']}"
                 self.assertEqual(self.run_seq(seq, strategy=C.strategy_on()), self.gold[key], key)

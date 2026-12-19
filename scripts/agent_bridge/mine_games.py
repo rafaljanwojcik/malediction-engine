@@ -1,0 +1,1478 @@
+"""Mine recorded agent-bridge games for more than their outcome: the lead through the game, a mastery ledger that must
+reconcile with the final score, own losses and their circumstances, per-situation rows, mechanical misplays and
+resource use. Read-only: it never touches the game.
+
+    python scripts/agent_bridge/mine_games.py <game folder or packed record> [...] [--json out.json] [--by set]
+        [--summary summary.md] [--pack out.json.xz]
+
+A game folder is a headless console game's record (start_game's workdir): req/<n>.json (each request the bridge sent
+the game side) and out/<n>.txt (its answer: the decisions, the answers, the engine's events, the structured views),
+agent_trail.jsonl (the pilot's calls and the text replies it read) and decisions.jsonl (the seats). A packed record
+(--pack) holds the same, trimmed to what this tool reads, in one xz-compressed JSON file (the test fixtures).
+
+Every metric, the record field it reads and its blind spots: docs/dev/game_metrics.md. A metric the record cannot
+give is reported as None ("not available"), never guessed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import lzma
+import math
+import re
+import statistics
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RED = "player1"  # the mod's Red seat is player1 (Blue player2); the agent's own seat is read from decisions.jsonl
+
+# --- loading ----------------------------------------------------------------------------------------------------
+
+VIEW_KEEP_ME = ("mastery", "echo", "hand", "seeker", "seat", "best_shots", "gains", "spirit_master", "deck")
+VIEW_KEEP_OPP = ("mastery", "echo", "seeker", "seat", "hand_size", "deck")
+DEC_KEEP = ("id", "type", "unit", "unit_mine", "round", "own_activation", "ap", "status", "seat", "options")
+
+
+def _num_key(p: Path) -> int:
+    try:
+        return int(p.stem)
+    except ValueError:
+        return -1
+
+
+def _trim_view(v: dict) -> dict:
+    out = {k: v.get(k) for k in ("round", "phase", "units", "husks", "win_at") if k in v}
+    out["me"] = {k: (v.get("me") or {}).get(k) for k in VIEW_KEEP_ME if k in (v.get("me") or {})}
+    out["opp"] = {k: (v.get("opp") or {}).get(k) for k in VIEW_KEEP_OPP if k in (v.get("opp") or {})}
+    return out
+
+
+def _trim_dec(d: dict) -> dict:
+    out = {k: d.get(k) for k in DEC_KEEP if k in d}
+    if isinstance(d.get("stakes"), dict):  # a reaction window: the unit at stake and its attacker
+        out["stakes"] = {k: d["stakes"].get(k) for k in ("unit", "attacker", "hp", "lethal")}
+    if isinstance(out.get("options"), list):
+        out["options"] = [
+            {k: o.get(k) for k in ("code", "kind", "label", "ap", "target", "card", "price") if k in o}
+            for o in out["options"]
+            if isinstance(o, dict)
+        ]
+    return out
+
+
+def _trim_answer(op: str, r: dict, a) -> tuple:
+    """One (op, request, answer) entry cut to the fields this tool reads."""
+    if not isinstance(a, dict):
+        return (op, r, a)
+    if op == "view":
+        return (op, {"op": op}, {"view": _trim_view(a["view"])} if isinstance(a.get("view"), dict) else {})
+    if op in ("answer", "decision"):
+        keep = {k: a.get(k) for k in ("delivered", "events", "alarm", "moved_to", "status", "refused") if k in a}
+        if op == "decision":
+            keep.update(_trim_dec(a))
+        if isinstance(a.get("next"), dict):
+            keep["next"] = _trim_dec(a["next"])
+        return (op, r, keep)
+    if op == "toward":
+        return (op, r, {k: a.get(k) for k in ("exposure", "x", "z") if k in a})
+    return (op, r, {})
+
+
+def load(path: str | Path) -> dict:
+    """A record: {name, entries: [(op, request, answer)], trail: [{kind, args, reply}], seats: (mine, enemy)}."""
+    p = Path(path)
+    if p.is_file():
+        raw = lzma.decompress(p.read_bytes()) if p.suffix == ".xz" else p.read_bytes()
+        rec = json.loads(raw.decode("utf-8"))
+        rec["entries"] = [tuple(e) for e in rec["entries"]]
+        return rec
+    entries = []
+    for req in sorted((p / "req").glob("*.json"), key=_num_key):
+        ans = p / "out" / f"{req.stem}.txt"
+        try:
+            r = json.loads(req.read_text(encoding="utf-8"))
+            a = json.loads(ans.read_text(encoding="utf-8")) if ans.exists() else None
+        except ValueError:
+            continue
+        entries.append(_trim_answer(r.get("op"), r, a))
+    trail = []
+    tf = p / "agent_trail.jsonl"
+    if tf.exists():
+        for line in tf.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            trail.append({"kind": o.get("kind"), "args": o.get("args"), "reply": str(o.get("reply") or "")})
+    seats = (None, None, RED)
+    df = p / "decisions.jsonl"
+    if df.exists():
+        try:
+            row = json.loads(df.read_text(encoding="utf-8").split("\n", 1)[0])
+            me = row.get("me") or RED
+            p1, p2 = str(row.get("p1") or "").split(":")[0], str(row.get("p2") or "").split(":")[0]
+            seats = (p1, p2, me) if me == "player1" else (p2, p1, me)
+        except ValueError:
+            pass
+    return {"name": p.name, "entries": entries, "trail": trail, "seats": list(seats)}
+
+
+def pack(rec: dict, out: Path) -> None:
+    out.write_bytes(lzma.compress(json.dumps(rec, separators=(",", ":")).encode("utf-8"), preset=9))
+
+
+# --- the timeline -------------------------------------------------------------------------------------------------
+
+ACT_RE = re.compile(r"^activate (M\d+)\b")
+DEF_RE = re.compile(r"defeat: (you|enemy) \+(\d+)(?:, (you|enemy) -(\d+))?")
+KILL_RE = re.compile(r"together kill (\d+)%")
+CLAIM_RE = re.compile(r"^(Red|Blue)(?: \((?:you|enemy)\))? claims (.+?) with (.+?): \+(\d+) Mastery")
+CAST_RE = re.compile(
+    r"^\[(spell|swift)\] (Red|Blue)(?: \((?:you|enemy)\))? casts (.+?)(?: \((?:channel|swift)\))?(?: on |$)"
+)
+BID_RE = re.compile(r"(Red|Blue)(?: \((?:you|enemy)\))? bid (.+?) \(echo (\d+)\)")
+SOUL_RE = re.compile(r"^\[Soul Sacrifice\] (.+?) takes (\d+) damage instead of (\d+) echo for (.+?)\.")
+BANISH_RE = re.compile(r"^\[banished\] (.+?): (Red|Blue) banishes (.+?) from the table")
+OVER_RE = re.compile(
+    r"GAME OVER: YOU (WON|LOST|DREW)[^(]*\(winner (\w+), (\w+), round (\d+), mastery \{'player1': (-?\d+), "
+    r"'player2': (-?\d+)\}"
+)
+HEAD_RE = re.compile(
+    r"=== ROUND (\d+) \(since your last view R(\d+)'s end phase passed: mastery you (-?\d+) -> (-?\d+), enemy "
+    r"(-?\d+) -> (-?\d+)"
+)
+EXPO_AT_RE = re.compile(r"(?:EXPOSURE )?(M\d+) at \((-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\): ([^\n]*)")
+
+
+def _kill(text: str | None) -> int | None:
+    """The highest 'together kill N%' in an exposure text (None: no figure in it)."""
+    ks = [int(k) for k in KILL_RE.findall(text or "")]
+    return max(ks) if ks else None
+
+
+def _side_of(color: str, mine_seat: str) -> str:
+    seat = "player1" if color == "Red" else "player2"
+    return "me" if seat == mine_seat else "opp"
+
+
+class Game:
+    """One record laid out in order: views (V), decisions shown (D), answers (A) and engine events (E)."""
+
+    def __init__(self, rec: dict):
+        self.name = rec["name"]
+        self.seats = rec.get("seats") or [None, None, RED]
+        self.mine_seat = self.seats[2] or RED
+        self.trail = rec.get("trail") or []
+        self.items: list = []
+        self.toward: list = []  # (item index, exposure text) from `toward` calls
+        cur = None
+        rnd = 1
+        for op, r, a in rec["entries"]:
+            if not isinstance(a, dict):
+                continue
+            if op == "view" and isinstance(a.get("view"), dict):
+                v = a["view"]
+                rnd = v.get("round") or rnd
+                self.items.append({"k": "V", "v": v, "round": rnd, "phase": v.get("phase")})
+            elif op == "decision" and a.get("status") == "decision":
+                for e in a.get("events") or []:
+                    self.items.append({"k": "E", "text": str(e), "round": a.get("round") or rnd})
+                cur = a
+                rnd = a.get("round") or rnd
+                self.items.append({"k": "D", "d": a, "round": rnd})
+            elif op == "answer":
+                dec = cur if (cur and r.get("id") == cur.get("id")) else {"id": r.get("id")}
+                nxt = a.get("next") if isinstance(a.get("next"), dict) else None
+                ans_round = dec.get("round") or rnd
+                self.items.append(
+                    {
+                        "k": "A",
+                        "label": str(a.get("delivered") or ""),
+                        "auto": bool(r.get("auto")),
+                        "dec": dec,
+                        "alarm": list(a.get("alarm") or []),
+                        "moved_to": a.get("moved_to"),
+                        "round": ans_round,
+                    }
+                )
+                nround = (nxt or {}).get("round") or ans_round
+                for e in a.get("events") or []:
+                    s = str(e)
+                    # the refresh's bids belong to the round they open; everything else to the answered decision's
+                    er = nround if ("bid" in s and ("initiative" in s or "BID REVEAL" in s)) else ans_round
+                    self.items.append({"k": "E", "text": s, "round": er})
+                if nxt and nxt.get("status") == "decision":
+                    cur = nxt
+                    rnd = nxt.get("round") or rnd
+                    self.items.append({"k": "D", "d": nxt, "round": rnd})
+            elif op == "toward" and isinstance(a.get("exposure"), dict):
+                self.toward.append((len(self.items), r.get("unit"), a.get("x"), a.get("z"), a["exposure"].get("text")))
+        self.views = [i for i, it in enumerate(self.items) if it["k"] == "V"]
+        self.over = self._game_over()
+        self.original_husks = self._original_husks()
+
+    # ---- basic facts
+
+    def _game_over(self) -> dict | None:
+        for t in reversed(self.trail):
+            m = OVER_RE.search(t["reply"])
+            if m:
+                me = "player1" if self.mine_seat == "player1" else "player2"
+                pm = {"player1": int(m.group(5)), "player2": int(m.group(6))}
+                return {
+                    "result": {"WON": "win", "LOST": "loss", "DREW": "draw"}[m.group(1)],
+                    "winner": m.group(2),
+                    "how": m.group(3),
+                    "round": int(m.group(4)),
+                    "me": pm[me],
+                    "opp": pm["player2" if me == "player1" else "player1"],
+                }
+        return None
+
+    def _original_husks(self) -> set:
+        for i in self.views:
+            v = self.items[i]["v"]
+            if v.get("phase") in ("deploy", "action") and v.get("husks"):
+                return {h.get("id") for h in v["husks"]}
+        return set()
+
+    def view(self, i: int) -> dict:
+        return self.items[i]["v"]
+
+    @staticmethod
+    def units(v: dict) -> dict:
+        return {str(u.get("id")): u for u in v.get("units") or [] if isinstance(u, dict)}
+
+    def mastery(self, v: dict) -> tuple:
+        return ((v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery"))
+
+    def seeker_card(self, side: str) -> str | None:
+        for i in self.views:
+            s = (self.view(i).get(side) or {}).get("seeker")
+            if s:
+                return s
+        return None
+
+    def last_view_before(self, idx: int) -> int | None:
+        best = None
+        for i in self.views:
+            if i >= idx:
+                break
+            best = i
+        return best
+
+    def first_view_after(self, idx: int) -> int | None:
+        for i in self.views:
+            if i > idx:
+                return i
+        return None
+
+
+# --- A. through the game ------------------------------------------------------------------------------------------
+
+
+def lead_from_views(g: Game) -> dict:
+    """{round: (me, opp)} from the structured views: the first view of each later round (no mastery changes in the
+    Refresh Phase), the last round from the last view."""
+    out: dict = {}
+    for i in g.views:
+        v = g.view(i)
+        r = v.get("round") or 0
+        if r > 1 and (r - 1) not in out:
+            out[r - 1] = g.mastery(v)
+    if g.views:
+        v = g.view(g.views[-1])
+        out[v.get("round") or 0] = g.mastery(v)
+    return dict(sorted(out.items()))
+
+
+def lead_curve(g: Game) -> dict:
+    """{round: (me, opp)} after each round's End Phase. Rounds before the last: the trail's ROUND header (the mastery
+    as the next round opens); the last round: the GAME OVER line. Without them: the views."""
+    out: dict = {}
+    for t in g.trail:
+        for m in HEAD_RE.finditer(t["reply"]):
+            n = int(m.group(1))
+            out[n - 1] = (int(m.group(4)), int(m.group(6)))
+    if not out:
+        out = lead_from_views(g)
+    if g.over:
+        out[g.over["round"]] = (g.over["me"], g.over["opp"])
+    return dict(sorted(out.items()))
+
+
+def through_game(g: Game) -> dict:
+    curve = lead_curve(g)
+    fv = lead_from_views(g)
+    agree = all(tuple(fv.get(r) or ()) == tuple(v) for r, v in curve.items())
+    leads = {r: a - b for r, (a, b) in curve.items()}
+    res: dict = {
+        "lead_after_round": leads,
+        "mastery_after_round": {r: list(v) for r, v in curve.items()},
+        "views_agree": agree,
+    }
+    if g.over:
+        res.update(
+            {
+                "result": g.over["result"],
+                "ended_by": g.over["how"],
+                "rounds": g.over["round"],
+                "final_me": g.over["me"],
+                "final_opp": g.over["opp"],
+                "final_margin": g.over["me"] - g.over["opp"],
+            }
+        )
+    if leads:
+        vals = list(leads.values())
+        res["mean_lead"] = round(statistics.mean(vals), 2)
+        res["share_rounds_ahead"] = round(sum(x > 0 for x in vals) / len(vals), 3)
+        # the round after which the sign of the lead never changes again (ahead for good / behind for good)
+        rs = sorted(leads)
+        final = leads[rs[-1]]
+        sign = (final > 0) - (final < 0)
+        frm = rs[-1]
+        for r in reversed(rs):
+            if ((leads[r] > 0) - (leads[r] < 0)) == sign:
+                frm = r
+            else:
+                break
+        res["decided_after_round"] = {"side": {1: "ahead", -1: "behind", 0: "level"}[sign], "from_round": frm}
+    return res
+
+
+# --- B. the mastery ledger ----------------------------------------------------------------------------------------
+
+CAUSES = ("relic_claim", "husk_reclaim", "unit_defeat", "seeker_defeat", "carrier_lost", "other")
+
+
+def ledger(g: Game) -> dict:
+    """Every mastery change between consecutive views, attributed: relic claims (an original husk), husk re-claims (a
+    husk a carrier's defeat left), the worth of a defeated unit (its view's `defeat: ... +N` text) and the -10 its
+    owner loses when it carried a relic. What the causes do not explain in an interval is booked as `other` and the
+    game is reported as not reconciled."""
+    tot = {s: collections.Counter() for s in ("me", "opp")}
+    per_round: dict = collections.defaultdict(lambda: {"me": collections.Counter(), "opp": collections.Counter()})
+    rows: list = []
+    defeats: list = []
+    vs = g.views
+    if not vs:
+        return {"available": False}
+    start = g.mastery(g.view(vs[0]))
+
+    def back_later(uid: str, card, b: int) -> bool:
+        """The unit (same code, same card) is in a later view of the same round: a view that left it out (older records
+        drop a unit waiting on Last Wail) is not its defeat."""
+        rnd_b = g.view(b).get("round")
+        for i in vs:
+            if i <= b:
+                continue
+            v = g.view(i)
+            if v.get("round") != rnd_b:
+                return False
+            u = g.units(v).get(uid)
+            if u is not None and u.get("card") == card:
+                return True
+        return False
+
+    for a, b in zip(vs, vs[1:], strict=False):
+        va, vb = g.view(a), g.view(b)
+        ma, mb = g.mastery(va), g.mastery(vb)
+        if None in ma or None in mb:
+            continue
+        rnd = va.get("round") or 0
+        evs = [g.items[k] for k in range(a + 1, b) if g.items[k]["k"] == "E"]
+        explained = {"me": collections.Counter(), "opp": collections.Counter()}
+        # claims, and which husks they were (newly used husks in the later view)
+        claims = {"me": 0, "opp": 0}
+        for e in evs:
+            m = CLAIM_RE.match(e["text"])
+            if m:
+                claims[_side_of(m.group(1), g.mine_seat)] += 1
+        used_a = {h.get("id") for h in va.get("husks") or [] if h.get("used")}
+        new_used = {"me": [], "opp": []}
+        for h in vb.get("husks") or []:
+            if h.get("used") and h.get("id") not in used_a:
+                new_used["me" if h.get("by") == "you" else "opp"].append(h.get("id"))
+        for s in ("me", "opp"):
+            ids = new_used[s]
+            for k in range(claims[s]):
+                hid = ids[k] if k < len(ids) else None
+                cause = "relic_claim" if (hid is None or hid in g.original_husks) else "husk_reclaim"
+                explained[s][cause] += 10
+                rows.append({"round": rnd, "side": s, "cause": cause, "points": 10, "husk": hid})
+        # units gone between the two views
+        ua, ub = g.units(va), g.units(vb)
+        banished = [m.group(3) for e in evs for m in [BANISH_RE.match(e["text"])] if m]
+        banished_carriers: list = []
+        for uid, u in ua.items():
+            card = u.get("card")
+            if uid in ub or back_later(uid, card, b):
+                continue
+            own = bool(u.get("mine")) or uid.startswith("M")
+            gain_side, loss_side = ("opp", "me") if own else ("me", "opp")
+            if card in banished:
+                banished.remove(card)
+                rows.append(
+                    {"round": rnd, "side": gain_side, "cause": "banished (no mastery)", "points": 0, "unit": uid}
+                )
+                if u.get("carrier"):
+                    banished_carriers.append((loss_side, uid))
+                defeats.append(
+                    {
+                        "round": rnd,
+                        "unit": uid,
+                        "card": card,
+                        "own": own,
+                        "banished": True,
+                        "seeker": False,
+                        "carrier": bool(u.get("carrier")),
+                        "worth": 0,
+                        "item": b,
+                        "last_view": a,
+                    }
+                )
+                continue
+            m = DEF_RE.search(str(u.get("defeat") or ""))
+            worth = int(m.group(2)) if m else None
+            pen = int(m.group(4)) if (m and m.group(4)) else 0
+            seeker = card in (g.seeker_card("me"), g.seeker_card("opp"))
+            cause = "seeker_defeat" if seeker else "unit_defeat"
+            if worth is not None:
+                explained[gain_side][cause] += worth
+                rows.append({"round": rnd, "side": gain_side, "cause": cause, "points": worth, "unit": uid})
+            if pen:
+                explained[loss_side]["carrier_lost"] -= pen
+                rows.append({"round": rnd, "side": loss_side, "cause": "carrier_lost", "points": -pen, "unit": uid})
+            defeats.append(
+                {
+                    "round": rnd,
+                    "unit": uid,
+                    "card": card,
+                    "own": own,
+                    "seeker": seeker,
+                    "carrier": bool(u.get("carrier")) or bool(pen),
+                    "worth": worth,
+                    "item": b,
+                    "last_view": a,
+                }
+            )
+        for s, (x, y) in (("me", (ma[0], mb[0])), ("opp", (ma[1], mb[1]))):
+            rest = (y - x) - sum(explained[s].values())
+            # a banished relic carrier: the older engine took the owner's 10 (base_pol_s3, plan_pol_s5), the run-3 one
+            # did not (h3p_s8); booked only where the owner's mastery shows it
+            for side, uid in banished_carriers:
+                if side == s and rest <= -10:
+                    explained[s]["carrier_lost"] -= 10
+                    rest += 10
+                    rows.append({"round": rnd, "side": s, "cause": "carrier_lost", "points": -10, "unit": uid})
+            if rest:
+                explained[s]["other"] += rest
+                rows.append({"round": rnd, "side": s, "cause": "other", "points": rest})
+            tot[s].update(explained[s])
+            per_round[rnd][s].update(explained[s])
+    final = g.mastery(g.view(vs[-1]))
+    res = {
+        "available": True,
+        "start": {"me": start[0], "opp": start[1]},
+        "totals": {s: {c: tot[s].get(c, 0) for c in CAUSES} for s in tot},
+        "per_round": {r: {s: dict(c) for s, c in d.items()} for r, d in sorted(per_round.items())},
+        "rows": rows,
+        "last_view": {"me": final[0], "opp": final[1]},
+    }
+    checks = {}
+    for s, k in (("me", 0), ("opp", 1)):
+        named = sum(v for c, v in tot[s].items() if c != "other") + (start[k] or 0)
+        want = g.over[s] if g.over else final[k]
+        gross = sum(abs(r["points"]) for r in rows if r["side"] == s and r["cause"] == "other")
+        # other_gross: what the causes booked in a different interval than the views showed the change (nets to 0)
+        checks[s] = {"named_causes": named, "final": want, "other": tot[s].get("other", 0), "other_gross": gross}
+    res["reconciles"] = all(c["named_causes"] == c["final"] for c in checks.values())
+    res["check"] = checks
+    res["_defeats"] = defeats
+    return res
+
+
+# --- own activations ----------------------------------------------------------------------------------------------
+
+
+def activations(g: Game) -> list:
+    """Own activations from the answers: `activate Mx` to `end activation` (or the next activation / round)."""
+    acts: list = []
+    cur = None
+    for i, it in enumerate(g.items):
+        if it["k"] != "A":
+            continue
+        lab = it["label"]
+        m = ACT_RE.match(lab)
+        if m:
+            if cur:
+                cur["end"] = i
+                acts.append(cur)
+            cur = {"unit": m.group(1), "round": it["round"], "start": i, "answers": [], "moves": [], "end": None}
+            continue
+        if cur is None:
+            continue
+        if it["round"] != cur["round"]:
+            cur["end"] = i
+            acts.append(cur)
+            cur = None
+            continue
+        cur["answers"].append(i)
+        mt = it.get("moved_to")
+        if isinstance(mt, dict) and str(mt.get("unit")) == cur["unit"]:
+            cur["moves"].append((i, mt.get("x"), mt.get("z")))
+        if lab.startswith("end activation"):
+            cur["end"] = i
+            acts.append(cur)
+            cur = None
+    if cur:
+        cur["end"] = len(g.items) - 1
+        acts.append(cur)
+    return acts
+
+
+def _exposures(g: Game) -> list:
+    """Every exposure figure shown for a unit at a spot: (round, unit, x, z, kill %) from the trail's move plans and
+    warnings ('Mx at (x,z): ... together kill N%') and from `toward` replies."""
+    out = []
+    rnd = 1
+    for t in g.trail:
+        txt = t["reply"]
+        m = re.search(r"^R(\d+) \w+ \|", txt, re.M)
+        if m:
+            rnd = int(m.group(1))
+        for mm in EXPO_AT_RE.finditer(txt):
+            k = _kill(mm.group(4))
+            if k is not None:
+                out.append((rnd, mm.group(1), float(mm.group(2)), float(mm.group(3)), k))
+    for idx, unit, x, z, text in g.toward:
+        k = _kill(text)
+        if k is not None and x is not None:
+            out.append((g.items[idx - 1]["round"] if idx else 1, unit, float(x), float(z), k))
+    return out
+
+
+def end_exposure(g: Game, act: dict, expo: list) -> dict:
+    """The kill risk the view gave the unit where it ended the activation, and where it came from."""
+    u = act["unit"]
+    if act["moves"]:
+        _i, x, z = act["moves"][-1]
+        if x is None:
+            return {"risk": None, "source": None}
+        hits = [
+            k
+            for (r, uu, xx, zz, k) in expo
+            if uu == u and r == act["round"] and abs(xx - x) < 0.15 and abs(zz - z) < 0.15
+        ]
+        if hits:
+            return {"risk": hits[-1], "source": "figure at the landing spot (move plan / warning / toward)"}
+        # a view read after the last move and before the end shows the unit where it stands
+        lv = g.last_view_before(act["end"] or act["start"])
+        if lv is not None and lv > act["moves"][-1][0]:
+            uu = g.units(g.view(lv)).get(u)
+            if uu is not None:
+                return {"risk": _kill((uu.get("exposure") or {}).get("text")) or 0, "source": "view after the move"}
+        return {"risk": None, "source": None}
+    lv = g.last_view_before(act["end"] or act["start"])
+    if lv is None:
+        return {"risk": None, "source": None}
+    uu = g.units(g.view(lv)).get(u)
+    if uu is None:
+        return {"risk": None, "source": None}
+    # a unit with no exposure entry in a view has no enemy reach shown (EXPOSURE: 'no enemy reach now')
+    return {"risk": _kill((uu.get("exposure") or {}).get("text")) or 0, "source": "view (it did not move)"}
+
+
+def _defeat_index(g: Game, unit: str, after: int) -> int | None:
+    """The answer whose reply raised 'Mx defeated' after item `after`."""
+    for i in range(after + 1, len(g.items)):
+        it = g.items[i]
+        if it["k"] == "A" and f"{unit} defeated" in it["alarm"]:
+            return i
+    return None
+
+
+def _died_before_next_activation(g: Game, act: dict, acts: list, during: bool = False) -> bool:
+    """The unit's 'defeated' alarm, or a view without it, after the activation's end (`during`: from its start) and
+    before its next activation (the record's end if none)."""
+    nxt = next((a for a in acts if a["unit"] == act["unit"] and a["start"] > act["start"]), None)
+    lim = nxt["start"] if nxt else len(g.items)
+    frm = act["start"] if during else (act["end"] or act["start"])
+    d = _defeat_index(g, act["unit"], frm)
+    if d is not None and d < lim:
+        return True
+    return any(frm < i < lim and act["unit"] not in g.units(g.view(i)) for i in g.views)
+
+
+# --- C. own losses ------------------------------------------------------------------------------------------------
+
+ATTACK_RE = re.compile(r"^(Red|Blue) (.+?) (vs|retaliates vs|free-hits) (.+?)(?: \(([^()]*)\))? — " r".*damage=(\d+)")
+DMG_RE = re.compile(r"^\[damage\] (M\d+|E\d+) \((.+?)\) lost (\d+) health to (.+)$")
+HEADER_RE = re.compile(r"^\[OPP\] (E\d+) \((.+?)\):")
+
+
+TARGET_CODE_RE = re.compile(r"(?:attack|charge) (M\d+|E\d+)\b")
+
+
+def _attack_code(g: Game, k: int) -> str | None:
+    """An attack line names the target's card only. The unit: the enemy bot's answer after it ('[OPP]
+    action_choose_action -> attack M6 (...)'), else the reaction window just before it (its `stakes.unit`). None when
+    neither is there."""
+    for j in range(k + 1, min(k + 7, len(g.items))):
+        it = g.items[j]
+        if it["k"] != "E":
+            continue
+        t = it["text"]
+        if ATTACK_RE.match(t):
+            break
+        if t.startswith("[OPP]") and ("-> attack" in t or "-> charge" in t or "granted attack" in t):
+            m = TARGET_CODE_RE.search(t)
+            if m:
+                return m.group(1)
+    for j in range(k - 1, max(k - 7, -1), -1):
+        it = g.items[j]
+        if it["k"] == "D" and isinstance(it["d"].get("stakes"), dict) and it["d"]["stakes"].get("unit"):
+            return str(it["d"]["stakes"]["unit"])
+        if it["k"] == "E" and ATTACK_RE.match(it["text"]):
+            break
+    return None
+
+
+def _killer(g: Game, unit: str, card: str, lo: int, hi: int, removal_only: bool = False) -> dict:
+    """The last event in items lo..hi that hurt or removed the unit (`removal_only`: an effect that defeats outright,
+    with no damage)."""
+    own = "Red" if g.mine_seat == "player1" else "Blue"
+    for k in range(hi, lo - 1, -1):
+        it = g.items[k]
+        if it["k"] != "E":
+            continue
+        t = it["text"]
+        if t.startswith(f"{own} casts Pact of Demise on ") and card in t:
+            return {"how": "own effect", "by": "Pact of Demise", "item": k}
+        if removal_only:
+            continue
+        m = DMG_RE.match(t)
+        if m and m.group(1) == unit:
+            src = m.group(4)
+            if src.startswith("a spell"):
+                return {"how": "spell (no roll)", "by": src, "item": k}
+            if "its own" in src or src.startswith("Fang of the Damned"):
+                return {"how": "own effect", "by": src, "item": k}
+            return {"how": "effect (no roll)", "by": src, "item": k}
+        m = ATTACK_RE.match(t)
+        if m and m.group(4) == card and _attack_code(g, k) in (None, unit):
+            kind = {"vs": "attack", "retaliates vs": "retaliation (free)", "free-hits": "free hit"}[m.group(3)]
+            by = f"{m.group(1)} {m.group(2)}" + (f" ({m.group(5)})" if m.group(5) else "")
+            return {"how": kind, "by": by, "item": k}
+        m = SOUL_RE.match(t)
+        if m and m.group(1) == card:
+            return {"how": "own effect", "by": "Soul Sacrifice", "item": k}
+        if t.startswith(f"{own} casts Somber Surrender on " + card):
+            return {"how": "own effect", "by": "Somber Surrender", "item": k}
+    return {"how": "not found in the events", "by": None, "item": None}
+
+
+def _touches(it: dict, unit: str, card: str) -> bool:
+    """An event that changes the unit's health or removes it."""
+    if it["k"] != "E":
+        return False
+    t = it["text"]
+    m = ATTACK_RE.match(t)
+    if m and m.group(4) == card:
+        return True
+    m = DMG_RE.match(t)
+    if m and m.group(1) == unit:
+        return True
+    if " casts " in t and (f"{unit} (" in t or card in t):  # a spell on it: its damage line can come later
+        return True
+    return t.startswith(f"[heal] {unit} ") or (("Pact of Demise" in t or "Soul Sacrifice" in t) and card in t)
+
+
+def _activation_start(g: Game, kill_item: int, lo: int) -> int | None:
+    """The item where the killing activation began: an enemy activation's header or the own `activate` answer."""
+    for k in range(kill_item, lo - 1, -1):
+        it = g.items[k]
+        if it["k"] == "E" and HEADER_RE.match(it["text"]):
+            return k
+        if it["k"] == "A" and ACT_RE.match(it["label"]):
+            return k
+    return None
+
+
+def _last_view_with(g: Game, unit: str, before: int, alive: bool = False) -> int | None:
+    """The last view before item `before` that shows the unit (with hp > 0 when `alive`)."""
+    for i in reversed(g.views):
+        if i >= before:
+            continue
+        u = g.units(g.view(i)).get(unit)
+        if u is not None and (not alive or (u.get("hp") or 0) > 0):
+            return i
+    return None
+
+
+def losses(g: Game, led: dict, acts: list, expo: list) -> list:
+    """Each own unit defeated (a banished unit is listed with `banished`, not as a defeat): the round, its worth to the
+    enemy, carrier or not, what killed it (the last event before its defeat that hurt or removed it), its hp in the
+    last view before the killing activation began, the risk the view showed then and where it ended its own last
+    activation."""
+    out = []
+    for d in led.get("_defeats") or []:
+        if not d["own"]:
+            continue
+        if d.get("banished"):
+            out.append({"round": d["round"], "unit": d["unit"], "card": d["card"], "banished": True})
+            continue
+        # a unit at 0 health can stay on the board for a while (Last Wail's action before its removal): the damage
+        # came after the last view that showed it alive, and the first 'Mx defeated' alarm after that view ends it
+        lo = _last_view_with(g, d["unit"], d["item"], alive=True)
+        lo = lo if lo is not None else d["last_view"]
+        # its 'defeated' alarms up to its removal: the damage event can come with the last of them (after Last Wail)
+        alarms = [
+            k
+            for k in range(lo + 1, d["item"])
+            if g.items[k]["k"] == "A" and f"{d['unit']} defeated" in g.items[k]["alarm"]
+        ]
+        hi = alarms[-1] if alarms else d["item"]
+        # the events of the killing reply follow its answer item
+        j = hi + 1
+        while j < len(g.items) and g.items[j]["k"] == "E":
+            j += 1
+        kil = _killer(g, d["unit"], d["card"], lo, j - 1)
+        rfirst = next((k for k, it in enumerate(g.items) if it["round"] == d["round"]), lo)
+        if kil["item"] is None:
+            # an effect that defeats with no damage leaves the unit 'alive' in the views until its removal
+            kil = _killer(g, d["unit"], d["card"], rfirst, lo, removal_only=True)
+        if kil["item"] is None:
+            # an attack shown before a swift reaction window deals its damage after the window: the event precedes
+            # the last view that showed the unit alive
+            kil = _killer(g, d["unit"], d["card"], rfirst, lo)
+            if kil["item"] is not None:
+                kil["note"] = "the hurting event precedes the last view showing it alive (damage after a window)"
+        start = _activation_start(g, kil["item"], rfirst) if kil.get("item") is not None else None
+        start = start if start is not None else (kil.get("item") or lo)
+        lv = _last_view_with(g, d["unit"], start)
+        # damage behind a reaction window lands after the last view: when the first view after the start comes before
+        # any event that touches the unit, it shows the health the activation began with
+        fv = g.first_view_after(start)
+        if (
+            fv is not None
+            and d["unit"] in g.units(g.view(fv))
+            and not any(_touches(g.items[k], d["unit"], d["card"]) for k in range(start, fv))
+        ):
+            lv = fv
+        hp = risk = None
+        if lv is not None:
+            uu = g.units(g.view(lv)).get(d["unit"])
+            hp = uu.get("hp")
+            risk = _kill((uu.get("exposure") or {}).get("text")) or 0
+        # every hurt in the killing activation, in order (the killing blow is the last)
+        hurt = []
+        if kil.get("item") is not None:
+            for k in range(start, kil["item"] + 1):
+                h = _killer(g, d["unit"], d["card"], k, k)
+                if h["item"] is not None:
+                    hurt.append(h["how"])
+        own_acts = [a for a in acts if a["unit"] == d["unit"] and a["start"] < start]
+        left = end_exposure(g, own_acts[-1], expo) if own_acts else {"risk": None, "source": None}
+        names = [u.get("card") for u in (g.units(g.view(d["last_view"])).values()) if u.get("mine")]
+        out.append(
+            {
+                "round": d["round"],
+                "unit": d["unit"],
+                "card": d["card"],
+                "worth": d.get("worth"),
+                "carrier": d.get("carrier"),
+                "seeker": d.get("seeker"),
+                "killed_by": kil["how"],
+                "killer": kil["by"],
+                "hurt_in_killing_activation": hurt,
+                "hp_when_killing_activation_began": hp,
+                "risk_at_last_view_before": risk,
+                "risk_where_left": left["risk"],
+                "name_shared": names.count(d["card"]) > 1,
+            }
+        )
+    return out
+
+
+# --- D. situations ------------------------------------------------------------------------------------------------
+
+
+def _act_of(acts: list, unit: str, rnd: int, after: int) -> dict | None:
+    for a in acts:
+        if a["unit"] == unit and a["round"] == rnd and (a["end"] or 0) >= after:
+            return a
+    return None
+
+
+def kill_chances(g: Game, acts: list) -> list:
+    """Each (round, unit, target) the view first rated at kill >= 80% (BEST SHOTS / GAINS) while the unit could still
+    act; taken = an attack, charge or skill on that target in the unit's activation that round; killed = the target
+    absent from the first view after that activation."""
+    seen: dict = {}
+    for i in g.views:
+        v = g.view(i)
+        if v.get("phase") != "action":
+            continue
+        me = v.get("me") or {}
+        units = g.units(v)
+        rows = list((me.get("best_shots") or {}).get("shots") or []) + list(me.get("gains") or [])
+        for row in rows:
+            if not isinstance(row, dict) or (row.get("kill") or 0) < 80:
+                continue
+            u, t = str(row.get("unit")), str(row.get("target"))
+            uu = units.get(u)
+            if not uu or (uu.get("exhausted") and not uu.get("active")):
+                continue
+            key = (v.get("round"), u, t)
+            if key not in seen:
+                seen[key] = {"item": i, "row": row}
+    out = []
+    for (rnd, u, t), s in sorted(seen.items(), key=lambda kv: kv[1]["item"]):
+        a = _act_of(acts, u, rnd, s["item"])
+        took = False
+        killed = None
+        gone = False
+        if a:
+            # the target fell to another unit before this one acted: no choice was left
+            probe = g.last_view_before(a["start"]) if a["start"] > s["item"] else None
+            gone = probe is not None and t not in g.units(g.view(probe))
+        if a and not gone:
+            labs = [g.items[k]["label"] for k in a["answers"]]
+            pat = re.compile(rf"^(attack|charge) {t}\b|^skill .*\bon {t}\b|\(target {t}\b")
+            took = any(pat.search(x) for x in labs)
+            fv = g.first_view_after(a["end"] or a["start"])
+            if took and fv is not None:
+                killed = t not in g.units(g.view(fv))
+        out.append(
+            {
+                "round": rnd,
+                "unit": u,
+                "target": t,
+                "shown_kill": s["row"].get("kill"),
+                "worth": s["row"].get("worth"),
+                "via": s["row"].get("via"),
+                "activated": a is not None,
+                "target_gone_first": gone,
+                "taken": took,
+                "killed": killed,
+            }
+        )
+    return out
+
+
+def claim_chances(g: Game) -> list:
+    """Each (round, husk) an own unit could reach (the view's husk `could`) or claimed as things stand (`mine`)
+    during that round's action phase; what followed: claimed by this seat at that round's End Phase or not."""
+    occ: dict = {}
+    last_mine: dict = {}
+    for i in g.views:
+        v = g.view(i)
+        if v.get("phase") != "action":
+            continue
+        rnd = v.get("round")
+        for h in v.get("husks") or []:
+            if h.get("used"):
+                continue
+            mine = [x for x in (h.get("mine") or [])]
+            could = [x for x in (h.get("could") or []) if str(x).startswith("M")]
+            if mine or could:
+                occ.setdefault((rnd, h.get("id")), {"item": i, "could": could, "mine": mine})
+            last_mine[(rnd, h.get("id"))] = mine
+    out = []
+    led_claims = collections.defaultdict(list)
+    for i in g.views:
+        v = g.view(i)
+        for h in v.get("husks") or []:
+            if h.get("used"):
+                led_claims[h.get("id")].append((i, v.get("round"), h.get("by")))
+    for (rnd, hid), s in sorted(occ.items(), key=lambda kv: kv[1]["item"]):
+        firsts = led_claims.get(hid) or []
+        claimed = None
+        for _i, r, by in firsts:
+            claimed = (r, by)
+            break
+        # used first seen in a view of round rnd (end phase) or the first view of rnd+1
+        by_me = bool(claimed and claimed[1] == "you" and claimed[0] in (rnd, (rnd or 0) + 1))
+        if g.over and rnd == g.over["round"] and not by_me:
+            by_me = None  # the record ends at the last End Phase: a claim there is not seen in a later view
+        out.append(
+            {
+                "round": rnd,
+                "husk": hid,
+                "reachable_by": s["could"],
+                "claiming_as_things_stand": last_mine.get((rnd, hid)) or [],
+                "claimed_by_me": by_me,
+            }
+        )
+    return out
+
+
+def spirit_master(g: Game, acts: list) -> list | None:
+    """Spirit Master available: core's proxy_attack test (the audit's) on each (decision, view) pair, first time per
+    round and (unit, through, target); taken = an answer in the master's activation that round (at or after the
+    fire) starting 'skill spirit master'."""
+    try:
+        sys.path.insert(0, str(HERE))
+        import audit_hints as AH
+        import core as C
+    except Exception:  # noqa: BLE001 - the replay needs core; without it the metric is not available
+        return None
+    core = C.Core(AH._Rec())
+    seen = set()
+    out = []
+    for i, it in enumerate(g.items):
+        if it["k"] != "D":
+            continue
+        fv = g.first_view_after(i)
+        if fv is None:
+            continue
+        # the view the bridge read for this decision: the first after it, before the next decision
+        if any(g.items[k]["k"] == "D" for k in range(i + 1, fv)):
+            continue
+        try:
+            lines = core._hint_proxy_attack(it["d"], json.loads(json.dumps(g.view(fv)))) or []
+        except Exception:  # noqa: BLE001
+            continue
+        for key, _x, text in lines:
+            k = (it["round"], tuple(key))
+            if k in seen:
+                continue
+            seen.add(k)
+            # the master's own activation that round (the audit reads the activation of the unit whose menu fired)
+            a = _act_of(acts, str(key[0]), it["round"], i)
+            labs = [g.items[x]["label"].lower() for x in (a["answers"] if a else [])]
+            out.append(
+                {
+                    "round": it["round"],
+                    "unit": key[0],
+                    "through": key[1],
+                    "target": key[2],
+                    "shown": text,
+                    "taken": any(x.startswith("skill spirit master") for x in labs),
+                }
+            )
+    return out
+
+
+def risky_ends(g: Game, acts: list, expo: list) -> tuple:
+    """(a) each own activation that ended where the view gave the unit a kill risk >= 50%; (b) the Seeker at half
+    health or less ending an activation where an enemy can reach it (risk shown > 0). What followed: died before its
+    next activation."""
+    seeker = g.seeker_card("me")
+    risky, seek, cover = [], [], [0, 0]
+    for a in acts:
+        ex = end_exposure(g, a, expo)
+        cover[0] += 1
+        if ex["risk"] is None:
+            continue
+        cover[1] += 1
+        lv = g.last_view_before(a["end"] or a["start"])
+        uu = g.units(g.view(lv)).get(a["unit"]) if lv is not None else None
+        died = _died_before_next_activation(g, a, acts)
+        row = {"round": a["round"], "unit": a["unit"], "risk": ex["risk"], "source": ex["source"], "died": died}
+        if ex["risk"] >= 50:
+            risky.append(row)
+        low = uu and uu.get("card") == seeker and uu.get("hp") is not None and uu.get("max_hp")
+        if low and uu["hp"] * 2 <= uu["max_hp"] and ex["risk"] > 0:
+            seek.append(dict(row, hp=uu["hp"], max_hp=uu["max_hp"]))
+    return risky, seek, {"activations": cover[0], "with_a_figure": cover[1]}
+
+
+# --- E. mechanical misplays ---------------------------------------------------------------------------------------
+
+
+def ap_left_with_attack(g: Game) -> list:
+    """'end activation' answered (not auto) while the menu listed an attack, charge or a skill on an enemy; the
+    estimated cost: the best kill x worth the last view gave that unit (BEST SHOTS / GAINS), if any."""
+    out = []
+    for i, it in enumerate(g.items):
+        if it["k"] != "A" or it["auto"] or not it["label"].startswith("end activation"):
+            continue
+        d = it["dec"]
+        if d.get("type") != "action_choose_action":
+            continue
+        opts = [o for o in d.get("options") or [] if isinstance(o, dict)]
+        att = [
+            o["label"]
+            for o in opts
+            if o.get("kind") in ("attack", "charge") or re.match(r"^skill .* on E\d+", str(o.get("label") or ""))
+        ]
+        if not att:
+            continue
+        unit = d.get("unit")
+        lv = g.last_view_before(i)
+        ev = None
+        if lv is not None:
+            me = g.view(lv).get("me") or {}
+            rows = list((me.get("best_shots") or {}).get("shots") or []) + list(me.get("gains") or [])
+            evs = [
+                (r.get("kill") or 0) / 100 * (r.get("worth") or 0)
+                for r in rows
+                if isinstance(r, dict) and str(r.get("unit")) == str(unit)
+            ]
+            ev = round(max(evs), 2) if evs else None
+        out.append({"round": it["round"], "unit": unit, "ap": d.get("ap"), "offered": att, "est_cost": ev})
+    return out
+
+
+def unspent_echo(g: Game) -> list:
+    """Rounds in which the own activation menu offered a spell (an option of kind spell / swift, its echo `price`),
+    this seat cast none, and the echo left at the round's last view was at least the cheapest such price. No mastery
+    cost: the record gives none, and unspent echo is kept for the next round (rules 3.2: "Echo is cumulative")."""
+    offered: dict = collections.defaultdict(dict)
+    cast_rounds = set()
+    for it in g.items:
+        if it["k"] == "D" and it["d"].get("type") == "action_choose_action":
+            for o in it["d"].get("options") or []:
+                if isinstance(o, dict) and o.get("kind") in ("spell", "swift") and isinstance(o.get("price"), int):
+                    offered[it["round"]][str(o.get("card") or o.get("label"))] = o["price"]
+        if it["k"] == "E":
+            m = CAST_RE.match(it["text"])
+            if m and _side_of(m.group(2), g.mine_seat) == "me":
+                cast_rounds.add(it["round"])
+    out = []
+    for r, cards in sorted(offered.items()):
+        if r in cast_rounds or not cards:
+            continue
+        lv = [i for i in g.views if g.items[i]["round"] == r]
+        echo = (g.view(lv[-1]).get("me") or {}).get("echo") if lv else None
+        if isinstance(echo, int) and echo >= min(cards.values()):
+            out.append({"round": r, "offered": dict(sorted(cards.items())), "echo_left": echo})
+    return out
+
+
+def echo_at_end(g: Game) -> int | None:
+    """Own echo in the last view: it scores nothing at the end."""
+    return (g.view(g.views[-1]).get("me") or {}).get("echo") if g.views else None
+
+
+STOP_RE = re.compile(r"STOPPED at step \d+ \('([^']*)'\): ([^\n]*)")
+
+
+def overrides(g: Game, acts: list) -> list:
+    """A step the bridge stopped on a warning (an EXPOSURE kill figure >= 50% or 'LETHAL') that the next act resent
+    with '!'; what followed: the unit named died before its next activation."""
+    out = []
+    rounds = []  # the round each trail entry's reply shows (its head line, else the last one seen)
+    rnd = 1
+    for t in g.trail:
+        m = re.search(r"^R(\d+) \w+ \|", t["reply"], re.M)
+        rnd = int(m.group(1)) if m else rnd
+        rounds.append(rnd)
+    for k in range(1, len(g.trail)):
+        t = g.trail[k]
+        if t["kind"] != "act":
+            continue
+        steps = [s for s in (t["args"] or {}).get("plan") or [] if isinstance(s, str) and s.rstrip().endswith("!")]
+        if not steps:
+            continue
+        pj = next((j for j in range(k - 1, -1, -1) if g.trail[j]["kind"] == "act"), None)
+        prev = g.trail[pj]["reply"] if pj is not None else ""
+        m = STOP_RE.search(prev)
+        if not m:
+            continue
+        stopped, why = m.group(1), m.group(2)
+        if not any(s.rstrip("! ").strip() == stopped.strip() for s in steps):
+            continue
+        risk = _kill(why)
+        lethal = "LETHAL" in why
+        if not (lethal or (risk is not None and risk >= 50)):
+            continue
+        um = (
+            re.search(r"EXPOSURE (M\d+)", why)
+            or re.search(r"\b(M\d+) at \(", why)
+            or re.search(r"\((M\d+) hp \d+: LETHAL", why)
+            or re.search(r"\b(M\d+)\b", why)
+        )
+        unit = um.group(1) if um else None
+        out.append({"step": stopped, "unit": unit, "risk": risk, "lethal": lethal, "round": rounds[pj]})
+    # what followed: the unit's next activation after the override's round
+    for o in out:
+        if not o["unit"]:
+            o["died"] = None
+            continue
+        cand = [a for a in acts if a["unit"] == o["unit"] and a["round"] == o["round"]]
+        o["died"] = _died_before_next_activation(g, cand[-1], acts, during=True) if cand else None
+    return out
+
+
+def last_round_husk(g: Game, led: dict, ls: list) -> list:
+    """Own relic carriers defeated in the last round played (each leaves a husk on the table); whether the enemy
+    re-claimed a husk that round; the cost: the carrier's worth to the enemy, the 10 lost, and 10 if re-claimed."""
+    if not g.over:
+        return []
+    last = g.over["round"]
+    reclaimed = sum(
+        1 for r in led.get("rows") or [] if r["round"] == last and r["side"] == "opp" and r["cause"] == "husk_reclaim"
+    )
+    out = []
+    for x in ls:
+        if x["round"] == last and not x.get("banished") and x["carrier"]:
+            out.append(
+                {
+                    "round": last,
+                    "unit": x["unit"],
+                    "enemy_reclaimed_that_round": reclaimed > 0,
+                    "cost": (x["worth"] or 0) + 10 + (10 if reclaimed else 0),
+                }
+            )
+    return out
+
+
+# --- F. resource use ----------------------------------------------------------------------------------------------
+
+
+def resources(g: Game) -> dict:
+    spells = {"me": collections.Counter(), "opp": collections.Counter()}
+    bids = {"me": [], "opp": []}
+    soul = []
+    seen_bids = set()
+    for it in g.items:
+        if it["k"] != "E":
+            continue
+        t = it["text"]
+        m = CAST_RE.match(t)
+        if m:
+            spells[_side_of(m.group(2), g.mine_seat)][it["round"]] += 1
+        if t.startswith("BID REVEAL"):
+            for m2 in BID_RE.finditer(t):
+                s = _side_of(m2.group(1), g.mine_seat)
+                key = (it["round"], s, m2.group(2))
+                if key not in seen_bids:
+                    seen_bids.add(key)
+                    bids[s].append({"round": it["round"], "card": m2.group(2), "cost": int(m2.group(3))})
+        m = SOUL_RE.match(t)
+        if m:
+            soul.append({"round": it["round"], "health": int(m.group(2)), "for": m.group(4)})
+    # echo spent: the sum of drops of each side's echo between consecutive views of one round (a gain and a spend
+    # between two views net out)
+    spent = {"me": collections.Counter(), "opp": collections.Counter()}
+    for a, b in zip(g.views, g.views[1:], strict=False):
+        va, vb = g.view(a), g.view(b)
+        if va.get("round") != vb.get("round"):
+            continue
+        for s in ("me", "opp"):
+            x, y = (va.get(s) or {}).get("echo"), (vb.get(s) or {}).get("echo")
+            if isinstance(x, int) and isinstance(y, int) and y < x:
+                spent[s][va.get("round")] += x - y
+    return {
+        "spells_per_round": {s: dict(sorted(c.items())) for s, c in spells.items()},
+        "spells": {s: sum(c.values()) for s, c in spells.items()},
+        "echo_spent_per_round": {s: dict(sorted(c.items())) for s, c in spent.items()},
+        "echo_spent": {s: sum(c.values()) for s, c in spent.items()},
+        "bids": bids,
+        "bid_cards": {s: len(v) for s, v in bids.items()},
+        "soul_sacrifice": soul,
+        "soul_sacrifice_health": sum(x["health"] for x in soul),
+    }
+
+
+# --- one game -----------------------------------------------------------------------------------------------------
+
+
+def mine(rec_or_path) -> dict:
+    rec = rec_or_path if isinstance(rec_or_path, dict) else load(rec_or_path)
+    g = Game(rec)
+    acts = activations(g)
+    expo = _exposures(g)
+    led = ledger(g)
+    ls = losses(g, led, acts, expo) if led.get("available") else None
+    kc = kill_chances(g, acts)
+    cc = claim_chances(g)
+    sm = spirit_master(g, acts)
+    risky, seek, cover = risky_ends(g, acts, expo)
+    ov = overrides(g, acts)
+    ap = ap_left_with_attack(g)
+    ue = unspent_echo(g)
+    lr = last_round_husk(g, led, ls or []) if led.get("available") else None
+    res = resources(g)
+    led.pop("_defeats", None)
+    out = {
+        "game": g.name,
+        "set": re.sub(r"_s\d+$", "", g.name),
+        "seed": int(m.group(1)) if (m := re.search(r"_s(\d+)$", g.name)) else None,
+        "seeker": g.seats[0],
+        "enemy": g.seats[1],
+        "through": through_game(g),
+        "ledger": led,
+        "losses": ls,
+        "kill_chances": kc,
+        "claim_chances": cc,
+        "spirit_master": sm,
+        "risky_ends": risky,
+        "risky_ends_cover": cover,
+        "seeker_low_exposed": seek,
+        "overrides": ov,
+        "ap_left_with_attack": ap,
+        "unspent_echo_rounds": ue,
+        "echo_at_end": echo_at_end(g),
+        "last_round_husks": lr,
+        "resources": res,
+    }
+    out["scalars"] = scalars(out)
+    return out
+
+
+def _rate(num: int, den: int):
+    return round(num / den, 3) if den else None
+
+
+def scalars(m: dict) -> dict:
+    """The per-game numbers the summary aggregates (None: not available in this record)."""
+    th, led, rs = m["through"], m["ledger"], m["resources"]
+    t = (led.get("totals") or {}) if led.get("available") else {}
+    rounds = th.get("rounds") or 0
+    ls = [x for x in m["losses"] or [] if not x.get("banished")]
+    kc, cc, sm = m["kill_chances"], m["claim_chances"], m["spirit_master"]
+    cc_known = [c for c in cc if c["claimed_by_me"] is not None]
+    # a kill the unit could still choose: it activated after the view and the target was still there
+    kc_open = [x for x in kc if x["activated"] and not x["target_gone_first"]]
+    s = {
+        "win": (1 if th.get("result") == "win" else 0) if th.get("result") else None,
+        "final_margin": th.get("final_margin"),
+        "mean_lead": th.get("mean_lead"),
+        "share_rounds_ahead": th.get("share_rounds_ahead"),
+        "rounds": th.get("rounds"),
+        "ledger_reconciles": (1 if led.get("reconciles") else 0) if led.get("available") else None,
+        "me_relic_claims": (t.get("me") or {}).get("relic_claim"),
+        "me_husk_reclaims": (t.get("me") or {}).get("husk_reclaim"),
+        "me_from_defeats": ((t.get("me") or {}).get("unit_defeat", 0) + (t.get("me") or {}).get("seeker_defeat", 0))
+        if t
+        else None,
+        "me_carrier_lost": (t.get("me") or {}).get("carrier_lost"),
+        "opp_relic_claims": (t.get("opp") or {}).get("relic_claim"),
+        "opp_husk_reclaims": (t.get("opp") or {}).get("husk_reclaim"),
+        "opp_from_defeats": ((t.get("opp") or {}).get("unit_defeat", 0) + (t.get("opp") or {}).get("seeker_defeat", 0))
+        if t
+        else None,
+        "opp_carrier_lost": (t.get("opp") or {}).get("carrier_lost"),
+        "own_losses": len(ls),
+        "own_losses_per_round": _rate(len(ls), rounds),
+        "own_carriers_lost": sum(1 for x in ls if x["carrier"]),
+        "own_seeker_defeats": sum(1 for x in ls if x["seeker"]),
+        "mastery_given_by_losses": sum((x["worth"] or 0) + (10 if x["carrier"] else 0) for x in ls),
+        "losses_flagged_50": sum(1 for x in ls if (x["risk_where_left"] or 0) >= 50),
+        "losses_to_no_roll": sum(1 for x in ls if x["killed_by"] in ("spell (no roll)", "effect (no roll)")),
+        "kill80_shown": len(kc_open),
+        "kill80_taken_share": _rate(sum(x["taken"] for x in kc_open), len(kc_open)),
+        "kill80_killed_share_of_taken": _rate(
+            sum(bool(x["killed"]) for x in kc_open if x["taken"]), sum(x["taken"] for x in kc_open)
+        ),
+        "claim_reachable": len(cc_known),
+        "claim_reachable_claimed_share": _rate(sum(bool(x["claimed_by_me"]) for x in cc_known), len(cc_known)),
+        "spirit_master_shown": len(sm) if sm is not None else None,
+        "spirit_master_taken_share": _rate(sum(x["taken"] for x in sm), len(sm)) if sm is not None else None,
+        "risky_ends_50": len(m["risky_ends"]),
+        "risky_ends_50_per_round": _rate(len(m["risky_ends"]), rounds),
+        "risky_ends_died_share": _rate(sum(x["died"] for x in m["risky_ends"]), len(m["risky_ends"])),
+        "seeker_low_exposed": len(m["seeker_low_exposed"]),
+        "overrides_50": len(m["overrides"]),
+        "overrides_then_died": sum(1 for x in m["overrides"] if x["died"]),
+        "ap_left_with_attack": len(m["ap_left_with_attack"]),
+        "ap_left_est_cost": round(sum(x["est_cost"] or 0 for x in m["ap_left_with_attack"]), 2),
+        "unspent_echo_rounds": len(m["unspent_echo_rounds"]),
+        "echo_at_end": m["echo_at_end"],
+        "last_round_carrier_lost": len(m["last_round_husks"] or []),
+        "spells_me_per_round": _rate(rs["spells"]["me"], rounds),
+        "spells_opp_per_round": _rate(rs["spells"]["opp"], rounds),
+        "echo_spent_me_per_round": _rate(rs["echo_spent"]["me"], rounds),
+        "echo_spent_opp_per_round": _rate(rs["echo_spent"]["opp"], rounds),
+        "bid_cards_me": rs["bid_cards"]["me"],
+        "bid_cards_opp": rs["bid_cards"]["opp"],
+        "soul_sacrifice_health": rs["soul_sacrifice_health"],
+    }
+    return s
+
+
+# --- aggregation --------------------------------------------------------------------------------------------------
+
+
+def _mean_sd(xs: list) -> tuple:
+    xs = [x for x in xs if x is not None]
+    if not xs:
+        return None, None, 0
+    return statistics.mean(xs), (statistics.stdev(xs) if len(xs) > 1 else 0.0), len(xs)
+
+
+def by_set(games: list) -> dict:
+    sets: dict = collections.defaultdict(list)
+    for g in games:
+        sets[g["set"]].append(g)
+    out = {}
+    for s, gs in sorted(sets.items()):
+        keys = list(gs[0]["scalars"])
+        out[s] = {}
+        for k in keys:
+            mean, sd, n = _mean_sd([g["scalars"].get(k) for g in gs])
+            out[s][k] = {"mean": mean, "sd": sd, "n": n}
+    return out
+
+
+def paired(games: list, base: str, hint: str) -> dict:
+    """Hints minus baseline, per seed, for each scalar: the mean difference and its standard error."""
+    b = {g["seed"]: g for g in games if g["set"] == base}
+    h = {g["seed"]: g for g in games if g["set"] == hint}
+    seeds = sorted(set(b) & set(h))
+    out = {}
+    if not seeds:
+        return out
+    for k in b[seeds[0]]["scalars"]:
+        d = [
+            h[s]["scalars"][k] - b[s]["scalars"][k]
+            for s in seeds
+            if h[s]["scalars"].get(k) is not None and b[s]["scalars"].get(k) is not None
+        ]
+        if len(d) > 1:
+            sd = statistics.stdev(d)
+            out[k] = {"diff": statistics.mean(d), "se": sd / math.sqrt(len(d)), "sd_diff": sd, "n": len(d)}
+    return out
+
+
+# metrics whose summary line needs a scale for "a moderate change": a signed mastery figure (points), else a
+# relative change of the baseline mean
+POINT_METRICS = {"final_margin": 10, "mean_lead": 5}
+
+
+def summary_md(games: list) -> str:
+    agg = by_set(games)
+    pairs = [("b3p", "h3p", "Polinore"), ("b3a", "h3a", "Auric")]
+    pd = {f"{h}-{b}": paired(games, b, h) for b, h, _ in pairs}
+    keys = list(games[0]["scalars"])
+    lines = [
+        "# Griza run 3: metrics mined from the records",
+        "",
+        f"{len(games)} games. Generated by `scripts/agent_bridge/mine_games.py` (definitions and blind spots: "
+        "docs/dev/game_metrics.md). Mean (SD between games) per set; paired difference by seed, hints minus "
+        "baseline, with its standard error (SE).",
+        "",
+        "Watchable: the smallest paired difference ten seeds detect at 80% power (2.8 x SE, two-sided 5%) is at most "
+        "a moderate change: 30% of the baseline mean for counts and shares, 5 points for the mean lead, 10 for the "
+        "final margin. From two matchups, a metric must pass in both. A miss means ten games per arm cannot show a "
+        "moderate change in it: too noisy to watch at this size.",
+        "",
+        "| Metric | b3p | h3p | h3p-b3p (SE) | b3a | h3a | h3a-b3a (SE) | Watchable |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+
+    def cell(s, k):
+        x = agg.get(s, {}).get(k) or {}
+        if x.get("mean") is None:
+            return "n/a"
+        return f"{x['mean']:.2f} ({x['sd']:.2f})"
+
+    verdict = {}
+    for k in keys:
+        if k == "ledger_reconciles":  # a check of the tool, not a metric of play
+            continue
+        ok = []
+        diffs = []
+        for b, h, _ in pairs:
+            p = pd[f"{h}-{b}"].get(k)
+            base = (agg.get(b, {}).get(k) or {}).get("mean")
+            if not p or base is None:
+                diffs.append("n/a")
+                ok.append(False)
+                continue
+            diffs.append(f"{p['diff']:+.2f} ({p['se']:.2f})")
+            mdd = 2.8 * p["se"]
+            scale = POINT_METRICS.get(k, 0.3 * abs(base))
+            ok.append(bool(scale) and mdd <= scale)
+        verdict[k] = all(ok)
+        lines.append(
+            f"| {k} | {cell('b3p', k)} | {cell('h3p', k)} | {diffs[0]} | {cell('b3a', k)} | {cell('h3a', k)} | "
+            f"{diffs[1]} | {'yes' if verdict[k] else 'no'} |"
+        )
+    # pooled occasions: every row of the per-situation lists, per set
+    sets = ["b3p", "h3p", "b3a", "h3a"]
+    pool = {s: collections.Counter() for s in sets}
+    kills = {s: collections.Counter() for s in sets}
+    for gm in games:
+        s = gm["set"]
+        if s not in pool:
+            continue
+        c = pool[s]
+        for x in gm["kill_chances"]:
+            if x["activated"] and not x["target_gone_first"]:
+                c["kill >= 80% shown, open"] += 1
+                c["... taken"] += x["taken"]
+                c["... taken and killed"] += bool(x["killed"])
+        for x in gm["claim_chances"]:
+            if x["claimed_by_me"] is not None:
+                c["claim reachable"] += 1
+                c["... claimed that End Phase"] += bool(x["claimed_by_me"])
+        for x in gm["spirit_master"] or []:
+            c["Spirit Master shown"] += 1
+            c["... used in that activation"] += x["taken"]
+        for x in gm["risky_ends"]:
+            c["ended an activation at kill risk >= 50%"] += 1
+            c["... died before its next activation"] += x["died"]
+        for x in gm["seeker_low_exposed"]:
+            c["Seeker <= half health ended in reach"] += 1
+            c["... Seeker died before its next activation"] += x["died"]
+        for x in gm["overrides"]:
+            c["warning (>= 50% / LETHAL) overridden with '!'"] += 1
+            c["... the unit died"] += bool(x["died"])
+        c["ended with an attack on the menu"] += len(gm["ap_left_with_attack"])
+        for x in gm["losses"] or []:
+            if not x.get("banished"):
+                kills[s][x["killed_by"]] += 1
+    rows = list(dict.fromkeys(k for s in sets for k in pool[s]))
+    lines += ["", "Pooled occasions (each a row in the JSON; counts over the ten games of a set):", ""]
+    lines += ["| Occasion | " + " | ".join(sets) + " |", "|---" * (len(sets) + 1) + "|"]
+    for r in rows:
+        lines.append(f"| {r} | " + " | ".join(str(pool[s].get(r, 0)) for s in sets) + " |")
+    krows = list(dict.fromkeys(k for s in sets for k in kills[s]))
+    lines += ["", "Own units defeated, by what dealt the last damage:", ""]
+    lines += ["| Killed by | " + " | ".join(sets) + " |", "|---" * (len(sets) + 1) + "|"]
+    for r in krows:
+        lines.append(f"| {r} | " + " | ".join(str(kills[s].get(r, 0)) for s in sets) + " |")
+    lines += ["", "Reconciliation (the ledger's named causes sum to the final score, both sides):", ""]
+    bad = [g["game"] for g in games if not g["ledger"].get("reconciles")]
+    lines.append(
+        f"- {len(games) - len(bad)} of {len(games)} games reconcile" + (f"; not: {', '.join(bad)}" if bad else ".")
+    )
+    for g in games:
+        if not g["ledger"].get("reconciles"):
+            lines.append(f"  - {g['game']}: {json.dumps(g['ledger'].get('check'))}")
+    return "\n".join(lines) + "\n", verdict
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("folders", nargs="+")
+    ap.add_argument("--json", default=None)
+    ap.add_argument("--by", default=None, choices=["set"])
+    ap.add_argument("--summary", default=None)
+    ap.add_argument("--pack", default=None, help="write the one record given as a packed fixture (.json.xz)")
+    a = ap.parse_args(argv)
+    if a.pack:
+        pack(load(a.folders[0]), Path(a.pack))
+        return 0
+    games = [mine(f) for f in a.folders]
+    for g in games:
+        s = g["scalars"]
+        rec = "reconciles" if g["ledger"].get("reconciles") else f"DOES NOT RECONCILE {g['ledger'].get('check')}"
+        print(
+            f"{g['game']:14} {g['through'].get('result')} {g['through'].get('final_me')}-{g['through'].get('final_opp')}"
+            f" R{s['rounds']} lead {s['mean_lead']} | ledger {rec} | losses {s['own_losses']}"
+        )
+    out: dict = {"games": games}
+    if a.by == "set":
+        out["by_set"] = by_set(games)
+        for st, row in out["by_set"].items():
+            print(st, {k: (round(v["mean"], 2) if v["mean"] is not None else None) for k, v in row.items()})
+    if a.summary:
+        md, verdict = summary_md(games)
+        out["watchable"] = verdict
+        Path(a.summary).write_text(md, encoding="utf-8")
+    if a.json:
+        Path(a.json).write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -94,6 +94,34 @@ Further rules:
 - **A filter may refuse a legal action only on proof.** The Rush of Salvation fix first hid a castable card from
   a human player because a sample of points found nothing; "not found" is not "impossible".
 
+## Recording a run
+
+Owner, 2026-12-19: every game is kept so that it can be read again later, for how it went and how the model
+decided. A game cannot be replayed from its seed (the dice and the bot's choices diverge as soon as the pilot
+chooses differently), so the records are the only copy.
+
+Kept for every game, under `scripts/cache/seeker_runs/<seeker>/` (untracked, local):
+
+| What | Where | Holds |
+|---|---|---|
+| The game record | `games/<arm>_s<seed>/` | every call the pilot made and the full reply it read (`agent_trail.jsonl`), the views sent, positions per decision |
+| The pilot's transcript | `pilot_transcripts/` | the model's whole session: its thinking, every call and result. This is the only place the reasons for a move are written down |
+| The pilot's report | `pilot_reports/` | what it says decided the game and what it found unclear |
+| The brief | `games/briefs/` | the exact text the pilot was given |
+| The server's console | `server_logs/` | |
+| Metrics and audits | `metrics/`, `notes/` | `mine_games.py` output, hint audits, lead curves |
+| The manifest | `run<N>_manifest.json` | commit, date, model, the flags of each arm, seeds, and for each game its score and the paths above |
+
+Rules:
+
+- **Copy out the same day.** The game folders live in a temporary folder while the run plays, and the pilots'
+  transcripts live in the assistant's session store, which is cleaned after a number of days. Copy both when the
+  run ends, then check the manifest lists no missing file.
+- **Check the model from the transcripts,** not from what was asked for, and write it in the manifest.
+- **Write the manifest before reading the results,** with the primary metrics and the stopping rule of the run.
+- **Tracked docs carry the tables and the lessons; the cache carries the raw games.** Nothing with a local path or
+  a user name goes into a tracked file.
+
 ## Results
 
 | Seeker | Matchup | Arm | Wins | Mean lead through the game | Rounds ahead | Mean final margin | Mean rounds |

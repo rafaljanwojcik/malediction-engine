@@ -248,9 +248,10 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 
 ## Skills that change the target choice (`rules <skill>` has the text)
 - Protection: once per activation this unit may absorb the damage of one instance dealt to an ally within 1" (the
-  excess goes to the target). A wounded unit beside a Protection unit is not the easy kill it looks: the first hit
-  each activation (up to three with Protection 3) may go to the protector; `kill-plan` shows absorbers.
-- Phasing: a graze's damage is prevented (Smite's extra 5 too). Only hits hurt it.
+  excess goes to the target). So the first hit each activation (up to three with Protection 3) on a wounded unit beside
+  one may go to the protector; `kill-plan` shows absorbers.
+- Phasing: a graze's damage is prevented (Smite's extra 5 too). A critical graze (natural 1) still
+  deals its 1.
 - Spell Immunity: the unit may ignore any spell that would affect it, your swifts too (FAQ, Spell Immunity).
 - Distract: exhaust the holder to make a hit on it or a nearby ally a critical graze (1 damage plus any extra
   damage); a holder that has not activated this round loses its activation.

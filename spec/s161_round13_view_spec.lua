@@ -316,7 +316,8 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
             assert.is_true(def.target_slots[2].position_filter({ pt.x, 1.1, pt.z }, { "R" }, nil, "player1", tc))
             local none, n = AV.rush_reach("Q", tc, "player1", 12)
             assert.is_nil(none)
-            assert.are.equal(12, n)
+            -- S272: two rings of 12 (and the engine's own sampler's point, when it finds one)
+            assert.is_true(n >= 24, tostring(n))
             -- the target rows say it
             local d = {
                 type = "action_select_spell_target",
@@ -334,7 +335,7 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
                 tostring(by[AV.code("R")].text):find("can end nearby " .. AV.code("A"), 1, true),
                 AV.json(opts)
             )
-            assert.truthy(tostring(by[AV.code("Q")].text):find("no legal landing found nearby", 1, true), AV.json(opts))
+            assert.truthy(tostring(by[AV.code("Q")].text):find("no legal landing shown nearby", 1, true), AV.json(opts))
             -- the position prompt with no legal point by its own check: cancel only, said
             local pd = {
                 type = "action_select_spell_slot_position",

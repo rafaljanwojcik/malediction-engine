@@ -615,7 +615,7 @@ local function _create_on_activate_handler(effect, def)
                 -- / the Vexillum absorb / the damage window answer it, and
                 -- done is threaded through the defeat
                 table.insert(data.continuations, function(done)
-                    Combat.apply_damage(bid, lvl, nil, function()
+                    Combat.apply_damage(bid, lvl, { skill_name = effect.skill_name }, function()
                         if State.units[bid] and Combat.check_defeat(bid) then
                             Combat.process_defeat(bid, nil, done) -- self-inflicted; opponent scores via mastery rule
                         else
@@ -624,7 +624,7 @@ local function _create_on_activate_handler(effect, def)
                     end)
                 end)
             else
-                Combat.apply_damage(bid, lvl)
+                Combat.apply_damage(bid, lvl, { skill_name = effect.skill_name })
                 if State.units[bid] and Combat.check_defeat(bid) then
                     Combat.process_defeat(bid, nil) -- self-inflicted; opponent scores via mastery rule
                 end
@@ -705,7 +705,8 @@ local function _create_on_activate_aura_handler(effect, def)
         local queue = type(data.continuations) == "table" and amt ~= nil and amt > 0
         -- S198 F3: Dire / Noxious Fumes are the aura source's own ability, so their damage is
         -- dealt by it; `dealt_by` is read only by Relentless (Combat.apply_damage).
-        local dmg_ctx = { dealt_by = src }
+        -- S272 (triage #2): `skill_name` (Dire, Noxious Fumes) names it for the logs; still no `source`.
+        local dmg_ctx = { dealt_by = src, skill_name = effect.skill_name }
         if def.effect == "recover_health" then
             if queue then
                 -- Death Throes' reading: the trigger fired when the
@@ -1678,7 +1679,10 @@ local function _create_on_attack_resolved_handler(effect, def)
             -- Retribution) keep seeing this apply exactly as before.
             -- S207: `dealt_for` books this extra damage to the attack it rides
             -- (Stone's Dominance reads the attack's dealt total, Combat.attack_dealt).
-            local bonus_ctx = { source_unit_id = killer, dealt_for = data.result }
+            -- S272 (triage #2): `skill_name` names the rider (Rend, Devastate) for the
+            -- logs that say a damage's cause (GameLog.cause; the agent's damage line),
+            -- as the heal path does. Still no `source`.
+            local bonus_ctx = { source_unit_id = killer, dealt_for = data.result, skill_name = effect.skill_name }
             if absorber and tid and State.units[tid] then
                 -- S126: July 2026 FAQ p22, RUSH OF SALVATION: "can the unit
                 -- absorb more damage than its health? A: Yes." -- the whole extra
@@ -1784,7 +1788,7 @@ local function _create_on_attack_resolved_handler(effect, def)
             local bid = effect.unit_id
             if data.continuations then
                 table.insert(data.continuations, function(done)
-                    Combat.apply_damage(bid, dmg, nil, function()
+                    Combat.apply_damage(bid, dmg, { skill_name = effect.skill_name }, function()
                         if State.units[bid] and Combat.check_defeat(bid) then
                             -- self-inflicted; opponent scores via mastery rule.
                             -- Thread done so a Death-Throes self-kill's AoE
@@ -1796,7 +1800,7 @@ local function _create_on_attack_resolved_handler(effect, def)
                     end)
                 end)
             else
-                Combat.apply_damage(bid, dmg)
+                Combat.apply_damage(bid, dmg, { skill_name = effect.skill_name })
                 if State.units[bid] and Combat.check_defeat(bid) then
                     Combat.process_defeat(bid, nil)
                 end

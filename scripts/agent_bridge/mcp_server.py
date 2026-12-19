@@ -482,9 +482,10 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stdin.reconfigure(encoding="utf-8")
-    if "--no-strategy" in argv:
-        # the strategy layer off (as AGENT_BRIDGE_NO_STRATEGY=1, `cli.py serve --no-strategy`)
-        os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
+    if "--strategy" in argv:
+        # the per-Seeker layer on (as AGENT_BRIDGE_STRATEGY=1, `cli.py serve --strategy`; off by default since
+        # 2026-12-19). `--no-strategy`, the old switch, is accepted and changes nothing.
+        os.environ["AGENT_BRIDGE_STRATEGY"] = "1"
     for i, x in enumerate(argv):
         # the hints' run-time switch (as AGENT_BRIDGE_HINTS_OFF, `cli.py serve --hints-off a,b`)
         if x == "--hints-off" and i + 1 < len(argv):

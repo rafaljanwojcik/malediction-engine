@@ -158,9 +158,10 @@ def make_httpd(port: int, handler):
 
 
 def serve(args) -> int:
-    if getattr(args, "no_strategy", False):
-        # the strategy layer off for this host (core.strategy_on reads it): set before any session or Core is made
-        os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
+    if getattr(args, "strategy", False):
+        # the per-Seeker layer ON for this host (core.strategy_on reads it; off by default since 2026-12-19): set
+        # before any session or Core is made. `--no-strategy` (the old switch) is accepted and changes nothing.
+        os.environ["AGENT_BRIDGE_STRATEGY"] = "1"
     if getattr(args, "hints_off", None):
         os.environ["AGENT_BRIDGE_HINTS_OFF"] = str(args.hints_off)
     two = args.two_seats or args.me == "both"
@@ -334,8 +335,10 @@ def main(argv=None) -> int:
     # S183 (battle reports): a recording run asks the agent for a one-line reason with each plan (`act --why`); it is
     # kept in the trail and the markers only. Not in the help text: without the switch nothing the agent reads changes.
     s.add_argument("--record-why", action="store_true", help=argparse.SUPPRESS)
-    # the strategy layer's evaluation switch (round card, the handbook's strategy notes, situational lines off; the
-    # same as AGENT_BRIDGE_NO_STRATEGY=1). Not in the help text: nothing the agent reads says which mode it plays in.
+    # the per-Seeker layer's switch (round card, the handbook's strategy notes, the per-Seeker hints ON; the same as
+    # AGENT_BRIDGE_STRATEGY=1; off by default since 2026-12-19). `--no-strategy`, the old switch, is kept as a no-op
+    # so old commands still run. Not in the help text: nothing the agent reads says which mode it plays in.
+    s.add_argument("--strategy", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--no-strategy", action="store_true", help=argparse.SUPPRESS)
     # the hints' run-time switch (docs/dev/agent_hints.md): names or the words general / seeker, comma separated (the
     # same as AGENT_BRIDGE_HINTS_OFF). Not in the help text.

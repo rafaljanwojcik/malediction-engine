@@ -273,7 +273,7 @@ def from_record(folders: list, out: Path, only: set | None = None) -> dict:
 
 
 def build(files: list) -> dict:
-    os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "0"
+    os.environ["AGENT_BRIDGE_STRATEGY"] = "1"  # the per-Seeker layer on (off by default)
     import core as C
     import record_fixtures as rf
     from test_core import Fake
