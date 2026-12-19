@@ -3,6 +3,8 @@ card text, stats, skills) and the effect tags (data/card_effect_tags.json: the s
 
     python scripts/agent_bridge/decks.py
 
+It also writes STRATEGY.json, the per-Seeker strategy notes (STRATEGY below; read by core.py).
+
 The card text is quoted, never paraphrased into new behaviour; a card without text is marked "(no text in the
 data: read the card)". Round 13 (review10b N15): no tag-derived "when" hints any more (advice); a fact from a card's
 text where one matters.
@@ -297,6 +299,96 @@ COMBOS = {
 }
 
 
+# The strategy layer per Seeker (owner-approved, 2026-12-19): information to weigh, never orders. `card` is the round
+# card (shown once at the start of every round, after that reply's facts; its last sentence names the command that
+# gives the full notes), `guide` the full notes `handbook <seeker>` adds after the deck guide (one entry per line, ""
+# a blank line), `when` the situational triggers core.py computes for this Seeker (core.STRATEGY_TRIGGERS). Written
+# to STRATEGY.json (main), never into DECKS.md. A Seeker with no entry gets no strategy text at all.
+STRATEGY = {
+    "griza": {
+        "card": "GRIZA, notes to weigh, not orders. Relics decide her games (wins average 2.5 relics, losses 1.3). "
+        'Her damage is Spirit Master through a Spirit already in melee within 6" of her (1 AP). A dying '
+        "Spirit still acts once (Last Wail). Most losses: a wounded relic carrier, or Griza, killed by damage that "
+        "needs no attack roll; ENEMY DISCARD and `deck enemy` show what can still do that. Echo kept for the enemy's "
+        "turn pays for a swift. Full notes: `handbook griza`.",
+        "guide": [
+            "How this deck wins and loses (from 336 community games and our own test games; information to weigh, "
+            "not orders: play the position in front of you)",
+            "",
+            "What the results say:",
+            "- Players win 44% with Griza. A win averages 2.5 relics, a loss 1.3: relics decide her games more than "
+            "kills do.",
+            "- She does best against slow melee decks (54-62%) and worst against decks that damage from range or with "
+            "spells and take objectives fast (31-33%).",
+            "",
+            "How her wins usually go:",
+            "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
+            "often decide this before a unit moves.",
+            "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
+            "the husks the other cannot reach.",
+            # Movement.is_within (APSkills.spirit_proxy_ok) is distance AND line of effect (rulebook p11)
+            'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself '
+            "stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A "
+            "Spirit sent in first, with Griza activating after it, is what makes it available.",
+            "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
+            "it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
+            "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo "
+            "for swifts in the enemy's turn. Outside her activation it cannot.",
+            "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With "
+            "Dilemma of Fate the opponent picks the effect, so count on the one that helps you less at that moment.",
+            "",
+            "How her losses usually go:",
+            "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last "
+            "round of games she was leading.",
+            "- All echo spent on units, none left for Rush of Salvation or Somber Surrender when the enemy acts.",
+            "- Units fed into a fight one at a time against a group.",
+            "- Somber Surrender's damage to your own unit leaves that unit in reach of a small damage effect.",
+            "",
+            "What beats this deck (by effect; `deck enemy` and the ENEMY DISCARD line show whether the enemy has it "
+            "and how many are still to come):",
+            "- Damage that needs no attack roll (damage spells, damage skills, area damage): her DEF 16 and a carrier "
+            "standing at the back do not stop it. Against it, health matters more than distance, and a wounded "
+            "carrier is in reach wherever it stands.",
+            "- Casting again from a discard pile: a damage spell already used is not gone if the enemy can replay it. "
+            "The DISCARD REUSE line names such effects and what they reach now.",
+            "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. Count the "
+            "enemy's cancels still to come before spending Griza's whole activation on one target.",
+            "- Healing on the enemy's side undoes chip damage: several small hits on different units achieve less "
+            "than a kill.",
+            '- Outranging: a deck that shoots at 8" or more hits Spirits on their way in. Terrain that blocks line '
+            "of effect and arriving together shorten that.",
+            "- Wide cheap deployment: more bodies than you take more husks. Claims are counted at the end of the "
+            "round, so a late contest matters as much as an early claim.",
+            "- Pulls, pushes and swaps: a carrier moved out of its group, or onto hazardous ground, is alone when the "
+            "next attacker activates.",
+            "",
+            "Reading the piles:",
+            '- A card in the enemy\'s discard is out of its hand and deck, so "still to come" drops; a banished card '
+            "is gone for good.",
+            "- If a DISCARD REUSE effect is live, the discard is a second hand for that effect: read which cards it "
+            "reaches, and whether banishing follows the reuse.",
+            "- Your own discard feeds Deadly Bargain (a unit returns to hand) and is public to the enemy too.",
+            "",
+            "Card facts that cost games:",
+            "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear "
+            "of Gold drawn late have no legal bearer in a melee.",
+            "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its "
+            "activation.",
+            "- Echo of Sarstan plays the spell it finds at once and free, a channel included, even in the enemy's "
+            "turn. A spell with no legal target at that moment stays in hand.",
+            "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in "
+            "its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk.",
+        ],
+        "when": ["carrier_low", "last_round_claims", "swift_unpayable"],
+    },
+}
+
+
+def strategy_json() -> str:
+    """STRATEGY.json as written: the STRATEGY dict, sorted keys, one trailing newline."""
+    return json.dumps(STRATEGY, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def _skills(c: dict) -> str:
     return ", ".join(
         f"{s['name']}{'' if s.get('level') in (None, 1) else ' ' + str(s['level'])}" for s in c.get("skills") or []
@@ -396,6 +488,7 @@ def main() -> int:
         out.append(guide(seeker, deck))
         out.append("")
     (HERE / "DECKS.md").write_text("\n".join(out), encoding="utf-8", newline="\n")
+    (HERE / "STRATEGY.json").write_text(strategy_json(), encoding="utf-8", newline="\n")
     words = [len(g.split()) for g in "\n".join(out).split("\n## ")[1:]]
     combo = [len(" ".join(c).split()) for c in COMBOS.values()]
     print(

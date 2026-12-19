@@ -17,6 +17,7 @@ changed.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -1000,7 +1001,7 @@ SEEKER_LEGACIES = {
 SEEKER_ALIASES = _seeker_aliases()
 
 
-def handbook_text(seeker: str | None = None) -> str:
+def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> str:
     hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
     decks = HERE / "DECKS.md"
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
@@ -1010,7 +1011,59 @@ def handbook_text(seeker: str | None = None) -> str:
             head = p.split("\n", 1)[0].strip().lower()
             if head == "## " + key:
                 hb += "\n\n" + p
+                # the strategy layer: the Seeker's full notes after its deck guide (switch on, an entry for it)
+                st = strategy_of(key) if (strategy_on() if strategy is None else strategy) else None
+                if st and st.get("guide"):
+                    hb = hb.rstrip("\n") + "\n\n" + STRATEGY_HEAD + "\n" + "\n".join(st["guide"]) + "\n"
     return hb
+
+
+# ---------------------------------------------------------------------------------------------- the strategy layer
+# Per-Seeker notes to weigh, never orders (decks.py STRATEGY, written to STRATEGY.json): a round card once at the start
+# of every round, the full notes in `handbook <seeker>`, and situational lines (STRATEGY_TRIGGERS) for the triggers a
+# Seeker's entry lists. Switched off for evaluation by AGENT_BRIDGE_NO_STRATEGY=1 (`serve --no-strategy`): then
+# nothing of it is read or shown, and every reply is what it was without the layer.
+STRATEGY_FILE = HERE / "STRATEGY.json"
+STRATEGY_HEAD = "### Strategy notes (to weigh, not orders)"
+STRATEGY_CARD = "STRATEGY NOTES (once a round): "
+STRATEGY_NOTE = "NOTE: "
+STRATEGY_TRIGGERS = ("carrier_low", "last_round_claims", "swift_unpayable")
+_STRATEGY: dict | None = None
+_DIRECT: set | None = None
+
+
+def strategy_on() -> bool:
+    """The switch: on unless AGENT_BRIDGE_NO_STRATEGY=1 (read at each call, so `serve --no-strategy` sets it once)."""
+    return os.environ.get("AGENT_BRIDGE_NO_STRATEGY") != "1"
+
+
+def strategy_of(key: str | None) -> dict | None:
+    """The strategy entry of Seeker `key` ({"card", "guide", "when"}), or None (no entry, no file)."""
+    global _STRATEGY
+    if _STRATEGY is None:
+        try:
+            _STRATEGY = json.loads(STRATEGY_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _STRATEGY = {}
+    e = _STRATEGY.get(str(key or "")) if key else None
+    return e if isinstance(e, dict) else None
+
+
+def direct_damage_cards() -> set:
+    """The cards data/card_effect_tags.json tags `damage_direct` (damage with no attack roll), Legacies left out (no
+    Legacy is drawn or discarded): the classification the decks' "good at" line already uses."""
+    global _DIRECT
+    if _DIRECT is None:
+        try:
+            cards = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8")).get("cards") or {}
+        except (OSError, ValueError):
+            cards = {}
+        _DIRECT = {
+            n
+            for n, c in cards.items()
+            if isinstance(c, dict) and "damage_direct" in (c.get("tags") or []) and c.get("type") != "legacy"
+        }
+    return _DIRECT
 
 
 class Orders:
@@ -2049,6 +2102,15 @@ class Core:
         self.attack_sent_round = None
         self.passive_stop_round = None
         self.help_seen: set = set()  # efficiency pass: the prompt types whose PROMPT_HELP was shown this game
+        # the strategy layer (strategy_on): the switch, the round its card was last shown in, trigger -> the round its
+        # line was last said in, the enemy-deck facts read for carrier_low (key, facts), and the strategy state a
+        # replaced Core of the same TTS game hands on (session.carry_numbering: game id, round, said)
+        self.strategy = strategy_on()
+        self.strat_round = None
+        self.strat_said: dict = {}
+        self._strat_deck: tuple | None = None
+        self._carry_strat: tuple | None = None
+        self._strat_tail = ""  # the strategy lines the last _render ended with ("\n" + line each)
 
     # the fields a new game in the same session keeps (the session's counters, the agent's own policy, the wiring)
     KEEP_ACROSS_GAMES = (
@@ -2071,6 +2133,7 @@ class Core:
         "call_s",
         "interrupt",
         "_bound_base",
+        "strategy",
     )
 
     def _new_game(self) -> None:
@@ -2097,6 +2160,13 @@ class Core:
             self._carry_no = None
             if key is not None and key == gid and self.shown_no is None:
                 self.shown_no = sn
+        if self._carry_strat is not None:
+            # the strategy layer: a re-paired Core of the same TTS game does not show the round's card (or a line
+            # already said this round) again
+            gid, rnd, said = self._carry_strat
+            self._carry_strat = None
+            if key is not None and key == gid and self.strat_round is None:
+                self.strat_round, self.strat_said = rnd, dict(said)
         if key is not None:
             self.game_seen = key
         epoch = d.get("link_epoch")
@@ -3774,9 +3844,198 @@ class Core:
         if pl:
             out.append(pl)
         out.append(self._decision_text(d, full))
+        self._strat_tail = ""
+        if self.strategy:
+            # the strategy layer: after the reply's facts, marked as notes (nothing at all with the switch off)
+            sl = self._strategy_lines(d, v)
+            if sl:
+                out += sl
+                self._strat_tail = "".join("\n" + x for x in sl)
         if d.get("status") == "decision":
             self.shown = (d.get("id"), d.get("type"))  # round 13: the decision this seat was last shown
         return "\n".join(out)
+
+    def _before_notes(self, text: str, add: str) -> str:
+        """`text` + `add`, but with the strategy lines the last _render ended with kept last (after the facts)."""
+        notes = self._strat_tail
+        if notes and text.endswith(notes):
+            return text[: -len(notes)] + add + notes
+        return text + add
+
+    def _strategy_lines(self, d: dict, v: dict) -> list[str]:
+        """The strategy layer's lines for this reply: the seat's Seeker's round card in the first decision reply of
+        each round, then each situational line its entry lists whose trigger holds (each at most once a round). The
+        Seeker is this seat's own (the view's `me`, Core.my_seeker), never the other seat's. Never raises."""
+        if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        st = strategy_of(self.my_seeker)
+        rnd = v.get("round")
+        if not st or not isinstance(rnd, int):
+            return []
+        out = []
+        if st.get("card") and self.strat_round != rnd:
+            self.strat_round = rnd
+            out.append(STRATEGY_CARD + str(st["card"]))
+        for trig in st.get("when") or []:
+            if trig not in STRATEGY_TRIGGERS or self.strat_said.get(trig) == rnd:
+                continue
+            try:
+                line = getattr(self, "_trig_" + trig)(d, v)
+            except Exception:  # a note never breaks a reply
+                line = None
+            if line:
+                self.strat_said[trig] = rnd
+                out.append(STRATEGY_NOTE + line)
+        return out
+
+    @staticmethod
+    def _own_units(v: dict) -> list:
+        return [
+            u
+            for u in v.get("units") or []
+            if isinstance(u, dict) and (u.get("mine") or str(u.get("id", "")).startswith("M"))
+        ]
+
+    def _trig_carrier_low(self, d: dict, v: dict) -> str | None:
+        """carrier_low: a relic carrier of this seat, or its Seeker, at half its health or less, while the enemy has
+        damage that needs no attack roll (cards tagged damage_direct, direct_damage_cards) still to come or reachable
+        in a discard by a live reuse effect. The enemy's piles are the `deck enemy` answer (the Lua AB.enemy_deck_list:
+        its standard list's copies still to come, its reuse effects and what each reaches); a custom or unknown list:
+        the line says only what is known."""
+        low = []
+        for u in self._own_units(v):
+            hp, mx = u.get("hp"), u.get("max_hp")
+            if not (_number(hp) and _number(mx)) or hp <= 0 or mx <= 0 or hp * 2 > mx:
+                continue
+            if u.get("carrier") or u.get("seeker"):
+                who = "Carrier" if u.get("carrier") else "Your Seeker"
+                low.append(f"{who} {u.get('id')} is at {_num(hp)}/{_num(mx)}")
+        if not low:
+            return None
+        op = v.get("opp") or {}
+        key = (v.get("round"), tuple(low), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
+        if self._strat_deck is None or self._strat_deck[0] != key:
+            try:
+                q = self.adapter.query("deck", name="enemy")
+            except (BadValue, ValueError, KeyError):
+                q = {}
+            self._strat_deck = (key, q if isinstance(q, dict) else {})
+        q = self._strat_deck[1]
+        who = "; ".join(low[:1] + [x[0].lower() + x[1:] for x in low[1:]])
+        if not q.get("piles"):
+            return (
+                f"{who}; the enemy's piles are not available now, so its damage without an attack roll cannot be "
+                "counted (`deck enemy` shows them)"
+            )
+        dd = direct_damage_cards()
+        left = {}
+        if q.get("standard"):
+            for c in q.get("cards") or []:
+                if isinstance(c, dict) and c.get("card") in dd and (c.get("left") or 0) > 0:
+                    left[str(c["card"])] = int(c["left"])
+        reach: dict = {}
+        for e in q.get("reuse") or []:
+            if not isinstance(e, dict):
+                continue
+            for c in e.get("cards") or []:
+                if isinstance(c, dict) and c.get("card") in dd:
+                    k = (str(e.get("pile") or "its"), str(c["card"]))
+                    reach[k] = max(reach.get(k, 0), int(c.get("n") or 1))
+
+        def names(m: dict) -> str:
+            return ", ".join(f"{n} x{k}" if k > 1 else n for n, k in sorted(m.items()))
+
+        parts = []
+        if q.get("standard"):
+            if left:
+                parts.append(f"{sum(left.values())} still to come: {names(left)}")
+        else:
+            parts.append("its deck list is unknown, so what is still to come cannot be counted")
+        for pile in ("its", "yours"):
+            m = {c: k for (p, c), k in reach.items() if p == pile}
+            if m:
+                parts.append(f"{sum(m.values())} reachable in {'its' if pile == 'its' else 'your'} discard: {names(m)}")
+        if q.get("standard") and not left and not reach:
+            return None
+        if not q.get("standard") and not reach:
+            parts.append("none reachable in a discard now")
+        return f"{who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+
+    def _trig_last_round_claims(self, d: dict, v: dict) -> str | None:
+        """last_round_claims: by the deck clock this is the last round before the Refresh that ends the game, and the
+        claims in reach (the RACE claims now, race.me / race.opp `claims`, and the HUSKS facts' claimers after moves,
+        `could`) would change who is ahead: +10 a husk."""
+        ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
+        rnd = v.get("round")
+        if not ck or v.get("phase") in ("setup", "game_over") or not isinstance(rnd, int):
+            return None
+        shorts = [
+            r
+            for r in (
+                ck.get("both_short_round"),
+                (ck.get("me") or {}).get("short_round"),
+                (ck.get("opp") or {}).get("short_round"),
+            )
+            if isinstance(r, int)
+        ]
+        if not shorts or rnd != min(shorts) - 1:
+            return None
+        rc = v.get("race") if isinstance(v.get("race"), dict) else {}
+        reach: dict = {"me": {}, "opp": {}}
+        for side in ("me", "opp"):
+            for c in (rc.get(side) or {}).get("claims") or []:
+                if isinstance(c, dict) and c.get("husk") and not c.get("denied_by"):
+                    reach[side].setdefault(str(c["husk"]), []).append(f"{_join(c.get('by'))} now")
+        for h in v.get("husks") or []:
+            if not isinstance(h, dict) or h.get("used") or not h.get("id"):
+                continue
+            for side, pre in (("me", "M"), ("opp", "E")):
+                could = [str(x) for x in h.get("could") or [] if str(x).startswith(pre)]
+                if could and str(h["id"]) not in reach[side]:
+                    reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
+        me, op = v.get("me") or {}, v.get("opp") or {}
+        m, o = me.get("mastery"), op.get("mastery")
+        if not (_number(m) and _number(o)) or not (reach["me"] or reach["opp"]):
+            return None
+
+        def sign(x) -> int:
+            return (x > 0) - (x < 0)
+
+        now = sign(m - o)
+        if sign(m + 10 * len(reach["me"]) - o) == now and sign(m - o - 10 * len(reach["opp"])) == now:
+            return None
+        stand = "level" if now == 0 else f"you are {_num(abs(m - o))} {'ahead' if now > 0 else 'behind'}"
+
+        def side_text(who: str, r: dict) -> str:
+            return f"{who} " + ("; ".join(f"{h} ({', '.join(b)})" for h, b in sorted(r.items())) or "none")
+
+        return (
+            f"last round by the deck clock (the R{min(shorts)} Refresh ends the game): mastery you {_num(m)}, enemy "
+            f"{_num(o)} ({stand}); husk claims in reach, +10 each at the end phase: "
+            + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"])))
+        )
+
+    def _trig_swift_unpayable(self, d: dict, v: dict) -> str | None:
+        """swift_unpayable: at the seat's last activation of the round (its unit menu, every other own unit
+        exhausted: Core._last_unit) its echo is below the cost of a swift it holds."""
+        if d.get("type") != "action_choose_action" or not d.get("unit_mine", True) or not self._last_unit(d):
+            return None
+        me = v.get("me") or {}
+        echo = me.get("echo")
+        if not _number(echo):
+            return None
+        held: dict = {}
+        for c in me.get("hand") or []:
+            if isinstance(c, dict) and c.get("type") == "swift" and _number(c.get("cost")) and c["cost"] > echo:
+                held.setdefault(f"{c.get('card')} ({_num(c['cost'])})", None)
+        if not held:
+            return None
+        cards = ", ".join(held)
+        return (
+            f"you hold {cards} with {_num(echo)} echo at your last activation this round: "
+            + ("it cannot" if len(held) == 1 else "they cannot")
+            + " be paid in the enemy's activations after it unless your echo rises"
+        )
 
     def _play_line(self, d: dict, v: dict, lines: dict) -> str | None:
         """S174: PLAY_LINE (a) in the first reply of a round that is not setup or a reaction prompt, (b) at the seat's
@@ -4505,11 +4764,12 @@ class Core:
             # round 18 (review15a P4: no pilot called it; the Unmake and Telekinesis that decided v37 were on it): the
             # first view of the game names it once
             self.deck_enemy_said = True
-            text += (
+            dl = (
                 # S267 (K): since S265 `deck enemy` counts what is still to come (its public piles)
                 "\nDECK LISTS: `deck enemy` gives the enemy Seeker's standard deck list (public by ruling), what is "
                 "still to come and its piles"
             )
+            text = self._before_notes(text, dl)
         self.sizes["full" if full else "update"].append(tokens(text))
         return text
 
@@ -7227,10 +7487,14 @@ class Core:
         if stop and stop.startswith(("STOPPED", "REFUSED")):
             # round 15 (review12a A10: a pilot's `| tail` hid the stop on the reply's second line); efficiency pass
             # (trails: 'PLAN NOT FINISHED' then a wait call that read "unchanged"): the decision below is named
-            rendered += "\nPLAN NOT FINISHED: the reason is at the top of this reply" + (
-                f"; DECISION #{self._shown_no(d)} above is yours now (no wait needed)"
-                if d.get("status") == "decision"
-                else ""
+            rendered = self._before_notes(
+                rendered,
+                "\nPLAN NOT FINISHED: the reason is at the top of this reply"
+                + (
+                    f"; DECISION #{self._shown_no(d)} above is yours now (no wait needed)"
+                    if d.get("status") == "decision"
+                    else ""
+                ),
             )
         text += ("\n" + after if after else "") + outcome + "\n" + rendered
         self.sizes["act"].append(tokens(text))

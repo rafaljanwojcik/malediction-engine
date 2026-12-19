@@ -384,6 +384,14 @@ def carry_numbering(old: Core | None, new: Core) -> None:
     Core's (the same decision keeps its number, the next one is the next number); a new game starts at 1."""
     if old is not None and getattr(old, "game_seen", None) is not None and getattr(old, "shown_no", None) is not None:
         new._carry_no = (old.game_seen, old.shown_no)
+    # the strategy layer: the round card (and a situational line) already shown this round is not shown again by the
+    # new Core in the same game
+    if (
+        old is not None
+        and getattr(old, "game_seen", None) is not None
+        and getattr(old, "strat_round", None) is not None
+    ):
+        new._carry_strat = (old.game_seen, old.strat_round, dict(getattr(old, "strat_said", {}) or {}))
 
 
 class _Job:

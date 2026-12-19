@@ -61,6 +61,7 @@ SERVER_FILES = (
     # what the AI reads (handbook, resources) and the connector's own README
     "scripts/agent_bridge/HANDBOOK.md",
     "scripts/agent_bridge/DECKS.md",
+    "scripts/agent_bridge/STRATEGY.json",  # the strategy layer (core.strategy_of; decks.py writes it)
     "scripts/agent_bridge/README.md",
     # the mirror reads the build order, DEV_MODULES, MIRROR_PROTOCOL and the stamp from it
     "scripts/build_lua.py",

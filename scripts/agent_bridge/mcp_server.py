@@ -16,6 +16,7 @@ guides. Prompt: `briefing` (how to play a turn).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -481,6 +482,9 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stdin.reconfigure(encoding="utf-8")
+    if "--no-strategy" in argv:
+        # the strategy layer off (as AGENT_BRIDGE_NO_STRATEGY=1, `cli.py serve --no-strategy`)
+        os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
     # S183: `--record-why`, the recording switch (battle reports)
     Server(record_why="--record-why" in argv).serve()
     return 0

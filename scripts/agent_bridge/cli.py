@@ -7,7 +7,7 @@
     python scripts/agent_bridge/cli.py state [full | brief | terrain]            (--brief = brief)
     python scripts/agent_bridge/cli.py reach [M3]
     python scripts/agent_bridge/cli.py rules [topic | card / skill / relic name]
-    python scripts/agent_bridge/cli.py handbook
+    python scripts/agent_bridge/cli.py handbook [seeker]
     python scripts/agent_bridge/cli.py summary | stop
     python scripts/agent_bridge/cli.py serve --mod [--mod-port 8766]            (Blue in a live TTS game)
     python scripts/agent_bridge/cli.py pair                                      (a fresh pairing code)
@@ -158,6 +158,9 @@ def make_httpd(port: int, handler):
 
 
 def serve(args) -> int:
+    if getattr(args, "no_strategy", False):
+        # the strategy layer off for this host (core.strategy_on reads it): set before any session or Core is made
+        os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
     two = args.two_seats or args.me == "both"
     if two:
         if args.no_game:
@@ -329,6 +332,9 @@ def main(argv=None) -> int:
     # S183 (battle reports): a recording run asks the agent for a one-line reason with each plan (`act --why`); it is
     # kept in the trail and the markers only. Not in the help text: without the switch nothing the agent reads changes.
     s.add_argument("--record-why", action="store_true", help=argparse.SUPPRESS)
+    # the strategy layer's evaluation switch (round card, the handbook's strategy notes, situational lines off; the
+    # same as AGENT_BRIDGE_NO_STRATEGY=1). Not in the help text: nothing the agent reads says which mode it plays in.
+    s.add_argument("--no-strategy", action="store_true", help=argparse.SUPPRESS)
     o = sub.add_parser("orders")
     o.add_argument("text", nargs="*")
     for h in ("threats", "odds", "combos", "husks", "kill-plan"):
@@ -350,7 +356,9 @@ def main(argv=None) -> int:
     r = sub.add_parser("rules")
     # round 14 (review11a Y14): an unquoted name of several words ('rules Horned Helmet') is joined
     r.add_argument("topic", nargs="*", default=[])
-    sub.add_parser("handbook")
+    hb = sub.add_parser("handbook")
+    # `handbook griza` / `handbook "Griza, Lingering Wound"`: that Seeker's deck guide (default: your Seeker's)
+    hb.add_argument("seeker", nargs="*", default=[])
     dk = sub.add_parser("deck")  # round 12b: your own remaining deck, sorted (state detail "deck")
     # round 13 (ruling 24): `deck enemy`, the enemy Seeker's standard deck list (state detail "deck enemy")
     dk.add_argument("side", nargs="?", default="mine", choices=["mine", "enemy"])
@@ -384,6 +392,8 @@ def main(argv=None) -> int:
         out = call(args.port, "rules", {"topic": " ".join(args.topic)}, tf)
     elif args.cmd == "deck":
         out = call(args.port, "state", {"detail": "deck enemy" if args.side == "enemy" else "deck"}, tf)
+    elif args.cmd == "handbook" and args.seeker:
+        out = call(args.port, "handbook", {"seeker": " ".join(args.seeker)}, tf)
     else:
         out = call(args.port, args.cmd, {}, tf)
     print(out)
