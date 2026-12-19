@@ -92,7 +92,7 @@ class TestLastWailNotGone(unittest.TestCase):
         v["units"][0] = dict(v["units"][0], hp=0, wail=True)
         ad.view_data = v
         lines = core._view_lines(v)
-        self.assertIn("DEFEATED (Last Wail: it may act once, then it is removed)", lines["u:M1"])
+        self.assertIn("DEFEATED (Last Wail pending)", lines["u:M1"])  # S269: no `wail_acting` (an older game side)
         out = core._render(menu(2), False)
         self.assertNotIn("GONE", out)
 

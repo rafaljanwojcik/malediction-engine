@@ -568,7 +568,9 @@ do
         local u = State.units[uid]
         for _, rid in ipairs(ok and type(list) == "table" and list or {}) do
             local r = State.units[rid]
-            if r and u and r.owner ~= u.owner then
+            -- S269: a unit whose Last Wail is open gives no free hit (no one moves while it is open; it is removed
+            -- after its one action)
+            if r and u and r.owner ~= u.owner and not (AB.last_wail_of and AB.last_wail_of(rid)) then
                 out[#out + 1] = AB.code(rid)
             end
         end
@@ -3850,7 +3852,9 @@ do
             return nil, "no such unit"
         end
         local c = AB.reach_ctx(a)
-        if not c.active and u.exhausted then
+        -- S269: a unit whose Last Wail is offered acts once whatever its state (legacies.lua: a sub-activation)
+        local wail = AB.last_wail_of(a)
+        if not c.active and u.exhausted and not wail then
             return nil, "exhausted"
         end
         if c.on_act and c.on_act.lethal then
@@ -3907,6 +3911,12 @@ do
         p.n = AB.attacks_n(c, p.via, p.kind, p.two_legs)
         if p.n < 1 then
             return nil, "no attack left this activation (Reload)"
+        end
+        if wail then
+            -- S269: Last Wail is ONE action costing up to 2 AP (one attack, or a charge)
+            p.n = 1
+            p.last_wail = true
+            return p
         end
         -- round 18 (review15d T2): a multi-attack skill of the unit that may stack on one enemy (Onslaught: 3 melee
         -- attacks for 2 AP), legal from where it stands with the AP it has, counts when it makes more attacks
@@ -8025,7 +8035,8 @@ do
                     or u.health,
                 wail = AB.last_wail_of(uid) or nil,
                 -- S269: acting through it now (else the offer is still open: it may act once)
-                wail_acting = (AB.last_wail_unit() == uid) or nil,
+                -- (sent as false while the offer is open: an older connector without the field says only "pending")
+                wail_acting = AB.wail_acting(uid),
                 max_hp = u.max_health,
                 -- round 17b: an own unit's hp lost so far to damage its own side caused (its own Hazardous move or
                 -- tick, Decaying, Recoil, an own Death Throes: the console's damage log, scripts/agent_bridge/
@@ -8138,11 +8149,29 @@ do
         -- S174 (anti-stall): what the seat's units can gain this round, and the standoff facts (action phase)
         if State.current_phase == "action" then
             -- S175: one walk of the attack pairs for GAINS and BEST SHOTS
-            local okrw, rows = pcall(AB.shot_rows, seat, ids)
+            -- S269 (verifier): the seat's own unit whose Last Wail action is open counts for that one action
+            local sids = {}
+            for _, x in ipairs(ids) do
+                sids[#sids + 1] = x
+            end
+            for _, x in ipairs(vids) do
+                local xu = State.units[x]
+                if
+                    xu
+                    and xu.owner == seat
+                    and xu.position
+                    and (tonumber(xu.health) or 0) > 0
+                    and AB.last_wail_of(x)
+                then
+                    sids[#sids + 1] = x
+                end
+            end
+            table.sort(sids)
+            local okrw, rows = pcall(AB.shot_rows, seat, sids)
             rows = (okrw and type(rows) == "table") and rows or nil
-            local okg, gains = pcall(AB.gains, seat, ids, rows)
+            local okg, gains = pcall(AB.gains, seat, sids, rows)
             v.me.gains = (okg and type(gains) == "table" and #gains > 0) and gains or nil
-            local okb, bs = pcall(AB.best_shots, seat, ids, rows)
+            local okb, bs = pcall(AB.best_shots, seat, sids, rows)
             v.me.best_shots = (okb and type(bs) == "table") and bs or nil
             -- S189 (item 8): the seat's own win by defeats, beside ONE DEFEAT (race.me.one_win)
             if v.race and v.race.me then
@@ -20097,6 +20126,18 @@ do
     end
     AB.later = later
 
+    ---S269 (verifier): the units on the table now, a unit whose Last Wail action is open included (it can still act
+    ---ONCE): the attackers of the seat's kill plan, the threats' attackers, Empower's holders.
+    local function now_ids()
+        local ids = {}
+        for uid in pairs(State.units or {}) do
+            if live(uid) then
+                ids[#ids + 1] = uid
+            end
+        end
+        return ids
+    end
+
     ---The units with a later turn (S269: not one waiting on its Last Wail). Read by the "this round / next turn"
     ---helpers: spirit_masters_of, threats, overwatch_at, turn_order, _kill_plan, husk_race.
     local function all_ids()
@@ -20403,6 +20444,15 @@ do
             end
         end
         return { worth = worth }
+    end
+
+    ---S269: for a unit whose Last Wail is open, whether it is acting through it now (true) or the offer still waits
+    ---(false); nil for any other unit.
+    function AB.wail_acting(uid)
+        if not AB.last_wail_of(uid) then
+            return nil
+        end
+        return AB.last_wail_unit() == uid
     end
 
     ---S267 (A2): the units of `p`'s side with Spirit Master that may attack through `p` (APSkills.spirit_proxy_ok:
@@ -21310,7 +21360,7 @@ do
                 if u.owner == side and (not only or only == uid) then
                     local by = {}
                     local counted = {}
-                    for _, eid in ipairs(all_ids()) do
+                    for _, eid in ipairs(now_ids()) do
                         local e = State.units[eid]
                         if e.owner ~= side then
                             local d = rim(u, e)
@@ -21329,6 +21379,8 @@ do
                                         .. (VIA_TXT[plan.via] or plan.via)
                                         .. AB.leave_tail(plan.free_hits)
                                         .. ((plan.n ~= 1) and (", " .. plan.n .. " attacks this activation") or "")
+                                        -- S269: defeated, its Last Wail open: one action, then it is removed
+                                        .. (AB.last_wail_of(eid) and ", may act once (Last Wail), then removed" or "")
                                         .. "): "
                                         .. prof_line(pr)
                                     if AB._threat_log then
@@ -21350,7 +21402,7 @@ do
                     -- Tempest Scepter (review5 item 7): an enemy carrier that is not already counted on this unit hits
                     -- it
                     -- for free when it shoots another unit of this side through it (AB.tempest_line); once per carrier
-                    for _, eid in ipairs(all_ids()) do
+                    for _, eid in ipairs(now_ids()) do
                         local e = State.units[eid]
                         if e.owner ~= side and not counted[eid] and AB.has_tempest(eid) then
                             for _, xid in ipairs(all_ids()) do
@@ -21485,7 +21537,7 @@ do
         -- fix round 12b (core.py reads it): each enemy shooter's reach this round, rim to rim, as the engine's stats
         -- give it: its RNG now, and RNG plus the inches its moves left cover (AB.moves_left: none once activated)
         local ranged = {}
-        for _, eid in ipairs(all_ids()) do
+        for _, eid in ipairs(now_ids()) do
             local e = State.units[eid]
             if e.owner ~= seat then
                 local rng = tonumber(stat(eid, "rng", e.stats and e.stats.rng)) or 0
@@ -22690,7 +22742,7 @@ do
         local placed = {}
         local rc0 = AB._rc
         local remaining, first_plan, last_why = {}, {}, {}
-        for _, uid in ipairs(all_ids()) do
+        for _, uid in ipairs(now_ids()) do
             if State.units[uid].owner == seat then
                 remaining[#remaining + 1] = uid
             end
@@ -23131,7 +23183,7 @@ do
         local empty = #order == 0
         if empty then
             local best, bd = nil, nil
-            for _, uid in ipairs(all_ids()) do
+            for _, uid in ipairs(now_ids()) do
                 local u = State.units[uid]
                 if u.owner == seat then
                     local dd = rim(u, tu)
@@ -23325,7 +23377,7 @@ do
                     local got, _, of = AB.spell_damage_empowered(t, dmg, lv, by)
                     local emp_note = ""
                     if lv == 0 then
-                        for _, eu in ipairs(all_ids()) do
+                        for _, eu in ipairs(now_ids()) do
                             local x = State.units[eu]
                             local el = (x.owner == seat and not x.exhausted) and live_level(eu, "Empower Spell") or 0
                             if el > 0 then

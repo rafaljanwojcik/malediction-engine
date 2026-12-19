@@ -61,7 +61,10 @@ class TestS269Mirror(unittest.TestCase):
             r = ms.load(fx["hit"], stamp=None)
             self.assertTrue(r["ok"], r)
             AV = ms.L.globals()[b"AgentView"]
-            seen.append(lua_rows(AV[b"quiet_carriers_hit"](b"player1")))
+            first = lua_rows(AV[b"quiet_carriers_hit"](b"player1"))
+            # the same build reads it again (the console's poll, a second helper): the same rows
+            self.assertEqual(first, lua_rows(AV[b"quiet_carriers_hit"](b"player1")), "a pure read within one load")
+            seen.append(first)
         self.assertEqual(seen[0], seen[1], "a pure read: nothing moved between the two windows")
         self.assertEqual(len(seen[0]), 1, seen)
         self.assertEqual(seen[0][0]["unit"], fx["hit_code"])

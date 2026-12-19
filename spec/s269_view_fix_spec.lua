@@ -559,6 +559,37 @@ describe("S269 D: discard claims and the shipped records", function()
         )
     end)
 
+    it("D1b. a reuse effect that reads only YOUR discard makes no claim about its own pile", function()
+        State.players.player2.standard_list = { RAIDER, MASHR, "Twin Flames", "Spell Plunder" }
+        State.players.player2.discard = { "Twin Flames" }
+        State.players.player1.discard = { "Twin Flames" }
+        local AV = view("player1")
+        local t0 = AV.enemy_deck_list().text
+        assert.truthy(t0:find("DISCARD REUSE: Spell Plunder", 1, true), "PRECONDITION: " .. t0)
+        assert.truthy(t0:find("IN ITS DISCARD 1: 1x Twin Flames", 1, true), t0)
+        assert.falsy(t0:find("can come back", 1, true), t0)
+    end)
+
+    it(
+        "D3. a row's Last Wail state: false while the offer waits, true while it acts, nil for any other unit",
+        function()
+            card_unit("u", "player1", { 0, 1, 0 }, GREED)
+            local AV = view("player1")
+            assert.is_nil(AV.wail_acting("u"))
+            State.pending_decision = { type = "last_wail", player_key = "player1", context = { unit_id = "u" } }
+            assert.is_false(AV.wail_acting("u"))
+            local row = nil
+            for _, r in ipairs(AV.view(nil, true).units) do
+                if r.id == AV.code("u") then
+                    row = r
+                end
+            end
+            assert.is_false(row.wail_acting, "sent as false, not left out")
+            assert.truthy(AV.json(row):find('"wail_acting":false', 1, true), AV.json(row))
+            State.pending_decision = nil
+        end
+    )
+
     it("D2. the attack record ships no result tables; one attack still counts once", function()
         card_unit("c", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
@@ -641,28 +672,59 @@ describe("S269 L: a unit waiting on its Last Wail is no later threat; its row sh
         assert.are.equal(8, row.hp)
     end)
 
-    it("L2. the enemy's helpers name it nowhere as a later attacker, engager or kill target", function()
-        local t, ex, fh, reach, kp, code = nil, nil, nil, nil, nil, nil
-        gift(false, function()
-            local AV = view("player2")
-            code = AV.code("sp")
-            t = table.concat(AV.threats() or {}, "\n")
-            local okx, x = pcall(AV.exposure, "en")
-            ex = okx and type(x) == "table" and tostring(x.text) or ""
-            -- a landing engaged with both `sp` and Red's `r2`: only r2 gives a later free hit
-            fh = AV.free_hitters_at("en", { 0, 1.1, 1.3 })
-            assert(has(fh, AV.code("r2")), "PRECONDITION: the landing is engaged: " .. table.concat(fh, ","))
-            reach = AV.reach("en", true)
-            kp = AV._kill_plan("sp")
-        end)
-        assert.falsy(t:find(code, 1, true), t)
-        assert.falsy(ex:find(code, 1, true), ex)
-        assert.is_false(has(fh, code), table.concat(fh, ","))
-        for _, x in ipairs(reach) do
-            assert.are_not.equal(code, x.id)
+    it(
+        "L2. for the enemy it is a threat for ONE action (Last Wail), never a later attacker, engager or target",
+        function()
+            local t, ex, fh, reach, kp, code, later = nil, nil, nil, nil, nil, nil, nil
+            gift(false, function()
+                local AV = view("player2")
+                code = AV.code("sp")
+                t = tostring((AV.threats() or {}).text)
+                local okx, x = pcall(AV.exposure, "en")
+                ex = okx and type(x) == "table" and tostring(x.text) or ""
+                -- a landing engaged with both `sp` and Red's `r2`: only r2 gives a later free hit
+                fh = AV.free_hitters_at("en", { 0, 1.1, 1.3 })
+                assert(has(fh, AV.code("r2")), "PRECONDITION: the landing is engaged: " .. table.concat(fh, ","))
+                reach = AV.reach("en", true)
+                kp = AV._kill_plan("sp")
+                later = AV.later_ids_sorted()
+            end)
+            -- the threats: named as an attacker of its one action, and only so
+            assert.truthy(t:find(code .. " melee", 1, true), t)
+            for line in t:gmatch("[^\n]+") do
+                if line:find(code, 1, true) then
+                    assert.truthy(line:find("may act once (Last Wail", 1, true), line)
+                end
+            end
+            assert.falsy(ex:find(code, 1, true), ex)
+            assert.is_false(has(fh, code), table.concat(fh, ","))
+            for _, x in ipairs(reach) do
+                assert.are_not.equal(code, x.id)
+            end
+            assert.is_string(kp.error, "no kill plan for a unit already defeated")
+            assert.is_false(has(later, "sp"), "no later turn")
+            assert.is_true(has(later, "r2"))
         end
-        assert.is_string(kp.error, "no kill plan for a unit already defeated")
+    )
+
+    it("L4. its own seat, while it acts: its one attack is in the kill plan and the best shots", function()
+        local kp, shots, code = nil, nil, nil
+        gift(true, nil, function()
+            local AV = view("player1")
+            code = AV.code("sp")
+            kp = AV._kill_plan("en")
+            AV._rc = {}
+            local pl = AV._attack_plan("sp", "en")
+            assert(pl and pl.n == 1, "Last Wail is ONE action: one attack, got " .. tostring(pl and pl.n))
+            local v = AV.view(nil, true)
+            shots = AV.json(v.me.best_shots or {})
+        end)
+        assert.is_table(kp)
+        local txt = tostring(kp.text)
+        assert.truthy(txt:find(code, 1, true), txt)
+        assert.truthy(shots:find(code, 1, true), shots)
     end)
+
     it(
         "L3. Gift of Flesh on a relic carrier: the engine's carrier penalty stated where a damage defeat's is",
         function()

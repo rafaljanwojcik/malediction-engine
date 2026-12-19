@@ -396,6 +396,36 @@ describe("S268 item 5 -- Last Wail through a forced move", function()
         assert.are.equal("pm", State.current_activation and State.current_activation.unit_id)
     end)
 
+    it("TR2. Tremor pushes one at a time: the first victim's defeat and offer complete before the next push", function()
+        last_wail_seat("player1")
+        card_unit("pm", "player2", { 0, 1, 0 }, "Anga Pummeler")
+        -- Equal distances: the tie goes by id, "a_sp" first.
+        card_unit("a_sp", "player1", { 1.6, 1, 0 }, GREED, 3)
+        card_unit("b_mx", "player1", { -1.6, 1, 0 }, MASHR)
+        gardens(4.6, 0, 1.5)
+        activate("pm")
+        local rec = auto(true)
+        local b_x_at_wail = nil
+        local real = State._decision_auto_resolver
+        State._decision_auto_resolver = function(d)
+            if d.type == "last_wail" then
+                b_x_at_wail = State.units.b_mx and State.units.b_mx.position[1]
+            end
+            return real(d)
+        end
+        local out = through("a_sp", function(cb)
+            APSkills.use_skill("pm", "Tremor", {}, cb)
+        end)
+        assert.are.equal(1, rec.wails)
+        assert.is_true(
+            math.abs((b_x_at_wail or 0) - -1.6) < 1e-6,
+            "b not yet pushed when a was offered: " .. tostring(b_x_at_wail)
+        )
+        assert.is_true(State.units.b_mx.position[1] < -1.6 - 1, "then b is pushed")
+        assert.are.equal(1, out.calls)
+        assert.is_true(out.gone)
+    end)
+
     it("RL1. Relocate onto the Gardens: the bearer (a Spirit) is offered first; the blast still lands after", function()
         last_wail_seat("player1")
         card_unit("bh", "player1", { 0, 1, 0 }, "Behemoth Khuyakine", 2)

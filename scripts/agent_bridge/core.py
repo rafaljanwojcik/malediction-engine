@@ -1069,6 +1069,7 @@ class Orders:
         # S269: the Lua damage record's rows (their `seq`) already named with a quiet-point pass -> the decision id that
         # named them (the same decision applied again names them again; any other does not). Reset per game.
         self.hit_reported: dict = {}
+        self.hit_max_seq = 0  # S269: the highest record number seen (a lower one: the record restarted)
         self.reserve = 0
         self.retaliate: dict = {}
         self.push: str | None = None
@@ -1535,6 +1536,11 @@ class Orders:
         if not isinstance(rows, list):
             return ""
         did = d.get("id")
+        seqs = [h["seq"] for h in rows if isinstance(h, dict) and isinstance(h.get("seq"), int)]
+        if seqs and max(seqs) < self.hit_max_seq:
+            # the record restarted (a reload of the game side): the old numbers mean nothing now
+            self.hit_reported = {}
+        self.hit_max_seq = max([self.hit_max_seq, *seqs]) if seqs else self.hit_max_seq
         per: dict = {}
         for h in rows:
             if isinstance(h, str):
@@ -1542,9 +1548,11 @@ class Orders:
                 continue
             if not isinstance(h, dict) or h.get("seq") is None:
                 continue
-            if self.hit_reported.get(h["seq"], did) != did:
+            # keyed by the row's own facts too: a restarted number never matches an old hit
+            key = (h["seq"], d.get("round"), h.get("unit"), h.get("amount"), h.get("source"))
+            if self.hit_reported.get(key, did) != did:
                 continue
-            self.hit_reported[h["seq"]] = did
+            self.hit_reported[key] = did
             u = str(h.get("unit") or "?")
             per.setdefault(u, []).append(h)
         parts = []
@@ -2074,6 +2082,7 @@ class Core:
         self.orders.quiet_passed = set()
         self.orders.quiet_woken = set()
         self.orders.hit_reported = {}  # S269: the damage rows named belong to the old game
+        self.orders.hit_max_seq = 0
 
     def _check_new_game(self, d: dict) -> None:
         if d.get("status") != "decision":
@@ -3327,8 +3336,11 @@ class Core:
             if u.get("wail"):
                 # S267 (D): a Spirit at 0 health waiting on (or acting through) its Last Wail: still on the board
                 # S269: while the offer is open it is a choice not yet made (the enemy's Spirit too): "may act once"
+                # S269: an older game side sends no `wail_acting`: only that its Last Wail is pending
                 flags.append(
-                    "DEFEATED (Last Wail: acting now, its one action; then it is removed)"
+                    "DEFEATED (Last Wail pending)"
+                    if "wail_acting" not in u
+                    else "DEFEATED (Last Wail: acting now, its one action; then it is removed)"
                     if u.get("wail_acting")
                     else "DEFEATED (Last Wail: it may act once, then it is removed)"
                 )

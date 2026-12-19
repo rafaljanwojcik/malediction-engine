@@ -44,9 +44,14 @@ class TestLastWailWords(unittest.TestCase):
         return core._view_lines(v)["u:E1"]
 
     def test_the_enemys_spirit_may_act_once(self):
-        line = self._flags(hp=8, wail=True)
+        line = self._flags(hp=8, wail=True, wail_acting=False)
         self.assertIn("DEFEATED (Last Wail: it may act once, then it is removed)", line)
         self.assertNotIn("it acts once", line)
+
+    def test_an_older_game_side_says_only_pending(self):
+        line = self._flags(hp=0, wail=True)
+        self.assertIn("DEFEATED (Last Wail pending)", line)
+        self.assertNotIn("may act once", line)
 
     def test_acting_now(self):
         self.assertIn("Last Wail: acting now", self._flags(hp=0, wail=True, wail_acting=True))
@@ -76,6 +81,26 @@ class TestQuietCarrierHits(unittest.TestCase):
         note = o.apply(swift_window(1, [{"seq": 1, "unit": "M3", "amount": 3}]))[1]
         self.assertIn("after your carrier was damaged: M3 (-3)", note)
         self.assertNotIn("enemy", note)
+
+    def test_a_restarted_record_is_named_again(self):
+        """A reload of the game side restarts the record's numbers: a new hit with an old number is still named."""
+        o = Orders()
+        o.apply(swift_window(1, [{"seq": 5, "unit": "M3", "amount": 3, "source": "a spell"}]))
+        note = o.apply(swift_window(2, [{"seq": 1, "unit": "M4", "amount": 2}]))[1]
+        self.assertIn("M4 (-2)", str(note))
+        # and a number seen before, restarted, on the same unit and amount in the same round
+        o2 = Orders()
+        o2.apply(swift_window(1, [{"seq": 1, "unit": "M3", "amount": 3}, {"seq": 2, "unit": "M3", "amount": 1}]))
+        note2 = o2.apply(swift_window(2, [{"seq": 1, "unit": "M3", "amount": 3}]))[1]
+        self.assertIn("M3 (-3)", str(note2))
+
+    def test_a_restart_past_the_old_numbers_is_named_whole(self):
+        """After a reload, more hits than before came before the first window (no number went backwards): each row is
+        known by its own facts, so none is dropped as already named."""
+        o = Orders()
+        o.apply(swift_window(1, [{"seq": i, "unit": "M3", "amount": 1} for i in range(1, 6)]))
+        note = o.apply(swift_window(2, [{"seq": i, "unit": "M4", "amount": 2} for i in range(1, 7)]))[1]
+        self.assertIn("M4 (-12)", str(note))
 
     def test_a_new_game_forgets_what_was_named(self):
         core = Core(Fake([]))
@@ -133,6 +158,18 @@ class TestStepCardLifetime(unittest.TestCase):
         self.assertIn("everkeep_reliquary", out)
         core.wait_for_turn(1)  # the same prompt read again
         self.assertEqual([a[0] for a in ad.answers], [1])
+
+    def test_after_the_act_only_its_own_stop_is_the_agents(self):
+        """The act stopped at the step's own prompt; that prompt was then taken elsewhere (a timeout's bot) and a NEW
+        prompt about the same card comes: the standing order answers it."""
+        ad = Fake([menu(1, opts=self.RELIC), prompt(2, "everkeep_reliquary", self.TRADE)])
+        core = Core(ad)
+        core.set_orders("decline everkeep_reliquary always!")
+        core.wait_for_turn(1)
+        core.act(["relic everkeep"])
+        ad.queue = [prompt(5, "everkeep_reliquary", self.TRADE), menu(6)]
+        core.wait_for_turn(1)
+        self.assertEqual([a[0] for a in ad.answers], [1, 5])
 
     def test_an_equip_step_names_its_card(self):
         d = menu(1, opts=[{"code": "1", "label": "equip Fang of the Damned on M2", "kind": "equip", "card": FANG}])
