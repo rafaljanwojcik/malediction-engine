@@ -690,7 +690,7 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   its own latches. **The latch is the one of the activation the attack was made in** (review fix F1): the activation is
   stamped on the attack's result when its damage is first booked (`Combat.note_attack_dealt`), so a retaliation that
   kills the attacker (Counterattack, Riposte) or the active unit before the check runs does not open the idle latch
-  for a second echo in the same activation. **A sub-activation (Last Wail, Entrap the Mind) is its own activation**
+  for a second echo in the same activation. **A sub-activation (Last Wail's action, the only one) is its own activation**
   for these latches: it is a fresh activation record, as for `skill_usage` and Protection's uses. (Open question for
   the owner, 2026-12-19: Last Wail grants "an action" and Protection is "Once per activation"; should the Last Wail
   action share the outer activation's Protection count, and if so `skill_usage` and these latches too? Until he

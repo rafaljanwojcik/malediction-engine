@@ -1255,6 +1255,12 @@ DECISIVE_HINTS = {("one_defeat_to_40", "risk")}
 # (hint, its key's first parts) of the facts that spend no game cap (fix round 5, review s4 F5: one_defeat_to_40's fact
 # for a unit being placed is its own key per card; a deploy round of three cards would spend the hint's 4 for the game)
 GAME_CAP_FREE = {("one_defeat_to_40", "risk", "deploy")}
+# (hint, the fact key's first part) of the facts that say every own unit's defeat ends the game, when the fact's metric
+# says so (its first part True): shown once per changed state (new or worse) and at most once a round, outside every
+# cap (the round's, the game's, the hint's own; the reply's two lines and their priority order still hold); it still
+# counts in them (fix round 6, review s5 3c: the hint's game cap of 4, spent by earlier gain and risk lines, hid the
+# enemy at 37 and 38)
+ENDS_THE_GAME = {("one_defeat_to_40", "risk")}
 HINTS = {
     h.name: h
     for h in (
@@ -4340,7 +4346,9 @@ class Core:
         present: dict = {}
         for name in names:
             h = HINTS[name]
-            if self.hint_counts.get(name, 0) >= h.cap_game or self._hint_failed.get(name) == rnd:
+            # a hint past its game cap is still judged when one of its facts can end the game (ENDS_THE_GAME)
+            spent = self.hint_counts.get(name, 0) >= h.cap_game and not any(e[0] == name for e in ENDS_THE_GAME)
+            if spent or self._hint_failed.get(name) == rnd:
                 continue
             try:
                 items = getattr(self, "_hint_" + name)(d, v)
@@ -4372,11 +4380,20 @@ class Core:
         # a pending fact that is no longer true now is not shown
         for k in [k for k in self.hint_pending if k[0] in judged and k not in present]:
             del self.hint_pending[k]
+
+        def ends(k) -> bool:
+            # every own unit's defeat ends the game (ENDS_THE_GAME: the fact's metric's first part)
+            m = self.hint_pending[k]["m"] if k in self.hint_pending else None
+            return k in ENDS_THE_GAME and isinstance(m, tuple) and bool(m) and m[0] is True
+
         order = sorted(self.hint_pending, key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
 
         def can(k) -> bool:
             h = HINTS[k[0]]
             kind = h.kind
+            if ends(k):
+                # outside every cap, once a round
+                return self.hint_round_counts.get((f"{h.name} (ends)", rnd), 0) < 1
             # a fact that loses the game at the next End Phase (DECISIVE_HINTS) is exempt from the round caps (the
             # kind's and its own); the reply's two lines and the game caps still hold
             # (a GAME_CAP_FREE fact is counted apart below: it never spends these game caps)
@@ -4406,6 +4423,8 @@ class Core:
             shown.append(k)
             name = k[0]
             kind = HINTS[name].kind
+            if ends(k):
+                self.hint_round_counts[(f"{name} (ends)", rnd)] = 1
             p = self.hint_pending.pop(k)
             out.append(p["text"])
             self.hint_state[k] = {"m": p["m"], "round": rnd, "present": True}
@@ -4593,7 +4612,8 @@ class Core:
         the cheapest that does, and which units do when not all of them do); and at a deploy_place prompt, the unit
         being placed when its option text says its defeat takes the enemy to the win total ("its defeat gives the
         enemy 3: 38 -> 41; (40 or more)", AB.deploy_point_facts). The "risk" facts lose the game: they are exempt from
-        the round's risk cap (DECISIVE_HINTS)."""
+        the round's risk cap (DECISIVE_HINTS); when every own unit's defeat reaches it, the line is outside every cap,
+        once a round (ENDS_THE_GAME, fix round 6)."""
         if v.get("phase") in ("setup", "game_over"):
             return None
         win = v.get("win_at") or WIN_AT
@@ -8759,22 +8779,52 @@ class Core:
 
     # S260 fix round: a cast line with its seat word ("[spell] Red casts X", "[swift] Blue (you) casts X")
     OWN_CAST = re.compile(r"^\[(?:swift|spell)\] (\S+)(?: \((you|enemy)\))? casts ")
+    # fix round 6: a reaction to a spell has only the engine's own line (spells_swift.lua _play_reactive_swift: "Blue
+    # plays Neutralizing Ward in response to Dilemma of Fate.", " (<Disruptor's price note>)" before the stop);
+    # AB.swift_cast_line then adds no "[swift] ... casts" line
+    REACTION = re.compile(r"^(\S+)(?: \((you|enemy)\))? plays (.+?) in response to .+?(?: \(price (\d+)\b[^)]*\))?\.$")
+
+    def _cast_lines(self, evs: list) -> list:
+        """Every cast the events tell, in order: (index, seat word, "you" / "enemy" / None, card, price on the line or
+        None): the "[spell] / [swift] <seat> casts <card>" lines and the reactions' "<seat> plays <card> in response to
+        <spell>." lines. A "[swift]" line of the same seat and card within four lines after a reaction's line is that
+        reaction's (AB.swift_cast_line looks back four log lines for it): one cast."""
+        out: list = []
+        reacted: list = []  # (index, word, tag, card) of the reaction lines not yet matched
+        for i, e in enumerate(evs or []):
+            line = WALK_MARK.sub("", str(e))
+            w, m = self.OWN_CAST.match(line), CAST_DONE.match(line)
+            if w and m:
+                card = m.group(1).strip()
+                same = next(
+                    (r for r in reacted if i - r[0] <= 4 and r[1:3] == w.groups() and r[3].lower() == card.lower()),
+                    None,
+                )
+                if same is not None:
+                    reacted.remove(same)
+                    continue
+                out.append((i, w.group(1), w.group(2), card, None))
+                continue
+            r = self.REACTION.match(line)
+            if r:
+                card = r.group(3).strip()
+                reacted.append((i, r.group(1), r.group(2), card))
+                out.append((i, r.group(1), r.group(2), card, int(r.group(4)) if r.group(4) else None))
+        return out
 
     def _unpaid_cast(self, cast_mark: tuple | None, evs: list, seat: str | None = None) -> tuple[str | None, bool]:
         """S260 fix round: (the card of the plan's last cast if no "[spell]/[swift] <this seat> casts <card>" line
         followed its step: it has not paid yet; whether that cast step was sent in this plan). Only this seat's own
-        line counts: the other seat may cast the same card (a swift in response)."""
+        line counts: the other seat may cast the same card (a swift in response). Fix round 6: a reaction's own line
+        ("<seat> plays <card> in response to <spell>.", _cast_lines) is its cast line."""
         if not cast_mark:
             return None, False
         card, k, new = cast_mark
         mine = SEAT_WORDS.get(seat or self.seat or "", (None,))[0]
-        for e in evs[k:]:
-            line = WALK_MARK.sub("", str(e))
-            m = CAST_DONE.match(line)
-            c = m.group(1).strip().lower() if m else ""
-            w = self.OWN_CAST.match(line)
-            own = bool(w) and (w.group(2) == "you" or (w.group(2) is None and (mine is None or w.group(1) == mine)))
-            if c and own and (c == card or c.startswith(card + " ") or card.startswith(c + " ")):
+        for _i, word, tag, c, _price in self._cast_lines(evs[k:]):
+            c = c.lower()
+            own = tag == "you" or (tag is None and (mine is None or word == mine))
+            if own and (c == card or c.startswith(card + " ") or card.startswith(c + " ")):
                 return None, new
         return card, new
 
@@ -8800,13 +8850,17 @@ class Core:
         cards = []
         free: set = set()
         price: dict = {}
-        for e in evs or []:
-            line = WALK_MARK.sub("", str(e))
-            w = self.OWN_CAST.match(line)
-            m = CAST_DONE.match(line)
-            if w and m and (w.group(2) == "you" or (w.group(2) is None and w.group(1) in words)):
-                cards.append(m.group(1).strip())
+        # fix round 6: a reaction's own line ("Blue plays X in response to Y.", _cast_lines) is a cast too, with its
+        # price on it when Disruptor raised it
+        casts = self._cast_lines(evs or [])
+        at = {i for i, *_ in casts}
+        for _i, word, tag, card, p in casts:
+            if tag == "you" or (tag is None and word in words):
+                cards.append((card, p))
+        for i, e in enumerate(evs or []):
+            if i in at:
                 continue
+            line = WALK_MARK.sub("", str(e))
             r = self.REVEAL_FREE.match(line)
             if r and r.group(2) in words and "without spending echo" in card_text_of(r.group(1)):
                 free.add(r.group(3).strip().lower())
@@ -8825,9 +8879,12 @@ class Core:
         }
         costs = []
         names = []
-        for c in cards:
+        for c, own_price in cards:
             lc = c.lower()
-            if lc in health:
+            if own_price is not None and lc not in health and lc not in free:
+                costs.append(own_price)
+                names.append(f"{c} (price {own_price})")
+            elif lc in health:
                 costs.append(0)
                 names.append(f"{c} (paid with health)")
             elif lc in free:

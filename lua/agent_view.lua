@@ -7560,10 +7560,13 @@ do
             end
             -- S270 (1c): why "hit 50%" may sit beside "kill 95%" (core.py prints it once with the line)
             -- S272 (triage3 #3): a target whose owner holds Caldera's Fist: the kill % is the case the enemy controls
-            local fists = {}
+            -- S274 (drift D7): the targets only; each row's own "with Caldera's Fist used (...; X% if not)" (core.py
+            -- _kill_words, from `fist` / `kill_nofist`) says the figure without the Fist, so the legend does not repeat it
+            local fists, named = {}, {}
             for _, sh in ipairs(shots) do
-                if sh.fist then
-                    fists[#fists + 1] = sh.target .. " (" .. sh.kill_nofist .. "% if it does not)"
+                if sh.fist and not named[sh.target] then
+                    named[sh.target] = true
+                    fists[#fists + 1] = sh.target
                 end
             end
             local legend = AB.HIT_LEGEND
@@ -24697,8 +24700,8 @@ do
                     local okn, near = pcall(Movement.is_nearby, uid, t)
                     if okn and near then
                         -- S272: `left` = the absorbs left in the activation now, by the engine's own counter
-                        -- (State.current_activation.protection_uses, templates.lua; a Last Wail or Entrap
-                        -- sub-activation has its own table, actions.lua)
+                        -- (State.current_activation.protection_uses, templates.lua; a Last Wail sub-activation, the
+                        -- only caller of Actions.begin_sub_activation, has its own table, actions.lua)
                         local act = State.current_activation
                         local used = act and type(act.protection_uses) == "table" and tonumber(act.protection_uses[uid])
                             or 0

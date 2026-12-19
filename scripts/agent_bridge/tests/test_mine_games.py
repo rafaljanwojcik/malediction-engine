@@ -206,6 +206,15 @@ class LongLoss(unittest.TestCase):
         self.assertEqual(by["M4"]["hurt_in_killing_activation"], ["spell (no roll)", "spell (no roll)"])
         self.assertEqual([x["unit"] for x in g["losses"] if x.get("banished")], ["M1"])
 
+    def test_losses_flagged_by_half(self):
+        # where each loss was left: M6 (R6) 0 this round / 99 with its next activations; M3 93 / 93; M8 99 / 100;
+        # M4 0 / 0; M7 and M9 no figure. This round: M3, M8; either half: M6 too
+        g = game("h3p_s8")
+        by = {x["unit"]: x for x in g["losses"] if not x.get("banished")}
+        self.assertEqual((by["M6"]["risk_where_left_this_round"], by["M6"]["risk_where_left_this_or_next"]), (0, 99))
+        s = g["scalars"]
+        self.assertEqual((s["losses_flagged_50_this_round"], s["losses_flagged_50_this_or_next"]), (2, 3))
+
 
 class OlderEngineBanishedCarrier(unittest.TestCase):
     """plan_pol_s5 (an earlier run, earlier code). R4: Red's Deadly Bargain banishes M1 Disgraced Kinship, carrying
@@ -256,6 +265,19 @@ class RiskByHalf(unittest.TestCase):
         self.assertEqual(s["risky_ends_50_this_round"], 1)
         self.assertEqual(s["risky_ends_50_this_or_next"], 4)
         self.assertEqual(s["risky_ends_50_this_round_died_this_round_share"], 1.0)
+
+    def test_died_in_a_later_round_before_its_next_activation(self):
+        # h3p_s8: M3 ended its R6 activation (its last) where the view gave it 93% this round, and fell in R7 (its
+        # 'M3 defeated' alarm, item 957 of the record; R7 begins at item 822) before it activated again: it died before
+        # its next activation, not this round. M6 (R4, 0% this round) fell in R6, the same way
+        rows = {(x["round"], x["unit"]): x for x in game("h3p_s8")["risky_ends"]}
+        m3 = rows[(6, "M3")]
+        self.assertEqual((m3["risk_this_round"], m3["died"], m3["died_this_round"]), (93, True, False))
+        self.assertEqual((rows[(4, "M6")]["died"], rows[(4, "M6")]["died_this_round"]), (True, False))
+        # the ends at >= 50% this round: R6 M3 (fell in R7), R7 M1 and R8 M8 (fell that round)
+        s = game("h3p_s8")["scalars"]
+        self.assertEqual(s["risky_ends_50_this_round"], 3)
+        self.assertAlmostEqual(s["risky_ends_50_this_round_died_this_round_share"], 2 / 3, places=2)
 
 
 class LossClass(unittest.TestCase):
@@ -332,6 +354,58 @@ class LossClass(unittest.TestCase):
         self.assertEqual(self.cls(act, "Revalis Penitent", "a spell (Twin Flames)"), "spell (no roll)")
         # an unnamed effect with nothing telling before it stays unknown
         self.assertEqual(self.cls(act, "Revalis Penitent", "an effect"), "effect (no roll)")
+
+    def test_a_named_own_unit(self):
+        # base_morrida_s1 out/247 (Red's view): Red's attack on Fleshripper, whose Death Throes then hit both sides'
+        # units ('lost 4 health to death_throes', E7 Dead-at-Arms among them). Here Blue's view: its own M2 Fleshripper
+        # hits its own M7, in the round-5 engine's words (AB.damage_source: 'Death Throes of <code> (<card>)')
+        items = [
+            ("E", "Red Brighthold Custodian vs Fleshripper — d20=1 + acc=2 = 3 vs def=12 → crit_graze, damage=1"),
+            ("E", "[damage] M7 (Dead-at-Arms) lost 4 health to Death Throes of M2 (Fleshripper)"),
+        ]
+        g = self.G(items, "player2")
+        src = "Death Throes of M2 (Fleshripper)"
+        self.assertEqual(MG._damage_class(g, 1, "Dead-at-Arms", src), "own effect")
+        # the same line from Red's side: the enemy's unit
+        g = self.G(
+            [items[0], ("E", "[damage] M6 (Brighthold Custodian) lost 4 health to Death Throes of E2 (Fleshripper)")]
+        )
+        self.assertEqual(
+            MG._damage_class(g, 1, "Brighthold Custodian", "Death Throes of E2 (Fleshripper)"), "effect (no roll)"
+        )
+
+    def test_an_effect_right_after_a_cast_by_the_casters_side(self):
+        # Heartstab Blast (cards.lua: 'Deal 3 damage to all units nearby that ally. Push damaged units 2 inches away
+        # from it') pushes M5 into Hazardous terrain. The lines: the cast (agent_view.lua AB.spell_cast_line), the
+        # spell's damage, the hazard (terrain.lua hazard_line), its damage (AB.damage_source: 'Hazardous terrain').
+        # No recorded game has a bare-named effect after a cast; the shapes are the engine's
+        def cls(colour, seat):
+            items = [
+                ("E", f"[spell] {colour} casts Heartstab Blast (channel) on E2 (Dead-at-Arms)"),
+                ("E", "[damage] M5 (Tragedy of Greed) lost 3 health to a spell (Heartstab Blast)"),
+                ("E", "Tragedy of Greed enters Noxious Fleshgardens — Hazardous 2"),
+                ("E", "[damage] M5 (Tragedy of Greed) lost 2 health to Hazardous terrain"),
+            ]
+            return MG._damage_class(self.G(items, seat), 3, "Tragedy of Greed", "Hazardous terrain")
+
+        self.assertEqual(cls("Blue", "player1"), "effect (no roll)")
+        self.assertEqual(cls("Red", "player1"), "own effect")
+        self.assertEqual(cls("Red", "player2"), "effect (no roll)")
+
+    def test_a_cost_paid_with_health_is_the_last_hurt(self):
+        # h3a_s6 out/313's attack on Griza, then b3a's Soul Sacrifice payment (the record's words, 'takes 3 damage
+        # instead of 3 echo for Dilemma of Fate.') and the cast it paid for (b3a_s1 trail)
+        items = [
+            (
+                "E",
+                "Blue Rogarth, the Breaker vs Griza, Lingering Wound — d20=20 + acc=4 = 24 vs def=16 → crit_hit, "
+                "damage=8",
+            ),
+            ("E", "[Soul Sacrifice] Griza, Lingering Wound takes 3 damage instead of 3 echo for Dilemma of Fate."),
+            ("E", "[spell] Red casts Dilemma of Fate (channel) on M2 (Disgraced Kinship)"),
+        ]
+        k = MG._killer(self.G(items), "M3", "Griza, Lingering Wound", 0, 2)
+        self.assertEqual((k["how"], k["by"], k["item"]), ("own effect", "Soul Sacrifice", 1))
 
     def test_removal_by_a_cast_by_the_casters_side(self):
         # the engine's raw line (the trail renders it 'Red (you) casts ...')

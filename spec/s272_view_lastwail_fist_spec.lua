@@ -241,15 +241,26 @@ describe("S272 F: Caldera's Fist", function()
         assert.is_true(kp.fist_kill < kp.kill, kp.text)
     end)
 
-    it("F3. an absorb prompt names the attacker's Fist (+2 after the absorb on the damage left)", function()
-        -- b3a_s4 L99: "absorbed: M1 hp 6 -> 2 (4 goes past M3's 2 hp): M1 survives", then the Fist made it 6
+    ---b3a_s4 L99's board: "absorbed: M1 hp 6 -> 2 (4 goes past M3's 2 hp): M1 survives", then the Fist made it more.
+    ---The stakes read at the absorb prompt; `record`: the damage record the agent bridge always keeps
+    ---(scripts/agent_bridge/bridge.lua: AB.note_damage at Combat.apply_damage's entry).
+    local function f3_stakes(record)
         card_unit("m", "player1", { 1.6, 1, 0 }, MASHR, 6)
         card_unit("s", "player1", { 2.6, 1, 1.4 }, SHIELDMAGE, 2)
         card_unit("a", "player2", { 0, 1, 0 }, RAIDER)
         equip("a", HELMET)
         fist_seat("player2")
         activate("a")
-        local AV = view("player1")
+        view("player1")
+        if record then
+            local real = Combat.apply_damage
+            stub(Combat, "apply_damage", function(tid, amount, context, ...)
+                if AgentView and AgentView.note_damage and State.units[tid] then
+                    AgentView.note_damage(tid, context)
+                end
+                return real(tid, amount, context, ...)
+            end)
+        end
         local st = nil
         State._decision_auto_resolver = function(d)
             if d.type == "damage_absorb" and not st then
@@ -268,10 +279,31 @@ describe("S272 F: Caldera's Fist", function()
         assert.are.equal(1, st.fist)
         local n = tostring(st.attacks_note)
         assert.truthy(n:find("CALDERA'S FIST", 1, true), n)
-        assert.truthy(n:find("2 extra damage", 1, true), n)
         assert.is_number(st.protected_hp_after_fist, n)
-        assert.are.equal(math.max(0, st.protected_hp_after - 2), st.protected_hp_after_fist)
-        assert.is_not_nil(AV)
+        return st, n
+    end
+
+    it("F3. an absorb prompt names the attacker's Fist: the Helmet's own 1 comes off before its +2", function()
+        -- as in a real game (the bridge's record): 3 past the absorber, the Helmet's 1 off, +2: M1 6 -> 2 (S273 N2
+        -- plays the same through the engine and lands on the same health)
+        local st, n = f3_stakes(true)
+        assert.are.equal(3, st.protected_hp_after, n)
+        assert.are.equal(math.max(0, st.protected_hp_after - 1), st.protected_hp_after_fist, n)
+        assert.truthy(n:find("destroying " .. HELMET .. " takes its 1 of the damage with it first: 3 -> 4", 1, true), n)
+        assert.is_nil(n:find("is not read here", 1, true), n)
+    end)
+
+    it("F3 no record. the attack's result unknown: the +2 bound, said to be the most it can be", function()
+        local st, n = f3_stakes(false)
+        assert.are.equal(math.max(0, st.protected_hp_after - 2), st.protected_hp_after_fist, n)
+        assert.truthy(
+            n:find(
+                "an item's own POW share is not read here (the attack's result is not known): the most it can be",
+                1,
+                true
+            ),
+            n
+        )
     end)
 end)
 

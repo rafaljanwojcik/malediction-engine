@@ -56,6 +56,13 @@ unit and an enemy, a heal that triggers on-heal damage) that another Seeker's en
   when a cheaper unit's does (the enemy at 30 with Griza's +10: said once; at 38, when a +3 unit's defeat ends it too:
   said again). A fact for a unit being placed (`GAME_CAP_FREE`) spends no game cap; the summary counts it as
   `one_defeat_to_40 (deploy)`. (Fix round 5, review s4 F1 / F5.)
+- When every own unit's defeat ends the game (`ENDS_THE_GAME`), the line is shown even when the game caps are spent
+  (the hint's 4 and the kind's 12; the gain side and the earlier risk lines share the hint's 4). It is shown once each
+  time that state is new or gets worse (a cheaper unit), never twice in one round, and never again while it stays the
+  same; it still counts in the caps, so no other line gets more room. The two lines a reply still hold: behind two
+  higher lines it waits for the next reply that round. Own units worth +3, +5 and +10, the enemy 28 to 39, one reply a
+  round: lines at 30, 35 and 37 only. (Fix round 6, review s5 3c: the enemy at 37 and 38 showed nothing once the gain
+  and risk lines had spent the 4.)
 - A hint that raises an error shows nothing, is not run again that round and is counted (below).
 - A re-paired connector in the same game keeps the hints' state, caps and counts, whatever the Seeker and the switch.
 
