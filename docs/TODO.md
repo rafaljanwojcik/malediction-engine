@@ -17,6 +17,12 @@ The method is written down in `docs/dev/seeker_guides_framework.md`; follow it a
 **Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
 visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
 matchups improved.
+**Next for the guides (owner, 2026-12-19):** Griza's run 3 showed no change in play from hints that repeat what
+the view already shows (results in the framework page). The per-Seeker lines are off unless switched on. To build
+and test: a third layer keyed on what the enemy's deck can do (forced movement, damage without a roll, reach
+after a move, extra attacks and refreshes; an enemy Seeker's name only for a legacy no other deck has), with a
+short plan for the matchup (against Polinore: race, go for the Seeker, avoid a long game). Test on the Polinore
+arm only, judged on the lead through the game.
 
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
@@ -113,6 +119,10 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Last Wail inside a Last Wail (owner, 2026-12-19: not now).** When a Spirit's Last Wail action defeats
+  another Spirit whose seat also has Last Wail, the second Spirit gets no offer. It needs a Griza mirror match, or
+  a Last Wail action that defeats one of your own Spirits. A fix nests one Last Wail inside another: a rewrite
+  across the activation, flow and view code.
 - **Bots and the Hard opponent build their own decks (owner's idea, 2026-12-18).** Today every bot and the
   agent play the standard box deck. Players' winning lists differ a lot from it: Griza's strength is mixing her two
   factions (the list that went 4-0 at a December 2026 tournament keeps Brighthold Custodian, Tragedy of Greed, Rush

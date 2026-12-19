@@ -17,6 +17,16 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Deadly Bargain may play the Seeker from the Seeker zone when she is a Spirit.** By text, owner asked for the
+  FAQ's answer, 2026-12-19. The card says "You may play one Spirit unit"; Griza's card is typed Seeker, Spirit,
+  Unit; a Seeker "can be played from the Seeker zone like a unit from hand" (rulebook); and the July FAQ answers
+  "Can I play a Seeker with this spell?" with "Yes" for Dimensional Breach, whose text also says "play". The FAQ
+  has no entry on Deadly Bargain itself. She pays her echo, as any Spirit played this way.
+- **Pact of Demise: the ally's whole defeat, its Last Wail action included, runs before the enemy unit is
+  defeated.** Owner, 2026-12-19 ("current is ok"). So that Last Wail action may attack the enemy unit the Pact
+  is about to defeat.
+- **A hit reduced by Distract is still a hit.** Owner, 2026-12-19 ("hit is a hit"). Effects that ask whether an
+  attack hit (Rend's added damage on the next hit, Fang of the Damned's heal) still apply.
 - **Deadly Bargain's Spirit costs its echo.** Owner, 2026-12-18. The card says "You may play one Spirit unit";
   cards that are free say "without spending echo" (Echo of Sarstan, Necromancy), and "play" already charges on
   Answer the Call and Dimension Breach. The FAQ has no entry on the card. The slot offers only Spirits the seat can
