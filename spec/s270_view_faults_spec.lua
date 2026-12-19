@@ -642,23 +642,99 @@ describe("S270 fix round: the pending net", function()
         assert.is_true(net3 < 3, "Resistance without it")
     end)
 
-    it("FN2. the last result: another attacker's, another round's, or one spent by its damage is not read", function()
+    ---Red's Twinblades Skirmisher `a` (Onslaught) beside Blue's Phasing unit `w` (Umberland Shade, at full health so
+    ---no attack ends it); Blue holds Ward of Valcaris so each pre-damage window opens. `die` forces every roll. Blue's
+    ---stakes at each window, in order. `before()` runs before the skill (a stale graze from the same attacker).
+    local function onslaught(die, before)
+        card_unit("a", "player1", { 0, 1, 0 }, "Twinblades Skirmisher")
+        -- (Umberland Shade: Phasing, and no aura that caps the attacker's AP)
+        card_unit("w", "player2", { 1.6, 1, 0 }, "Umberland Shade")
+        State.players.player2.hand = { "Ward of Valcaris" }
+        activate("a")
+        local AV = view("player2")
+        AV.journal_ensure()
+        if before then
+            before(AV)
+        end
+        local seen = {}
+        State._decision_auto_resolver = function(d)
+            if
+                d.type == "swift_reaction"
+                and type(d.context) == "table"
+                and d.context.window_type == "damage_about_to_be_dealt"
+            then
+                local st = AV.prompt_stakes(d)
+                seen[#seen + 1] = { pending = st.pending, net = st.damage, note = tostring(st.attacks_note) }
+                return { decline = true }
+            end
+            return nil
+        end
+        Combat._die_override = die
+        Combat._die_override_persist = true
+        local res = nil
+        APSkills.use_skill("a", "Onslaught", { "w", "w" }, function(r)
+            res = r
+        end)
+        assert.is_table(res, "PRECONDITION: Onslaught resolved")
+        assert(res.valid ~= false, "PRECONDITION: " .. tostring(res.reason))
+        return seen, AV
+    end
+
+    it("FN2a. a skill attack's own graze on a Phasing unit: net 0 (the damage's own attack result)", function()
+        local seen = onslaught(2)
+        assert.is_true(#seen >= 1, "PRECONDITION: a pre-damage window")
+        for _, s in ipairs(seen) do
+            assert.are.equal(0, s.net, s.note)
+            assert.truthy(s.note:find("Phasing prevents a graze", 1, true), s.note)
+        end
+    end)
+
+    it("FN2b. a stale graze of the same attacker (absorbed, or 0 damage) never makes a later hit read 0", function()
+        local seen = onslaught(19, function()
+            -- an earlier graze of `a` on `w` this round whose damage never reached `w`'s pipeline (0 damage)
+            Combat.apply_damage(
+                "w",
+                0,
+                { source = "attack", source_unit_id = "a", source_context = { attack_result = "graze" } }
+            )
+        end)
+        assert.is_true(#seen >= 1, "PRECONDITION: a pre-damage window")
+        for _, s in ipairs(seen) do
+            assert.is_true(s.pending > 0)
+            assert.are.equal(s.pending, s.net, s.note)
+            assert.falsy(s.note:find("Phasing", 1, true), s.note)
+        end
+    end)
+
+    it("FN2c. a record that is not this damage's (another dealer, round or game): unknown, never reduced", function()
         card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
-        card_unit("b", "player1", { 0, 1, 3 }, RAIDER)
         card_unit("w", "player2", { 1.6, 1, 0 }, "Tragedy of the Wronged")
         local AV = view("player2")
-        AV.note_attack_result({ attacker_id = "a", target_id = "w", result = { result_type = "graze" } })
-        local tc = { source = "attack", source_unit_id = "a", target_id = "w" }
-        assert.are.equal("graze", AV.pending_attack_opts("w", tc).result_type)
-        assert.is_nil(
-            AV.pending_attack_opts("w", { source = "attack", source_unit_id = "b", target_id = "w" }).result_type
+        AV.install_damage_context_hook()
+        Combat.apply_damage(
+            "w",
+            0,
+            { source = "attack", source_unit_id = "a", source_context = { attack_result = "graze" } }
         )
+        local tc = { source = "attack", source_unit_id = "a", target_id = "w" }
+        assert.are.equal("graze", AV.pending_attack_opts("w", tc).result_type, "PRECONDITION: its own record")
+        local other = AV.pending_attack_opts("w", { source = "attack", source_unit_id = "b", target_id = "w" })
+        assert.is_nil(other.result_type)
+        assert.are.equal(9, AV.pending_net("w", 9, nil, other))
+        assert.is_nil(AV.pending_attack_opts("w", { source = "spell", source_unit_id = "a" }).result_type)
         State.round = State.round + 1
         assert.is_nil(AV.pending_attack_opts("w", tc).result_type)
         State.round = State.round - 1
-        AV.attack_watch_ensure()
-        Events.fire("on_damage_about_to_be_dealt", { target_id = "w", amount = 1 })
-        assert.is_nil(AV.pending_attack_opts("w", tc).result_type, "spent by its damage")
+        State._game_epoch = (State._game_epoch or 0) + 1
+        assert.is_nil(AV.pending_attack_opts("w", tc).result_type)
+        State._game_epoch = (State._game_epoch or 0) - 1
+        -- a later damage of another source by the same unit (a spell): the record is that damage's, not an attack's
+        Combat.apply_damage(
+            "w",
+            0,
+            { source = "spell", source_unit_id = "a", source_context = { attack_result = "graze" } }
+        )
+        assert.is_nil(AV.pending_attack_opts("w", tc).result_type)
     end)
 
     it("FN3. the hit window's 'as a graze' figure: Phasing prevents it", function()
@@ -811,4 +887,60 @@ describe("S270: engaged_with on each unit row", function()
         assert.are.same({ AV.code("a") }, bw)
         assert.are_not.equal(c1, AV.code("a"), "PRECONDITION: the codes differ by seat")
     end)
+end)
+
+describe("S270 second fix round: kill_plan's PROTECTION line under Relentless", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("FP1. only Relentless attackers: no 'may absorb ... defeat or move them off first' line", function()
+        card_unit("a", "player1", { 0, 1, 0 }, "Anga Ravager")
+        card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        local AV = view("player1")
+        assert.are.equal(1, #AV.protection_absorbers("e"), "PRECONDITION: an absorber")
+        local kp = AV.kill_plan("e")
+        assert.truthy(kp.text:find(AV.code("a"), 1, true), "PRECONDITION: the plan's step: " .. kp.text)
+        assert.falsy(kp.text:find("PROTECTION:", 1, true), kp.text)
+        assert.is_nil(kp.absorbed_kill_p)
+    end)
+
+    it("FP1 control. a plain attacker: the PROTECTION line stands", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        local AV = view("player1")
+        assert.truthy(AV.kill_plan("e").text:find("PROTECTION:", 1, true))
+    end)
+end)
+
+describe("S270 second fix round: Relentless in the net and the hit window", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("FN4. Relentless: an armed ward does not apply either", function()
+        card_unit("w", "player2", { 0, 1, 0 }, SHIELDMAGE, 6)
+        local AV = view("player2")
+        local ward = { { kind = "prevent_damage", data = { target_id = "w", prevention = 5 } } }
+        assert.is_true(AV.pending_net("w", 4, ward, {}) < 4, "PRECONDITION: the ward without Relentless")
+        assert.are.equal(4, AV.pending_net("w", 4, ward, { relentless = true }))
+    end)
+
+    it(
+        "FN5. the hit window: a Relentless attacker's graze is not prevented by Phasing (no flag in the context)",
+        function()
+            card_unit("a", "player1", { 0, 1, 0 }, "Anga Ravager")
+            card_unit("w", "player2", { 1.6, 1, 0 }, "Umberland Shade", 2)
+            activate("a")
+            assert.is_true(Combat.is_relentless("a", "w"), "PRECONDITION: Relentless")
+            local res = Combat.resolve_attack("a", "w", "melee", 19)
+            local AV = view("player2")
+            local st = {}
+            local s = AV.attack_window_result("hit_scored", { result = res, attack_type = "melee" }, "a", "w", st)
+            assert.is_true((st.graze_damage or 0) > 0, s)
+            assert.falsy(s:find("as a graze it would deal 0", 1, true), s)
+        end
+    )
 end)

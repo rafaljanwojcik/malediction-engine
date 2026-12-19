@@ -1262,8 +1262,10 @@ do
             -- S270 (item 11): the trigger of the seat's last reaction prompt the view built (AB.note_reaction): the
             -- mirror builds the options, so the record is the mirror's own
             _react_tc = "mirror",
-            -- S270: the last attack result (attacker, target, result type: public, the roll is announced)
-            _last_result = "public",
+            -- S270 second fix round: each target's pending damage (source, dealer, attack result: public, the roll is
+            -- announced) and the module's hook flag
+            _pending_dmg = "public",
+            _dmgctx_hooked = "public",
             -- S270 fix round: the first attack after a Fang of the Damned use (public: the roll is announced)
             _fang_attack = "public",
             _l = "public",

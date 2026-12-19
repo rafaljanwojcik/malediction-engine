@@ -1029,7 +1029,7 @@ Spells.DEFINITIONS = {
                 -- charges 3 echo for a cast the resolver then drops with
                 -- nothing printed. PURE -- the scan, the walk pre-check and
                 -- the paint each call it per candidate.
-                candidate_filter = function(unit_id, _answers, _per_slot, _pk, trigger_context)
+                candidate_filter = function(unit_id, _answers, _per_slot, _pk, trigger_context, scan_cache)
                     -- S35 5a: no trigger means no attack to respond to, so
                     -- REFUSE -- do not fall open. Every legitimate path
                     -- threads the real ctx (is_reaction_live and the walk,
@@ -1103,10 +1103,20 @@ Spells.DEFINITIONS = {
                     -- the drop's full search decides. Also what makes the card
                     -- unoffered when no ally qualifies (is_reaction_live probes
                     -- slot 1).
-                    if Spells._rush_landing_point(unit_id, trigger_context) ~= nil then
-                        return true
+                    -- S271 fix round 2: the verdict is kept for the life of ONE
+                    -- slot build (`scan_cache`, a plain table the synth passes
+                    -- down -- Phases._unit_slot_synth), so its scan, its paint
+                    -- and the walk's pre-check pay the probe once.
+                    local key = "rush:" .. tostring(unit_id)
+                    if type(scan_cache) == "table" and scan_cache[key] ~= nil then
+                        return scan_cache[key]
                     end
-                    return not Spells._rush_enclosed(unit_id, defender_id)
+                    local verdict = Spells._rush_landing_point(unit_id, trigger_context) ~= nil
+                        or not Spells._rush_enclosed(unit_id, defender_id)
+                    if type(scan_cache) == "table" then
+                        scan_cache[key] = verdict
+                    end
+                    return verdict
                 end,
             },
             {
@@ -8154,11 +8164,19 @@ function Spells._atc_no_room(ally_id)
             end
         end
     end
+    -- S271 fix round 2: at most Spells.RUSH_PROOF_CELLS samples a side (a big
+    -- base takes a coarser pitch; the margins grow with it, so the proof only
+    -- fails more often, never wrongly).
+    h = math.max(h, 2 * (reach + h) / Spells.RUSH_PROOF_CELLS)
     local lim = reach + h
+    local samples = 0
+    Spells._proof_samples = 0
     local x = cx - lim
     while x <= cx + lim do
         local z = cz - lim
         while z <= cz + lim do
+            samples = samples + 1
+            Spells._proof_samples = samples
             if math.sqrt((x - cx) ^ 2 + (z - cz) ^ 2) <= lim then
                 local free = true
                 for _, v in ipairs(near) do
@@ -8314,6 +8332,13 @@ Spells.RUSH_SEARCH_GAPS = { 0.5 }
 ---the landing and the bounds only), so a probe can never stall the window.
 ---S271 fix round: the sample pitch (inches) of Spells._rush_enclosed's proof.
 Spells.RUSH_PROOF_PITCH = 0.1
+---S271 fix round 2: how many grid samples the last Rush / Answer the Call
+---proof visited (read by the specs that pin the work bound).
+Spells._proof_samples = 0
+---S271 fix round 2: the grid's samples a side, at most (the work bound: at most
+---(CELLS + 3)^2 samples per proof, each O(ring size)); a wider ring takes a
+---coarser pitch, which only makes the proof fail more often, never wrongly.
+Spells.RUSH_PROOF_CELLS = 40
 
 ---S271 fix round: a SOUND proof that `absorber_id` has no legal Rush landing
 ---point against `defender_id` -- true only when certain, false whenever unsure:
@@ -8356,6 +8381,12 @@ function Spells._rush_enclosed(absorber_id, defender_id)
             if ux then
                 local ru = Movement.to_tts(Movement.base_radius_of(u))
                 local d = math.sqrt((ux - cx) ^ 2 + (uz - cz) ^ 2)
+                -- S271 fix round 2: a mover that STARTS overlapping a base may
+                -- move away from it (movement.lua's S108 rule, and its
+                -- very-short-move shortcut skips the sweep): no proof then.
+                if d < ru + r + Movement.to_tts(0.01) then
+                    return false
+                end
                 if d - ru - r < 2 * r then
                     table.insert(ring, { x = ux, z = uz, r = ru, a = atan2(uz - cz, ux - cx) })
                 end
@@ -8363,6 +8394,7 @@ function Spells._rush_enclosed(absorber_id, defender_id)
         end
     end
     local n = #ring
+    Spells._proof_samples = 0
     if n < 3 then
         return false
     end
@@ -8404,7 +8436,15 @@ function Spells._rush_enclosed(absorber_id, defender_id)
     -- "no point is".
     local rd = math.max(Movement.base_radius_of(du), Movement.base_radius_of(du, 0))
     local need = Movement.to_tts(rd + Movement.base_radius_of(au) + Config.ENGAGEMENT_RANGE + 0.01)
-    local h = Movement.to_tts(Spells.RUSH_PROOF_PITCH)
+    local bx0, bx1, bz0, bz1 = math.huge, -math.huge, math.huge, -math.huge
+    for _, v in ipairs(ring) do
+        bx0, bx1 = math.min(bx0, v.x), math.max(bx1, v.x)
+        bz0, bz1 = math.min(bz0, v.z), math.max(bz1, v.z)
+    end
+    -- The grid: at most Spells.RUSH_PROOF_CELLS samples a side (the pitch grows
+    -- on a wide ring -- the margins grow with it, so the proof only weakens).
+    local h =
+        math.max(Movement.to_tts(Spells.RUSH_PROOF_PITCH), math.max(bx1 - bx0, bz1 - bz0) / Spells.RUSH_PROOF_CELLS)
     local function seg_dist(px, pz, a, b)
         local ex, ez = b.x - a.x, b.z - a.z
         local len2 = ex * ex + ez * ez
@@ -8440,10 +8480,13 @@ function Spells._rush_enclosed(absorber_id, defender_id)
         minx, maxx = math.min(minx, v.x), math.max(maxx, v.x)
         minz, maxz = math.min(minz, v.z), math.max(maxz, v.z)
     end
+    local samples = 0
     local x = minx - h
     while x <= maxx + h do
         local z = minz - h
         while z <= maxz + h do
+            samples = samples + 1
+            Spells._proof_samples = samples
             local free = true
             for _, v in ipairs(ring) do
                 if math.sqrt((x - v.x) ^ 2 + (z - v.z) ^ 2) < v.r + r - h then

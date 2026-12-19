@@ -5381,6 +5381,34 @@ do
     ---(Events.fire_pipeline "on_damage_about_to_be_dealt": the payload's amount just before and after that one
     ---handler runs), one line per prevention that took something: "[prevent] Resonant Guard prevented 4 of 9 damage to
     ---M9". `sink(text, target_uid)` takes the line (the console's log; the mod's journal).
+    ---S270 second fix round: the pending damage's own facts, recorded as each Combat.apply_damage begins (before its
+    ---damage_about_to_be_dealt window can open): its source, dealer and the attack result the pipeline itself reads
+    ---(source_context.attack_result: Phasing's test, effects/templates.lua; every attack path sets it: actions.lua,
+    ---skills.lua, legacies.lua, combat.lua's retaliation). One record per target, replaced by the next damage to it,
+    ---so a window always reads its own damage's. Read by AB.pending_attack_opts. Once per module.
+    AB._pending_dmg = AB._pending_dmg or {}
+    function AB.install_damage_context_hook()
+        if AB._dmgctx_hooked or not (Combat and Combat.apply_damage) then
+            return
+        end
+        AB._dmgctx_hooked = true
+        local real = Combat.apply_damage
+        Combat.apply_damage = function(tid, amount, context, ...)
+            if type(tid) == "string" then
+                local c = type(context) == "table" and context or {}
+                local sc = type(c.source_context) == "table" and c.source_context or {}
+                AB._pending_dmg[tid] = {
+                    source = c.source,
+                    attacker = c.source_unit_id,
+                    result_type = type(sc.attack_result) == "string" and sc.attack_result or nil,
+                    round = State and State.round,
+                    epoch = State and State._game_epoch,
+                }
+            end
+            return real(tid, amount, context, ...)
+        end
+    end
+
     function AB.install_prevent_log(sink)
         if AB._prevent_hooked or not (Events and Events.fire_pipeline and Events._fire_order) then
             return
@@ -5582,6 +5610,7 @@ do
             return ok, why
         end
         AB.install_prevent_log(AB.log_line)
+        AB.install_damage_context_hook()
         if Events and Events.fire then
             local real_fire = Events.fire
             Events.fire = function(name, data, ...)
@@ -16094,8 +16123,8 @@ do
     ---S174 (LD3-4): `extra`, records read as armed after the armed ones (a swift's would-be record, the same shape).
     ---S270: the facts of the attack whose damage a pre-damage window is about (the window's context names no result):
     ---Relentless from the window (combat.lua pre_window_context.relentless), the result type from the hit window's
-    ---own result or, for an attack's damage, the engine's last on_attack_result between that attacker and target
-    ---(AB._last_result, recorded by the attack watch). { result_type, relentless }.
+    ---own result or, for an attack's damage, that damage's own source_context.attack_result (AB._pending_dmg, recorded
+    ---as its apply_damage began). { result_type, relentless }.
     function AB.pending_attack_opts(tgt, tc, res, attacker)
         local o = { relentless = (type(tc) == "table" and tc.relentless) and true or nil }
         -- S270 fix round: a window whose context does not carry it (the hit window): the engine's own test
@@ -16107,16 +16136,19 @@ do
         if type(res) == "table" and type(res.result_type) == "string" then
             o.result_type = res.result_type
         elseif type(tc) == "table" and tc.source == "attack" then
-            local lr = AB._last_result
+            -- S270 second fix round: the pending damage's OWN result (its source_context.attack_result, recorded as
+            -- its apply_damage began: AB.install_damage_context_hook), only when the record is that damage's (same
+            -- source, dealer, round and game); else unknown, and an unknown result applies no Phasing (never less
+            -- than the engine could deal)
+            local pd = AB._pending_dmg[tgt]
             if
-                type(lr) == "table"
-                and lr.target == tgt
-                and lr.attacker == tc.source_unit_id
-                and lr.epoch == State._game_epoch
-                and lr.round == State.round
-                and not lr.spent
+                type(pd) == "table"
+                and pd.source == "attack"
+                and pd.attacker == tc.source_unit_id
+                and pd.round == State.round
+                and pd.epoch == State._game_epoch
             then
-                o.result_type = lr.result_type
+                o.result_type = pd.result_type
             end
         end
         return o
@@ -23996,7 +24028,18 @@ do
         -- absorber's health goes on to the target)
         local abs = AB.protection_absorbers(t)
         local absorbed_kill, absorbed_kill_p = nil, nil
-        if #abs > 0 and #order > 0 then
+        -- S270 second fix round: the steps whose attacker is Relentless (Protection is skipped for its damage); with
+        -- every step Relentless, nothing can be absorbed and the line is not printed
+        local rel_steps, all_rel = {}, #order > 0
+        for _, c in ipairs(order) do
+            local okrl, rl = pcall(Combat.is_relentless, c.uid, t)
+            if okrl and rl then
+                rel_steps[#rel_steps + 1] = AB.code(c.uid)
+            else
+                all_rel = false
+            end
+        end
+        if #abs > 0 and #order > 0 and not all_rel then
             local per, pool, names = 0, 0, {}
             for _, a in ipairs(abs) do
                 per, pool = per + a.level, pool + a.hp
@@ -24017,6 +24060,12 @@ do
                 AB.code(t),
                 AB.pct_vs(pa, order[#order].cum)
             )
+            if #rel_steps > 0 then
+                lines[#lines] = lines[#lines]
+                    .. " ("
+                    .. table.concat(rel_steps, ", ")
+                    .. " Relentless: its damage is never absorbed)"
+            end
             absorbed_kill = r1(pa)
             absorbed_kill_p = pa
         end
@@ -29460,6 +29509,8 @@ do
     ---registered again when the handler table is new (a new game restores the pristine set).
     AV.ATTACK_WATCH_SOURCE = "agent_view_attack_watch"
     function AV.attack_watch_ensure()
+        -- S270 second fix round: the pending damage's own facts (once per module; every view build passes here)
+        pcall(AV.install_damage_context_hook)
         if not (Events and Events.on and Events._handlers) or J.atk_handlers == Events._handlers then
             return
         end
@@ -29554,21 +29605,12 @@ do
         return rec
     end
 
-    ---S270 fix round: the attack result record (see attack_watch_ensure). `seq` numbers the records.
+    ---S270 fix round: the first attack result after a Fang of the Damned use (see attack_watch_ensure).
     function AV.note_attack_result(p)
         if not (type(p) == "table" and type(p.result) == "table" and type(p.result.result_type) == "string") then
             return
         end
-        local seq = ((type(AV._last_result) == "table" and tonumber(AV._last_result.seq)) or 0) + 1
         local rt = p.result.result_type
-        AV._last_result = {
-            seq = seq,
-            attacker = p.attacker_id,
-            target = p.target_id or p.defender_id,
-            result_type = rt,
-            round = State.round,
-            epoch = State._game_epoch,
-        }
         local act = State.current_activation
         local fa = AV._fang_attack
         if
@@ -29592,11 +29634,6 @@ do
     end
 
     function H.on_damage_about_to_be_dealt(p)
-        -- S270 fix round: the attack result record is spent by the damage it stood for
-        local lr = AV._last_result
-        if type(p) == "table" and type(lr) == "table" and lr.target == p.target_id then
-            lr.spent = true
-        end
         if type(p) == "table" and type(p.target_id) == "string" then
             -- S190 (live11 #40 / #66): the health before the damage, for the line's first figure
             local tu = State.units and State.units[p.target_id]
@@ -29920,6 +29957,8 @@ do
         AV.install_prevent_log(function(text, tid)
             AV.journal_note(owner_of(tid), "result", text)
         end)
+        -- S270 second fix round: the pending damage's own attack result, for the pre-damage window's net
+        AV.install_damage_context_hook()
         -- fix round 11b (A9): one wrapper per resolve function, whatever number of modules was loaded: the wrapper is
         -- marked on the UI_Decision table (a module reload finds it there) and calls the module loaded NOW (the
         -- global AgentView), so a reload neither stacks a wrapper nor observes an answer twice; a ui.lua reload (a

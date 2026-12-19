@@ -53,7 +53,7 @@ under 500 characters.
 
 | name | kind | group | tier | priority | per round / game | precondition | line | reads | why |
 |---|---|---|---|---|---|---|---|---|---|
-| proxy_attack | play | seeker | decision | 92 | 2 / 4 | BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit Master) for the active unit or one that has not activated. | NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2 | me.best_shots / me.gains rows skill/through/n/kill, units exhausted/active | Spirit Master, the deck's main damage, went unused while a Spirit stood in melee. |
+| proxy_attack | play | seeker | decision | 92 | 2 / 4 | BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit Master) for the active unit or one that has not activated; or me.spirit_master says one move of the master brings an engaged Spirit within reach. | NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2 | me.best_shots / me.gains rows skill/through/n/kill/mean/worth/via; me.spirit_master rows master/spirit/rim/within/one_move; units exhausted/active/engaged/engaged_with | Spirit Master, the deck's main damage, went unused while a Spirit stood in melee. |
 | pact_line | play | seeker | decision | 88 | 1 / 3 | A payable channel that defeats an own non-Seeker ally and an engaged enemy of its rank or lower (Pact of Demise), where the enemy carries a relic or the ally is a Spirit with Last Wail. | NOTE (play): Pact of Demise (2) on M3 and E4 (engaged): both defeated; you +3, the enemy +3; E4 carries a relic: the enemy -10, a husk at (x,z) where it stood; net +10 for you; M3 acts once first (Last Wail) | me.hand/echo/legacy, units engaged/traits/defeat/carrier/x/z (engaged_with when sent), race carriers, best shots, card text | Removal of a relic carrier swings about 20 mastery; the deck's Pact sat in hand. |
 | heal_burst | play | seeker | decision | 86 | 1 / 3 | Essence Burst, a payable heal spell, and a wounded own unit engaged with an enemy whose health is at or below the spell's cost. | NOTE (play): Somber Surrender (3) heals M3 (hp 4/10), engaged with E2: Essence Burst then deals 3 to one of them, which defeats E2 (hp 3, +4) (before its reductions); 1 from M4 (10 -> 9) first | me.legacy/hand/echo, units hp/engaged/x/z (engaged_with when sent), card tags and text | The heal-as-damage finisher was not seen by pilots who called it the deck's most reliable kill. |
 | low_health | risk | general | decision | 100 | 2 / 12 | A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that needs no attack roll still to come, reachable in a discard or on the table. | LOW HEALTH: carrier M2 at 4/10; the enemy can still deal damage without an attack roll (counts and names) | units hp/max_hp/carrier/seeker; `deck enemy` piles; card tags | Carriers and Seekers at low health died to spells that needed no roll. |
@@ -157,11 +157,17 @@ the lines shown this game), `hints_by_kind` (risk, play), `hints_total`, and `tr
 times it raised; also in each row of `agent_trail.jsonl` once non-zero). A hint that shows 0 over a set of games
 either has nothing to see or is broken: `trigger_failures` tells which.
 
-## Facts the view does not send yet
+## The view facts the plays read
 
-- `engaged_with` on each unit row (the enemy codes it is engaged with, from `Engagement.is_engaged_with`):
-  `heal_burst` and `pact_line` read it; without it they take the engaged enemies within 2" centre to centre and say
+- `me.best_shots` / `me.gains` rows (`skill`, `through`, `n`, `kill`, `kill_unabsorbed`, `absorbers`, `mean`,
+  `worth`, `via`): `proxy_attack`'s attack in reach, with the figures BEST SHOTS itself shows (never recomputed).
+- `me.spirit_master` rows (`master`, `spirit`, `rim`, `loe`, `within`, `one_move`; the engine's own within-6"-with-
+  line-of-effect verdict): `proxy_attack`'s line for a Spirit one move of its master away.
+- `engaged_with` on each unit row (the codes it is engaged with; absent when not engaged): `heal_burst` and
+  `pact_line`; an older view without it falls back to the engaged enemies within 2" centre to centre and says
   "engaged by distance".
+- The `defeat` words of each unit row (who its defeat feeds): a unit the seat only controls (Entrap the Mind) is
+  never "your" ally or loss in any hint.
 
 ## Measured
 

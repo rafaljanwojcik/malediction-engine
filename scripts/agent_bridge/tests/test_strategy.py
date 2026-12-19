@@ -1418,6 +1418,165 @@ class TestAuditAndRecord(On):
         self.assertNotIn("hints", rows[1], "said once")
 
 
+class TestSecondFixRound(On):
+    """The second verifier's uncovered mutations, the plays' ownership, the Lua's me.spirit_master and engaged_with."""
+
+    burst_view = TestReviewFixes.burst_view
+    pact_view = TestReviewFixes.pact_view
+
+    def carrier_menu_view(self):
+        # two low units (two LOW HEALTH facts, 100) and an own carrier's menu with a move (husk_lands, 90)
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        v["units"].append({"id": "M2", "card": "Knight", "mine": True, "hp": 4, "max_hp": 12, "x": 3, "z": 3,
+                           "seeker": True})  # fmt: skip
+        v["race"] = {"me": {"carriers": []}, "opp": {"carriers": [
+            {"target": "M1", "by": ["E1"], "text": "M1 carrier: if it falls, a husk at (1,1): enemy claim NOT denied"}]}}  # fmt: skip
+        return v
+
+    def three_risks(self, queue):
+        self.only("low_health", "husk_lands")
+        return self.core(queue, self.carrier_menu_view(), query_reply={"deck": TestLowHealth.PILES})
+
+    def test_a_pending_fact_waits_through_a_prompt_its_hint_does_not_judge(self):
+        swift = prompt(2, "swift_reaction", [{"code": "1", "label": "pass"}])
+        c = self.three_risks([menu(1), swift])
+        first = hint_lines(c.wait_for_turn(1))
+        self.assertTrue(all(x.startswith("LOW HEALTH: ") for x in first) and len(first) == 2)
+        c.adapter.queue.pop(0)
+        second = hint_lines(c.wait_for_turn(1))
+        self.assertEqual(len(second), 1)
+        self.assertIn("M1 carries a relic", second[0], "husk_lands, not judged at a reaction prompt, still waits")
+
+    def test_a_re_pair_carries_the_pending_facts_and_the_kind_counts(self):
+        from session import carry_numbering
+
+        old = self.three_risks([menu(1)])
+        old.adapter.game_id = "g1"
+        self.assertEqual(len(hint_lines(old.wait_for_turn(1))), 2)
+        new = self.core([prompt(2, "swift_reaction", [{"code": "1", "label": "pass"}])], self.carrier_menu_view(),
+                        game_id="g1", query_reply={"deck": TestLowHealth.PILES})  # fmt: skip
+        carry_numbering(old, new)
+        got = hint_lines(new.wait_for_turn(1))
+        self.assertEqual(len(got), 1, "the pending husk_lands fact goes with the game")
+        self.assertIn("M1 carries a relic", got[0])
+        self.assertEqual(new.summary()["hints_by_kind"], {"risk": 3, "play": 0})
+
+    def test_the_per_kind_game_cap_survives_a_re_pair(self):
+        from session import carry_numbering
+
+        self.only("one_defeat_to_40", "lone_engager")
+        v = TestHintEngine.busy_view(self)
+        with mock.patch.object(C, "HINTS_PER_GAME", {"risk": 1, "play": 8}):
+            old = self.core([menu(1)], v, game_id="g1")
+            self.assertEqual(len(hint_lines(old.wait_for_turn(1))), 1)
+            new = self.core([menu(2)], copy.deepcopy(v), game_id="g1")
+            carry_numbering(old, new)
+            self.assertEqual(hint_lines(new.wait_for_turn(1)), [], "the game's one risk is spent")
+
+    def test_gains_absorbers_in_the_reply(self):
+        self.only()
+        v = view()
+        v["me"]["gains"] = [{"unit": "M1", "target": "E1", "kind": "melee", "n": 1, "via": "now", "kill": 20,
+                             "kill_unabsorbed": 45, "absorbers": ["E4"], "mean": 3, "worth": 4}]  # fmt: skip
+        t = self.core([menu(1)], v).wait_for_turn(1)
+        line = next(x for x in t.split("\n") if x.startswith("GAINS"))
+        self.assertIn("kill 20% while E4 absorbs (45% if not)", line)
+
+    def sm_view(self, **row):
+        v = view()
+        v["units"][0].update(seeker=True, skills="Soul Sacrifice, Spirit Master", spd=6)
+        v["units"].append({"id": "M2", "card": "Tragedy", "mine": True, "hp": 8, "max_hp": 8, "x": 12, "z": 1,
+                           "engaged": True, "engaged_with": ["E1"], "traits": ["basic", "Spirit"]})  # fmt: skip
+        f = {"spirit": "M2", "master": "M1", "rim": 8.2, "loe": True, "within": False, "one_move": True}
+        f.update(row)
+        v["me"]["spirit_master"] = [f]
+        return v
+
+    def test_proxy_attack_one_move_away_reads_me_spirit_master(self):
+        self.only("proxy_attack")
+        got = hint_lines(self.core([menu(1)], self.sm_view()).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE (play): one move of M1 brings M2 (Tragedy, engaged with E1) within Spirit Master's 6\" with "
+                "line of effect (8.2\" rim to rim now), with 1 AP left: one attack through M2 with M1's profile; M2 "
+                "makes the attack, so a retaliation answers M2, not M1"
+            ],
+        )
+        for row in ({"within": True}, {"one_move": False}):
+            self.assertEqual(hint_lines(self.core([menu(1)], self.sm_view(**row)).wait_for_turn(1)), [], row)
+        v = self.sm_view()
+        v["units"][0]["exhausted"] = True
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "the master has activated")
+        v = self.sm_view()
+        v["units"][-1]["engaged"] = False
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "the Spirit has no enemy in melee")
+
+    def test_proxy_attack_on_the_real_spirit_master_rows(self):
+        # the real captured view carries me.spirit_master (within: BEST SHOTS lists the attack; no one-move line)
+        r = REAL["spirit"]
+        rows = r["view"]["me"].get("spirit_master")
+        self.assertTrue(rows and all("within" in x and "one_move" in x for x in rows))
+        c = real_core(r, "proxy_attack")
+        got = [x for x in c._t.split("\n") if x.startswith(PREFIXES)]
+        self.assertTrue(got and all(" through " in x for x in got))
+        self.assertFalse(any("one move of" in x for x in got))
+
+    def test_plays_count_only_units_the_seat_owns(self):
+        # Entrap the Mind: an enemy unit this seat controls shows mine=true but its defeat words keep its owner
+        self.only("pact_line", "heal_burst")
+        v = self.pact_view()
+        v["units"][0]["defeat"] = "defeat: you +3"  # M1 is the enemy's, under this seat's control
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+        v = self.pact_view()
+        v["units"][1]["defeat"] = "defeat: enemy +3"  # E1 is this seat's own, under the enemy's control
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+        v = self.burst_view()
+        v["units"][0]["defeat"] = "defeat: you +3"
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "heal_burst: not an owned ally")
+
+    def test_pact_and_burst_read_engaged_with(self):
+        self.only("pact_line")
+        v = self.pact_view()
+        v["units"][0]["engaged_with"] = ["E1"]
+        v["units"][1]["engaged_with"] = ["M1"]
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertIn("on M1 and E1 (engaged): both defeated", got[0])
+        v["units"][1].update(x=30, z=30)  # far apart on the rows: the Lua pairs decide, not the distance
+        self.assertEqual(len(hint_lines(self.core([menu(1)], v).wait_for_turn(1))), 1)
+        v["units"][0]["engaged_with"] = []
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "not engaged with it")
+
+    def test_play_lines_are_facts_not_orders(self):
+        lines = []
+        for r in REAL.values():
+            for hint in ("proxy_attack", "pact_line", "heal_burst"):
+                lines += r["expect"][hint]
+        for v, h in ((self.pact_view(), "pact_line"), (self.burst_view(), "heal_burst"),
+                     (self.sm_view(), "proxy_attack")):  # fmt: skip
+            with mock.patch.dict(os.environ, {"AGENT_BRIDGE_HINTS_OFF": ",".join(n for n in C.HINTS if n != h)}):
+                lines += hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertTrue(lines)
+        for ln in lines:
+            for w in (" should ", " must ", " use ", "you can win", " best to ", " do it", " cast it"):
+                self.assertNotIn(w, ln.lower(), ln)
+
+    def test_plays_for_the_second_seat_on_real_views(self):
+        keys = [k for k in REAL if k.endswith("_p2")]
+        self.assertTrue(keys)
+        # the second seat's real Pact of Demise view: the Lua engaged_with pairs, no distance fallback
+        r = REAL["pact_line_p2"]
+        self.assertTrue(any("engaged_with" in u for u in r["view"]["units"]))
+        got = r["expect"]["pact_line"]
+        self.assertTrue(got and all("by distance" not in x for x in got))
+        for k in keys:
+            for hint in ("proxy_attack", "pact_line", "heal_burst"):
+                for ln in REAL[k]["expect"][hint]:
+                    # codes relative to the viewer: the attacker / the ally is the seat's own (M), the target an E
+                    self.assertRegex(ln, r"\bM\d+\b")
+
+
 class TestGoldens(unittest.TestCase):
     """The recorded replies (tests/fixtures/recorded_golden.json.xz) rendered for a GRIZA seat: with the switch off
     the goldens (they hold the general hints); with it on, the same replies less the card and the hint lines."""

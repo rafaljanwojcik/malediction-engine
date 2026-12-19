@@ -405,3 +405,28 @@ describe("S270 fix round: what a heal or a cost is named for", function()
         assert.is_nil(AV.relic_source("k", "cost", {}))
     end)
 end)
+
+describe("S270 second fix round: a heal larger than a relic's 5 is not the relic's", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("F7. journal: after a Fang hit whose own +5 did not come, an 8-point heal is not named Fang", function()
+        local AV = journal("player1")
+        card_unit("k", "player1", { 0, 1, 0 }, RAIDER, 6)
+        equip("k", FANG)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        activate("k")
+        AgentView.attack_watch_ensure()
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        local real = Combat.recover_health
+        Combat.recover_health = function() end -- the engine's own +5 suppressed for this case
+        Actions.use_fang("k", "e", "melee", function() end)
+        Combat.recover_health = real
+        assert.are.equal(3, State.units.k.health, "PRECONDITION: the 3 paid, no +5")
+        Combat.recover_health("k", 8)
+        local all = table.concat(AV.journal_events("player1"), " | ")
+        assert.truthy(all:find("3 -> 11 hp (healed 8)", 1, true), all)
+        assert.falsy(all:find("healed 8, Fang", 1, true), all)
+    end)
+end)

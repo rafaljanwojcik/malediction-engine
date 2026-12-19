@@ -231,6 +231,99 @@ describe("S271 -- Rush of Salvation: slot 1 refuses an ally only when no landing
         assert.is_true(dense_points("x", ctx()) > 0, "the inside point is a legal landing")
     end)
 
+    it("F1. fix round 2: an ally that STARTS overlapping a base gets no proof (it may move away from it)", function()
+        board()
+        box_in("x", "player2", "own")
+        Engagement.update()
+        assert.is_true(Spells._rush_enclosed("x", "def"), "fixture: boxed, no overlap: a proof")
+        -- own2 pushed into x's base (the illegal state a real game reached)
+        local x, _, z = Movement.xyz(State.units.x.position)
+        State.units.own2.position = { x, 1, z + 1.2 }
+        assert.is_false(Spells._rush_enclosed("x", "def"), "overlap: no proof")
+        assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", ctx()), "listed")
+    end)
+
+    it("F2. the interior margin: a ring whose free inside comes just within nearby is no proof", function()
+        -- review B0h: loosening the free test the wrong way (+h) turns this into a
+        -- (wrong) proof; at a coarse pitch the shift is large enough to show.
+        board()
+        ring6("x", "player1", 2.0, 30, nil)
+        local function at(z0)
+            State.units.x.position = { 0, 1, z0 }
+            for k = 0, 5 do
+                local a = math.rad(30 + 60 * k)
+                State.units["r" .. k].position = { 2.0 * math.cos(a), 1, z0 + 2.0 * math.sin(a) }
+            end
+            Engagement.update()
+        end
+        at(3.0)
+        assert.is_true(dense_points("x", ctx()) > 0, "fixture: a legal point exists")
+        local pitch = Spells.RUSH_PROOF_PITCH
+        for _, p in ipairs({ 0.1, 0.3, 0.5 }) do
+            Spells.RUSH_PROOF_PITCH = p
+            local ok, v = pcall(Spells._rush_enclosed, "x", "def")
+            Spells.RUSH_PROOF_PITCH = pitch
+            assert.is_true(ok)
+            assert.is_false(v, "pitch " .. p .. ": no proof")
+        end
+        at(3.3)
+        assert.is_true(Spells._rush_enclosed("x", "def"), "0.3 inch farther: a proof")
+    end)
+
+    it("F3. the gap margin: neighbours just closer than the base's width close the ring; just wider do not", function()
+        -- five of Red's units round x: neighbours 2 R sin 36 apart; the base is 1.5"
+        board()
+        State.units.x.position = { 0, 1, 9 }
+        local function ring5(R)
+            for k = 0, 4 do
+                local a = math.rad(72 * k)
+                State.units["f" .. k] = nil
+                card_unit("f" .. k, "player1", { R * math.cos(a), 1, 9 + R * math.sin(a) }, MASHR)
+            end
+            Engagement.update()
+        end
+        ring5(2.52) -- neighbours 2.96" apart: rims 1.46" < 1.5"
+        assert.is_true(Spells._rush_enclosed("x", "def"), "closed")
+        ring5(2.56) -- 3.01" apart: rims 1.51" > 1.5"
+        assert.is_false(Spells._rush_enclosed("x", "def"), "a base passes: no proof")
+    end)
+
+    it("F5. the work bound: a wide closed ring costs at most (CELLS + 3)^2 = 1849 grid samples", function()
+        board()
+        State.units.x.position = { 0, 1, 9 }
+        State.units.x.base_radius = 1.31 -- the live big-base radius
+        for k = 0, 7 do
+            local a = math.rad(45 * k)
+            card_unit("g" .. k, "player1", { 4.5 * math.cos(a), 1, 9 + 4.5 * math.sin(a) }, MASHR)
+        end
+        Engagement.update()
+        assert.is_true(Spells._rush_enclosed("x", "def"), "fixture: a wide ring, proved")
+        assert.is_true(Spells._proof_samples > 0 and Spells._proof_samples <= 1849, tostring(Spells._proof_samples))
+        card_unit("al", "player1", { 20, 1, 20 }, MASHR)
+        State.units.al.base_radius = 1.31
+        box_in("al", "player2", "abox")
+        assert.is_true(Spells._atc_no_room("al"), "fixture: boxed, no room (the whole grid is walked)")
+        assert.is_true(Spells._proof_samples > 0 and Spells._proof_samples <= 1849, tostring(Spells._proof_samples))
+    end)
+
+    it("F4. one slot build pays the probe once per ally (scan_cache)", function()
+        board()
+        State.players.player2.hand = { RUSH }
+        local def = Spells.DEFINITIONS[RUSH]
+        local synth = Phases._unit_slot_synth(RUSH, def, def.target_slots[1], 1, {}, {}, ctx(), "player2")
+        local calls = 0
+        local real = Spells._rush_landing_point
+        Spells._rush_landing_point = function(...)
+            calls = calls + 1
+            return real(...)
+        end
+        local a = Phases._get_valid_spell_targets("player2", synth)
+        local b = Phases._get_valid_spell_targets("player2", synth)
+        Spells._rush_landing_point = real
+        assert.are.equal(#a, #b)
+        assert.are.equal(1, calls, "x probed once across both scans")
+    end)
+
     it("R3. no ally with a point: the card is not offered in the attack_declared window", function()
         board()
         -- boxed by the ENEMY's units, which slot 1 never lists
@@ -300,6 +393,53 @@ describe("S271 -- Rush of Salvation: slot 1 refuses an ally only when no landing
         assert.is_nil(Spells._nearby_deploy_point("al"), "fixture: no room on the grid")
         assert.is_true(Spells._atc_no_room("al"), "the proof holds")
         assert.is_false(s2.candidate_filter("al"), "no room: not listed")
+    end)
+
+    it("A3. the free-room margin: a sliver of room between the bases is no proof", function()
+        -- review M7d: loosening the free test by +h turns this into a (wrong) proof
+        card_unit("al", "player1", { 0, 1, 0 }, MASHR)
+        for k = 0, 7 do
+            local a = k * math.pi / 4
+            card_unit("b" .. k, "player2", { 2.85 * math.cos(a), 1, 2.85 * math.sin(a) }, MASHR)
+        end
+        local dense = 0
+        for deg = 0, 359, 2 do
+            for g = 1.5, 2.55, 0.02 do
+                local a = math.rad(deg)
+                if Spells._answer_the_call_point_ok("al", { g * math.cos(a), 1, g * math.sin(a) }) then
+                    dense = dense + 1
+                end
+            end
+        end
+        assert.is_true(dense > 0, "fixture: room exists")
+        assert.is_false(Spells._atc_no_room("al"))
+    end)
+
+    it("A4. the reach: room only at the OUTER edge of reinforcement range is no proof", function()
+        -- review M7c: a reach of one radius (not two) misses this room
+        card_unit("al", "player1", { 0, 1, 0 }, MASHR)
+        card_unit("p1", "player2", { 1.3, 1, 1.3 }, MASHR)
+        card_unit("p2", "player2", { 1.3, 1, -1.3 }, MASHR)
+        for k = 1, 7 do
+            local a = math.rad(45 * k)
+            card_unit("q" .. k, "player2", { 2.4 * math.cos(a), 1, 2.4 * math.sin(a) }, MASHR)
+        end
+        local inner, outer = 0, 0
+        for deg = 0, 359, 2 do
+            for g = 1.5, 2.55, 0.02 do
+                local a = math.rad(deg)
+                if Spells._answer_the_call_point_ok("al", { g * math.cos(a), 1, g * math.sin(a) }) then
+                    if g < 2.0 then
+                        inner = inner + 1
+                    else
+                        outer = outer + 1
+                    end
+                end
+            end
+        end
+        assert.are.equal(0, inner, "fixture: no room near the ally")
+        assert.is_true(outer > 0, "fixture: room at the outer edge")
+        assert.is_false(Spells._atc_no_room("al"))
     end)
 
     it("A2. review item 7: room that lies off the 32-point grid still lists the ally", function()

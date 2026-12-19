@@ -1155,10 +1155,12 @@ HINTS = {
         Hint(
             "proxy_attack", "seeker", "decision", 92, 2, 4,
             "BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit "
-            "Master) for the active unit or one that has not activated.",
+            "Master) for the active unit or one that has not activated; or me.spirit_master says one move of the "
+            "master brings an engaged Spirit within reach.",
             "NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, "
             "mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2",
-            "me.best_shots / me.gains rows skill/through/n/kill, units exhausted/active",
+            "me.best_shots / me.gains rows skill/through/n/kill/mean/worth/via; me.spirit_master rows "
+            "master/spirit/rim/within/one_move; units exhausted/active/engaged/engaged_with",
             "Spirit Master, the deck's main damage, went unused while a Spirit stood in melee.",
             "play",
         ),
@@ -4270,6 +4272,13 @@ class Core:
             if isinstance(u, dict) and (u.get("mine") or str(u.get("id", "")).startswith("M"))
         ]
 
+    @classmethod
+    def _owned(cls, u: dict) -> bool:
+        """The unit's TRUE owner is this seat: its defeat feeds the enemy ("enemy +N"; a unit under Entrap the Mind
+        shows mine=true but keeps its owner's words, "you +N"). A row with no defeat words counts as its side's."""
+        w = cls._worth(u)
+        return w is None or w[0] == "enemy"
+
     @staticmethod
     def _enemy_units(v: dict) -> list:
         return [
@@ -4746,6 +4755,28 @@ class Core:
                     + f"; {via} makes the attack, so a retaliation answers {via}, not {uid}",
                 )
             )
+        # one step away: the Lua side's me.spirit_master rows (AB.proxy_skill_rows: the engine's own within-6"-with-
+        # line-of-effect verdict, APSkills.spirit_proxy_ok, and whether one move of the master makes it, with 1 AP
+        # left), for an engaged Spirit the master is not yet in reach of (a row BEST SHOTS cannot list yet)
+        for f in me.get("spirit_master") or []:
+            if not isinstance(f, dict) or f.get("within") or not f.get("one_move"):
+                continue
+            mid, sid = str(f.get("master")), str(f.get("spirit"))
+            m_, sp = units.get(mid), units.get(sid)
+            if not m_ or not sp or (m_.get("exhausted") and not m_.get("active")) or not sp.get("engaged"):
+                continue
+            foes = sp.get("engaged_with")
+            out.append(
+                (
+                    (mid, sid, "move"),
+                    None,
+                    f'NOTE (play): one move of {mid} brings {sid} ({sp.get("card")}, engaged'
+                    + (f" with {_join(foes)}" if foes else "")
+                    + f') within Spirit Master\'s 6" with line of effect ({_num(f.get("rim"))}" rim to rim now), with 1 '
+                    f"AP left: one attack through {sid} with {mid}'s profile; {sid} makes the attack, so a retaliation "
+                    f"answers {sid}, not {mid}",
+                )
+            )
         return out
 
     def _hint_heal_burst(self, d: dict, v: dict) -> list | None:
@@ -4788,7 +4819,7 @@ class Core:
             needs_other = "Another ally recovers" in card_text_of(name)
             for uid, enemies in sorted(pairs.items()):
                 u = rows.get(uid)
-                if not u or not enemies or not (0 < (u.get("hp") or 0) < (u.get("max_hp") or 0)):
+                if not u or not self._owned(u) or not enemies or not (0 < (u.get("hp") or 0) < (u.get("max_hp") or 0)):
                     continue
                 dead = [e for e in enemies if 0 < (e.get("hp") or 0) <= cost]
                 if not dead:
@@ -4796,7 +4827,7 @@ class Core:
                 src = ""
                 if needs_other:
                     others = sorted(
-                        (x for x in own if str(x.get("id")) != uid and (x.get("hp") or 0) > 1),
+                        (x for x in own if str(x.get("id")) != uid and (x.get("hp") or 0) > 1 and self._owned(x)),
                         key=lambda x: -(x.get("hp") or 0),
                     )
                     if not others:
@@ -4857,10 +4888,12 @@ class Core:
         name, cost = cards[0]
         for uid, enemies in sorted(pairs.items()):
             x = rows.get(uid)
-            if not x or x.get("seeker"):
+            if not x or x.get("seeker") or not self._owned(x):  # an ally the seat OWNS (not one it only controls)
                 continue
             spirit = "Spirit" in (x.get("traits") or []) and wail
             for e in enemies:
+                if (w_ := self._worth(e)) and w_[0] == "enemy":
+                    continue  # a unit of this seat's under the enemy's control is no enemy of it
                 rx, re_ = self._rank(x), self._rank(e)
                 if rx is None or re_ is None or re_ > rx:
                     continue
