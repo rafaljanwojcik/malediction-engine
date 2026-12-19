@@ -1436,6 +1436,11 @@ end
 ---    and on_unit_defeated / the enemy_defeated window fire. A prompt raised
 ---    there suspends the chain; `after` runs when it completes, and
 ---    reenter_from_state's busy-slot guard keeps it to one prompt.
+---  * unflagged at any HP carrying `_last_wail_offered` (S268): a unit defeated
+---    standing whose Last Wail offer was pending -- the same ordinary defeat.
+---    What the lost continuation would have done after it is lost too (Pact of
+---    Demise's second defeat, Gift of Flesh's half-mastery / echo split: the
+---    ordinary defeat pays the full mastery).
 ---Kill credit is lost either way (`killer_id = nil`; owner ruling D4: the killer
 ---is a closure local of the caller). Stated limitation: a save landing while
 ---the chain is suspended on such a prompt skips this record's B notice; the
@@ -1444,7 +1449,15 @@ end
 local function _sweep(after)
     local ids = {}
     for uid, u in pairs(State.units or {}) do
-        if type(u) == "table" and (u._defeating == true or (type(u.health) == "number" and u.health <= 0)) then
+        -- S268: `_last_wail_offered` -- a Last Wail offer (or the spirit's
+        -- action) was under way for a unit defeated STANDING (Pact of Demise,
+        -- Gift of Flesh): lost with the VM, its defeat is finished here as an
+        -- ordinary one, never left on the board (the mark keeps the offer from
+        -- being asked again, S68 Q5).
+        if
+            type(u) == "table"
+            and (u._defeating == true or u._last_wail_offered == true or (type(u.health) == "number" and u.health <= 0))
+        then
             table.insert(ids, uid)
         end
     end

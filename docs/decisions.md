@@ -17,6 +17,22 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Deadly Bargain's Spirit costs its echo.** Owner, 2026-12-18. The card says "You may play one Spirit unit";
+  cards that are free say "without spending echo" (Echo of Sarstan, Necromancy), and "play" already charges on
+  Answer the Call and Dimension Breach. The FAQ has no entry on the card. The slot offers only Spirits the seat can
+  pay for after the spell itself, and it may take the unit the same cast returned from the discard. Closes R-17.
+- **Echo of Sarstan plays the revealed spell even when it is a channel in the enemy's activation.** Owner,
+  2026-12-18 ("it's played anyway"). The card's own "Play the revealed spell" overrides the timing rule for that
+  one cast, through the one-cast extra-channel grant (RB p14), so in the caster's own activation it does not count
+  against the one-channel limit either. A channel with no legal target stays in hand. Channels from hand keep the
+  normal timing.
+- **Dash gained during a unit's activation gives its free move in that activation.** Owner, 2026-12-18. Once per
+  activation: a unit that used its Dash, lost the source and regained it gets no second move. This includes Dash
+  granted until the end of the activation (Necrophage, Soul Tethering).
+- **Last Wail is offered on every defeat of a Spirit, whatever the source.** Card text ("Whenever a Spirit ally you
+  own is defeated, before removing it from the battlefield"): attacks, spell damage, and defeats without damage
+  (Pact of Demise, Gift of Flesh). A banish or a return to hand is not a defeat. A Spirit defeated while standing
+  acts at its current health.
 - **Terrain placement ends early only by agreement** (rules §3.2: "If both players agree a piece won't fit, terrain
   placement ends early"). Owner, 2026-12-13, after a Hard agent seat skipped after its second piece and sat out
   while the human placed four: "follow the rulebook". A skip is a proposal: the other seat confirms with its own

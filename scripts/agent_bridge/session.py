@@ -602,9 +602,21 @@ class Session:
             raise job.exc
         return note + (job.out or "")
 
+    def _note_seeker(self) -> None:
+        """S267 (L): a TTS mod game starts with no Seeker known (`my_seeker` None): the first view names it (the Lua
+        side's `me.seeker_key`, read by Core._view_lines), so `handbook` gives that Seeker's deck guide."""
+        sk = getattr(self.core, "my_seeker", None) if self.core is not None else None
+        if not sk:
+            return
+        # S269: in a mod game (a TTS link: `mod_port`) the view's Seeker wins whenever it differs: a new game in the
+        # same connection gets its own guide; a console game keeps the Seeker its start_game named
+        if not self.cfg.get("my_seeker") or (self.cfg.get("mod_port") is not None and sk != self.cfg["my_seeker"]):
+            self.cfg["my_seeker"] = sk
+
     def _run(self, job: _Job) -> None:
         try:
             job.out = self._locked_call(job.fn, job.args, job.t_wall)
+            self._note_seeker()
         except BaseException as e:  # handed to the caller (or owed as an error line)
             job.exc = e
         finally:
@@ -734,6 +746,7 @@ class Session:
         if fn == "handbook":
             from core import handbook_text
 
+            self._note_seeker()
             text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"))
             return with_why(text) if self.record_why else text
         if fn == "rules":

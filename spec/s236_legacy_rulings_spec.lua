@@ -553,10 +553,13 @@ describe("S236 D -- the agent may read the enemy's STANDARD deck list, never an 
         assert.truthy(r.text:find("2x Unmake", 1, true), r.text)
         State.players.player2.standard_list = nil
         r = AV.query({ op = "deck", side = "enemy" })
-        assert.truthy(r.error and r.error:find("no enemy deck list", 1, true), AV.json(r))
+        -- S265: an imported deck's list is unknown (its public piles are still answered)
+        assert.is_false(r.standard, AV.json(r))
+        assert.truthy(r.text:find("its deck list is unknown", 1, true), r.text)
         -- never the own seat's list through the enemy query
         State.players.player1.standard_list = { CORPSE }
         r = AV.query({ op = "deck", side = "enemy" })
-        assert.is_truthy(r.error)
+        assert.is_false(r.standard, AV.json(r))
+        assert.are.same({}, r.cards)
     end)
 end)

@@ -22,6 +22,55 @@ Combat._lethal_caster = {}
 ---guard; not saved: a reload loses the prompt and the unit is defeated again).
 Combat._heart_asking = {}
 
+---S266: unit ids whose `on_before_defeat` drain is open (Last Wail's offer and
+---the spirit's action), a re-entry guard like `_heart_asking`; and unit ids whose
+---drain has finished, so the re-entered defeat does not fire it a second time.
+---Neither is saved (the drain is a closure a reload loses anyway).
+Combat._pre_defeat_asking = {}
+Combat._before_defeat_done = {}
+
+---S266: "before removing it from the battlefield" -- the one door for an effect
+---that acts when a unit IS DEFEATED but before anything of the defeat happens
+---(Last Wail: legacies.lua). Fires `on_before_defeat` with a continuations
+---channel; when a handler queued something, the drain runs it and then calls
+---`proceed` once, and this returns true. With nothing queued it returns false
+---and `proceed` is NOT called (the caller goes on inline).
+---Every defeat that can wait reaches this: Combat.process_defeat's async arm
+---(which covers every spell, swift, skill and attack defeat that passes an
+---on_complete) and Gift of Flesh (its own defeat, spells.lua).
+---@param unit_id string
+---@param killer_id string|nil
+---@param proceed fun()
+---@return boolean asked
+function Combat.offer_before_defeat(unit_id, killer_id, proceed)
+    local unit = State.units[unit_id]
+    if not unit or Combat._before_defeat_done[unit_id] or Combat._pre_defeat_asking[unit_id] then
+        return false
+    end
+    local payload = {
+        unit_id = unit_id,
+        killer_id = killer_id,
+        owner = unit.owner,
+        card_name = unit.card_name,
+        continuations = {},
+    }
+    Events.fire("on_before_defeat", payload)
+    if #payload.continuations == 0 then
+        return false
+    end
+    Combat._pre_defeat_asking[unit_id] = true
+    Events.drain_continuations(payload.continuations, function()
+        Combat._pre_defeat_asking[unit_id] = nil
+        -- Only while the unit is still there: a unit removed meanwhile (a
+        -- retaliation finished it some other way) leaves no stale mark.
+        if State.units[unit_id] then
+            Combat._before_defeat_done[unit_id] = true
+        end
+        proceed()
+    end, "on_before_defeat")
+    return true
+end
+
 ---S236: the seat that cast the spell dealing `context`'s damage: the caster a
 ---payload names (Retribution: `source_context.caster`), else the resolving
 ---spell frame's seat (the frame _record_spell_effect wrote to). nil for damage
@@ -3045,7 +3094,10 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- without bound — a latent stack overflow that the pre-async bare-loop path
     -- shared. The unit is already on its way out, so swallow the re-entry while
     -- still keeping the caller's chain alive.
-    if unit._defeating or Combat._heart_asking[unit_id] then
+    -- S266: `_pre_defeat_asking` -- the unit's own on_before_defeat drain is
+    -- open (Last Wail: the spirit is acting); a second defeat of it meanwhile
+    -- is swallowed, the re-entry after the drain defeats it once.
+    if unit._defeating or Combat._heart_asking[unit_id] or Combat._pre_defeat_asking[unit_id] then
         if on_complete then
             on_complete()
         end
@@ -3078,6 +3130,22 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
             return
         end
     end
+
+    -- S266: the on_before_defeat door (Combat.offer_before_defeat) -- Last
+    -- Wail's "before removing it from the battlefield", for every defeat on
+    -- the async arm. The sync arm (no on_complete) has no tail to wait for a
+    -- prompt; a reload settle never re-asks (S68 Q5). Re-entered once the
+    -- drain finishes; `_before_defeat_done` stops a second fire and is cleared
+    -- below, once `_defeating` takes over.
+    if on_complete and not reload_settle then
+        local asked = Combat.offer_before_defeat(unit_id, killer_id, function()
+            Combat.process_defeat(unit_id, killer_id, on_complete, opts)
+        end)
+        if asked then
+            return
+        end
+    end
+    Combat._before_defeat_done[unit_id] = nil
     unit._defeating = true
 
     -- S220: Everlasting Heart -- decided once, when the defeat starts (the unit
@@ -4490,4 +4558,7 @@ function Combat.reset()
     Combat._penance = {}
     -- S257: a Heart / Reaper's Edge choice in flight belongs to one scenario.
     Combat._heart_asking = {}
+    -- S266: an on_before_defeat drain in flight belongs to one scenario.
+    Combat._pre_defeat_asking = {}
+    Combat._before_defeat_done = {}
 end

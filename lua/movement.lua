@@ -66,7 +66,12 @@ end
 ---@param unit_b string
 ---@param from_b table
 ---@param to_b table
-function Movement.fire_swap_moves(unit_a, from_a, to_a, unit_b, from_b, to_b)
+---@param continuations table|nil S268: a list the caller DRAINS after this
+---       returns (Events.drain_continuations) -- both events carry it, so the
+---       Hazardous tick queues its async arm there (a lethal tick's defeat,
+---       Last Wail's offer included, completes before the caller goes on).
+---       nil: the synchronous shape, as before.
+function Movement.fire_swap_moves(unit_a, from_a, to_a, unit_b, from_b, to_b, continuations)
     for _, m in ipairs({ { unit_a, from_a, to_a }, { unit_b, from_b, to_b } }) do
         if State.units[m[1]] then
             Events.fire("on_move_resolved", {
@@ -76,6 +81,7 @@ function Movement.fire_swap_moves(unit_a, from_a, to_a, unit_b, from_b, to_b)
                 forced = true,
                 force_type = "swap",
                 traversal = "none",
+                continuations = continuations,
             })
         end
     end
@@ -5835,8 +5841,10 @@ end
 ---@param puller_id string|nil S69 S2b: the unit doing a PULL, carried on the
 ---       payload with whether the two were engaged BEFORE the slide (see
 ---       Movement.force_pull). nil for a push and for an anonymous pull.
+---@param continuations table|nil S268: `opts.continuations` of the caller --
+---       carried on the payload; the caller drains it after the call returns.
 ---@return table
-local function _commit_forced_move(unit, unit_id, stop, kind, requested_inches, puller_id)
+local function _commit_forced_move(unit, unit_id, stop, kind, requested_inches, puller_id, continuations)
     local label = Movement.forced_blocker_label(stop)
     local verb = (kind == "pull") and "pulled" or "pushed"
     local name = unit.card_name or unit_id
@@ -5916,6 +5924,8 @@ local function _commit_forced_move(unit, unit_id, stop, kind, requested_inches, 
         stopped_kind = stop.blocker_kind,
         puller_id = puller_id,
         was_engaged_with_puller = was_engaged_with_puller,
+        -- S268: the caller's queue (nil = the synchronous forced shape).
+        continuations = continuations,
     })
 
     result.moved = true
@@ -5971,7 +5981,12 @@ end
 ---@param distance_inches number Push distance in game inches
 ---@param opts table|nil S205: `{ by = <seat key or unit id> }` -- whose effect
 --- pushes (Heavy ignores an enemy's: `{ moved = false, heavy = true,
---- moved_inches = 0 }`, nothing written, no event).
+--- moved_inches = 0 }`, nothing written, no event). S268:
+--- `opts.continuations` -- a list the CALLER drains once this returns
+--- (Events.drain_continuations); on_move_resolved carries it, so a Hazardous
+--- tick / Trapjaw bite queues its async arm there and a lethal one's defeat
+--- (Last Wail's offer included) completes before the caller goes on. Same for
+--- force_pull and teleport_unit. Omitted: the synchronous shape (register D-5).
 ---@return table {moved=bool, new_position=table|nil, requested_inches, moved_inches, stopped_by, stopped_kind, heavy}
 function Movement.force_push(unit_id, away_from_pos, distance_inches, opts)
     local unit = State.units[unit_id]
@@ -5993,7 +6008,7 @@ function Movement.force_push(unit_id, away_from_pos, distance_inches, opts)
     end
 
     local stop = Movement.forced_move_stop(unit_id, dx, dz, distance_inches)
-    return _commit_forced_move(unit, unit_id, stop, "push", distance_inches)
+    return _commit_forced_move(unit, unit_id, stop, "push", distance_inches, nil, opts and opts.continuations or nil)
 end
 
 ---Pull a unit toward a point by UP TO a distance (game inches). Won't
@@ -6046,7 +6061,15 @@ function Movement.force_pull(unit_id, toward_pos, distance_inches, min_distance_
     local cap_inches = math.min(distance_inches, Movement.to_inches(max_pull_tts))
 
     local stop = Movement.forced_move_stop(unit_id, dx, dz, cap_inches)
-    return _commit_forced_move(unit, unit_id, stop, "pull", distance_inches, opts and opts.puller_id or nil)
+    return _commit_forced_move(
+        unit,
+        unit_id,
+        stop,
+        "pull",
+        distance_inches,
+        opts and opts.puller_id or nil,
+        opts and opts.continuations or nil
+    )
 end
 
 ---PLACE a unit at a destination (§14.5 Place: the Teleport skill, Telekinesis).
@@ -6099,6 +6122,8 @@ function Movement.teleport_unit(unit_id, destination, opts)
         forced = true,
         force_type = "teleport",
         traversal = "none",
+        -- S268: the caller's queue (opts.continuations; nil = synchronous).
+        continuations = opts and opts.continuations or nil,
     })
 
     return { moved = true, new_position = _copy_xyz(dest) }

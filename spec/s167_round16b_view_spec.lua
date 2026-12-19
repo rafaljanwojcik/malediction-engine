@@ -452,9 +452,11 @@ describe("S167 agent bridge round 16b (Lua view facts)", function()
         local AV = av("player1")
         AV.played = { player1 = {}, player2 = {} }
         local ks = AV.known_spells("player2")
-        assert.are.equal("seen: banished, never cast", ks[1] and ks[1].from, AV.json(ks))
+        -- S267 (H, amended on purpose): a banished copy cannot be cast; with no printed list telling of another copy
+        -- still to come, the card is not a castable source at all, cast this game or not
+        assert.are.equal(0, #ks, AV.json(ks))
         AV.played.player2["Forced March"] = 1
-        assert.are.equal("seen played: banish", AV.known_spells("player2")[1].from)
+        assert.are.equal(0, #AV.known_spells("player2"))
         -- the public extenders read the same piles (a bid Liastrum Stride: R1 to R6 in review13b)
         State.players.player2.banish = { "Liastrum Stride" }
         local from = nil

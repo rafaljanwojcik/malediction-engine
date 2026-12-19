@@ -393,6 +393,17 @@ def _runefold_step(s: str) -> str:
     return head + ", ".join(parts)
 
 
+def _other_source(g: dict) -> str:
+    """S267 (A3): the words of an attack row made by other means (the Lua side's `through` / `fang`): Spirit Master
+    through a Spirit ally (1 AP each), Fang of the Damned's free attack (its bearer suffers 3 first)."""
+    out = ""
+    if g.get("through"):
+        out += f" through {g['through']} with Spirit Master (1 AP each; 'skill Spirit Master on {g['through']} {g['target']}')"
+    if g.get("fang"):
+        out += " (+1 free Fang of the Damned attack: it suffers 3 first)"
+    return out
+
+
 NO_VALID_TARGETS = re.compile(r"^No valid targets? for (.+?)\.?$")
 WALK_MARK = re.compile(r"\s*\{walk=(\d+)( played)?\}")
 REVEALED_TAG = re.compile(r"\s*\[revealed\]\s*$")
@@ -907,12 +918,97 @@ def names_starting(topic: str) -> list[str]:
     return [n for n in known_names() if re.match(re.escape(t) + r"(?![\w])", n.lower())]
 
 
+# S267 (L): the twelve Seekers' keys by their Seeker card and their Legacy card (data/card_effect_tags.json "decks";
+# the same table as agent_view.lua's AB.SEEKER_KEYS, which puts the key in the view)
+SEEKER_CARDS = {
+    "Auric Evenhand": "auric",
+    "Will of the Forge": "auric",
+    "Griza, Lingering Wound": "griza",
+    "Ihreniv": "griza",
+    "In'Gor, the Spiritbound": "ingor",
+    "Effigy of Chaos": "ingor",
+    "Mad Jonru, Starving Maw": "jonru",
+    "Malwat Cauldron": "jonru",
+    "Kar-Mamok": "liena",
+    "Liena, Who Dreams": "liena",
+    "Londriel, Spellwarden": "londriel",
+    "Ark of Lamentation": "londriel",
+    "Countess Morrida Umberland": "morrida",
+    "Soul-Stitcher": "morrida",
+    "Nar'Tak Bluebane": "nartak",
+    "Guise of the Videre": "nartak",
+    "Polinore, Prime Archivist": "polinore",
+    "Runefold Gauntlet": "polinore",
+    "Sigrith Andravos": "sigrith",
+    "Andravon": "sigrith",
+    "Thundersteps": "thundersteps",
+    "Storm's Eye": "thundersteps",
+    "Vorendal, the Dreadheart": "vorendal",
+    "Heartlock": "vorendal",
+}
+
+
+def seeker_key(name: str | None) -> str | None:
+    """S267 (L): a Seeker key ("morrida") from a key, a Seeker card's or a Legacy card's full name ("Countess Morrida
+    Umberland"), any case; None when no standard Seeker has it."""
+    if not name:
+        return None
+    low = _seeker_norm(name)
+    keys = set(SEEKER_CARDS.values())
+    if low in keys:
+        return low
+    for card, key in SEEKER_CARDS.items():
+        if _seeker_norm(card) == low:
+            return key
+    return SEEKER_ALIASES.get(low)
+
+
+def _seeker_norm(name) -> str:
+    """S269: a name as a person types it: case-free, apostrophes optional, spaces folded."""
+    return re.sub(r"\s+", " ", str(name or "").strip().lower().replace("'", "").replace("’", ""))
+
+
+def _seeker_aliases() -> dict:
+    """S269 (owner's request: "In'Gor", "Mad Jonru", "Nar'Tak"): the short names of each Seeker card -- the part
+    before the comma, its leading words ("Countess Morrida", lua/setup.lua's name) and each word of three letters or
+    more -- that name exactly ONE Seeker; a short name two Seekers share is no alias (it never matches two sections)."""
+    seen: dict = {}
+    for card, key in SEEKER_CARDS.items():
+        if card in SEEKER_LEGACIES:
+            continue
+        words = card.split(",")[0].split()
+        lead = {_seeker_norm(" ".join(words[:i])) for i in range(1, len(words) + 1)}
+        for a in lead | {_seeker_norm(w) for w in words if len(w) >= 3}:
+            seen.setdefault(a, set()).add(key)
+    return {a: next(iter(ks)) for a, ks in seen.items() if len(ks) == 1}
+
+
+# the Legacy cards of SEEKER_CARDS (full names only: "Will of the Forge" gives no "will" alias)
+SEEKER_LEGACIES = {
+    "Will of the Forge",
+    "Ihreniv",
+    "Effigy of Chaos",
+    "Malwat Cauldron",
+    "Ark of Lamentation",
+    "Soul-Stitcher",
+    "Guise of the Videre",
+    "Runefold Gauntlet",
+    "Andravon",
+    "Storm's Eye",
+    "Heartlock",
+}
+SEEKER_ALIASES = _seeker_aliases()
+
+
 def handbook_text(seeker: str | None = None) -> str:
     hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
     decks = HERE / "DECKS.md"
-    if seeker and decks.exists():
+    key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
+    if key and decks.exists():
         for p in re.split(r"(?m)^(?=## )", decks.read_text(encoding="utf-8")):
-            if p.lower().startswith("## " + seeker.lower()):
+            # S269: the section whose key IS the name (never a prefix: "## i" would match two)
+            head = p.split("\n", 1)[0].strip().lower()
+            if head == "## " + key:
                 hb += "\n\n" + p
     return hb
 
@@ -970,6 +1066,10 @@ class Orders:
         self.quiet_passed: set = set()
         # round 18c (X1): (round, activating unit, cards, units) of each quiet point the guard woke the seat for
         self.quiet_woken: set = set()
+        # S269: the Lua damage record's rows (their `seq`) already named with a quiet-point pass -> the decision id that
+        # named them (the same decision applied again names them again; any other does not). Reset per game.
+        self.hit_reported: dict = {}
+        self.hit_max_seq = 0  # S269: the highest record number seen (a lower one: the record restarted)
         self.reserve = 0
         self.retaliate: dict = {}
         self.push: str | None = None
@@ -1428,6 +1528,43 @@ class Orders:
             return f" (your last {card} in hand: the order has no card now)"
         return ""
 
+    def _carrier_hits(self, d: dict) -> str:
+        """S269: the Lua side's `carriers_hit` rows (AB.quiet_carriers_hit: { seq, unit, amount, source }, a pure read
+        of this round's hits) not named yet, as "M3 (-3: an attack by E2)"; each row is named at one decision only
+        (the same decision applied again names it again). An older game side's plain strings are said as they come."""
+        rows = d.get("carriers_hit")
+        if not isinstance(rows, list):
+            return ""
+        did = d.get("id")
+        seqs = [h["seq"] for h in rows if isinstance(h, dict) and isinstance(h.get("seq"), int)]
+        if seqs and max(seqs) < self.hit_max_seq:
+            # the record restarted (a reload of the game side): the old numbers mean nothing now
+            self.hit_reported = {}
+        self.hit_max_seq = max([self.hit_max_seq, *seqs]) if seqs else self.hit_max_seq
+        per: dict = {}
+        for h in rows:
+            if isinstance(h, str):
+                per.setdefault(h, [])
+                continue
+            if not isinstance(h, dict) or h.get("seq") is None:
+                continue
+            # keyed by the row's own facts too: a restarted number never matches an old hit
+            key = (h["seq"], d.get("round"), h.get("unit"), h.get("amount"), h.get("source"))
+            if self.hit_reported.get(key, did) != did:
+                continue
+            self.hit_reported[key] = did
+            u = str(h.get("unit") or "?")
+            per.setdefault(u, []).append(h)
+        parts = []
+        for u, hs in per.items():
+            if not hs:
+                parts.append(u)
+                continue
+            srcs = [str(h["source"]) for h in hs if h.get("source")]
+            total = sum(int(h.get("amount") or 0) for h in hs)
+            parts.append(f"{u} (-{total}" + (f": {', '.join(dict.fromkeys(srcs))}" if srcs else "") + ")")
+        return ", ".join(parts)
+
     def apply(self, d: dict):
         """(option code, what it did) when an order answers this decision, else None (wake the agent)."""
         ty = str(d.get("type") or "")
@@ -1484,6 +1621,14 @@ class Orders:
                 return o[
                     "code"
                 ], f"passed {', '.join(sorted(trig))} at a quiet point after its event ({self._order_text(keys)})"
+            hit = self._carrier_hits(d)
+            if hit:
+                # S267 (J): the seat's relic carrier was damaged since the last quiet point named it: said with the pass
+                names = ", ".join(sorted(c for c in cards if c))
+                return o["code"], (
+                    f"passed a quiet point after your carrier was damaged: {hit} "
+                    f"({names} castable then; 'swift <card> at quiet points' asks you there)"
+                )
             return o["code"], None
         if st.get("decides"):
             return None
@@ -1757,6 +1902,9 @@ class Core:
         # for a reaction window a step opened mid-activation (_through_window: a decline lets the plan go on), and a
         # wait that times out says so as {"status": "waiting", "who": "opponent"}
         self.two_seat = two_seat
+        self.my_seeker: str | None = None  # S267 (L): the seat's Seeker key, from the first view (_view_lines)
+        self._step_card: str | None = None  # S267 (E): the card of the agent's last explicit step (_deliver)
+        self._step_dec: tuple | None = None  # S269: once the act ended, the one prompt that card still names
         self.act_wait_s = 5.0 if two_seat else MAX_WAIT
         # two seats: how long a plan waits for the opponent to answer a reaction window one of its steps opened
         # mid-activation (a decline lets the plan go on; anything else stops it)
@@ -1933,6 +2081,8 @@ class Core:
         self.__dict__.update(keep)
         self.orders.quiet_passed = set()
         self.orders.quiet_woken = set()
+        self.orders.hit_reported = {}  # S269: the damage rows named belong to the old game
+        self.orders.hit_max_seq = 0
 
     def _check_new_game(self, d: dict) -> None:
         if d.get("status") != "decision":
@@ -2061,6 +2211,8 @@ class Core:
 
     def _answers(self, d: dict) -> bool:
         """A decision the bridge answers without the agent: a routine one, a standing order's, an immaterial one."""
+        if not self._routine(d) and self._step_prompt(d):
+            return False  # S267 (E): the prompt the agent's own step opened is the agent's
         return bool(self._routine(d) or self.orders.apply(d) or self._auto_rule(d))
 
     def _auto_rule(self, d: dict):
@@ -2142,7 +2294,11 @@ class Core:
                 if d.get("status") == "over":
                     self.over = self._seat_result(d)
                 return d
-            by_order = None if self._routine(d) else (self.orders.apply(d) or self._auto_rule(d))
+            routine = self._routine(d)
+            own_step = not routine and self._step_prompt(d)
+            if not routine:
+                self._step_card = None
+            by_order = None if routine or own_step else (self.orders.apply(d) or self._auto_rule(d))
             if self._routine(d) or by_order:
                 code = by_order[0] if by_order else (d["options"] or [{"code": "1"}])[0]["code"]
                 r = self.adapter.answer(d["id"], code=code, timeout_s=left, auto="order" if by_order else "auto")
@@ -2349,7 +2505,50 @@ class Core:
                 pub.append(p)
             if pub:
                 out.append(f"{head}: {', '.join(pub)}" if head else pub[0])
-        return [_runefold_step(WALK_MARK.sub("", x)) if isinstance(x, str) else x for x in out]
+        return self._rolled_damage([_runefold_step(WALK_MARK.sub("", x)) if isinstance(x, str) else x for x in out])
+
+    ROLL_DAMAGE = re.compile(
+        r"^(.*?(?:\bvs|\bfree-hits) (.+?)(?: \([^()]*\))? — d20=.*?(?:→|->) (\w+)), damage=(\d+)(.*)$"
+    )
+    PHASING_LINE = re.compile(r"^\[Phasing\] (.+?) prevents the graze damage \((\d+) -> 0\)")
+
+    def _rolled_damage(self, lines: list) -> list:
+        """S267 (I): the engine's roll line says "damage=N", the damage ROLLED, before the target's Resistance and
+        Phasing (combat.lua; they apply in Combat.apply_damage). Said so ("rolled damage N"), with the engine's own
+        figure when this reply carries it (the [Phasing] line after it: 0), else, for a target whose skills hold
+        Resistance (its card one unit only, an attacker without Relentless), "; Resistance K applies" with no
+        computed result (S269: Shielded, the Aegis aura and Protection apply in the same pipeline)."""
+        out = []
+        for i, x in enumerate(lines):
+            m = self.ROLL_DAMAGE.match(x) if isinstance(x, str) else None
+            if not m:
+                out.append(x)
+                continue
+            card, n = m.group(2).strip(), int(m.group(4))
+            tail = ""
+            for y in lines[i + 1 :]:
+                if not isinstance(y, str) or self.ROLL_DAMAGE.match(y):
+                    break
+                mp = self.PHASING_LINE.match(y)
+                if mp and mp.group(1).strip().lower() == card.lower():
+                    tail = ", 0 after Phasing"
+                    break
+            if not tail and n > 0:
+                us = [u for u in (getattr(self, "units_now", None) or {}).values() if str(u.get("card")) == card]
+                mr = re.search(r"\bResistance (\d+)", str(us[0].get("skills") or "")) if len(us) == 1 else None
+                att = re.match(r"^(?:\S+ \(\w+\) )?(.+?) (?:vs|retaliates vs|free-hits) ", m.group(1))
+                ac = att.group(1).strip() if att else ""
+                relentless = any(
+                    "Relentless" in str(u.get("skills") or "")
+                    for u in (getattr(self, "units_now", None) or {}).values()
+                    if str(u.get("card")) == ac
+                )
+                if mr and not relentless:
+                    # S269: never a computed figure: the same pipeline also applies Shielded, the Aegis aura and
+                    # Protection (combat.lua), which this reply does not know; the engine's own figures are its lines
+                    tail = f"; Resistance {int(mr.group(1))} applies"
+            out.append(f"{m.group(1)}, rolled damage {n}{tail}{m.group(5)}")
+        return out
 
     def _private(self, r: dict) -> None:
         """Round 12b (review9 E1, Mind Harvest): lines the game side gives this seat only (`private`, a list of
@@ -2552,6 +2751,7 @@ class Core:
             verb = "charge" if g.get("via") == "charge" else "attack"
             s = (
                 f"{g['unit']}{' (active)' if str(g['unit']) == aid else ''} {verb} {g['target']}"
+                + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
                 + f"kill {_num(g.get('kill') or 0)}%, mean {_num(g.get('mean') or 0)} dmg, worth {_num(g.get('worth'))}"
@@ -2595,6 +2795,7 @@ class Core:
             verb = "charge" if g.get("via") == "charge" else "attack"
             s = (
                 f"{g['unit']} {verb} {g['target']}"
+                + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
                 + f"hit {_num(g.get('hit') or 0)}% an attack, mean {_num(g.get('mean') or 0)} dmg, "
@@ -2771,6 +2972,9 @@ class Core:
             m = r.get("mastery", m0) or 0
             need = r.get("need", max(0, win - m))
             s = f"{name} {_num(m)}/{win}, " + (f"needs {_num(need)}" if need > 0 else f"at {win} or more")
+            if r.get("pending"):
+                # S267 (D): the Lua side counted a defeat waiting on its Last Wail
+                s += f" ({r['pending']})"
 
             def deniers(c: dict) -> list:
                 # round 16 (review13b F14: "husk_1 by E6 (deniable by ..., M5 (engaged with E4 now) denies E4's claim
@@ -2890,6 +3094,10 @@ class Core:
         """The view as keyed lines (the diff unit)."""
         L: dict = {}
         me, op = v.get("me") or {}, v.get("opp") or {}
+        # S267 (L): the seat's Seeker key (the Lua side's, else from its Seeker card's name), for the handbook
+        sk = me.get("seeker_key") or seeker_key(me.get("seeker"))
+        if sk:
+            self.my_seeker = sk
         win = v.get("win_at") or WIN_AT
         ini = v.get("initiative")
         ini = "you" if ini and ini == me.get("seat") else ("enemy" if ini else "?")
@@ -2980,6 +3188,11 @@ class Core:
             # round 18b (review15a P4, review15d T3, review15c question 1): the Lua public deck-list fact, kept here
             # so a view read elsewhere cannot swallow it; the line shows again only when it changes
             L["std_list"] = self.std_list
+        dr = op.get("discard_reuse")
+        if isinstance(dr, str) and dr and v.get("phase") != "game_over":
+            # S265: the Lua ENEMY DISCARD fact (its piles, the live reuse effects and what each reaches), sent every
+            # view; shown again only when it changes
+            L["enemy_discard"] = dr
         ck = v.get("clock")
         self.deck_alarm = None
         self.view_no += 1
@@ -3120,6 +3333,17 @@ class Core:
                 )
                 if on
             ]
+            if u.get("wail"):
+                # S267 (D): a Spirit at 0 health waiting on (or acting through) its Last Wail: still on the board
+                # S269: while the offer is open it is a choice not yet made (the enemy's Spirit too): "may act once"
+                # S269: an older game side sends no `wail_acting`: only that its Last Wail is pending
+                flags.append(
+                    "DEFEATED (Last Wail pending)"
+                    if "wail_acting" not in u
+                    else "DEFEATED (Last Wail: acting now, its one action; then it is removed)"
+                    if u.get("wail_acting")
+                    else "DEFEATED (Last Wail: it may act once, then it is removed)"
+                )
             # S189 (item 1): a carried relic with its own text (the Lua side's relic_text: "<relic>: <text>")
             atts = [str(a) for a in u.get("att") or []]
             rt = str(u.get("relic_text") or "")
@@ -3900,6 +4124,9 @@ class Core:
                 # S256: docs/reference/game_rules.md 10, "Victory Conditions (checked at end of End Phase): ...
                 # Mastery threshold: If any player has 40+ mastery -> game ends. Player with most mastery wins."
                 when = f"; the totals were checked at the end of round {d.get('round')}'s End Phase"
+            elif d.get("reason") == "relic_dominance":
+                # S267 (J): endgame.lua's check 2, before the mastery check
+                when = "; relic dominance: no husk was left and every equipped relic was on one side's units"
             return (
                 f"GAME OVER: {won} ({who}, {d.get('reason')}, round {d.get('round')}, mastery {d.get('mastery')}"
                 f"{when})"
@@ -4279,8 +4506,9 @@ class Core:
             # first view of the game names it once
             self.deck_enemy_said = True
             text += (
-                "\nDECK LISTS: `deck enemy` gives the enemy Seeker's standard deck list (public by ruling; what it was "
-                "built from, not what is left)"
+                # S267 (K): since S265 `deck enemy` counts what is still to come (its public piles)
+                "\nDECK LISTS: `deck enemy` gives the enemy Seeker's standard deck list (public by ruling), what is "
+                "still to come and its piles"
             )
         self.sizes["full" if full else "update"].append(tokens(text))
         return text
@@ -5002,6 +5230,16 @@ class Core:
                                 f"{d['unit']} is the active unit ({_num(d.get('ap'))} AP): 'end' it first; activations "
                                 f"alternate, so 'activate {ma.group(1).upper()}' goes in a later act",
                             )
+                        # S267 (B): a verb the Lua side left out with the engine's reason (`gated`: Spirit Master
+                        # with no legal pair): that reason, in one clause
+                        for g in d.get("gated") or []:
+                            gl = str(g.get("label") or "").lower() if isinstance(g, dict) else ""
+                            if gl and (low == gl or low.startswith(gl + " ")):
+                                return (
+                                    None,
+                                    None,
+                                    f"{g['label']} is not offered now: {g.get('reason')} (nothing was sent)",
+                                )
                         return None, None, f"no option named {s!r} at this prompt"
         if not isinstance(step, dict):
             return None, None, f"cannot read step {step!r}"
@@ -5442,6 +5680,11 @@ class Core:
                             + "; a 'move X,Z' or 'move toward' step uses it first"
                         ),
                     )
+                for g in d.get("gated") or []:
+                    # S267 (B): a verb the Lua side left out with the engine's reason (Spirit Master with no legal
+                    # pair): that reason, in one clause
+                    if isinstance(g, dict) and str(g.get("label") or "").lower() == f"{k} {name}":
+                        return None, None, f"{g['label']} is not offered now: {g.get('reason')} (nothing was sent)"
                 return None, None, f"no {k} {step[k]!r} at this menu (not in hand, not affordable or not legal now)"
         return None, None, f"cannot read step {step!r}"
 
@@ -5976,11 +6219,50 @@ class Core:
 
     PLAN_LINES = ("(move plan:", "(move toward all:", "(move to reach ")
 
+    @staticmethod
+    def _is_skill_name(name: str, d: dict) -> bool:
+        """S267 (B): is `name` a skill of decision d's menu (an option of kind skill, offered or gated), not a card?"""
+        low = str(name).strip().lower()
+        for o in list(d.get("options") or []) + list(d.get("gated") or []):
+            if not isinstance(o, dict):
+                continue
+            if str(o.get("skill") or "").lower() == low or str(o.get("label") or "").lower() == "skill " + low:
+                return True
+        return False
+
     def _drop_plan_lines(self, a: int, b: int) -> None:
         """(round 5, L4) the plan lines a step's matching added (events a..b-1) of a step that was not carried out."""
         self.events[a:b] = [e for e in self.events[a:b] if not str(e).startswith(self.PLAN_LINES)]
 
+    @staticmethod
+    def _card_key(name) -> str:
+        """S267 (E): a card's name as a prompt type reads it ("Everkeep Reliquary" -> "everkeep_reliquary")."""
+        return re.sub(r"[^a-z0-9]+", "_", str(name or "").lower().replace("'", "")).strip("_")
+
+    def _step_prompt(self, d: dict) -> bool:
+        """S267 (E): is d the prompt the agent's own explicit step of this act opened (the step's card names it: 'relic
+        Everkeep Reliquary' opens everkeep_reliquary)? A standing order does not answer it; it answers the rest."""
+        key = getattr(self, "_step_card", None)
+        if not key or d.get("status") != "decision":
+            return False
+        dec = getattr(self, "_step_dec", None)
+        if dec is not None:
+            # S269: the act is over: only the prompt it stopped at (the step's own) is still the agent's
+            return self._dkey(d) == dec
+        about = self._card_key(d.get("about"))
+        return key in (self._card_key(d.get("type")), prompt_key(d), about)
+
     def _deliver(self, d: dict, code, value) -> dict:
+        # S267 (E): the card this explicit step acts with (a relic, a legacy, a cast): the prompt it opens is the
+        # agent's to answer, never a standing order's
+        so = next((x for x in d.get("options") or [] if code is not None and x.get("code") == code), {})
+        self._step_card = (
+            self._card_key(so.get("card"))
+            # S269: an item step's option kind is "equip" (agent_view.lua), never "item"
+            if so.get("card") and so.get("kind") in ("relic", "legacy", "spell", "swift", "equip")
+            else None
+        )
+        self._step_dec = None  # S269: a new step: its own prompt is not known yet
         r = self.adapter.answer(d["id"], code=code, value=value)
         self._answered(d, r)
         self.stats["steps"] += 1
@@ -5992,7 +6274,10 @@ class Core:
         self.events += got
         for e in got:
             mv = NO_VALID_TARGETS.match(re.sub(r"^\[private \w+\]\s*", "", str(e)))
-            if mv:
+            if mv and self._is_skill_name(mv.group(1), d):
+                # S267 (B): a skill (Spirit Master) has no card: the AP is not spent
+                self.events.append(f"(skill {mv.group(1)} was refused: no valid target for it; nothing was spent)")
+            elif mv:
                 # round 18 (review15d T5: "No valid targets for Price of Devotion" read as the card lost): the walk
                 # aborted before anything was paid
                 self.events.append(
@@ -6203,7 +6488,22 @@ class Core:
 
     def act(self, plan) -> str:
         """Round 17 (J1): act, with no Lua table address in the reply (scrub)."""
-        return scrub(self._act(plan))
+        try:
+            return scrub(self._act(plan))
+        finally:
+            self._end_step_card()
+
+    def _end_step_card(self) -> None:
+        """S269 (E): the explicit step's card outlives neither its act nor its walk: kept only for the prompt the act
+        stopped at when that prompt is the step's own (the agent answers it next); any later prompt about the same
+        card (an Everkeep trade during an enemy attack, the enemy casting that card) is the standing orders' again."""
+        if getattr(self, "_step_dec", None) is not None:
+            return  # an act that sent nothing keeps the stop it was given
+        cur = self.cur
+        if isinstance(cur, dict) and self._step_prompt(cur):
+            self._step_dec = self._dkey(cur)
+        else:
+            self._step_card = None
 
     def _act(self, plan) -> str:
         """Run `plan` (a list of steps, or one step) on the current decision; see the module doc."""
@@ -7070,7 +7370,9 @@ class Core:
 
     # S260 fix round: an attack line of the engine (combat.lua: "<seat> <card> vs <target> (<label>) — d20=..." and
     # "<seat> <card> retaliates vs / free-hits <target> — d20=..."): its target card, result and damage
-    ATTACK_LINE = re.compile(r"(?:\bvs|\bfree-hits) (.+?)(?: \([^()]*\))? — d20=.*?(?:→|->) \w+, damage=(\d+)")
+    ATTACK_LINE = re.compile(
+        r"(?:\bvs|\bfree-hits) (.+?)(?: \([^()]*\))? — d20=.*?(?:→|->) \w+, (?:damage=|rolled damage )(\d+)"
+    )
 
     @staticmethod
     def _declines(d: dict | None, plan: list) -> bool:
@@ -7978,6 +8280,10 @@ class Core:
             q = self.adapter.query("deck", name="enemy")
         except (BadValue, ValueError, KeyError):
             q = {}
+        if isinstance(q, dict) and q.get("piles") and isinstance(q.get("text"), str) and q["text"]:
+            # S265: the Lua side's pile-aware answer (still to come, its discard and banish piles, the discard reuse
+            # notes), built from the enemy's public zones; one renderer, the Lua one (its structured fields ride along)
+            return q["text"]
         cards = q.get("cards") if isinstance(q, dict) else None
         if not isinstance(cards, list) or not cards:
             why = q.get("error") if isinstance(q, dict) and q.get("error") else "the game side has no enemy deck list"

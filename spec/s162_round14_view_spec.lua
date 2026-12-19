@@ -321,13 +321,21 @@ describe("S162 agent bridge round 14 (Lua view facts)", function()
         assert.are.equal("1", opts[1].code)
         assert.are.equal("decline", opts[2].kind)
         local info = AV.CHOICE_INFO.last_wail({ pk = "player1" }, d, d.context)
-        assert.truthy(info:find("is DEFEATED (hp 0; +", 1, true), info)
+        -- S269: the unit stands (a defeat by an effect, S266's second door): it acts at its current health
+        assert.truthy(
+            info:find("is defeated by an effect (it acts at its current health 12); +6 mastery", 1, true),
+            info
+        )
         assert.truthy(info:find("cannot claim, deny", 1, true), info)
         State.pending_decision = d
         local mp = AV.mastery_pending("player1")
         assert.truthy(mp and mp:find(AV.code("A"), 1, true), mp)
         State.pending_decision = nil
-        -- acting through it: hp 0 in the view, the trait, out of the husk ids
+        -- acting through it: hp 0 in the view, the trait, out of the husk ids. S269: a damage kill, as the engine
+        -- leaves one (lifted to 1 health, its lethal damage in Combat._lethal_ctx); a unit defeated standing shows
+        -- its true health (spec/s269_view_fix_spec.lua L1)
+        State.units.A.health = 1
+        Combat._lethal_ctx.A = { source = "attack" }
         Legacies._last_wail_active = true
         State.current_activation =
             { unit_id = "A", ap_remaining = 2, granted_actions = { { unit_id = "A", last_wail = true } } }
@@ -339,6 +347,7 @@ describe("S162 agent bridge round 14 (Lua view facts)", function()
                 assert.truthy(table.concat(u.traits, "; "):find("DEFEATED (acting once through Last Wail", 1, true))
             end
         end
+        Combat._lethal_ctx.A = nil
         assert.is_true(AV.NO_CLAIM_EXT["Last Wail"])
         -- a Spirit (Last Wail's own scope) that a granted move would carry into claim range: still not counted
         Legacies._last_wail_active = false

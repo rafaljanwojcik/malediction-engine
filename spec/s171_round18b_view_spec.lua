@@ -188,13 +188,14 @@ describe("S171 agent bridge round 18b (Lua)", function()
         end
         local s = AV.view().opp.standard_list
         assert.are.equal(
-            "enemy standard list: 3 cancels / preventions (1x Neutralizing Ward, 2x Ward of Valcaris), 0 seen played",
+            -- S265: "still to come" (printed minus its face-up piles) in place of "seen played"
+            "enemy standard list: 3 cancels / preventions (1x Neutralizing Ward, 2x Ward of Valcaris), 3 still to come",
             s
         )
         assert.is_nil(AV.view().opp.standard_list, "said once")
         State.players.player2.discard = { "Ward of Valcaris" }
         local s2 = AV.view().opp.standard_list
-        assert.truthy(s2 and s2:find(", 1 seen played", 1, true), tostring(s2))
+        assert.truthy(s2 and s2:find(", 2 still to come", 1, true), tostring(s2))
     end)
 
     it("P4 list holds: the standard-list cards that can defeat or move a key own unit, once a round", function()

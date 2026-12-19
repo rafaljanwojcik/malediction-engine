@@ -2369,7 +2369,8 @@ do
         ---ally that is lost anyway -- Decaying at or under its level, or
         ---spent and engaged by a fresh enemy whose two swings kill it at
         ---BARGAIN_DOOM_P -- when the denied kill (a banish pays no mastery)
-        ---plus the free Spirit and the discard return is worth BARGAIN_MIN
+        ---plus the discard return is worth BARGAIN_MIN (the Spirit is played at
+        ---its echo since S266, so it adds nothing)
         ---(M7.bargain_plan). BARGAIN_RETURN prices the returned unit card.
         DEADLY_BARGAIN = true,
         BARGAIN_MIN = 4,
@@ -16398,8 +16399,8 @@ do
         return best
     end
 
-    ---S102 fix round (finding 6): the free Spirit deploys in `aid`'s place,
-    ---so it arrives into the same fight: worth NOTHING (exposure 1) while
+    ---S102 fix round (finding 6): the Spirit (played at its echo since S266)
+    ---deploys in `aid`'s place, so it arrives into the same fight: worth NOTHING (exposure 1) while
     ---any enemy engaged with that spot is still to strike it this round
     ---(`threats`: M7.bargain_threats' ids -- refreshed, melee-capable, not
     ---killed first); its full cost (0) otherwise. A conservative rule, not a
@@ -16448,9 +16449,13 @@ do
     ---(the resolver's own comment). So the price is a unit lost anyway
     ---(M7.bargain_doom at TUNE.BARGAIN_DOOM_P or more), and the buy is the kill
     ---it denies (doom x Bot.kill_value to the opponent -- KILL_WIN_BONUS
-    ---included: a death that would win them the game is the BEST price), the
-    ---costliest Spirit in hand deployed free (its echo cost), and the
+    ---included: a death that would win them the game is the BEST price) and the
     ---costliest unit card in the discard back to hand (TUNE.BARGAIN_RETURN).
+    ---S268: the Spirit is PLAYED at its echo (S266 owner ruling), so it adds
+    ---nothing (less than nothing when it arrives into the same fight -- then slot
+    ---3 is declined); the plan names the costliest Spirit the engine's slot 3
+    ---would offer (its card_filter: affordable after the spell), the returned
+    ---unit included.
     ---Cast at TUNE.BARGAIN_MIN or more. Never a relic carrier (its relic
     ---would go to the husk) or a borrowed unit; slot 1's own rank filter
     ---(every Seeker in CARD_DB is legendary, so it never admits one). Unit
@@ -16465,14 +16470,31 @@ do
             return nil
         end
         local player = State.players[pk] or {}
-        local spirit, spirit_c = M7.costliest(player.hand, function(cd)
-            return cd.card_type == "unit" and EffectRegistry.card_has_subtype(cd, "Spirit")
-        end)
         local back = M7.costliest(player.discard, function(cd)
             return cd.card_type == "unit"
         end)
+        -- S268: the Spirit is one the engine's slot 3 would offer -- its own
+        -- card_filter (a Spirit the seat can afford after the spell), read over
+        -- the hand plus the unit slot 2 returns (`also_names`: the clauses
+        -- read in sequence). Unit cards only, as before.
+        local slot3 = def.target_slots[3]
+        local pool = {}
+        for _, n in ipairs(player.hand or {}) do
+            table.insert(pool, n)
+        end
+        if back then
+            table.insert(pool, back)
+        end
+        local answers = { [2] = back or "" }
+        local spirit, spirit_c = M7.costliest(pool, function(cd)
+            if cd.card_type ~= "unit" or not (slot3 and slot3.card_filter) then
+                return false
+            end
+            local okf, keep = pcall(slot3.card_filter, cd, cd.name, answers, nil, pk)
+            return okf and keep == true
+        end)
         local gain = back and Bot.TUNE.BARGAIN_RETURN or 0
-        local best, best_v = nil, nil
+        local best, best_v, best_spirit = nil, nil, nil
         for _, aid in ipairs(_m7_own_units(pk)) do
             local a = State.units[aid]
             local okf, can = pcall(slot1.candidate_filter, aid)
@@ -16489,9 +16511,20 @@ do
                         end
                         exposure = M7.spirit_exposure(pk, aid, spirit, ids)
                     end
-                    local v = doom * Bot.kill_value(aid, _other(pk)) + spirit_c * (1 - exposure) + gain
+                    -- S266 / S268: the Spirit is PLAYED -- it costs its echo
+                    -- (spirit_c), so what it was worth as a free deploy less that
+                    -- echo; a negative term (it arrives into the same fight) is
+                    -- not bought: slot 3 is declined instead.
+                    local spirit_term = spirit_c * (1 - exposure) - spirit_c
+                    local named = nil
+                    if spirit ~= nil and spirit_term >= 0 then
+                        named = spirit
+                    else
+                        spirit_term = 0
+                    end
+                    local v = doom * Bot.kill_value(aid, _other(pk)) + spirit_term + gain
                     if v >= Bot.TUNE.BARGAIN_MIN and (best_v == nil or v > best_v) then
-                        best, best_v = aid, v
+                        best, best_v, best_spirit = aid, v, named
                     end
                 end
             end
@@ -16499,7 +16532,7 @@ do
         if best == nil then
             return nil
         end
-        local cards = { [2] = back or false, [3] = spirit or false }
+        local cards = { [2] = back or false, [3] = best_spirit or false }
         return { picks = { best }, cards = cards, value = best_v, why = "bargain " .. best }
     end
 
@@ -17143,10 +17176,10 @@ do
     ---the revealed spell without spending echo.") could fetch from `pk`'s
     ---deck that SAVE a unit: the resolver's own search filter (a basic /
     ---elite channel or swift; a reaction-only swift only of Echo's own
-    ---window), narrowed to the two kinds the free cast can play mid-attack
-    ---(a channel is refused outside the caster's activation and stays in
-    ---hand) whose effect the bot prices -- an allies ward (WARD_EFFECTS) and
-    ---Somber Surrender (sacrifice_heal). Deck MEMBERSHIP only (the card
+    ---window), narrowed to the two kinds whose effect the bot prices -- an
+    ---allies ward (WARD_EFFECTS) and Somber Surrender (sacrifice_heal). (Since
+    ---S266 a revealed channel is played too, through the one-cast extra-channel
+    ---grant, even in the enemy's activation; the bot prices no channel here.) Deck MEMBERSHIP only (the card
     ---searches the whole deck; never the order). Sorted, de-duplicated.
     ---@return string[]
     function M7.echo_fetchable(pk)

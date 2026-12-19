@@ -597,12 +597,43 @@ describe("S28 A5 -- Echo of Sarstan's player picker", function()
         assert.is_nil(State.current_activation._free_next_spell)
     end)
 
-    it("leaves an unplayable channel in hand and says why", function()
-        -- player1's unit is the one activating (see `seed`), so player2 cannot
-        -- legally cast a channel here. That is the rules answer, and the card's
+    it("S266: a revealed channel is played in the enemy's activation (owner ruling 2026-12-18)", function()
+        -- player1's unit is the one activating (see `seed`). Until S266 the
+        -- channel stayed in hand here ("not your unit's activation"); the owner
+        -- ruled the revealed spell is played anyway, so the caster is asked
+        -- where it lands, exactly as for a ward.
+        seed({ "Adrenaline Rush" })
+        local tail = { n = 0 }
+        State._on_pending_decision = function(d)
+            UI_Decision.show(d)
+        end
+
+        play_echo({}, tail)
+        onSwiftReactionBtn1Click()
+
+        assert.is_table(State.pending_decision, "the channel reaches its target pick")
+        assert.are.equal("action_select_spell_target", State.pending_decision.type)
+        assert.are.equal("Adrenaline Rush", State.pending_decision.context.card_name)
+        assert.are.equal("player2", State.pending_decision.player_key, "the CASTER picks")
+        assert.are.equal(0, tail.n, "the swift waits for its own cast")
+
+        State.resolve_decision("cancel")
+        assert.are.equal(1, tail.n)
+        assert.are.equal(1, count_in(State.players.player2.hand, "Adrenaline Rush"), "a cancelled pick keeps it")
+        assert.is_nil(State.current_activation._free_next_spell)
+        assert.is_nil(State.current_activation._extra_channel_for, "the one-cast grant is handed back")
+    end)
+
+    it("leaves a revealed spell in hand and says why when it still cannot be played (Speak no Evil)", function()
+        -- S266: the channel timing no longer refuses (above); what can still
+        -- refuse is everything else Spells.can_play_spell checks. The card's
         -- own text puts "Add it to your hand" BEFORE "Play the revealed spell"
         -- -- so half the card still lands. What was missing was the telling.
         seed({ "Adrenaline Rush" })
+        local real_ban = Spells.spell_ban
+        Spells.spell_ban = function()
+            return true
+        end
         local tail = { n = 0 }
         local said = {}
         local original_print = _G.printToAll
@@ -617,6 +648,7 @@ describe("S28 A5 -- Echo of Sarstan's player picker", function()
         play_echo({}, tail)
         onSwiftReactionBtn1Click()
         _G.printToAll = original_print
+        Spells.spell_ban = real_ban
 
         assert.are.equal(1, tail.n)
         assert.is_nil(State.pending_decision, "an uncastable card must not raise a target picker for nothing")

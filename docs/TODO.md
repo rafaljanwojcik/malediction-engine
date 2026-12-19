@@ -105,6 +105,12 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Bots and the Hard opponent build their own decks (owner's idea, 2026-12-18).** Today every bot and the
+  agent play the standard box deck. Players' winning lists differ a lot from it: Griza's strength is mixing her two
+  factions (the list that went 4-0 at a December 2026 tournament keeps Brighthold Custodian, Tragedy of Greed, Rush
+  of Salvation and Pact of Demise and replaces the rest with Dead-at-Arms, Mashr, Valcarist Priest, Masarin
+  Deathsinger, Stitched Corpse, Drown in Oblivion, Unmake and others). Deck lists and inclusion rates per seeker
+  are on maledictionstats.app.
 - **2v2 Clash (owner's idea, 2026-12-14).** Teams of two in these line-ups: four humans; two humans against two
   bots; one human and one bot against one human and one bot. Today the engine plays 1v1 Clash only.
 - **Lessons: not taught yet.** Line of sight, critical rolls (20 and 1), reinforcing beside your own units, a
@@ -133,6 +139,9 @@ wrong by RB p26); the precon sigils question (waits on sigil data).
 **macOS patches have no load-time detector.** `fix_stray_zero_scale_object.py` and `fix_table_render_artifacts.py`
 (`docs/dev/mod_patches.md`) have no `ModIntegrity` detector yet, so an unpatched mod does not warn on load; add one per patch if the reconcile runbook
 proves easy to forget.
+
+**New logo (owner, 2026-12-18).** Redo our logo by mixing the current logo with the spinning Malediction logo
+used on each side of the seeker picking panel.
 
 **README: make it attractive.** Owner, 2026-12-03: a visually stronger front page (banner, badges, screenshots or a
 short clip, clear sections).

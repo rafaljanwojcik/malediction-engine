@@ -1625,12 +1625,22 @@ _skill_resolvers["teleport"] = function(_def, unit_id, _level, targets, callback
     -- stacks before this; bounds and regions are what reaches here. The
     -- refund wrapper gives the 2 AP back on valid = false.
     -- S205: its own place (Heavy on the bearer does not stop it).
-    local res = Movement.teleport_unit(unit_id, dest, { by = State.units[unit_id] and State.units[unit_id].owner })
+    -- S268: the place's queue is drained before the callback (use_skill's AP,
+    -- the skill-used marks and the hand-off), so a lethal Hazardous landing's
+    -- defeat -- Last Wail's offer included -- completes first.
+    local conts = {}
+    local res = Movement.teleport_unit(
+        unit_id,
+        dest,
+        { by = State.units[unit_id] and State.units[unit_id].owner, continuations = conts }
+    )
     if not res or not res.moved then
         callback({ valid = false, reason = (res and res.reason) or "no valid destination" })
         return
     end
-    callback({ valid = true })
+    Events.drain_continuations(conts, function()
+        callback({ valid = true })
+    end, "on_move_resolved")
 end
 
 -- Swap Spellbound: swap positions with a Spellbound ally within 10"
@@ -1687,9 +1697,14 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
     -- ticks. Same emitter as Amblis Transposition. A lethal landing tick
     -- defeats the caster INSIDE this resolver (the Teleport skill's shape);
     -- _action_skill's tail hands the turn off when the active unit died.
-    Movement.fire_swap_moves(unit_id, unit_pos, target_pos, target_id, target_pos, unit_pos)
+    -- S268: both ticks queue on `conts`, drained before the callback (a lethal
+    -- landing's defeat, Last Wail's offer included, completes first).
+    local conts = {}
+    Movement.fire_swap_moves(unit_id, unit_pos, target_pos, target_id, target_pos, unit_pos, conts)
 
-    callback({ valid = true })
+    Events.drain_continuations(conts, function()
+        callback({ valid = true })
+    end, "on_move_resolved")
 end
 
 ---S258: a series of SEPARATE melee attacks (Onslaught "up to three separate
@@ -4626,24 +4641,33 @@ _skill_resolvers["relocate"] = function(def, unit_id, _level, targets, callback)
     end
     table.sort(victims)
     -- S205: its own place (Heavy on the bearer does not stop it).
-    local res = Movement.teleport_unit(unit_id, dest, { by = State.units[unit_id] and State.units[unit_id].owner })
+    -- S268: the place's queue is drained before the blast and the callback (a
+    -- lethal Hazardous landing's defeat, Last Wail's offer included, first).
+    local conts = {}
+    local res = Movement.teleport_unit(
+        unit_id,
+        dest,
+        { by = State.units[unit_id] and State.units[unit_id].owner, continuations = conts }
+    )
     if not res or not res.moved then
         callback({ valid = false, reason = (res and res.reason) or "no valid destination" })
         return
     end
-    Combat.apply_damage_seq(
-        victims,
-        def.nearby_damage,
-        {
-            source = "skill",
-            skill_name = "Relocate",
-            source_unit_id = unit_id,
-        },
-        unit_id,
-        function()
-            callback({ valid = true, damaged = victims })
-        end
-    )
+    Events.drain_continuations(conts, function()
+        Combat.apply_damage_seq(
+            victims,
+            def.nearby_damage,
+            {
+                source = "skill",
+                skill_name = "Relocate",
+                source_unit_id = unit_id,
+            },
+            unit_id,
+            function()
+                callback({ valid = true, damaged = victims })
+            end
+        )
+    end, "on_move_resolved")
 end
 
 ---S202: Tremor's victims -- every other unit nearby `unit_id` (rulebook:
@@ -4733,12 +4757,25 @@ _skill_resolvers["tremor"] = function(def, unit_id, level, _targets, callback)
             end
             return a < b
         end)
-        for _, uid in ipairs(left) do
-            if State.units[uid] then
-                Movement.force_push(uid, origin, def.push or 2, { by = by })
+        -- S268: one push at a time, each push's queue drained before the next
+        -- and before the callback, so a survivor pushed onto a Hazardous piece
+        -- and killed there is defeated (Last Wail's offer included) first. The
+        -- order (farthest first) is unchanged.
+        local i = 0
+        local function next_push()
+            i = i + 1
+            local uid = left[i]
+            if uid == nil then
+                callback({ valid = true, damaged = victims, pushed = left })
+                return
             end
+            local conts = {}
+            if State.units[uid] then
+                Movement.force_push(uid, origin, def.push or 2, { by = by, continuations = conts })
+            end
+            Events.drain_continuations(conts, next_push, "on_move_resolved")
         end
-        callback({ valid = true, damaged = victims, pushed = left })
+        next_push()
     end
     Spells._damage_in_caster_order(unit.owner, unit.card_name, victims, amount, ctx, pushes, {
         killer_id = unit_id,

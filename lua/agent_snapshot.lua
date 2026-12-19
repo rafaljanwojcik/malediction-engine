@@ -1250,6 +1250,11 @@ do
         AgentView = {
             J = "redacted",
             _dsrc = "public",
+            -- S267: the grant sources the engine announced (on_free_action_granted) and the damage dealt this round
+            _free_src = "public",
+            _hits = "public",
+            -- S269: the announced source of a damage not yet dealt (AB.note_hit_source)
+            _hit_src = "public",
             _l = "public",
             _named_cast = "redacted",
             _prevent_hooked = "public",
@@ -1470,6 +1475,9 @@ do
         unit = {
             _defeating = true,
             _entrapped_true_owner = true,
+            -- S269: S266's Last Wail offer mark (effects/legacies.lua, saved with the unit): public, both seats see the
+            -- unit was defeated
+            _last_wail_offered = true,
             attachment_guids = true,
             attachments = true,
             base_radius = true,

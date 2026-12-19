@@ -2352,17 +2352,21 @@ local function _create_repelled_handlers(effect)
         -- force_push refuses a unit no longer on the battlefield (a Recoil
         -- ordered first can have killed the bearer).
         -- S205: its own push (Heavy on the bearer does not stop it).
-        local function push()
+        local function push(conts)
             local b = State.units[bid]
-            Movement.force_push(bid, from, inches, { by = b and b.owner })
+            Movement.force_push(bid, from, inches, { by = b and b.owner, continuations = conts })
         end
         if type(data.continuations) == "table" then
             table.insert(data.continuations, function(done)
-                push()
-                done()
+                -- S268: the push's queue is drained before done(), so a lethal
+                -- Hazardous landing's defeat (Last Wail's offer included)
+                -- completes before the attack's drain goes on.
+                local conts = {}
+                push(conts)
+                Events.drain_continuations(conts, done, "on_move_resolved")
             end)
         else
-            push()
+            push(nil)
         end
     end
     return on_defeat, on_resolved
@@ -4613,13 +4617,19 @@ local function _do_pull_prompt(effect, target_id, on_done)
                     -- engagement range so trap-on-engage effects
                     -- (Trapjaw Chain) still fire. S69 S2b: the bearer is
                     -- the puller -- Trapjaw bites only on a pull BY IT.
+                    -- S268: a queue drained before on_done, so Trapjaw's bite
+                    -- (or a Hazardous tick) and its defeat -- Last Wail's offer
+                    -- included -- complete before the attack goes on.
+                    local conts = {}
                     Movement.force_pull(
                         target_id,
                         b.position,
                         distance,
                         standoff,
-                        { puller_id = effect.unit_id, by = b.owner }
+                        { puller_id = effect.unit_id, by = b.owner, continuations = conts }
                     )
+                    Events.drain_continuations(conts, on_done, "on_move_resolved")
+                    return
                 end
             end
             on_done()
@@ -5140,6 +5150,19 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 3,
         })
+        -- S266 (OWNER RULING 2026-12-18, triage #18): Dash -- "During this
+        -- unit's activation, it may perform a free move." -- gained DURING the
+        -- bearer's own activation (a relic exchange handing it Boots of
+        -- Celerity) is usable in that activation. The flag only goes up; a
+        -- Dash already used this activation stays used (`dash_used`), so
+        -- losing and regaining the item gives no second free move. Dash only:
+        -- the other set_flag trigger (Single Minded) is not covered by the ruling.
+        if def.effect == "set_flag" and def.flag == "dash_available" then
+            local act = State.current_activation
+            if act and act.unit_id == effect.unit_id then
+                act.dash_available = true
+            end
+        end
     elseif def.type == "on_activate_aura" then
         -- Owned by the AURA SOURCE's seat (S71: a queued Fumes / Dire hit or
         -- Bestow Regeneration heal is that seat's trigger, one per emitter).

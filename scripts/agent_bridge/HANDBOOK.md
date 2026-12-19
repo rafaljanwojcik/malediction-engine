@@ -175,7 +175,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   of ONE attack), `odds <attacker> <target> [with <skill>]` (hit / graze / crit, damage, the chance this attack
   defeats it, retaliation, mastery at stake), `combos [unit]` (spells, skills, relic and legacy verbs usable now),
   `husks` (who claims at the end phase as things stand, who can get there this round and next), `deck` (your own remaining deck, sorted; never
-  its order), `deck enemy` (the enemy Seeker's standard deck list as printed, public; not what is left).
+  its order), `deck enemy` (its list's copies still to come, its discard and banish piles, discard reuse).
 - `kill-plan <enemy>` (MCP `kill_plan`; `kill-plan all`): your units that can still attack it this round, best
   order first, with the cumulative kill chance, what each needs and who could attack each where it ends. Not
   counted: heals between activations, Protection absorbs (their own line), Overwatch and free hits on the way, the

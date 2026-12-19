@@ -1511,10 +1511,21 @@ _swift_resolvers["echo_of_sarstan"] = function(def, targets, player_key, trigger
         -- flag is up, which is also why holding it across the pick is safe.
         local activation = State.current_activation
         local saved_free = nil
+        local saved_grant = nil
         local restored = false
-        -- S73 F2 (revB-rules MAJOR-2): the grant this door scopes, as plain
+        -- S266 (OWNER RULING 2026-12-18, triage #6): "Play the revealed spell
+        -- without spending echo" -- the revealed spell is played ANYWAY,
+        -- including a CHANNEL during the enemy's activation. Done with the
+        -- engine's one-cast extra-channel grant (RB p14 "Extra Channels": "...
+        -- disregarding the restrictions of when you could normally play a
+        -- Channel spell. In this case, the spell does not count toward the
+        -- limit of one Channel per activation." -- Spells.extra_channel_holds,
+        -- Chaotic Impulse's door). For THIS source only: the payment spends the
+        -- grant, and `restore_free` hands back whatever stood before.
+        local chosen_card = CARD_DB and CARD_DB[chosen]
+        local grant_channel = chosen_card ~= nil and chosen_card.card_type == "channel"
+        -- S73 F2 (revB-rules MAJOR-2): the grants this door scopes, as plain
         -- data for a reload inside the nested cast (Spells.open_nested_cast).
-        -- Only `_free_next_spell`: this door never touches the channel flags.
         local nested_rec = nil
         local function restore_free()
             if restored then
@@ -1529,30 +1540,36 @@ _swift_resolvers["echo_of_sarstan"] = function(def, targets, player_key, trigger
             -- spell_plunder / rippling_potential.
             if activation and State.current_activation == activation then
                 activation._free_next_spell = saved_free
+                if grant_channel then
+                    activation._extra_channel_for = saved_grant
+                end
             end
         end
         if activation then
             saved_free = activation._free_next_spell
             activation._free_next_spell = player_key
-            nested_rec = Spells.open_nested_cast(
-                activation,
-                player_key,
-                { _free_next_spell = saved_free },
-                nil,
-                { "_free_next_spell" }
-            )
+            local saved_rec = { _free_next_spell = saved_free }
+            local keys = { "_free_next_spell" }
+            if grant_channel then
+                saved_grant = activation._extra_channel_for
+                activation._extra_channel_for = player_key
+                saved_rec._extra_channel_for = saved_grant
+                table.insert(keys, "_extra_channel_for")
+            end
+            nested_rec = Spells.open_nested_cast(activation, player_key, saved_rec, nil, keys)
         end
 
-        -- S28 Wave 1 fix 3, clause 3 -- SAY SO WHEN IT CANNOT BE CAST. 35 of
-        -- the offerable cards are channels, and Spells.can_play_spell refuses a
-        -- channel outside its owner's activation -- which a DEFENSIVE Echo, by
-        -- definition, usually is. That refusal is rules-correct and the card
-        -- still delivers its first half ("search... reveal it. Add it to your
-        -- hand." is printed BEFORE "Play the revealed spell"), so the card
-        -- stays in hand rather than being clawed back. What was missing was any
-        -- word of it: the card simply appeared in hand and the echo was gone.
-        -- Checked HERE rather than left to play_spell's own check so that an
-        -- uncastable card never raises a target picker for nothing.
+        -- S28 Wave 1 fix 3, clause 3 -- SAY SO WHEN IT CANNOT BE CAST.
+        -- Since S266 a CHANNEL is no longer refused here for timing: the
+        -- extra-channel grant above lifts the owner's-activation gate and the
+        -- one-channel limit for this one cast (owner ruling 2026-12-18). What
+        -- still refuses is everything else Spells.can_play_spell checks (Speak
+        -- no Evil, an unimplemented def ...). The card still delivers its first
+        -- half ("search... reveal it. Add it to your hand." is printed BEFORE
+        -- "Play the revealed spell"), so a card refused here stays in hand, and
+        -- the line below says so. Checked HERE rather than left to play_spell's
+        -- own check so that an uncastable card never raises a target picker for
+        -- nothing.
         local check = Spells.can_play_spell(player_key, chosen)
         if not check.valid then
             restore_free()

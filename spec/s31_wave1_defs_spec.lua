@@ -657,11 +657,14 @@ describe("S31 Stage B Wave 1 target slots", function()
             -- s1 is the only unit dropped, and it is dropped on CARD DATA
             -- (card_type = "seeker" on the Auric Evenhand row) -- which is why
             -- every fixture in this file carries a real CARD_DB name.
+            -- S266 (triage #16): slot 1 now also requires a legal partner --
+            -- an engaged enemy of the same rank or lower -- so the caster u1
+            -- and a_alone (both engaged with nobody) drop out as well.
             seed_board()
 
             cast("player1", "Pact of Demise")
 
-            assert_candidates({ "u1", "a1", "a_elite", "a_alone" }, "Pact slot 1")
+            assert_candidates({ "a1", "a_elite" }, "Pact slot 1")
         end)
 
         it("offers only enemies ENGAGED with the ally and of no higher rank", function()
@@ -690,14 +693,18 @@ describe("S31 Stage B Wave 1 target slots", function()
             assert_candidates({ "e1", "e2" }, "Pact slot 2 behind an ELITE ally")
         end)
 
-        it("aborts on an ally engaged with nobody, and says so as a rules outcome", function()
+        it("aborts when no ally is engaged with a legal partner, and says so as a rules outcome", function()
+            -- S266 (triage #16): an ally engaged with nobody is no longer
+            -- offered at slot 1, so a board with no legal pair at all aborts
+            -- there, before anything is spent.
             seed_board()
+            State.units.a1 = nil
+            State.units.a_elite = nil
+            Engagement.update()
             State.players.player1.echo = 10
             spy_casts()
 
             cast("player1", "Pact of Demise")
-            assert_pending("action_select_spell_target", "Pact of Demise -- slot 1 never opened")
-            answer({ target_id = "a_alone" })
 
             -- The two aborts are one line apart in the walk and mean opposite
             -- things: "a real filter matched nothing" vs "this slot declares no

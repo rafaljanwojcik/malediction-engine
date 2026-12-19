@@ -4,7 +4,8 @@
 --   deadly_bargain  Deadly Bargain banishes an own basic / elite ally that is
 --                   lost anyway (Decaying at or under its level, or spent and
 --                   engaged by a fresh enemy that kills it), denying the kill's
---                   mastery, deploying a Spirit free and returning a unit card.
+--                   mastery, deploying a Spirit (played at its echo since S266)
+--                   and returning a unit card.
 --   trial_of_stone  the S96 Trial of Stone plan, tightened: only a likely kill
 --                   (no swing back), never the active unit with an attack of
 --                   its own left, the swing back priced when the defender lives.
@@ -337,9 +338,11 @@ describe("S102 deadly_bargain -- the price is a unit lost anyway", function()
         State.players.player2.hand = { DB, GREED }
         assert.is_nil(bargain_plan())
         -- ... while a death that would win the opponent the game clears the
-        -- bar alone, and the Spirit slot is still answered.
+        -- bar alone. S268: the Spirit is played at its echo (S266 owner
+        -- ruling), and one that arrives into the same fight is worth less than
+        -- that echo, so the Spirit slot is declined.
         State.players.player1.mastery = 38
-        assert.are.equal(GREED, bargain_plan().cards[3])
+        assert.are.equal(false, bargain_plan().cards[3])
     end)
 
     it("a death that would win the opponent the game is the best price (a banish pays no mastery)", function()
@@ -433,7 +436,9 @@ describe("S102 deadly_bargain -- levels, the key and the spare status", function
             end
         end
         assert.is_not_nil(spirit, "the Spirit is on the board")
-        assert.are.equal(18, State.players.player2.echo, "2 echo; the Spirit free")
+        -- S266 (owner ruling 2026-12-18, R-17): the Spirit is PLAYED, so it costs
+        -- its echo -- 2 for Deadly Bargain, 3 for Tragedy of Greed.
+        assert.are.equal(15, State.players.player2.echo, "2 echo for the spell, 3 for the Spirit")
     end)
 
     it("a Seeker card offered in either card slot is declined (the plan names unit cards only)", function()
@@ -1093,11 +1098,18 @@ describe("S102 fix 6 -- the engaged doom and the Spirit's exposure", function()
         end
     )
 
-    it("a Decaying price far from every enemy: the Spirit counts at its full cost", function()
-        bargain_board(PENITENT, 1, false)
-        State.players.player2.hand = { DB, GREED }
-        assert.are.equal(1 * Bot.kill_value("price", "player1") + 3, bargain_plan().value)
-    end)
+    it(
+        "a Decaying price far from every enemy: the Spirit is still named, and adds nothing (played at its echo)",
+        function()
+            bargain_board(PENITENT, 1, false)
+            State.players.player2.hand = { DB, GREED }
+            -- S268: S266's owner ruling makes the Spirit PLAYED (it costs its 3
+            -- echo); its full cost less that echo is 0, where it used to add 3.
+            local plan = bargain_plan()
+            assert.are.equal(1 * Bot.kill_value("price", "player1"), plan.value)
+            assert.are.equal(GREED, plan.cards[3])
+        end
+    )
 
     it("the plan writes nothing to State.units (no probe unit, no rawset)", function()
         bargain_board(UNCAGED, 2, true)
