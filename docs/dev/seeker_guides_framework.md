@@ -1,0 +1,98 @@
+# Per-Seeker guides and hints: the method
+
+How a Seeker's guide and hints for the Hard opponent (the agent) are prepared, checked and measured. Griza was the
+pilot Seeker (2026-12-18 to 12-19); every rule here comes from something that went right or wrong in that round.
+The registry, the limits and the tools are described in [agent_hints.md](agent_hints.md); this page is the process
+around them.
+
+## The steps for one Seeker
+
+1. **Community and public data first.** Read the Seeker's page on the stats site (overall win rate, the matchup
+   table with game counts, terrain, card inclusion in winning lists) and any tournament report. Write it to
+   `docs/dev/seeker_notes/<key>_community.md` with the date read and the sources. From it take: the best and the
+   worst matchup among Seekers in the mod (with enough games to mean something), and how the deck wins according to
+   the people who win with it.
+2. **Baseline games, both matchups.** Ten seeds against the worst matchup and the same ten against the best, no
+   guide and no hints, on the code as it stands. The worst matchup shows the deck's weaknesses and almost none of
+   its own game; the best shows what its strong game looks like. One matchup alone misleads.
+3. **Read the records.** For each set write down what decided the games: what this Seeker did in its wins, what
+   beat it in its losses, and what the OTHER Seeker did that decided games
+   (`docs/dev/seeker_notes/<other>_observed.md`; this is the start of that Seeker's own notes).
+4. **Fix the view before writing advice.** Pilots report what in the replies was wrong, missing or misleading.
+   Triage those reports against the code and fix the real faults first, then record the baseline again. For Griza
+   the fixes moved the mean margin from -23.2 to -4.2 on the same seeds; the first guide moved it by nothing
+   measurable.
+5. **Write the guide, wins first.** The round card and the full notes lead with how the deck wins, then what beats
+   it (the format and the tests: agent_hints.md, "Adding a Seeker").
+6. **Choose the hints.** At most three plays and three risks (below).
+7. **Review, then verify.** A separate review by agents that did not write the code, then fixes, then an
+   independent check by mutation.
+8. **Measure.** The same seeds with the guide and hints on, both matchups, blind pilots.
+9. **Record the result** in this page's table and in the Seeker's entry in agent_hints.md, and keep the game
+   results in the shape the final chart needs (per Seeker: matchup, seed, mastery both sides, with and without).
+
+## Choosing hints
+
+A hint stays only if it passes both tests:
+
+- **The model misses it without the hint.** Measured on recorded games with `audit_hints.py`: how often the
+  situation came up and what the agent did. A strength the agent already plays unprompted gets no hint; adding one
+  "to enforce it" only costs context and pushes play toward a fixed line.
+- **It decides games.** A relic carrier, the Seeker, a kill, the game ending, or a swing of about ten mastery.
+  Positional and economy notices do not qualify.
+
+Further rules:
+
+- **Plays as well as risks.** A complex Seeker is played through its combos. Count plays against risks before
+  building; the first Griza set had ten risks and two plays because it was derived from lost games.
+- **Judge risks on the worst matchup and plays on the best.** Do not drop a play because the worst matchup never
+  let it come up.
+- **A hint is a fact with its numbers**, taken from the view (never recomputed beside it), never an order, never
+  anything hidden (the enemy's hand, deck order).
+- **Name effects, not enemy cards**, so nothing is fitted to the matchup the evaluation happens to use. A deck
+  the tags do not classify gets "cannot be counted", never "none".
+- **Loose triggers, hard budget.** A trigger checks that the situation is possible and the model judges whether
+  it matters; a missed hint costs a game and a needless one costs a line. The budget keeps the noise down: a hint
+  fires when its condition becomes true or worsens, a reply shows one play and one risk at most, and the limits
+  per Seeker and per game are enforced by a test.
+- **Early notices** (a round or two ahead, when a precondition appears) are allowed, at lower priority.
+- **Check every claimed combo against the rules before building it.** Two of Griza's proposed plays did not
+  exist: Deadly Bargain banishes, and a banish is not a defeat, so it does not trigger Last Wail.
+- **General or per-Seeker:** a hint that gates itself on what the board shows is general, even if one Seeker
+  prompted it.
+
+## Measuring
+
+- **Outcomes only:** wins and mastery margin over matched seeds, a blind read of play quality, and the owner's
+  own read. Whether the agent followed the guide is NOT measured; it is free to stray when the game calls for it.
+  (The audit measures whether the model needed a hint, which is a different question.)
+- **Same seeds, same code.** The baseline is recorded again whenever the view or the engine changes; servers run
+  from a frozen copy of one commit.
+- **Blind pilots.** The pilot's brief is the same in every arm and says nothing about guides or hints.
+- **Ten games are noisy.** The spread of the margin was about 27 points; a difference of a few points proves
+  nothing either way. Say so in the report.
+- **The opponent is the bot's version of its deck.** It may never play that deck's strongest lines (the Hard bot
+  never cast three of Polinore's cards in twenty games). Community data covers what the bot does not show.
+- **Count from the records, by the real wording.** Scores come from the "GAME OVER" line of each record, not from
+  pilot reports. A count of how often a line appeared must search for the line's own words: a search for the
+  trigger's name once reported "never fired" for a line that appeared in nine of ten games.
+
+## Building and checking
+
+- **Fixtures are real captured views** (`capture_fixtures.py`), from both seats. Fixtures written from the code's
+  own expectations pass while the live path fails.
+- **A trigger that raises is counted and shown** in `summary`, never silent.
+- **Review by agents that did not write the code**, each on one concern, plus one reading the whole diff and one
+  asking what is shaped around this Seeker only; an adjudicator re-checks each finding against the source. Then an
+  independent verifier mutates the fixes in a full copy: delete, write a wrong value, move past the call the
+  claim names.
+- **Every subagent runs on Opus (building, review) or Sonnet (research)**, set on every call.
+- **A filter may refuse a legal action only on proof.** The Rush of Salvation fix first hid a castable card from
+  a human player because a sample of points found nothing; "not found" is not "impossible".
+
+## Results
+
+| Seeker | Matchup | Baseline (wins, mean margin) | With guide and hints | Notes |
+|---|---|---|---|---|
+| Griza | Polinore (worst) | pending | pending | the first guide alone, on earlier code: 5 wins / -7.4 against 4 wins / -4.2 |
+| Griza | Auric (best) | pending | pending | |
