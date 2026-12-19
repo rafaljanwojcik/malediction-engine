@@ -1,106 +1,179 @@
 # Agent hints
 
 The connector (`scripts/agent_bridge/`) can add short lines to a reply that point the agent at a fact of the
-position: a wounded relic carrier in reach of a damage spell, a defeat that would end the game, a husk that would
-fall where the enemy can claim it. Each line states what the bridge saw, with its numbers. It never tells the agent
-what to do: the agent judges whether the fact matters.
+position. Each line states what the bridge saw, with its numbers; it never tells the agent what to do. A hint is kept
+only if the model misses the thing without it and the thing decides games (the audit below), so the context does not
+fill with lines the model does not need.
 
 The code is in `core.py`: the registry `HINTS` (one row per hint), one function `Core._hint_<name>` per hint, and
 the engine `Core._hint_lines` that decides which lines a reply shows.
 
+## Two kinds
+
+- **risk** (`NOTE: ...`, `LOW HEALTH: ...`): a loss that is possible now: a wounded carrier in reach of a damage spell,
+  a defeat that would end the game, a husk that would fall where the enemy claims it.
+- **play** (`NOTE (play): ...`): one of the deck's strong lines is available in the activation in front of the agent,
+  with what it needs, costs and gives (kill chance, damage, mastery swing), from the view's own figures (BEST SHOTS,
+  GAINS, CARRIERS, the unit rows).
+
 ## Two groups
 
-- **General** hints run for every seat and every Seeker. They are about the race, the clock, the husks and the
-  enemy's damage, which matter whatever deck the seat plays. The strategy switch (`AGENT_BRIDGE_NO_STRATEGY=1`,
-  `serve --no-strategy`) does **not** turn them off; `AGENT_BRIDGE_HINTS_OFF=general` does.
-- **Per-Seeker** hints run only for a Seeker whose entry in `decks.py` `STRATEGY` lists them in `when`, and only with
-  the strategy switch on. They are about that deck's own weak points (for Griza: lone Spirits, carriers' husks, her
-  own self-damage, Spirit Master range, being outranged).
+- **General** hints run for every seat and every Seeker; each checks its own condition. The strategy switch
+  (`AGENT_BRIDGE_NO_STRATEGY=1`, `serve --no-strategy`) does **not** turn them off; `AGENT_BRIDGE_HINTS_OFF=general`
+  does.
+- **Per-Seeker** hints run only for a Seeker whose entry in `decks.py` `STRATEGY` lists them (`plays` for its plays,
+  `when` for its risks), and only with the strategy switch on.
 
-Why each hint sits in its group:
-
-- `low_health`, `one_defeat_to_40`, `last_round_claims`, `reuse_damage`, `swift_unpayable`, `deck_clock`,
-  `last_husk_claimed`: general, because each is about the score, the clock, the husks or the enemy's cards, which
-  every deck faces.
-- `husk_lands`, `self_damage_reach`, `lone_engager`, `spirit_master_reach`: Griza's, because they follow her cards
-  (Last Wail, Pact of Demise, Somber Surrender, Spirit Master) and her habit of sending Spirits in one by one.
-- `long_range`: per Seeker, because it matters only to a deck whose Seeker has no range.
+Why each surviving hint sits in its group: `low_health`, `one_defeat_to_40`, `last_round_claims`, `lone_engager` are
+about the score, a carrier, the Seeker or a defeat, which every deck faces. `husk_lands`, `self_damage_reach`,
+`proxy_attack`, `heal_burst`, `pact_line` follow Griza's cards (Last Wail, Somber Surrender, Spirit Master, Essence
+Burst, Pact of Demise); their functions are general shapes (a proxy-attack skill, an own effect that defeats an own
+unit and an enemy, a heal that triggers on-heal damage) that another Seeker's entry can list.
 
 ## How a hint fires
 
-- A hint function returns the facts it sees now. A fact **fires** when it becomes true (it was not true at the last
-  reply), or when it gets worse (its number grows: lower health, more damage in reach). It does not fire again while it
-  stays the same.
-- Fired facts wait in a queue. Each reply shows at most **2**, highest priority first. A round shows at most **4**,
-  a game at most **40**, and each hint has its own caps per round and per game (the table). A fact not shown by the
-  end of its round is dropped; it fires again only when it becomes true again or gets worse.
-- Priorities: a relic carrier or the Seeker dying, or the game ending at the next End Phase, rank above position and
-  economy.
-- Tiers: **early** hints come a round or two ahead (a card enters a discard the enemy can reuse); **decision** hints
-  are about the prompt in front of the agent.
+- A hint function returns the facts it sees now, or None when it cannot judge at this decision (a phase or a prompt
+  it does not read: the facts keep their last state).
+- A fact **fires** when it becomes true: a fact never seen, or one that was false at the last judgement (a fact that
+  went away and comes back is a new fact). It fires again when it gets worse (its number grows). It does not fire
+  while it stays the same.
+- Fired facts wait in a queue. Each reply shows at most **2**, highest priority first; **when both kinds wait, the
+  top risk and the top play** (a risk never crowds out every play). Per kind, a round shows at most 3 risks and 2
+  plays, a game 12 risks and 8 plays, and each hint has its own caps (the table). A fact that is no longer true leaves
+  the queue; one not shown by the end of its round is dropped and fires again only when it becomes true again or worse.
+- Priorities: a relic carrier or the Seeker dying, or the game ending at the next End Phase, rank top.
 - A hint that raises an error shows nothing, is not run again that round and is counted (below).
+- A re-paired connector in the same game keeps the hints' state, caps and counts, whatever the Seeker and the switch.
 
 ## The registry
 
 Generated from `core.HINTS` (`core.hints_table_md()`); `tests/test_strategy.py` fails when this table and the code
-differ.
+differ. Hard limits, also tested: per Seeker at most 3 plays and 3 risks; at most 5 general hints; the round card
+under 500 characters.
 
-| name | group | tier | priority | per round / game | precondition | line | reads | why |
-|---|---|---|---|---|---|---|---|---|
-| low_health | general | decision | 100 | 2 / 12 | A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that needs no attack roll still to come, reachable in a discard or on the table. | LOW HEALTH: carrier M2 at 4/10; the enemy can still deal damage without an attack roll (counts and names) | units hp/max_hp/carrier/seeker; `deck enemy` piles; card tags | Carriers and Seekers at low health died to spells that needed no roll. |
-| one_defeat_to_40 | general | early | 95 | 1 / 4 | One defeat of the cheapest unit of a side (its row's defeat worth) takes the other side's mastery to the win total. | NOTE: the enemy 33/40: one defeat of your M4 (Card, +7) gives the enemy 40, 40 or more at the next End Phase if ahead then | me/opp mastery, win_at, units defeat/carrier | Games ended at the End Phase after one defeat nobody had counted. |
-| last_round_claims | general | decision | 85 | 1 / 2 | The deck clock's last round before the deciding Refresh, and husk claims in reach change the result. | NOTE: last round by the deck clock (...): mastery you 20, enemy 25, as things stand you lose; husk claims in reach ... change that: ... | clock, race claims, husks could, mastery | Last-round claims were left on the table in games lost by less than 10. |
-| husk_lands | seeker | decision | 90 | 2 / 6 | A Last Wail prompt of an own carrier, an own carrier's menu with a move while one attack can defeat it, or a Pact of Demise target prompt with an enemy carrier on the table. | NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it | decision type/unit/options, race carriers text | A carrier's husk fell where the enemy claimed it. |
-| self_damage_reach | seeker | decision | 80 | 2 / 4 | A prompt asks how much damage to deal to an own unit, and the largest amount leaves it at or below the smallest enemy damage without an attack roll. | NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an attack roll counted (Card) | decision options/unit, units hp, `deck enemy` piles, card tags | Somber Surrender's damage left the own unit in reach of a small damage spell. |
-| lone_engager | seeker | decision | 60 | 2 / 4 | An own non-Seeker unit is engaged and two or more enemy units can attack it. | NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 (20 -> 25); your units not yet activated besides it: M2 | units engaged/exposure/defeat/exhausted, opp mastery | Units fed into a fight one at a time against a group. |
-| spirit_master_reach | seeker | decision | 50 | 1 / 4 | A Spirit ally is engaged while the Seeker with Spirit Master has not activated. | NOTE: your Spirit M3 (Card) is engaged; M1 has not activated and is 7.2" centre to centre (...); SPD 6 | units traits/engaged/x/z/exhausted/skills; me.spirit_master (wanted from Lua) | Spirit Master went unused while a Spirit stood in melee. |
-| reuse_damage | general | early | 45 | 1 / 3 | The ENEMY DISCARD fact names a damage-without-roll card a live reuse effect reaches. | NOTE: the enemy's reuse effect now reaches damage without an attack roll in a discard: Card, Card | opp.discard_reuse, card tags | A damage spell replayed from the discard finished a wounded carrier. |
-| swift_unpayable | general | early | 40 | 1 / 3 | No own unit is left to activate this round (or the last one's menu) and a swift in hand costs more than the echo. | NOTE: you hold Card (printed cost 3) with 1 echo and no unit left to activate after this one this round | me.hand/echo/to_activate, decision unit | All echo went on units; the reaction swift could not be paid. |
-| deck_clock | general | early | 35 | 1 / 3 | The deck clock first shows which side comes up short first and at which Refresh, or that changes. | NOTE: deck clock: you come up short first, 1 Refresh(es) before the enemy: ... (the R13 Refresh) | clock | Leaders sat still and lost to the deck end. |
-| last_husk_claimed | general | early | 30 | 1 / 1 | Every husk is used up. | NOTE: all 4 husks are claimed: from here only defeats and relic losses change the mastery | husks | Pilots kept guarding husks that were gone. |
-| long_range | seeker | early | 20 | 1 / 3 | An enemy unit with RNG 8 or more is on the table while the seat's Seeker has RNG 0 (one line per card). | NOTE: E3 (Card) has RNG 12; your Seeker M1 has RNG 0 | units rng/card/seeker | A melee Seeker's Spirits were shot on the way in. |
+| name | kind | group | tier | priority | per round / game | precondition | line | reads | why |
+|---|---|---|---|---|---|---|---|---|---|
+| proxy_attack | play | seeker | decision | 92 | 2 / 4 | BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit Master) for the active unit or one that has not activated. | NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2 | me.best_shots / me.gains rows skill/through/n/kill, units exhausted/active | Spirit Master, the deck's main damage, went unused while a Spirit stood in melee. |
+| pact_line | play | seeker | decision | 88 | 1 / 3 | A payable channel that defeats an own non-Seeker ally and an engaged enemy of its rank or lower (Pact of Demise), where the enemy carries a relic or the ally is a Spirit with Last Wail. | NOTE (play): Pact of Demise (2) on M3 and E4 (engaged): both defeated; you +3, the enemy +3; E4 carries a relic: the enemy -10, a husk at (x,z) where it stood; net +10 for you; M3 acts once first (Last Wail) | me.hand/echo/legacy, units engaged/traits/defeat/carrier/x/z (engaged_with when sent), race carriers, best shots, card text | Removal of a relic carrier swings about 20 mastery; the deck's Pact sat in hand. |
+| heal_burst | play | seeker | decision | 86 | 1 / 3 | Essence Burst, a payable heal spell, and a wounded own unit engaged with an enemy whose health is at or below the spell's cost. | NOTE (play): Somber Surrender (3) heals M3 (hp 4/10), engaged with E2: Essence Burst then deals 3 to one of them, which defeats E2 (hp 3, +4) (before its reductions); 1 from M4 (10 -> 9) first | me.legacy/hand/echo, units hp/engaged/x/z (engaged_with when sent), card tags and text | The heal-as-damage finisher was not seen by pilots who called it the deck's most reliable kill. |
+| low_health | risk | general | decision | 100 | 2 / 12 | A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that needs no attack roll still to come, reachable in a discard or on the table. | LOW HEALTH: carrier M2 at 4/10; the enemy can still deal damage without an attack roll (counts and names) | units hp/max_hp/carrier/seeker; `deck enemy` piles; card tags | Carriers and Seekers at low health died to spells that needed no roll. |
+| one_defeat_to_40 | risk | general | early | 95 | 1 / 4 | One defeat of the cheapest unit of a side (its row's defeat worth) takes the other side's mastery to the win total. | NOTE: the enemy 33/40: one defeat of your M4 (Card, +7) gives the enemy 40, 40 or more at the next End Phase if ahead then | me/opp mastery, win_at, units defeat/carrier | Games ended at the End Phase after one defeat nobody had counted. |
+| last_round_claims | risk | general | decision | 85 | 1 / 2 | The deck clock's last round before the deciding Refresh, and the husk claims in reach (one per unit) change the result. | NOTE: last round by the deck clock (...): mastery you 20, enemy 25, as things stand you lose; husk claims in reach ... change that: ... | clock, race claims, husks could, mastery | Last-round claims were left on the table in games lost by less than 10. |
+| husk_lands | risk | seeker | decision | 90 | 2 / 6 | A Last Wail prompt of an own carrier, an own carrier's menu with a move or charge while an enemy can attack it this round, or a Pact of Demise target prompt with an enemy carrier on the table. | NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it | decision type/unit/options, race carriers text | A carrier's husk fell where the enemy claimed it. |
+| self_damage_reach | risk | seeker | decision | 80 | 2 / 4 | A prompt asks how much damage to deal to an own unit up to its health (Somber Surrender's amount), and the enemy has damage without an attack roll. | NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an attack roll counted (Card) | decision options/unit, units hp, `deck enemy` piles, card tags | Somber Surrender's damage left the own unit in reach of a small damage spell. |
+| lone_engager | risk | general | decision | 60 | 2 / 4 | An own non-Seeker unit (its defeat feeds the enemy) is engaged and two or more enemy units can attack it. | NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 (20 -> 25); your units not yet activated besides it: M2 | units engaged/exposure/defeat/exhausted, opp mastery | Units fed into a fight one at a time against a group. |
+
+## The evidence that kept each hint
+
+The audit (below) on twenty recorded Griza vs Polinore games: ten with no hints (`base2`, the `deck enemy` piles not
+in the record, so the enemy's printed list stands in for them) and ten with the first three notes (`strat`). Polinore
+is Griza's worst matchup: these records judge the risks; the plays are kept from the community notes and the card
+design and are **not yet audited on a favourable matchup**.
+
+| hint | fires per game (base / strat) | what followed | kept because |
+|---|---|---|---|
+| low_health | 2.4 / 2.6 | the unit lost within the round: 1 of 24 / 10 of 26 | a carrier or the Seeker; lost in 10 of 26 games with real piles |
+| one_defeat_to_40 | 1.1 / 1.0 | the side reached 40 by the next round: 10 of 11 / 7 of 10 | the game ends at the next End Phase |
+| last_round_claims | 0 / 0 | (never fired: no game reached its last round with a claim in reach) | the game's result; costs nothing until it fires |
+| lone_engager | 3.4 / 3.5 | the unit lost within the round: 23 of 34 / 32 of 35 | a defeat the pilot walked into in two of three cases |
+| husk_lands | 3.1 / 2.8 | the carrier lost within the round: 7 of 31 / 10 of 28 | a carrier's -10 and its husk |
+| self_damage_reach | 0.9 / 0.7 | an amount chosen into the danger: 1 of 9 / 3 of 7 | the own unit left in reach of a no-roll spell |
+| proxy_attack (play) | 0.5 / 0.4 | taken in the activation: 3 of 5 / 1 of 4 | the deck's main damage; missed in 5 of 9; not yet audited on a favourable matchup |
+| pact_line (play) | 0.4 / 0.3 | taken: 2 of 4 / 0 of 3 | a carrier swing of about 20, or a Spirit's free action; missed in 5 of 7; not yet audited on a favourable matchup |
+| heal_burst (play) | 0.2 / 0.2 | taken: 2 of 2 / 0 of 2 | the heal-as-damage finisher; not yet audited on a favourable matchup |
+
+Dropped (do not re-add without new evidence):
+
+| hint | fires per game | why it was cut |
+|---|---|---|
+| deck_clock | 1.6 / 1.5 | the DECK CLOCK line says it in every reply; not about a carrier, the Seeker, a kill or a swing |
+| last_husk_claimed | 1.0 / 1.0 | the HUSKS line says it; no loss follows from it |
+| long_range | 2.0 / 1.8 | a property of the enemy's units the unit rows show; no loss of its own |
+| reuse_damage | 1.9 / 2.1 | ENEMY DISCARD says it every view; low_health carries the reachable cards when it matters |
+| swift_unpayable | 1.1 / 1.0 | economy, not a carrier, the Seeker, a kill or a 10 swing |
+| spirit_master_reach | - | replaced by proxy_attack, which reads the Lua side's own Spirit Master rows |
+
+## The audit
+
+    python scripts/agent_bridge/audit_hints.py <game folder> [<game folder> ...] [--json out.json]
+
+It replays recorded games through the registry, each hint alone, and reports per hint how often it would fire per
+game and what followed: for a play, whether the pilot took that line in the same activation (not taken = the model
+needed the hint); for a risk, whether the loss it names followed within the round. It measures whether the model
+needs a hint, not whether it obeys one. A headless game's folder holds what it needs (the console's `req/` and
+`out/`: every decision and view); a TTS mod game keeps no such record unless the connector runs with
+`AGENT_BRIDGE_RECORD_VIEWS=1` (it then writes `views.jsonl`, about 40 KB a view; the answers are not in it, so a
+play's "taken" cannot be read there). The session record (`agent_trail.jsonl`) names on each reply the hints it
+showed (`hints`).
 
 ## Add, tune, disable or remove a hint
 
-- **Add**: one row in `HINTS` (name, group, tier, priority, caps, precondition, line, what it reads, why), one method
-  `Core._hint_<name>(d, v)` returning `[(key, metric, text)]` (key: what makes two facts different, such as the unit;
-  metric: a number that grows when the fact gets worse, or None), and tests on a real captured view
-  (`tests/fixtures/strategy_real.json`). A per-Seeker hint also goes into that Seeker's `STRATEGY` `when` list.
-  Then refresh the table above (`python -c "import core; print(core.hints_table_md())"` in `scripts/agent_bridge`).
+- **Add**: one row in `HINTS` (name, group, tier, priority, caps, precondition, line, what it reads, why, kind), and
+  one method `Core._hint_<name>(d, v)` returning `[(key, metric, text)]` (key: what makes two facts different;
+  metric: a number that grows when the fact gets worse, or None), `[]` when it judged and nothing holds, or None when
+  it cannot judge at this decision. Then capture a real view on which it fires (below), refresh the table above
+  (`python -c "import core; print(core.hints_table_md())"` in `scripts/agent_bridge`), add tests, and run the audit.
 - **Tune**: change the priority or the caps in its row, or its condition in its method.
-- **Disable for a run**: `AGENT_BRIDGE_HINTS_OFF="name1,name2"` (or `general` / `seeker` for a whole group), or
-  `cli.py serve --hints-off name1,name2` (not in the help text).
-- **Remove**: delete its row and its method (and its name from any `STRATEGY` `when` list).
+- **Disable for a run**: `AGENT_BRIDGE_HINTS_OFF="name1,name2"` (or `general` / `seeker`),
+  `cli.py serve --hints-off name1,name2`, or `mcp_server.py --hints-off name1,name2` (none of them in a help text).
+- **Remove**: delete its row and its method (and its name from any `STRATEGY` list), and add it to "Dropped" above.
+
+## Adding a Seeker
+
+1. Write its entry in `decks.py` `STRATEGY[<key>]`, wins first:
+   - `card`: the round card (at most 460 characters): how the deck wins (its strongest lines, in the order they
+     decide games), then what beats it; its last sentence `Full notes: \`handbook <key>\`.`
+   - `guide`: the full notes, opening with how its wins go, then the results, the losses and what beats it: a title
+     line, then only `- ` sentences and headings ending in `:`; facts to weigh, never orders; no card or Seeker name
+     of another deck. Check every card fact against `data/` and the rulings in `docs/decisions.md`.
+   - `plays` (at most 3, the deck's lines that decide its wins, from the community notes and the card design), then
+     `when` (at most 3 risks).
+2. `python scripts/agent_bridge/decks.py` writes `STRATEGY.json` (DECKS.md does not change).
+3. `tests/test_strategy.py` then checks the new entry by itself: the limits, the card's length, order and last
+   sentence, the guide's lines, no order words and no other deck's names, the lists against the registry,
+   `handbook <key>` and the "no entry" cases on a Seeker still without one.
+4. A new per-Seeker hint: capture a real view where it fires for that Seeker (below), add its tests, and audit it on
+   games of that Seeker in favourable and unfavourable matchups.
+
+## The real-view fixtures
+
+`tests/fixtures/strategy_real.json.xz` holds real decisions and views (headless games and recorded games), with the
+game side's own `deck enemy` answer, and the lines every hint gives on each. To regenerate:
+
+    python scripts/agent_bridge/capture_fixtures.py capture --seeker griza --bot polinore --seeds 7,11 --seat player1 --hold --out <dir>/p1.json
+    python scripts/agent_bridge/capture_fixtures.py capture --seeker griza --bot polinore --seeds 7,11 --seat player2 --out <dir>/p2.json
+    python scripts/agent_bridge/capture_fixtures.py record <recorded game folders> --out <dir>/rec.json
+    python scripts/agent_bridge/capture_fixtures.py build <dir>/p1.json <dir>/p2.json <dir>/rec.json
+
+`capture` plays games in the process (no port, no TTS) and keeps the first decision of each situation it looks for
+(`--hold` keeps Pact of Demise and Somber Surrender in hand for the plays); `record` finds them in recorded games;
+`build` writes the fixture and prints every line: read them before keeping the file. A situation no capture reached
+stays out (the tests name the hints with no real firing view: last_round_claims).
 
 ## Reading the counts
 
-`summary` (the CLI's `summary` command, the MCP `summary` tool) carries:
-
-- `hints`: per hint, the lines shown this game;
-- `hints_total`: all of them;
-- `trigger_failures`: per hint, how many times it raised an error (also written to each row of the session's
-  `agent_trail.jsonl` once non-zero).
-
-A hint that shows 0 for a whole set of games either has nothing to see or is broken: `trigger_failures` tells which.
+`summary` (the CLI's `summary` command; the `stop` / `concede` replies carry the same record) has `hints` (per hint,
+the lines shown this game), `hints_by_kind` (risk, play), `hints_total`, and `trigger_failures` (per hint, how many
+times it raised; also in each row of `agent_trail.jsonl` once non-zero). A hint that shows 0 over a set of games
+either has nothing to see or is broken: `trigger_failures` tells which.
 
 ## Facts the view does not send yet
 
-- `me.spirit_master`: a list `[{spirit, rim, loe, within, one_move}]` for each own Spirit, from
-  `APSkills.spirit_proxy_ok` / `Movement.is_within` (rim distance to the Spirit Master, line of effect, within 6" now,
-  and whether one move leaves it within 6" with 1 AP left). Without it, `spirit_master_reach` states the centre to
-  centre distance from the unit rows.
+- `engaged_with` on each unit row (the enemy codes it is engaged with, from `Engagement.is_engaged_with`):
+  `heal_burst` and `pact_line` read it; without it they take the engaged enemies within 2" centre to centre and say
+  "engaged by distance".
 
 ## Measured
 
-Headless Griza vs Polinore games on 2026-12-19, played by scripted drivers, not by an agent. The drivers play badly
-(most games end by round 3), so these counts are a floor, not a forecast. Lines per game (`summary` `hints`):
+Two headless Griza vs Polinore games with the final registry, played by a scripted driver (the first option that is
+not a pass), not by an agent; it plays badly (games end by round 3 or 4), so these are a floor:
 
-| game | rounds | hint lines | per hint | hint characters | round card characters |
-|---|---|---|---|---|---|
-| seed 5, active driver | 3 (lost) | 6 | deck_clock, long_range, low_health, one_defeat_to_40, last_husk_claimed, husk_lands: 1 each | 743 | 1964 |
-| seed 7, active driver | 3 (not over) | 4 | deck_clock, long_range, reuse_damage, spirit_master_reach: 1 each | 489 | 1964 |
-| seed 1, passive driver | 13 | 1 | deck_clock 1 | 134 | 6383 |
-| seed 3, passive driver | 3 (lost) | 1 | deck_clock 1 | 161 | 1473 |
+| game | rounds | risk lines | play lines | per hint | hint characters | round card characters |
+|---|---|---|---|---|---|---|
+| seed 5 | 3 (lost) | 4 | 0 | husk_lands 2, low_health 1, one_defeat_to_40 1 | 665 | 1924 |
+| seed 11 | 4 (300 replies) | 4 | 1 | lone_engager 2, low_health 2, proxy_attack 1 | 947 | 2405 |
 
-No hint fired more than once in a game; none raised (`trigger_failures` empty). In the two recorded games of the
-goldens (`tests/fixtures/recorded_golden.json.xz`): v43 player2 1 line, v44 player1 8 lines.
+From the audit's per-game rates, a full game carries about 12 hint lines (risks about 11, plays about 1 against
+this matchup). The two recorded games of the goldens (other Seekers, general group only): 74 of 726 replies changed
+against the replies before any hint (lone_engager 57 lines, LOW HEALTH 12, plus the EVENTS round span and 4 CARRIERS
+lines shown again for a moved husk spot).

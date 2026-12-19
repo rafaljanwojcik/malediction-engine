@@ -198,6 +198,10 @@ local function fang_hit()
     equip("k", FANG)
     card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
     activate("k")
+    -- (a view was built before the step, as in a game: it arms the attack watch, AV.attack_watch_ensure)
+    if AgentView and AgentView.attack_watch_ensure then
+        AgentView.attack_watch_ensure()
+    end
     Combat._die_override = 15
     Combat._die_override_persist = true
     local res = nil
@@ -303,5 +307,101 @@ describe("S270 item 3: the mod / mirror journal names the same sources", functio
         Combat.apply_damage("k", 1)
         local all = table.concat(AV.journal_events("player1"), " | ")
         assert.truthy(all:find("12 -> 11 hp (an effect)", 1, true), all)
+    end)
+end)
+
+-- =========================================================================
+describe("S270 fix round: what a heal or a cost is named for", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    ---Fang of the Damned used with its free attack MISSING (a natural 1): no +5.
+    local function fang_miss()
+        card_unit("k", "player1", { 0, 1, 0 }, RAIDER, 10)
+        equip("k", FANG)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        activate("k")
+        if AgentView and AgentView.attack_watch_ensure then
+            AgentView.attack_watch_ensure()
+        end
+        Combat._die_override = 1
+        Combat._die_override_persist = true
+        Actions.use_fang("k", "e", "melee", function() end)
+        assert.is_true(State.current_activation.fang_used, "PRECONDITION: Fang used")
+        assert.are.equal(7, State.units.k.health, "PRECONDITION: the 3 paid, no heal")
+    end
+
+    it("F1. console: after a Fang use that missed, a heal of no context is not named Fang", function()
+        local _, log = console()
+        fang_miss()
+        Combat.recover_health("k", 5)
+        local all = table.concat(log, " | ")
+        assert.truthy(find(log, "[heal] \1k\1 (Boneclaw Raider) 7 -> 12 (healed 5)"), all)
+        assert.falsy(all:find("12 (healed 5, Fang", 1, true), all)
+    end)
+
+    it("F2. console: a heal asking other than 5 after a Fang hit is not named Fang", function()
+        local _, log = console()
+        card_unit("k", "player1", { 0, 1, 0 }, RAIDER, 6)
+        equip("k", FANG)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        activate("k")
+        AgentView.attack_watch_ensure()
+        -- Fang's attack hits, but its +5 is spent elsewhere: set a record of a hit and no relic heal yet
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        local real = Combat.recover_health
+        Combat.recover_health = function() end -- the engine's own +5 suppressed for this case
+        Actions.use_fang("k", "e", "melee", function() end)
+        Combat.recover_health = real
+        Combat.recover_health("k", 2)
+        local all = table.concat(log, " | ")
+        assert.truthy(all:find("(healed 2)", 1, true), all)
+        assert.falsy(all:find("healed 2, Fang", 1, true), all)
+    end)
+
+    it("F3. journal: after a Fang use that missed, a heal of no context is not named Fang", function()
+        local AV = journal("player1")
+        fang_miss()
+        Combat.recover_health("k", 2)
+        local all = table.concat(AV.journal_events("player1"), " | ")
+        assert.truthy(all:find("7 -> 9 hp (healed 2)", 1, true), all)
+        assert.falsy(all:find("healed 2, Fang", 1, true), all)
+    end)
+
+    it("F4. console twin of J3: one Fang use names one cost; a later effect's damage is not Fang's", function()
+        local _, log = console()
+        fang_hit()
+        Combat.apply_damage("k", 1)
+        local all = table.concat(log, " | ")
+        assert.truthy(find(log, "[damage] \1k\1 (Boneclaw Raider) lost 1 health to an effect"), all)
+        assert.falsy(all:find("lost 1 health to Fang", 1, true), all)
+    end)
+
+    it("F5. console: a heal by another unit names the healer", function()
+        local _, log = console()
+        card_unit("u", "player1", { 0, 1, 0 }, RAIDER, 5)
+        card_unit("h", "player1", { 3, 1, 0 }, MASHR)
+        Combat.recover_health("u", 2, { source = "skill", skill_name = "Heal", source_unit_id = "h" })
+        local all = table.concat(log, " | ")
+        assert.truthy(find(log, "[heal] \1u\1 (Boneclaw Raider) 5 -> 7 (healed 2, Heal) from \1h\1 (Mashr)"), all)
+    end)
+
+    it("F6. relic_source names the relic only for the active bearer", function()
+        local AV = journal("player1")
+        fang_hit()
+        -- another unit (not the bearer, not active)
+        card_unit("o", "player1", { -5, 1, 0 }, RAIDER, 5)
+        assert.is_nil(AV.relic_source("o", "cost"))
+        -- the bearer, no longer the active unit
+        -- (a fresh store: the cost was named once already by the damage line)
+        assert.are.equal("Fang of the Damned", AV.relic_source("k", "cost", {}), "PRECONDITION: named while active")
+        local act = State.current_activation
+        State.current_activation = { unit_id = "o", fang_used = true }
+        assert.is_nil(AV.relic_source("k", "cost", {}))
+        State.current_activation = act
+        -- the bearer without the relic
+        State.units.k.attachments = {}
+        assert.is_nil(AV.relic_source("k", "cost", {}))
     end)
 end)

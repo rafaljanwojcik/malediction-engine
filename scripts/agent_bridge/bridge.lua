@@ -782,6 +782,7 @@ function AB.install_damage_log()
                 local okw, what = pcall(AB.heal_source, {
                     unit_id = uid,
                     amount = hp1 - hp0,
+                    requested = tonumber(amount), -- S270 fix round: what the caller asked for (a relic asks 5)
                     source = c.source,
                     skill_name = c.skill_name,
                     source_unit_id = c.source_unit_id,

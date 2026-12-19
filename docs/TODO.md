@@ -13,6 +13,10 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 **Per-seeker guides and hints for the Hard opponent (owner, 2026-12-18).** Griza is the pilot seeker; the other
 eleven follow by the same method (community results, then games against the bot's strongest seeker, measured
 against a baseline on the same seeds). Hints are documented in `docs/dev/agent_hints.md`.
+**After Griza lands, before the next seeker (owner, 2026-12-19):** write the method down as a framework for all
+other seekers: how the reference data is gathered (community and public data first, then games in the best and
+the worst matchup), which hints are prepared (plays and risks, general and per-seeker) and how they are chosen
+and pruned, how a guide is measured, and every rule, caveat and best practice established on the way.
 **Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
 visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
 matchups improved.

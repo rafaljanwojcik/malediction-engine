@@ -485,6 +485,12 @@ def main(argv=None) -> int:
     if "--no-strategy" in argv:
         # the strategy layer off (as AGENT_BRIDGE_NO_STRATEGY=1, `cli.py serve --no-strategy`)
         os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
+    for i, x in enumerate(argv):
+        # the hints' run-time switch (as AGENT_BRIDGE_HINTS_OFF, `cli.py serve --hints-off a,b`)
+        if x == "--hints-off" and i + 1 < len(argv):
+            os.environ["AGENT_BRIDGE_HINTS_OFF"] = argv[i + 1]
+        elif x.startswith("--hints-off="):
+            os.environ["AGENT_BRIDGE_HINTS_OFF"] = x.split("=", 1)[1]
     # S183: `--record-why`, the recording switch (battle reports)
     Server(record_why="--record-why" in argv).serve()
     return 0

@@ -1,10 +1,8 @@
-"""The strategy layer (owner-approved 2026-12-19): per-Seeker notes to weigh, never orders.
+"""The strategy layer (owner-approved 2026-12-19) and the hints (docs/dev/agent_hints.md).
 
-A round card once at the start of every round (the first decision reply of the round the seat sees), the full notes
-in `handbook <seeker>`, and situational lines (last_round_claims, swift_unpayable) at most once a round
-each, for the Seekers whose entry lists them (decks.py STRATEGY -> STRATEGY.json). AGENT_BRIDGE_NO_STRATEGY=1
-(`serve --no-strategy`) turns all of it off: then every reply is byte-identical to the connector without it (the
-recorded goldens, rendered with a Griza seat).
+The strategy layer: a round card per Seeker with a STRATEGY entry, the full notes in `handbook <seeker>`, and the
+per-Seeker hints its entry lists. AGENT_BRIDGE_NO_STRATEGY=1 (`serve --no-strategy`) turns those off. The GENERAL hints
+stay on with it (AGENT_BRIDGE_HINTS_OFF=general turns them off), so the recorded goldens hold them.
 
 python -m unittest scripts.agent_bridge.tests.test_strategy
 """
@@ -32,6 +30,10 @@ from core import STRATEGY_CARD, STRATEGY_HEAD, STRATEGY_NOTE, Core, handbook_tex
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 
 GRIZA = strategy_of("griza")
+# the hint lines' prefixes (risk lines, the play lines)
+PREFIXES = ("NOTE: ", "LOW HEALTH: ", "NOTE (play): ")
+# a Seeker with no STRATEGY entry, whichever that is as entries are added (the tests of "no entry" use it)
+NO_ENTRY = next((k for k in sorted(decks.TAGS["decks"]) if k not in decks.STRATEGY), None)
 # the round card's cap (the Griza card was trimmed under it in review)
 CARD_CAP = 460
 
@@ -49,7 +51,7 @@ def view(rnd=2, seeker="griza", **kw):
 def strip_notes(text: str) -> str:
     """A reply less the strategy card and every hint line (the hints share one budget across both groups, so with the
     per-Seeker group on, which general lines show may differ)."""
-    return "\n".join(ln for ln in text.split("\n") if not ln.startswith((STRATEGY_CARD, STRATEGY_NOTE, "LOW HEALTH: ")))
+    return "\n".join(ln for ln in text.split("\n") if not ln.startswith((STRATEGY_CARD, *PREFIXES)))
 
 
 class On(unittest.TestCase):
@@ -84,9 +86,33 @@ class TestData(unittest.TestCase):
             self.assertIn(key, decks.TAGS["decks"], key)
             self.assertLessEqual(len(e["card"]), CARD_CAP, key)
             self.assertTrue(e["card"].rstrip().endswith(f"`handbook {key}`."), "the card's last sentence names it")
-            self.assertTrue(set(e["when"]) <= {n for n, h in C.HINTS.items() if h.group == "seeker"}, key)
+            risks = {n for n, h in C.HINTS.items() if h.group == "seeker" and h.kind == "risk"}
+            plays = {n for n, h in C.HINTS.items() if h.group == "seeker" and h.kind == "play"}
+            self.assertTrue(set(e["when"]) <= risks, key)
+            self.assertTrue(set(e.get("plays") or []) <= plays, key)
             self.assertTrue(e["guide"] and all(isinstance(x, str) for x in e["guide"]), key)
         self.assertLess(len((HERE / "STRATEGY.json").read_bytes()), 12000)
+
+    def test_the_hard_limits(self):
+        # the owner's limits (2026-12-19): per Seeker at most 3 plays and 3 risks, at most 5 general hints, the round
+        # card under 500 characters
+        general = [n for n, h in C.HINTS.items() if h.group == "general"]
+        self.assertLessEqual(len(general), 5, general)
+        for key, e in decks.STRATEGY.items():
+            self.assertLessEqual(len(e.get("plays") or []), 3, key)
+            self.assertLessEqual(len(e.get("when") or []), 3, key)
+            self.assertLess(len(e["card"]), 500, key)
+        for h in C.HINTS.values():
+            self.assertIn(h.kind, C.HINT_KINDS, h.name)
+
+    def test_the_guide_and_card_lead_with_how_the_deck_wins(self):
+        for key, e in decks.STRATEGY.items():
+            heads = [ln for ln in e["guide"] if ln.endswith(":") and not ln.startswith("- ")]
+            self.assertTrue(
+                heads and heads[0].startswith("How her wins") or heads[0].startswith("How this deck wins"), key
+            )
+            card = e["card"]
+            self.assertLess(card.index("lines"), card.index("What beats"), key)
 
     def test_every_guide_line_is_a_bullet_or_a_heading(self):
         # in the rendered handbook: after the title line, every non-blank line is a whole "- " sentence or a heading
@@ -103,15 +129,17 @@ class TestData(unittest.TestCase):
                 self.assertTrue(ok, f"{key}: {ln!r}")
 
     def test_no_order_wording_and_no_enemy_names(self):
-        text = " ".join(GRIZA["guide"]) + " " + GRIZA["card"]
-        for s in ("Count the enemy's cancels", "count on the one that helps you less"):
-            self.assertNotIn(s, text)
-        self.assertIn("play the position in front of you", text)
-        own = set(decks.TAGS["decks"]["griza"])
-        for seeker, deck in decks.TAGS["decks"].items():
-            if seeker != "griza":
-                for name in set(deck) - own:
-                    self.assertNotIn(name, text, f"an enemy card or Seeker name: {name}")
+        # every entry, each against every other deck's cards and Seeker (the next Seekers are checked by this loop)
+        for key, e in decks.STRATEGY.items():
+            text = " ".join(e["guide"]) + " " + e["card"]
+            for s in ("Count the enemy's cancels", "count on the one that helps you less", " you must ", " always "):
+                self.assertNotIn(s, text, key)
+            self.assertIn("play the position in front of you", text, key)
+            own = set(decks.TAGS["decks"][key])
+            for seeker, deck in decks.TAGS["decks"].items():
+                if seeker != key:
+                    for name in set(deck) - own:
+                        self.assertNotIn(name, text, f"{key}: an enemy card or Seeker name: {name}")
 
     def test_decks_md_holds_no_strategy_text(self):
         dk = (HERE / "DECKS.md").read_text(encoding="utf-8")
@@ -130,8 +158,9 @@ class TestHandbook(On):
         self.assertEqual(hb.count("\n## "), 1 + handbook_text("").count("\n## "), "no new ## section")
 
     def test_no_entry_no_notes(self):
-        for s in ("polinore", "sigrith", None, ""):
-            self.assertNotIn(STRATEGY_HEAD, handbook_text(s), s)
+        # every Seeker key: the notes exactly when it has an entry
+        for s in list(decks.TAGS["decks"]) + [None, ""]:
+            self.assertEqual(STRATEGY_HEAD in handbook_text(s), bool(s and s in decks.STRATEGY), s)
 
     def test_switch_off_is_the_old_text(self):
         on = handbook_text("griza")
@@ -246,11 +275,11 @@ class TestRoundCard(On):
         self.assertFalse(new.strategy)
 
     def test_only_a_seeker_with_an_entry(self):
-        for sk in ("polinore", None):
+        for sk in (NO_ENTRY, None):
             self.assertNotIn("STRATEGY", self.core([menu(1)], view(seeker=sk)).wait_for_turn(1), sk)
 
     def test_never_the_other_seats_seeker(self):
-        v = view(seeker="polinore")
+        v = view(seeker=NO_ENTRY)
         v["opp"]["seeker_key"] = "griza"
         v["opp"]["seeker"] = "Griza, Lingering Wound"
         self.assertNotIn(STRATEGY_CARD, self.core([menu(1)], v).wait_for_turn(1))
@@ -304,7 +333,7 @@ class TestRoundCard(On):
         # and the very reply a seat whose Seeker has no entry reads
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1", "AGENT_BRIDGE_HINTS_OFF": "general"}):
             v2 = self._all_triggers_view()
-            v2["me"]["seeker_key"] = "polinore"
+            v2["me"]["seeker_key"] = NO_ENTRY
             c2 = self.core([menu(1), menu(2)], v=v2)
             t2 = c2.wait_for_turn(1) + c2.state("full")
         self.assertEqual(t, t2)
@@ -319,7 +348,7 @@ class TestRoundCard(On):
 class TestTriggers(On):
     def setUp(self):
         super().setUp()
-        self.only("last_round_claims", "swift_unpayable")
+        self.only("last_round_claims")
 
     @staticmethod
     def base(rnd=2):
@@ -366,12 +395,43 @@ class TestTriggers(On):
         self.assertEqual(
             notes,
             [
-                "last round by the deck clock (the R13 Refresh ends the game; BOTH short at the R13 Refresh: the "
-                "player with more mastery then wins, equal mastery is a draw (mastery now: you 20, enemy 25)): "
-                "mastery you 20, enemy 25, as things stand you lose; husk claims in reach, +10 each at the end phase, "
-                "change that: you husk_1 (M1 now); the enemy none"
+                "last round by the deck clock (no extra draws counted; the R13 Refresh ends the game; BOTH short at "
+                "the R13 Refresh: the player with more mastery then wins, equal mastery is a draw (mastery now: you "
+                "20, enemy 25)): mastery you 20, enemy 25, as things stand you lose; husk claims in reach (+10 each, "
+                "one claim per unit): you husk_1 (M1 now); the enemy none; the most you can claim: 1, the enemy: 0"
             ],
         )
+
+    def test_last_round_claims_one_claim_per_unit(self):
+        # review blocker: M2 alone can reach two husks; it claims one (Endgame.can_claim_relic step 6): 30 to 35 stays
+        # a loss, so no line; a second claimer makes it 40 to 35
+        d = prompt(1, "end_phase_claim", [{"code": "1", "label": "pass"}])
+        v = self.base(rnd=12)
+        v["me"]["mastery"], v["opp"]["mastery"] = 20, 35
+        v["clock"] = {"first_short": "me", "margin_rounds": 1, "me": {"short_round": 13}, "opp": {"short_round": 14}}
+        v["race"]["me"]["claims"] = [
+            {"husk": "husk_1", "by": ["M2"], "denied_by": []},
+            {"husk": "husk_2", "by": ["M2"], "denied_by": []},
+        ]
+        v["husks"] = []
+        self.assertEqual(self.notes(v, d=d)[0], [])
+        self.assertEqual(Core._claims({"h1": ["M2"], "h2": ["M2"]}), 1)
+        self.assertEqual(Core._claims({"h1": ["M2", "M3"], "h2": ["M2"]}), 2)
+        self.assertEqual(Core._claims({}), 0)
+        v["race"]["me"]["claims"][0]["by"] = ["M2", "M3"]
+        got = self.notes(v, d=d)[0]
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].endswith("the most you can claim: 2, the enemy: 0"), got)
+
+    def test_last_round_claims_a_contested_husk_counts_for_one_side(self):
+        # both sides can reach husk_2 after moves: each alone could take it (+10 either way), never both at once
+        d = prompt(1, "end_phase_claim", [{"code": "1", "label": "pass"}])
+        v = self.base(rnd=12)
+        v["me"]["mastery"], v["opp"]["mastery"] = 20, 20
+        v["race"]["me"]["claims"] = []
+        v["husks"] = [{"id": "husk_2", "x": 0, "z": 0, "could": ["E3", "M2"]}]
+        got = self.notes(v, d=d)[0]
+        self.assertEqual(len(got), 1, "either claim alone changes a draw")
 
     def test_last_round_claims_one_deck_short_first(self):
         d = prompt(1, "end_phase_claim", [{"code": "1", "label": "pass"}])
@@ -390,10 +450,11 @@ class TestTriggers(On):
         self.assertEqual(
             notes,
             [
-                "last round by the deck clock (the R13 Refresh ends the game; you come up short first, 1 Refresh(es) "
-                "before the enemy: that Refresh loses, whatever the mastery): mastery you 30, enemy 20, as things "
-                "stand you lose; husk claims in reach, +10 each at the end phase, change that: you husk_1 (M1 now); "
-                "the enemy none"
+                "last round by the deck clock (no extra draws counted; the R13 Refresh ends the game; you come up "
+                "short first, 1 Refresh(es) before the enemy: that Refresh loses unless an End Phase before it ends "
+                "the game (40 or more and ahead)): mastery you 30, enemy 20, as things stand you lose; husk claims in "
+                "reach (+10 each, one claim per unit): you husk_1 (M1 now); the enemy none; the most you can claim: "
+                "1, the enemy: 0"
             ],
         )
         # R13 is the enemy's own short Refresh, not the end: no line at R13 when you are short at R14
@@ -422,44 +483,13 @@ class TestTriggers(On):
         self.assertEqual(
             self.notes(v, d=d)[0],
             [
-                "last round by the deck clock (the R13 Refresh ends the game; BOTH short at the R13 Refresh: the "
-                "player with more mastery then wins, equal mastery is a draw (mastery now: you 25, enemy 20)): "
-                "mastery you 25, enemy 20, as things stand you win; husk claims in reach, +10 each at the end phase, "
-                "change that: you husk_2 (M2 after moves); the enemy husk_2 (E3 after moves)"
+                "last round by the deck clock (no extra draws counted; the R13 Refresh ends the game; BOTH short at "
+                "the R13 Refresh: the player with more mastery then wins, equal mastery is a draw (mastery now: you "
+                "25, enemy 20)): mastery you 25, enemy 20, as things stand you win; husk claims in reach (+10 each, "
+                "one claim per unit): you husk_2 (M2 after moves); the enemy husk_2 (E3 after moves); the most you "
+                "can claim: 1, the enemy: 1"
             ],
         )
-
-    # ---- swift_unpayable
-    def test_swift_unpayable_fires_at_the_last_activation(self):
-        v = view()
-        v["me"]["echo"] = 1
-        v["me"]["hand"] = [
-            {"card": "Rush of Salvation", "type": "swift", "cost": 3},
-            {"card": "Dilemma of Fate", "type": "channel", "cost": 3},
-        ]
-        self.assertEqual(
-            self.notes(v)[0],
-            [
-                "you hold Rush of Salvation (printed cost 3) with 1 echo and no unit left to activate after this one "
-                "this round"
-            ],
-        )
-
-    def test_swift_unpayable_negations(self):
-        v = view()
-        v["me"]["hand"] = [{"card": "Rush of Salvation", "type": "swift", "cost": 3}]
-        v["me"]["echo"] = 3
-        self.assertEqual(self.notes(v)[0], [], "echo enough")
-        v["me"]["echo"] = 1
-        v["units"].append({"id": "M2", "card": "Knight", "mine": True, "hp": 10, "max_hp": 12, "x": 2, "z": 1})
-        self.assertEqual(self.notes(v)[0], [], "not the last unit to activate")
-        v["units"][-1]["exhausted"] = True
-        self.assertEqual(len(self.notes(v)[0]), 1, "now it is")
-        self.assertEqual(self.notes(view(), d=prompt(1, "swift_reaction", [{"code": "1", "label": "pass"}]))[0], [])
-        v["units"][-1]["exhausted"] = True
-        other = menu(1)
-        other["unit_mine"] = False  # the enemy's unit menu shown to this seat: not its own last activation
-        self.assertEqual(self.notes(v, d=other)[0], [])
 
     def test_no_notes_once_the_game_is_over(self):
         v = view(phase="game_over")
@@ -478,20 +508,21 @@ class TestTriggers(On):
         self.assertIn("Twin Flames", C.direct_damage_cards())
 
     def test_a_seeker_without_the_hint_gets_no_line(self):
-        # spirit_master_reach is Griza's (group seeker): a Polinore seat in the same position gets nothing of it
-        self.only("spirit_master_reach")
-        v = view(seeker="polinore")
-        v["units"][0].update(seeker=True, skills="Spirit Master", spd=6)
-        v["units"].append(
-            {"id": "M2", "card": "Tragedy", "mine": True, "hp": 8, "max_hp": 8, "x": 4, "z": 1, "engaged": True,
-             "traits": ["basic", "Spirit"]}
-        )  # fmt: skip
-        self.assertEqual(self.notes(v)[0], [])
+        # proxy_attack is Griza's (group seeker): a seat with no entry in the same position gets nothing of it
+        self.only("proxy_attack")
+        v = view(seeker=NO_ENTRY)
+        v["me"]["best_shots"] = {"shots": [SM_SHOT]}
+        c = self.core([menu(1)], v)
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
         v["me"]["seeker_key"] = "griza"
-        self.assertEqual(len(self.notes(v)[0]), 1)
+        self.assertEqual(len(hint_lines(self.core([menu(1)], v).wait_for_turn(1))), 1)
         # the strategy switch off: the seeker group off
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": "1"}):
-            self.assertEqual(self.notes(v)[0], [])
+            self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+
+
+SM_SHOT = {"unit": "M1", "target": "E1", "through": "M2", "skill": "Spirit Master", "via": "now", "kind": "melee",
+           "n": 2, "hit": 75, "kill": 60, "mean": 6, "worth": 4, "ev": 2.4}  # fmt: skip
 
 
 # REAL fixtures: decisions, views and the game side's own `deck enemy` answers captured from headless Griza vs
@@ -561,7 +592,7 @@ class TestLowHealth(On):
 
     def test_every_seeker_and_the_switch_off(self):
         r = REAL["low"]
-        for sk, env in (("polinore", "0"), ("griza", "1"), ("sigrith", "1")):
+        for sk, env in ((NO_ENTRY, "0"), ("griza", "1"), (NO_ENTRY, "1")):
             v = copy.deepcopy(r["view"])
             v["me"]["seeker_key"] = sk
             with mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": env}):
@@ -678,11 +709,11 @@ class TestLowHealth(On):
 
     def test_a_raising_strategy_trigger_is_counted(self):
         c = self.core([menu(1)], view())
-        self.only("swift_unpayable")
-        with mock.patch.object(Core, "_hint_swift_unpayable", side_effect=KeyError("x")):
+        self.only("one_defeat_to_40")
+        with mock.patch.object(Core, "_hint_one_defeat_to_40", side_effect=KeyError("x")):
             t = c.wait_for_turn(1)
         self.assertNotIn(STRATEGY_NOTE, t)
-        self.assertEqual(c.summary()["trigger_failures"], {"swift_unpayable": 1})
+        self.assertEqual(c.summary()["trigger_failures"], {"one_defeat_to_40": 1})
         # the session record carries it
         import tempfile
 
@@ -693,7 +724,7 @@ class TestLowHealth(On):
             s.cfg, s.seat, s.core = {"workdir": tmp}, None, c
             s._trail("wait_for_turn", {}, "x")
             row = json.loads((Path(tmp) / "agent_trail.jsonl").read_text(encoding="utf-8"))
-        self.assertEqual(row["trigger_failures"], {"swift_unpayable": 1})
+        self.assertEqual(row["trigger_failures"], {"one_defeat_to_40": 1})
 
 
 class TestTriageFixes(On):
@@ -709,7 +740,7 @@ class TestTriageFixes(On):
 
     def test_a_moved_carriers_husk_spot_is_shown_again(self):
         def v_at(x):
-            v = view(seeker="polinore")
+            v = view(seeker=NO_ENTRY)
             v["race"] = {
                 "me": {"carriers": []},
                 "opp": {
@@ -761,7 +792,7 @@ class TestRealViews(On):
             for hint in C.HINTS:
                 with self.subTest(view=k, hint=hint):
                     c = real_core(r, hint)
-                    got = [ln for ln in c._t.split("\n") if ln.startswith(("NOTE: ", "LOW HEALTH: "))]
+                    got = [ln for ln in c._t.split("\n") if ln.startswith(PREFIXES)]
                     self.assertEqual(got, r["expect"][hint])
                     self.assertEqual(c.summary()["trigger_failures"], {})
 
@@ -791,13 +822,20 @@ class TestS270ViewFields(On):
     def test_absorbers_and_the_legend(self):
         t = self.full("bs_absorb")
         bs = next(ln for ln in t.split("\n") if ln.startswith("BEST SHOTS"))
-        self.assertIn("M3 attack E1 (carrier) (melee x1, after a move): hit 55% an attack, mean 2.2 dmg, kill 0% while E4 "
-                      "absorbs (0% if not)", bs)  # fmt: skip
+        shots = REAL["bs_absorb"]["view"]["me"]["best_shots"]["shots"]
+        g = next(x for x in shots if x.get("absorbers"))
+        want = (
+            f"kill {g['kill']}% while {', '.join(g['absorbers'])} {'absorbs' if len(g['absorbers']) == 1 else 'absorb'} "
+            f"({g['kill_unabsorbed']}% if not)"
+        )
+        self.assertIn(f"{g['unit']} ", bs)
+        self.assertIn(want, bs)
         self.assertEqual(bs.count(REAL["bs_absorb"]["view"]["me"]["best_shots"]["legend"]), 1)
-        self.assertNotIn("while", bs.split(" | ")[0], "a row with no absorbers: the plain figure")
+        plain = next(i for i, x in enumerate(shots) if not x.get("absorbers"))
+        self.assertNotIn("while", bs.split(": ", 1)[1].split(" | ")[plain], "a row with no absorbers: the plain figure")
 
     def test_gains_row_with_absorbers(self):
-        g = dict(REAL["bs_absorb"]["view"]["me"]["best_shots"]["shots"][1])
+        g = dict(REAL["bs_absorb"]["view"]["me"]["best_shots"]["shots"][0])
         g["kill"], g["kill_unabsorbed"], g["absorbers"] = 20, 45, ["E4", "E5"]
         line = Core._gains_line([g], [])
         self.assertIn("kill 20% while E4, E5 absorb (45% if not)", line)
@@ -828,6 +866,21 @@ class TestHintRegistry(unittest.TestCase):
             "a _hint_ function without its registry row",
         )
 
+    def test_the_mcp_server_takes_both_switches(self):
+        import mcp_server
+
+        for argv in (["--no-strategy", "--hints-off", "long_range,deck_clock"], ["--hints-off=long_range,deck_clock"]):
+            with (
+                mock.patch.dict(os.environ, {}),
+                mock.patch.object(mcp_server, "Server") as srv,
+                mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
+            ):
+                mcp_server.main(argv)
+                self.assertEqual(C.hints_off(), {"long_range", "deck_clock"})
+                self.assertEqual(C.strategy_on(), "--no-strategy" not in argv)
+                srv.assert_called_once()
+
     def test_the_run_time_switch(self):
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_HINTS_OFF": "general"}):
             c = Core(Fake([]))
@@ -837,72 +890,537 @@ class TestHintRegistry(unittest.TestCase):
             act = c._hints_active()
             self.assertNotIn("low_health", act)
             self.assertNotIn("long_range", act)
-            self.assertIn("deck_clock", act)
+            self.assertIn("one_defeat_to_40", act)
         c.strategy = False
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_HINTS_OFF": ""}):
             self.assertEqual({C.HINTS[n].group for n in c._hints_active()}, {"general"})
 
 
 class TestHintEngine(On):
-    """The engine: at most two lines a reply, highest priority first; four a round; a fact not shown by the end of
-    its round is dropped and fires again only when it becomes true again or worse; edge-triggered."""
+    """The engine: at most two lines a reply, highest priority first; three risks a round; a fact not shown by the
+    end of its round is dropped and fires again only when it becomes true again or worse; edge-triggered."""
 
     def busy_view(self, rnd=12):
-        v = TestTriggers.base(rnd=rnd)
-        v["units"][0].update(carrier=True, hp=4, max_hp=9, defeat="defeat: enemy +6, you -10")
-        v["units"][1].update(defeat="defeat: you +4")
-        v["opp"]["mastery"] = 36
-        v["opp"]["discard_reuse"] = (
-            "ENEMY DISCARD: 2 cards, banished 0; reuse: R (x) reaches 1 in its discard: Twin Flames"
-        )
-        v["husks"] = [{"id": "husk_1", "used": True, "by": "enemy"}]
-        v["race"]["me"]["claims"] = []
+        v = view(rnd=rnd)
+        v["units"][0].update(carrier=True, hp=4, max_hp=9, engaged=False, defeat="defeat: enemy +6, you -10", x=0, z=0)
+        v["units"][1].update(defeat="defeat: you +4", x=8, z=8)
+        v["units"].append(
+            {"id": "M2", "card": "Knight", "mine": True, "hp": 10, "max_hp": 10, "x": 4, "z": 4, "engaged": True,
+             "defeat": "defeat: enemy +5", "exposure": {"text": "E1 melee x1, E2 melee x1 = 2"}}
+        )  # fmt: skip
+        v["me"]["mastery"], v["opp"]["mastery"] = 36, 36
         return v
 
-    def test_two_a_reply_by_priority_four_a_round_then_dropped(self):
+    def test_two_a_reply_by_priority_three_risks_a_round_then_dropped(self):
+        self.only("low_health", "one_defeat_to_40", "lone_engager")
         v = self.busy_view()
+        v["units"][2].update(seeker=True, hp=4, engaged=False)  # a second low unit: four risk facts in all
+        v["units"].append(
+            {"id": "M3", "card": "Knight", "mine": True, "hp": 10, "max_hp": 10, "x": 5, "z": 5, "engaged": True,
+             "defeat": "defeat: enemy +5", "exposure": {"text": "E1 melee x1, E2 melee x1 = 2"}}
+        )  # fmt: skip
         c = self.core([menu(i) for i in range(1, 6)], v, query_reply={"deck": TestLowHealth.PILES})
-
-        def hints(t):
-            return [ln for ln in t.split("\n") if ln.startswith(("NOTE: ", "LOW HEALTH: "))]
-
-        h1 = hints(c.wait_for_turn(1))
+        h1 = hint_lines(c.wait_for_turn(1))
         self.assertEqual(len(h1), 2)
-        self.assertTrue(h1[0].startswith("LOW HEALTH: "), "priority 100 first")
-        self.assertIn("one defeat of your M1", h1[1], "then one_defeat_to_40 (95)")
+        self.assertTrue(all(x.startswith("LOW HEALTH: ") for x in h1), "the two 100s first")
         c.adapter.queue.pop(0)
-        h2 = hints(c.wait_for_turn(1))
-        self.assertEqual(len(h2), 2, "the waiting ones, next")
+        h2 = hint_lines(c.wait_for_turn(1))
+        self.assertEqual(len(h2), 1, "three risks a round: the third")
+        self.assertIn("one defeat of", h2[0], "then one_defeat_to_40 (95); lone_engager (60) loses")
         c.adapter.queue.pop(0)
-        self.assertEqual(hints(c.wait_for_turn(1)), [], "four a round")
-        self.assertEqual(sum(c.summary()["hints"].values()), 4)
-        # the next round: the dropped facts do not come back while unchanged
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [], "the round's risks are spent")
+        self.assertEqual(c.summary()["hints_by_kind"], {"risk": 3, "play": 0})
+        # the next round: the dropped fact does not come back while unchanged
         c.adapter.queue.pop(0)
         v2 = copy.deepcopy(v)
         v2["round"] = 13
-        v2["clock"] = {
-            "first_short": "both",
-            "both_short_round": 13,
-            "me": {"short_round": 13},
-            "opp": {"short_round": 13},
-        }
         c.adapter.view_data = v2
-        self.assertEqual(hints(c.wait_for_turn(1)), [], "no fact became true or worse")
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [], "no fact became true or worse")
 
-    def test_edge_triggered_and_again_when_true_again(self):
-        self.only("last_husk_claimed")
+    def test_edge_triggered(self):
+        self.only("one_defeat_to_40")
         v = view()
-        v["husks"] = [{"id": "husk_1", "used": True}]
+        v["opp"]["mastery"] = 36
+        v["units"][0]["defeat"] = "defeat: enemy +5"
         c = self.core([menu(i) for i in range(1, 6)], v)
-        self.assertEqual(len([x for x in c.wait_for_turn(1).split("\n") if x.startswith("NOTE: ")]), 1)
+        self.assertEqual(len(hint_lines(c.wait_for_turn(1))), 1)
         c.adapter.queue.pop(0)
-        self.assertNotIn("NOTE: ", c.wait_for_turn(1))
-        self.assertEqual(c.summary()["hints"], {"last_husk_claimed": 1})
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
+        self.assertEqual(c.summary()["hints"], {"one_defeat_to_40": 1})
+
+
+def hint_lines(text: str) -> list:
+    return [ln for ln in text.split("\n") if ln.startswith(PREFIXES)]
+
+
+class TestReviewFixes(On):
+    """The fix round after the independent review of the hints (scratchpad review/s3_verdicts.json)."""
+
+    PILES = {
+        "piles": True,
+        "standard": True,
+        "cards": [{"card": "Twin Flames", "n": 3, "left": 2}, {"card": "Dilemma of Fate", "n": 2, "left": 2}],
+    }
+
+    def low_core(self, queue, v):
+        self.only("low_health")
+        return self.core(queue, v, query_reply={"deck": self.PILES})
+
+    def test_a_fact_that_goes_false_and_comes_back_fires_again(self):
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        c = self.low_core([menu(i) for i in range(1, 5)], v)
+        self.assertEqual(len(hint_lines(c.wait_for_turn(1))), 1)
+        c.adapter.queue.pop(0)
+        healed = copy.deepcopy(v)
+        healed["units"][0]["hp"] = 9
+        healed["round"] = 3
+        c.adapter.view_data = healed
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [], "false now")
+        c.adapter.queue.pop(0)
+        back = copy.deepcopy(v)
+        back["round"] = 4
+        c.adapter.view_data = back
+        self.assertEqual(len(hint_lines(c.wait_for_turn(1))), 1, "true again: a new fact")
+        c.adapter.queue.pop(0)
+        c.adapter.view_data = copy.deepcopy(back)
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [], "unchanged: nothing")
+
+    def test_a_hint_not_judged_keeps_its_state(self):
+        # lone_engager is not judged outside the action phase: a deploy prompt between two action menus does not make
+        # the same engagement fire again
+        self.only("lone_engager")
+        v = view()
+        v["units"][0].update(engaged=True, defeat="defeat: enemy +5", exposure={"text": "E1 melee x1, E2 melee x1 = 2"})
+        c = self.core([menu(1), menu(2), menu(3)], v)
+        self.assertEqual(len(hint_lines(c.wait_for_turn(1))), 1)
+        c.adapter.queue.pop(0)
+        dep = copy.deepcopy(v)
+        dep["phase"], dep["round"] = "deploy", 3
+        c.adapter.view_data = dep
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
+        c.adapter.queue.pop(0)
+        again = copy.deepcopy(v)
+        again["round"] = 3
+        c.adapter.view_data = again
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [], "the same engagement, not judged in between")
+
+    def test_a_re_pair_keeps_the_hints_for_any_seeker_and_the_switch_off(self):
+        from session import carry_numbering
+
+        for sk, env in ((NO_ENTRY, "0"), ("griza", "1")):
+            with (
+                self.subTest(seeker=sk, switch_off=env),
+                mock.patch.dict(os.environ, {"AGENT_BRIDGE_NO_STRATEGY": env}),
+            ):
+                self.only("one_defeat_to_40")
+                v = view(seeker=sk)
+                v["opp"]["mastery"] = 36
+                v["units"][0]["defeat"] = "defeat: enemy +5"
+                old = self.core([menu(1)], v, game_id="g1")
+                self.assertEqual(len(hint_lines(old.wait_for_turn(1))), 1)
+                old.trigger_failures = {"x": 1}
+                new = self.core([menu(2)], copy.deepcopy(v), game_id="g1")
+                carry_numbering(old, new)
+                self.assertEqual(hint_lines(new.wait_for_turn(1)), [], "not shown again after the re-pair")
+                self.assertEqual(new.summary()["hints"], {"one_defeat_to_40": 1})
+                self.assertEqual(new.summary()["trigger_failures"], {"x": 1})
+                other = self.core([menu(3)], copy.deepcopy(v), game_id="g2")
+                carry_numbering(old, other)
+                self.assertEqual(len(hint_lines(other.wait_for_turn(1))), 1, "another game: its own")
+
+    def test_a_unit_the_seat_only_controls_is_not_its_own_loss(self):
+        # Entrap the Mind: an enemy unit under this seat's control shows mine=true; its defeat words keep the true owner
+        self.only("one_defeat_to_40", "lone_engager")
+        v = view()
+        v["opp"]["mastery"] = 35
+        v["units"][0].update(defeat="defeat: enemy +20")
+        v["units"].append(
+            {"id": "E3", "card": "Raider", "mine": True, "hp": 6, "max_hp": 8, "x": 2, "z": 2, "engaged": True,
+             "defeat": "defeat: you +7", "exposure": {"text": "E1 melee x1, E2 melee x1 = 2"}}
+        )  # fmt: skip
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertTrue(got and all("E3" not in x for x in got), got)
+        self.assertIn("one defeat of your M1 (Knight, +20) gives the enemy 55", got[0])
+        self.assertEqual(Core._worth({"defeat": "defeat: enemy +10, you -10"}), ("enemy", 10))
+        self.assertEqual(Core._worth({"defeat": "defeat: you +7"}), ("you", 7))
+        self.assertIsNone(Core._worth({}))
+
+    def test_one_defeat_the_gain_side(self):
+        self.only("one_defeat_to_40")
+        v = view()
+        v["me"]["mastery"] = 36
+        v["units"][1].update(defeat="defeat: you +4", carrier=True)
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE: you 36/40: one defeat of the enemy's E1 (Raider, +4) gives you 40, 40 or more at the next End "
+                "Phase if ahead then; carriers: E1 (+4, carrier: its owner -10)"
+            ],
+        )
+        v["me"]["mastery"] = 35
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "35 + 4 < 40")
+
+    def test_the_damaged_side_chooses_dilemma_of_fate(self):
+        dd = C.direct_damage_cards()
+        self.assertIn("damage_direct", decks.TAGS["cards"]["Dilemma of Fate"]["tags"])
+        self.assertNotIn("Dilemma of Fate", dd)
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        got = hint_lines(self.low_core([menu(1)], v).wait_for_turn(1))
+        self.assertEqual(len(got), 1)
+        self.assertNotIn("Dilemma", got[0])
+
+    def test_proxy_attack(self):
+        self.only("proxy_attack")
+        v = view()
+        v["me"]["best_shots"] = {"shots": [SM_SHOT, dict(SM_SHOT, skill=None, through=None, target="E2")]}
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE (play): M1 can attack E1 through M2 with Spirit Master (now): 2 attacks with M1's profile, kill "
+                "60%, mean 6 dmg, worth 4; M2 makes the attack, so a retaliation answers M2, not M1"
+            ],
+        )
+        v["units"][0]["exhausted"] = True  # the master has activated
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+        v["units"][0]["exhausted"] = False
+        v["me"]["best_shots"] = {"shots": [dict(SM_SHOT, skill=None, through=None)]}
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "a plain attack is no proxy line")
+        v["me"]["best_shots"] = {"shots": []}
+        v["me"]["gains"] = [dict(SM_SHOT, via="move", n=1)]
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertIn("(after a move): 1 attack with", got[0])
+        d = prompt(1, "swift_reaction", [{"code": "1", "label": "pass"}])
+        self.assertEqual(hint_lines(self.core([d], v).wait_for_turn(1)), [], "not at another prompt")
+
+    def burst_view(self):
+        v = view()
+        v["me"]["echo"] = 5
+        v["me"]["legacy"] = {"card": "Ihreniv", "skills": [{"name": "Last Wail"}, {"name": "Essence Burst"}]}
+        v["me"]["hand"] = [{"card": "Somber Surrender", "type": "swift", "cost": 3}]
+        v["units"][0].update(hp=4, max_hp=10, engaged=True, x=0, z=0, traits=["basic", "Spirit"])
+        v["units"][1].update(hp=3, max_hp=8, engaged=True, x=1.2, z=0, defeat="defeat: you +4", traits=["basic"])
+        v["units"].append({"id": "M2", "card": "Custodian", "mine": True, "hp": 10, "max_hp": 10, "x": 6, "z": 6})
+        return v
+
+    def test_heal_burst(self):
+        self.only("heal_burst")
+        got = hint_lines(self.core([menu(1)], self.burst_view()).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE (play): Somber Surrender (3) heals M1 (hp 4/10), engaged with E1 (engaged by distance: the view "
+                "names no pairs): Essence Burst then deals 3 to one of them, which defeats E1 (hp 3, +4) (before its "
+                "reductions); it takes the damage from another ally first: 1 from M2 (10 -> 9)"
+            ],
+        )
+        v = self.burst_view()
+        v["units"][1]["engaged_with"] = ["M1"]
+        v["units"][0]["engaged_with"] = ["E1"]
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertNotIn("by distance", got[0], "the Lua pairs when sent")
+        for change in (
+            lambda v: v["units"][1].update(hp=4),  # the burst (3) does not defeat it
+            lambda v: v["units"][0].update(hp=10),  # not wounded: a heal of 0 triggers nothing
+            lambda v: v["me"].update(echo=2),  # not payable
+            lambda v: v["me"].update(legacy={"card": "X", "skills": []}),  # no Essence Burst
+            lambda v: v["units"].pop(2),  # no other ally to take the damage
+            lambda v: v["me"].update(hand=[{"card": "Dilemma of Fate", "type": "channel", "cost": 3}]),  # their choice
+        ):
+            v = self.burst_view()
+            change(v)
+            c = self.core([menu(1)], v)
+            self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
+            self.assertEqual(c.summary()["trigger_failures"], {})
+
+    def test_heal_burst_paid_with_health_in_the_seekers_activation(self):
+        self.only("heal_burst")
+        v = self.burst_view()
+        v["me"]["echo"] = 0
+        v["units"][2].update(seeker=True, active=True, skills="Soul Sacrifice, Spirit Master")
+        self.assertEqual(len(hint_lines(self.core([menu(1, unit="M2")], v).wait_for_turn(1))), 1)
+        v["units"][2]["active"] = False
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+
+    def pact_view(self):
+        v = self.burst_view()
+        v["me"]["hand"] = [{"card": "Pact of Demise", "type": "channel", "cost": 2}]
+        v["units"][0].update(hp=8, defeat="defeat: enemy +3")
+        v["units"][1].update(hp=8, carrier=True, defeat="defeat: you +3")
+        v["race"] = {"me": {"carriers": [{"target": "E1", "text": "E1 carrier: if it falls, a husk at (1.2,0): ..."}]},
+                     "opp": {"carriers": []}}  # fmt: skip
+        v["me"]["best_shots"] = {"shots": [dict(SM_SHOT, unit="M1", skill=None, through=None, target="E1", kill=40)]}
+        return v
+
+    def test_pact_line(self):
+        self.only("pact_line")
+        got = hint_lines(self.core([menu(1)], self.pact_view()).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE (play): Pact of Demise (2) on M1 and E1 (engaged by distance): both defeated; you +3, the enemy +3; "
+                "E1 carries a relic: the enemy -10, a husk at (1.2,0) where it stood; net +10 for you; M1 acts once "
+                "first (Last Wail, up to 2 AP): attack E1, kill 40%"
+            ],
+        )
+        v = self.pact_view()
+        v["units"][1]["carrier"] = False
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertIn("net +0 for you; M1 acts once first", got[0], "a Spirit with Last Wail alone is enough")
+        for change in (
+            lambda v: (v["units"][1].update(carrier=False), v["units"][0].update(traits=["basic"])),  # no reason
+            lambda v: v["units"][1].update(traits=["elite"]),  # a higher rank than the ally
+            lambda v: v["me"].update(echo=1),  # not payable
+            lambda v: v["units"][0].update(seeker=True),  # a Seeker is never the Pact's ally
+        ):
+            v = self.pact_view()
+            change(v)
+            self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+        d = prompt(1, "proactive_swift_window", [{"code": "1", "label": "pass"}])
+        self.assertEqual(hint_lines(self.core([d], self.pact_view()).wait_for_turn(1)), [], "a channel: own menu only")
+
+    def test_the_pact_line_names_the_spot_only(self):
+        self.only("husk_lands")
+        v = view()
+        v["race"] = {
+            "me": {
+                "carriers": [
+                    {
+                        "target": "E2",
+                        "text": "E2 carrier: its defeat gives you +6; if it falls, a husk at (3,4): your claim DENIED by "
+                        'E3; their reclaim: E3 (+10 back unless a unit of yours is within 1" then: M3)',
+                    }
+                ]
+            },
+            "opp": {"carriers": []},
+        }
+        d = prompt(1, "action_select_spell_target", [{"code": "1", "label": "E2"}])
+        d["prompt"] = "Pact of Demise -- which pair?"
+        got = hint_lines(self.core([d], v).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE: the enemy's E2 carries a relic: if it falls, a husk at (3,4) (who can claim it then: the "
+                "target rows)"
+            ],
+        )
+        # the carrier's own menu: the entry's whole spot words, with the enemies that can attack it
+        v["race"] = {"me": {"carriers": []}, "opp": {"carriers": [dict(v["race"]["me"]["carriers"][0], target="M1",
+                     by=["E1", "E2"])]}}  # fmt: skip
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertTrue(got[0].startswith("NOTE: M1 carries a relic and E1, E2 can attack it this round"), got)
+        v["race"]["opp"]["carriers"][0]["by"] = []
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [])
+
+    def test_self_damage_reads_the_prompt_shape(self):
+        self.only("self_damage_reach")
+        opts = [{"code": str(i), "kind": "amount", "label": f"amount {i}"} for i in range(1, 11)]
+        d = prompt(1, "action_select_spell_slot_number", opts)
+        d["prompt"] = "Somber Surrender — how much damage?"
+        d["about_text"] = "Deal any amount of damage to an ally you own, up to its health. Another ally recovers ..."
+        v = view()
+        v["units"][0]["hp"] = 10
+        got = hint_lines(self.core([d], v, query_reply={"deck": self.PILES}).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE: the unit you damage M1 is at 10: amounts of 8 or more leave it at 2 or less; the smallest enemy "
+                "damage without an attack roll counted is 2 (Twin Flames; 2 such cards or units counted)"
+            ],
+        )
+        tithe = copy.deepcopy(d)
+        tithe["about_text"] = "Deal up to 3 damage to an ally to gain that much echo."
+        tithe["options"] = opts[:3]
+        self.assertEqual(hint_lines(self.core([tithe], v, query_reply={"deck": self.PILES}).wait_for_turn(1)), [])
+
+    def test_lone_engager_boundaries_and_gates(self):
+        self.only("lone_engager")
+        v = view()
+        v["units"][0].update(engaged=True, defeat="defeat: enemy +5", exposure={"text": "E1 melee x1 = 1 attack"})
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "one attacker")
+        v["units"][0]["exposure"] = {"text": "E1 melee x1, E2 ranged x2 (after a move) = 3 attacks"}
+        got = hint_lines(self.core([menu(1)], v).wait_for_turn(1))
+        self.assertEqual(
+            got,
+            [
+                "NOTE: M1 (Knight, hp 10) is engaged and 2 enemy units can attack it (E1, E2); its defeat gives the "
+                "enemy +5 (5 -> 10); your units not yet activated besides it: none"
+            ],
+        )
+        v["units"][0]["seeker"] = True
+        self.assertEqual(hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "the Seeker is low_health's")
+        v["units"][0]["seeker"] = False
+        v["phase"] = "deploy"
+        self.assertEqual(
+            hint_lines(self.core([menu(1)], v).wait_for_turn(1)), [], "not judged outside the action phase"
+        )
+
+    def test_setup_gates(self):
+        v = view(phase="setup")
+        v["units"][0].update(carrier=True, hp=4, max_hp=9)
+        v["husks"] = [{"id": "husk_1", "used": True}]
+        v["clock"] = {"first_short": "both", "both_short_round": 13}
+        v["opp"]["mastery"] = 39
+        v["units"][0]["defeat"] = "defeat: enemy +5"
+        self.only("low_health", "one_defeat_to_40", "lone_engager", "last_round_claims")
+        c = self.core([menu(1)], v, query_reply={"deck": self.PILES})
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
+        self.assertEqual(c.adapter.queries, [], "no query in setup")
+
+
+class TestHintEngineProperties(On):
+    def hint_core(self, queue, v):
+        return self.core(queue, v, query_reply={"deck": TestLowHealth.PILES})
+
+    def two_lone(self):
+        v = TestHintEngine.busy_view(self)
+        v["units"][0].update(hp=9)  # not low yet
+        v["units"].append(
+            {"id": "M3", "card": "Knight", "mine": True, "hp": 10, "max_hp": 10, "x": 5, "z": 5, "engaged": True,
+             "defeat": "defeat: enemy +5", "exposure": {"text": "E1 melee x1, E2 melee x1 = 2"}}
+        )  # fmt: skip
+        return v
+
+    def test_a_higher_priority_fact_goes_before_an_earlier_pending_one(self):
+        self.only("low_health", "one_defeat_to_40", "lone_engager")
+        v = self.two_lone()
+        c = self.hint_core([menu(1), menu(2)], v)
+        first = hint_lines(c.wait_for_turn(1))
+        self.assertEqual(len(first), 2)
+        self.assertIn("one defeat of", first[0], "95 first")
+        self.assertIn("is engaged and 2 enemy units", first[1], "then one lone_engager (60); the other waits")
+        c.adapter.queue.pop(0)
+        v2 = copy.deepcopy(v)
+        v2["units"][0].update(hp=4)
+        c.adapter.view_data = v2
+        second = hint_lines(c.wait_for_turn(1))
+        self.assertEqual(len(second), 1, "the round's third risk")
+        self.assertTrue(second[0].startswith("LOW HEALTH: "), "100 before the pending lone_engager (60)")
+
+    def test_a_pending_fact_that_is_no_longer_true_is_not_shown(self):
+        self.only("one_defeat_to_40", "lone_engager")
+        v = self.two_lone()
+        c = self.hint_core([menu(1), menu(2)], v)
+        first = hint_lines(c.wait_for_turn(1))
+        self.assertEqual(len(first), 2)
+        waiting = "M3" if "M2 (" in first[1] else "M2"
+        c.adapter.queue.pop(0)
+        v2 = copy.deepcopy(v)
+        next(u for u in v2["units"] if u["id"] == waiting)["engaged"] = False  # the waiting unit got out
+        c.adapter.view_data = v2
+        self.assertEqual(hint_lines(c.wait_for_turn(1)), [])
+        self.assertEqual(c.summary()["hints_total"], 2)
+
+    def test_the_game_cap(self):
+        self.only("low_health")
+        c = self.hint_core([menu(i) for i in range(1, 80)], view())
+        with mock.patch.object(C, "HINTS_PER_GAME", {"risk": 3, "play": 8}):
+            shown = 0
+            for r in range(2, 40):
+                v = view(rnd=r)
+                v["units"][0].update(carrier=True, hp=4 if r % 2 else 9, max_hp=9)
+                c.adapter.view_data = v
+                shown += len(hint_lines(c.wait_for_turn(1)))
+                c.adapter.queue.pop(0)
+        self.assertEqual(shown, 3)
+        self.assertEqual(c.summary()["hints_total"], 3)
+        self.assertEqual(c.summary()["hints"], {"low_health": 3})
+        self.assertEqual(c.summary()["hints_by_kind"], {"risk": 3, "play": 0})
+
+    def test_one_of_each_kind_when_both_wait(self):
+        # three risks and one play: the reply shows the top risk and the play, not two risks
+        self.only("low_health", "one_defeat_to_40", "proxy_attack")
+        v = view()
+        v["units"][0].update(carrier=True, hp=4, max_hp=9, defeat="defeat: enemy +6, you -10")
+        v["units"][1].update(defeat="defeat: you +4")
+        v["me"]["mastery"], v["opp"]["mastery"] = 36, 36
+        v["me"]["best_shots"] = {"shots": [SM_SHOT]}
+        got = hint_lines(self.hint_core([menu(1)], v).wait_for_turn(1))
+        self.assertEqual(len(got), 2)
+        self.assertTrue(got[0].startswith("LOW HEALTH: "))
+        self.assertTrue(got[1].startswith("NOTE (play): "))
+
+
+class TestAuditAndRecord(On):
+    """scripts/agent_bridge/audit_hints.py on a console record (req/ and out/) and on a TTS views.jsonl; the session
+    record keeps the hints each reply showed."""
+
+    def record(self, tmp: Path):
+        v = view()
+        v["opp"]["mastery"] = 36
+        v["units"][0].update(defeat="defeat: enemy +5", carrier=True, hp=4, max_hp=9)
+        d = menu(1)
+        (tmp / "req").mkdir()
+        (tmp / "out").mkdir()
+        rows = [
+            ({"op": "decision"}, d),
+            ({"op": "view", "active": "M1"}, {"view": v}),
+            ({"op": "answer", "id": 1, "code": "4"}, {"delivered": "end", "next": {"status": "waiting"}}),
+        ]
+        for i, (r, a) in enumerate(rows, 1):
+            (tmp / "req" / f"{i}.json").write_text(json.dumps(r), encoding="utf-8")
+            (tmp / "out" / f"{i}.txt").write_text(json.dumps(a), encoding="utf-8")
+        (tmp / "decisions.jsonl").write_text(json.dumps({"me": "player1", "p1": "griza:hard", "p2": "polinore:hard"}))
+        return d, v
+
+    def test_the_audit_reads_a_console_record(self):
+        import tempfile
+
+        import audit_hints as A
+
+        with tempfile.TemporaryDirectory() as t:
+            self.record(Path(t))
+            g = A.audit_game(Path(t))
+        self.assertEqual(g["views"], 1)
+        self.assertTrue(g["piles_assumed"])
+        self.assertEqual(g["hints"]["one_defeat_to_40"]["fires"], 1)
+        # the record has no `deck enemy`: the enemy's printed list stands in (every copy still to come)
+        self.assertEqual(g["hints"]["low_health"]["fires"], 1)
+        self.assertEqual(set(g["hints"]), set(C.HINTS))
+
+    def test_the_audit_reads_a_views_record_and_core_writes_it(self):
+        import tempfile
+
+        import audit_hints as A
+
+        with tempfile.TemporaryDirectory() as t:
+            v = view()
+            v["opp"]["mastery"] = 36
+            v["units"][0]["defeat"] = "defeat: enemy +5"
+            c = self.core([menu(1)], v)
+            c.view_record = str(Path(t) / "views.jsonl")
+            c.wait_for_turn(1)
+            g = A.audit_game(Path(t))
+        self.assertEqual(g["views"], 1)
+        self.assertEqual(g["hints"]["one_defeat_to_40"]["fires"], 1)
+
+    def test_the_session_record_keeps_the_hints_shown(self):
+        import tempfile
+
+        from session import Session
+
+        self.only("one_defeat_to_40")
+        v = view()
+        v["opp"]["mastery"] = 36
+        v["units"][0]["defeat"] = "defeat: enemy +5"
+        c = self.core([menu(1)], v)
+        c.wait_for_turn(1)
+        with tempfile.TemporaryDirectory() as t:
+            s = Session.__new__(Session)
+            s.cfg, s.seat, s.core = {"workdir": t}, None, c
+            s._trail("wait_for_turn", {}, "x")
+            s._trail("wait_for_turn", {}, "y")
+            rows = [json.loads(x) for x in (Path(t) / "agent_trail.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows[0]["hints"], ["one_defeat_to_40"])
+        self.assertNotIn("hints", rows[1], "said once")
 
 
 class TestGoldens(unittest.TestCase):
     """The recorded replies (tests/fixtures/recorded_golden.json.xz) rendered for a GRIZA seat: with the switch off
-    byte-identical to the goldens; with it on, the goldens plus only strategy lines."""
+    the goldens (they hold the general hints); with it on, the same replies less the card and the hint lines."""
 
     @classmethod
     def setUpClass(cls):

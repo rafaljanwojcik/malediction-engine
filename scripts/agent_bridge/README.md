@@ -145,6 +145,8 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
 - `HANDBOOK.md` and `DECKS.md`: what the AI is given to read.
 - `STRATEGY.json` (written by `decks.py`): per-Seeker strategy notes (a round card, the full notes in
   `handbook <seeker>`, situational lines); `AGENT_BRIDGE_NO_STRATEGY=1` or `serve --no-strategy` turns them off.
+- Hints (short factual lines a reply may carry: risks and the deck's plays): `docs/dev/agent_hints.md`.
+  `audit_hints.py` replays recorded games through them; `capture_fixtures.py` captures the real views their tests use.
 - `tests/`: `python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"`.
 - Developers only: `AGENT_BRIDGE_ALLOW_SLOW=1` lets a game start without the mirror (the mod then builds the AI's
   decisions itself, slowly), and `MALEDICTION_MOD_FILE` names the save or built `global.lua` to read the game's code

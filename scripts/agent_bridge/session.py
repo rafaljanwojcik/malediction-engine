@@ -388,19 +388,26 @@ def carry_numbering(old: Core | None, new: Core) -> None:
     # round card (and a situational line) already shown this round is not shown again by the new Core in the same game
     if old is not None and hasattr(old, "strategy"):
         new.strategy = old.strategy
-    if (
-        old is not None
-        and getattr(old, "game_seen", None) is not None
-        and getattr(old, "strat_round", None) is not None
-    ):
+    # the hints' state, caps and counts (and the failures) go with the GAME, whatever the Seeker and the switch: a
+    # re-pairing never shows a hint again or resets a cap
+    if old is not None and getattr(old, "game_seen", None) is not None:
         import copy
 
         said = {
             k: copy.deepcopy(getattr(old, k))
-            for k in ("hint_state", "hint_counts", "hint_round_counts", "hints_round")
+            for k in (
+                "hint_state",
+                "hint_pending",
+                "_hint_seq",
+                "hint_counts",
+                "hint_round_counts",
+                "hints_round",
+                "hint_kind_counts",
+                "trigger_failures",
+            )
             if hasattr(old, k)
         }
-        new._carry_strat = (old.game_seen, old.strat_round, said)
+        new._carry_strat = (old.game_seen, getattr(old, "strat_round", None), said)
 
 
 class _Job:
@@ -462,6 +469,11 @@ class Session:
         tf = getattr(self.core, "trigger_failures", None) if self.core is not None else None
         if tf:
             row["trigger_failures"] = dict(tf)  # a broken trigger in the session record (never in a reply)
+        shown = getattr(self.core, "_hint_shown_since", None) if self.core is not None else None
+        if shown:
+            # the hints this reply showed (scripts/agent_bridge/audit_hints.py reads them beside the views)
+            row["hints"] = list(shown)
+            self.core._hint_shown_since = []
         name = f"agent_trail_{self.seat}.jsonl" if self.seat else "agent_trail.jsonl"
         try:
             with open(Path(d) / name, "a", encoding="utf-8", newline="\n") as f:
@@ -545,6 +557,9 @@ class Session:
         ad.rec = self.markers
         self.cfg = dict(me=seat, my_seeker=None, bot_seeker=None, seed=None, workdir=str(wd), mod_port=ad.server.port)
         self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        if os.environ.get("AGENT_BRIDGE_RECORD_VIEWS") == "1":
+            # a TTS game keeps no console record: the views, for scripts/agent_bridge/audit_hints.py
+            self.core.view_record = str(Path(wd) / ("views.jsonl" if seat == "player2" else f"views_{seat}.jsonl"))
         # (round 5, L1) the bridge's own records (a decision the mod's bot took, and why) in the same trail
         ad.trail = lambda kind, a, reply: self._trail(kind, a, reply)
         ad.on_relink = self._relink

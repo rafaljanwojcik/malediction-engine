@@ -1091,14 +1091,22 @@ Spells.DEFINITIONS = {
                     if Movement.distance(candidate.position, defender.position) > max_move + reach_slack then
                         return false
                     end
-                    -- S271: and at least one landing point slot 2 accepts --
-                    -- the SAME test (Spells._rush_point_ok), searched on the
-                    -- nearby-deploy grid round the defender. Without it an ally
-                    -- whose every run is blocked (its own side's bases round it)
-                    -- was listed, the cast started, and slot 2 offered only
-                    -- Cancel. Also what makes the card unoffered when no ally
-                    -- qualifies (SpellsSwift.is_reaction_live probes slot 1).
-                    return Spells._rush_landing_point(unit_id, trigger_context) ~= nil
+                    -- S271 (fix round): REFUSE ONLY ON PROOF. A cheap sample of
+                    -- landing points (Spells._rush_landing_point: slot 2's own
+                    -- test, the move's curve search skipped, at most
+                    -- 10 points) is a fast ACCEPT; when it
+                    -- finds nothing the ally is refused only when
+                    -- Spells._rush_enclosed PROVES no legal point exists (its
+                    -- base is ringed by bases it cannot pass, and nothing inside
+                    -- the ring is nearby the defender) -- the boxed-in ally of
+                    -- the S270 games. Anything else is listed, as before S271:
+                    -- the drop's full search decides. Also what makes the card
+                    -- unoffered when no ally qualifies (is_reaction_live probes
+                    -- slot 1).
+                    if Spells._rush_landing_point(unit_id, trigger_context) ~= nil then
+                        return true
+                    end
+                    return not Spells._rush_enclosed(unit_id, defender_id)
                 end,
             },
             {
@@ -2517,7 +2525,14 @@ Spells.DEFINITIONS = {
                     if not (Engagement and Engagement.is_engaged(unit_id)) then
                         return false
                     end
-                    return Spells._nearby_deploy_point(unit_id) ~= nil
+                    -- S271 fix round: REFUSE ONLY ON PROOF -- the 32-point grid
+                    -- is a fast accept; when it finds nothing the ally is
+                    -- refused only when Spells._atc_no_room proves no point
+                    -- the slot-3 test could accept exists.
+                    if Spells._nearby_deploy_point(unit_id) ~= nil then
+                        return true
+                    end
+                    return not Spells._atc_no_room(unit_id)
                 end,
             },
             {
@@ -8107,6 +8122,62 @@ function Spells._nearby_deploy_point(ally_id)
     return nil
 end
 
+---S271 fix round: a SOUND proof that no point Spells._answer_the_call_point_ok
+---accepts exists beside `ally_id` -- true only when certain. Every accepted
+---point lies within reinforcement range of the ally (centres at most its radius
+---+ the new base's + REINFORCEMENT_RANGE + 0.001 apart) and off every unit's
+---base (the ally's included); bounds, terrain and husks only refuse more, so
+---they are left out. Checked on a grid of pitch Spells.RUSH_PROOF_PITCH with
+---Lipschitz margins (a point that could be free is within h of a sample that
+---passes the loosened tests), so the grid never makes the proof wrongly succeed.
+---@param ally_id string
+---@return boolean
+function Spells._atc_no_room(ally_id)
+    local ally = State.units[ally_id]
+    if not ally then
+        return false
+    end
+    local cx, _, cz = Movement.xyz(ally.position)
+    if not cx then
+        return false
+    end
+    local rs = Movement.to_tts(Movement.base_radius_of(ally))
+    local reach = rs + rs + Movement.to_tts(Config.REINFORCEMENT_RANGE + 0.001)
+    local h = Movement.to_tts(Spells.RUSH_PROOF_PITCH)
+    local near = {}
+    for _, u in pairs(State.units) do
+        local ux, _, uz = Movement.xyz(u.position)
+        if ux then
+            local ru = Movement.to_tts(Movement.base_radius_of(u))
+            if math.sqrt((ux - cx) ^ 2 + (uz - cz) ^ 2) < reach + h + ru + rs then
+                table.insert(near, { x = ux, z = uz, r = ru })
+            end
+        end
+    end
+    local lim = reach + h
+    local x = cx - lim
+    while x <= cx + lim do
+        local z = cz - lim
+        while z <= cz + lim do
+            if math.sqrt((x - cx) ^ 2 + (z - cz) ^ 2) <= lim then
+                local free = true
+                for _, v in ipairs(near) do
+                    if math.sqrt((x - v.x) ^ 2 + (z - v.z) ^ 2) < v.r + rs - h then
+                        free = false
+                        break
+                    end
+                end
+                if free then
+                    return false
+                end
+            end
+            z = z + h
+        end
+        x = x + h
+    end
+    return true
+end
+
 ---S271: Rush of Salvation's slot-2 test -- is `dest` a legal landing point for
 ---`absorber_id` against `trigger_context`'s CURRENT defender? The position
 ---filter calls it per drop, slot 1 searches with it (Spells._rush_landing_point),
@@ -8116,7 +8187,10 @@ end
 ---@param trigger_context table
 ---@return boolean ok
 ---@return string|nil why
-function Spells._rush_point_ok(absorber_id, dest, trigger_context)
+---@param probe? boolean S271 fix round: slot 1's cheap probe -- validate_move
+---  with `no_search` (the curve search skipped: an unsearched refusal is not a
+---  verdict, so the probe only ever ACCEPTS on it).
+function Spells._rush_point_ok(absorber_id, dest, trigger_context, probe)
     local absorber = absorber_id and State.units[absorber_id]
     if not absorber then
         return false, "Rush of Salvation: the ally is no longer on the battlefield"
@@ -8161,6 +8235,7 @@ function Spells._rush_point_ok(absorber_id, dest, trigger_context)
     -- failing.
     local mv = Movement.validate_move(absorber_id, dest, {
         max_inches = Combat.effective_stat(absorber_id, "spd") * 2,
+        no_search = probe == true or nil,
     })
     if not mv.valid then
         return false, "Rush of Salvation: that is not a legal move (" .. (mv.reason or "blocked") .. ")"
@@ -8168,13 +8243,13 @@ function Spells._rush_point_ok(absorber_id, dest, trigger_context)
     return true
 end
 
----S271: the first landing point Spells._rush_point_ok accepts for
----`absorber_id`, searched on the line toward it (at the edge of nearby and
----mid-way) and a grid (Spells.RUSH_SEARCH_GAPS x the eight
----Spells.NEARBY_DEPLOY bearings) round the defender, nearest
----the absorber first; nil when none does. Points out of the 2xSPD reach are
----skipped before the move test (validate_move is the cost). A sample: an ally
----whose only legal points all lie off the grid is not listed (stated limit).
+---S271: a landing point slot 2's test accepts for `absorber_id`, found by a
+---CHEAP sample -- a fast ACCEPT for slot 1, never a refusal. The line toward the
+---absorber (at the edge of "nearby" and mid-way), then the eight
+---Spells.NEARBY_DEPLOY bearings at Spells.RUSH_SEARCH_GAPS, nearest the absorber
+---first, each tested by Spells._rush_point_ok in probe mode (no curve search),
+---at most 10 tests. nil: none found (which proves nothing).
+---No memo (S271 fix round): the probe is bounded and cheap.
 ---@param absorber_id string
 ---@param trigger_context table|nil
 ---@return table|nil point
@@ -8185,60 +8260,6 @@ function Spells._rush_landing_point(absorber_id, trigger_context)
     if not du or not au then
         return nil
     end
-    -- Memo, per trigger context (weak key: it dies with the window) and per
-    -- board: the window's scan, the picker's pre-check and its paint each ask
-    -- for every ally, and the move test is the cost. Any change of a unit's
-    -- position, of the defender, of the absorber's SPD or of the terrain list
-    -- misses the memo.
-    local memo = Spells._rush_memo[trigger_context]
-    local sig = Spells._rush_board_sig(defender_id)
-    if not memo or memo.sig ~= sig then
-        memo = { sig = sig, by = {} }
-        Spells._rush_memo[trigger_context] = memo
-    end
-    local key = tostring(absorber_id) .. "|" .. tostring(Combat.effective_stat(absorber_id, "spd"))
-    local hit = memo.by[key]
-    if hit ~= nil then
-        return hit or nil
-    end
-    local found = Spells._rush_search(absorber_id, du, au, trigger_context)
-    memo.by[key] = found or false
-    return found
-end
-
----S271: the rim gaps (inches) the landing search tries, on the eight
----Spells.NEARBY_DEPLOY bearings. ONE gap, mid-way inside "nearby" (1"): the
----move test is the cost (measured ~3 ms a call on a crowded board, a boxed ally
----failing every point), and 4 gaps x 8 bearings let one boxed ally cost ~90 ms
----per window build. A legal point that exists only at another rim gap on
----these bearings is not found (stated limit; the seat then is not offered that
----ally).
-Spells.RUSH_SEARCH_GAPS = { 0.5 }
-
----S271: Spells._rush_landing_point's memo (weak keys: the trigger contexts).
-Spells._rush_memo = setmetatable({}, { __mode = "k" })
-
----S271: the board read the memo is valid for -- every unit's id and position,
----the defender, and the terrain pieces' count.
----@param defender_id string
----@return string
-function Spells._rush_board_sig(defender_id)
-    local ids = {}
-    for uid in pairs(State.units) do
-        ids[#ids + 1] = uid
-    end
-    table.sort(ids)
-    local parts = { tostring(defender_id), tostring(#(State.terrain_pieces or {})) }
-    for _, uid in ipairs(ids) do
-        local x, _, z = Movement.xyz(State.units[uid].position)
-        parts[#parts + 1] = uid .. "@" .. tostring(x) .. "," .. tostring(z)
-    end
-    return table.concat(parts, ";")
-end
-
----S271: the grid search behind Spells._rush_landing_point (no memo).
----@return table|nil point
-function Spells._rush_search(absorber_id, du, au, trigger_context)
     local dx, dy, dz = Movement.xyz(du.position)
     local ax, _, az = Movement.xyz(au.position)
     if not dx or not ax then
@@ -8258,16 +8279,12 @@ function Spells._rush_search(absorber_id, du, au, trigger_context)
             table.insert(pts, { p = p, far = far, k = k })
         end
     end
-    -- First the straight line toward the absorber, at the edge of "nearby" and
-    -- mid-way: the nearest points, and the only ones an ally at the edge of its
-    -- reach can use (the reach test's boundary).
     local tx, tz = ax - dx, az - dz
     local tl = math.sqrt(tx * tx + tz * tz)
     if tl > 1e-6 then
         add(tx / tl, tz / tl, Config.ENGAGEMENT_RANGE, 1)
         add(tx / tl, tz / tl, 0.5, 2)
     end
-    -- Then the eight bearings (Spells.NEARBY_DEPLOY) at each search gap.
     for gi, gap in ipairs(Spells.RUSH_SEARCH_GAPS) do
         if gap <= Config.ENGAGEMENT_RANGE then
             for bi, b in ipairs(Spells.NEARBY_DEPLOY.BEARINGS) do
@@ -8282,11 +8299,166 @@ function Spells._rush_search(absorber_id, du, au, trigger_context)
         return a.k < b.k
     end)
     for _, c in ipairs(pts) do
-        if Spells._rush_point_ok(absorber_id, c.p, trigger_context) then
+        if Spells._rush_point_ok(absorber_id, c.p, trigger_context, true) then
             return c.p
         end
     end
     return nil
+end
+
+---S271: the rim gaps (inches) slot 1's sample tries on the eight bearings.
+Spells.RUSH_SEARCH_GAPS = { 0.5 }
+---S271 fix round: the work bound of slot 1's sample is STRUCTURAL -- at most 2
+---line points + 8 bearings x #RUSH_SEARCH_GAPS = 10 Movement.validate_move
+---calls per ally per probe, each with `no_search` (no curve search: the chord,
+---the landing and the bounds only), so a probe can never stall the window.
+---S271 fix round: the sample pitch (inches) of Spells._rush_enclosed's proof.
+Spells.RUSH_PROOF_PITCH = 0.1
+
+---S271 fix round: a SOUND proof that `absorber_id` has no legal Rush landing
+---point against `defender_id` -- true only when certain, false whenever unsure:
+---  * the absorber walks (Flying passes over models: no proof);
+---  * the units whose bases come within its base's DIAMETER of it, taken in
+---    angle order round it, close a ring: every angular step under 180 deg (so
+---    the ring of centres encloses it) and every two neighbours' rims closer
+---    than its diameter less 0.01" (a base cannot pass between them, nor over
+---    a centre-to-centre segment without overlapping one of the two);
+---  * the defender's centre lies outside that ring, and no point the
+---    absorber's centre can occupy inside it (off every ring base) is nearby
+---    the defender (rims within ENGAGEMENT_RANGE + 0.01", the larger of the
+---    defender's two radius reads) -- checked on a grid of pitch
+---    Spells.RUSH_PROOF_PITCH with Lipschitz margins, so the grid only ever
+---    makes the proof fail, never wrongly succeed.
+---Terrain and husks only block MORE, so leaving them out keeps it sound.
+---@param absorber_id string
+---@param defender_id string|nil
+---@return boolean
+function Spells._rush_enclosed(absorber_id, defender_id)
+    local au = State.units[absorber_id]
+    local du = defender_id and State.units[defender_id]
+    if not au or not du then
+        return false
+    end
+    if Movement.is_flying and Movement.is_flying(absorber_id) then
+        return false
+    end
+    local cx, _, cz = Movement.xyz(au.position)
+    local qx, _, qz = Movement.xyz(du.position)
+    if not cx or not qx then
+        return false
+    end
+    local r = Movement.to_tts(Movement.base_radius_of(au))
+    local atan2 = math.atan2 or math.atan
+    local ring = {}
+    for uid, u in pairs(State.units) do
+        if uid ~= absorber_id then
+            local ux, _, uz = Movement.xyz(u.position)
+            if ux then
+                local ru = Movement.to_tts(Movement.base_radius_of(u))
+                local d = math.sqrt((ux - cx) ^ 2 + (uz - cz) ^ 2)
+                if d - ru - r < 2 * r then
+                    table.insert(ring, { x = ux, z = uz, r = ru, a = atan2(uz - cz, ux - cx) })
+                end
+            end
+        end
+    end
+    local n = #ring
+    if n < 3 then
+        return false
+    end
+    table.sort(ring, function(a, b)
+        return a.a < b.a
+    end)
+    local margin = Movement.to_tts(0.01)
+    for i = 1, n do
+        local a, b = ring[i], ring[(i % n) + 1]
+        local step = b.a - a.a
+        if i == n then
+            step = step + 2 * math.pi
+        end
+        if step >= math.pi - 1e-9 then
+            return false
+        end
+        local ab = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+        if ab >= a.r + b.r + 2 * r - margin then
+            return false
+        end
+    end
+    -- The defender outside the ring (ray cast) and far from every edge.
+    local inside = false
+    local j = n
+    for i = 1, n do
+        local a, b = ring[i], ring[j]
+        if ((a.z > qz) ~= (b.z > qz)) and (qx < (b.x - a.x) * (qz - a.z) / (b.z - a.z) + a.x) then
+            inside = not inside
+        end
+        j = i
+    end
+    if inside then
+        return false
+    end
+    -- Every point the absorber's CENTRE can occupy lies inside the ring and at
+    -- least (its radius + theirs) from every ring centre. Sampled on a grid of
+    -- pitch h with Lipschitz margins (each such point is within h of a sample
+    -- that passes the loosened tests below), so "no sample is nearby" proves
+    -- "no point is".
+    local rd = math.max(Movement.base_radius_of(du), Movement.base_radius_of(du, 0))
+    local need = Movement.to_tts(rd + Movement.base_radius_of(au) + Config.ENGAGEMENT_RANGE + 0.01)
+    local h = Movement.to_tts(Spells.RUSH_PROOF_PITCH)
+    local function seg_dist(px, pz, a, b)
+        local ex, ez = b.x - a.x, b.z - a.z
+        local len2 = ex * ex + ez * ez
+        local t = 0
+        if len2 > 0 then
+            t = math.max(0, math.min(1, ((px - a.x) * ex + (pz - a.z) * ez) / len2))
+        end
+        local sx, sz = a.x + t * ex, a.z + t * ez
+        return math.sqrt((px - sx) ^ 2 + (pz - sz) ^ 2)
+    end
+    local function in_ring(px, pz)
+        local ins = false
+        local k = n
+        for i = 1, n do
+            local a, b = ring[i], ring[k]
+            if ((a.z > pz) ~= (b.z > pz)) and (px < (b.x - a.x) * (pz - a.z) / (b.z - a.z) + a.x) then
+                ins = not ins
+            end
+            k = i
+        end
+        if ins then
+            return true
+        end
+        for i = 1, n do
+            if seg_dist(px, pz, ring[i], ring[(i % n) + 1]) <= h then
+                return true
+            end
+        end
+        return false
+    end
+    local minx, maxx, minz, maxz = math.huge, -math.huge, math.huge, -math.huge
+    for _, v in ipairs(ring) do
+        minx, maxx = math.min(minx, v.x), math.max(maxx, v.x)
+        minz, maxz = math.min(minz, v.z), math.max(maxz, v.z)
+    end
+    local x = minx - h
+    while x <= maxx + h do
+        local z = minz - h
+        while z <= maxz + h do
+            local free = true
+            for _, v in ipairs(ring) do
+                if math.sqrt((x - v.x) ^ 2 + (z - v.z) ^ 2) < v.r + r - h then
+                    free = false
+                    break
+                end
+            end
+            if free and in_ring(x, z) and math.sqrt((x - qx) ^ 2 + (z - qz) ^ 2) - h <= need then
+                return false
+            end
+            z = z + h
+        end
+        x = x + h
+    end
+    return true
 end
 
 -- =========================================================

@@ -493,3 +493,123 @@ describe("S270 P: me.spirit_master (a proxy skill's Spirits, for the connector's
         print(string.format("\n[S270 P6] mean of 3: view build %.3f s", tv / 3))
     end)
 end)
+
+-- =========================================================================
+describe("S270 fix round: the proxy rows' gates", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    local function rows(AV)
+        return AV.view(nil, true).me.spirit_master
+    end
+
+    local function row_of(list, code)
+        for _, r in ipairs(list or {}) do
+            if r.spirit == code then
+                return r
+            end
+        end
+        return nil
+    end
+
+    it("PG1. outside the action phase: not sent", function()
+        card_unit("g", "player1", -3.5, 0, GRIZA)
+        card_unit("s", "player1", 0, 0, GREED)
+        card_unit("e", "player2", 1.6, 0, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        assert.is_table(rows(AV), "PRECONDITION: sent in the action phase")
+        State.current_phase = "deploy"
+        AV._rc = {}
+        assert.is_nil(rows(AV))
+    end)
+
+    it("PG2. the active master with 1 AP: a move would leave none, so one_move is false", function()
+        card_unit("g", "player1", -12, 0, GRIZA)
+        card_unit("s", "player1", 0, 0, GREED)
+        card_unit("e", "player2", 1.6, 0, RAIDER)
+        Engagement.update()
+        activate("g")
+        State.current_activation.ap_remaining = 2
+        local AV = view("player1")
+        assert.is_true(row_of(rows(AV), AV.code("s")).one_move, "PRECONDITION: with 2 AP it can")
+        State.current_activation.ap_remaining = 1
+        AV._rc = {}
+        local r = row_of(rows(AV), AV.code("s"))
+        assert.is_table(r)
+        assert.is_false(r.one_move)
+    end)
+
+    it("PG3. a tall piece between them: loe false, within false", function()
+        tall("tw", -1.75, 0, 0.6)
+        card_unit("g", "player1", -3.5, 0, GRIZA)
+        card_unit("s", "player1", 0, 0, GREED)
+        card_unit("e", "player2", 1.6, 0, RAIDER)
+        Engagement.update()
+        assert.is_false(Movement.units_in_loe("g", "s"), "PRECONDITION: no line of effect")
+        local AV = view("player1")
+        local r = row_of(rows(AV), AV.code("s"))
+        assert.is_table(r)
+        assert.is_false(r.loe)
+        assert.is_false(r.within)
+    end)
+
+    it("PG4. a Spirit waiting on its Last Wail is not a proxy", function()
+        card_unit("g", "player1", -3.5, 0, GRIZA)
+        card_unit("s", "player1", 0, 0, GREED)
+        card_unit("e", "player2", 1.6, 0, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        assert.is_table(row_of(rows(AV), AV.code("s")), "PRECONDITION: listed")
+        State.pending_decision = { type = "last_wail", player_key = "player1", context = { unit_id = "s" } }
+        AV._rc = {}
+        assert.is_nil(row_of(rows(AV), AV.code("s")))
+        State.pending_decision = nil
+    end)
+end)
+
+-- =========================================================================
+describe("S270 fix round (item 33): the printed point must itself pass", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it(
+        "RP1. a spot that passes only unrounded: no move-then-Spirit-Master plan is printed at its rounded point",
+        function()
+            card_unit("g", "player1", -12, 0, GRIZA)
+            card_unit("s", "player1", 0, 0, GREED)
+            card_unit("e", "player2", 1.6, 0, RAIDER)
+            Engagement.update()
+            local AV = view("player1")
+            local p0 = AV._attack_plan("g", "e")
+            assert.are.equal("Spirit Master", p0 and p0.skill, "PRECONDITION: the plan exists on this board")
+            -- the spot the search finds, unrounded; no real geometry cheaply puts an obstacle exactly at its
+            -- tenth-of-an-inch rounding, so the engine's move check is stubbed to refuse that printed point only
+            local found = AV.spirit_master_spot("g", "s", "e", 6)
+            assert.is_table(found, "PRECONDITION: a spot")
+            -- (the search's spots fall on tenths here: one a few hundredths off it, which the engine accepts too)
+            local hit = { x = found.x + 0.03, z = found.z + 0.02 }
+            local v = AV.vm("g", { hit.x, 1.1, hit.z })
+            assert.is_true(v and v.valid, "PRECONDITION: the unrounded spot is a legal move")
+            assert.is_true(
+                AV.spirit_master_ok_at("g", "s", "e", { hit.x, 1.1, hit.z }),
+                "PRECONDITION: and passes the pair test"
+            )
+            local rx, rz = math.floor(hit.x * 10 + 0.5) / 10, math.floor(hit.z * 10 + 0.5) / 10
+            assert.is_true(rx ~= hit.x or rz ~= hit.z, "PRECONDITION: the spot is not at a tenth")
+            stub(AV, "spirit_master_spot", function()
+                return hit
+            end)
+            local real_vm = AV.vm
+            stub(AV, "vm", function(uid, dest, ...)
+                if uid == "g" and math.abs(dest[1] - rx) < 1e-9 and math.abs(dest[3] - rz) < 1e-9 then
+                    return { valid = false, reason = "refused at the printed point (stub)" }
+                end
+                return real_vm(uid, dest, ...)
+            end)
+            AV._rc = {}
+            local p = AV._attack_plan("g", "e")
+            assert.is_true(p == nil or p.skill ~= "Spirit Master", AV.json(p or {}))
+        end
+    )
+end)

@@ -1264,6 +1264,8 @@ do
             _react_tc = "mirror",
             -- S270: the last attack result (attacker, target, result type: public, the roll is announced)
             _last_result = "public",
+            -- S270 fix round: the first attack after a Fang of the Damned use (public: the roll is announced)
+            _fang_attack = "public",
             _l = "public",
             _named_cast = "redacted",
             _prevent_hooked = "public",

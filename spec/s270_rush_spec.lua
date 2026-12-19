@@ -226,10 +226,27 @@ describe("S270 item 11: Rush of Salvation and an ally boxed in by its own side",
 
     it("V2. the trigger is this seat's, this round's: a reaction noted in an earlier round is not read", function()
         local d, AV = rush_target_prompt()
+        -- (S270 fix round: B is no longer listed since S271; F's row is the one that reads the trigger)
+        local f0 = row_of(AV, AV.options({ pk = "player2", kind = "decision", decision = d }), "F")
+        assert.truthy(tostring(f0 and f0.text):find("nearby", 1, true), "PRECONDITION: " .. AV.json(f0))
+        assert.is_table(AV.reaction_tc(d, "player2"), "PRECONDITION: the noted trigger is read")
         State.round = State.round + 1
-        local opts = AV.options({ pk = "player2", kind = "decision", decision = d })
-        local b = row_of(AV, opts, "B")
-        assert.falsy(tostring(b and b.text):find("nearby", 1, true), AV.json(b))
+        local f = row_of(AV, AV.options({ pk = "player2", kind = "decision", decision = d }), "F")
+        assert.falsy(tostring(f and f.text):find("nearby", 1, true), AV.json(f))
+        assert.is_nil(AV.reaction_tc(d, "player2"))
         assert.is_nil(AV.reaction_tc(d, "player1"), "the other seat noted no reaction")
+    end)
+
+    it("V3. a trigger noted for another window, or whose defender is gone, is not read", function()
+        local d, AV = rush_target_prompt()
+        local rec = AV._react_tc.player2
+        assert.is_table(rec, "PRECONDITION: the noted reaction")
+        local w0 = rec.window
+        rec.window = "attack_declared_elsewhere"
+        assert.is_nil(AV.reaction_tc(d, "player2"))
+        rec.window = w0
+        assert.is_table(AV.reaction_tc(d, "player2"), "PRECONDITION: read again")
+        State.units.D = nil
+        assert.is_nil(AV.reaction_tc(d, "player2"))
     end)
 end)

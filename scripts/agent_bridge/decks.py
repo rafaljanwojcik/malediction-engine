@@ -306,26 +306,17 @@ COMBOS = {
 # to STRATEGY.json (main), never into DECKS.md. A Seeker with no entry gets no strategy text at all.
 STRATEGY = {
     "griza": {
-        "card": "GRIZA, notes to weigh, not orders. Relics decide her games (wins average 2.5 relics, losses 1.3). "
-        'Her damage is Spirit Master through a Spirit already in melee within 6" of her (1 AP). A dying '
-        "Spirit still acts once (Last Wail). Most losses: a wounded relic carrier, or Griza, killed by damage that "
-        "needs no attack roll; ENEMY DISCARD and `deck enemy` show what can still do that. Echo kept for the enemy's "
-        "turn pays for a swift. Full notes: `handbook griza`.",
+        # wins first (the lines that decide her games), then what beats her (owner, 2026-12-19)
+        "card": "GRIZA, notes to weigh, not orders. Relics decide her games. Her lines: "
+        'Spirit Master through a Spirit already in melee within 6" (1 AP, so twice; the Spirit takes the retaliation); '
+        "a heal on a wounded engaged ally makes Essence Burst deal the spell's cost; Pact of Demise trades a unit for "
+        "an engaged enemy carrier, and a dying Spirit acts once (Last Wail). What beats her: no-roll damage on a "
+        "wounded carrier or Griza. Full notes: `handbook griza`.",
         "guide": [
             "How this deck wins and loses (from 336 community games and our own test games; information to weigh, "
             "not orders: play the position in front of you)",
             "",
-            "What the results say:",
-            "- Players win 44% with Griza. A win averages 2.5 relics, a loss 1.3: relics decide her games more than "
-            "kills do.",
-            "- She does best against slow melee decks (54-62%) and worst against decks that damage from range or with "
-            "spells and take objectives fast (31-33%).",
-            "",
-            "How her wins usually go:",
-            "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
-            "often decide this before a unit moves.",
-            "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
-            "the husks the other cannot reach.",
+            "How her wins usually go (her strongest lines first):",
             # Movement.is_within (APSkills.spirit_proxy_ok) is distance AND line of effect (rulebook p11)
             "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in "
             'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, '
@@ -334,9 +325,11 @@ STRATEGY = {
             # EffectRegistry's Spirit Master swap (effects/registry.lua 298-330) and APSkills.spirit_master_pair_check
             # (effects/skills.lua 470-475): the attack uses the master's abilities (Reach included), not the Spirit's
             "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills "
-            "do not count for it.",
+            "do not count for it. The Spirit makes the attack, so a Counterattack or Riposte answers the Spirit, not "
+            "Griza (FAQ, Spirit Master).",
+            # effects/legacies.lua 7767 / 7820: no offer while another Last Wail action is live (Legacies._last_wail_active)
             "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
-            "it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
+            "it, except a Spirit defeated during another Spirit's Last Wail action: that one gets none. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
             "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo "
             "for swifts in the enemy's turn. Outside her activation it cannot.",
             # Combat.recover_health (combat.lua 2367-2406): an ally that recovers nothing (full health) is not listed in
@@ -353,6 +346,22 @@ STRATEGY = {
             "enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers "
             "that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy "
             "engaged with it.",
+            # Pact of Demise: "Defeat a non-Seeker ally you own and an enemy of the same rank or lower that are engaged
+            # with each other" (card text); both through Combat.process_defeat (effects/spells.lua 7067-7069): each
+            # side gains the other's cost; an enemy carrier's owner -10 and a husk (rules 11, Losing Relics)
+            "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower: each side "
+            "gains the other's cost, and an enemy relic carrier costs its owner 10 more. On a Spirit, Last Wail gives it "
+            "its one action first.",
+            "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
+            "often decide this before a unit moves.",
+            "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
+            "the husks the other cannot reach.",
+            "",
+            "What the results say:",
+            "- Players win 44% with Griza. A win averages 2.5 relics, a loss 1.3: relics decide her games more than "
+            "kills do.",
+            "- She does best against slow melee decks (54-62%) and worst against decks that damage from range or with "
+            "spells and take objectives fast (31-33%).",
             "",
             "How her losses usually go:",
             "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last "
@@ -406,7 +415,9 @@ STRATEGY = {
             "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either "
             "side to claim.",
         ],
-        "when": ["husk_lands", "self_damage_reach", "lone_engager", "spirit_master_reach", "long_range"],
+        # the per-Seeker hints (core.HINTS, group "seeker"): `plays` her strong lines when available, `when` her risks
+        "plays": ["proxy_attack", "heal_burst", "pact_line"],
+        "when": ["husk_lands", "self_damage_reach"],
     },
 }
 

@@ -130,29 +130,105 @@ local function board()
     assert(r and r.valid, "fixture: Red's activation")
 end
 
-describe("S271 -- Rush of Salvation lists only an ally with a legal landing point", function()
-    it("R1. an ally boxed in by its own side's units is not listed; an open one is", function()
-        board()
-        assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", ctx()), "fixture: x is listed while open")
-        box_in("x", "player2", "own")
-        Engagement.update()
-        assert.is_false(slot(1).candidate_filter("x", {}, {}, "player2", ctx()), "no legal point: not listed")
-    end)
-
-    it("R2. every ally slot 1 lists has a point slot 2 accepts (the same test)", function()
-        board()
-        box_in("x", "player2", "own")
-        Engagement.update()
-        local listed = 0
-        for uid, u in pairs(State.units) do
-            if u.owner == "player2" and slot(1).candidate_filter(uid, {}, {}, "player2", ctx()) then
-                listed = listed + 1
-                local p = Spells._rush_landing_point(uid, ctx())
-                assert.is_table(p, uid .. ": listed, so a point exists")
-                assert.is_true(slot(2).position_filter(p, { uid }, {}, "player2", ctx()) == true, uid)
+---Every point `_rush_point_ok` (slot 2's full test) accepts for `uid` on a
+---dense ring round the defender: rim gaps 0.05..1.0 by 0.05, every 5 degrees.
+local function dense_points(uid, tc)
+    local d = State.units[tc.target_id]
+    local dx, _, dz = Movement.xyz(d.position)
+    local r = Movement.base_radius_of(d, 0) + Movement.base_radius_of(State.units[uid])
+    local n = 0
+    for deg = 0, 355, 5 do
+        local a = math.rad(deg)
+        for gap = 0.05, 1.0001, 0.05 do
+            local p = { dx + (r + gap) * math.cos(a), 1, dz + (r + gap) * math.sin(a) }
+            if Spells._rush_point_ok(uid, p, tc) == true then
+                n = n + 1
             end
         end
-        assert.is_true(listed > 0, "fixture: some boxing ally can still run")
+    end
+    return n
+end
+
+describe("S271 -- Rush of Salvation: slot 1 refuses an ally only when no landing point can exist", function()
+    it("R1. an ally boxed in by its own side's units is refused (proof); one context across both calls", function()
+        board()
+        local tc = ctx()
+        assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", tc), "fixture: x is listed while open")
+        box_in("x", "player2", "own")
+        Engagement.update()
+        assert.is_true(Spells._rush_enclosed("x", "def"), "the proof holds")
+        assert.is_false(slot(1).candidate_filter("x", {}, {}, "player2", tc), "no legal point: not listed")
+        assert.are.equal(0, dense_points("x", tc), "and truly none (dense scan of slot 2's full test)")
+    end)
+
+    it(
+        "R0. review item 0: an ally whose legal points lie off the sample is still listed and the card offered",
+        function()
+            card_unit("att", "player1", { -1.6, 1, 0 }, MASHR)
+            card_unit("def", "player2", { 0, 1, 0 }, MASHR)
+            card_unit("b", "player1", { 0, 1, 1.6 }, MASHR)
+            card_unit("x", "player2", { 0, 1, 12.5 }, MASHR)
+            State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+            assert(Actions.begin_activation("att").valid, "fixture")
+            Engagement.update()
+            local tc = ctx()
+            assert.is_true(dense_points("x", tc) > 0, "fixture: legal points exist")
+            assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", tc), "listed")
+            State.players.player2.hand = { RUSH }
+            State.players.player2.echo = 10
+            assert.is_true(SpellsSwift.is_reaction_live(RUSH, "attack_declared", tc, "player2"), "offered")
+        end
+    )
+
+    it("R2. a ring with one gap a base can pass is no proof: listed", function()
+        board()
+        box_in("x", "player2", "own")
+        -- the north side opens: own0 (east) and own4 (west) are 3.04" apart,
+        -- rims 1.54" -- more than x's base (1.5") needs
+        State.units.own1, State.units.own2, State.units.own3 = nil, nil, nil
+        Engagement.update()
+        assert.is_false(Spells._rush_enclosed("x", "def"))
+        assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", ctx()))
+    end)
+
+    ---Six of `owner`'s units at `rad`" round `uid`, at `deg0` + 60k degrees.
+    local function ring6(uid, owner, rad, deg0, skip)
+        local x, _, z = Movement.xyz(State.units[uid].position)
+        for k = 0, 5 do
+            if k ~= skip then
+                local a = math.rad(deg0 + 60 * k)
+                card_unit("r" .. k, owner, { x + rad * math.cos(a), 1, z + rad * math.sin(a) }, MASHR)
+            end
+        end
+    end
+
+    it("R2b. a ring with every step under 180 deg but one gap a base can pass: no proof", function()
+        board()
+        ring6("x", "player1", 2.0, 0, nil)
+        Engagement.update()
+        assert.is_true(Spells._rush_enclosed("x", "def"), "fixture: the full ring is a proof")
+        State.units.r1 = nil -- r0 to r2: 120 deg, 3.46" apart, rims 1.96" > the base's 1.5"
+        assert.is_false(Spells._rush_enclosed("x", "def"))
+    end)
+
+    it("R2c. close neighbours on one side only (a wrap-around step over 180 deg): no proof", function()
+        board()
+        local x, _, z = Movement.xyz(State.units.x.position)
+        for k, deg in ipairs({ 60, 90, 120 }) do
+            local a = math.rad(deg)
+            card_unit("c" .. k, "player1", { x + 1.52 * math.cos(a), 1, z + 1.52 * math.sin(a) }, MASHR)
+        end
+        Engagement.update()
+        assert.is_false(Spells._rush_enclosed("x", "def"))
+    end)
+
+    it("R2d. a closed ring whose inside reaches nearby the defender: no proof (and a point exists)", function()
+        board()
+        State.units.x.position = { 0, 1, 3.0 }
+        ring6("x", "player1", 2.0, 30, nil)
+        Engagement.update()
+        assert.is_false(Spells._rush_enclosed("x", "def"))
+        assert.is_true(dense_points("x", ctx()) > 0, "the inside point is a legal landing")
     end)
 
     it("R3. no ally with a point: the card is not offered in the attack_declared window", function()
@@ -163,11 +239,11 @@ describe("S271 -- Rush of Salvation lists only an ally with a legal landing poin
         State.players.player2.hand = { RUSH }
         State.players.player2.echo = 10
         assert.is_false(SpellsSwift.is_reaction_live(RUSH, "attack_declared", ctx(), "player2"), "not live")
-        local offered = false
         SpellsSwift.check_timing_window("attack_declared", ctx(), function() end)
         local pd = State.pending_decision
-        for _, n in ipairs(pd and pd.context and pd.context.available_swifts or {}) do
-            offered = offered or n == RUSH
+        local offered = false
+        for _, nm in ipairs(pd and pd.context and pd.context.available_swifts or {}) do
+            offered = offered or nm == RUSH
         end
         assert.is_false(offered, "Rush of Salvation is not offered")
     end)
@@ -179,7 +255,41 @@ describe("S271 -- Rush of Salvation lists only an ally with a legal landing poin
         assert.is_true(SpellsSwift.is_reaction_live(RUSH, "attack_declared", ctx(), "player2"))
     end)
 
-    it("A1. Answer the Call: an engaged ally with no room beside it for the new unit is not listed", function()
+    it("R5. a FLYING ally boxed in is listed (it passes over models: no proof)", function()
+        board()
+        assert.is_true(EffectRegistry.equip_attachment("x", "Umberland Lantern") ~= false, "fixture: the Lantern")
+        assert.is_true(Movement.is_flying("x"), "fixture: Flying")
+        box_in("x", "player2", "own")
+        Engagement.update()
+        assert.is_false(Spells._rush_enclosed("x", "def"))
+        assert.is_true(slot(1).candidate_filter("x", {}, {}, "player2", ctx()))
+    end)
+
+    it("R6. review item 6: behind a wall (no proof) the probe is bounded -- no curve search, few move tests", function()
+        board()
+        for i = -8, 8 do
+            card_unit("w" .. (i + 9), "player1", { i * 1.5, 1, 2.6 }, MASHR)
+        end
+        Engagement.update()
+        local vm, fp = 0, 0
+        local real_vm, real_fp = Movement.validate_move, Movement.find_move_path
+        Movement.validate_move = function(...)
+            vm = vm + 1
+            return real_vm(...)
+        end
+        Movement.find_move_path = function(...)
+            fp = fp + 1
+            return real_fp(...)
+        end
+        local ok, listed = pcall(slot(1).candidate_filter, "x", {}, {}, "player2", ctx())
+        Movement.validate_move, Movement.find_move_path = real_vm, real_fp
+        assert.is_true(ok)
+        assert.is_true(listed, "no proof: listed (the drop's full search decides)")
+        assert.is_true(vm >= 1 and vm <= 10, "at most 10 move tests (the sample): " .. vm)
+        assert.are.equal(0, fp, "no curve search in the probe")
+    end)
+
+    it("A1. Answer the Call: an engaged ally with no room beside it is refused (proof)", function()
         card_unit("al", "player1", { 0, 1, 0 }, MASHR)
         card_unit("en", "player2", { 1.6, 1, 0 }, MASHR)
         Engagement.update()
@@ -187,7 +297,31 @@ describe("S271 -- Rush of Salvation lists only an ally with a legal landing poin
         assert.is_true(s2.candidate_filter("al"), "fixture: engaged, with room")
         box_in("al", "player2", "foe")
         Engagement.update()
-        assert.is_nil(Spells._nearby_deploy_point("al"), "fixture: no room left")
+        assert.is_nil(Spells._nearby_deploy_point("al"), "fixture: no room on the grid")
+        assert.is_true(Spells._atc_no_room("al"), "the proof holds")
         assert.is_false(s2.candidate_filter("al"), "no room: not listed")
+    end)
+
+    it("A2. review item 7: room that lies off the 32-point grid still lists the ally", function()
+        card_unit("al", "player1", { 0, 1, 0 }, MASHR)
+        card_unit("en", "player2", { 2.4, 1, 0 }, MASHR)
+        for k = 1, 7 do
+            local a = k * math.pi / 4
+            card_unit("b" .. k, "player2", { 3 * math.cos(a), 1, 3 * math.sin(a) }, MASHR)
+        end
+        Engagement.update()
+        assert.is_true(Engagement.is_engaged("al"), "fixture: engaged")
+        assert.is_nil(Spells._nearby_deploy_point("al"), "fixture: the grid finds nothing")
+        local dense = 0
+        for deg = 0, 359, 3 do
+            for g = 1.5, 2.5, 0.05 do
+                local a = math.rad(deg)
+                if Spells._answer_the_call_point_ok("al", { g * math.cos(a), 1, g * math.sin(a) }) then
+                    dense = dense + 1
+                end
+            end
+        end
+        assert.is_true(dense > 0, "fixture: room exists")
+        assert.is_true(Spells.DEFINITIONS["Answer the Call"].target_slots[2].candidate_filter("al"), "listed")
     end)
 end)

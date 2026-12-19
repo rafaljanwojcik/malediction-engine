@@ -1,22 +1,23 @@
 {
  "griza": {
-  "card": "GRIZA, notes to weigh, not orders. Relics decide her games (wins average 2.5 relics, losses 1.3). Her damage is Spirit Master through a Spirit already in melee within 6\" of her (1 AP). A dying Spirit still acts once (Last Wail). Most losses: a wounded relic carrier, or Griza, killed by damage that needs no attack roll; ENEMY DISCARD and `deck enemy` show what can still do that. Echo kept for the enemy's turn pays for a swift. Full notes: `handbook griza`.",
+  "card": "GRIZA, notes to weigh, not orders. Relics decide her games. Her lines: Spirit Master through a Spirit already in melee within 6\" (1 AP, so twice; the Spirit takes the retaliation); a heal on a wounded engaged ally makes Essence Burst deal the spell's cost; Pact of Demise trades a unit for an engaged enemy carrier, and a dying Spirit acts once (Last Wail). What beats her: no-roll damage on a wounded carrier or Griza. Full notes: `handbook griza`.",
   "guide": [
    "How this deck wins and loses (from 336 community games and our own test games; information to weigh, not orders: play the position in front of you)",
+   "",
+   "How her wins usually go (her strongest lines first):",
+   "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in melee with the target, within 6\" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available.",
+   "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills do not count for it. The Spirit makes the attack, so a Counterattack or Riposte answers the Spirit, not Griza (FAQ, Spirit Master).",
+   "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated it, except a Spirit defeated during another Spirit's Last Wail action: that one gets none. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
+   "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
+   "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
+   "- Somber Surrender (3, swift) is offered in your own unit's action menu and at the quiet points of the enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy engaged with it.",
+   "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower: each side gains the other's cost, and an enemy relic carrier costs its owner 10 more. On a Spirit, Last Wail gives it its one action first.",
+   "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner often decide this before a unit moves.",
+   "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes the husks the other cannot reach.",
    "",
    "What the results say:",
    "- Players win 44% with Griza. A win averages 2.5 relics, a loss 1.3: relics decide her games more than kills do.",
    "- She does best against slow melee decks (54-62%) and worst against decks that damage from range or with spells and take objectives fast (31-33%).",
-   "",
-   "How her wins usually go:",
-   "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner often decide this before a unit moves.",
-   "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes the husks the other cannot reach.",
-   "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in melee with the target, within 6\" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available.",
-   "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills do not count for it.",
-   "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
-   "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
-   "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
-   "- Somber Surrender (3, swift) is offered in your own unit's action menu and at the quiet points of the enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy engaged with it.",
    "",
    "How her losses usually go:",
    "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last round of games she was leading.",
@@ -46,12 +47,14 @@
    "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or charge it lies where that action ended.",
    "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either side to claim."
   ],
+  "plays": [
+   "proxy_attack",
+   "heal_burst",
+   "pact_line"
+  ],
   "when": [
    "husk_lands",
-   "self_damage_reach",
-   "lone_engager",
-   "spirit_master_reach",
-   "long_range"
+   "self_damage_reach"
   ]
  }
 }

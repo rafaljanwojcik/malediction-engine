@@ -1041,7 +1041,8 @@ def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> st
 # Per-Seeker notes to weigh, never orders (decks.py STRATEGY, written to STRATEGY.json): a round card once at the start
 # of every round, the full notes in `handbook <seeker>`, and the per-Seeker hints (HINTS, group "seeker") a
 # Seeker's entry lists. Switched off for evaluation by AGENT_BRIDGE_NO_STRATEGY=1 (`serve --no-strategy`): then
-# nothing of it is read or shown, and every reply is what it was without the layer.
+# none of it is read or shown. The GENERAL hints (HINTS, group "general") are not part of the layer: they stay on with
+# the switch (AGENT_BRIDGE_HINTS_OFF=general turns them off).
 STRATEGY_FILE = HERE / "STRATEGY.json"
 STRATEGY_HEAD = "### Strategy notes (to weigh, not orders)"
 STRATEGY_CARD = "STRATEGY NOTES (once a round): "
@@ -1050,6 +1051,8 @@ _STRATEGY: dict | None = None
 _DIRECT: set | None = None
 _TAGGED: set | None = None
 _TAG_CARDS: dict | None = None
+_CHOOSER: set | None = None
+_CARD_TEXT: dict | None = None
 
 
 def strategy_on() -> bool:
@@ -1080,12 +1083,37 @@ def direct_damage_cards() -> set:
             cards = {}
         _TAGGED = set(cards)
         _TAG_CARDS = cards
+        # a card whose effect its caster's OPPONENT chooses ("An opponent chooses an effect for you to resolve":
+        # Dilemma of Fate) deals its damage only if the damaged side picks it: never damage the enemy "can deal" to it
+        try:
+            db = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8")).get("cards") or []
+        except (OSError, ValueError):
+            db = []
+        global _CHOOSER, _CARD_TEXT
+        _CARD_TEXT = {str(c.get("name")): str(c.get("ability_text") or "") for c in db if isinstance(c, dict)}
+        chooser = {n for n, t in _CARD_TEXT.items() if re.search(r"\bAn opponent chooses\b", t)}
+        _CHOOSER = chooser
         _DIRECT = {
             n
             for n, c in cards.items()
-            if isinstance(c, dict) and "damage_direct" in (c.get("tags") or []) and c.get("type") != "legacy"
+            if isinstance(c, dict)
+            and "damage_direct" in (c.get("tags") or [])
+            and c.get("type") != "legacy"
+            and n not in chooser
         }
     return _DIRECT
+
+
+def opponent_chooses_cards() -> set:
+    """The cards whose effect the caster's opponent chooses ("An opponent chooses an effect for you to resolve")."""
+    direct_damage_cards()
+    return _CHOOSER or set()
+
+
+def card_text_of(name: str) -> str:
+    """A card's printed text (data/card_database.json ability_text), "" when it has none."""
+    direct_damage_cards()
+    return (_CARD_TEXT or {}).get(name, "")
 
 
 def tagged_cards() -> set:
@@ -1113,14 +1141,48 @@ class Hint(NamedTuple):
     line: str  # the line's shape
     fields: str  # the view facts it reads
     why: str  # the loss it answers (the twenty recorded games)
+    kind: str = "risk"  # "risk" (a loss to avoid) | "play" (a strong line of the deck, available now)
 
 
+HINT_KINDS = ("risk", "play")
 HINTS_PER_REPLY = 2
-HINTS_PER_ROUND = 4
-HINTS_PER_GAME = 40
+# per kind: a round, a game
+HINTS_PER_ROUND = {"risk": 3, "play": 2}
+HINTS_PER_GAME = {"risk": 12, "play": 8}
 HINTS = {
     h.name: h
     for h in (
+        Hint(
+            "proxy_attack", "seeker", "decision", 92, 2, 4,
+            "BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack skill such as Spirit "
+            "Master) for the active unit or one that has not activated.",
+            "NOTE (play): M2 can attack E6 through M1 with Spirit Master (now): 2 attacks with M2's profile, kill 99%, "
+            "mean 4 dmg, worth 4; M1 makes the attack, so a retaliation answers M1, not M2",
+            "me.best_shots / me.gains rows skill/through/n/kill, units exhausted/active",
+            "Spirit Master, the deck's main damage, went unused while a Spirit stood in melee.",
+            "play",
+        ),
+        Hint(
+            "pact_line", "seeker", "decision", 88, 1, 3,
+            "A payable channel that defeats an own non-Seeker ally and an engaged enemy of its rank or lower (Pact of "
+            "Demise), where the enemy carries a relic or the ally is a Spirit with Last Wail.",
+            "NOTE (play): Pact of Demise (2) on M3 and E4 (engaged): both defeated; you +3, the enemy +3; E4 carries "
+            "a relic: the enemy -10, a husk at (x,z) where it stood; net +10 for you; M3 acts once first (Last Wail)",
+            "me.hand/echo/legacy, units engaged/traits/defeat/carrier/x/z (engaged_with when sent), race carriers, "
+            "best shots, card text",
+            "Removal of a relic carrier swings about 20 mastery; the deck's Pact sat in hand.",
+            "play",
+        ),
+        Hint(
+            "heal_burst", "seeker", "decision", 86, 1, 3,
+            "Essence Burst, a payable heal spell, and a wounded own unit engaged with an enemy whose health is at or "
+            "below the spell's cost.",
+            "NOTE (play): Somber Surrender (3) heals M3 (hp 4/10), engaged with E2: Essence Burst then deals 3 to one "
+            "of them, which defeats E2 (hp 3, +4) (before its reductions); 1 from M4 (10 -> 9) first",
+            "me.legacy/hand/echo, units hp/engaged/x/z (engaged_with when sent), card tags and text",
+            "The heal-as-damage finisher was not seen by pilots who called it the deck's most reliable kill.",
+            "play",
+        ),
         Hint(
             "low_health", "general", "decision", 100, 2, 12,
             "A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that "
@@ -1140,7 +1202,8 @@ HINTS = {
         ),
         Hint(
             "last_round_claims", "general", "decision", 85, 1, 2,
-            "The deck clock's last round before the deciding Refresh, and husk claims in reach change the result.",
+            "The deck clock's last round before the deciding Refresh, and the husk claims in reach (one per unit) change "
+            "the result.",
             "NOTE: last round by the deck clock (...): mastery you 20, enemy 25, as things stand you lose; husk "
             "claims in reach ... change that: ...",
             "clock, race claims, husks could, mastery",
@@ -1148,71 +1211,28 @@ HINTS = {
         ),
         Hint(
             "husk_lands", "seeker", "decision", 90, 2, 6,
-            "A Last Wail prompt of an own carrier, an own carrier's menu with a move while one attack can defeat it, "
-            "or a Pact of Demise target prompt with an enemy carrier on the table.",
+            "A Last Wail prompt of an own carrier, an own carrier's menu with a move or charge while an enemy can attack "
+            "it this round, or a Pact of Demise target prompt with an enemy carrier on the table.",
             "NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it",
             "decision type/unit/options, race carriers text",
             "A carrier's husk fell where the enemy claimed it.",
         ),
         Hint(
             "self_damage_reach", "seeker", "decision", 80, 2, 4,
-            "A prompt asks how much damage to deal to an own unit, and the largest amount leaves it at or below the "
-            "smallest enemy damage without an attack roll.",
+            "A prompt asks how much damage to deal to an own unit up to its health (Somber Surrender's amount), and the "
+            "enemy has damage without an attack roll.",
             "NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an "
             "attack roll counted (Card)",
             "decision options/unit, units hp, `deck enemy` piles, card tags",
             "Somber Surrender's damage left the own unit in reach of a small damage spell.",
         ),
         Hint(
-            "lone_engager", "seeker", "decision", 60, 2, 4,
-            "An own non-Seeker unit is engaged and two or more enemy units can attack it.",
+            "lone_engager", "general", "decision", 60, 2, 4,
+            "An own non-Seeker unit (its defeat feeds the enemy) is engaged and two or more enemy units can attack it.",
             "NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 "
             "(20 -> 25); your units not yet activated besides it: M2",
             "units engaged/exposure/defeat/exhausted, opp mastery",
             "Units fed into a fight one at a time against a group.",
-        ),
-        Hint(
-            "spirit_master_reach", "seeker", "decision", 50, 1, 4,
-            "A Spirit ally is engaged while the Seeker with Spirit Master has not activated.",
-            "NOTE: your Spirit M3 (Card) is engaged; M1 has not activated and is 7.2\" centre to centre (...); SPD 6",
-            "units traits/engaged/x/z/exhausted/skills; me.spirit_master (wanted from Lua)",
-            "Spirit Master went unused while a Spirit stood in melee.",
-        ),
-        Hint(
-            "reuse_damage", "general", "early", 45, 1, 3,
-            "The ENEMY DISCARD fact names a damage-without-roll card a live reuse effect reaches.",
-            "NOTE: the enemy's reuse effect now reaches damage without an attack roll in a discard: Card, Card",
-            "opp.discard_reuse, card tags",
-            "A damage spell replayed from the discard finished a wounded carrier.",
-        ),
-        Hint(
-            "swift_unpayable", "general", "early", 40, 1, 3,
-            "No own unit is left to activate this round (or the last one's menu) and a swift in hand costs more than "
-            "the echo.",
-            "NOTE: you hold Card (printed cost 3) with 1 echo and no unit left to activate after this one this round",
-            "me.hand/echo/to_activate, decision unit",
-            "All echo went on units; the reaction swift could not be paid.",
-        ),
-        Hint(
-            "deck_clock", "general", "early", 35, 1, 3,
-            "The deck clock first shows which side comes up short first and at which Refresh, or that changes.",
-            "NOTE: deck clock: you come up short first, 1 Refresh(es) before the enemy: ... (the R13 Refresh)",
-            "clock",
-            "Leaders sat still and lost to the deck end.",
-        ),
-        Hint(
-            "last_husk_claimed", "general", "early", 30, 1, 1,
-            "Every husk is used up.",
-            "NOTE: all 4 husks are claimed: from here only defeats and relic losses change the mastery",
-            "husks",
-            "Pilots kept guarding husks that were gone.",
-        ),
-        Hint(
-            "long_range", "seeker", "early", 20, 1, 3,
-            "An enemy unit with RNG 8 or more is on the table while the seat's Seeker has RNG 0 (one line per card).",
-            "NOTE: E3 (Card) has RNG 12; your Seeker M1 has RNG 0",
-            "units rng/card/seeker",
-            "A melee Seeker's Spirits were shot on the way in.",
         ),
     )
 }  # fmt: skip
@@ -1226,12 +1246,12 @@ def hints_off() -> set:
 def hints_table_md() -> str:
     """The registry as the Markdown table docs/dev/agent_hints.md holds (a test keeps the two equal)."""
     rows = [
-        "| name | group | tier | priority | per round / game | precondition | line | reads | why |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| name | kind | group | tier | priority | per round / game | precondition | line | reads | why |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for h in HINTS.values():
-        cells = [h.name, h.group, h.tier, str(h.priority), f"{h.cap_round} / {h.cap_game}", h.precondition, h.line,
-                 h.fields, h.why]  # fmt: skip
+        cells = [h.name, h.kind, h.group, h.tier, str(h.priority), f"{h.cap_round} / {h.cap_game}", h.precondition,
+                 h.line, h.fields, h.why]  # fmt: skip
         rows.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
     return "\n".join(rows)
 
@@ -2296,7 +2316,11 @@ class Core:
         self._hint_seq = 0
         self.hint_counts: dict = {}
         self.hint_round_counts: dict = {}
-        self.hints_round: dict = {}
+        self.hints_round: dict = {}  # (kind, round) -> lines shown
+        self.hint_kind_counts: dict = {}  # kind -> lines shown this game
+        self._hint_last: list = []
+        self._hint_shown_since: list = []  # the hints shown since the session record last took them
+        self.view_record: str | None = None  # a views.jsonl path (session.py, AGENT_BRIDGE_RECORD_VIEWS=1)
         self._hint_failed: dict = {}  # hint -> the round it last raised in (not run again that round)
         self._carry_strat: tuple | None = None
         self._strat_tail = ""  # the strategy lines the last _render ended with ("\n" + line each)
@@ -2324,6 +2348,7 @@ class Core:
         "_bound_base",
         "strategy",
         "trigger_failures",
+        "view_record",
     )
 
     def _new_game(self) -> None:
@@ -2351,12 +2376,13 @@ class Core:
             if key is not None and key == gid and self.shown_no is None:
                 self.shown_no = sn
         if self._carry_strat is not None:
-            # the strategy layer: a re-paired Core of the same TTS game does not show the round's card (or a line
-            # already said this round) again
+            # a re-paired Core of the same TTS game: the round card already shown, the hints' state, caps and counts
+            # go on (session.carry_numbering)
             gid, rnd, said = self._carry_strat
             self._carry_strat = None
-            if key is not None and key == gid and self.strat_round is None:
-                self.strat_round = rnd
+            if key is not None and key == gid:
+                if self.strat_round is None:
+                    self.strat_round = rnd
                 for k, x in said.items():
                     setattr(self, k, x)
         if key is not None:
@@ -3877,6 +3903,14 @@ class Core:
         lines = self._view_lines(v)
         # S178 round 6 (LIVE05 D43): the decision the view facts (BEST SHOTS) were read for
         self.facts_dec = d.get("id")
+        if self.view_record is not None and d.get("status") == "decision" and isinstance(v, dict):
+            # AGENT_BRIDGE_RECORD_VIEWS=1 (a TTS mod game, which keeps no console record): the decision and the view
+            # read for it, so audit_hints.py can replay the game (about 40 KB a view: off by default)
+            try:
+                with open(self.view_record, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps({"d": d, "v": v}, ensure_ascii=False, default=str) + "\n")
+            except (OSError, ValueError):
+                pass
         out = []
         prev_round = self.render_round
         rt = self._round_turn(v)
@@ -4121,7 +4155,7 @@ class Core:
         run-time switch AGENT_BRIDGE_HINTS_OFF (names, or the words "general" / "seeker")."""
         off = hints_off()
         st = strategy_of(self.my_seeker) if self.strategy else None
-        listed = set((st or {}).get("when") or [])
+        listed = set((st or {}).get("when") or []) | set((st or {}).get("plays") or [])
         out = []
         for name, h in HINTS.items():
             if name in off or h.group in off:
@@ -4133,44 +4167,45 @@ class Core:
 
     def _hint_lines(self, d: dict, v: dict) -> list[str]:
         """The hints for this reply (docs/dev/agent_hints.md). Each hint function returns the facts it sees now as
-        (key, metric, text); a fact FIRES when it becomes true (a new key, or one absent since an earlier round) or
-        gets worse (a larger metric). Fired facts wait in `hint_pending`; each reply shows at most HINTS_PER_REPLY of
-        them, highest priority first, within HINTS_PER_ROUND / HINTS_PER_GAME and the hint's own caps; one not shown
-        by the end of its round is dropped (and fires again only when it becomes true again or worse). A hint that
-        raises is counted (trigger_failures) and shown nowhere."""
+        [(key, metric, text)], or None when it cannot judge at this decision (a phase or prompt it does not read): its
+        facts are then neither true nor false. A fact FIRES when it becomes true (a key not seen before, or one judged
+        false at the last judgement: a fact that went away and comes back is a new fact) or gets worse (a larger
+        metric than when it was last said). Fired facts wait in `hint_pending`; each reply shows at most
+        HINTS_PER_REPLY of them, highest priority first, within HINTS_PER_ROUND / HINTS_PER_GAME and the hint's own
+        caps; one not shown by the end of its round is dropped (it fires again only when it becomes true again or
+        worse). A hint that raises is counted (trigger_failures), shown nowhere and not run again that round."""
         if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
             return []
         rnd = v.get("round")
         if not isinstance(rnd, int):
             return []
-        # the pending facts of an earlier round are dropped (marked said, so they need to become true again)
+        # the pending facts of an earlier round are dropped (marked said, so they need to become true again or worse)
         for k, p in list(self.hint_pending.items()):
             if p["round"] != rnd:
                 self.hint_state[k] = {"m": p["m"], "round": p["round"], "present": True}
                 del self.hint_pending[k]
         names = self._hints_active()
+        judged: set = set()
         present: dict = {}
         for name in names:
             h = HINTS[name]
             if self.hint_counts.get(name, 0) >= h.cap_game or self._hint_failed.get(name) == rnd:
                 continue
             try:
-                items = getattr(self, "_hint_" + name)(d, v) or []
+                items = getattr(self, "_hint_" + name)(d, v)
             except Exception:  # a hint never breaks a reply: counted, shown nowhere, not run again this round
                 self._trigger_failed(name)
                 self._hint_failed[name] = rnd
                 continue
+            if items is None:
+                continue  # not judged here: its facts keep their last state
+            judged.add(name)
             for key, metric, text in items:
                 present[(name, *key)] = (metric, text)
-        for k, st in self.hint_state.items():
-            if k[0] in names:
-                st["present"] = k in present
         for k, (m, text) in present.items():
             st = self.hint_state.get(k)
+            new = st is None or not st.get("present", True)
             worse = st is not None and m is not None and st.get("m") is not None and m > st["m"]
-            new = st is None or (not st.get("present", True) and st.get("round") != rnd)
-            if st is not None and k not in self.hint_pending and st.get("round") == rnd and not worse:
-                new = False
             if new or worse or k in self.hint_pending:
                 self.hint_pending[k] = {
                     "m": m,
@@ -4179,30 +4214,52 @@ class Core:
                     "seq": self.hint_pending.get(k, {}).get("seq", self._hint_seq),
                 }
                 self._hint_seq += 1
-            if st is not None:
-                st["present"] = True
+        # the judged hints' facts: true now or not (read by the next judgement's "new")
+        for k, st in self.hint_state.items():
+            if k[0] in judged:
+                st["present"] = k in present
         # a pending fact that is no longer true now is not shown
-        for k in [k for k in self.hint_pending if k[0] in names and k not in present]:
+        for k in [k for k in self.hint_pending if k[0] in judged and k not in present]:
             del self.hint_pending[k]
-        out = []
         order = sorted(self.hint_pending, key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
-        for k in order:
-            name = k[0]
-            h = HINTS[name]
-            if (
-                len(out) >= HINTS_PER_REPLY
-                or self.hints_round.get(rnd, 0) >= HINTS_PER_ROUND
-                or sum(self.hint_counts.values()) >= HINTS_PER_GAME
-            ):
+
+        def can(k) -> bool:
+            h = HINTS[k[0]]
+            kind = h.kind
+            return (
+                self.hints_round.get((kind, rnd), 0) < HINTS_PER_ROUND[kind]
+                and self.hint_kind_counts.get(kind, 0) < HINTS_PER_GAME[kind]
+                and self.hint_round_counts.get((h.name, rnd), 0) < h.cap_round
+                and self.hint_counts.get(h.name, 0) < h.cap_game
+            )
+
+        ready = [k for k in order if can(k)]
+        # the two lines of a reply: the top two by priority; when both kinds wait, the top of each (a risk never
+        # crowds out every play, nor a play every risk)
+        tops = {kind: next((k for k in ready if HINTS[k[0]].kind == kind), None) for kind in HINT_KINDS}
+        if all(tops.values()):
+            pick = sorted(tops.values(), key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
+        else:
+            pick = ready
+        out = []
+        shown = []
+        for k in pick:
+            if len(shown) >= HINTS_PER_REPLY:
                 break
-            if self.hint_round_counts.get((name, rnd), 0) >= h.cap_round or self.hint_counts.get(name, 0) >= h.cap_game:
-                continue
+            if not can(k):
+                continue  # a line already shown in this reply spent a budget this one needs: the next in order
+            shown.append(k)
+            name = k[0]
+            kind = HINTS[name].kind
             p = self.hint_pending.pop(k)
             out.append(p["text"])
             self.hint_state[k] = {"m": p["m"], "round": rnd, "present": True}
             self.hint_counts[name] = self.hint_counts.get(name, 0) + 1
+            self.hint_kind_counts[kind] = self.hint_kind_counts.get(kind, 0) + 1
             self.hint_round_counts[(name, rnd)] = self.hint_round_counts.get((name, rnd), 0) + 1
-            self.hints_round[rnd] = self.hints_round.get(rnd, 0) + 1
+            self.hints_round[(kind, rnd)] = self.hints_round.get((kind, rnd), 0) + 1
+        self._hint_last = [k[0] for k in shown]  # the hints this reply showed (the audit, the record)
+        self._hint_shown_since += self._hint_last
         return out
 
     @staticmethod
@@ -4222,11 +4279,12 @@ class Core:
         ]
 
     @staticmethod
-    def _worth(u: dict) -> int | None:
-        """What a unit's defeat gives the other side, from its row's `defeat` words (AB.defeat_words: "defeat: you
-        +7", "defeat: enemy +10, you -10")."""
-        m = re.search(r"(?:you|enemy) \+(\d+)", str(u.get("defeat") or ""))
-        return int(m.group(1)) if m else None
+    def _worth(u: dict) -> tuple[str, int] | None:
+        """Who a unit's defeat feeds and by how much, from its row's `defeat` words (AB.defeat_words, keyed on the
+        unit's TRUE owner: "defeat: you +7" feeds this seat, "defeat: enemy +10, you -10" the enemy; a unit under
+        Entrap the Mind keeps its owner's words): ("you" | "enemy", N), or None."""
+        m = re.search(r"\b(you|enemy) \+(\d+)", str(u.get("defeat") or ""))
+        return (m.group(1), int(m.group(2))) if m else None
 
     def _enemy_piles(self, v: dict) -> dict:
         """The `deck enemy` answer (the Lua AB.enemy_deck_list), read once per enemy public state and round; {} when
@@ -4300,13 +4358,14 @@ class Core:
         return parts
 
     # ------------------------------------------------------------------ the hints (HINTS registry, one each)
-    def _hint_low_health(self, d: dict, v: dict) -> list:
+    # Each returns [(key, metric, text)] (the facts true now; [] = judged, none true) or None (cannot judge here).
+    def _hint_low_health(self, d: dict, v: dict) -> list | None:
         """low_health: a relic carrier of this seat, or its Seeker, at half its health or less (alive), while the
         enemy has damage that needs no attack roll still to come, reachable in a discard by a live reuse effect, or on
-        the table. Only what is known is stated, never "none"; nothing known: no line. Key: the unit; metric: how far
-        below half it is plus the damage count (its health dropping or more damage reaching it is worse)."""
+        the table. Only what is known is stated, never "none"; nothing known: not judged. Key: the unit; metric: how
+        far below half it is plus the damage count (its health dropping or more damage reaching it is worse)."""
         if v.get("phase") == "setup":
-            return []
+            return None
         low = []
         for u in self._own_units(v):
             hp, mx = u.get("hp"), u.get("max_hp")
@@ -4320,7 +4379,7 @@ class Core:
             return []
         nr = self._no_roll_damage(v)
         if not nr["piles"] and not nr["table"]:
-            return []  # nothing known about such damage (the piles could not be read): no line
+            return None  # nothing known about such damage (the piles could not be read)
         parts = self._no_roll_parts(nr)
         if not parts and nr["piles"] and nr["standard"] and not nr["untagged"]:
             return []
@@ -4345,45 +4404,22 @@ class Core:
             out.append(((uid,), (mx - hp) * 100 + nr["count"], text))
         return out
 
-    def _hint_reuse_damage(self, d: dict, v: dict) -> list:
-        """reuse_damage (early): the ENEMY DISCARD fact (opp.discard_reuse, AB.discard_reuse_fact) names a card that
-        deals damage without an attack roll that a live reuse effect reaches. Key: one; metric: how many such cards
-        are named (a new one is worse)."""
-        dr = str((v.get("opp") or {}).get("discard_reuse") or "")
-        if not dr:
-            return []
-        dd = direct_damage_cards()
-        hits = sorted({n for n in dd if re.search(r"(?<![\w'])" + re.escape(n) + r"(?![\w'])", dr)})
-        if not hits:
-            return []
-        return [
-            (
-                ("reuse",),
-                len(hits),
-                f"NOTE: the enemy's reuse effect now reaches damage without an attack roll in a discard: {', '.join(hits)} "
-                "(ENEMY DISCARD names the effect and the count)",
-            )
-        ]
-
-    def _hint_one_defeat_to_40(self, d: dict, v: dict) -> list:
-        """one_defeat_to_40 (early): the enemy's mastery plus what one defeat of a unit of this seat on the table gives
-        it (the cheapest; a carrier's +10 swing too) reaches the win total; the same for this seat (a gain). Facts:
-        me / opp mastery, the unit rows' `defeat` words, win_at."""
+    def _hint_one_defeat_to_40(self, d: dict, v: dict) -> list | None:
+        """one_defeat_to_40 (early): the enemy's mastery plus what one defeat of a unit gives it (the cheapest of the
+        rows whose `defeat` words say "enemy +N": units of this seat, never one it only controls, such as a unit under
+        Entrap the Mind) reaches the win total; the same for this seat on the rows that say "you +N" (a gain)."""
         if v.get("phase") in ("setup", "game_over"):
-            return []
+            return None
         win = v.get("win_at") or WIN_AT
         m, o = (v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery")
         if not (_number(m) and _number(o)):
-            return []
+            return None
         out = []
-        for side, total, units, who in (
-            ("risk", o, self._own_units(v), "the enemy"),
-            ("gain", m, self._enemy_units(v), "you"),
-        ):
+        for side, total, gainer, who in (("risk", o, "enemy", "the enemy"), ("gain", m, "you", "you")):
             rows = sorted(
-                (w, str(u.get("id")), str(u.get("card")), bool(u.get("carrier")))
-                for u in units
-                if (u.get("hp") or 0) > 0 and (w := self._worth(u)) is not None
+                (w[1], str(u.get("id")), str(u.get("card")), bool(u.get("carrier")))
+                for u in v.get("units") or []
+                if isinstance(u, dict) and (u.get("hp") or 0) > 0 and (w := self._worth(u)) and w[0] == gainer
             )
             if not rows or total + rows[0][0] < win:
                 continue
@@ -4398,96 +4434,47 @@ class Core:
             out.append(((side,), None, text))
         return out
 
-    def _hint_last_husk_claimed(self, d: dict, v: dict) -> list:
-        """last_husk_claimed (early): every husk is used up (HUSKS): from here only defeats and relic losses move
-        mastery."""
-        hs = [h for h in v.get("husks") or [] if isinstance(h, dict)]
-        if v.get("phase") == "setup" or not hs or not all(h.get("used") for h in hs):
-            return []
-        return [
-            (
-                ("husks",),
-                None,
-                f"NOTE: all {len(hs)} husks are claimed: from here only defeats and relic losses change the mastery",
-            )
-        ]
+    @staticmethod
+    def _claims(cands: dict) -> int:
+        """How many of `cands` (husk -> the units that can claim it) can be claimed at one End Phase: one claim per
+        unit (Endgame.can_claim_relic step 6: a unit with a relic claims no other), one per husk; a matching, as the
+        Lua race's AB.claim_match counts them."""
+        holder: dict = {}
 
-    def _hint_deck_clock(self, d: dict, v: dict) -> list:
-        """deck_clock (early): the deck clock names the side that comes up short first and the Refresh (clock
-        first_short and short rounds, Core._clock_end); fires when it first shows and when that changes."""
-        ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
-        if not ck or v.get("phase") in ("setup", "game_over"):
-            return []
-        first, end = self._clock_end(ck)
-        if first is None:
-            return []
-        m, o = (v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery")
-        return [((first, end), None, f"NOTE: deck clock: {self._clock_first_text(ck, m, o)} (the R{end} Refresh)")]
+        def take(h: str, seen: set) -> bool:
+            for u in cands[h]:
+                if u not in seen:
+                    seen.add(u)
+                    if u not in holder or take(holder[u], seen):
+                        holder[u] = h
+                        return True
+            return False
 
-    def _hint_long_range(self, d: dict, v: dict) -> list:
-        """long_range (early, per Seeker: a melee Seeker's weakness): an enemy unit with RNG 8 or more is on the
-        table while this seat's Seeker has RNG 0 (unit rows' rng). Key: the enemy card name (copies of one card count
-        once)."""
-        sk = next((u for u in self._own_units(v) if u.get("seeker")), None)
-        if not sk or (sk.get("rng") or 0) != 0:
-            return []
-        out, seen = [], set()
-        for u in self._enemy_units(v):
-            r, card = u.get("rng"), str(u.get("card"))
-            if _number(r) and r >= 8 and card not in seen and (u.get("hp") or 0) > 0:
-                seen.add(card)
-                out.append(
-                    (
-                        (card,),
-                        None,
-                        f"NOTE: {u.get('id')} ({card}) has RNG {_num(r)}; your Seeker {sk.get('id')} has RNG 0",
-                    )
-                )
-        return out
+        return sum(1 for h in sorted(cands) if take(h, set()))
 
-    def _hint_swift_unpayable(self, d: dict, v: dict) -> list:
-        """swift_unpayable (early): the seat has no unit left to activate this round, or is at its last unit's menu
-        (me.to_activate, Core._last_unit), and holds a swift whose PRINTED cost (me.hand cost) is above its echo. Key:
-        the card; metric: the shortfall."""
-        me = v.get("me") or {}
-        echo = me.get("echo")
-        if not _number(echo) or v.get("phase") != "action":
-            return []
-        last = (d.get("type") == "action_choose_action" and d.get("unit_mine", True) and self._last_unit(d)) or me.get(
-            "to_activate"
-        ) == 0
-        if not last:
-            return []
-        out = []
-        for c in me.get("hand") or []:
-            if isinstance(c, dict) and c.get("type") == "swift" and _number(c.get("cost")) and c["cost"] > echo:
-                out.append(
-                    (
-                        (str(c.get("card")),),
-                        c["cost"] - echo,
-                        f"NOTE: you hold {c.get('card')} (printed cost {_num(c['cost'])}) with {_num(echo)} echo and "
-                        "no unit left to activate after this one this round",
-                    )
-                )
-        return out[:1] if len({k for k, _, _ in out}) == 1 else out
-
-    def _hint_last_round_claims(self, d: dict, v: dict) -> list:
+    def _hint_last_round_claims(self, d: dict, v: dict) -> list | None:
         """last_round_claims (decision): by the deck clock this is the last round before the Refresh that ends the
-        game, and the husk claims in reach (RACE claims now, HUSKS claimers after moves; +10 each) would change the
-        result there (Core._deck_end_result, the clock line's rule)."""
+        game, and the husk claims in reach (RACE claims now, HUSKS claimers after moves) would change the result there
+        (Core._deck_end_result). Claims are counted as the engine allows them: one per unit and one per husk
+        (_claims); each side's claims alone (a husk both sides list is claimed by one side at most: a claim there
+        needs no enemy within 1", Endgame.can_claim_relic step 5)."""
         ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
         rnd = v.get("round")
         if not ck or v.get("phase") in ("setup", "game_over") or not isinstance(rnd, int):
-            return []
+            return None
         first, end = self._clock_end(ck)
         if first is None or rnd != end - 1:
             return []
         rc = v.get("race") if isinstance(v.get("race"), dict) else {}
         reach: dict = {"me": {}, "opp": {}}
+        units: dict = {"me": {}, "opp": {}}
         for side in ("me", "opp"):
             for c in (rc.get(side) or {}).get("claims") or []:
                 if isinstance(c, dict) and c.get("husk") and not c.get("denied_by"):
-                    reach[side].setdefault(str(c["husk"]), []).append(f"{_join(c.get('by'))} now")
+                    h = str(c["husk"])
+                    by = [str(x) for x in (c.get("by") if isinstance(c.get("by"), list) else [c.get("by")]) if x]
+                    reach[side].setdefault(h, []).append(f"{', '.join(by)} now")
+                    units[side].setdefault(h, []).extend(by)
         for h in v.get("husks") or []:
             if not isinstance(h, dict) or h.get("used") or not h.get("id"):
                 continue
@@ -4495,14 +4482,17 @@ class Core:
                 could = [str(x) for x in h.get("could") or [] if str(x).startswith(pre)]
                 if could and str(h["id"]) not in reach[side]:
                     reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
+                    units[side].setdefault(str(h["id"]), []).extend(could)
         me, op = v.get("me") or {}, v.get("opp") or {}
         m, o = me.get("mastery"), op.get("mastery")
         win = v.get("win_at") or WIN_AT
         if not (_number(m) and _number(o)) or not (reach["me"] or reach["opp"]):
             return []
-        a, b = 10 * len(reach["me"]), 10 * len(reach["opp"])
+        # each side's own claims (a husk both sides list counts for each side alone: a claim there needs no enemy
+        # within 1", so the two exclude each other, and either alone is what can change the result)
+        a, b = 10 * self._claims(units["me"]), 10 * self._claims(units["opp"])
         now = self._deck_end_result(first, m, o, win)
-        if all(self._deck_end_result(first, m + x, o + y, win) == now for x, y in ((a, 0), (0, b), (a, b))):
+        if all(self._deck_end_result(first, m + x, o + y, win) == now for x, y in ((a, 0), (0, b))):
             return []
 
         def side_text(who: str, r: dict) -> str:
@@ -4512,33 +4502,36 @@ class Core:
             (
                 ("last", rnd),
                 None,
-                f"NOTE: last round by the deck clock (the R{end} Refresh ends the game; "
-                f"{self._clock_first_text(ck, m, o)}): mastery you {_num(m)}, enemy {_num(o)}, as things stand {now}; "
-                "husk claims in reach, +10 each at the end phase, change that: "
-                + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"]))),
+                f"NOTE: last round by the deck clock (no extra draws counted; the R{end} Refresh ends the game; "
+                f"{self._clock_first_text(ck, m, o, hint=True)}): mastery you {_num(m)}, enemy {_num(o)}, as things "
+                f"stand {now}; husk claims in reach (+10 each, one claim per unit): "
+                + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"])))
+                + f"; the most you can claim: {a // 10}, the enemy: {b // 10}",
             )
         ]
 
-    def _hint_lone_engager(self, d: dict, v: dict) -> list:
-        """lone_engager (decision, per Seeker): an own non-Seeker unit is engaged (unit rows' `engaged`) and two or
-        more enemy units can attack it (its EXPOSURE `by` list: u.exposure.now/next .by, AB.exposure); states what its
-        defeat gives the enemy and the enemy's mastery after it, and how many other own units have not activated.
-        Key: the unit; metric: the attackers' count."""
+    def _hint_lone_engager(self, d: dict, v: dict) -> list | None:
+        """lone_engager (decision): a non-Seeker unit of this seat (its defeat feeds the enemy: its row's "enemy +N";
+        a unit it only controls is not one) is engaged (unit rows' `engaged`) and two or more enemy units can attack it
+        (its EXPOSURE text, AB.exposure); states what its defeat gives the enemy and the enemy's mastery after it, and
+        the seat's other units not yet activated. Key: the unit; metric: the attackers' count."""
         if v.get("phase") != "action":
-            return []
+            return None
         o = (v.get("opp") or {}).get("mastery")
         out = []
         fresh = [u for u in self._own_units(v) if not u.get("exhausted") and (u.get("hp") or 0) > 0]
         for u in self._own_units(v):
             if not u.get("engaged") or u.get("seeker") or (u.get("hp") or 0) <= 0 or u.get("wail"):
                 continue
+            w = self._worth(u)
+            if w is not None and w[0] != "enemy":
+                continue  # a unit of the enemy's under this seat's control: its defeat scores for this seat
             by = self._attackers_of(u)
             if len(by) < 2:
                 continue
-            w = self._worth(u)
             car = " and it carries a relic: you -10, a husk where it falls" if u.get("carrier") else ""
             gain = (
-                f"its defeat gives the enemy +{w} ({_num(o)} -> {_num(o + w)}){car}"
+                f"its defeat gives the enemy +{w[1]} ({_num(o)} -> {_num(o + w[1])}){car}"
                 if w is not None and _number(o)
                 else f"its defeat scores for the enemy{car}"
             )
@@ -4566,39 +4559,32 @@ class Core:
             # the view's form: {"text": "EXPOSURE M3: rest of this round: E1 ranged x1, E2 melee x2 = ...; their next
             # activations there: ..."} (AB.exposure_text)
             out += re.findall(r"\b(E\d+) [^,;=()]*?x\d+", ex["text"])
-        elif isinstance(ex, dict):
-            for part in ("now", "next"):
-                p = ex.get(part)
-                for b in (p or {}).get("by") or [] if isinstance(p, dict) else []:
-                    m = re.match(r"^([E]\d+)\b", str(b))
-                    if m:
-                        out.append(m.group(1))
-        elif isinstance(ex, str):
-            out += re.findall(r"\b(E\d+)\b", ex)
         return list(dict.fromkeys(out))
 
-    def _hint_husk_lands(self, d: dict, v: dict) -> list:
+    def _hint_husk_lands(self, d: dict, v: dict) -> list | None:
         """husk_lands (decision, per Seeker): at a Last Wail prompt of an own relic carrier (its unit row: carrier,
         wail), at an own carrier's action menu with a move or charge while its CARRIERS entry names enemies that can
         attack it this round (race.opp carriers `by`), and at a Pact of Demise target prompt while an enemy carrier is
-        on the table (race.me carriers): where its husk would lie and who is near (the entry's own words,
-        AB.carrier_spot_text; for a unit in its Last Wail, which has no entry, the units within 3" of where it stands
-        now, centre to centre from the unit rows)."""
+        on the table (race.me carriers): where its husk would lie (the entry's own spot, AB.carrier_spot_text; for the
+        Pact only the spot: its reclaim reading counts the ally the Pact defeats, the prompt's own rows carry it; for a
+        unit in its Last Wail, which has no entry, the units within 3" of where it stands now, centre to centre). Not
+        judged at any other prompt."""
         ty = str(d.get("type") or "")
         rc = v.get("race") if isinstance(v.get("race"), dict) else {}
         own = {str(c.get("target")): c for c in (rc.get("opp") or {}).get("carriers") or [] if isinstance(c, dict)}
         theirs = {str(c.get("target")): c for c in (rc.get("me") or {}).get("carriers") or [] if isinstance(c, dict)}
         rows = {str(u.get("id")): u for u in v.get("units") or [] if isinstance(u, dict)}
-        out = []
 
-        def spot_words(c: dict) -> str:
-            m = re.search(
-                r"if it falls, (a husk at \([^)]*\)[^|]*?)(?:; (?:not )?attackable|; a Seeker|; hp |$)",
-                str(c.get("text") or ""),
-            )
+        def spot_words(c: dict, full: bool = True) -> str:
+            t = str(c.get("text") or "")
+            if not full:
+                m = re.search(r"a husk at \([^)]*\)", t)
+                return m.group(0) if m else "a husk where it stands when it is removed"
+            m = re.search(r"if it falls, (a husk at \([^)]*\)[^|]*?)(?:; (?:not )?attackable|; a Seeker|; hp |$)", t)
             return m.group(1).strip() if m else "a husk where it stands when it is removed"
 
         if ty == "last_wail" or "Last Wail" in str(d.get("prompt") or ""):
+            out = []
             uid = str(d.get("unit") or "")
             u = rows.get(uid)
             if u and u.get("carrier") and (u.get("mine") or uid.startswith("M")):
@@ -4625,38 +4611,49 @@ class Core:
                         f"(you -10 then); {where}",
                     )
                 )
+            return out
         if ty == "action_choose_action" and d.get("unit_mine", True):
             uid = str(d.get("unit") or "")
             c = own.get(uid)
-            if c and c.get("by") and any(o.get("kind") in ("move", "charge") for o in d.get("options") or []):
-                out.append(
-                    (
-                        (uid, "menu"),
-                        len(c.get("by") or []),
-                        f"NOTE: {uid} carries a relic and {_join(c.get('by'))} can attack it this round: if it falls, "
-                        f"{spot_words(c)}",
-                    )
+            if c is None or not any(o.get("kind") in ("move", "charge") for o in d.get("options") or []):
+                return None
+            if not c.get("by"):
+                return []
+            return [
+                (
+                    (uid, "menu"),
+                    len(c.get("by") or []),
+                    f"NOTE: {uid} carries a relic and {_join(c.get('by'))} can attack it this round: if it falls, "
+                    f"{spot_words(c)}",
                 )
+            ]
         if "Pact of Demise" in json.dumps(d) and ty.startswith("action_select_spell"):
-            for uid, c in sorted(theirs.items()):
-                out.append(
-                    ((uid, "pact"), None, f"NOTE: the enemy's {uid} carries a relic: if it falls, {spot_words(c)}")
+            return [
+                (
+                    (uid, "pact"),
+                    None,
+                    f"NOTE: the enemy's {uid} carries a relic: if it falls, {spot_words(c, full=False)} (who can "
+                    "claim it then: the target rows)",
                 )
-        return out
+                for uid, c in sorted(theirs.items())
+            ]
+        return None
 
-    def _hint_self_damage_reach(self, d: dict, v: dict) -> list:
-        """self_damage_reach (decision, per Seeker): a prompt asks how much damage to deal to an own unit (Somber
-        Surrender's amount slot: options "amount N", 1 up to that unit's health, so the largest amount IS its health),
-        and the enemy has damage without an attack roll (_no_roll_damage): the amounts that leave the unit at or below
-        the smallest such damage. The unit: the own units at that health (the decision's `unit` is the active unit,
-        not the damaged one)."""
-        if "how much damage" not in str(d.get("prompt") or ""):
-            return []
+    def _hint_self_damage_reach(self, d: dict, v: dict) -> list | None:
+        """self_damage_reach (decision, per Seeker): a prompt asks how much damage to deal to an own unit "up to its
+        health" (the prompt's card text, `about_text`: Somber Surrender's amount slot, options "amount N" from 1 up to
+        that unit's health, so the largest amount IS its health), and the enemy has damage without an attack roll
+        (_no_roll_damage): the amounts that leave the unit at or below the smallest such damage. The unit: the own
+        units at that health (the decision's `unit` is the active unit, not the damaged one). Not judged elsewhere."""
+        if "how much damage" not in str(d.get("prompt") or "") or "up to its health" not in str(
+            d.get("about_text") or ""
+        ):
+            return None
         nums = [
             int(x) for o in d.get("options") or [] for x in re.findall(r"^amount (\d+)$", str(o.get("label") or ""))
         ]
         if not nums:
-            return []
+            return None
         nr = self._no_roll_damage(v)
         small = nr["smallest"]
         if small is None:
@@ -4675,49 +4672,235 @@ class Core:
             )
         ]
 
-    def _hint_spirit_master_reach(self, d: dict, v: dict) -> list:
-        """spirit_master_reach (decision, per Seeker): a Spirit ally (traits) is engaged with an enemy while this
-        seat's Seeker has Spirit Master (skills) and has not activated: the distance from the Seeker to it. With the
-        Lua field me.spirit_master ([{spirit, rim, loe, within, one_move}], wanted from APSkills.spirit_proxy_ok /
-        Movement.is_within) its words; else centre to centre from the unit rows' x, z (bases not counted)."""
-        if v.get("phase") != "action":
-            return []
-        own = self._own_units(v)
-        sk = next((u for u in own if u.get("seeker")), None)
-        if not sk or sk.get("exhausted") or "Spirit Master" not in str(sk.get("skills") or ""):
-            return []
-        facts = {
-            str(x.get("spirit")): x
-            for x in (v.get("me") or {}).get("spirit_master") or []
-            if isinstance(x, dict) and x.get("spirit")
-        }
-        out = []
+    # ------------------------------------------------------------------ the play hints (kind "play")
+    RANKS = {"basic": 1, "elite": 2, "unique": 3, "legendary": 4}
+
+    @classmethod
+    def _rank(cls, u: dict) -> int | None:
+        for t in u.get("traits") or []:
+            r = cls.RANKS.get(str(t).lower())
+            if r:
+                return r
+        return None
+
+    def _engaged_pairs(self, v: dict) -> tuple[dict, bool]:
+        """Own unit id -> the enemy rows engaged with it: the rows' `engaged_with` (codes) when the view sends it;
+        else (approx True) the engaged enemies whose centre is within 2" of the engaged own unit's centre."""
+        rows = {str(u.get("id")): u for u in v.get("units") or [] if isinstance(u, dict)}
+        own = [u for u in self._own_units(v) if u.get("engaged") and (u.get("hp") or 0) > 0 and not u.get("wail")]
+        out: dict = {}
+        if any("engaged_with" in u for u in rows.values()):
+            for u in own:
+                out[str(u.get("id"))] = [rows[c] for c in u.get("engaged_with") or [] if c in rows]
+            return out, False
         for u in own:
-            if u is sk or not u.get("engaged") or "Spirit" not in (u.get("traits") or []) or (u.get("hp") or 0) <= 0:
-                continue
-            uid = str(u.get("id"))
-            f = facts.get(uid)
-            if f:
-                txt = (
-                    f'{_num(f.get("rim"))}" rim to rim'
-                    + (", line of effect" if f.get("loe") else ", no line of effect")
-                    + ("; within Spirit Master's 6\" now" if f.get("within") else "")
-                    + ("; one move gets there with 1 AP left" if f.get("one_move") else "")
-                )
-            else:
+            near = []
+            for e in self._enemy_units(v):
+                if not e.get("engaged") or (e.get("hp") or 0) <= 0:
+                    continue
                 try:
-                    dist = math.hypot(float(u["x"]) - float(sk["x"]), float(u["z"]) - float(sk["z"]))
+                    dd = math.hypot(float(e["x"]) - float(u["x"]), float(e["z"]) - float(u["z"]))
                 except (KeyError, TypeError, ValueError):
                     continue
-                txt = f'{dist:.1f}" centre to centre (bases not counted; Spirit Master needs 6" with line of effect)'
+                if dd <= 2.0:
+                    near.append(e)
+            out[str(u.get("id"))] = near
+        return out, True
+
+    def _own_menu(self, d: dict) -> bool:
+        return d.get("type") == "action_choose_action" and bool(d.get("unit_mine", True))
+
+    def _hint_proxy_attack(self, d: dict, v: dict) -> list | None:
+        """proxy_attack (play): BEST SHOTS / GAINS name an attack made through another own unit (a proxy-attack
+        skill: Spirit Master, rows with `skill` and `through`, AB.shot_rows) for the active unit or one that has not
+        activated: the target, the attacks, the kill chance and worth with the attacker's profile; the proxy makes the
+        attack, so a retaliation answers it, not the attacker (FAQ July 2026 p31, Spirit Master)."""
+        if v.get("phase") != "action" or not self._own_menu(d):
+            return None
+        me = v.get("me") or {}
+        rows = list((me.get("best_shots") or {}).get("shots") or []) + list(me.get("gains") or [])
+        units = {str(u.get("id")): u for u in self._own_units(v)}
+        out, seen = [], set()
+        for g in rows:
+            if not (isinstance(g, dict) and g.get("skill") and g.get("through") and g.get("target")):
+                continue
+            uid, via, tgt = str(g.get("unit")), str(g.get("through")), str(g.get("target"))
+            u = units.get(uid)
+            if not u or (u.get("exhausted") and not u.get("active")) or (uid, via, tgt) in seen:
+                continue
+            seen.add((uid, via, tgt))
+            n = g.get("n") or 1
+            how = {"now": "now", "move": "after a move", "charge": "after a charge"}.get(str(g.get("via")), "now")
             out.append(
                 (
-                    (uid,),
+                    (uid, via, tgt),
                     None,
-                    f"NOTE: your Spirit {uid} ({u.get('card')}) is engaged; {sk.get('id')} has not activated and is "
-                    f"{txt}; SPD {_num(sk.get('spd'))}",
+                    f"NOTE (play): {uid} can attack {tgt} through {via} with {g['skill']} ({how}): {_num(n)} attack"
+                    f"{'s' if n != 1 else ''} with {uid}'s profile, {_kill_words(g)}, mean {_num(g.get('mean') or 0)} "
+                    f"dmg, worth {_num(g.get('worth'))}"
+                    + (
+                        f" (carrier: swing {_num(g['swing'])})"
+                        if g.get("carrier") and g.get("swing") is not None
+                        else ""
+                    )
+                    + f"; {via} makes the attack, so a retaliation answers {via}, not {uid}",
                 )
             )
+        return out
+
+    def _hint_heal_burst(self, d: dict, v: dict) -> list | None:
+        """heal_burst (play): the seat's Legacy has Essence Burst (me.legacy skills), a heal spell in hand
+        (card_effect_tags `heal`, a channel or swift, not one whose effect the opponent chooses) is payable now (echo,
+        or Soul Sacrifice health in the Seeker's own activation), and a wounded own unit is engaged with enemies: the
+        engaged enemies the burst (the spell's printed cost) would defeat (their health at or below it, before their
+        reductions); a spell that hurts another ally first ("Another ally recovers") names the ally it can take 1
+        from. At the seat's own unit menu or a quiet-point swift window."""
+        if v.get("phase") != "action" or not (self._own_menu(d) or d.get("type") == "proactive_swift_window"):
+            return None
+        me = v.get("me") or {}
+        lg = me.get("legacy") or {}
+        if not any((x.get("name") if isinstance(x, dict) else x) == "Essence Burst" for x in lg.get("skills") or []):
+            return None
+        echo = me.get("echo") or 0
+        own = self._own_units(v)
+        sk = next((u for u in own if u.get("seeker")), None)
+        soul = bool(sk and sk.get("active") and "Soul Sacrifice" in str(sk.get("skills") or ""))
+        direct_damage_cards()
+        tags = _TAG_CARDS or {}
+        spells = []
+        for c in me.get("hand") or []:
+            name, cost = str(c.get("card")), c.get("cost")
+            t = tags.get(name) or {}
+            if c.get("type") not in ("channel", "swift") or "heal" not in (t.get("tags") or []) or not _number(cost):
+                continue
+            if name in opponent_chooses_cards():
+                continue
+            if c.get("type") == "channel" and not self._own_menu(d):
+                continue
+            if cost <= echo or (soul and (sk.get("hp") or 0) > cost):
+                spells.append((name, cost))
+        if not spells:
+            return []
+        pairs, approx = self._engaged_pairs(v)
+        rows = {str(u.get("id")): u for u in own}
+        out = []
+        for name, cost in sorted(set(spells)):
+            needs_other = "Another ally recovers" in card_text_of(name)
+            for uid, enemies in sorted(pairs.items()):
+                u = rows.get(uid)
+                if not u or not enemies or not (0 < (u.get("hp") or 0) < (u.get("max_hp") or 0)):
+                    continue
+                dead = [e for e in enemies if 0 < (e.get("hp") or 0) <= cost]
+                if not dead:
+                    continue
+                src = ""
+                if needs_other:
+                    others = sorted(
+                        (x for x in own if str(x.get("id")) != uid and (x.get("hp") or 0) > 1),
+                        key=lambda x: -(x.get("hp") or 0),
+                    )
+                    if not others:
+                        continue
+                    o = others[0]
+                    src = f"; it takes the damage from another ally first: 1 from {o.get('id')} ({_num(o['hp'])} -> {_num(o['hp'] - 1)})"
+                kills = ", ".join(
+                    f"{e.get('id')} (hp {_num(e.get('hp'))}"
+                    + (f", +{w[1]}" if (w := self._worth(e)) and w[0] == "you" else "")
+                    + (", relic carrier" if e.get("carrier") else "")
+                    + ")"
+                    for e in dead
+                )
+                out.append(
+                    (
+                        (name, uid),
+                        None,
+                        f"NOTE (play): {name} ({_num(cost)}) heals {uid} (hp {_num(u['hp'])}/{_num(u['max_hp'])}), "
+                        f"engaged with {', '.join(str(e.get('id')) for e in enemies)}"
+                        + (" (engaged by distance: the view names no pairs)" if approx else "")
+                        + f": Essence Burst then deals {_num(cost)} to one of them, which defeats {kills} (before its "
+                        f"reductions){src}",
+                    )
+                )
+        return out
+
+    def _hint_pact_line(self, d: dict, v: dict) -> list | None:
+        """pact_line (play): a payable channel in hand that defeats a non-Seeker ally you own and an enemy of its rank or
+        lower engaged with it (its card text: "Defeat a non-Seeker ally you own and an enemy", Pact of Demise), at the
+        seat's own unit menu, where the pair is worth it: the enemy carries a relic (its owner -10, the husk where it
+        stood), or the ally is a Spirit and the seat's Legacy has Last Wail (a defeated Spirit takes one action of up to
+        2 AP first, docs/decisions.md: every defeat, Pact included). States both defeats' mastery and the Spirit's best
+        shot now (BEST SHOTS / GAINS)."""
+        if v.get("phase") != "action" or not self._own_menu(d):
+            return None
+        me = v.get("me") or {}
+        echo = me.get("echo") or 0
+        cards = [
+            (str(c.get("card")), c.get("cost"))
+            for c in me.get("hand") or []
+            if c.get("type") == "channel"
+            and _number(c.get("cost"))
+            and c["cost"] <= echo
+            and re.match(r"Defeat a non-Seeker ally you own and an enemy", card_text_of(str(c.get("card"))))
+        ]
+        if not cards:
+            return []
+        wail = any(
+            (x.get("name") if isinstance(x, dict) else x) == "Last Wail"
+            for x in (me.get("legacy") or {}).get("skills") or []
+        )
+        shots = list((me.get("best_shots") or {}).get("shots") or []) + list(me.get("gains") or [])
+        rc = v.get("race") if isinstance(v.get("race"), dict) else {}
+        theirs = {str(c.get("target")): c for c in (rc.get("me") or {}).get("carriers") or [] if isinstance(c, dict)}
+        pairs, approx = self._engaged_pairs(v)
+        rows = {str(u.get("id")): u for u in self._own_units(v)}
+        out = []
+        name, cost = cards[0]
+        for uid, enemies in sorted(pairs.items()):
+            x = rows.get(uid)
+            if not x or x.get("seeker"):
+                continue
+            spirit = "Spirit" in (x.get("traits") or []) and wail
+            for e in enemies:
+                rx, re_ = self._rank(x), self._rank(e)
+                if rx is None or re_ is None or re_ > rx:
+                    continue
+                if not (e.get("carrier") or spirit):
+                    continue
+                wx, we = self._worth(x), self._worth(e)
+                give = wx[1] if wx and wx[0] == "enemy" else 0
+                get = we[1] if we and we[0] == "you" else 0
+                parts = [f"you +{get}, the enemy +{give}"]
+                net = get - give
+                if e.get("carrier"):
+                    net += 10
+                    c = theirs.get(str(e.get("id")))
+                    m = re.search(r"a husk at \([^)]*\)", str((c or {}).get("text") or ""))
+                    parts.append(
+                        f"{e.get('id')} carries a relic: the enemy -10, {m.group(0) if m else 'a husk'} where it stood"
+                    )
+                parts.append(f"net {'+' if net >= 0 else ''}{net} for you")
+                if spirit:
+                    best = sorted(
+                        (s for s in shots if isinstance(s, dict) and str(s.get("unit")) == uid and s.get("target")),
+                        key=lambda s: -(s.get("ev") or 0),
+                    )
+                    act = (
+                        f"; {uid} acts once first (Last Wail, up to 2 AP): attack {best[0]['target']}, "
+                        f"{_kill_words(best[0])}"
+                        if best
+                        else f"; {uid} acts once first (Last Wail, up to 2 AP)"
+                    )
+                else:
+                    act = ""
+                out.append(
+                    (
+                        (uid, str(e.get("id"))),
+                        None,
+                        f"NOTE (play): {name} ({_num(cost)}) on {uid} and {e.get('id')} (engaged"
+                        + (" by distance" if approx else "")
+                        + f"): both defeated; {'; '.join(parts)}{act}",
+                    )
+                )
         return out
 
     @staticmethod
@@ -4737,13 +4920,16 @@ class Core:
         return (first, r) if isinstance(r, int) else (None, None)
 
     @staticmethod
-    def _clock_first_text(ck: dict, m, o) -> str | None:
-        """Who comes up short first, the clock line's own words (Core._clock_line)."""
+    def _clock_first_text(ck: dict, m, o, hint: bool = False) -> str | None:
+        """Who comes up short first, the clock line's own words (Core._clock_line). `hint`: the hints' form, which
+        stands alone (no DECK CLOCK header beside it): a Refresh lost by the seat short first is lost unless an End
+        Phase before it ends the game (40 or more and ahead), the rule _deck_end_result applies."""
         first = ck.get("first_short")
         if first == "me":
-            return (
-                f"you come up short first, {ck.get('margin_rounds')} Refresh(es) before the enemy: that Refresh loses, "
-                "whatever the mastery"
+            return f"you come up short first, {ck.get('margin_rounds')} Refresh(es) before the enemy: that Refresh " + (
+                "loses unless an End Phase before it ends the game (40 or more and ahead)"
+                if hint
+                else "loses, whatever the mastery"
             )
         if first == "opp":
             return f"the enemy comes up short first, {ck.get('margin_rounds')} Refresh(es) before you"
@@ -9586,6 +9772,7 @@ class Core:
             "trigger_failures": dict(self.trigger_failures),
             # per hint, the lines shown this game (docs/dev/agent_hints.md)
             "hints": dict(self.hint_counts),
+            "hints_by_kind": {k: self.hint_kind_counts.get(k, 0) for k in HINT_KINDS},
             "hints_total": sum(self.hint_counts.values()),
         }
 

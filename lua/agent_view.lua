@@ -569,6 +569,27 @@ do
         return ok and e == true
     end
 
+    ---S270: the units in `ids` that `uid` is engaged with, by the engine's own pair test (Engagement.is_engaged_with),
+    ---as codes sorted; nil when it is engaged with none.
+    function AB.engaged_with(uid, ids)
+        if not (engaged(uid) and Engagement and Engagement.is_engaged_with) then
+            return nil
+        end
+        local out = {}
+        for _, oid in ipairs(ids or {}) do
+            if oid ~= uid then
+                local ok, yes = pcall(Engagement.is_engaged_with, uid, oid)
+                if ok and yes then
+                    out[#out + 1] = AB.code(oid)
+                end
+            end
+        end
+        table.sort(out, function(x, y)
+            return AB.natural_key(x) < AB.natural_key(y)
+        end)
+        return (#out > 0) and out or nil
+    end
+
     ---Round 12c (review9b N2): the enemies that get a free hit when `uid` moves (`kind` "move") or charges ("charge")
     ---away from where it stands now: the engine's own disengage list (Engagement.get_retaliators on engagement as it
     ---stands: an engaged enemy that could melee it; Nimble, Boots of Celerity and NoRetaliation give none). Codes,
@@ -3908,14 +3929,18 @@ do
                     hit = AB.spirit_master_spot(a, pid, t, spd) or false
                     c.sm_spot[key] = hit
                 end
+                -- S270 fix round: the step prints the point to a tenth (AB.num), so the plan stands only when that
+                -- printed point itself passes the engine's move check and the pair test
+                local x, z = nil, nil
                 if hit then
-                    local x, z = hit.x, hit.z
-                    local rx, rz = r1(x), r1(z)
+                    local rx, rz = r1(hit.x), r1(hit.z)
                     local y = u.position[2] or u.position.y or 1.1
                     local okm, v = pcall(AB.vm, a, { rx, y, rz })
                     if okm and type(v) == "table" and v.valid and AB.spirit_master_ok_at(a, pid, t, { rx, y, rz }) then
                         x, z = rx, rz
                     end
+                end
+                if x then
                     c.leave_move = c.leave_move or AB.leave_hits(a, "move")
                     return {
                         via = "move",
@@ -3936,13 +3961,26 @@ do
 
     ---S270: the proxy skills by name and the view field each fills (me.<field>): a skill whose user's attack is made by
     ---an ally standing within its range (Spirit Master: "Another Spirit ally within 6 inches performs a melee attack
-    ---using this unit's ACC, POW, and abilities"). Another Seeker's proxy skill reuses the row shape.
+    ---using this unit's ACC, POW, and abilities"). Each entry carries its own legality, the engine's tests for that
+    ---skill (S270 fix round): `ally` (who may stand proxy), `within` (the proxy test from where the user stands),
+    ---`pair` (the proxy's attack on an enemy), `spot` (a point one move of the user reaches where `pair` passes).
+    ---Another Seeker's proxy skill adds an entry with its own four; proxy_skill_rows reads only these.
     AB.PROXY_SKILLS = {
         ["Spirit Master"] = {
             field = "spirit_master",
             range = 6,
             ally = function(uid)
                 return AB.is_spirit(uid)
+            end,
+            within = function(m, pid)
+                return APSkills.spirit_proxy_ok(m, pid)
+            end,
+            pair = function(m, pid, eid)
+                local r = APSkills.spirit_master_pair_check(m, pid, eid)
+                return type(r) == "table" and r.valid == true
+            end,
+            spot = function(m, pid, t, spd)
+                return AB.spirit_master_spot(m, pid, t, spd)
             end,
         },
     }
@@ -3956,7 +3994,7 @@ do
     ---kill plan's search, memoised on the master's reach context), asked only when the rim is within range + its SPD.
     function AB.proxy_skill_rows(pk, skill)
         local def = AB.PROXY_SKILLS[skill]
-        if not (def and APSkills and APSkills.spirit_proxy_ok and APSkills.spirit_master_pair_check) then
+        if not (def and APSkills) then
             return nil
         end
         local act = State.current_activation
@@ -3995,8 +4033,8 @@ do
                 local t = nil
                 for _, eid in ipairs(enemies) do
                     if not t then
-                        local okv, r = pcall(APSkills.spirit_master_pair_check, m, pid, eid)
-                        if okv and type(r) == "table" and r.valid then
+                        local okv, r = pcall(def.pair, m, pid, eid)
+                        if okv and r then
                             t = eid
                         end
                     end
@@ -4004,7 +4042,7 @@ do
                 if t then
                     local d = rim(mu, State.units[pid])
                     local okl, line = pcall(Movement.units_in_loe, m, pid)
-                    local okw, within = pcall(APSkills.spirit_proxy_ok, m, pid)
+                    local okw, within = pcall(def.within, m, pid)
                     within = (okw and within) and true or false
                     local one = within and ap >= 1
                     if not within then
@@ -4015,7 +4053,8 @@ do
                             local key = pid .. "|" .. t
                             local hit = c.sm_spot[key]
                             if hit == nil then
-                                hit = AB.spirit_master_spot(m, pid, t, spd) or false
+                                local oks, sp = pcall(def.spot, m, pid, t, spd)
+                                hit = (oks and sp) or false
                                 c.sm_spot[key] = hit
                             end
                             one = hit and true or false
@@ -6873,6 +6912,9 @@ do
                 kind = b.kind,
                 n = b.n,
                 kill = b.kill,
+                -- S270 fix round: the absorbed case's label, as BEST SHOTS sends it (core.py _kill_words)
+                kill_unabsorbed = b.kill_unabsorbed,
+                absorbers = b.absorbers,
                 mean = b.mean,
                 worth = b.worth,
                 carrier = b.carrier,
@@ -6915,7 +6957,8 @@ do
                         -- S270: Protection as the kill plan counts it (its PROTECTION line, AB.swings_kill_absorbed:
                         -- every hit the absorbers can take, the case the enemy controls); the plain figure beside it
                         local kill_free, absorbers = nil, nil
-                        local abs = AB.protection_absorbers(tid)
+                        local okr, rl = pcall(Combat.is_relentless, aid, tid)
+                        local abs = (okr and rl) and {} or AB.protection_absorbers(tid)
                         if #abs > 0 then
                             local per, pool = 0, 0
                             absorbers = {}
@@ -6924,7 +6967,9 @@ do
                                 absorbers[#absorbers + 1] = AB.code(ab.uid)
                             end
                             kill_free = kill
-                            kill = AB.swings_kill_absorbed(sw, hp, per, pool)
+                            -- S270 fix round: the absorbed case can only be lower (its model has no Persist: the
+                            -- plain figure's does); a Relentless attacker's damage is never absorbed (above)
+                            kill = math.min(AB.swings_kill_absorbed(sw, hp, per, pool), kill)
                         end
                         local okw, worth = pcall(Combat.defeat_mastery, t.card_name)
                         worth = (okw and tonumber(worth)) or 0
@@ -8459,6 +8504,8 @@ do
                 exhausted = u.exhausted == true and not (cur_act and cur_act.unit_id == uid),
                 active = (cur_act and cur_act.unit_id == uid) or nil,
                 engaged = engaged(uid),
+                -- S270: who it is engaged with (Engagement.is_engaged_with), by this seat's codes; nil when none
+                engaged_with = AB.engaged_with(uid, vids),
                 seeker = db.card_type == "seeker" or nil,
                 carrier = carrier(u) or nil,
                 att = (#att > 0) and att or nil,
@@ -16049,8 +16096,14 @@ do
     ---Relentless from the window (combat.lua pre_window_context.relentless), the result type from the hit window's
     ---own result or, for an attack's damage, the engine's last on_attack_result between that attacker and target
     ---(AB._last_result, recorded by the attack watch). { result_type, relentless }.
-    function AB.pending_attack_opts(tgt, tc, res)
+    function AB.pending_attack_opts(tgt, tc, res, attacker)
         local o = { relentless = (type(tc) == "table" and tc.relentless) and true or nil }
+        -- S270 fix round: a window whose context does not carry it (the hit window): the engine's own test
+        local att = attacker or (type(tc) == "table" and (tc.source_unit_id or tc.attacker_id)) or nil
+        if not o.relentless and type(att) == "string" and Combat and Combat.is_relentless then
+            local okr, rl = pcall(Combat.is_relentless, att, tgt)
+            o.relentless = (okr and rl) and true or nil
+        end
         if type(res) == "table" and type(res.result_type) == "string" then
             o.result_type = res.result_type
         elseif type(tc) == "table" and tc.source == "attack" then
@@ -16061,6 +16114,7 @@ do
                 and lr.attacker == tc.source_unit_id
                 and lr.epoch == State._game_epoch
                 and lr.round == State.round
+                and not lr.spent
             then
                 o.result_type = lr.result_type
             end
@@ -16079,11 +16133,13 @@ do
         -- handler tagged relentless_beaten (Resistance, Shielded, the Aegis aura, Phasing, wards, Resonant Guard);
         -- Phasing prevents a normal graze outright (_create_graze_immunity_handler: source_context.attack_result)
         opts = type(opts) == "table" and opts or {}
-        if opts.relentless then
-            steps[#steps + 1] = "Relentless: no reduction or prevention applies"
-            return got, steps
+        -- S270 fix round: Relentless skips only the relentless_beaten handlers (the reductions, Phasing, the wards,
+        -- Resonant Guard); Frailty and an armed health floor still apply (effects/spells.lua, spells_swift.lua)
+        local rel = opts.relentless and true or false
+        if rel then
+            steps[#steps + 1] = "Relentless: no reduction or ward applies"
         end
-        if opts.result_type == "graze" and got > 0 then
+        if not rel and opts.result_type == "graze" and got > 0 then
             local okp, ph = pcall(EffectRegistry.has_skill, tid, "Phasing")
             if okp and ph then
                 steps[#steps + 1] = "Phasing prevents a graze's damage"
@@ -16102,7 +16158,7 @@ do
             recs = all
         end
         local okr, r = false, nil
-        if Templates and Templates.reduced_for then
+        if Templates and Templates.reduced_for and not rel then
             okr, r = pcall(Templates.reduced_for, tid, got)
         end
         if okr and type(r) == "number" and r < got then
@@ -16124,7 +16180,7 @@ do
                 elseif rec.kind == "floor_health" then
                     floor = tonumber(data.floor) or 1
                 end
-                if x then
+                if x and not rel then
                     local p = math.min(got, x)
                     got = got - p
                     steps[#steps + 1] = name .. " armed prevents " .. p
@@ -16448,7 +16504,9 @@ do
             local okm, pm = pcall(Combat.effective_stat, att, "pow_mod", sctx)
             if okg and tonumber(g) then
                 local raw = tonumber(g) + (okm and tonumber(pm) or 0) + (tonumber(res.bonus_damage) or 0) + (xd or 0)
-                local net = AB.pending_net(tgt, raw)
+                -- S270 fix round: as a graze, Phasing prevents it (unless the attacker is Relentless)
+                local gopts = AB.pending_attack_opts(tgt, tc, { result_type = "graze" }, att)
+                local net = AB.pending_net(tgt, raw, nil, gopts)
                 local hp = tonumber(State.units[tgt].health) or 0
                 st.graze_damage = net
                 st.graze_lethal = (net >= hp and hp > 0) or nil
@@ -20639,7 +20697,7 @@ do
     ---use was named, so a later damage or heal of no source is not taken for it. `kind`: "cost" (Fang's 3) or
     ---"heal". With `mark` the name is spent. nil when none fits.
     AB._relic_named = AB._relic_named or {}
-    function AB.relic_source(uid, kind, store, mark)
+    function AB.relic_source(uid, kind, store, mark, amount)
         store = store or AB._relic_named
         local act = State.current_activation
         local u = uid and State.units[uid]
@@ -20659,9 +20717,20 @@ do
                 { "fang_heal", "fang_used", "Fang of the Damned" },
                 { "mask_heal", "spelleater_used", "Spelleater Mask" },
             }
+        -- S270 fix round: a relic's heal is named only when it is the relic's own: Fang of the Damned heals only on a hit
+        -- of its free attack (Actions.use_fang; AV._fang_attack, the first attack after the use), and either relic asks
+        -- for 5 (`amount` the most a +5 can raise it: a heal of more is something else)
+        local fa = AB._fang_attack
+        local fang_hit = type(fa) == "table"
+            and fa.uid == uid
+            and fa.round == State.round
+            and fa.epoch == State._game_epoch
+            and fa.hit == true
+        local big = kind == "heal" and tonumber(amount) and tonumber(amount) > 5
         local names, keys = {}, {}
         for _, r in ipairs(rows) do
-            if act[r[2]] and store[r[1]] ~= act and bears(r[3]) then
+            local own = (kind == "cost") or (not big and (r[1] ~= "fang_heal" or fang_hit))
+            if own and act[r[2]] and store[r[1]] ~= act and bears(r[3]) then
                 names[#names + 1] = r[3]
                 keys[#keys + 1] = r[1]
             end
@@ -20692,7 +20761,11 @@ do
             return f and f.name or "a spell"
         end
         if p.source == nil then
-            return AB.relic_source(p.unit_id, "heal", store, true)
+            -- (the console knows the amount asked for: a relic's heal asks exactly 5)
+            if tonumber(p.requested) and tonumber(p.requested) ~= 5 then
+                return nil
+            end
+            return AB.relic_source(p.unit_id, "heal", store, true, p.requested or p.amount)
         end
         return (type(p.source) == "string" and p.source ~= "") and p.source or nil
     end
@@ -23163,7 +23236,7 @@ do
                     if q > 0 then
                         local d = math.max(0, s.dmg[cls] or 0)
                         local take, u2, ab2 = d, used, ab
-                        if d > 0 and used < per_step and ab < pool then
+                        if d > 0 and not s.relentless and used < per_step and ab < pool then
                             local na = ab + d
                             take = math.max(0, na - pool)
                             u2, ab2 = used + 1, math.min(na, pool)
@@ -23434,11 +23507,20 @@ do
                     first_plan[uid] = (plan and pr) and true or false
                 end
                 if plan and pr then
+                    -- S270 fix round: a Relentless attacker's swings cannot be absorbed (Protection is a
+                    -- relentless_beaten handler: Combat.relentless_lost); AB.swings_kill_absorbed reads the mark
+                    local sws = AB.plan_swings(uid, t, plan, pr) or {}
+                    local okrl, rl = pcall(Combat.is_relentless, uid, t)
+                    if okrl and rl then
+                        for _, s in ipairs(sws) do
+                            s.relentless = true
+                        end
+                    end
                     cands[#cands + 1] = {
                         uid = uid,
                         plan = plan,
                         pr = pr,
-                        swings = AB.plan_swings(uid, t, plan, pr),
+                        swings = sws,
                         active = act and act.unit_id == uid or nil,
                     }
                 elseif not quiet then
@@ -23920,7 +24002,11 @@ do
                 per, pool = per + a.level, pool + a.hp
                 names[#names + 1] = AB.code(a.uid) .. " (Protection " .. a.level .. ", hp " .. a.hp .. ")"
             end
-            local pa = AB.swings_kill_absorbed(acc, tu.health or 0, per, pool)
+            -- S270 fix round: never above the plan's own figure (that one counts Persist; this model does not)
+            local pa = math.min(
+                AB.swings_kill_absorbed(acc, tu.health or 0, per, pool),
+                tonumber(order[#order].cum_p or order[#order].cum) or 1
+            )
             lines[#lines + 1] = string.format(
                 "  PROTECTION: %s may absorb %d hit%s per step (damage past their %d health goes on to %s): if they "
                     .. "absorb every one they can, the cumulative kill is %s; defeat or move them off first",
@@ -29395,16 +29481,6 @@ do
         local recent = {}
         local function note(p)
             pcall(function()
-                -- S270: the last attack result, for a pre-damage window's net (AB.pending_attack_opts)
-                if type(p) == "table" and type(p.result) == "table" and type(p.result.result_type) == "string" then
-                    AV._last_result = {
-                        attacker = p.attacker_id,
-                        target = p.target_id or p.defender_id,
-                        result_type = p.result.result_type,
-                        round = State.round,
-                        epoch = State._game_epoch,
-                    }
-                end
                 local by = type(p) == "table" and owner_of(p.attacker_id) or nil
                 if not by then
                     return
@@ -29437,6 +29513,15 @@ do
             note,
             { source_id = AV.ATTACK_WATCH_SOURCE, priority = 5, description = "agent view attack record" }
         )
+        -- S270 fix round: the result of the attack whose damage comes next (AB.pending_attack_opts). Only
+        -- on_attack_result: it fires BEFORE the attack's damage (actions.lua), while a skill attack's
+        -- on_attack_resolved comes after its damage, so a record from it would stand for the NEXT attack of a series.
+        -- The record is spent when that damage enters the pipeline (H.on_damage_about_to_be_dealt). Also the first
+        -- attack of an activation after its unit used Fang of the Damned: Fang's free attack, and whether it hit (the
+        -- +5 is the engine's only on a hit: Actions.use_fang), for AB.relic_source
+        Events.on("on_attack_result", function(p)
+            pcall(AV.note_attack_result, p)
+        end, { source_id = AV.ATTACK_WATCH_SOURCE, priority = 5, description = "agent view last attack result" })
         Events.on(
             "on_attack_resolved",
             note,
@@ -29469,7 +29554,49 @@ do
         return rec
     end
 
+    ---S270 fix round: the attack result record (see attack_watch_ensure). `seq` numbers the records.
+    function AV.note_attack_result(p)
+        if not (type(p) == "table" and type(p.result) == "table" and type(p.result.result_type) == "string") then
+            return
+        end
+        local seq = ((type(AV._last_result) == "table" and tonumber(AV._last_result.seq)) or 0) + 1
+        local rt = p.result.result_type
+        AV._last_result = {
+            seq = seq,
+            attacker = p.attacker_id,
+            target = p.target_id or p.defender_id,
+            result_type = rt,
+            round = State.round,
+            epoch = State._game_epoch,
+        }
+        local act = State.current_activation
+        local fa = AV._fang_attack
+        if
+            act
+            and act.unit_id == p.attacker_id
+            and act.fang_used
+            and not (
+                type(fa) == "table"
+                and fa.uid == p.attacker_id
+                and fa.round == State.round
+                and fa.epoch == State._game_epoch
+            )
+        then
+            AV._fang_attack = {
+                uid = p.attacker_id,
+                round = State.round,
+                epoch = State._game_epoch,
+                hit = (rt == "hit" or rt == "crit_hit") or nil,
+            }
+        end
+    end
+
     function H.on_damage_about_to_be_dealt(p)
+        -- S270 fix round: the attack result record is spent by the damage it stood for
+        local lr = AV._last_result
+        if type(p) == "table" and type(lr) == "table" and lr.target == p.target_id then
+            lr.spent = true
+        end
         if type(p) == "table" and type(p.target_id) == "string" then
             -- S190 (live11 #40 / #66): the health before the damage, for the line's first figure
             local tu = State.units and State.units[p.target_id]

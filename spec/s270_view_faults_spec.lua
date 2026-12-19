@@ -544,3 +544,271 @@ describe("S270 X: what the EXPOSURE kill figure is", function()
         assert.is_nil(AV.view(nil, true).me.exposure_note)
     end)
 end)
+
+-- =========================================================================
+describe("S270 fix round: kill figures, Relentless, Persist, GAINS", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("FR1. the win band: ~95% for 96, ~100% only for a certain kill", function()
+        local AV = view("player1")
+        assert.are.equal(95, AV.kill_band(99))
+        assert.are.equal(95, AV.kill_band(96))
+        assert.are.equal(100, AV.kill_band(100))
+        assert.are.equal(90, AV.kill_band(94))
+    end)
+
+    it("FR2. Persist: the absorbed figure is never above the plain one", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("e", "player2", { 1.6, 1, 0 }, "Dead-at-Arms", 3)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        local AV = view("player1")
+        assert.is_true(AV.persist_ready("e"), "PRECONDITION: Persist ready")
+        assert.are.equal(1, #AV.protection_absorbers("e"), "PRECONDITION: an absorber")
+        -- the absorbed model has no Persist (the review measured 70% absorbed against 0% plain): its blind spot made
+        -- explicit, so the guard (never above the plain, Persist-aware figure) is what is tested
+        local real = AV.swings_kill_absorbed
+        stub(AV, "swings_kill_absorbed", function(sw, hp, per, pool)
+            return math.max(0.7, real(sw, hp, per, pool))
+        end)
+        local row = nil
+        for _, r in ipairs(AV.shot_rows("player1", ids_sorted())) do
+            if r.target == AV.code("e") then
+                row = r
+            end
+        end
+        assert.is_table(row)
+        assert.is_true(row.kill <= row.kill_unabsorbed, AV.json(row))
+        local kp = AV.kill_plan("e")
+        assert.is_true(kp.absorbed_kill_p <= kp.plan[#kp.plan].p_kill + 1e-9, AV.json(kp.plan))
+    end)
+
+    it("FR3. a Relentless attacker: no absorbed figure in BEST SHOTS (the engine skips Protection)", function()
+        card_unit("a", "player1", { 0, 1, 0 }, "Anga Ravager")
+        card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        assert.is_true(Combat.is_relentless("a", "e"), "PRECONDITION: Relentless")
+        local AV = view("player1")
+        assert.are.equal(1, #AV.protection_absorbers("e"), "PRECONDITION: an absorber")
+        local row = nil
+        for _, r in ipairs(AV.shot_rows("player1", ids_sorted())) do
+            if r.target == AV.code("e") then
+                row = r
+            end
+        end
+        assert.is_table(row)
+        assert.is_nil(row.absorbers)
+        local kp = AV.kill_plan("e")
+        assert.are.equal(AV.pct_n(kp.plan[#kp.plan].p_kill), AV.pct_n(kp.absorbed_kill_p or kp.plan[#kp.plan].p_kill))
+    end)
+
+    it("FR4. GAINS sends the absorbed case's label fields as BEST SHOTS does", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        local AV = view("player1")
+        local g = nil
+        for _, r in ipairs(AV.gains("player1", ids_sorted()) or {}) do
+            if r.target == AV.code("e") then
+                g = r
+            end
+        end
+        assert.is_table(g, "PRECONDITION: a GAINS row on it")
+        assert.are.same({ AV.code("s") }, g.absorbers)
+        assert.is_number(g.kill_unabsorbed)
+    end)
+end)
+
+-- =========================================================================
+describe("S270 fix round: the pending net", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("FN1. Relentless: no reduction, but an armed health floor still caps it", function()
+        card_unit("w", "player2", { 0, 1, 0 }, SHIELDMAGE, 6)
+        local AV = view("player2")
+        local raw = 8
+        local r0 = Templates.reduced_for("w", raw)
+        assert.is_true(r0 < raw, "PRECONDITION: Resistance reduces it")
+        local floor = { { kind = "floor_health", data = { target_id = "w", floor = 1 } } }
+        local net = AV.pending_net("w", raw, floor, { relentless = true })
+        assert.are.equal(5, net, "6 health floored at 1: 5")
+        local net2 = AV.pending_net("w", 3, nil, { relentless = true })
+        assert.are.equal(3, net2, "no Resistance under Relentless")
+        local net3 = AV.pending_net("w", 3, nil, {})
+        assert.is_true(net3 < 3, "Resistance without it")
+    end)
+
+    it("FN2. the last result: another attacker's, another round's, or one spent by its damage is not read", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 0, 1, 3 }, RAIDER)
+        card_unit("w", "player2", { 1.6, 1, 0 }, "Tragedy of the Wronged")
+        local AV = view("player2")
+        AV.note_attack_result({ attacker_id = "a", target_id = "w", result = { result_type = "graze" } })
+        local tc = { source = "attack", source_unit_id = "a", target_id = "w" }
+        assert.are.equal("graze", AV.pending_attack_opts("w", tc).result_type)
+        assert.is_nil(
+            AV.pending_attack_opts("w", { source = "attack", source_unit_id = "b", target_id = "w" }).result_type
+        )
+        State.round = State.round + 1
+        assert.is_nil(AV.pending_attack_opts("w", tc).result_type)
+        State.round = State.round - 1
+        AV.attack_watch_ensure()
+        Events.fire("on_damage_about_to_be_dealt", { target_id = "w", amount = 1 })
+        assert.is_nil(AV.pending_attack_opts("w", tc).result_type, "spent by its damage")
+    end)
+
+    it("FN3. the hit window's 'as a graze' figure: Phasing prevents it", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("w", "player2", { 1.6, 1, 0 }, "Tragedy of the Wronged", 2)
+        activate("a")
+        local res = Combat.resolve_attack("a", "w", "melee", 19)
+        assert.are.equal("hit", res.result_type, "PRECONDITION: a hit")
+        local AV = view("player2")
+        local st = {}
+        local s = AV.attack_window_result("hit_scored", { result = res, attack_type = "melee" }, "a", "w", st)
+        assert.are.equal(0, st.graze_damage, s)
+        assert.truthy(s:find("as a graze it would deal 0 (not lethal)", 1, true), s)
+    end)
+end)
+
+-- =========================================================================
+describe("S270 fix round: the gates", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("FG1. a terrain piece without Boosting names nothing", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        -- a real piece with another skill (Hazardous), the unit standing on it
+        local piece = { guid = "tq", card_name = "Noxious Fleshgardens", position = { 0, 0, 0 }, radius = 4 }
+        Terrain.register_terrain(piece)
+        assert.is_true(Terrain.is_on_terrain("a", State.terrain_pieces[#State.terrain_pieces]), "PRECONDITION: on it")
+        local AV = view("player1")
+        assert.falsy(table.concat(AV.traits("a"), "; "):find("Boosting", 1, true))
+    end)
+end)
+
+-- =========================================================================
+describe("S270 fix round: the granted-charge NOT OFFERED gates", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    local function wall(guid, x0, z0, x1, z1)
+        local poly = { { x0, z0 }, { x1, z0 }, { x1, z1 }, { x0, z1 } }
+        Terrain.register_terrain({
+            guid = guid,
+            card_name = "Astarian Pathways",
+            position = { (x0 + x1) / 2, 0, (z0 + z1) / 2 },
+            footprint = Geometry.make_footprint({ poly }, { (x0 + x1) / 2, (z0 + z1) / 2 }, 0),
+            regions = { { kind = "tall", polygon = poly } },
+            skills = {},
+        })
+    end
+
+    ---`card` (Red) active with a granted entry `ga`; Blue's `x` behind a wall at 7.5, `far` 30" off.
+    local function board(card, ga)
+        wall("w1", 4.2, -3, 4.8, 3)
+        card_unit("u", "player1", { 1.6, 1, 0 }, card)
+        card_unit("x", "player2", { 7.5, 1, 0 }, RAIDER)
+        card_unit("far", "player2", { 30, 1, 0 }, RAIDER)
+        activate("u")
+        ga.unit_id = "u"
+        State.current_activation.granted_actions = { ga }
+        local AV = view("player1")
+        return AV
+    end
+
+    local function labels(list)
+        local out = {}
+        for _, g in ipairs(list or {}) do
+            out[#out + 1] = g.label
+        end
+        return table.concat(out, ",")
+    end
+
+    it("FC1. a grant that allows a charge: the walled enemy in reach is listed, the far one is not", function()
+        local AV = board(RAIDER, { ap_budget = 2, allow_charge = true })
+        local got = labels(AV.granted_charge_refusals("u", {}))
+        assert.truthy(got:find("charge " .. AV.code("x"), 1, true), got)
+        assert.falsy(got:find("charge " .. AV.code("far"), 1, true), got)
+    end)
+
+    it("FC2. a grant without a charge, or with too few AP: nothing listed", function()
+        local AV = board(RAIDER, { ap_budget = 2 })
+        assert.are.equal("", labels(AV.granted_charge_refusals("u", {})))
+        State.current_activation.granted_actions[1].allow_charge = true
+        State.current_activation.granted_actions[1].ap_budget = 1
+        assert.are.equal("", labels(AV.granted_charge_refusals("u", {})))
+    end)
+
+    it("FC3. an enemy the engine offers is not listed as refused", function()
+        local AV = board(RAIDER, { ap_budget = 2, allow_charge = true })
+        assert.are.equal("", labels(AV.granted_charge_refusals("u", { { target_id = "x" } })))
+    end)
+
+    it("FC4. a unit the grant's move check refuses (Single Minded): nothing listed", function()
+        local AV = board("Uncaged Experiment", { ap_budget = 2, allow_charge = true })
+        assert.is_string(
+            Actions.granted_move_action_refusal("u", State.current_activation.granted_actions[1], "charge"),
+            "PRECONDITION: the engine refuses the charge"
+        )
+        assert.are.equal("", labels(AV.granted_charge_refusals("u", {})))
+    end)
+end)
+
+-- =========================================================================
+describe("S270: engaged_with on each unit row", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    local function board()
+        card_unit("a", "player1", { 0, 1, 0 }, MASHR)
+        card_unit("b", "player2", { 1.6, 1, 0 }, MASHR)
+        card_unit("c", "player1", { 10, 1, 0 }, MASHR)
+        card_unit("d", "player2", { 11.6, 1, 0 }, MASHR)
+        card_unit("f", "player2", { 10, 1, 1.6 }, MASHR)
+        card_unit("u", "player1", { -15, 1, 0 }, MASHR)
+        Engagement.update()
+        assert.is_true(Engagement.is_engaged_with("a", "b"), "PRECONDITION")
+        assert.is_true(Engagement.is_engaged_with("c", "d") and Engagement.is_engaged_with("c", "f"), "PRECONDITION")
+        assert.is_false(Engagement.is_engaged_with("d", "f"), "PRECONDITION: allies do not engage")
+    end
+
+    local function row(AV, v, uid)
+        for _, r in ipairs(v.units) do
+            if r.id == AV.code(uid) then
+                return r
+            end
+        end
+        return nil
+    end
+
+    it("EW1. the engine's pairs by the viewing seat's codes; nil for a unit not engaged", function()
+        board()
+        local AV = view("player1")
+        local v = AV.view(nil, true)
+        assert.are.same({ AV.code("b") }, row(AV, v, "a").engaged_with)
+        local cw = row(AV, v, "c").engaged_with
+        local want = { AV.code("d"), AV.code("f") }
+        table.sort(want)
+        assert.are.same(want, cw)
+        assert.are.same({ AV.code("c") }, row(AV, v, "d").engaged_with)
+        assert.is_nil(row(AV, v, "u").engaged_with)
+        assert.is_true(row(AV, v, "a").engaged)
+    end)
+
+    it("EW2. the other seat's view names the same pairs by its own codes", function()
+        board()
+        local AV1 = view("player1")
+        local c1 = AV1.code("a")
+        rawset(_G, "AgentView", nil)
+        local AV = view("player2")
+        local v = AV.view(nil, true)
+        local bw = row(AV, v, "b").engaged_with
+        assert.are.same({ AV.code("a") }, bw)
+        assert.are_not.equal(c1, AV.code("a"), "PRECONDITION: the codes differ by seat")
+    end)
+end)
