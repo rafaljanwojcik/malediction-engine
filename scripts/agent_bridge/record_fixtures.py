@@ -320,9 +320,12 @@ class TapeAdapter(GameAdapter):
         pass
 
 
-def new_core(seat: str, two_seat: bool = True) -> Core:
+def new_core(seat: str, two_seat: bool = True, strategy: bool = False) -> Core:
+    # the goldens are the strategy layer's OFF state (byte-identical to the connector without it); its ON state has
+    # its own tests (tests/test_strategy.py)
     core = Core(TapeAdapter(), two_seat=two_seat)
     core.seat = seat
+    core.strategy = strategy
     return core
 
 

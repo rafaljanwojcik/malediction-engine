@@ -1642,7 +1642,9 @@ describe("S31 card_name target slot", function()
             cast("player1", "Shatter")
 
             assert.is_true(#seen > 0, "the predicate must actually run")
-            assert.are.equal(5, seen[1].n, "five arguments, so a predicate promoted to the DEF level still fits")
+            -- S271 fix round 2: SIX -- a per-build cache table appended (Rush of
+            -- Salvation's landing probe keeps its verdict there); both paths moved.
+            assert.are.equal(6, seen[1].n, "six arguments, so a predicate promoted to the DEF level still fits")
             assert.is_string(seen[1].uid, "argument 1 is the unit id")
             assert.are.equal("player1", seen[1].pk, "argument 4 is the CASTER's key, not the asking seat's")
         end)
@@ -1665,7 +1667,7 @@ describe("S31 card_name target slot", function()
             cast("player1", "Shatter")
 
             assert.is_true(#seen > 0, "the def-level predicate must run on the sugar path")
-            assert.are.equal(5, seen[1].n, "the two paths must agree on the argument shape")
+            assert.are.equal(6, seen[1].n, "the two paths must agree on the argument shape")
             assert.are.equal("player1", seen[1].pk)
             assert_pending("action_select_spell_target")
             local offered = painted()

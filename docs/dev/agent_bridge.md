@@ -3445,3 +3445,43 @@ thinking; an accepted cost, decisions.md "Dead ends"). Tests: `scripts/agent_bri
   other points next to M1 boxed in nothing. Now, per ring, the points are tried farthest first and the first that
   boxes in no unit of the seat (`AB.deploy_closes_in`, the placed unit included) is taken; when every point does, the
   farthest is given with the words, as before. Points that box in nothing are picked exactly as before.
+
+## Griza comparison fixes (fix round 4, 2026-12-19)
+
+From the 40-game Griza comparison (arms b3p / h3p / b3a / h3a, `scripts/cache/seeker_runs/griza`). Tests:
+`tests/test_fix4.py`.
+
+- **The per-Seeker layer is off by default** (owner decision: per-Seeker hints and the guide / round card did not
+  change the agent's play). `AGENT_BRIDGE_STRATEGY=1`, `serve --strategy` or `mcp_server.py --strategy` turns it on;
+  `--no-strategy` / `AGENT_BRIDGE_NO_STRATEGY` are accepted and change nothing. General hints stay on. `summary` has
+  `layers` (`general_hints`, `seeker_layer`). Details: `docs/dev/agent_hints.md`.
+- **heal_burst named Deadly Bargain as a heal** (5 pilots). Cause: `data/card_effect_tags.json` tags `heal` on cards
+  that return a unit from the discard (Deadly Bargain, Death Undone, Countess Morrida); the hint read the tag alone.
+  `core.heals_on_cast` now needs the tag AND printed text where a unit recovers health.
+- **pact_line's net left out an own carrier's -10** (h3p_s6); the guide and DECKS.md said "each side gains the other's
+  cost (unverified)". Both now say each defeat scores as usual, and a carrier on either side costs its owner 10.
+- **one_defeat_to_40**: any unit whose defeat reaches the win total (not only the cheapest); the own-loss fact is
+  exempt from the round caps (`DECISIVE_HINTS`); a `deploy_place` prompt whose option text says the placed unit's
+  defeat takes the enemy to 40 fires it too (h3p_s8 R8).
+- **Orders**: `swift <card> if lethal | dmg>=N` is refused for a card whose only window is the attack's declaration
+  (Rush of Salvation, Shifting Winds: the damage is not known there), naming `vs` / `if carrier | seeker`. A plan's
+  `do not ...` step that is word for word one of an unseen prompt's labels (`do not ignore`) is no longer a generic
+  step. `activate X` followed by `skill Spirit Master on S, T` stops before activating when the view says S is not
+  engaged with T. A `move toward husk_N` stop says the distance is centre to centre and where the landing stands
+  against the claim range. `summary` says what `acts` / `steps` / `wakeups` / `auto_answers` count.
+- **Caldera's Fist in the replies** (the Lua S272 fields): BEST SHOTS / GAINS rows' `fist` / `kill_nofist` print
+  "kill X% with Caldera's Fist used (N items on E1; Y% if not)"; the AT STAKE head says "(LETHAL if Caldera's Fist is
+  used)" from `fist_lethal`, and the guard wakes the agent for it; `protected_hp_after_fist` goes into the absorb
+  figure and stops an absorb order when the absorb saves the unit only without the Fist.
+- **AFTER lines**: an answer followed by another unit's Last Wail inside the attack (b3a_s4) says "not settled yet"
+  (and that the Fist may still add 2); a Distract answer's later hits in the same events (a spell's `[damage]` line, a
+  second attack line) are said apart from the distracted attack (h3p_s8, b3a_s10).
+- **ECHO across a Refresh**: a plan whose cast ended the round splits the cast's cost from the change after it
+  (h3a_s8: "ECHO 4 -> 2 (spent 2: Pact of Demise), then 2 -> 12 (+10 after the cast: ...)").
+- **EXPOSURE's second half** reads "next round (their next activations) there:" (rewritten in `scrub`, after
+  `EXPO_HALVES`, which still reads the Lua words); goldens and reply budgets regenerated (the label only).
+- **GAINS rows' `leaves_husk` and `rend_left_out`** (second view pass): a row whose move takes its unit off a husk it
+  alone holds back ends "; its move leaves husk_6 to the enemy's claim (E2, E9): +10 at the end phase (the enemy 5 ->
+  15)"; a row whose shown kill % leaves Rend out says "Rend 3 counted only there" in the bracket with the plain
+  figure. The Distract / swift-window series sentence (AB.more_attacks) reaches the reply whole at each attack; core.py
+  reads no attack count from it.

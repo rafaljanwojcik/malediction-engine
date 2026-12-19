@@ -10,6 +10,29 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
 
+**Per-seeker guides and hints for the Hard opponent (owner, 2026-12-18).** Griza is the pilot seeker; the other
+eleven follow by the same method (community results, then games against the bot's strongest seeker, measured
+against a baseline on the same seeds). Hints are documented in `docs/dev/agent_hints.md`.
+The method is written down in `docs/dev/seeker_guides_framework.md`; follow it and add to it for each seeker.
+**Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
+visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
+matchups improved.
+**Next for the guides (owner, 2026-12-19):** Griza's run 3 showed no change in play from hints that repeat what
+the view already shows (results in the framework page). The per-Seeker lines are off unless switched on. To build
+and test, three parts (design in the framework page, "The three parts"):
+- **`threats`, a lookup for the playing agent,** keyed on effect classes and on no Seeker: what the enemy's deck
+  can still do (reach after a move, forced movement, damage without a roll, extra attacks and refreshes, healing,
+  return from the discard pile), from each card's printed text, with the copies left; and what could punish a
+  given unit where it stands. Public information only. The view points at it when it matters.
+- **`combos`, a lookup of the Seeker being played:** how the deck wins, its three or four main plays with what
+  each needs and how it goes wrong. Never pushed; one line at the start says it exists. Griza's guide converts.
+- **Pushed hints stay few,** under the same limits across all parts.
+Test on Griza against the Hard bot's Polinore: ten games per arm on the same code, fifteen more per arm only if a
+primary metric shows a moderate gap in the expected direction. Primary metrics, fixed: mean lead through the game,
+own units lost per round, activations ended at a shown kill risk of 50% or more this round (per round), share of
+kills of 80% or more taken. Also recorded: how often each lookup is called. Then a few Auric games for harm, and
+later a second opponent with a different profile.
+
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
 MCP server packaged for the Claude app), whether a local one is accepted or only one reached over the network, and
@@ -105,6 +128,10 @@ built-in bot (see decisions.md, dead ends). Data and code are in the research re
 
 ## Engine and table behaviour
 
+- **Last Wail inside a Last Wail (owner, 2026-12-19: not now).** When a Spirit's Last Wail action defeats
+  another Spirit whose seat also has Last Wail, the second Spirit gets no offer. It needs a Griza mirror match, or
+  a Last Wail action that defeats one of your own Spirits. A fix nests one Last Wail inside another: a rewrite
+  across the activation, flow and view code.
 - **Bots and the Hard opponent build their own decks (owner's idea, 2026-12-18).** Today every bot and the
   agent play the standard box deck. Players' winning lists differ a lot from it: Griza's strength is mixing her two
   factions (the list that went 4-0 at a December 2026 tournament keeps Brighthold Custodian, Tragedy of Greed, Rush

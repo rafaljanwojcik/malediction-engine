@@ -1029,7 +1029,7 @@ Spells.DEFINITIONS = {
                 -- charges 3 echo for a cast the resolver then drops with
                 -- nothing printed. PURE -- the scan, the walk pre-check and
                 -- the paint each call it per candidate.
-                candidate_filter = function(unit_id, _answers, _per_slot, _pk, trigger_context)
+                candidate_filter = function(unit_id, _answers, _per_slot, _pk, trigger_context, scan_cache)
                     -- S35 5a: no trigger means no attack to respond to, so
                     -- REFUSE -- do not fall open. Every legitimate path
                     -- threads the real ctx (is_reaction_live and the walk,
@@ -1088,7 +1088,35 @@ Spells.DEFINITIONS = {
                     -- accept exists".
                     local reach_slack =
                         Movement.to_tts(Config.ENGAGEMENT_RANGE + defender_radius + absorber_radius + 0.001)
-                    return Movement.distance(candidate.position, defender.position) <= max_move + reach_slack
+                    if Movement.distance(candidate.position, defender.position) > max_move + reach_slack then
+                        return false
+                    end
+                    -- S271 (fix round): REFUSE ONLY ON PROOF. A cheap sample of
+                    -- landing points (Spells._rush_landing_point: slot 2's own
+                    -- test, the move's curve search skipped, at most
+                    -- 10 points) is a fast ACCEPT; when it
+                    -- finds nothing the ally is refused only when
+                    -- Spells._rush_enclosed PROVES no legal point exists (its
+                    -- base is ringed by bases it cannot pass, and nothing inside
+                    -- the ring is nearby the defender) -- the boxed-in ally of
+                    -- the S270 games. Anything else is listed, as before S271:
+                    -- the drop's full search decides. Also what makes the card
+                    -- unoffered when no ally qualifies (is_reaction_live probes
+                    -- slot 1).
+                    -- S271 fix round 2: the verdict is kept for the life of ONE
+                    -- slot build (`scan_cache`, a plain table the synth passes
+                    -- down -- Phases._unit_slot_synth), so its scan, its paint
+                    -- and the walk's pre-check pay the probe once.
+                    local key = "rush:" .. tostring(unit_id)
+                    if type(scan_cache) == "table" and scan_cache[key] ~= nil then
+                        return scan_cache[key]
+                    end
+                    local verdict = Spells._rush_landing_point(unit_id, trigger_context) ~= nil
+                        or not Spells._rush_enclosed(unit_id, defender_id)
+                    if type(scan_cache) == "table" then
+                        scan_cache[key] = verdict
+                    end
+                    return verdict
                 end,
             },
             {
@@ -1107,56 +1135,9 @@ Spells.DEFINITIONS = {
                     if not trigger_context then
                         return false, "Rush of Salvation: no attack to respond to"
                     end
-                    local absorber_id = answers and answers[1]
-                    local absorber = State.units[absorber_id]
-                    if not absorber then
-                        return false, "Rush of Salvation: the ally is no longer on the battlefield"
-                    end
-                    -- S55 fix round #8: the CURRENT defender (see slot 1).
-                    local defender_id = trigger_context.new_target_id or trigger_context.target_id
-                    if not defender_id or not State.units[defender_id] then
-                        return false, "Rush of Salvation: the defender is no longer on the battlefield"
-                    end
-                    -- Resolver clause 1: centre displacement <= 2xSPD, both
-                    -- sides in TTS units. The logical position is still
-                    -- PRE-drag at filter time, so both measure the same
-                    -- origin.
-                    local max_distance = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
-                    if Movement.distance(absorber.position, dest) > max_distance then
-                        return false, "Rush of Salvation: that is farther than twice the ally's SPD"
-                    end
-                    -- Resolver clause 2: finish NEARBY the defender,
-                    -- rim-to-rim -- two-sided, the absorber's radius via
-                    -- extra_radius (omitting it is how the card was once
-                    -- unplayable at every legal drop; see the resolver).
-                    local absorber_radius = Movement.base_radius_of(absorber)
-                    if not Movement.is_within_position(defender_id, dest, Config.ENGAGEMENT_RANGE, absorber_radius) then
-                        return false, "Rush of Salvation: the ally must finish nearby the defender"
-                    end
-                    -- Resolver clause 3 (S35 4c): "perform a MOVE" means the
-                    -- run is move-legal, not teleport-with-a-cap -- tall
-                    -- terrain blocks a path segment's line, models/husks AND
-                    -- terrain regions block its swept base (S60, CA-16: a
-                    -- walker cannot thread a gap narrower than its base; since
-                    -- S80 a blocked chord may be answered by a curve, judged
-                    -- segment by segment),
-                    -- the destination must not overlap an obstacle or (for
-                    -- a flyer) a model, the base must end fully on the
-                    -- battlefield (S61, CA-1), and Flying bypasses the PATH
-                    -- only (S60, CA-19) -- all composed inside
-                    -- Movement.validate_move, with `max_inches` replacing
-                    -- only the SPD bound (the 2xSPD clause above bounds the
-                    -- chord; `max_inches` bounds a curve's length). Mirrored
-                    -- clause-for-clause with the resolver so
-                    -- a bad drop RE-PROMPTS instead of casting-then-silently-
-                    -- failing.
-                    local mv = Movement.validate_move(absorber_id, dest, {
-                        max_inches = Combat.effective_stat(absorber_id, "spd") * 2,
-                    })
-                    if not mv.valid then
-                        return false, "Rush of Salvation: that is not a legal move (" .. (mv.reason or "blocked") .. ")"
-                    end
-                    return true
+                    -- S271: the clauses live in Spells._rush_point_ok, which
+                    -- slot 1 searches with (one test, two slots).
+                    return Spells._rush_point_ok(answers and answers[1], dest, trigger_context)
                 end,
             },
         },
@@ -2546,8 +2527,22 @@ Spells.DEFINITIONS = {
                 kind = "unit",
                 filter = "allies",
                 prompt = "Answer the Call -- to which engaged ally?",
+                -- S271: and with room beside it for the new unit -- the slot-3
+                -- test (Spells._answer_the_call_point_ok) on the nearby-deploy
+                -- grid (Spells._nearby_deploy_point). Without it an engaged ally
+                -- boxed in was listed and slot 3 offered only Cancel.
                 candidate_filter = function(unit_id)
-                    return (Engagement and Engagement.is_engaged(unit_id)) and true or false
+                    if not (Engagement and Engagement.is_engaged(unit_id)) then
+                        return false
+                    end
+                    -- S271 fix round: REFUSE ONLY ON PROOF -- the 32-point grid
+                    -- is a fast accept; when it finds nothing the ally is
+                    -- refused only when Spells._atc_no_room proves no point
+                    -- the slot-3 test could accept exists.
+                    if Spells._nearby_deploy_point(unit_id) ~= nil then
+                        return true
+                    end
+                    return not Spells._atc_no_room(unit_id)
                 end,
             },
             {
@@ -2743,6 +2738,14 @@ Spells.DEFINITIONS = {
                 optional = true,
                 decline_skips = true,
                 skip_value = "",
+                -- S272 (owner ruling 2026-12-19, docs/decisions.md): "You may
+                -- play one Spirit unit" includes a Seeker typed Spirit (Griza),
+                -- from the Seeker zone -- a Seeker "can be played from the Seeker
+                -- zone like a unit from hand" (game_rules §2.1), as Answer the
+                -- Call / Dimension Breach (S103). The card_filter below keeps
+                -- the Spirit subtype and her echo; the resolver takes her card
+                -- from the zone (_locate_played_unit).
+                include_seeker = true,
                 prompt = "Deadly Bargain -- deploy a Spirit in its place? (Cancel = skip)",
                 -- S266 (triage #2): "If you do, you may return one unit from
                 -- your discard to your hand. You may play one Spirit unit" --
@@ -2807,7 +2810,19 @@ Spells.DEFINITIONS = {
                     end
                 end
             end
-            return tostring(name) .. " is not in your hand (Deadly Bargain plays the Spirit from the hand)"
+            -- S272: the seat's own Seeker, in her zone (the slot's
+            -- include_seeker; the resolver's _locate_played_unit), and only a
+            -- Spirit: the picker never offers another Seeker, so a scripted one
+            -- is refused here with nothing spent.
+            if Bridge and Bridge.seeker_in_zone and Bridge.seeker_in_zone(pk, name) then
+                if EffectRegistry.card_has_subtype(CARD_DB and CARD_DB[name], "Spirit") then
+                    return nil
+                end
+                return tostring(name) .. " is not a Spirit (Deadly Bargain plays a Spirit unit)"
+            end
+            return tostring(name)
+                .. " is not in your hand or your Seeker zone (Deadly Bargain plays the Spirit from the hand"
+                .. " or a Spirit Seeker from the Seeker zone)"
         end,
     },
     -- "As an enemy is defeated, play a Fallen unit from your discard pile and
@@ -8137,6 +8152,378 @@ function Spells._nearby_deploy_point(ally_id)
     return nil
 end
 
+---S271 fix round: a SOUND proof that no point Spells._answer_the_call_point_ok
+---accepts exists beside `ally_id` -- true only when certain. Every accepted
+---point lies within reinforcement range of the ally (centres at most its radius
+---+ the new base's + REINFORCEMENT_RANGE + 0.001 apart) and off every unit's
+---base (the ally's included); bounds, terrain and husks only refuse more, so
+---they are left out. Checked on a grid of pitch Spells.RUSH_PROOF_PITCH with
+---Lipschitz margins (a point that could be free is within h of a sample that
+---passes the loosened tests), so the grid never makes the proof wrongly succeed.
+---@param ally_id string
+---@return boolean
+function Spells._atc_no_room(ally_id)
+    local ally = State.units[ally_id]
+    if not ally then
+        return false
+    end
+    local cx, _, cz = Movement.xyz(ally.position)
+    if not cx then
+        return false
+    end
+    local rs = Movement.to_tts(Movement.base_radius_of(ally))
+    local reach = rs + rs + Movement.to_tts(Config.REINFORCEMENT_RANGE + 0.001)
+    local h = Movement.to_tts(Spells.RUSH_PROOF_PITCH)
+    local near = {}
+    for _, u in pairs(State.units) do
+        local ux, _, uz = Movement.xyz(u.position)
+        if ux then
+            local ru = Movement.to_tts(Movement.base_radius_of(u))
+            if math.sqrt((ux - cx) ^ 2 + (uz - cz) ^ 2) < reach + h + ru + rs then
+                table.insert(near, { x = ux, z = uz, r = ru })
+            end
+        end
+    end
+    -- S271 fix round 2: at most Spells.RUSH_PROOF_CELLS samples a side (a big
+    -- base takes a coarser pitch; the margins grow with it, so the proof only
+    -- fails more often, never wrongly).
+    h = math.max(h, 2 * (reach + h) / Spells.RUSH_PROOF_CELLS)
+    local lim = reach + h
+    local samples = 0
+    Spells._proof_samples = 0
+    local x = cx - lim
+    while x <= cx + lim do
+        local z = cz - lim
+        while z <= cz + lim do
+            samples = samples + 1
+            Spells._proof_samples = samples
+            if math.sqrt((x - cx) ^ 2 + (z - cz) ^ 2) <= lim then
+                local free = true
+                for _, v in ipairs(near) do
+                    if math.sqrt((x - v.x) ^ 2 + (z - v.z) ^ 2) < v.r + rs - h then
+                        free = false
+                        break
+                    end
+                end
+                if free then
+                    return false
+                end
+            end
+            z = z + h
+        end
+        x = x + h
+    end
+    return true
+end
+
+---S271: Rush of Salvation's slot-2 test -- is `dest` a legal landing point for
+---`absorber_id` against `trigger_context`'s CURRENT defender? The position
+---filter calls it per drop, slot 1 searches with it (Spells._rush_landing_point),
+---and the resolver mirrors it clause for clause. PURE.
+---@param absorber_id string|nil
+---@param dest table
+---@param trigger_context table
+---@return boolean ok
+---@return string|nil why
+---@param probe? boolean S271 fix round: slot 1's cheap probe -- validate_move
+---  with `no_search` (the curve search skipped: an unsearched refusal is not a
+---  verdict, so the probe only ever ACCEPTS on it).
+function Spells._rush_point_ok(absorber_id, dest, trigger_context, probe)
+    local absorber = absorber_id and State.units[absorber_id]
+    if not absorber then
+        return false, "Rush of Salvation: the ally is no longer on the battlefield"
+    end
+    -- S55 fix round #8: the CURRENT defender (see slot 1).
+    local defender_id = trigger_context and (trigger_context.new_target_id or trigger_context.target_id)
+    if not defender_id or not State.units[defender_id] then
+        return false, "Rush of Salvation: the defender is no longer on the battlefield"
+    end
+    -- Resolver clause 1: centre displacement <= 2xSPD, both
+    -- sides in TTS units. The logical position is still
+    -- PRE-drag at filter time, so both measure the same
+    -- origin.
+    local max_distance = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
+    if Movement.distance(absorber.position, dest) > max_distance then
+        return false, "Rush of Salvation: that is farther than twice the ally's SPD"
+    end
+    -- Resolver clause 2: finish NEARBY the defender,
+    -- rim-to-rim -- two-sided, the absorber's radius via
+    -- extra_radius (omitting it is how the card was once
+    -- unplayable at every legal drop; see the resolver).
+    local absorber_radius = Movement.base_radius_of(absorber)
+    if not Movement.is_within_position(defender_id, dest, Config.ENGAGEMENT_RANGE, absorber_radius) then
+        return false, "Rush of Salvation: the ally must finish nearby the defender"
+    end
+    -- Resolver clause 3 (S35 4c): "perform a MOVE" means the
+    -- run is move-legal, not teleport-with-a-cap -- tall
+    -- terrain blocks a path segment's line, models/husks AND
+    -- terrain regions block its swept base (S60, CA-16: a
+    -- walker cannot thread a gap narrower than its base; since
+    -- S80 a blocked chord may be answered by a curve, judged
+    -- segment by segment),
+    -- the destination must not overlap an obstacle or (for
+    -- a flyer) a model, the base must end fully on the
+    -- battlefield (S61, CA-1), and Flying bypasses the PATH
+    -- only (S60, CA-19) -- all composed inside
+    -- Movement.validate_move, with `max_inches` replacing
+    -- only the SPD bound (the 2xSPD clause above bounds the
+    -- chord; `max_inches` bounds a curve's length). Mirrored
+    -- clause-for-clause with the resolver so
+    -- a bad drop RE-PROMPTS instead of casting-then-silently-
+    -- failing.
+    local mv = Movement.validate_move(absorber_id, dest, {
+        max_inches = Combat.effective_stat(absorber_id, "spd") * 2,
+        no_search = probe == true or nil,
+    })
+    if not mv.valid then
+        return false, "Rush of Salvation: that is not a legal move (" .. (mv.reason or "blocked") .. ")"
+    end
+    return true
+end
+
+---S271: a landing point slot 2's test accepts for `absorber_id`, found by a
+---CHEAP sample -- a fast ACCEPT for slot 1, never a refusal. The line toward the
+---absorber (at the edge of "nearby" and mid-way), then the eight
+---Spells.NEARBY_DEPLOY bearings at Spells.RUSH_SEARCH_GAPS, nearest the absorber
+---first, each tested by Spells._rush_point_ok in probe mode (no curve search),
+---at most 10 tests. nil: none found (which proves nothing).
+---No memo (S271 fix round): the probe is bounded and cheap.
+---@param absorber_id string
+---@param trigger_context table|nil
+---@return table|nil point
+function Spells._rush_landing_point(absorber_id, trigger_context)
+    local defender_id = trigger_context and (trigger_context.new_target_id or trigger_context.target_id)
+    local du = defender_id and State.units[defender_id]
+    local au = State.units[absorber_id]
+    if not du or not au then
+        return nil
+    end
+    local dx, dy, dz = Movement.xyz(du.position)
+    local ax, _, az = Movement.xyz(au.position)
+    if not dx or not ax then
+        return nil
+    end
+    -- The defender's radius as the nearby clause reads it (0 without Bridge:
+    -- Movement.rim_distance_position's rule -- slot 1's reach test reads it so too).
+    local rd, ra = Movement.base_radius_of(du, 0), Movement.base_radius_of(au)
+    local reach = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
+    local pts = {}
+    local function add(ux, uz, gap, k)
+        local d = Movement.to_tts(rd + ra + gap)
+        local p = { dx + ux * d, dy or 1, dz + uz * d }
+        local ex, ez = p[1] - ax, p[3] - az
+        local far = math.sqrt(ex * ex + ez * ez)
+        if far <= reach then
+            table.insert(pts, { p = p, far = far, k = k })
+        end
+    end
+    local tx, tz = ax - dx, az - dz
+    local tl = math.sqrt(tx * tx + tz * tz)
+    if tl > 1e-6 then
+        add(tx / tl, tz / tl, Config.ENGAGEMENT_RANGE, 1)
+        add(tx / tl, tz / tl, 0.5, 2)
+    end
+    for gi, gap in ipairs(Spells.RUSH_SEARCH_GAPS) do
+        if gap <= Config.ENGAGEMENT_RANGE then
+            for bi, b in ipairs(Spells.NEARBY_DEPLOY.BEARINGS) do
+                add(b[1], b[2], gap, gi * 100 + bi)
+            end
+        end
+    end
+    table.sort(pts, function(a, b)
+        if a.far ~= b.far then
+            return a.far < b.far
+        end
+        return a.k < b.k
+    end)
+    for _, c in ipairs(pts) do
+        if Spells._rush_point_ok(absorber_id, c.p, trigger_context, true) then
+            return c.p
+        end
+    end
+    return nil
+end
+
+---S271: the rim gaps (inches) slot 1's sample tries on the eight bearings.
+Spells.RUSH_SEARCH_GAPS = { 0.5 }
+---S271 fix round: the work bound of slot 1's sample is STRUCTURAL -- at most 2
+---line points + 8 bearings x #RUSH_SEARCH_GAPS = 10 Movement.validate_move
+---calls per ally per probe, each with `no_search` (no curve search: the chord,
+---the landing and the bounds only), so a probe can never stall the window.
+---S271 fix round: the sample pitch (inches) of Spells._rush_enclosed's proof.
+Spells.RUSH_PROOF_PITCH = 0.1
+---S271 fix round 2: how many grid samples the last Rush / Answer the Call
+---proof visited (read by the specs that pin the work bound).
+Spells._proof_samples = 0
+---S271 fix round 2: the grid's samples a side, at most (the work bound: at most
+---(CELLS + 3)^2 samples per proof, each O(ring size)); a wider ring takes a
+---coarser pitch, which only makes the proof fail more often, never wrongly.
+Spells.RUSH_PROOF_CELLS = 40
+
+---S271 fix round: a SOUND proof that `absorber_id` has no legal Rush landing
+---point against `defender_id` -- true only when certain, false whenever unsure:
+---  * the absorber walks (Flying passes over models: no proof);
+---  * the units whose bases come within its base's DIAMETER of it, taken in
+---    angle order round it, close a ring: every angular step under 180 deg (so
+---    the ring of centres encloses it) and every two neighbours' rims closer
+---    than its diameter less 0.01" (a base cannot pass between them, nor over
+---    a centre-to-centre segment without overlapping one of the two);
+---  * the defender's centre lies outside that ring, and no point the
+---    absorber's centre can occupy inside it (off every ring base) is nearby
+---    the defender (rims within ENGAGEMENT_RANGE + 0.01", the larger of the
+---    defender's two radius reads) -- checked on a grid of pitch
+---    Spells.RUSH_PROOF_PITCH with Lipschitz margins, so the grid only ever
+---    makes the proof fail, never wrongly succeed.
+---Terrain and husks only block MORE, so leaving them out keeps it sound.
+---@param absorber_id string
+---@param defender_id string|nil
+---@return boolean
+function Spells._rush_enclosed(absorber_id, defender_id)
+    local au = State.units[absorber_id]
+    local du = defender_id and State.units[defender_id]
+    if not au or not du then
+        return false
+    end
+    if Movement.is_flying and Movement.is_flying(absorber_id) then
+        return false
+    end
+    local cx, _, cz = Movement.xyz(au.position)
+    local qx, _, qz = Movement.xyz(du.position)
+    if not cx or not qx then
+        return false
+    end
+    local r = Movement.to_tts(Movement.base_radius_of(au))
+    local atan2 = math.atan2 or math.atan
+    local ring = {}
+    for uid, u in pairs(State.units) do
+        if uid ~= absorber_id then
+            local ux, _, uz = Movement.xyz(u.position)
+            if ux then
+                local ru = Movement.to_tts(Movement.base_radius_of(u))
+                local d = math.sqrt((ux - cx) ^ 2 + (uz - cz) ^ 2)
+                -- S271 fix round 2: a mover that STARTS overlapping a base may
+                -- move away from it (movement.lua's S108 rule, and its
+                -- very-short-move shortcut skips the sweep): no proof then.
+                if d < ru + r + Movement.to_tts(0.01) then
+                    return false
+                end
+                if d - ru - r < 2 * r then
+                    table.insert(ring, { x = ux, z = uz, r = ru, a = atan2(uz - cz, ux - cx) })
+                end
+            end
+        end
+    end
+    local n = #ring
+    Spells._proof_samples = 0
+    if n < 3 then
+        return false
+    end
+    table.sort(ring, function(a, b)
+        return a.a < b.a
+    end)
+    local margin = Movement.to_tts(0.01)
+    for i = 1, n do
+        local a, b = ring[i], ring[(i % n) + 1]
+        local step = b.a - a.a
+        if i == n then
+            step = step + 2 * math.pi
+        end
+        if step >= math.pi - 1e-9 then
+            return false
+        end
+        local ab = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+        if ab >= a.r + b.r + 2 * r - margin then
+            return false
+        end
+    end
+    -- The defender outside the ring (ray cast) and far from every edge.
+    local inside = false
+    local j = n
+    for i = 1, n do
+        local a, b = ring[i], ring[j]
+        if ((a.z > qz) ~= (b.z > qz)) and (qx < (b.x - a.x) * (qz - a.z) / (b.z - a.z) + a.x) then
+            inside = not inside
+        end
+        j = i
+    end
+    if inside then
+        return false
+    end
+    -- Every point the absorber's CENTRE can occupy lies inside the ring and at
+    -- least (its radius + theirs) from every ring centre. Sampled on a grid of
+    -- pitch h with Lipschitz margins (each such point is within h of a sample
+    -- that passes the loosened tests below), so "no sample is nearby" proves
+    -- "no point is".
+    local rd = math.max(Movement.base_radius_of(du), Movement.base_radius_of(du, 0))
+    local need = Movement.to_tts(rd + Movement.base_radius_of(au) + Config.ENGAGEMENT_RANGE + 0.01)
+    local bx0, bx1, bz0, bz1 = math.huge, -math.huge, math.huge, -math.huge
+    for _, v in ipairs(ring) do
+        bx0, bx1 = math.min(bx0, v.x), math.max(bx1, v.x)
+        bz0, bz1 = math.min(bz0, v.z), math.max(bz1, v.z)
+    end
+    -- The grid: at most Spells.RUSH_PROOF_CELLS samples a side (the pitch grows
+    -- on a wide ring -- the margins grow with it, so the proof only weakens).
+    local h =
+        math.max(Movement.to_tts(Spells.RUSH_PROOF_PITCH), math.max(bx1 - bx0, bz1 - bz0) / Spells.RUSH_PROOF_CELLS)
+    local function seg_dist(px, pz, a, b)
+        local ex, ez = b.x - a.x, b.z - a.z
+        local len2 = ex * ex + ez * ez
+        local t = 0
+        if len2 > 0 then
+            t = math.max(0, math.min(1, ((px - a.x) * ex + (pz - a.z) * ez) / len2))
+        end
+        local sx, sz = a.x + t * ex, a.z + t * ez
+        return math.sqrt((px - sx) ^ 2 + (pz - sz) ^ 2)
+    end
+    local function in_ring(px, pz)
+        local ins = false
+        local k = n
+        for i = 1, n do
+            local a, b = ring[i], ring[k]
+            if ((a.z > pz) ~= (b.z > pz)) and (px < (b.x - a.x) * (pz - a.z) / (b.z - a.z) + a.x) then
+                ins = not ins
+            end
+            k = i
+        end
+        if ins then
+            return true
+        end
+        for i = 1, n do
+            if seg_dist(px, pz, ring[i], ring[(i % n) + 1]) <= h then
+                return true
+            end
+        end
+        return false
+    end
+    local minx, maxx, minz, maxz = math.huge, -math.huge, math.huge, -math.huge
+    for _, v in ipairs(ring) do
+        minx, maxx = math.min(minx, v.x), math.max(maxx, v.x)
+        minz, maxz = math.min(minz, v.z), math.max(maxz, v.z)
+    end
+    local samples = 0
+    local x = minx - h
+    while x <= maxx + h do
+        local z = minz - h
+        while z <= maxz + h do
+            samples = samples + 1
+            Spells._proof_samples = samples
+            local free = true
+            for _, v in ipairs(ring) do
+                if math.sqrt((x - v.x) ^ 2 + (z - v.z) ^ 2) < v.r + r - h then
+                    free = false
+                    break
+                end
+            end
+            if free and in_ring(x, z) and math.sqrt((x - qx) ^ 2 + (z - qz) ^ 2) - h <= need then
+                return false
+            end
+            z = z + h
+        end
+        x = x + h
+    end
+    return true
+end
+
 -- =========================================================
 -- S179 / S180: the own-standee drag of a unit put onto the board
 -- =========================================================
@@ -9117,13 +9504,12 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
             return
         end
         local hand = State.players[player_key].hand
-        local found_idx = nil
-        for i, c in ipairs(hand) do
-            if c == spirit_card then
-                found_idx = i
-                break
-            end
-        end
+        -- S272 (owner ruling 2026-12-19): the hand first (the unit slot 2
+        -- returned is there by now), else a Spirit Seeker from her Seeker zone
+        -- -- the Answer the Call / Dimension Breach lookup. `found` is true for
+        -- either; `found_idx` names a hand entry only.
+        local source, found_idx = _locate_played_unit(player_key, spirit_card)
+        local found = source ~= nil
         -- S266 (OWNER RULING 2026-12-18, closes R-17): "You may PLAY one Spirit
         -- unit" -- played, so it costs its echo, as Answer the Call and
         -- Dimension Breach charge for "play". The slot offers only a Spirit
@@ -9132,7 +9518,7 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
         -- and the return have resolved; the kit takes the no-Spirit exit.
         local unit_cost = spirit_data.echo_cost or 0
         local echo_now = State.players[player_key].echo or 0
-        if found_idx and echo_now < unit_cost then
+        if found and echo_now < unit_cost then
             printToAll(
                 "[Deadly Bargain] "
                     .. tostring(spirit_card)
@@ -9143,12 +9529,17 @@ _resolvers["deadly_bargain"] = function(_def, targets, player_key)
                     .. " remains -- nothing is deployed in the ally's place.",
                 _REFUSE_COLOR
             )
-            found_idx = nil
+            found = false
         end
-        if found_idx then
-            table.remove(hand, found_idx)
+        if found then
+            -- A Seeker from her zone has no hand entry: she stays tracked by
+            -- `seeker_card` (dimension_breach's note), and her physical card is
+            -- taken from the zone slot (card_source "seeker_zone").
+            if found_idx then
+                table.remove(hand, found_idx)
+            end
             State.players[player_key].echo = echo_now - unit_cost
-            local new_id = Spells._deploy_unit(player_key, spirit_card, snap_position, { card_source = "hand" })
+            local new_id = Spells._deploy_unit(player_key, spirit_card, snap_position, { card_source = source })
             -- Transfer snapshotted attachments, bindings and cards included.
             -- ⚠️ A Spirit is usually a BASIC unit (one item slot) while the
             -- banished ally may be an elite with Man-at-Arms carrying two, so

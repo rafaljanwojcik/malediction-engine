@@ -121,7 +121,12 @@ describe("S159 agent bridge round 12c (Lua view facts)", function()
         -- the consumers: exposure, threats, RACE
         local ex = AV.exposed_at("C", nil, nil, nil)
         assert.truthy(
-            text_of(ex):find(AV.code("E") .. " (leaving its engagement draws free hits from " .. AV.code("B"), 1, true),
+            -- S272: the unit that leaves is named in the clause (AB.leave_tail's `mover`)
+            text_of(ex):find(
+                AV.code("E") .. " (" .. AV.code("E") .. " leaving its engagement draws free hits from " .. AV.code("B"),
+                1,
+                true
+            ),
             text_of(ex)
         )
         local th = AV.threats("C").text

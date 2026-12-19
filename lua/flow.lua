@@ -727,6 +727,8 @@ end
 ---     on the charger ends the activation).
 ---  4. Door-driven grants left open are marked `skipped` (see _is_door_grant)
 ---     and listed in `Flow._door_skipped` for _settle_record's notice (R7).
+---  5. `current_activation.skill_series` (a multi-attack skill's series mark)
+---     clears: the series is not resumed after a load (S272).
 ---(`State.end_of_activation_grants` is serialized by State since S68 Q3, so
 ---nothing restores it here.)
 function Flow.settle_logical()
@@ -759,6 +761,13 @@ function Flow.settle_logical()
         if Legacies then
             Legacies._last_wail_active = false
         end
+    end
+
+    -- S272: a multi-attack skill's series mark (Actions.skill_series_mark) is cleared only by the series'
+    -- callback, a closure lost with the VM; the series is not resumed after a load, so the mark goes. Read
+    -- only by the agent view: no play change.
+    if type(State.current_activation) == "table" then
+        State.current_activation.skill_series = nil
     end
 
     if Legacies and Legacies.rehydrate_entrap_the_mind then

@@ -47,6 +47,7 @@ class Files(unittest.TestCase):
             "scripts/agent_bridge/mirror_host.lua",
             "scripts/agent_bridge/HANDBOOK.md",
             "scripts/agent_bridge/DECKS.md",
+            "scripts/agent_bridge/STRATEGY.json",
             "scripts/build_lua.py",
             "spec/tts_mock.lua",
             "lua/_build_order.txt",

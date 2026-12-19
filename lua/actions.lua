@@ -775,6 +775,41 @@ function Actions.note_hit(attacker_id, target_id, attack_type, result)
     end
 end
 
+---S272 (b3a_s10: a Distract prompt on the first of three Onslaught attacks read "0 more attacks after this one"):
+---where a multi-attack skill (Onslaught, Sweep: effects/skills.lua _skill_attack_series) is in its series. The
+---targets are chosen up front, so attack `index` of `total` and the targets are facts. Written on the activation
+---record that is live when the attack starts (`State.current_activation`, saved with it by State.serialize) as
+---`skill_series = { unit_id, skill, index, total, targets }`; a reader matches `unit_id` to the attacker. Read by
+---nothing in the engine or the bot: it changes no play. Returns the record written to (nil when there is none),
+---for Actions.skill_series_clear.
+---@param unit_id string the attacker
+---@param skill string the skill's name ("Onslaught", "Sweep")
+---@param index integer this attack's place in the series (1-based)
+---@param targets table the series' targets, in order
+---@param most integer the skill's most attacks
+---@return table|nil rec
+function Actions.skill_series_mark(unit_id, skill, index, targets, most)
+    local rec = State.current_activation
+    if type(rec) ~= "table" then
+        return nil
+    end
+    local list = {}
+    for i = 1, math.min(tonumber(most) or 0, type(targets) == "table" and #targets or 0) do
+        list[i] = targets[i]
+    end
+    rec.skill_series = { unit_id = unit_id, skill = skill, index = index, total = #list, targets = list }
+    return rec
+end
+
+---S272: the series' terminal: drop the mark from the record it was written to (when it is still this unit's).
+---@param rec table|nil Actions.skill_series_mark's record
+---@param unit_id string
+function Actions.skill_series_clear(rec, unit_id)
+    if type(rec) == "table" and type(rec.skill_series) == "table" and rec.skill_series.unit_id == unit_id then
+        rec.skill_series = nil
+    end
+end
+
 ---How many melee hits `attacker_id` has scored against `target_id` this
 ---activation (the reader half of Actions.note_hit's per-attacker split).
 ---@param attacker_id string
@@ -4686,7 +4721,10 @@ function Actions.begin_sub_activation(unit_id, ap_budget, opts)
     end
     -- Save current activation
     Actions._saved_activation = State.current_activation
-    -- Create new sub-activation
+    -- Create new sub-activation. It is a fresh activation record, as for
+    -- skill_usage: Protection's uses start again too (docs/decisions.md, the
+    -- Stone's Dominance latches; whether Last Wail should share the outer
+    -- activation's Protection count is an open question for the owner).
     State.current_activation = {
         unit_id = unit_id,
         ap = ap_budget,

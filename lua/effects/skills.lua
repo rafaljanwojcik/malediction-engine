@@ -1726,6 +1726,14 @@ end
 ---@param callback fun(result: table)
 local function _skill_attack_series(unit_id, targets, most, opts, label, callback)
     local results = {}
+    -- S272: attack k of n on the activation record for its readers (the agent view); cleared on every terminal
+    local series_rec = nil
+    local finish_series = callback
+    callback = function(r)
+        Actions.skill_series_clear(series_rec, unit_id)
+        finish_series(r)
+    end
+    local series_skill = (tostring(opts.kind or label):gsub(" attack$", ""))
     local function step(index)
         local target_id = targets[index]
         if index > most or not target_id or not State.units[target_id] or not State.units[unit_id] then
@@ -1736,6 +1744,11 @@ local function _skill_attack_series(unit_id, targets, most, opts, label, callbac
         if not validation.valid then
             callback({ valid = true, attacks = results })
             return
+        end
+        local rec = Actions.skill_series_mark(unit_id, series_skill, index, targets, most)
+        if rec and rec ~= series_rec then
+            Actions.skill_series_clear(series_rec, unit_id)
+            series_rec = rec
         end
         _run_skill_attack(unit_id, target_id, "melee", opts, function(r)
             if type(r) ~= "table" then

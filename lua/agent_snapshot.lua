@@ -1255,6 +1255,19 @@ do
             _hits = "public",
             -- S269: the announced source of a damage not yet dealt (AB.note_hit_source)
             _hit_src = "public",
+            -- S270 (item 3): which activation's relic use (Fang of the Damned, Spelleater Mask) a damage or heal line
+            -- already named (AB.relic_source): the journal's (TTS) and the console's, each side's own, never shipped
+            _relic_journal = "cache",
+            _relic_named = "cache",
+            -- S270 (item 11): the trigger of the seat's last reaction prompt the view built (AB.note_reaction): the
+            -- mirror builds the options, so the record is the mirror's own
+            _react_tc = "mirror",
+            -- S270 second fix round: each target's pending damage (source, dealer, attack result: public, the roll is
+            -- announced) and the module's hook flag
+            _pending_dmg = "public",
+            _dmgctx_hooked = "public",
+            -- S270 fix round: the first attack after a Fang of the Damned use (public: the roll is announced)
+            _fang_attack = "public",
             _l = "public",
             _named_cast = "redacted",
             _prevent_hooked = "public",

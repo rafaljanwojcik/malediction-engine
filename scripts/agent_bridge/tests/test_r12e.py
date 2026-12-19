@@ -80,9 +80,14 @@ class TestRaceCarriers(unittest.TestCase):
         ad.view_data = view(race=race([{"target": "E3", "text": CARRIER_E3}], []))
         c = Core(ad)
         c.wait_for_turn(1)
+        # amended 2026-12-19 (fault triage 13: a stale husk spot read "as before"): the husk spot is a fact to the
+        # inch; a point that stays within it, and a distance, are not
+        nudged = CARRIER_E3.replace("(4,4)", "(4.2,3.8)").replace('1.2"', '1.6"')
+        ad.view_data = view(race=race([{"target": "E3", "text": nudged}], []))
+        self.assertNotIn("CARRIERS", c.state("brief"))  # a point within the inch and a distance only
         moved = CARRIER_E3.replace("(4,4)", "(4.5,3)").replace('1.2"', '1.6"')
         ad.view_data = view(race=race([{"target": "E3", "text": moved}], []))
-        self.assertNotIn("CARRIERS", c.state("brief"))  # a point and a distance only
+        self.assertIn("CARRIERS: " + moved, c.state("brief"))  # the spot moved: shown again
         denied = moved.replace('NOT denied (nearest E1 (1.6" from the husk))', 'DENIED by E1 (0.6" from the husk)')
         self.assertNotEqual(denied, moved)
         ad.view_data = view(race=race([{"target": "E3", "text": denied}], []))

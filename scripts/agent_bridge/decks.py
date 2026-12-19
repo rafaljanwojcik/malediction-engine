@@ -3,6 +3,8 @@ card text, stats, skills) and the effect tags (data/card_effect_tags.json: the s
 
     python scripts/agent_bridge/decks.py
 
+It also writes STRATEGY.json, the per-Seeker strategy notes (STRATEGY below; read by core.py).
+
 The card text is quoted, never paraphrased into new behaviour; a card without text is marked "(no text in the
 data: read the card)". Round 13 (review10b N15): no tag-derived "when" hints any more (advice); a fact from a card's
 text where one matters.
@@ -110,7 +112,8 @@ COMBOS = {
         "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "
         "one of them: Dilemma of Fate's heal (3), Somber Surrender (3, swift: hurt one ally, heal another).",
         "Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both "
-        "defeated; each side gains the other's cost (unverified): sacrifice a cheap unit for a dearer one of its rank.",
+        "defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's "
+        "owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.",
         "Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge "
         "or a shift (a skill of up to 2 AP too); it ends after that action.",
     ],
@@ -297,6 +300,152 @@ COMBOS = {
 }
 
 
+# The strategy layer per Seeker (owner-approved, 2026-12-19): information to weigh, never orders. `card` is the round
+# card (shown once at the start of every round, after that reply's facts; its last sentence names the command that
+# gives the full notes), `guide` the full notes `handbook <seeker>` adds after the deck guide (one entry per line, ""
+# a blank line), `when` the per-Seeker hints core.py adds for this Seeker (core.HINTS, group "seeker"; docs/dev/agent_hints.md). Written
+# to STRATEGY.json (main), never into DECKS.md. A Seeker with no entry gets no strategy text at all.
+STRATEGY = {
+    "griza": {
+        # wins first (the lines that decide her games), then what beats her (owner, 2026-12-19)
+        "card": "GRIZA, notes to weigh, not orders. Relics decide her games. Her lines: "
+        'Spirit Master through a Spirit already in melee within 6" (1 AP, so twice; the Spirit takes the retaliation); '
+        "a heal on a wounded engaged ally makes Essence Burst deal the spell's cost; Pact of Demise trades a unit for "
+        "an engaged enemy carrier, and a dying Spirit acts once (Last Wail). What beats her: no-roll damage on a "
+        "wounded carrier or Griza. Full notes: `handbook griza`.",
+        "guide": [
+            "How this deck wins and loses (from 336 community games and our own test games; information to weigh, "
+            "not orders: play the position in front of you)",
+            "",
+            "How her wins usually go (her strongest lines first):",
+            # Movement.is_within (APSkills.spirit_proxy_ok) is distance AND line of effect (rulebook p11)
+            "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in "
+            'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, '
+            "and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying "
+            "Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available; so "
+            "does a cheap Spirit deployed engaged with the target (a unit may be deployed engaged with an enemy).",
+            # rules 6.7 Extra Actions: "Do not interfere with normal activation. Can be performed even if the unit is
+            # exhausted."; the Spirit Master resolver never exhausts the proxy (effects/skills.lua 1982-2200)
+            "- The Spirit's attack for Spirit Master is an extra action: the Spirit may be already exhausted (after its "
+            "own activation, or a charge), and one not yet activated is not used up: it can still activate this "
+            "round.",
+            # EffectRegistry's Spirit Master swap (effects/registry.lua 298-330) and APSkills.spirit_master_pair_check
+            # (effects/skills.lua 470-475): the attack uses the master's abilities (Reach included), not the Spirit's
+            "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills "
+            "do not count for it. The Spirit makes the attack, so a Counterattack or Riposte answers the Spirit, not "
+            "Griza (FAQ, Spirit Master).",
+            # effects/legacies.lua 7767 / 7820: no offer while another Last Wail action is live (Legacies._last_wail_active)
+            "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
+            "it, except a Spirit defeated during another Spirit's Last Wail action: that one gets none. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
+            # Soul Sacrifice: "During this unit's activation, whenever you play a spell" (a swift is a spell;
+            # effects/spells_swift.lua 3007 pays swifts with it)
+            "- In Griza's own activation a spell, a swift included, can be paid with her health (Soul Sacrifice), "
+            "which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
+            # Combat.recover_health (combat.lua 2367-2406): an ally that recovers nothing (full health) is not listed in
+            # the cast's healed_ids, which Essence Burst reads (effects/legacies.lua 404-416)
+            "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With "
+            "Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged "
+            "ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
+            # Somber Surrender: a swift with no timing, offered in your own unit's action menu and at the quiet points
+            # of the enemy's activations (effects/spells_swift.lua 5014-5019, R28-e; seen in the menus of the test
+            # games); slots: an ally you own takes 1 to its health, ANOTHER ally recovers that much (effects/spells.lua
+            # 653-686); Essence Burst reads the allies that recovered (combat.lua 2367-2406) and engaged enemies
+            # (effects/legacies.lua 404-438), damage = the printed cost 3 (effects/spells.lua 12915, ruling E1)
+            "- Somber Surrender (3, swift) is offered in your own unit's action menu and at the quiet points of the "
+            "enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers "
+            "that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy "
+            "engaged with it.",
+            # Pact of Demise: "Defeat a non-Seeker ally you own and an enemy of the same rank or lower that are engaged
+            # with each other" (card text); both through Combat.process_defeat (effects/spells.lua 7067-7069), seen in
+            # b3a_s8 / b3p_s8: each defeat scores as usual; a carrier's owner -10 and a husk (rules 11, Losing Relics)
+            "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower, each defeat "
+            "scored as usual: you gain the enemy's cost and the enemy gains your ally's. A relic carrier on either "
+            "side costs its owner 10 (its mastery stops at 0) and leaves a husk, which either side may claim. On a "
+            "Spirit, Last Wail gives it its one action first.",
+            "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
+            "often decide this before a unit moves.",
+            "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
+            "the husks the other cannot reach.",
+            "",
+            "What the results say:",
+            "- Players win 44% with Griza. A win averages 2.5 relics, a loss 1.3: relics decide her games more than "
+            "kills do.",
+            "- She does best against slow melee decks (54-62%) and worst against decks that damage from range or with "
+            "spells and take objectives fast (31-33%).",
+            "",
+            "How her losses usually go:",
+            "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last "
+            "round of games she was leading.",
+            "- All echo spent on units, none left for Rush of Salvation or Somber Surrender when the enemy acts.",
+            "- Units fed into a fight one at a time against a group.",
+            "- Somber Surrender's damage to your own unit leaves that unit in reach of a small damage effect.",
+            "",
+            "What beats this deck (by effect; `deck enemy` and the ENEMY DISCARD line show whether the enemy has it "
+            "and how many are still to come):",
+            "- Damage that needs no attack roll (damage spells, damage skills, area damage): her DEF 16 and a carrier "
+            "standing at the back do not stop it. Against it, health matters more than distance, and a wounded "
+            "carrier is in reach wherever it stands.",
+            "- Casting again from a discard pile: a damage spell already used is not gone if the enemy can replay it. "
+            "The DISCARD REUSE line names such effects and what they reach now.",
+            "- Prevention and absorbing: a cancelled or absorbed Spirit Master attack still cost the AP. `deck enemy` "
+            "lists the enemy's cancels still to come.",
+            "- Healing on the enemy's side undoes chip damage: several small hits on different units achieve less "
+            "than a kill.",
+            '- Outranging: a deck that shoots at 8" or more hits Spirits on their way in. Terrain that blocks line '
+            "of effect and arriving together shorten that.",
+            "- Wide cheap deployment: more bodies than you take more husks. Claims are counted at the end of the "
+            "round, so a late contest matters as much as an early claim.",
+            "- Pulls, pushes and swaps: a carrier moved out of its group, or onto hazardous ground, is alone when the "
+            "next attacker activates.",
+            "",
+            "Reading the piles:",
+            '- A card in the enemy\'s discard is out of its hand and deck, so "still to come" drops; a banished card '
+            "is gone for good.",
+            "- If a DISCARD REUSE effect is live, the discard is a second hand for that effect: read which cards it "
+            "reaches, and whether banishing follows the reuse.",
+            "- Your own discard feeds Deadly Bargain (a unit returns to hand) and is public to the enemy too.",
+            # FAQ July 2026 (Mastery): banishing a unit without defeating it gives the opponent no mastery
+            "- Deadly Bargain banishes the ally: a banished unit is not defeated, so its cost goes to nobody. On an "
+            "ally that would die anyway, that is mastery the enemy does not get.",
+            "",
+            "Card facts that cost games:",
+            "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear "
+            "of Gold drawn late have no legal bearer in a melee.",
+            # templates.lua 4729 (an exhausted holder cannot) and 4738-4744 (Movement.is_within 1": distance and LoE)
+            "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its "
+            'activation. Only a unit not yet exhausted can use it, for itself or an ally nearby (within 1" with '
+            "line of effect).",
+            "- Echo of Sarstan plays the spell it finds at once and free, a channel included, even in the enemy's "
+            "turn. A spell with no legal target at that moment stays in hand.",
+            "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in "
+            "its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk.",
+            # Combat.offer_before_defeat (combat.lua 28-35) runs Last Wail before anything of the defeat; the husk is
+            # placed at unit.position when the relic is lost (Combat.lose_relic_on_defeat, combat.lua 2799-2810)
+            "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or "
+            "charge it lies where that action ended.",
+            # skill texts (data/skill_taxonomy.json): Draining Presence 1, Noxious Fumes 2, Decaying 2
+            "- Tragedy of the Wronged (Draining Presence): an enemy engaged with it, when it activates, cannot spend "
+            "more than 1 AP in that activation.",
+            '- Revalis Penitent: Noxious Fumes deals 2 to each enemy within 6" when that enemy activates; Decaying '
+            "deals 2 to the Penitent itself whenever it activates, so at 2 health or less its own activation defeats "
+            "it.",
+            # Pact of Demise defeats both through Combat.process_defeat (effects/spells.lua 7067-7069); the husk where
+            # the carrier stood (combat.lua 3370-3388, 2799-2810) is claimed as normal (rules 11, Losing Relics)
+            "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either "
+            "side to claim.",
+        ],
+        # the per-Seeker hints (core.HINTS, group "seeker"): `plays` her strong lines when available, `when` her risks
+        "plays": ["proxy_attack", "heal_burst", "pact_line"],
+        "when": ["husk_lands", "self_damage_reach"],
+    },
+}
+
+
+def strategy_json() -> str:
+    """STRATEGY.json as written: the STRATEGY dict, sorted keys, one trailing newline."""
+    return json.dumps(STRATEGY, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def _skills(c: dict) -> str:
     return ", ".join(
         f"{s['name']}{'' if s.get('level') in (None, 1) else ' ' + str(s['level'])}" for s in c.get("skills") or []
@@ -396,6 +545,7 @@ def main() -> int:
         out.append(guide(seeker, deck))
         out.append("")
     (HERE / "DECKS.md").write_text("\n".join(out), encoding="utf-8", newline="\n")
+    (HERE / "STRATEGY.json").write_text(strategy_json(), encoding="utf-8", newline="\n")
     words = [len(g.split()) for g in "\n".join(out).split("\n## ")[1:]]
     combo = [len(" ".join(c).split()) for c in COMBOS.values()]
     print(

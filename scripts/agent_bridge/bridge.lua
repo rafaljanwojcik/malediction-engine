@@ -608,6 +608,11 @@ function AB.enemy_caused(tid, context, amount)
     if active and okr and recoil and tonumber(amount) == 1 then
         return false
     end
+    -- S270 (item 3): Fang of the Damned's 3, a cost the bearer pays (AB.relic_source, read, not spent)
+    local okf, relic = pcall(AB.relic_source, tid, "cost")
+    if okf and relic then
+        return false
+    end
     local oka, au = pcall(AB.aura_sources, tid, amount)
     if oka and type(au) == "table" and #au > 0 then
         for _, s in ipairs(au) do
@@ -715,6 +720,10 @@ function AB.install_damage_log()
             end
         end
         local src = u and AB.damage_source(context, tid, amount)
+        if src and src == AB.relic_source(tid, "cost") then
+            -- S270 (item 3): Fang's 3 is named once per activation (spent now, before any damage it sets off)
+            AB.relic_source(tid, "cost", nil, true)
+        end
         if not src then
             if type(on_complete) == "function" then
                 return real_ad(tid, amount, context, function(...)
@@ -757,6 +766,47 @@ function AB.install_damage_log()
         local r = { real_ad(tid, amount, context, on_complete, ...) }
         note()
         return table.unpack(r)
+    end
+    -- S270 (item 3): health recovered, one line per heal that raised it (the damage line's shape): who, old -> new,
+    -- the amount, the source (AB.heal_source: the skill, the spell resolving, the relic use), and the healer
+    local real_rh = Combat.recover_health
+    if real_rh then
+        Combat.recover_health = function(uid, amount, context, ...)
+            local u = State.units[uid]
+            local hp0 = u and tonumber(u.health)
+            local r = { real_rh(uid, amount, context, ...) }
+            local u1 = State.units[uid]
+            local hp1 = u1 and tonumber(u1.health)
+            if hp0 and hp1 and hp1 > hp0 and C and type(C.log) == "table" then
+                local c = type(context) == "table" and context or {}
+                local okw, what = pcall(AB.heal_source, {
+                    unit_id = uid,
+                    amount = hp1 - hp0,
+                    requested = tonumber(amount), -- S270 fix round: what the caller asked for (a relic asks 5)
+                    source = c.source,
+                    skill_name = c.skill_name,
+                    source_unit_id = c.source_unit_id,
+                })
+                what = okw and type(what) == "string" and what or nil
+                local by = type(c.source_unit_id) == "string"
+                    and c.source_unit_id ~= uid
+                    and State.units[c.source_unit_id]
+                C.log[#C.log + 1] = "[heal] \1"
+                    .. tostring(uid)
+                    .. "\1 ("
+                    .. tostring(u1.card_name)
+                    .. ") "
+                    .. hp0
+                    .. " -> "
+                    .. hp1
+                    .. " (healed "
+                    .. (hp1 - hp0)
+                    .. (what and (", " .. what) or "")
+                    .. ")"
+                    .. (by and (" from \1" .. c.source_unit_id .. "\1 (" .. tostring(by.card_name) .. ")") or "")
+            end
+            return table.unpack(r)
+        end
     end
 end
 
