@@ -46,3 +46,20 @@ Griza strengths shown (the baseline mostly shows weaknesses, so these are partia
 - Dual Spell once; Momentum Weaver push/pull used only a few times (b2_s2 160 push 2; b2_s5 141 pull 1), never visibly to pull a carrier or push one off a husk.
 - Seeker averaged 5.6 attacks per win, 3.4 per loss; it stays back when behind.
 - Griza's weak points not exploited: cheap carriers left forward, no Seeker protection when Griza's Spirit units can reach.
+
+## Added from run 3 (20 more games, 2026-12-19)
+
+Polinore won 12 of 20. Level with Griza through round 4, ahead from round 5 in both arms.
+
+- **Forced movement breaks husk denial.** A 1" knockback pushed Griza off the husk she denied, twice in one game,
+  and the husk was claimed each time. Pull dragged Epher, and later Griza, into the middle of its units.
+- **Reach after a move leaves no safe square.** Range 15 on the Seeker (18 with Tempest Scepter), 21 or more
+  after a move; Shieldmages at 8 and Momentum Weavers at 10 behind it.
+- **Damage without a roll finishes low carriers wherever they stand:** Twin Flames and Liastrum Discharge,
+  replayed through Runefold.
+- **Husks made late go to it.** At 39 to 35 it claimed three husks in one End Phase, two of them made that round
+  by Griza's own unit falling and by a Pact of Demise trade.
+- **At a tie near 40 any defeat decides.** At 38 all it killed a newly deployed 3-cost unit and moved out of reach.
+- Its Seeker still dies when a Spirit is deployed engaged with it: two Spirit Master attacks through that Spirit
+  killed Polinore in two games.
+

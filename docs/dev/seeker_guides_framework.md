@@ -63,6 +63,10 @@ Further rules:
 
 ## Measuring
 
+- **The main figure is the lead through the game** (owner, 2026-12-19): this Seeker's mastery minus the
+  enemy's after every round's End Phase, averaged over the game, and the share of rounds it was ahead. The
+  final margin is lopsided: a win stops near 40 while a loss by relic dominance can run past -60. Report the
+  lead, the final margin, the median and the wins side by side.
 - **Outcomes only:** wins and mastery margin over matched seeds, a blind read of play quality, and the owner's
   own read. Whether the agent followed the guide is NOT measured; it is free to stray when the game calls for it.
   (The audit measures whether the model needed a hint, which is a different question.)
@@ -92,7 +96,43 @@ Further rules:
 
 ## Results
 
-| Seeker | Matchup | Baseline (wins, mean margin) | With guide and hints | Notes |
-|---|---|---|---|---|
-| Griza | Polinore (worst) | pending | pending | the first guide alone, on earlier code: 5 wins / -7.4 against 4 wins / -4.2 |
-| Griza | Auric (best) | pending | pending | |
+| Seeker | Matchup | Arm | Wins | Mean lead through the game | Rounds ahead | Mean final margin | Mean rounds |
+|---|---|---|---|---|---|---|---|
+| Griza | Polinore (worst) | baseline | 4 of 10 | -2.7 | 33% | -15.2 | 5.4 |
+| Griza | Polinore (worst) | guide and hints | 4 of 10 | +0.3 | 38% | -12.4 | 6.3 |
+| Griza | Auric (best) | baseline | 10 of 10 | +10.8 | 71% | +24.5 | 4.9 |
+| Griza | Auric (best) | guide and hints | 7 of 10 | +11.0 | 71% | +12.9 | 5.7 |
+
+Griza, run 3 (2026-12-19, commit 24598e4, seeds 1 to 10, blind Opus pilots). Paired by seed, hints minus
+baseline: against Polinore the lead through the game is +3.0 (standard error 5.2) and the final margin +2.8
+(13.4); against Auric +0.2 (4.6) and -11.6 (8.2). **No measurable difference in play.** Against Auric the hints
+games ran longer and three were lost late. An earlier run of the first guide alone, on earlier code, gave
+5 wins / -7.4 against 4 wins / -4.2.
+
+The audit replayed every game through the triggers, the baseline games included, and compared what the agent
+did in the same situation with and without the line:
+
+| Situation | Line shown | No line |
+|---|---|---|
+| Spirit Master available, taken | 10 of 36 | 9 of 29 |
+| A lone unit engaged, then lost | 41 of 67 | 36 of 60 |
+| A carrier's husk would land for the enemy, then lost | 24 of 53 | 28 of 51 |
+| One defeat from 40, then it happened | 17 of 23 | 16 of 20 |
+
+What this run taught:
+
+- **A hint that repeats a fact the view already shows changes nothing.** All nine did.
+- **The losses came from what the view does not know:** the enemy's reach after a move, forced movement taking
+  a unit off a husk it denies, damage without a roll finishing a low carrier, free attacks and refreshes that
+  make "not attackable" false, and a newly deployed unit whose defeat ends the game. A hint is worth its place
+  only when it carries knowledge of this kind.
+- **Key such hints on what the enemy's deck can do** (an effect class present in its deck, hand or discard),
+  not on the enemy Seeker's name; a name is the exception, for a legacy no other deck has. The limits hold
+  across all layers together.
+- **A hint that states something false costs more than no hint.** Two play lines did (a card said to heal that
+  does not; a trade figure without the carrier's -10). Every figure a hint prints needs a test against the
+  card's real effect.
+- **A warning about losing the game must not be crowded out** by the per-round limit, and must count a unit
+  about to be deployed.
+- **In the best matchup the agent needed nothing**, so the best-matchup baseline is the test of whether hints
+  cost anything.
