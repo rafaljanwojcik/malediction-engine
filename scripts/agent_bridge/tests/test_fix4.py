@@ -47,7 +47,8 @@ class TestLayerOffByDefault(unittest.TestCase):
             c.my_seeker = "griza"
             self.assertFalse(c.strategy)
             self.assertEqual({C.HINTS[n].group for n in c._hints_active()}, {"general"})
-            self.assertEqual(c.summary()["layers"], {"general_hints": True, "seeker_layer": False})
+            lay = c.summary()["layers"]
+            self.assertEqual((lay["general_hints"], lay["seeker_layer"]), (True, False))
             # the old switch changes nothing
             os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "0"
             self.assertFalse(C.strategy_on())
@@ -57,9 +58,11 @@ class TestLayerOffByDefault(unittest.TestCase):
             c = Core(Fake([]))
             c.my_seeker = "griza"
             self.assertIn("seeker", {C.HINTS[n].group for n in c._hints_active()})
-            self.assertEqual(c.summary()["layers"], {"general_hints": True, "seeker_layer": True})
+            lay = c.summary()["layers"]
+            self.assertEqual((lay["general_hints"], lay["seeker_layer"]), (True, True))
             os.environ["AGENT_BRIDGE_HINTS_OFF"] = "general"
-            self.assertEqual(c.summary()["layers"], {"general_hints": False, "seeker_layer": True})
+            lay = c.summary()["layers"]
+            self.assertEqual((lay["general_hints"], lay["seeker_layer"]), (False, True))
 
 
 class TestHealBurstCards(On):
@@ -121,14 +124,16 @@ class TestPactLine(On):
         return v
 
     def test_own_carrier_counts_its_minus_ten(self):
+        # fix round 5 (review s4 F2): the view's mastery is 3 (test_core VIEW), so the own carrier costs 3, not 10;
+        # the enemy (5 + 6 from M1's defeat first) loses the full 10. test_fix5.TestPactFloor has the recorded words
         self.only("pact_line")
         got = hint_lines(self.core([menu(1)], self.pact_view()).wait_for_turn(1))
         self.assertEqual(
             got,
             [
                 "NOTE (play): Pact of Demise (2) on M1 and E1 (engaged): both defeated; you +6, the enemy +6; E1 "
-                "carries a relic: the enemy -10, a husk at (1.2,0) where it stood; M1 carries a relic: you -10, a husk "
-                "at (0,0) where it stood, for the enemy to claim too; net +0 for you"
+                "carries a relic: the enemy -10, a husk at (1.2,0) where it stood; M1 carries a relic: you -3 (10, never "
+                "below 0), a husk at (0,0) where it stood, for the enemy to claim too; net +7 for you"
             ],
         )
 
@@ -424,7 +429,7 @@ class TestCalderasFistFields(unittest.TestCase):
         out = c.wait_for_turn(1)
         self.assertEqual(ad.answers, [], "the guard wakes the agent: the Fist can make it lethal")
         self.assertIn("damage 4 (LETHAL if Caldera's Fist is used)", out)
-        # an absorb an order would take: absorbed, M1 survives at 2, unless the Fist adds 2 to the 4 past M3
+        # an absorb an order would take: absorbed, M1 survives at 2, unless the Fist is used on the 4 past M3
         st3 = {"unit": "M1", "hp": 6, "damage": 5, "attacker": "E1", "absorber": "M3", "absorber_hp": 8, "absorbed": 1,
                "absorber_hp_after": 7, "protected_hp_after": 2, "protected_hp_after_fist": 0, "fist": 2, "mine": True}  # fmt: skip
         ad = Fake([_p(2, "damage_absorb", ABSORB_OPTS, unit="E1", stakes=st3)])
@@ -432,13 +437,13 @@ class TestCalderasFistFields(unittest.TestCase):
         c.set_orders("absorb always")
         out = c.wait_for_turn(1)
         self.assertEqual(ad.answers, [], out)
-        self.assertIn("unless Caldera's Fist adds 2", out)
+        self.assertIn("unless Caldera's Fist is used on the rest", out)
         # the absorb's own figure with the Fist (no protected_text sent)
         st2 = {"unit": "M1", "hp": 6, "damage": 6, "absorber": "M3", "absorber_hp": 2, "absorber_hp_after": 0,
                "protected_hp_after": 2, "protected_hp_after_fist": 0}  # fmt: skip
         self.assertEqual(
             Core._protected_text(st2),
-            "; if absorbed: M1 hp 6 -> 2 (survives); with Caldera's Fist's +2 on the rest: -> 0 (DEFEATED)",
+            "; if absorbed: M1 hp 6 -> 2 (survives); with Caldera's Fist used on the rest: -> 0 (DEFEATED)",
         )
 
 
@@ -481,7 +486,7 @@ class TestAfterLine(unittest.TestCase):
         out = self.run_answer(d, wail, after, [])
         self.assertIn("AFTER YOUR damage_absorb ANSWER: M1 hp 6 -> 6 (not settled yet: this attack's damage is still "
                       "resolving", out)  # fmt: skip
-        self.assertIn("Caldera's Fist may still add 2", out)
+        self.assertIn("Caldera's Fist may still be used on it", out)
         self.assertNotIn("(unchanged)", out)
 
     def test_distract_then_a_spell_is_said_apart(self):
@@ -556,8 +561,8 @@ class TestEchoAcrossTheRefresh(unittest.TestCase):
             if dec and dec.get("id") == 67:
                 ad.view_data = v5
                 return {"delivered": code, "next": dep, "events": [
-                    "[spell] Red (you) casts Pact of Demise (channel) on M5 (Brighthold Custodian), E1 (Twinblades "
-                    "Skirmisher)", "Red (you) casts Pact of Demise on Brighthold Custodian, Twinblades Skirmisher."]}  # fmt: skip
+                    "[spell] Red casts Pact of Demise (channel) on M5 (Brighthold Custodian), E1 (Twinblades "
+                    "Skirmisher)", "Red casts Pact of Demise on Brighthold Custodian, Twinblades Skirmisher."]}  # fmt: skip
             return None
 
         ad = Fake([m, tgt, dep], on_answer=on_answer)
@@ -609,13 +614,13 @@ class TestGainsRowFlags(unittest.TestCase):
         )
         self.assertNotIn("leaves husk_6", Core._gains_line([self.row()], []))
 
-    def test_rend_left_out_is_said(self):
+    def test_rend_left_out_says_nothing_now(self):
+        # fix round 5: the view builder prices Rend in every figure and sends no `rend_left_out`; an older view's flag
+        # adds no label
         g = self.row(rend=3, rend_left_out=True, absorbers=["E4"], kill=20, kill_unabsorbed=45)
         out = Core._gains_line([g], [])
-        self.assertIn("kill 20% while E4 absorbs (45% if not; Rend 3 counted only there)", out)
-        g = self.row(rend=3, fist=1, kill=10, kill_nofist=30, rend_left_out=True)
-        self.assertIn("Rend 3 counted only there", Core._gains_line([g], []))
-        self.assertNotIn("Rend", Core._gains_line([self.row(rend=3)], []), "Rend in the figure: nothing to say")
+        self.assertIn("kill 20% while E4 absorbs (45% if not)", out)
+        self.assertNotIn("Rend", out)
 
 
 class TestDistractSeriesSentence(unittest.TestCase):
@@ -626,8 +631,8 @@ class TestDistractSeriesSentence(unittest.TestCase):
     def note(self, k):
         left = 3 - k
         more = (
-            f"; {left} more after this one ({', '.join(['M1'] * left)}), each only while its target stands and is in "
-            "melee reach; then 0 AP left"
+            f"; up to {left} more after this one, in this order ({', '.join(['M1'] * left)}); the series ENDS at the first "
+            "of them that is gone or out of melee reach (no later one is attacked); then 0 AP left"
             if left
             else ", the last of the series; then 0 AP left"
         )
@@ -644,7 +649,10 @@ class TestDistractSeriesSentence(unittest.TestCase):
         c = Core(ad)
         out = c.wait_for_turn(1)
         self.assertEqual(out.count(self.note(1)), 1, out)
-        self.assertIn("this is attack 1 of 3 (targets M1, M1, M1); 2 more after this one (M1, M1)", out)
+        # fix round 5: the Lua AB.more_attacks sentence as it reads now (the series ends at the first target gone)
+        self.assertIn(
+            "this is attack 1 of 3 (targets M1, M1, M1); up to 2 more after this one, in this order (M1, M1)", out
+        )
         for k in (2, 3):
             out = c.act(["do not distract"])
             self.assertEqual(out.count(self.note(k)), 1, out)

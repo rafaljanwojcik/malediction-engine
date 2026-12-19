@@ -61,6 +61,29 @@ Further rules:
 - **General or per-Seeker:** a hint that gates itself on what the board shows is general, even if one Seeker
   prompted it.
 
+## The three parts
+
+Owner, 2026-12-19, after run 3: the mechanism should be universal, not a set of lines written per matchup, and
+the playing agent should be able to look things up instead of being told everything.
+
+| Part | Delivery | Content |
+|---|---|---|
+| General hints | pushed, capped | decisive facts in any game |
+| `threats` | a lookup, and a pointer in the view when it matters | what the enemy's deck can do to you, by effect class |
+| `combos` | a lookup; one line at the start says it exists | how to play the Seeker in hand |
+
+- **Keys are effect classes with no Seeker attached.** Each card gets its classes from its printed text, so a
+  deck's profile is computed and every Seeker and any imported deck is covered. A Seeker's name is a key only for
+  a legacy no class describes.
+- **Tag quality decides it.** A class is trusted only after a check against the printed text of every card that
+  carries it (run 3's heal hint named a card that does not heal, from a tag that was too broad).
+- **Public information only:** the deck list, cards seen cast, the face-up piles.
+- **A lookup helps only if it is used.** Count the calls, and have the view point at it at the moment it applies.
+- **A plan for a matchup is derived from the two profiles where it can be** (their deck outlasts yours: end
+  early); hand-written text is the exception.
+- **The combo sheet is cheap and is built for every Seeker,** though run 3 gives no reason to expect a gain for
+  Griza (her main play was used in 55% to 86% of its chances unprompted). Its case is the more intricate Seekers.
+
 ## Measuring
 
 - **The main figure is the lead through the game** (owner, 2026-12-19): this Seeker's mastery minus the

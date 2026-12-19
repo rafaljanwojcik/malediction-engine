@@ -86,7 +86,7 @@ class ShortWin(unittest.TestCase):
         # M3 hp 4/8 in the reply before E2's activation (Valorous Command) began; that reply's EXPOSURE gave it 99% /
         # 100% where it stood after its own attacks
         self.assertEqual(x["hp_when_killing_activation_began"], 4)
-        self.assertEqual(x["risk_where_left"], 100)
+        self.assertEqual((x["risk_where_left_this_round"], x["risk_where_left_this_or_next"]), (99, 100))
 
 
 class SeekerDeath(unittest.TestCase):
@@ -209,9 +209,11 @@ class LongLoss(unittest.TestCase):
 
 class OlderEngineBanishedCarrier(unittest.TestCase):
     """plan_pol_s5 (an earlier run, earlier code). R4: Red's Deadly Bargain banishes M1 Disgraced Kinship, carrying
-    Guardian's Aegis: Red 34 -> 24 with no defeat (that engine took the carrier's 10 on a banish; the run-3 engine did
-    not: h3p_s8's banished carrier cost nothing), and Blue claims Fang of the Damned at the husk it left (husk_7):
-    24-43. The R4 header read 'mastery you 22 -> 32, enemy 33 -> 33'."""
+    Guardian's Aegis: Red 34 -> 24 with no defeat (the carrier's 10 on a banish), and Blue claims Fang of the Damned
+    at the husk it left (husk_7): 24-43. The R4 header read 'mastery you 22 -> 32, enemy 33 -> 33'. h3p_s8 is no
+    counter-example: there the Bargain deployed M7 Tragedy of Greed (a Spirit) where M1 stood, which equips the relic
+    (the card's text, shown in the target option: "unless a Spirit this cast deploys in its place ... equips the
+    relic"), so no -10 was due (trail lines 169 and 174)."""
 
     def test_ledger(self):
         g = game("plan_pol_s5")
@@ -226,9 +228,118 @@ class OlderEngineBanishedCarrier(unittest.TestCase):
         self.assertIn(("opp", "husk_reclaim", 10, "husk_7"), r4)
         self.assertEqual([x["unit"] for x in g["losses"] if x.get("banished")], ["M1"])
 
-    def test_run3_banish_costs_nothing(self):
+    def test_run3_banish_replaced_by_a_spirit_costs_nothing(self):
         led = game("h3p_s8")["ledger"]
         self.assertEqual([r for r in led["rows"] if r["round"] == 7 and r["cause"] == "carrier_lost"], [])
+
+
+class RiskByHalf(unittest.TestCase):
+    """The exposure text has two halves: 'rest of this round' and 'their next activations there' (next round). The
+    risk metrics give each, and the old combined figure under `this_or_next`. h3a_s1 trail line 49 (R2): 'M3 at
+    (4.9,1.6): rest of this round: E3 melee x1 (charge), E4 melee x1 (after a move) = 2 attacks, ... together kill
+    45%; their next activations there: E1 Onslaught x3, ... = 5 attacks, ... together kill 99%' -- M3 ended its R2
+    activation there and was not defeated that round (it fell in R3). Line 59: 'M1: their next activations there: E4
+    Onslaught x3 = 3 attacks, ... together kill 63%' (no enemy attack this round)."""
+
+    def test_risky_end_rows_split(self):
+        rows = {(x["round"], x["unit"]): x for x in game("h3a_s1")["risky_ends"]}
+        m3 = rows[(2, "M3")]
+        self.assertEqual((m3["risk_this_round"], m3["risk_next_round"], m3["risk_this_or_next"]), (45, 99, 99))
+        self.assertFalse(m3["died_this_round"])
+        m1 = rows[(2, "M1")]
+        self.assertEqual((m1["risk_this_round"], m1["risk_next_round"], m1["risk_this_or_next"]), (0, 63, 63))
+
+    def test_scalars_split(self):
+        s = game("h3a_s1")["scalars"]
+        self.assertNotIn("risky_ends_50", s)
+        # R3 M3 is the only end at >= 50% this round (99 there; it fell to Valorous Command's free attack that round)
+        self.assertEqual(s["risky_ends_50_this_round"], 1)
+        self.assertEqual(s["risky_ends_50_this_or_next"], 4)
+        self.assertEqual(s["risky_ends_50_this_round_died_this_round_share"], 1.0)
+
+
+class LossClass(unittest.TestCase):
+    """The class of a '[damage]' line on an own unit, from the event text. The lines are the records' own (h3a_s4
+    items 682-686, b3a_s4 577-579, b3a_s2 227-228, h3a_s5 328-329, h3p_s8 trail line 174); the round-5 engine's names
+    for a rider ('Rend of E3 (Auric Evenhand)', a bare 'Decaying' / 'Recoil') are agent_view.lua AB.damage_source's
+    shapes, put in place of the record's 'an effect' / 'its own Decaying'."""
+
+    class G:
+        def __init__(self, items, seat="player1"):
+            self.items = [
+                {"k": k, "text": t if k == "E" else "", "label": t if k == "A" else "", "round": 1} for k, t in items
+            ]
+            self.mine_seat = seat
+
+    RETALIATION = [
+        ("A", "attack E2 (Auric Evenhand) melee"),
+        (
+            "E",
+            "Red Brighthold Custodian vs Auric Evenhand (granted attack) — d20=11 + acc=2 = 13 vs def=13 → hit, "
+            "damage=4",
+        ),
+        ("E", "Blue Auric Evenhand retaliates vs Brighthold Custodian — d20=2 + acc=6 = 8 vs def=11 → graze, damage=3"),
+        ("E", "[Phasing] Brighthold Custodian prevents the graze damage (3 -> 0)."),
+    ]
+
+    def cls(self, items, card, src):
+        g = self.G(items + [("E", f"[damage] M5 ({card}) lost 3 health to {src}")])
+        return MG._damage_class(g, len(g.items) - 1, card, src)
+
+    def test_rider_of_an_attack_on_it(self):
+        # h3a_s4 M5: classed 'effect (no roll)' before; the damage rode the retaliation on it
+        self.assertEqual(self.cls(self.RETALIATION, "Brighthold Custodian", "an effect"), "attack rider")
+        g = self.G(self.RETALIATION + [("E", "[damage] M5 (Brighthold Custodian) lost 3 health to an effect")])
+        self.assertEqual(MG._killer(g, "M5", "Brighthold Custodian", 0, len(g.items) - 1)["how"], "attack rider")
+
+    def test_named_rider(self):
+        free = [
+            ("E", "[OPP] action_select_spell_target -> target E3 (Auric Evenhand) (for Valorous Command) {walk=1}"),
+            (
+                "E",
+                "Blue Auric Evenhand vs Epher, the Setting Sun (free attack) — d20=17 + acc=7 = 24 vs def=15 → hit, "
+                "damage=5",
+            ),
+        ]
+        card = "Epher, the Setting Sun"
+        self.assertEqual(self.cls(free, card, "an effect"), "attack rider")
+        self.assertEqual(self.cls(free, card, "Rend of E3 (Auric Evenhand)"), "attack rider")
+        # a unit named that did not make the attack: not its rider
+        self.assertEqual(self.cls(free, card, "Noxious Fumes of E4 (Revalis Penitent)"), "effect (no roll)")
+
+    def test_unnamed_after_its_own_attack(self):
+        # b3a_s4 M7 (a Last Wail attack): 'an effect' right after its own attack line
+        items = [
+            ("A", "attack E6 (Rogarth, the Breaker) melee"),
+            (
+                "E",
+                "Red Tragedy of the Wronged vs Rogarth, the Breaker (granted attack) — d20=3 + acc=3 = 6 vs def=14 → "
+                "graze, damage=2",
+            ),
+        ]
+        self.assertEqual(self.cls(items, "Tragedy of the Wronged", "an effect"), "attack rider")
+        # the same place with the unit's own skill named (Recoil): its own effect
+        self.assertEqual(self.cls(items, "Tragedy of the Wronged", "Recoil"), "own effect")
+
+    def test_own_skill_not_a_card_list(self):
+        act = [("A", "activate M4 (Revalis Penitent)")]
+        self.assertEqual(self.cls(act, "Revalis Penitent", "its own Decaying"), "own effect")
+        self.assertEqual(self.cls(act, "Revalis Penitent", "Decaying"), "own effect")
+        # an enemy's aura at the start of its activation is not its own
+        self.assertEqual(
+            self.cls(act, "Revalis Penitent", "Noxious Fumes of E4 (Revalis Penitent)"), "effect (no roll)"
+        )
+        self.assertEqual(self.cls(act, "Revalis Penitent", "a spell (Twin Flames)"), "spell (no roll)")
+        # an unnamed effect with nothing telling before it stays unknown
+        self.assertEqual(self.cls(act, "Revalis Penitent", "an effect"), "effect (no roll)")
+
+    def test_removal_by_a_cast_by_the_casters_side(self):
+        # the engine's raw line (the trail renders it 'Red (you) casts ...')
+        cast = [("E", "Red casts Deadly Bargain on Tragedy of the Wronged.")]
+        self.assertEqual(MG._killer(self.G(cast), "M1", "Tragedy of the Wronged", 0, 0)["how"], "own effect")
+        self.assertEqual(
+            MG._killer(self.G(cast, "player2"), "M1", "Tragedy of the Wronged", 0, 0)["how"], "spell (no roll)"
+        )
 
 
 class Units(unittest.TestCase):
@@ -237,6 +348,36 @@ class Units(unittest.TestCase):
             MG._kill("rest of this round: ... together kill 45%; their next activations: together kill 99%"), 99
         )
         self.assertIsNone(MG._kill("no enemy reach now"))
+
+    def test_kill_parts(self):
+        # verbatim view texts (h3p_s8 / b3a_s4 / h3a_s4 views)
+        both = (
+            "EXPOSURE M6: rest of this round: E3 ranged x1 (after a move) = 1 attack, mean 2.2 dmg on hp 7, together "
+            "kill 0%; their next activations there: E8 melee x1 (charge), E3 ranged x1 (after a move), E2 ranged x2, E6 "
+            "melee x1, E5 melee x2 = 7 attacks, mean 18.8 dmg on hp 7, together kill 100% (kill %: if every listed "
+            "enemy spends these attacks on it); its defeat: the enemy +5"
+        )
+        self.assertEqual(MG._kill_parts(both), {"this_round": 0, "next_round": 100, "this_or_next": 100})
+        same = (
+            "EXPOSURE M6: this round and their next activations: E8 ranged x1 (after a move), E2 ranged x2, E4 melee x1 "
+            "(charge) = 4 attacks, mean 14.2 dmg on hp 7, together kill 99% (kill %: if every listed enemy spends these "
+            "attacks on it); its defeat: the enemy +5"
+        )
+        self.assertEqual(MG._kill_parts(same), {"this_round": 99, "next_round": 99, "this_or_next": 99})
+        nxt = (
+            "EXPOSURE M1: their next activations there: E1 ranged x2 = 2 attacks, mean 5.9 dmg on hp 8, together kill "
+            "49% (kill %: if every listed enemy spends these attacks on it); its defeat: the enemy +7, you -10"
+        )
+        self.assertEqual(MG._kill_parts(nxt), {"this_round": 0, "next_round": 49, "this_or_next": 49})
+        cond = (
+            "EXPOSURE M6: rest of this round: E8 melee x1 (charge), E6 melee x1 (charge) = 2 attacks, mean 4.8 dmg on "
+            "hp 10, together kill 0%; with Liastrum Stride (seen played): E8 ranged x2 after its move, together kill "
+            "7%; their next activations there: E8 melee x1 (charge), E2 ranged x2, E6 melee x1 (charge) = 4 attacks, "
+            "mean 12.3 dmg on hp 10, together kill 93%; with Liastrum Stride (seen played): E8 ranged x2 after its "
+            "move, together kill 99%"
+        )
+        self.assertEqual(MG._kill_parts(cond), {"this_round": 7, "next_round": 99, "this_or_next": 99})
+        self.assertEqual(MG._kill_parts("no enemy reach now")["this_or_next"], None)
 
     def test_attack_line(self):
         m = MG.ATTACK_RE.match(

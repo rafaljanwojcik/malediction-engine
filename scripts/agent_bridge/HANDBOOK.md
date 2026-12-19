@@ -226,7 +226,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - Reaching 40 does not end the game until the round ends: victory is checked at the end of the End Phase, and
   mastery can still be lost in that round. A defeated unit gives the enemy mastery equal to its cost.
   Banishing a unit gives no mastery (Deadly Bargain banishes).
-- A defeated relic carrier gives the enemy its cost AND costs its owner 10; a new husk appears where it stood,
+- A defeated relic carrier gives the enemy its cost AND costs its owner up to 10; a husk appears where it stood,
   claimable at this end phase (rulebook, Losing Relics).
 - Claims are not a choice: at the end phase a unit within 1" (in line of effect) of a husk, not engaged, with no
   enemy within 1" of the husk and no relic of its own MUST claim (rulebook p16, FAQ p14). You choose only the

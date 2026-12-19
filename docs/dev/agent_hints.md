@@ -27,7 +27,8 @@ The strategy switch (the per-Seeker layer: the round card, the `handbook <seeker
 is **off by default** (owner decision, 2026-12-19: a 40-game Griza comparison showed that the per-Seeker hints and
 the guide / round card did not change the agent's play). Turn it on with `AGENT_BRIDGE_STRATEGY=1`,
 `cli.py serve --strategy` or `mcp_server.py --strategy`. The old switch (`AGENT_BRIDGE_NO_STRATEGY`, `--no-strategy`)
-is still accepted and changes nothing. `summary` says which layers ran (`layers`: `general_hints`, `seeker_layer`).
+is still accepted and changes nothing. `summary` says which layers ran (`layers`: `general_hints` and
+`general_hints_off`, `seeker_layer` (the switch on and the Seeker has an entry) and `seeker_hints`, `hints_off`).
 `audit_hints.py` and `capture_fixtures.py` turn the layer on for their own runs.
 
 Why each surviving hint sits in its group: `low_health`, `one_defeat_to_40`, `last_round_claims`, `lone_engager` are
@@ -51,6 +52,10 @@ unit and an enemy, a heal that triggers on-heal damage) that another Seeker's en
 - A fact that loses the game at the next End Phase (`DECISIVE_HINTS`: `one_defeat_to_40`'s own-loss side, the
   deploy prompt's included) is exempt from the round caps (the kind's 3 and its own); the two lines a reply and the
   game caps still hold. (h3p_s1: it came true in R6 after three risks had been shown, and was never seen.)
+- `one_defeat_to_40`'s standing fact gets worse when every unit's defeat reaches the win total where some did not, or
+  when a cheaper unit's does (the enemy at 30 with Griza's +10: said once; at 38, when a +3 unit's defeat ends it too:
+  said again). A fact for a unit being placed (`GAME_CAP_FREE`) spends no game cap; the summary counts it as
+  `one_defeat_to_40 (deploy)`. (Fix round 5, review s4 F1 / F5.)
 - A hint that raises an error shows nothing, is not run again that round and is counted (below).
 - A re-paired connector in the same game keeps the hints' state, caps and counts, whatever the Seeker and the switch.
 
@@ -170,6 +175,8 @@ either has nothing to see or is broken: `trigger_failures` tells which.
 
 - `me.best_shots` / `me.gains` rows (`skill`, `through`, `n`, `kill`, `kill_unabsorbed`, `absorbers`, `mean`,
   `worth`, `via`): `proxy_attack`'s attack in reach, with the figures BEST SHOTS itself shows (never recomputed).
+  `kill` is every defence together; `kill_unabsorbed` every one but Protection; `kill_nofist` every one but
+  Caldera's Fist.
 - `me.spirit_master` rows (`master`, `spirit`, `rim`, `loe`, `within`, `one_move`; the engine's own within-6"-with-
   line-of-effect verdict): `proxy_attack`'s line for a Spirit one move of its master away.
 - `engaged_with` on each unit row (the codes it is engaged with; absent when not engaged): `heal_burst` and
@@ -177,6 +184,9 @@ either has nothing to see or is broken: `trigger_failures` tells which.
   "engaged by distance".
 - The `defeat` words of each unit row (who its defeat feeds): a unit the seat only controls (Entrap the Mind) is
   never "your" ally or loss in any hint.
+- A relic carrier's loss in those words is floored at 0 ("you -3 (10, never below 0)"): `pact_line` floors both
+  carriers' losses at the owner's mastery in the engine's order (the ally's defeat first, then the enemy's, which
+  so loses at most its mastery plus what the ally's defeat gave it).
 
 ## Measured
 
@@ -192,3 +202,10 @@ From the audit's per-game rates, a full game carries about 12 hint lines (risks 
 this matchup). The two recorded games of the goldens (other Seekers, general group only): 74 of 726 replies changed
 against the replies before any hint (lone_engager 57 lines, LOW HEALTH 12, plus the EVENTS round span and 4 CARRIERS
 lines shown again for a moved husk spot).
+
+## Notes
+
+- Not a fault (fix round 5, review s4 D9; b3p_s5 decisions #30 and #67): a bare option number answered the
+  `action_use_spelleater` prompt when the agent had been shown it (#30, its own reply), and was refused at #67 because
+  the same plan's step 1 opened that prompt unseen; the numbers of an unseen menu are not known (option 1 was Somber
+  Surrender at #30, Deadly Bargain at #67), and the stop names the label to use.

@@ -4721,19 +4721,10 @@ function Actions.begin_sub_activation(unit_id, ap_budget, opts)
     end
     -- Save current activation
     Actions._saved_activation = State.current_activation
-    -- S272 (triage #10): Protection's "Once per activation" counts across the
-    -- sub-activation. Last Wail is "an action", not an activation, and the July
-    -- FAQ's ENTRAP THE MIND erratum: "the spell does not create a separate
-    -- activation". So the sub-activation SHARES the outer record's
-    -- protection_uses table (the same table, both ways); with no outer
-    -- activation it starts its own, as before.
-    local outer = Actions._saved_activation
-    local protection_uses = {}
-    if type(outer) == "table" then
-        outer.protection_uses = outer.protection_uses or {}
-        protection_uses = outer.protection_uses
-    end
-    -- Create new sub-activation
+    -- Create new sub-activation. It is a fresh activation record, as for
+    -- skill_usage: Protection's uses start again too (docs/decisions.md, the
+    -- Stone's Dominance latches; whether Last Wail should share the outer
+    -- activation's Protection count is an open question for the owner).
     State.current_activation = {
         unit_id = unit_id,
         ap = ap_budget,
@@ -4755,7 +4746,7 @@ function Actions.begin_sub_activation(unit_id, ap_budget, opts)
         skill_usage = {},
         spell_focus_active = false,
         channels_played_from_hand = 0,
-        protection_uses = protection_uses,
+        protection_uses = {},
         fang_used = false,
         spelleater_used = false,
         everkeep_used = false,

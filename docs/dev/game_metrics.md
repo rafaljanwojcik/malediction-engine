@@ -46,7 +46,7 @@ Every change of either side's mastery between two consecutive structured views i
 | `husk_reclaim` | the same at a husk that appeared later (a defeated carrier's), by the husks newly `used` in the later view |
 | `unit_defeat` / `seeker_defeat` | a unit in the earlier view and not in the later one: the gain is the `defeat: you/enemy +N` text the view gave that unit (the unit's worth; a Seeker by card name) |
 | `carrier_lost` | the `, you/enemy -10` part of the same text (the relic carrier's owner) |
-| `banished (no mastery)` | a gone unit named by `[banished] ...: Red/Blue banishes <card> from the table`; worth 0. A banished carrier's -10 is booked only when the owner's mastery shows it: the engine of the earlier runs took it (plan_pol_s5, base_pol_s3), the run-3 engine did not (h3p_s8) |
+| `banished (no mastery)` | a gone unit named by `[banished] ...: Red/Blue banishes <card> from the table`; worth 0. A banished carrier's -10 is booked only when the owner's mastery shows it: taken in plan_pol_s5 and base_pol_s3 (the carrier left a husk); none in h3p_s8, because there the Deadly Bargain deployed a Spirit (M7) in the carrier's place, which equips the relic (the card's text), so no -10 was due. Not evidence of an engine difference |
 | `other` | what is left of the interval's change |
 
 **Reconciliation**: the named causes plus the starting mastery must equal the final score from the GAME OVER line,
@@ -70,23 +70,47 @@ One row per own unit defeated (`losses`; a banished unit is a row with `banished
 - **round, unit, card, worth** (to the enemy), **carrier**, **Seeker**;
 - **killed_by** / **killer**: the last event before its removal that hurt or removed it: `attack` (`<side> X vs
   <card> — ... damage=N`, qualifiers such as `(free attack)`, `(Fang of the Damned)` kept in `killer`), `retaliation
-  (free)` (`retaliates vs`), `free hit` (`free-hits`), `spell (no roll)` (`[damage] Mx ... lost N health to a spell`),
-  `effect (no roll)` (another `[damage]` source), `own effect` (Pact of Demise, Somber Surrender, Soul Sacrifice, Fang
-  of the Damned). `hurt_in_killing_activation` lists every hurt in that activation in order. The search runs from the
+  (free)` (`retaliates vs`), `free hit` (`free-hits`), or a `[damage] Mx ... lost N health to <source>` line, classed
+  from the event text alone (no card list):
+  - `spell (no roll)`: the source is `a spell (...)`;
+  - `attack rider`: damage an attack carried beyond its own line (Rend, Devastate; the older engine printed such a
+    rider as `an effect`): the nearest attack line before it in the same reply has this unit as its target (by the
+    unit the source names, when it names one), or, for an unnamed `an effect`, this unit as its attacker;
+  - `own effect`: the source is the unit or its own side's: `its own ...`, a named own unit (`... of Mx (...)`), a
+    bare skill or relic name (`Decaying`, `Recoil`, `Fang of the Damned`) in the unit's own attack or activation or
+    right after its own side's cast;
+  - `effect (no roll)`: any other source (an enemy unit's aura such as `Noxious Fumes of Ex (...)`, a Death Throes,
+    an effect after an enemy cast, an unnamed effect with nothing telling before it).
+  A cast that removes the unit with no damage (`Red|Blue casts <spell> on <targets>.`, the unit's code in the
+  `[spell]` line before it, no later damage or heal line for it that round) is `own effect` for its own side's cast
+  (Pact of Demise; a banished unit is its own `banished` row, not classed) and `spell (no roll)` for the enemy's; a cost paid in
+  health instead of echo (`[<card>] X takes N damage instead of N echo`) is `own effect`. `hurt_in_killing_activation`
+  lists every hurt in that activation in order. The search runs from the
   last view that showed the unit alive to the end of the reply that carried its last `defeated` alarm; a Last Wail
   unit stays on the board at 0 health until it acts, and an attack shown before a reaction window lands after it;
 - **hp_when_killing_activation_began**: the unit's health in the view just before the activation that killed it
   (an enemy activation's `[OPP] Ex (...)` header, or the own `activate` answer); when damage behind a reaction window
   landed after that view, the first view after the start is used if nothing touched the unit in between;
-- **risk_at_last_view_before**: the highest `together kill N%` in that view's exposure text for the unit (0: no
-  exposure entry, i.e. no enemy reach shown);
-- **risk_where_left**: the kill risk the view gave the unit where it ended its own last activation before the death
-  (see D4 for how).
+- **risk_at_last_view_before_{this_round, next_round, this_or_next}**: the view's kill figure for the unit in that
+  view's exposure text, by half (0: no exposure entry, i.e. no enemy reach shown). The text has two halves: `rest of
+  this round: ...` (the enemy activations left this round) and `their next activations there: ...` (next round), each
+  followed by its conditional figures (`with Liastrum Stride (seen played): ...`); when the two are the same the view
+  writes one part, `this round and their next activations: ...`, which counts for both. `this_round` is the highest
+  `together kill N%` of the first half (0 when the text has none: no enemy attack left this round), `next_round` of the
+  second, `this_or_next` of all (the single figure of the earlier versions);
+- **risk_where_left_{this_round, next_round, this_or_next}**: the same three for where it ended its own last
+  activation before the death (see D4 for how). `losses_flagged_50_this_round` / `_this_or_next` count losses whose
+  figure there was 50% or more.
 
 Blind spots: an attack line names the target's card, not its code; with two own units of one card the code comes from
 the bot's answer next to it (`-> attack M6`) or the reaction window's `stakes.unit`, and `name_shared` marks the row.
 In run 3 one of 142 losses (13 banishes aside) found no event (a unit removed inside Last Wail's grant). The exposure figure counts
-attacks, not the enemy's spells: a unit killed by Liastrum Discharge from across the board can show risk 0.
+attacks, not the enemy's spells: a unit killed by Liastrum Discharge from across the board can show risk 0. The
+`[damage]` classes read the event text, not an engine log: an unnamed `an effect` (records before fix round 5) is an
+`attack rider` only by its place right after an attack the unit was in, and could be another effect landing then; a
+bare name is `own effect` by its place in the own reply, so an enemy effect with a bare name landing in the own
+activation with no enemy line before it would be counted as own (none seen in run 3). In run 3 the two losses classed
+`effect (no roll)` before (b3a_s4 M7, h3a_s4 M5) are `attack rider`.
 
 ## D. Per-situation rows
 
@@ -109,11 +133,16 @@ Each is a list of rows (game, round, unit, what the view showed, what was done, 
 4. **Activation ended at kill risk >= 50%** (`risky_ends`): the risk at the unit's end spot: if it moved, a figure shown
    for exactly that spot (the trail's move-plan line `Mx at (x,z): ... together kill N%`, a `STOPPED` warning's
    `EXPOSURE Mx at (x,z)`, a `toward` reply), else a view read after its last move; if it did not move, the last view
-   before its `end activation`. `died`: a `Mx defeated` alarm, or a view without it, before its next activation.
-   `risky_ends_cover` says how many activations had a figure at all (run 3: 65-96% a game, 81% on average); the others
-   are not rows.
+   before its `end activation`. Each row carries the figure by half (`risk_this_round`, `risk_next_round`,
+   `risk_this_or_next`, as in C); a row is listed when either half is 50% or more. `died`: a `Mx defeated` alarm, or a
+   view without it, before its next activation (which can be next round); `died_this_round`: the same before the
+   round ends. Scalars: `risky_ends_50_this_round` (and `_per_round`, `_died_this_round_share`): the rest-of-this-round
+   figure at 50% or more, the choice made against the enemy activations still to come; `risky_ends_50_next_round`;
+   `risky_ends_50_this_or_next` (and `_per_round`, `_died_share`): either half, the single figure of the earlier
+   versions. In run 3, 130 of the 260 either-half rows reached 50% this round. `risky_ends_cover` says how many
+   activations had a figure at all (run 3: 65-96% a game, 81% on average); the others are not rows.
 5. **Seeker at half health or less ending in reach** (`seeker_low_exposed`): the same end-of-activation figure for the
-   own Seeker, its hp at most half its max, risk > 0; `died` as above.
+   own Seeker, its hp at most half its max, risk > 0 in either half; `died` as above.
 
 ## E. Mechanical misplays
 
@@ -122,7 +151,8 @@ Each is a list of rows (game, round, unit, what the view showed, what was done, 
   kill x worth the last view gave that unit (BEST SHOTS / GAINS); usually 0, since most such attacks had kill 0%.
   Claims are not included: a claim is a move to claim range, never a menu option.
 - **Warning overridden** (`overrides`): a step the bridge stopped on (`STOPPED at step N ('<step>')`) with an
-  EXPOSURE kill figure >= 50% or `LETHAL`, resent by the next act as `<step>!`. `died`: the named unit died during that
+  EXPOSURE kill figure >= 50% (either half: the warning's own figure, not split) or `LETHAL`, resent by the next act
+  as `<step>!`. `died`: the named unit died during that
   activation or before its next. A `!` sent without a preceding warning is not counted.
 - **A husk left for the enemy in the last round** (`last_round_husks`): an own carrier defeated in the last round
   played (it leaves a husk); `enemy_reclaimed_that_round`; cost = its worth + 10 + 10 if re-claimed.

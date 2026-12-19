@@ -508,27 +508,24 @@ describe("S272 C: coordinator items", function()
         assert.truthy(tostring(row.text):find("YOUR SEEKER, from your Seeker zone", 1, true), tostring(row.text))
     end)
 
-    it(
-        "C3. Protection used up in the activation now (shared by a Last Wail action) is said, and not counted",
-        function()
-            card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
-            card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
-            card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
-            activate("a")
-            local AV = view("player1")
-            local r0 = row_of(AV, "a", "e")
-            assert.is_table(r0.absorbers, "PRECONDITION: the Shieldmage absorbs")
-            State.current_activation.protection_uses = { s = 1 }
-            AV = view("player1")
-            local r = row_of(AV, "a", "e")
-            assert.is_nil(r.absorbers, AV.json(r))
-            local said = false
-            for _, m in ipairs(AV.damage_mods("e", "a")) do
-                said = said or tostring(m.note):find("used up in the activation now", 1, true) ~= nil
-            end
-            assert.is_true(said)
+    it("C3. Protection used up in the activation now is said, and not counted", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("e", "player2", { 1.6, 1, 0 }, MASHR, 4)
+        card_unit("s", "player2", { 2.6, 1, 1.4 }, SHIELDMAGE)
+        activate("a")
+        local AV = view("player1")
+        local r0 = row_of(AV, "a", "e")
+        assert.is_table(r0.absorbers, "PRECONDITION: the Shieldmage absorbs")
+        State.current_activation.protection_uses = { s = 1 }
+        AV = view("player1")
+        local r = row_of(AV, "a", "e")
+        assert.is_nil(r.absorbers, AV.json(r))
+        local said = false
+        for _, m in ipairs(AV.damage_mods("e", "a")) do
+            said = said or tostring(m.note):find("used up in the activation now", 1, true) ~= nil
         end
-    )
+        assert.is_true(said)
+    end)
 end)
 
 -- =========================================================================

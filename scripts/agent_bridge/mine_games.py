@@ -148,9 +148,59 @@ EXPO_AT_RE = re.compile(r"(?:EXPOSURE )?(M\d+) at \((-?\d+(?:\.\d+)?),(-?\d+(?:\
 
 
 def _kill(text: str | None) -> int | None:
-    """The highest 'together kill N%' in an exposure text (None: no figure in it)."""
+    """The highest 'together kill N%' in an exposure text, either half (None: no figure in it). See _kill_parts."""
     ks = [int(k) for k in KILL_RE.findall(text or "")]
     return max(ks) if ks else None
+
+
+# An exposure text has up to two halves, each followed by its conditional figures ('with Liastrum Stride (seen
+# played): ...'): 'rest of this round: ...' (the enemy activations left this round) and 'their next activations
+# there: ...' (the enemy's next activations, next round). When the two are the same, the view writes one part:
+# 'this round and their next activations: ...'.
+HALF_RE = re.compile(
+    r"(this round and their next activations|rest of this round|their next activations there)|together kill (\d+)%"
+)
+HALF_OF = {
+    "this round and their next activations": "both",
+    "rest of this round": "this",
+    "their next activations there": "next",
+}
+
+
+def _kill_parts(text: str | None) -> dict:
+    """The kill figures of an exposure text split by half: `this_round` (the rest of this round), `next_round` (their
+    next activations) and `this_or_next` (the highest of all, what _kill gives). A half the text does not list has no
+    enemy attack in it: 0. A figure before any half label (no record seen so) counts for both. All None when the text
+    has no figure."""
+    this, nxt = [], []
+    half = "both"
+    for m in HALF_RE.finditer(text or ""):
+        if m.group(1):
+            half = HALF_OF[m.group(1)]
+            continue
+        k = int(m.group(2))
+        if half in ("this", "both"):
+            this.append(k)
+        if half in ("next", "both"):
+            nxt.append(k)
+    if not this and not nxt:
+        return {"this_round": None, "next_round": None, "this_or_next": None}
+    return {"this_round": max(this, default=0), "next_round": max(nxt, default=0), "this_or_next": max(this + nxt)}
+
+
+RISK_KEYS = ("this_round", "next_round", "this_or_next")
+
+
+def _risk_fields(prefix: str, parts: dict | None) -> dict:
+    """{prefix_this_round, prefix_next_round, prefix_this_or_next} from _kill_parts (None: no figure known)."""
+    parts = parts or {}
+    return {f"{prefix}_{k}": parts.get(k) for k in RISK_KEYS}
+
+
+def _view_parts(uu: dict | None) -> dict:
+    """A view's unit entry: its exposure's parts; a unit with no exposure entry has no enemy reach shown (0)."""
+    p = _kill_parts(((uu or {}).get("exposure") or {}).get("text"))
+    return {k: (v or 0) for k, v in p.items()}
 
 
 def _side_of(color: str, mine_seat: str) -> str:
@@ -535,8 +585,8 @@ def activations(g: Game) -> list:
 
 
 def _exposures(g: Game) -> list:
-    """Every exposure figure shown for a unit at a spot: (round, unit, x, z, kill %) from the trail's move plans and
-    warnings ('Mx at (x,z): ... together kill N%') and from `toward` replies."""
+    """Every exposure figure shown for a unit at a spot: (round, unit, x, z, _kill_parts) from the trail's move plans
+    and warnings ('Mx at (x,z): ... together kill N%') and from `toward` replies."""
     out = []
     rnd = 1
     for t in g.trail:
@@ -545,45 +595,49 @@ def _exposures(g: Game) -> list:
         if m:
             rnd = int(m.group(1))
         for mm in EXPO_AT_RE.finditer(txt):
-            k = _kill(mm.group(4))
-            if k is not None:
-                out.append((rnd, mm.group(1), float(mm.group(2)), float(mm.group(3)), k))
+            p = _kill_parts(mm.group(4))
+            if p["this_or_next"] is not None:
+                out.append((rnd, mm.group(1), float(mm.group(2)), float(mm.group(3)), p))
     for idx, unit, x, z, text in g.toward:
-        k = _kill(text)
-        if k is not None and x is not None:
-            out.append((g.items[idx - 1]["round"] if idx else 1, unit, float(x), float(z), k))
+        p = _kill_parts(text)
+        if p["this_or_next"] is not None and x is not None:
+            out.append((g.items[idx - 1]["round"] if idx else 1, unit, float(x), float(z), p))
     return out
 
 
 def end_exposure(g: Game, act: dict, expo: list) -> dict:
-    """The kill risk the view gave the unit where it ended the activation, and where it came from."""
+    """The kill risk the view gave the unit where it ended the activation, by half (`risk_this_round`,
+    `risk_next_round`, `risk_this_or_next`: _kill_parts), and where it came from."""
     u = act["unit"]
+    none = dict(_risk_fields("risk", None), source=None)
     if act["moves"]:
         _i, x, z = act["moves"][-1]
         if x is None:
-            return {"risk": None, "source": None}
+            return none
         hits = [
-            k
-            for (r, uu, xx, zz, k) in expo
+            p
+            for (r, uu, xx, zz, p) in expo
             if uu == u and r == act["round"] and abs(xx - x) < 0.15 and abs(zz - z) < 0.15
         ]
         if hits:
-            return {"risk": hits[-1], "source": "figure at the landing spot (move plan / warning / toward)"}
+            return dict(
+                _risk_fields("risk", hits[-1]), source="figure at the landing spot (move plan / warning / toward)"
+            )
         # a view read after the last move and before the end shows the unit where it stands
         lv = g.last_view_before(act["end"] or act["start"])
         if lv is not None and lv > act["moves"][-1][0]:
             uu = g.units(g.view(lv)).get(u)
             if uu is not None:
-                return {"risk": _kill((uu.get("exposure") or {}).get("text")) or 0, "source": "view after the move"}
-        return {"risk": None, "source": None}
+                return dict(_risk_fields("risk", _view_parts(uu)), source="view after the move")
+        return none
     lv = g.last_view_before(act["end"] or act["start"])
     if lv is None:
-        return {"risk": None, "source": None}
+        return none
     uu = g.units(g.view(lv)).get(u)
     if uu is None:
-        return {"risk": None, "source": None}
+        return none
     # a unit with no exposure entry in a view has no enemy reach shown (EXPOSURE: 'no enemy reach now')
-    return {"risk": _kill((uu.get("exposure") or {}).get("text")) or 0, "source": "view (it did not move)"}
+    return dict(_risk_fields("risk", _view_parts(uu)), source="view (it did not move)")
 
 
 def _defeat_index(g: Game, unit: str, after: int) -> int | None:
@@ -595,11 +649,15 @@ def _defeat_index(g: Game, unit: str, after: int) -> int | None:
     return None
 
 
-def _died_before_next_activation(g: Game, act: dict, acts: list, during: bool = False) -> bool:
+def _died_before_next_activation(
+    g: Game, act: dict, acts: list, during: bool = False, this_round: bool = False
+) -> bool:
     """The unit's 'defeated' alarm, or a view without it, after the activation's end (`during`: from its start) and
-    before its next activation (the record's end if none)."""
+    before its next activation (the record's end if none); `this_round`: also before the next round's first item."""
     nxt = next((a for a in acts if a["unit"] == act["unit"] and a["start"] > act["start"]), None)
     lim = nxt["start"] if nxt else len(g.items)
+    if this_round:
+        lim = min(lim, next((i for i in range(act["start"], len(g.items)) if g.items[i]["round"] > act["round"]), lim))
     frm = act["start"] if during else (act["end"] or act["start"])
     d = _defeat_index(g, act["unit"], frm)
     if d is not None and d < lim:
@@ -641,37 +699,117 @@ def _attack_code(g: Game, k: int) -> str | None:
     return None
 
 
+# the engine's plain cast line ('Red casts Pact of Demise on Tragedy of Greed, Spellbound Gargoyle.'; the '[spell]'
+# line before it carries the codes)
+PLAIN_CAST_RE = re.compile(r"^(Red|Blue)(?: \((?:you|enemy)\))? casts (.+?) on (.+?)\.?$")
+# a cost paid in health instead of echo ('[Soul Sacrifice] Griza, Lingering Wound takes 3 damage instead of 3 echo
+# for Twin Flames.'): the payer's own side's effect, whatever card allows it
+PAID_RE = re.compile(r"^\[([^\]]+)\] (.+?) takes (\d+) damage instead of (\d+) echo")
+# a damage source naming the unit it comes from ('Rend of E2 (Auric Evenhand)', 'Noxious Fumes of M4 (Revalis
+# Penitent)', 'Death Throes of E3 (...)'; agent_view.lua AB.damage_source)
+SRC_UNIT_RE = re.compile(r"\b(?:of|by) (M|E)\d+ \((.+?)\)")
+
+
+def _damage_class(g: Game, k: int, card: str, src: str) -> str:
+    """What dealt a '[damage] Mx (card) lost N health to <src>' line (an own unit), from the event text alone:
+
+    - 'spell (no roll)': `a spell (...)`;
+    - 'own effect': the source is the unit itself or one of its side's (`its own ...`, a named own unit `of Mx`, a
+      bare skill name such as `Decaying` / `Recoil` / `Fang of the Damned` in the unit's own attack or activation, or
+      an effect right after its own side's cast);
+    - 'attack rider': damage an attack on it carries beyond the attack line's own (Rend, Devastate, a rider the older
+      engine printed as `an effect`): the nearest attack line before it in the same reply has this unit as its target
+      (and is by the named unit, when the source names one), or, for an unnamed `an effect`, this unit as attacker;
+    - 'effect (no roll)': any other source (an enemy unit's aura such as Noxious Fumes, Death Throes, an enemy cast).
+    """
+    if src.startswith("a spell"):
+        return "spell (no roll)"
+    if src.startswith("its own"):
+        return "own effect"
+    own = "Red" if g.mine_seat == "player1" else "Blue"
+    su = SRC_UNIT_RE.search(src)
+    if su and su.group(1) == "M":
+        return "own effect"
+    unnamed = src == "an effect"
+    # the nearest telling event before it in the same reply (the run of event items it belongs to)
+    j = k - 1
+    while j >= 0 and g.items[j]["k"] == "E":
+        t = g.items[j]["text"]
+        m = ATTACK_RE.match(t)
+        if m:
+            if m.group(4) == card and (su is None or su.group(2) == m.group(2)):
+                return "attack rider"
+            if su is None and m.group(2) == card and m.group(1) == own:
+                return "attack rider" if unnamed else "own effect"
+            return "effect (no roll)"
+        if HEADER_RE.match(t):
+            return "effect (no roll)"
+        m = CAST_RE.match(t) or PLAIN_CAST_RE.match(t)
+        if m and su is None and not unnamed:
+            colour = m.group(2) if m.re is CAST_RE else m.group(1)
+            return "own effect" if colour == own else "effect (no roll)"
+        j -= 1
+    # the start of the reply: a bare name in the reply to the own answer (its activation, its relic use)
+    if su is None and not unnamed and j >= 0 and g.items[j]["k"] == "A":
+        return "own effect"
+    return "effect (no roll)"
+
+
+def _cast_removes(g: Game, k: int, unit: str, card: str) -> bool:
+    """The plain cast line at item k names the unit (by its code in the '[spell]' line just before it when there is
+    one, else by its card) and is a removal: no later event that round damages or heals the unit (a damage spell
+    prints its '[damage]' line, sometimes after a reaction window; a heal its '[heal]' line; a cast that defeats
+    outright prints neither)."""
+    m = PLAIN_CAST_RE.match(g.items[k]["text"])
+    if not m:
+        return False
+    prev = g.items[k - 1] if k > 0 else None
+    if prev and prev["k"] == "E" and CAST_RE.match(prev["text"]) and " on " in prev["text"]:
+        if f"{unit} (" not in prev["text"]:
+            return False
+    elif card not in m.group(3):
+        return False
+    rnd = g.items[k]["round"]
+    for j in range(k + 1, len(g.items)):
+        it = g.items[j]
+        if it["round"] != rnd:
+            break
+        if it["k"] != "E":
+            continue
+        d = DMG_RE.match(it["text"])
+        if (d and d.group(1) == unit) or it["text"].startswith(f"[heal] {unit} "):
+            return False
+    return True
+
+
 def _killer(g: Game, unit: str, card: str, lo: int, hi: int, removal_only: bool = False) -> dict:
     """The last event in items lo..hi that hurt or removed the unit (`removal_only`: an effect that defeats outright,
-    with no damage)."""
+    with no damage: a cast naming it, the caster's side deciding own / enemy)."""
     own = "Red" if g.mine_seat == "player1" else "Blue"
     for k in range(hi, lo - 1, -1):
         it = g.items[k]
         if it["k"] != "E":
             continue
         t = it["text"]
-        if t.startswith(f"{own} casts Pact of Demise on ") and card in t:
-            return {"how": "own effect", "by": "Pact of Demise", "item": k}
+        m = PLAIN_CAST_RE.match(t)
+        if m and _cast_removes(g, k, unit, card):
+            if m.group(1) == own:
+                return {"how": "own effect", "by": m.group(2), "item": k}
+            return {"how": "spell (no roll)", "by": f"a spell ({m.group(2)})", "item": k}
         if removal_only:
             continue
         m = DMG_RE.match(t)
         if m and m.group(1) == unit:
             src = m.group(4)
-            if src.startswith("a spell"):
-                return {"how": "spell (no roll)", "by": src, "item": k}
-            if "its own" in src or src.startswith("Fang of the Damned"):
-                return {"how": "own effect", "by": src, "item": k}
-            return {"how": "effect (no roll)", "by": src, "item": k}
+            return {"how": _damage_class(g, k, card, src), "by": src, "item": k}
         m = ATTACK_RE.match(t)
         if m and m.group(4) == card and _attack_code(g, k) in (None, unit):
             kind = {"vs": "attack", "retaliates vs": "retaliation (free)", "free-hits": "free hit"}[m.group(3)]
             by = f"{m.group(1)} {m.group(2)}" + (f" ({m.group(5)})" if m.group(5) else "")
             return {"how": kind, "by": by, "item": k}
-        m = SOUL_RE.match(t)
-        if m and m.group(1) == card:
-            return {"how": "own effect", "by": "Soul Sacrifice", "item": k}
-        if t.startswith(f"{own} casts Somber Surrender on " + card):
-            return {"how": "own effect", "by": "Somber Surrender", "item": k}
+        m = PAID_RE.match(t)
+        if m and m.group(2) == card:
+            return {"how": "own effect", "by": m.group(1), "item": k}
     return {"how": "not found in the events", "by": None, "item": None}
 
 
@@ -688,7 +826,8 @@ def _touches(it: dict, unit: str, card: str) -> bool:
         return True
     if " casts " in t and (f"{unit} (" in t or card in t):  # a spell on it: its damage line can come later
         return True
-    return t.startswith(f"[heal] {unit} ") or (("Pact of Demise" in t or "Soul Sacrifice" in t) and card in t)
+    m = PAID_RE.match(t)
+    return t.startswith(f"[heal] {unit} ") or bool(m and m.group(2) == card)
 
 
 def _activation_start(g: Game, kill_item: int, lo: int) -> int | None:
@@ -767,7 +906,7 @@ def losses(g: Game, led: dict, acts: list, expo: list) -> list:
         if lv is not None:
             uu = g.units(g.view(lv)).get(d["unit"])
             hp = uu.get("hp")
-            risk = _kill((uu.get("exposure") or {}).get("text")) or 0
+            risk = _view_parts(uu)
         # every hurt in the killing activation, in order (the killing blow is the last)
         hurt = []
         if kil.get("item") is not None:
@@ -776,25 +915,24 @@ def losses(g: Game, led: dict, acts: list, expo: list) -> list:
                 if h["item"] is not None:
                     hurt.append(h["how"])
         own_acts = [a for a in acts if a["unit"] == d["unit"] and a["start"] < start]
-        left = end_exposure(g, own_acts[-1], expo) if own_acts else {"risk": None, "source": None}
+        left = end_exposure(g, own_acts[-1], expo) if own_acts else _risk_fields("risk", None)
         names = [u.get("card") for u in (g.units(g.view(d["last_view"])).values()) if u.get("mine")]
-        out.append(
-            {
-                "round": d["round"],
-                "unit": d["unit"],
-                "card": d["card"],
-                "worth": d.get("worth"),
-                "carrier": d.get("carrier"),
-                "seeker": d.get("seeker"),
-                "killed_by": kil["how"],
-                "killer": kil["by"],
-                "hurt_in_killing_activation": hurt,
-                "hp_when_killing_activation_began": hp,
-                "risk_at_last_view_before": risk,
-                "risk_where_left": left["risk"],
-                "name_shared": names.count(d["card"]) > 1,
-            }
-        )
+        row = {
+            "round": d["round"],
+            "unit": d["unit"],
+            "card": d["card"],
+            "worth": d.get("worth"),
+            "carrier": d.get("carrier"),
+            "seeker": d.get("seeker"),
+            "killed_by": kil["how"],
+            "killer": kil["by"],
+            "hurt_in_killing_activation": hurt,
+            "hp_when_killing_activation_began": hp,
+        }
+        row.update(_risk_fields("risk_at_last_view_before", risk))
+        row.update({f"risk_where_left_{k}": left[f"risk_{k}"] for k in RISK_KEYS})
+        row["name_shared"] = names.count(d["card"]) > 1
+        out.append(row)
     return out
 
 
@@ -959,25 +1097,34 @@ def spirit_master(g: Game, acts: list) -> list | None:
 
 
 def risky_ends(g: Game, acts: list, expo: list) -> tuple:
-    """(a) each own activation that ended where the view gave the unit a kill risk >= 50%; (b) the Seeker at half
-    health or less ending an activation where an enemy can reach it (risk shown > 0). What followed: died before its
-    next activation."""
+    """(a) each own activation that ended where the view gave the unit a kill risk >= 50% in either half of its
+    exposure (each row carries the three figures: `risk_this_round`, `risk_next_round`, `risk_this_or_next`; the
+    scalars count each); (b) the Seeker at half health or less ending an activation where an enemy can reach it (risk
+    shown > 0, either half). What followed: died before its next activation (which can be next round)."""
     seeker = g.seeker_card("me")
     risky, seek, cover = [], [], [0, 0]
     for a in acts:
         ex = end_exposure(g, a, expo)
         cover[0] += 1
-        if ex["risk"] is None:
+        if ex["risk_this_or_next"] is None:
             continue
         cover[1] += 1
         lv = g.last_view_before(a["end"] or a["start"])
         uu = g.units(g.view(lv)).get(a["unit"]) if lv is not None else None
         died = _died_before_next_activation(g, a, acts)
-        row = {"round": a["round"], "unit": a["unit"], "risk": ex["risk"], "source": ex["source"], "died": died}
-        if ex["risk"] >= 50:
+        row = {"round": a["round"], "unit": a["unit"]}
+        row.update({f"risk_{k}": ex[f"risk_{k}"] for k in RISK_KEYS})
+        row.update(
+            {
+                "source": ex["source"],
+                "died": died,
+                "died_this_round": _died_before_next_activation(g, a, acts, False, True),
+            }
+        )
+        if ex["risk_this_or_next"] >= 50:
             risky.append(row)
         low = uu and uu.get("card") == seeker and uu.get("hp") is not None and uu.get("max_hp")
-        if low and uu["hp"] * 2 <= uu["max_hp"] and ex["risk"] > 0:
+        if low and uu["hp"] * 2 <= uu["max_hp"] and ex["risk_this_or_next"] > 0:
             seek.append(dict(row, hp=uu["hp"], max_hp=uu["max_hp"]))
     return risky, seek, {"activations": cover[0], "with_a_figure": cover[1]}
 
@@ -1231,6 +1378,8 @@ def scalars(m: dict) -> dict:
     cc_known = [c for c in cc if c["claimed_by_me"] is not None]
     # a kill the unit could still choose: it activated after the view and the target was still there
     kc_open = [x for x in kc if x["activated"] and not x["target_gone_first"]]
+    r_this = [x for x in m["risky_ends"] if x["risk_this_round"] >= 50]
+    r_next = [x for x in m["risky_ends"] if x["risk_next_round"] >= 50]
     s = {
         "win": (1 if th.get("result") == "win" else 0) if th.get("result") else None,
         "final_margin": th.get("final_margin"),
@@ -1255,7 +1404,8 @@ def scalars(m: dict) -> dict:
         "own_carriers_lost": sum(1 for x in ls if x["carrier"]),
         "own_seeker_defeats": sum(1 for x in ls if x["seeker"]),
         "mastery_given_by_losses": sum((x["worth"] or 0) + (10 if x["carrier"] else 0) for x in ls),
-        "losses_flagged_50": sum(1 for x in ls if (x["risk_where_left"] or 0) >= 50),
+        "losses_flagged_50_this_round": sum(1 for x in ls if (x["risk_where_left_this_round"] or 0) >= 50),
+        "losses_flagged_50_this_or_next": sum(1 for x in ls if (x["risk_where_left_this_or_next"] or 0) >= 50),
         "losses_to_no_roll": sum(1 for x in ls if x["killed_by"] in ("spell (no roll)", "effect (no roll)")),
         "kill80_shown": len(kc_open),
         "kill80_taken_share": _rate(sum(x["taken"] for x in kc_open), len(kc_open)),
@@ -1266,9 +1416,13 @@ def scalars(m: dict) -> dict:
         "claim_reachable_claimed_share": _rate(sum(bool(x["claimed_by_me"]) for x in cc_known), len(cc_known)),
         "spirit_master_shown": len(sm) if sm is not None else None,
         "spirit_master_taken_share": _rate(sum(x["taken"] for x in sm), len(sm)) if sm is not None else None,
-        "risky_ends_50": len(m["risky_ends"]),
-        "risky_ends_50_per_round": _rate(len(m["risky_ends"]), rounds),
-        "risky_ends_died_share": _rate(sum(x["died"] for x in m["risky_ends"]), len(m["risky_ends"])),
+        "risky_ends_50_this_round": len(r_this),
+        "risky_ends_50_this_round_per_round": _rate(len(r_this), rounds),
+        "risky_ends_50_this_round_died_this_round_share": _rate(sum(x["died_this_round"] for x in r_this), len(r_this)),
+        "risky_ends_50_next_round": len(r_next),
+        "risky_ends_50_this_or_next": len(m["risky_ends"]),
+        "risky_ends_50_this_or_next_per_round": _rate(len(m["risky_ends"]), rounds),
+        "risky_ends_50_this_or_next_died_share": _rate(sum(x["died"] for x in m["risky_ends"]), len(m["risky_ends"])),
         "seeker_low_exposed": len(m["seeker_low_exposed"]),
         "overrides_50": len(m["overrides"]),
         "overrides_then_died": sum(1 for x in m["overrides"] if x["died"]),
@@ -1408,7 +1562,10 @@ def summary_md(games: list) -> str:
             c["Spirit Master shown"] += 1
             c["... used in that activation"] += x["taken"]
         for x in gm["risky_ends"]:
-            c["ended an activation at kill risk >= 50%"] += 1
+            if x["risk_this_round"] >= 50:
+                c["ended an activation at kill risk >= 50% this round"] += 1
+                c["... died this round"] += x["died_this_round"]
+            c["ended an activation at kill risk >= 50% this round or next (either half)"] += 1
             c["... died before its next activation"] += x["died"]
         for x in gm["seeker_low_exposed"]:
             c["Seeker <= half health ended in reach"] += 1

@@ -4319,6 +4319,51 @@ do
         end
         local x = AB.reach_one(a, t, c, true, true)
         local p
+        -- S272 fix round 5 (review N4, N5): a ONE-action grant (Last Wail, an AP grant): an attack from where it
+        -- stands (a multi-attack skill the grant offers makes all of its attacks), or a charge only where the grant's
+        -- own offer lists it; a move ends the grant, so no move-then-attack
+        local grant = (wail or AB.one_action_now(a)) and AB.one_action_grant(a) or nil
+        if grant then
+            if x.now then
+                p = { via = "now", kind = x.now == "ranged" and "ranged" or "melee", n = 1 }
+                if Bot and Bot.SKILL_MODEL and APSkills and APSkills.DEFINITIONS then
+                    local keys = {}
+                    for key in pairs(Bot.SKILL_MODEL) do
+                        keys[#keys + 1] = key
+                    end
+                    table.sort(keys)
+                    for _, key in ipairs(keys) do
+                        local m = Bot.SKILL_MODEL[key]
+                        local def = APSkills.DEFINITIONS[key]
+                        local mt = def and def.multi_target
+                        local na = tonumber(m.attacks) or 1
+                        if
+                            na > p.n
+                            and grant.skills[key]
+                            and not (mt and mt.distinct)
+                            and (tonumber(def.ap_cost) or 99) <= grant.budget
+                            and AB.attack_ok_from(a, t, nil, m.kind or "melee")
+                        then
+                            p.n, p.kind, p.skill = na, m.kind or "melee", key
+                        end
+                    end
+                end
+            elseif x.charge and grant.charge[t] then
+                local dx, dz = xz(c.chg[t])
+                p = { via = "charge", kind = "melee", x = r1(dx), z = r1(dz), free_hits = x.charge_free_hits, n = 1 }
+            else
+                local why = (x.charge and "a charge on it is not in this grant's offer")
+                    or x.why
+                    or x.charge_why
+                    or "out of reach"
+                return nil,
+                    "ONE action (a grant): no attack from where it stands"
+                        .. (why and ("; " .. why) or "")
+                        .. "; a move ends the grant, so no attack after one"
+            end
+            p.last_wail = wail or nil
+            return p
+        end
         -- S256 (probe 1): a shooter that can both charge and move and shoot takes the one more likely to kill
         local shot_first = false
         if not x.now and x.charge and x.after_move and x.after_move.attack_type == "ranged" then
@@ -4359,12 +4404,6 @@ do
         p.n = AB.attacks_n(c, p.via, p.kind, p.two_legs)
         if p.n < 1 then
             return nil, "no attack left this activation (Reload)"
-        end
-        if wail or AB.one_action_now(a) then
-            -- S269: Last Wail is ONE action costing up to 2 AP (one attack, or a charge); S272: so is an AP grant
-            p.n = 1
-            p.last_wail = wail or nil
-            return p
         end
         -- round 18 (review15d T2): a multi-attack skill of the unit that may stack on one enemy (Onslaught: 3 melee
         -- attacks for 2 AP), legal from where it stands with the AP it has, counts when it makes more attacks
@@ -4972,12 +5011,45 @@ do
                             by_act[#by_act + 1] = {
                                 cid = cid,
                                 how = (plan.via == "charge" and "charge on " or "move and engage ") .. AB.code(cid),
+                                plan = plan,
                             }
                         end
                     end
                 end
             end
-            local reach_all = (#now_eng >= #live) or (#now_eng + ((#by_act > 0) and 1 or 0) >= #live)
+            -- S272 fix round 5 (review F3): a charge or a move-and-engage MOVES the unit: the engagements it has now
+            -- hold after it only where it lands still engaged with those claimers (Engagement, the unit put at the
+            -- plan's landing for the check and put back); one it leaves is open again
+            local function keeps_now(b)
+                local pl = b.plan
+                if #now_eng == 0 or not (pl and pl.via ~= "now" and pl.x and pl.z) then
+                    return true, nil
+                end
+                local old = e.position
+                probe_put(e, { pl.x, (old[2] or old.y or 1.1), pl.z })
+                AB.reengage()
+                local left = {}
+                for _, cid in ipairs(now_eng) do
+                    local okw, with = pcall(Engagement.is_engaged_with, eid, cid)
+                    if not (okw and with) then
+                        left[#left + 1] = AB.code(cid)
+                    end
+                end
+                e.position = old
+                AB.reengage()
+                return #left == 0, (#left > 0) and table.concat(left, ", ") or nil
+            end
+            local act_all = nil
+            if #now_eng < #live and #now_eng + ((#by_act > 0) and 1 or 0) >= #live then
+                for _, b in ipairs(by_act) do
+                    local keep, left = keeps_now(b)
+                    b.leaves = left
+                    if keep and not act_all then
+                        act_all = b
+                    end
+                end
+            end
+            local reach_all = (#now_eng >= #live) or (act_all ~= nil)
             if not all and not reach_all then
                 local moves, spd = AB.moves_left(eid)
                 if moves > 0 and d <= moves * spd + 1.01 then
@@ -5012,12 +5084,10 @@ do
                     stopped[cid] = true
                 end
                 local w = eng_txt
-                if #now_eng < #live then
-                    local left = nil
-                    for _, b in ipairs(by_act) do
-                        left = left or b
-                    end
-                    w = (w and (w .. ", ") or "") .. left.how
+                if #now_eng < #live and act_all then
+                    w = (w and (w .. ", ") or "")
+                        .. act_all.how
+                        .. ((#now_eng > 0) and " (still engaged with them where it lands)" or "")
                 end
                 entry(AB.code(eid) .. " (" .. w .. ")", nil)
             else
@@ -5034,7 +5104,12 @@ do
                     only(now_eng, eng_txt)
                 end
                 for _, b in ipairs(by_act) do
-                    only({ b.cid }, b.how .. ((#by_act > 1) and ", one of these" or ""))
+                    only(
+                        { b.cid },
+                        b.how
+                            .. ((#by_act > 1) and ", one of these" or "")
+                            .. (b.leaves and ("; it leaves " .. b.leaves .. " doing so") or "")
+                    )
                 end
             end
         end
@@ -5456,10 +5531,16 @@ do
                         end
                     end
                     if #movers > 0 then
+                        -- S272 fix round 5 (review F7): your own units in claim range refuse that claim too
                         txt = "no unit of theirs is in claim range of its husk now; "
                             .. table.concat(movers, ", ")
                             .. " could still move there before the End Phase (moves left, a straight-line bound) and "
                             .. "reclaim it +10"
+                            .. (
+                                (#deny > 0)
+                                    and (", refused while " .. table.concat(deny, ", ") .. ' stays within 1"')
+                                or ""
+                            )
                     else
                         txt = "no unit of theirs can reclaim its husk this round (none in claim range, none with moves "
                             .. "left that reach it)"
@@ -7298,22 +7379,24 @@ do
                     if pr then
                         local sw = AB.plan_swings(aid, tid, plan, pr)
                         local hp = tonumber(t.health) or 0
-                        local kf = AB.persist_ready(tid) and AB.swings_kill_persist or AB.swings_kill
+                        local ready = AB.persist_ready(tid)
+                        local kf = ready and AB.swings_kill_persist or AB.swings_kill
                         local kill, mean = kf(sw, hp)
                         -- S272 (triage3 #3): Caldera's Fist on the target (its owner destroys one of its items to
-                        -- make a lethal attack deal 2 fewer): the case the enemy controls, as Protection's below
+                        -- make a lethal attack deal 2 fewer): the case the enemy controls, as Protection's below.
+                        -- S272 fix round 5 (review N1, N7, N8, D3): the item's own health goes with it, and every
+                        -- defence of the target is counted TOGETHER (AB.swings_kill_defended); each figure beside the
+                        -- kill % is the same model with that one defence left out
                         local fist = AB.fist_items(tid)
-                        local kill_nofist = nil
-                        local okrl0, rl0 = pcall(Combat.is_relentless, aid, tid)
-                        if fist > 0 and not (okrl0 and rl0) then
-                            kill_nofist = kill
-                            kill = math.min(kill, AB.swings_kill_fist(sw, hp, fist))
-                        end
+                        local losses = AB.fist_losses(tid)
+                        local okr, rl = pcall(Combat.is_relentless, aid, tid)
+                        local relentless = okr and rl
+                        local use_fist = fist > 0 and not relentless and AB.fist_can_save(losses)
                         -- S270: Protection as the kill plan counts it (its PROTECTION line, AB.swings_kill_absorbed:
                         -- every hit the absorbers can take, the case the enemy controls); the plain figure beside it
                         local kill_free, absorbers = nil, nil
-                        local okr, rl = pcall(Combat.is_relentless, aid, tid)
-                        local abs = (okr and rl) and {} or AB.protection_absorbers(tid)
+                        local kill_nofist = nil
+                        local abs = relentless and {} or AB.protection_absorbers(tid)
                         -- S272: the active unit's attacks fall in the activation now: only the absorbs left in it
                         local act_now = State.current_activation and State.current_activation.unit_id == aid
                         if act_now then
@@ -7325,19 +7408,29 @@ do
                             end
                             abs = keep
                         end
+                        local per, pool = 0, 0
                         if #abs > 0 then
-                            local per, pool = 0, 0
                             absorbers = {}
                             for _, ab in ipairs(abs) do
                                 per, pool = per + ab.level, pool + ab.hp
                                 absorbers[#absorbers + 1] = AB.code(ab.uid)
                             end
-                            kill_free = kill
-                            -- S270 fix round: the absorbed case can only be lower (its model has no Persist: the
-                            -- plain figure's does); a Relentless attacker's damage is never absorbed (above)
-                            kill = math.min(AB.swings_kill_absorbed(sw, hp, per, pool), kill)
-                            if kill_nofist then
-                                kill_free = math.min(kill_free, AB.swings_kill_fist(sw, hp, fist))
+                        end
+                        if use_fist or #abs > 0 then
+                            local function joint(with_fist, with_abs)
+                                return AB.swings_kill_defended(sw, hp, {
+                                    persist = ready,
+                                    fist = with_fist and losses or nil,
+                                    per = with_abs and per or 0,
+                                    pool = with_abs and pool or 0,
+                                })
+                            end
+                            kill = joint(use_fist, #abs > 0)
+                            if use_fist then
+                                kill_nofist = joint(false, #abs > 0)
+                            end
+                            if #abs > 0 then
+                                kill_free = joint(use_fist, false)
                             end
                         end
                         local okw, worth = pcall(Combat.defeat_mastery, t.card_name)
@@ -7360,11 +7453,11 @@ do
                             end
                         end
                         -- S272 fix round 4 (item 5): Rend paid inside these attacks is in the plain figure (AB.swings_kill);
-                        -- the Protection and Caldera's Fist figures leave it out (not modelled there)
+                        -- S272 fix round 5: and in the Protection / Caldera's Fist figures (AB.swings_kill_defended)
                         local rend_in = AB.has_rend(sw)
                         out[#out + 1] = {
                             rend = rend_in and AB.live_level(aid, "Rend") or nil,
-                            rend_left_out = (rend_in and (kill_free ~= nil or kill_nofist ~= nil)) and true or nil,
+                            rend_left_out = nil,
                             leaves_husk = leaves and leaves.text or nil,
                             leaves_gain = leaves and leaves.gain or nil,
                             unit = AB.code(aid),
@@ -7477,12 +7570,11 @@ do
             if #fists > 0 then
                 legend = legend
                     .. "; Caldera's Fist (the enemy's legacy): it may destroy an item on the attacked unit to make an "
-                    .. "attack deal 2 fewer, and kill % counts it used on each lethal attack while that unit has items: "
+                    .. "attack deal 2 fewer (the item's Max Health goes with it), and kill % counts it used wherever it "
+                    .. "saves that unit, together with its other defences (Persist, Protection): "
                     .. table.concat(fists, ", ")
             end
-            -- S272 fix round 4 (item 5): Rend paid inside a shot's own attacks
-            local rend_out = " is NOT in this kill % (the Protection / Caldera's Fist case leaves it out; it is in the "
-                .. "plain figure)"
+            -- S272 fix round 4 (item 5): Rend paid inside a shot's own attacks (S272 fix round 5: in every figure)
             for _, sh in ipairs(shots) do
                 if sh.rend then
                     legend = legend
@@ -7494,8 +7586,7 @@ do
                         .. sh.rend
                         .. " (its second melee hit on it this activation deals "
                         .. sh.rend
-                        .. " more)"
-                        .. (sh.rend_left_out and rend_out or " is in the kill %")
+                        .. " more) is in the kill %"
                 end
             end
             -- S272 fix round 4 (h3a_s8): a shot whose move takes its unit off a husk it alone holds back
@@ -8191,7 +8282,9 @@ do
             -- S272 (triage3 #7): an enemy's retaliation on its attack still resolves (h3a_s4: Auric retaliated) but
             -- costs it nothing more
             out[#out + 1] = "DEFEATED (acting once through Last Wail; removed right after that action: it cannot claim, "
-                .. "deny or retaliate after it; a retaliation on its attack still resolves but costs it nothing more)"
+                .. "deny or retaliate after it; a retaliation on its attack still resolves but costs it nothing more; a "
+                .. "free hit BEFORE its action (a ranged attack while engaged, a move or charge away) that defeats it "
+                .. "ends it with no action)"
         end
         local okm, m = pcall(Combat.melee_eligibility, uid)
         local okr, r = pcall(Combat.ranged_eligibility, uid)
@@ -12457,7 +12550,7 @@ do
                     -- round 16b (review13b F10): its level is the absorbs per activation (Protection 2: "Twice")
                     local plv = live_level(uid, "Protection")
                     local times = ({ "once", "twice", "thrice" })[plv] or (tostring(plv) .. " times")
-                    -- S272: the engine's counter for the activation now (shared by a Last Wail sub-activation)
+                    -- S272: the engine's counter for the activation now
                     local act = State.current_activation
                     local used = act and type(act.protection_uses) == "table" and tonumber(act.protection_uses[uid])
                         or 0
@@ -12871,6 +12964,9 @@ do
             codes[#codes + 1] = AB.code(rid)
             total = total + hit_dmg(rid)
         end
+        -- S272 fix round 5 (review F2): the free hits resolve BEFORE the attack (actions.lua: an attacker they defeat
+        -- has its attack cancelled, "attacker defeated by retaliation"); the retaliation skills answer after it
+        local before_total = total
         if #fh > 0 then
             parts[#parts + 1] = "draws a free hit first from "
                 .. table.concat(codes, ", ")
@@ -12904,12 +13000,30 @@ do
         local wail_txt = ""
         if AB.last_wail_of(a) then
             -- S272 (triage3 #7): a unit acting through its Last Wail is already defeated (lifted to 1 health for this
-            -- action, then removed whatever happens; its defeat is already counted): what it draws costs nothing more
-            lethal = false
-            wail_txt = string.format(
-                " (%s acts through its Last Wail: it is removed after this action whatever it draws; nothing more to lose)",
-                AB.code(a)
-            )
+            -- action, then removed whatever happens; its defeat is already counted): what it draws AFTER its attack
+            -- costs nothing more. S272 fix round 5 (review F2): a free hit BEFORE the attack that defeats it cancels the
+            -- attack (actions.lua "attacker defeated by retaliation"): that part stays LETHAL. A Spirit asked at 0
+            -- health (a damage kill) acts at 1 (effects/legacies.lua _last_wail_run)
+            if hp <= 0 then
+                hp = 1
+            end
+            lethal = before_total >= hp
+            if #fh > 0 then
+                wail_txt = string.format(
+                    " (%s acts through its Last Wail: the free hit%s come%s BEFORE its attack, and one that defeats it "
+                        .. "cancels the attack and the action is lost; a retaliation after the attack costs it nothing "
+                        .. "more, it is removed after this action anyway)",
+                    AB.code(a),
+                    (#fh == 1) and "" or "s",
+                    (#fh == 1) and "s" or ""
+                )
+            else
+                wail_txt = string.format(
+                    " (%s acts through its Last Wail: what answers after its attack costs it nothing more, it is "
+                        .. "removed after this action anyway)",
+                    AB.code(a)
+                )
+            end
         end
         return {
             free_hits = (#codes > 0) and codes or nil,
@@ -12927,7 +13041,10 @@ do
     ---shown to a tenth of an inch; when that printed point fails the engine's move check (AB.vm) while the row's own
     ---point passes, the row is moved to the nearest point on the tenth grid that passes (label and send agree), else
     ---shown to the hundredth.
-    function AB.snap_move_rows(d, out)
+    ---S272 fix round 5 (review F1): the bot-list move rows too (`list`: the bot's answers the rows index by `o.i`,
+    ---h3p_s2's "5=move@(9.6,1.5)"): their point is the answer's own destination; a snapped one is kept on the row
+    ---(`snap_dest`) and row_of delivers that point, so the label, a typed move and the index all name one point.
+    function AB.snap_move_rows(d, out, list)
         if not (d and d.type == "action_choose_action") then
             return
         end
@@ -12945,6 +13062,13 @@ do
         for _, o in ipairs(out) do
             local box = (type(o.send) == "table" and o.send) or (type(o.value) == "table" and o.value) or nil
             local dest = box and type(box.destination) == "table" and box.destination or nil
+            local listed = nil
+            if not dest and o.i and type(list) == "table" and type(list[o.i]) == "table" then
+                local v = list[o.i].value
+                if type(v) == "table" and type(v.destination) == "table" then
+                    dest, listed = v.destination, true
+                end
+            end
             local px, pz = tonumber(o.x), tonumber(o.z)
             local dx, dz = dest and tonumber(dest[1]), dest and tonumber(dest[3])
             if o.kind == "move" and px and pz and dx and dz and not ok_at(px, pz) and ok_at(dx, dz) then
@@ -12961,7 +13085,11 @@ do
                 end
                 if best then
                     o.x, o.z = best.x, best.z
-                    box.destination = { best.x, dest[2] or y, best.z }
+                    if listed then
+                        o.snap_dest = { best.x, dest[2] or y, best.z }
+                    else
+                        box.destination = { best.x, dest[2] or y, best.z }
+                    end
                 else
                     o.x, o.z = math.floor(dx * 100 + 0.5) / 100, math.floor(dz * 100 + 0.5) / 100
                 end
@@ -14899,6 +15027,9 @@ do
                     end
                 end
             end
+            -- S272 fix round 5 (review F6): a move row's point is snapped BEFORE its warnings are read, so the WARNING,
+            -- `stops` and the Overwatch line are about the point the row prints and sends
+            pcall(AB.snap_move_rows, d, out, list)
             AB.menu_warnings(item, out)
         end
         if d and d.type == "action_select_spell_target" and ctx.card_name == "Rush of Salvation" then
@@ -15061,7 +15192,7 @@ do
             end
         end
         AB.tag_attack_rows(out, d, list)
-        pcall(AB.snap_move_rows, d, out)
+        pcall(AB.snap_move_rows, d, out, list)
         pcall(AB.r15_rows, item, d, ctx, out, list)
         pcall(AB.r16b_rows, item, d, ctx, out, list)
         -- round 14 (review11c V9): the deploy order's labels are not the first activator's ("I go first")
@@ -16240,7 +16371,9 @@ do
         local act = State.current_activation
         local code = AB.code(att)
         -- S272 fix round 4 (b3a_s10): the engine's mark says exactly which attack of the series this is and the
-        -- targets still to come (chosen up front); a later one is skipped when its target is gone or out of reach
+        -- targets still to come (chosen up front). S272 fix round 5 (review N6, D7): the engine ENDS the whole series
+        -- at the first target that is gone or fails the melee check (effects/skills.lua _skill_attack_series); it
+        -- never skips to a later target
         local exact = AB.skill_series(att)
         if exact and exact.k then
             local function names(from)
@@ -16276,10 +16409,12 @@ do
             return left,
                 head
                     .. "; "
+                    .. "up to "
                     .. left
-                    .. " more after this one ("
+                    .. " more after this one, in this order ("
                     .. names(exact.k + 1)
-                    .. "), each only while its target stands and is in melee reach"
+                    .. "); the series ENDS at the first of them that is gone or out of melee reach (no later one is "
+                    .. "attacked)"
                     .. tail
         end
         if not (act and act.unit_id == att) then
@@ -16306,7 +16441,7 @@ do
                     .. ser.skill
                     .. " series (up to "
                     .. ser.n
-                    .. " separate attacks for one use, each while the target is in reach): up to "
+                    .. " separate attacks for one use; the series ends at the first target gone or out of reach): up to "
                     .. (ser.n - 1)
                     .. " more after this one in it (this may be any of them); then "
                     .. ap
@@ -16816,6 +16951,92 @@ do
             after = math.max(0, after - 2)
         end
         return after, share, item
+    end
+
+    ---S272 fix round 5 (review N2): the most the attacker `att`'s side can make `amount` (the damage of its attack on
+    ---`tgt` left at Caldera's Fist's turn) with the Fist's "+2", as the engine's callback makes it (effects/legacies.lua
+    ---_register_calderas_fist): the destroyed item's own share of the attack's damage comes off first (FAQ p25: its
+    ---POW or damage no longer applies; AB.item_damage_share, read for the attack's own result when the damage's record
+    ---names it: AB._dsrc, AB._pending_dmg), then +2; an attacker whose health the item's Max Health takes to 0 is
+    ---defeated and deals nothing (Bot.hp_after_items). { after, item, share, words } (`after` = `amount` when no item
+    ---adds anything), nil when `att` has no item the Fist can destroy.
+    function AB.fist_attack_best(att, tgt, amount)
+        local u = att and State.units[att]
+        amount = math.max(0, tonumber(amount) or 0)
+        if not u or AB.fist_items(att) <= 0 then
+            return nil
+        end
+        local res, atype = nil, nil
+        local rec = type(AB._dsrc) == "table" and AB._dsrc[tgt] or nil
+        if rec and rec.unit == att and type(rec.attack) == "table" then
+            res, atype = rec.attack, rec.attack_type
+        else
+            local pd = type(AB._pending_dmg) == "table" and AB._pending_dmg[tgt] or nil
+            if
+                type(pd) == "table"
+                and pd.source == "attack"
+                and pd.attacker == att
+                and type(pd.result_type) == "string"
+                and pd.round == State.round
+            then
+                res = { result_type = pd.result_type }
+            end
+        end
+        local best, seen, unread = nil, {}, false
+        for _, item in ipairs(u.attachments or {}) do
+            local cd = CARD_DB and CARD_DB[item]
+            if cd and cd.card_type == "attachment" and not seen[item] then
+                seen[item] = true
+                local share = 0
+                if res then
+                    share = AB.item_damage_share(att, item, tgt, res, atype) or 0
+                else
+                    -- the attack's result is not known here: the item's share is read as none (the most it can add)
+                    for _, s in ipairs(cd.skills or {}) do
+                        if s.name == "Power" then
+                            unread = true
+                        end
+                    end
+                end
+                local dies = false
+                if Bot and Bot.hp_after_items then
+                    local okh, h = pcall(Bot.hp_after_items, att, { item })
+                    dies = okh and tonumber(h) ~= nil and tonumber(h) <= 0
+                end
+                local after = dies and 0 or (math.max(0, amount - share) + 2)
+                if not best or after > best.after then
+                    best = { after = after, item = item, share = share, dies = dies }
+                end
+            end
+        end
+        if not best then
+            return nil
+        end
+        local words = {}
+        if best.share > 0 then
+            words[#words + 1] = "destroying "
+                .. best.item
+                .. " takes its "
+                .. best.share
+                .. " of the damage with it first: "
+                .. amount
+                .. " -> "
+                .. best.after
+        end
+        if best.after <= amount then
+            words[#words + 1] = "no item of "
+                .. AB.code(att)
+                .. " adds to it (each takes its own share, or its Max Health defeats "
+                .. AB.code(att)
+                .. ")"
+            best.after = amount
+        end
+        if unread then
+            words[#words + 1] = "an item's own POW share is not read here (the attack's result is not known): the most "
+                .. "it can be"
+        end
+        best.words = (#words > 0) and table.concat(words, "; ") or nil
+        return best
     end
 
     ---The words for a seat from the requesting seat's side.
@@ -17490,13 +17711,22 @@ do
         if att and State.units[att] and State.units[att].owner ~= State.units[tgt].owner and not st.post_damage then
             fist_n = AB.fist_items(att)
         end
+        -- S272 fix round 5 (review N2): what the Fist makes of `amount` (the damage left at that point), as the engine
+        -- makes it: the destroyed item's own share first (FAQ p25: its POW / damage no longer applies), then +2; an
+        -- attacker its own item's Max Health defeats deals nothing. The enemy's best item.
+        local function fist_up(amount)
+            local fb = (fist_n > 0) and AB.fist_attack_best(att, tgt, amount) or nil
+            return fb and fb.after or nil, fb
+        end
         if fist_n > 0 then
             local base = tonumber(st.damage)
             local hp = tonumber(State.units[tgt].health) or 0
             st.fist = fist_n
             local tail = ""
             if base and base > 0 then
-                local after = math.max(0, hp - (base + 2))
+                local fa, fb = fist_up(base)
+                fa = fa or (base + 2)
+                local after = math.max(0, hp - fa)
                 st.fist_lethal = (after <= 0 and hp > 0) or nil
                 tail = ": "
                     .. AB.code(tgt)
@@ -17505,6 +17735,7 @@ do
                     .. " -> "
                     .. after
                     .. (st.fist_lethal and " (LETHAL with it)" or "")
+                    .. ((fb and fb.words) and (" (" .. fb.words .. ")") or "")
             end
             notes[#notes + 1] = "CALDERA'S FIST (the enemy's legacy): it may destroy one of "
                 .. AB.code(att)
@@ -17591,10 +17822,14 @@ do
                     .. ((dl <= 0) and (" DEFEATED (the enemy +" .. tw .. ")") or "")
                 if fist_n > 0 and past > 0 then
                     -- S272: the Fist on the damage that goes past the absorber (all absorbed: nothing left to add to)
-                    local pf = math.max(0, thp - (past + 2))
+                    -- S272 fix round 5 (review N2): the item's own share first, then +2 (fist_up)
+                    local fa, fb = fist_up(past)
+                    local pf = math.max(0, thp - (fa or (past + 2)))
                     st.protected_hp_after_fist = pf
                     st.protected_text = st.protected_text
-                        .. "; absorbed with Caldera's Fist's +2 on the rest: "
+                        .. "; absorbed with Caldera's Fist's +2 on the rest"
+                        .. ((fb and fb.words) and (" (" .. fb.words .. ")") or "")
+                        .. ": "
                         .. AB.code(tgt)
                         .. " hp "
                         .. thp
@@ -17618,6 +17853,30 @@ do
             local cg = tonumber(ctx.after_distract) or tonumber(Config and Config.CRIT_GRAZE_DAMAGE) or 1
             local hp = tonumber(State.units[tgt].health) or 0
             st.after_reaction = { name = "Distract", damage = cg, lethal = (cg >= hp and hp > 0) or nil, hp = hp }
+            -- S272 fix round 5 (review N3): Caldera's Fist resolves after Distract (priority 2, on the damage left
+            -- above 0: decisions.md, effects/legacies.lua): the attacker's side may still add its +2 to the 1 left
+            if fist_n > 0 and cg > 0 then
+                local fa = fist_up(cg)
+                if fa and fa > cg then
+                    st.after_reaction.damage_fist = fa
+                    if fa >= hp and hp > 0 then
+                        st.after_reaction.lethal = true
+                        st.after_reaction.lethal_by_fist = true
+                    end
+                    st.attacks_note = (st.attacks_note and (st.attacks_note .. "; ") or "")
+                        .. "Distracted: "
+                        .. cg
+                        .. " damage, "
+                        .. fa
+                        .. " if Caldera's Fist is used on it: "
+                        .. AB.code(tgt)
+                        .. " hp "
+                        .. hp
+                        .. " -> "
+                        .. math.max(0, hp - fa)
+                        .. ((fa >= hp and hp > 0) and " (LETHAL with it)" or "")
+                end
+            end
         end
         return st
     end
@@ -20660,7 +20919,8 @@ do
             .. tostring(ctx.ap or 2)
             .. " AP (attack, move, charge, shift or skill); it is "
             .. "removed right after it: it cannot claim, deny or retaliate after it (a retaliation on its own attack still "
-            .. "resolves but costs it nothing more)"
+            .. "resolves but costs it nothing more; a free hit BEFORE its action (a ranged attack while engaged, a move "
+            .. "or charge away) that defeats it ends it with no action)"
     end
 
     ---The quiet-point / step window (effects/spells_swift.lua offer_proactive_window, offer_step_swifts):
@@ -22039,46 +22299,220 @@ do
         return n
     end
 
-    ---S272 (triage3 #3): AB.swings_kill with the target's owner spending Caldera's Fist (up to `k` items, one per
-    ---attack) on each attack whose damage would kill and whose damage less 2 would not (the built-in bot's own rule,
-    ---Bot M5.calderas_fist): that attack deals 2 fewer (not below 0). A swing marked `relentless` is never reduced
-    ---(effects/legacies.lua: Relentless damage offers no "2 fewer"). P(the target dies).
-    function AB.swings_kill_fist(swings, hp, k)
+    ---S272 fix round 5 (review N1): what each Caldera's Fist use costs the attacked unit `uid` in health, in the order
+    ---its owner would spend its items (the cheapest first). The engine destroys the item with health following the HP
+    ---it loses (effects/legacies.lua: EffectRegistry._health_follows_hp; registry.lua: max_health = printed HP + the
+    ---HIGHEST Max Health left, health moves by the same delta), read with the bot's own Bot.hp_after_items. A list of
+    ---AB.fist_items(uid) numbers (0 for an item that gives no Max Health, or one a higher one covers).
+    function AB.fist_losses(uid)
+        local k = AB.fist_items(uid)
+        local out = {}
+        local u = State.units[uid]
+        if k <= 0 or not u then
+            return out
+        end
+        local left = {}
+        for _, att in ipairs(u.attachments or {}) do
+            local cd = CARD_DB and CARD_DB[att]
+            if cd and cd.card_type == "attachment" then
+                left[#left + 1] = att
+            end
+        end
+        local h0 = tonumber(u.health) or 0
+        local function hp_without(gone)
+            if not (Bot and Bot.hp_after_items) then
+                return h0
+            end
+            local okh, h = pcall(Bot.hp_after_items, uid, gone)
+            return (okh and tonumber(h)) or h0
+        end
+        local gone, lost = {}, 0
+        while #left > 0 do
+            local best_i, best_loss = nil, nil
+            for i, att in ipairs(left) do
+                local try = {}
+                for j, g in ipairs(gone) do
+                    try[j] = g
+                end
+                try[#try + 1] = att
+                local loss = math.max(0, h0 - hp_without(try)) - lost
+                if not best_loss or loss < best_loss - 1e-9 then
+                    best_i, best_loss = i, loss
+                end
+            end
+            gone[#gone + 1] = left[best_i]
+            table.remove(left, best_i)
+            lost = lost + best_loss
+            out[#out + 1] = best_loss
+        end
+        return out
+    end
+
+    ---S272 fix round 5 (review N1): a Fist list (AB.fist_losses) or a bare count (every use costing no health).
+    local function fist_list(k)
+        if type(k) == "table" then
+            return k
+        end
+        local out = {}
+        for i = 1, math.floor(tonumber(k) or 0) do
+            out[i] = 0
+        end
+        return out
+    end
+
+    ---S272 fix round 5 (review N1, N7, N8, D3): P(the target dies) over `swings` with its side's defences used
+    ---together, each at the best moment for the target (the case the enemy controls, worked out exactly over every
+    ---outcome of the dice): `opt.persist` (Persist ready: damage that would defeat it leaves it on 1 health, once),
+    ---`opt.fist` (Caldera's Fist: a list of AB.fist_losses, one item per attack: that attack deals 2 fewer and the
+    ---target loses the item's health), `opt.per` / `opt.pool` / `opt.now` (Protection, as AB.swings_kill_absorbed:
+    ---`per` absorbs per step, the absorbers' pooled health, the step now with only its absorbs left). The engine's
+    ---order for one damage: an absorb, then Caldera's Fist (priority 2) on the damage left above 0, then Persist
+    ---(priority 4) (decisions.md; effects/legacies.lua, templates.lua). Rend's extra (AB.plan_swings) is its own damage
+    ---after the hit's: an absorb and Persist may take it, the Fist may not (only an attack's own damage). A swing marked
+    ---`relentless` is never absorbed or reduced.
+    function AB.swings_kill_defended(swings, hp, opt)
         hp = tonumber(hp) or 0
-        k = tonumber(k) or 0
         if hp <= 0 then
             return 1
         end
-        local alive = { ["0|0"] = 1 }
-        local killed = 0
-        for _, s in ipairs(swings) do
-            local nxt = {}
-            for _, key in ipairs(sorted_keys(alive)) do
-                local pr = alive[key]
-                local total, used = key:match("^([^|]+)|(%d+)$")
-                total, used = tonumber(total), tonumber(used)
-                for _, cls in ipairs(CLASSES) do
-                    local q = pr * (s.p[cls] or 0)
-                    if q > 0 then
-                        local raw = tonumber(s.dmg[cls]) or 0
-                        local u2 = used
-                        if not s.relentless and used < k and raw > 0 and total + raw >= hp and total + raw - 2 < hp then
-                            raw = math.max(0, raw - 2)
-                            u2 = used + 1
-                        end
-                        local dd = math.max(0, math.min(raw, hp - total))
-                        if total + dd >= hp then
-                            killed = killed + q
-                        else
-                            local nk = tostring(total + dd) .. "|" .. tostring(u2)
-                            nxt[nk] = (nxt[nk] or 0) + q
-                        end
+        opt = opt or {}
+        local fist = fist_list(opt.fist)
+        local per = math.max(0, math.floor(tonumber(opt.per) or 0))
+        local pool = math.max(0, math.floor(tonumber(opt.pool) or 0))
+        local persist = opt.persist and true or false
+        local now = type(opt.now) == "table" and opt.now or nil
+        local n = #swings
+        -- the absorbs used at the start of swing i (a new step: 0, or those spent in the activation now), the Rend
+        -- hit count at the start of a new sequence
+        local start_used, rend_h0 = {}, {}
+        do
+            local last_step, last_seq = {}, {}
+            for i, s in ipairs(swings) do
+                if i == 1 or s.step ~= last_step[1] then
+                    local st = 0
+                    if now and now.step == s.step then
+                        st = math.max(0, per - math.max(0, tonumber(now.per) or 0))
                     end
+                    start_used[i] = st
+                    last_step[1] = s.step
+                end
+                local seq = tostring(s.rend_key) .. "#" .. tostring(s.step)
+                if i == 1 or seq ~= last_seq[1] then
+                    rend_h0[i] = tonumber(s.rend_h0) or 0
+                    last_seq[1] = seq
                 end
             end
-            alive = nxt
         end
-        return killed
+        local memo = {}
+        local value
+        -- the states one damage instance `d` can leave (each a choice of the target's side), from state `st`
+        local function instance(st, d, may_fist, relentless)
+            local outs = {}
+            local function land(x)
+                -- Persist last: damage that would defeat it leaves it on 1 health, once
+                if x.total >= hp then
+                    x.dead = true
+                elseif x.total + x.take >= hp then
+                    if persist and x.pu == 0 and x.take > 0 then
+                        x.total, x.pu = hp - 1, 1
+                    else
+                        x.dead = true
+                    end
+                else
+                    x.total = x.total + x.take
+                end
+                x.take = nil
+                outs[#outs + 1] = x
+            end
+            local function after_absorb(x)
+                land({ total = x.total, pu = x.pu, fu = x.fu, au = x.au, ab = x.ab, take = x.take })
+                if may_fist and not relentless and x.take > 0 and x.fu < #fist then
+                    land({
+                        total = x.total + (tonumber(fist[x.fu + 1]) or 0),
+                        pu = x.pu,
+                        fu = x.fu + 1,
+                        au = x.au,
+                        ab = x.ab,
+                        take = math.max(0, x.take - 2),
+                    })
+                end
+            end
+            d = math.max(0, tonumber(d) or 0)
+            after_absorb({ total = st.total, pu = st.pu, fu = st.fu, au = st.au, ab = st.ab, take = d })
+            if d > 0 and not relentless and st.au < per and st.ab < pool then
+                local na = st.ab + d
+                after_absorb({
+                    total = st.total,
+                    pu = st.pu,
+                    fu = st.fu,
+                    au = st.au + 1,
+                    ab = math.min(na, pool),
+                    take = math.max(0, na - pool),
+                })
+            end
+            return outs
+        end
+        value = function(i, total, pu, fu, au, ab, h)
+            if i > n then
+                return 0
+            end
+            if start_used[i] then
+                au = start_used[i]
+            end
+            if rend_h0[i] then
+                h = rend_h0[i]
+            end
+            local key = table.concat({ i, total, pu, fu, au, ab, h }, "|")
+            local hit = memo[key]
+            if hit then
+                return hit
+            end
+            local s = swings[i]
+            local p = 0
+            for _, cls in ipairs(CLASSES) do
+                local q = s.p[cls] or 0
+                if q > 0 then
+                    local add, h2 = rend_step(s, cls, h)
+                    local best = nil
+                    local st0 = { total = total, pu = pu, fu = fu, au = au, ab = ab }
+                    for _, x in ipairs(instance(st0, s.dmg[cls] or 0, true, s.relentless)) do
+                        local outs = { x }
+                        if not x.dead and add > 0 then
+                            outs = instance(x, add, false, s.relentless)
+                        end
+                        for _, y in ipairs(outs) do
+                            local v = y.dead and 1 or value(i + 1, y.total, y.pu, y.fu, y.au, y.ab, h2)
+                            if not best or v < best then
+                                best = v
+                            end
+                        end
+                    end
+                    p = p + q * (best or 1)
+                end
+            end
+            memo[key] = p
+            return p
+        end
+        return value(1, 0, 0, 0, 0, 0, 0)
+    end
+
+    ---S272 (triage3 #3): AB.swings_kill with the target's owner spending Caldera's Fist (one item per attack) on any
+    ---attack where it saves the target: that attack deals 2 fewer (not below 0). A swing marked `relentless` is never
+    ---reduced (effects/legacies.lua: Relentless damage offers no "2 fewer"). P(the target dies).
+    ---S272 fix round 5 (review N1): `k` is AB.fist_losses (the health each item takes with it), or a bare count.
+    function AB.swings_kill_fist(swings, hp, k)
+        return AB.swings_kill_defended(swings, hp, { fist = k })
+    end
+
+    ---S272 fix round 5 (review N1): can a Fist list save the target at all (an item whose loss costs less than the 2
+    ---damage it takes off)?
+    function AB.fist_can_save(k)
+        for _, loss in ipairs(fist_list(k)) do
+            if (tonumber(loss) or 0) < 2 then
+                return true
+            end
+        end
+        return false
     end
 
     ---The swings of `n` attacks with one profile: the first at its `dmg`, the later ones at `dmg_next` (the one-shot
@@ -22147,6 +22581,56 @@ do
             and (pd.unit_id == uid or ctx.unit_id == uid)
             and ctx.ap_budget ~= nil
             and not ctx.ap_balance
+    end
+
+    ---S272 fix round 5 (review N4, N5): what a ONE-action grant `uid` acts through now lets it do in that one action
+    ---(AB.one_action_now): the engine's own offer at the pending grant menu (phases.lua: `charge_targets` from
+    ---Phases._granted_charge_shift_offer, `available_skills` from APSkills.get_grantable_skills), else, for a Spirit
+    ---asked about its Last Wail, the grant legacies.lua makes (ap_budget 2, allow_charge, last_wail) read through the
+    ---same two engine functions. A move is an action of its own: it ends the grant, so no attack follows it.
+    ---{ budget, charge = { [target] = true }, skills = { [name] = true } }, nil when `uid` is not in such a grant.
+    function AB.one_action_grant(uid)
+        if not AB.one_action_now(uid) then
+            return nil
+        end
+        local out = { budget = 2, charge = {}, skills = {} }
+        local pd = State.pending_decision
+        local ctx = pd and type(pd.context) == "table" and pd.context or {}
+        if pd and pd.type == "action_granted_ap_choose" and (pd.unit_id == uid or ctx.unit_id == uid) then
+            out.budget = tonumber(ctx.ap_budget) or 0
+            for _, ct in ipairs(type(ctx.charge_targets) == "table" and ctx.charge_targets or {}) do
+                if type(ct) == "table" and ct.target_id then
+                    out.charge[ct.target_id] = true
+                end
+            end
+            for _, s in ipairs(type(ctx.available_skills) == "table" and ctx.available_skills or {}) do
+                local name = type(s) == "table" and s.skill_name or s
+                if type(name) == "string" then
+                    out.skills[name] = true
+                end
+            end
+            return out
+        end
+        -- the Last Wail grant (effects/legacies.lua: { ap_budget = 2, last_wail, allow_charge, allow_shift })
+        local entry = { unit_id = uid, action = "ap_action", ap_budget = 2, last_wail = true, allow_charge = true }
+        entry.allow_shift = true
+        if Phases and Phases._granted_charge_shift_offer then
+            local okc, cts = pcall(Phases._granted_charge_shift_offer, uid, entry)
+            for _, ct in ipairs(okc and type(cts) == "table" and cts or {}) do
+                if type(ct) == "table" and ct.target_id then
+                    out.charge[ct.target_id] = true
+                end
+            end
+        end
+        if APSkills and APSkills.get_grantable_skills then
+            local oks, sks = pcall(APSkills.get_grantable_skills, uid, 2, entry)
+            for _, s in ipairs(oks and type(sks) == "table" and sks or {}) do
+                if type(s) == "table" and s.skill_name then
+                    out.skills[s.skill_name] = true
+                end
+            end
+        end
+        return out
     end
 
     ---S269: the mastery the engine pays the enemy when the Spirit `uid` waiting on (or acting through) its Last Wail is
@@ -22491,11 +22975,13 @@ do
                 .. table.concat(parts, ", ")
         end
         -- S272 (triage3 #3): Caldera's Fist of the target's owner (one of its items destroyed: this attack 2 fewer)
+        -- S272 fix round 5 (review N1): the item's Max Health goes with it (AB.fist_losses); no line when no item saves
         local fk = AB.fist_items(t)
-        if fk > 0 and not relentless then
+        local fl = AB.fist_losses(t)
+        if fk > 0 and not relentless and AB.fist_can_save(fl) then
             local parts = {}
             for _, x in ipairs(dprofs) do
-                parts[#parts + 1] = x.name .. " " .. pct(AB.swings_kill_fist({ x.pr }, x.pr.hp, fk))
+                parts[#parts + 1] = x.name .. " " .. pct(AB.swings_kill_fist({ x.pr }, x.pr.hp, fl))
             end
             lines[#lines + 1] = "  CALDERA'S FIST (the enemy's legacy): it may destroy one of "
                 .. AB.code(t)
@@ -24212,7 +24698,7 @@ do
                     if okn and near then
                         -- S272: `left` = the absorbs left in the activation now, by the engine's own counter
                         -- (State.current_activation.protection_uses, templates.lua; a Last Wail or Entrap
-                        -- sub-activation SHARES the outer one's table, actions.lua)
+                        -- sub-activation has its own table, actions.lua)
                         local act = State.current_activation
                         local used = act and type(act.protection_uses) == "table" and tonumber(act.protection_uses[uid])
                             or 0
@@ -25069,6 +25555,8 @@ do
         -- absorber's health goes on to the target)
         local abs = AB.protection_absorbers(t)
         local absorbed_kill, absorbed_kill_p = nil, nil
+        -- S272 fix round 5: the Protection terms, for the figure with Caldera's Fist too (below)
+        local abs_opt = nil
         -- S270 second fix round: the steps whose attacker is Relentless (Protection is skipped for its damage); with
         -- every step Relentless, nothing can be absorbed and the line is not printed
         local rel_steps, all_rel = {}, #order > 0
@@ -25120,24 +25608,23 @@ do
                     or ""
                 names[#names + 1] = AB.code(a.uid) .. " (Protection " .. a.level .. ", hp " .. a.hp .. left_w .. ")"
             end
-            -- S270 fix round: never above the plan's own figure (that one counts Persist; this model does not)
-            local pa = math.min(
-                AB.swings_kill_absorbed(
-                    acc,
-                    tu.health or 0,
-                    per,
-                    pool,
-                    now_step and { step = now_step, per = per_now } or nil
-                ),
-                tonumber(order[#order].cum_p or order[#order].cum) or 1
-            )
+            -- S272 fix round 5 (review N8): the absorbs with Persist (when ready) in one model (AB.swings_kill_defended:
+            -- each absorb where it serves the target best), Rend's extra included
+            abs_opt = { per = per, pool = pool, now = now_step and { step = now_step, per = per_now } or nil }
+            local pa = AB.swings_kill_defended(acc, tu.health or 0, {
+                persist = persist,
+                per = abs_opt.per,
+                pool = abs_opt.pool,
+                now = abs_opt.now,
+            })
             lines[#lines + 1] = string.format(
                 "  PROTECTION: %s may absorb %d hit%s per step (damage past their %d health goes on to %s): if they "
-                    .. "absorb every one they can, the cumulative kill is %s; defeat or move them off first",
+                    .. "absorb where it serves %s best, the cumulative kill is %s; defeat or move them off first",
                 table.concat(names, ", "),
                 per,
                 (per == 1) and "" or "s",
                 pool,
+                AB.code(t),
                 AB.code(t),
                 AB.pct_vs(pa, order[#order].cum)
             )
@@ -25167,8 +25654,8 @@ do
                 .. table.concat(rs, ", ")
                 .. ": the second melee hit on "
                 .. AB.code(t)
-                .. " in that activation deals the extra; counted in the cumulative kill, not in the PROTECTION / "
-                .. "CALDERA'S FIST / ANDRAVON'S figures"
+                .. " in that activation deals the extra; counted in the cumulative kill and the PROTECTION / "
+                .. "CALDERA'S FIST figures, not in the ANDRAVON'S / DISTRACT figures"
         end
         -- round 12c (review9b N4): the target side's legacy Andravon's Protection (face up; its hand SIZE is public):
         -- the same kind of bound as PROTECTION, each of the plan's first N attacks (N = that hand size) with up to 3
@@ -25227,21 +25714,46 @@ do
         end
         -- S272 (triage3 #3, b3a_s4 R7: "kill 100%" on E1 at hp 1, cancelled twice by "2 fewer damage"): Caldera's Fist
         -- of the target's owner, one item of the target per attack (AB.fist_items, AB.swings_kill_fist)
+        -- S272 fix round 5 (review N1, N8): the item's Max Health goes with it (AB.fist_losses), and the figure is
+        -- one model with Persist (when ready) and the Fist together (AB.swings_kill_defended); with Protection too,
+        -- the figure with every one of them
         local fist_kill = nil
         local fk = (#order > 0) and AB.fist_items(t) or 0
-        if fk > 0 then
-            fist_kill = AB.swings_kill_fist(acc, tu.health or 0, fk)
+        local fl = (fk > 0) and AB.fist_losses(t) or {}
+        if fk > 0 and AB.fist_can_save(fl) then
+            local hp0 = tu.health or 0
+            fist_kill = AB.swings_kill_defended(acc, hp0, { persist = persist, fist = fl })
             local cum = order[#order].cum_p or order[#order].cum
-            fist_kill = math.min(fist_kill, cum)
+            local hp_cost = {}
+            for _, loss in ipairs(fl) do
+                if loss > 0 then
+                    hp_cost[#hp_cost + 1] = tostring(loss)
+                end
+            end
             lines[#lines + 1] = string.format(
                 "  CALDERA'S FIST (the enemy's legacy): it may destroy one of %s's %d item%s on an attack on it to make "
-                    .. "that attack deal 2 fewer damage (one item per attack; not on a Relentless attack): if it does so "
-                    .. "on each attack that would kill, the cumulative kill is %s",
+                    .. "that attack deal 2 fewer damage (one item per attack; not on a Relentless attack%s): if it "
+                    .. "does so wherever it saves %s, the cumulative kill is %s",
                 AB.code(t),
                 fk,
                 (fk == 1) and "" or "s",
+                (#hp_cost > 0)
+                        and ("; an item's Max Health goes with it, health " .. table.concat(hp_cost, ", ") .. " counted")
+                    or "",
+                AB.code(t),
                 AB.pct_vs(fist_kill, cum)
             )
+            if abs_opt then
+                local both = AB.swings_kill_defended(acc, hp0, {
+                    persist = persist,
+                    fist = fl,
+                    per = abs_opt.per,
+                    pool = abs_opt.pool,
+                    now = abs_opt.now,
+                })
+                lines[#lines] = lines[#lines] .. "; with the PROTECTION absorbs too: " .. AB.pct_vs(both, cum)
+                conditions[#conditions + 1] = pct(both) .. " if Caldera's Fist is used and Protection absorbs"
+            end
             conditions[#conditions + 1] = pct(fist_kill) .. " if Caldera's Fist is used"
         end
         local heal = live_level(t, "Energy Drain")
@@ -27417,6 +27929,8 @@ do
             { reach / 3, "a third" },
         }
         local asked = {}
+        -- S272 fix round 5 (review F4): the compass points actually asked, for the "closed in" count
+        local compass_n = 0
         for li, ring in ipairs(rings) do
             local run = dry == 0 and ((li == 1) or (li < 4 and legal > 0) or (li == 4 and legal == 0))
             if run then
@@ -27428,6 +27942,7 @@ do
                     end
                     local a = k * math.pi / 4
                     local dx, dz = ux + math.cos(a) * len, uz + math.sin(a) * len
+                    compass_n = compass_n + 1
                     local ok, v = pcall(AB.vm, uid, { dx, y, dz })
                     if ok and type(v) == "table" and v.valid then
                         legal = legal + 1
@@ -27449,32 +27964,44 @@ do
             return nil
         end
         -- S272 (triage3 #8, h3p_s1: "closed in" while 'reach' showed a 5.3" move): with no legal point on the 8
-        -- compass points, 16 bearings between them at five lengths (the full SPD down to 1"); the first legal one ends
-        -- it. At most 80 more engine checks, only for a unit the compass found closed in
+        -- compass points, 16 bearings between them at five lengths (the full SPD down to 1"); the first dry legal one
+        -- ends it. At most 80 more engine checks, only for a unit the compass found closed in
         local extra = 0
+        -- S272 fix round 5 (review F5): a wet off-axis point does not end the search (a dry one may still be found at
+        -- another bearing); the off-axis case is worded on its own
+        local off_legal = 0
         if legal == 0 then
             for _, len_in in ipairs({ reach, reach * 0.75, reach * 0.5, reach / 3, math.min(1, reach) }) do
                 local len = Movement.to_tts(len_in)
                 for k = 0, 15 do
-                    if legal > 0 then
-                        break
-                    end
                     local a = (k + 0.5) * math.pi / 8
                     local dx, dz = ux + math.cos(a) * len, uz + math.sin(a) * len
                     extra = extra + 1
                     local ok, v = pcall(AB.vm, uid, { dx, y, dz })
                     if ok and type(v) == "table" and v.valid then
-                        legal = legal + 1
+                        off_legal = off_legal + 1
                         local h = near_hz and hazard_of(uid, { dx, y, dz }, v.path) or 0
                         if h > 0 then
                             worst = math.max(worst, h)
-                            asked[#asked + 1] = "off-axis"
                         else
                             return nil
                         end
                     end
                 end
             end
+        end
+        if off_legal > 0 then
+            return "route out: only through Hazardous "
+                .. worst
+                .. " (no legal move on the 8 compass points at full SPD or a third of it; of "
+                .. extra
+                .. " moves sampled between them (16 bearings at five lengths, its SPD "
+                .. r1(reach)
+                .. '" down to 1"), the '
+                .. off_legal
+                .. " legal one"
+                .. ((off_legal == 1) and "" or "s")
+                .. " all cross it)"
         end
         if legal > 0 then
             -- round 16b (review13b F11: "every move" overstated 8 sampled points); S185 fix round: the rings
@@ -27512,9 +28039,9 @@ do
         return "closed in: no legal move found of its SPD "
             .. r1(reach)
             .. '" or less (the '
-            .. (32 + extra)
-            .. " points sampled: 8 compass points at full SPD and a third of it, then 16 bearings at five lengths "
-            .. 'down to 1")'
+            .. (compass_n + extra)
+            .. " points sampled: 8 compass points at full SPD and 8 at a third of it, then 16 bearings at each of "
+            .. 'five lengths down to 1")'
             .. ((#near > 0) and (" (units near: " .. table.concat(near, ", ") .. "; terrain)") or " (terrain)")
     end
 
@@ -29485,6 +30012,16 @@ do
             -- agent's answer in Bot._answer_counts as the bot's own
             row.count_tag = nil
             row.accepted = nil
+            -- S272 fix round 5 (review F1): a listed move point snapped to the tenth grid (AB.snap_move_rows) is
+            -- delivered as printed (a copy: the bot's own answer is left as it was)
+            if type(o.snap_dest) == "table" and type(row.value) == "table" then
+                local v = {}
+                for k, x in pairs(row.value) do
+                    v[k] = x
+                end
+                v.destination = { o.snap_dest[1], o.snap_dest[2], o.snap_dest[3] }
+                row.value = v
+            end
         elseif o.call then
             local call = o.call
             row.deliver = function()
@@ -29608,7 +30145,8 @@ do
     ---The fields of a bot answer row_of leaves off a remote row.
     AV.ROW_DROPS = { tried = true, count_tag = true, accepted = true }
     ---The fields of a console option a row is built from (row_of reads no other).
-    AV.ROW_OPTION_FIELDS = { i = true, send = true, then_target = true, value = true, equip = true }
+    -- (S272 fix round 5: `snap_dest`, a listed move point snapped to the tenth grid, AB.snap_move_rows)
+    AV.ROW_OPTION_FIELDS = { i = true, send = true, then_target = true, value = true, equip = true, snap_dest = true }
 
     ---The rows AV.rows just built (outside TTS), as data: { o = the console option (the fields row_of reads; an
     ---equip's delivery as its data { card, uid }), a = the bot answer it names (without the bot's measurement

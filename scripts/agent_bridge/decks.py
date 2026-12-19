@@ -360,8 +360,8 @@ STRATEGY = {
             # b3a_s8 / b3p_s8: each defeat scores as usual; a carrier's owner -10 and a husk (rules 11, Losing Relics)
             "- Pact of Demise (2) defeats your non-Seeker unit and an engaged enemy of its rank or lower, each defeat "
             "scored as usual: you gain the enemy's cost and the enemy gains your ally's. A relic carrier on either "
-            "side costs its owner 10 and leaves a husk where it stood, which either side may claim. On a Spirit, "
-            "Last Wail gives it its one action first.",
+            "side costs its owner 10 (its mastery stops at 0) and leaves a husk, which either side may claim. On a "
+            "Spirit, Last Wail gives it its one action first.",
             "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
             "often decide this before a unit moves.",
             "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "

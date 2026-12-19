@@ -1,18 +1,14 @@
--- S272 item 3 (triage #10, latent): a Last Wail sub-activation reset the
--- per-activation Protection counter, so Protection could absorb twice in what
--- is one activation.
+-- S272: a Last Wail sub-activation is a fresh activation record, so it gets
+-- a fresh Protection count. This pins the recorded decision (docs/decisions.md,
+-- Stone's Dominance latches: "a fresh activation record, as for `skill_usage`
+-- and Protection's uses").
 --
--- Text: Protection 1 "Once per activation, this unit may absorb damage that
--- would be dealt to a nearby ally." Last Wail: "Whenever a Spirit ally you own
--- is defeated, before removing it from the battlefield, you may have it perform
--- an action that costs up to 2 AP." -- an action, not an activation. The July
--- FAQ erratum on the other sub-activation, ENTRAP THE MIND (p5): "Clarified that
--- the spell does not create a separate activation." docs/decisions.md (Stance):
--- "Last Wail's and Entrap the Mind's sub-activations are granted actions, not
--- activations".
---
--- So an absorb in the outer activation and one during the sub-activation it
--- opens count against the same "once per activation".
+-- Fix round 4 made the sub-activation share the outer record's Protection
+-- uses (Protection 1: "Once per activation"; Last Wail: "perform an action").
+-- No owner ruling backs that reading, and the same argument would apply to
+-- `skill_usage` and Stone's Dominance, which stay fresh. Fix round 5 reverted
+-- it; the question is open for the owner (docs/decisions.md). If the owner
+-- rules for sharing, P1/P2 flip and the other latches need the same look.
 -- Every unit is its REAL CARD_DB row (the s123 Protection board).
 
 require("config")
@@ -64,7 +60,7 @@ local function card_unit(id, owner, card_name, pos)
     return id
 end
 
-describe("S272 -- a Last Wail sub-activation does not reset Protection's once per activation", function()
+describe("S272 -- a Last Wail sub-activation gets a fresh Protection count (recorded decision)", function()
     local offers
 
     before_each(function()
@@ -115,24 +111,24 @@ describe("S272 -- a Last Wail sub-activation does not reset Protection's once pe
         Combat.apply_damage("RG", amount, { source = "attack", source_unit_id = "EN" }, function() end)
     end
 
-    it("P1. absorbed in the activation, then not again during the Last Wail action inside it", function()
+    it("P1. absorbed in the activation, then offered again during the Last Wail action", function()
         hit_rogarth(2)
         assert.are.equal(1, offers, "first hit: offered")
         assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
         hit_rogarth(2)
-        assert.are.equal(0, offers, "the Last Wail action is part of EN's activation: not offered again")
+        assert.are.equal(1, offers, "the sub-activation is a fresh record: offered again")
         Actions.end_sub_activation()
         hit_rogarth(2)
-        assert.are.equal(0, offers, "and still not after it")
+        assert.are.equal(0, offers, "back in EN's activation: its own use is still spent")
     end)
 
-    it("P2. absorbed during the Last Wail action, then not again in the rest of the activation", function()
+    it("P2. absorbed during the Last Wail action, then still offered in the rest of the activation", function()
         assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
         hit_rogarth(2)
         assert.are.equal(1, offers, "offered inside the Last Wail action")
         Actions.end_sub_activation()
         hit_rogarth(2)
-        assert.are.equal(0, offers, "the use counts for the activation it happened in")
+        assert.are.equal(1, offers, "the sub-activation's use does not touch EN's activation record")
     end)
 
     it("P3. control: the next activation is a new one", function()

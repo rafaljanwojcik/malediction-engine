@@ -691,9 +691,10 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   stamped on the attack's result when its damage is first booked (`Combat.note_attack_dealt`), so a retaliation that
   kills the attacker (Counterattack, Riposte) or the active unit before the check runs does not open the idle latch
   for a second echo in the same activation. **A sub-activation (Last Wail, Entrap the Mind) is its own activation**
-  for these latches: it is a fresh activation record, as for `skill_usage`. (Protection's uses are the exception since 2026-12-19: a
-  sub-activation shares the outer activation's count, because Last Wail grants an action, not an activation, and
-  Protection is once per activation.) The chat line names
+  for these latches: it is a fresh activation record, as for `skill_usage` and Protection's uses. (Open question for
+  the owner, 2026-12-19: Last Wail grants "an action" and Protection is "Once per activation"; should the Last Wail
+  action share the outer activation's Protection count, and if so `skill_usage` and these latches too? Until he
+  rules, all three stay fresh; spec `spec/s272_engine_wail_protection_spec.lua`.) The chat line names
   the attacker's card even when the attacker is gone (stamped with the seat).
 - **The damage counted is what the attack dealt to its target**: after reductions and preventions, with an absorbed
   share (Protection, Martyr's Vexillum, a Rush of Salvation absorber) and overkill included: Trial of Stone's FAQ

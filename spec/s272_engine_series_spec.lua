@@ -227,7 +227,9 @@ describe("S272 series: the engine marks attack k of n of a multi-attack skill", 
         assert.are.equal(2, #seen, "PRECONDITION: the second hit (4 + 4 on 6 hp) defeats it")
         assert.are.equal(2, seen[2].ser.index)
         assert.truthy(seen[2].note:find("attack 2 of 3", 1, true), seen[2].note)
-        assert.truthy(seen[2].note:find("only while", 1, true), seen[2].note)
+        -- the series stops at the first target gone or out of reach (effects/skills.lua _skill_attack_series; the
+        -- view's wording since fix round 5, review D7)
+        assert.truthy(seen[2].note:find("ENDS at the first", 1, true), seen[2].note)
         local act = State.current_activation
         assert.is_true(act == nil or act.skill_series == nil)
     end)
@@ -258,6 +260,39 @@ describe("S272 series: the engine marks attack k of n of a multi-attack skill", 
         if seen[2] then
             assert.are.equal(0, seen[2].left, seen[2].note)
         end
+    end)
+
+    it("R1. a reload taken at a mid-series prompt does not keep the mark (the series is not resumed)", function()
+        card_unit("b", "player2", { 0, 1, 0 }, BATTLEMASTER)
+        card_unit("c", "player1", { 1.6, 1, 0 }, CUSTODIAN)
+        activate("b")
+        view("player1")
+        local snap = nil
+        State._decision_auto_resolver = function(d)
+            if d.type == "distract" then
+                snap = snap or State.serialize()
+                return { distract = false }
+            end
+            return nil
+        end
+        Combat._die_override = 15
+        Combat._die_override_persist = true
+        APSkills.use_skill("b", "Onslaught", { "c", "c", "c" }, function() end)
+        assert.is_table(snap, "PRECONDITION: a Distract prompt on attack 1")
+        local saved_ser = snap.current_activation and snap.current_activation.skill_series
+        assert.is_table(saved_ser, "PRECONDITION: the save holds the mark")
+        assert.are.equal(1, saved_ser.index)
+        assert.is_table(Flow, "PRECONDITION: Flow is loaded")
+        State.deserialize(snap)
+        assert.is_table(State.current_activation.skill_series, "PRECONDITION: the load restores it")
+        Flow.settle_logical()
+        local act = State.current_activation
+        assert.is_table(act, "the activation itself survives the load")
+        assert.are.equal("b", act.unit_id)
+        assert.is_nil(act.skill_series, "stale series mark after a reload")
+        local AV = view("player1")
+        local _, txt = AV.more_attacks("b", "c")
+        assert.is_nil(tostring(txt):find("of 3", 1, true), tostring(txt))
     end)
 
     it("V1. a series record of another unit (stale, or a reload) is not read as this attacker's", function()

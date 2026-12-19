@@ -167,6 +167,41 @@ describe("S272 -- a skill's own damage carries the skill's name", function()
         assert.is_nil(c.source)
     end)
 
+    it("R3q. Recoil's queued arm (the attack emitter's continuations) names Recoil", function()
+        card_unit("A", "player1", { 0, 1, 0 }, ATHAN)
+        card_unit("D", "player2", { 1.6, 1, 0 }, GUARDIAN)
+        local data = {
+            attacker_id = "A",
+            target_id = "D",
+            attack_type = "melee",
+            result = { result_type = "graze", damage = 1 },
+            continuations = {},
+        }
+        Events.fire("on_attack_resolved", data)
+        assert.is_nil(named("A", "Recoil"), "PRECONDITION: queued, not applied inline")
+        assert.is_true(#data.continuations >= 1, "PRECONDITION: Recoil queued a continuation")
+        for _, k in ipairs(data.continuations) do
+            k(function() end)
+        end
+        local c = named("A", "Recoil")
+        assert.is_not_nil(c, "Recoil names itself on the queued arm")
+        assert.is_nil(c.source)
+    end)
+
+    it("R4q. Decaying's queued arm (begin_activation with a callback, as Phases calls it) names Decaying", function()
+        card_unit("P", "player1", { 0, 1, 0 }, PENITENT)
+        State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+        local done = false
+        local res = Actions.begin_activation("P", function()
+            done = true
+        end)
+        assert.is_true(res == nil or res.valid ~= false, "PRECONDITION: P activates")
+        assert.is_true(done, "PRECONDITION: the async arm drained")
+        local c = named("P", "Decaying")
+        assert.is_not_nil(c, "Decaying names itself on the queued arm")
+        assert.is_nil(c.source)
+    end)
+
     it("R4. Decaying names Decaying; the enemy's Noxious Fumes and Dire name themselves", function()
         card_unit("P", "player1", { 0, 1, 0 }, PENITENT)
         card_unit("E", "player2", { 3, 1, 0 }, PENITENT)
