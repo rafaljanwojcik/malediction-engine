@@ -161,6 +161,8 @@ def serve(args) -> int:
     if getattr(args, "no_strategy", False):
         # the strategy layer off for this host (core.strategy_on reads it): set before any session or Core is made
         os.environ["AGENT_BRIDGE_NO_STRATEGY"] = "1"
+    if getattr(args, "hints_off", None):
+        os.environ["AGENT_BRIDGE_HINTS_OFF"] = str(args.hints_off)
     two = args.two_seats or args.me == "both"
     if two:
         if args.no_game:
@@ -335,6 +337,9 @@ def main(argv=None) -> int:
     # the strategy layer's evaluation switch (round card, the handbook's strategy notes, situational lines off; the
     # same as AGENT_BRIDGE_NO_STRATEGY=1). Not in the help text: nothing the agent reads says which mode it plays in.
     s.add_argument("--no-strategy", action="store_true", help=argparse.SUPPRESS)
+    # the hints' run-time switch (docs/dev/agent_hints.md): names or the words general / seeker, comma separated (the
+    # same as AGENT_BRIDGE_HINTS_OFF). Not in the help text.
+    s.add_argument("--hints-off", default=None, help=argparse.SUPPRESS)
     o = sub.add_parser("orders")
     o.add_argument("text", nargs="*")
     for h in ("threats", "odds", "combos", "husks", "kill-plan"):

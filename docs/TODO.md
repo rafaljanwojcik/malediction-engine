@@ -10,6 +10,13 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
   seeker in the connector, so the agent understands how to play each one in detail (its deck's plan, key cards and
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
 
+**Per-seeker guides and hints for the Hard opponent (owner, 2026-12-18).** Griza is the pilot seeker; the other
+eleven follow by the same method (community results, then games against the bot's strongest seeker, measured
+against a baseline on the same seeds). Hints are documented in `docs/dev/agent_hints.md`.
+**Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
+visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
+matchups improved.
+
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
 MCP server packaged for the Claude app), whether a local one is accepted or only one reached over the network, and

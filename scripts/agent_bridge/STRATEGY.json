@@ -12,9 +12,11 @@
    "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner often decide this before a unit moves.",
    "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes the husks the other cannot reach.",
    "- Spirit Master is the deck's main damage: Griza's ACC 4 and POW 5/3 through a Spirit that is already in melee with the target, within 6\" of her with line of effect. It costs 1 AP, so twice in one activation, and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A Spirit sent in first, with Griza activating after it, is what makes it available.",
+   "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills do not count for it.",
    "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
    "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo for swifts in the enemy's turn. Outside her activation it cannot.",
    "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
+   "- Somber Surrender (3, swift) is offered in your own unit's action menu and at the quiet points of the enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy engaged with it.",
    "",
    "How her losses usually go:",
    "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last round of games she was leading.",
@@ -38,16 +40,18 @@
    "",
    "Card facts that cost games:",
    "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear of Gold drawn late have no legal bearer in a melee.",
-   "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its activation.",
+   "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its activation. Only a unit not yet exhausted can use it, for itself or an ally nearby (within 1\" with line of effect).",
    "- Echo of Sarstan plays the spell it finds at once and free, a channel included, even in the enemy's turn. A spell with no legal target at that moment stays in hand.",
    "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in its place; with no Spirit deployed, the relic is lost with 10 mastery and a husk.",
    "- A relic carrier's husk appears where the carrier is when it is removed, so after a Last Wail move or charge it lies where that action ended.",
    "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either side to claim."
   ],
   "when": [
-   "carrier_low",
-   "last_round_claims",
-   "swift_unpayable"
+   "husk_lands",
+   "self_damage_reach",
+   "lone_engager",
+   "spirit_master_reach",
+   "long_range"
   ]
  }
 }

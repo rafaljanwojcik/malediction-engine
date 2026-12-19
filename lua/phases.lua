@@ -11062,7 +11062,8 @@ function Phases._slot_has_candidates(pk, def, slot, trigger_context)
         if not synth then
             return true
         end
-        local ok, candidates = pcall(Phases._get_valid_spell_targets, pk, synth)
+        -- S271: `any` -- the probe needs one candidate, not the list.
+        local ok, candidates = pcall(Phases._get_valid_spell_targets, pk, synth, nil, { any = true })
         if not ok then
             return true
         end
@@ -13506,7 +13507,12 @@ end
 ---  status = "blocked", reason, blocker_id?} (the equip aid's rows)
 ---@param trigger_context? table S33 Stage F: the reaction trigger, forwarded to
 ---  `candidate_filter` as its fifth argument. nil for every proactive cast.
-function Phases._get_valid_spell_targets(pk, def, trigger_context)
+---@param opts? table S271: `{ any = true }` -- stop at the FIRST target (the
+---  castability probe, Phases._slot_has_candidates, only asks "is there one?";
+---  a costly candidate_filter -- Rush of Salvation's landing search -- must not
+---  run for every ally each time a window is built).
+function Phases._get_valid_spell_targets(pk, def, trigger_context, opts)
+    local any = type(opts) == "table" and opts.any == true
     local filter = def.target_filter
     if not filter then
         return {}
@@ -13671,6 +13677,9 @@ function Phases._get_valid_spell_targets(pk, def, trigger_context)
         end
         if ok then
             table.insert(targets, { unit_id = uid, card_name = unit.card_name })
+            if any then
+                return targets, blocked
+            end
         end
     end
     return targets, blocked

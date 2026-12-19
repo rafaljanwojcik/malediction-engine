@@ -1088,7 +1088,17 @@ Spells.DEFINITIONS = {
                     -- accept exists".
                     local reach_slack =
                         Movement.to_tts(Config.ENGAGEMENT_RANGE + defender_radius + absorber_radius + 0.001)
-                    return Movement.distance(candidate.position, defender.position) <= max_move + reach_slack
+                    if Movement.distance(candidate.position, defender.position) > max_move + reach_slack then
+                        return false
+                    end
+                    -- S271: and at least one landing point slot 2 accepts --
+                    -- the SAME test (Spells._rush_point_ok), searched on the
+                    -- nearby-deploy grid round the defender. Without it an ally
+                    -- whose every run is blocked (its own side's bases round it)
+                    -- was listed, the cast started, and slot 2 offered only
+                    -- Cancel. Also what makes the card unoffered when no ally
+                    -- qualifies (SpellsSwift.is_reaction_live probes slot 1).
+                    return Spells._rush_landing_point(unit_id, trigger_context) ~= nil
                 end,
             },
             {
@@ -1107,56 +1117,9 @@ Spells.DEFINITIONS = {
                     if not trigger_context then
                         return false, "Rush of Salvation: no attack to respond to"
                     end
-                    local absorber_id = answers and answers[1]
-                    local absorber = State.units[absorber_id]
-                    if not absorber then
-                        return false, "Rush of Salvation: the ally is no longer on the battlefield"
-                    end
-                    -- S55 fix round #8: the CURRENT defender (see slot 1).
-                    local defender_id = trigger_context.new_target_id or trigger_context.target_id
-                    if not defender_id or not State.units[defender_id] then
-                        return false, "Rush of Salvation: the defender is no longer on the battlefield"
-                    end
-                    -- Resolver clause 1: centre displacement <= 2xSPD, both
-                    -- sides in TTS units. The logical position is still
-                    -- PRE-drag at filter time, so both measure the same
-                    -- origin.
-                    local max_distance = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
-                    if Movement.distance(absorber.position, dest) > max_distance then
-                        return false, "Rush of Salvation: that is farther than twice the ally's SPD"
-                    end
-                    -- Resolver clause 2: finish NEARBY the defender,
-                    -- rim-to-rim -- two-sided, the absorber's radius via
-                    -- extra_radius (omitting it is how the card was once
-                    -- unplayable at every legal drop; see the resolver).
-                    local absorber_radius = Movement.base_radius_of(absorber)
-                    if not Movement.is_within_position(defender_id, dest, Config.ENGAGEMENT_RANGE, absorber_radius) then
-                        return false, "Rush of Salvation: the ally must finish nearby the defender"
-                    end
-                    -- Resolver clause 3 (S35 4c): "perform a MOVE" means the
-                    -- run is move-legal, not teleport-with-a-cap -- tall
-                    -- terrain blocks a path segment's line, models/husks AND
-                    -- terrain regions block its swept base (S60, CA-16: a
-                    -- walker cannot thread a gap narrower than its base; since
-                    -- S80 a blocked chord may be answered by a curve, judged
-                    -- segment by segment),
-                    -- the destination must not overlap an obstacle or (for
-                    -- a flyer) a model, the base must end fully on the
-                    -- battlefield (S61, CA-1), and Flying bypasses the PATH
-                    -- only (S60, CA-19) -- all composed inside
-                    -- Movement.validate_move, with `max_inches` replacing
-                    -- only the SPD bound (the 2xSPD clause above bounds the
-                    -- chord; `max_inches` bounds a curve's length). Mirrored
-                    -- clause-for-clause with the resolver so
-                    -- a bad drop RE-PROMPTS instead of casting-then-silently-
-                    -- failing.
-                    local mv = Movement.validate_move(absorber_id, dest, {
-                        max_inches = Combat.effective_stat(absorber_id, "spd") * 2,
-                    })
-                    if not mv.valid then
-                        return false, "Rush of Salvation: that is not a legal move (" .. (mv.reason or "blocked") .. ")"
-                    end
-                    return true
+                    -- S271: the clauses live in Spells._rush_point_ok, which
+                    -- slot 1 searches with (one test, two slots).
+                    return Spells._rush_point_ok(answers and answers[1], dest, trigger_context)
                 end,
             },
         },
@@ -2546,8 +2509,15 @@ Spells.DEFINITIONS = {
                 kind = "unit",
                 filter = "allies",
                 prompt = "Answer the Call -- to which engaged ally?",
+                -- S271: and with room beside it for the new unit -- the slot-3
+                -- test (Spells._answer_the_call_point_ok) on the nearby-deploy
+                -- grid (Spells._nearby_deploy_point). Without it an engaged ally
+                -- boxed in was listed and slot 3 offered only Cancel.
                 candidate_filter = function(unit_id)
-                    return (Engagement and Engagement.is_engaged(unit_id)) and true or false
+                    if not (Engagement and Engagement.is_engaged(unit_id)) then
+                        return false
+                    end
+                    return Spells._nearby_deploy_point(unit_id) ~= nil
                 end,
             },
             {
@@ -8132,6 +8102,188 @@ function Spells._nearby_deploy_point(ally_id)
                     return p
                 end
             end
+        end
+    end
+    return nil
+end
+
+---S271: Rush of Salvation's slot-2 test -- is `dest` a legal landing point for
+---`absorber_id` against `trigger_context`'s CURRENT defender? The position
+---filter calls it per drop, slot 1 searches with it (Spells._rush_landing_point),
+---and the resolver mirrors it clause for clause. PURE.
+---@param absorber_id string|nil
+---@param dest table
+---@param trigger_context table
+---@return boolean ok
+---@return string|nil why
+function Spells._rush_point_ok(absorber_id, dest, trigger_context)
+    local absorber = absorber_id and State.units[absorber_id]
+    if not absorber then
+        return false, "Rush of Salvation: the ally is no longer on the battlefield"
+    end
+    -- S55 fix round #8: the CURRENT defender (see slot 1).
+    local defender_id = trigger_context and (trigger_context.new_target_id or trigger_context.target_id)
+    if not defender_id or not State.units[defender_id] then
+        return false, "Rush of Salvation: the defender is no longer on the battlefield"
+    end
+    -- Resolver clause 1: centre displacement <= 2xSPD, both
+    -- sides in TTS units. The logical position is still
+    -- PRE-drag at filter time, so both measure the same
+    -- origin.
+    local max_distance = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
+    if Movement.distance(absorber.position, dest) > max_distance then
+        return false, "Rush of Salvation: that is farther than twice the ally's SPD"
+    end
+    -- Resolver clause 2: finish NEARBY the defender,
+    -- rim-to-rim -- two-sided, the absorber's radius via
+    -- extra_radius (omitting it is how the card was once
+    -- unplayable at every legal drop; see the resolver).
+    local absorber_radius = Movement.base_radius_of(absorber)
+    if not Movement.is_within_position(defender_id, dest, Config.ENGAGEMENT_RANGE, absorber_radius) then
+        return false, "Rush of Salvation: the ally must finish nearby the defender"
+    end
+    -- Resolver clause 3 (S35 4c): "perform a MOVE" means the
+    -- run is move-legal, not teleport-with-a-cap -- tall
+    -- terrain blocks a path segment's line, models/husks AND
+    -- terrain regions block its swept base (S60, CA-16: a
+    -- walker cannot thread a gap narrower than its base; since
+    -- S80 a blocked chord may be answered by a curve, judged
+    -- segment by segment),
+    -- the destination must not overlap an obstacle or (for
+    -- a flyer) a model, the base must end fully on the
+    -- battlefield (S61, CA-1), and Flying bypasses the PATH
+    -- only (S60, CA-19) -- all composed inside
+    -- Movement.validate_move, with `max_inches` replacing
+    -- only the SPD bound (the 2xSPD clause above bounds the
+    -- chord; `max_inches` bounds a curve's length). Mirrored
+    -- clause-for-clause with the resolver so
+    -- a bad drop RE-PROMPTS instead of casting-then-silently-
+    -- failing.
+    local mv = Movement.validate_move(absorber_id, dest, {
+        max_inches = Combat.effective_stat(absorber_id, "spd") * 2,
+    })
+    if not mv.valid then
+        return false, "Rush of Salvation: that is not a legal move (" .. (mv.reason or "blocked") .. ")"
+    end
+    return true
+end
+
+---S271: the first landing point Spells._rush_point_ok accepts for
+---`absorber_id`, searched on the line toward it (at the edge of nearby and
+---mid-way) and a grid (Spells.RUSH_SEARCH_GAPS x the eight
+---Spells.NEARBY_DEPLOY bearings) round the defender, nearest
+---the absorber first; nil when none does. Points out of the 2xSPD reach are
+---skipped before the move test (validate_move is the cost). A sample: an ally
+---whose only legal points all lie off the grid is not listed (stated limit).
+---@param absorber_id string
+---@param trigger_context table|nil
+---@return table|nil point
+function Spells._rush_landing_point(absorber_id, trigger_context)
+    local defender_id = trigger_context and (trigger_context.new_target_id or trigger_context.target_id)
+    local du = defender_id and State.units[defender_id]
+    local au = State.units[absorber_id]
+    if not du or not au then
+        return nil
+    end
+    -- Memo, per trigger context (weak key: it dies with the window) and per
+    -- board: the window's scan, the picker's pre-check and its paint each ask
+    -- for every ally, and the move test is the cost. Any change of a unit's
+    -- position, of the defender, of the absorber's SPD or of the terrain list
+    -- misses the memo.
+    local memo = Spells._rush_memo[trigger_context]
+    local sig = Spells._rush_board_sig(defender_id)
+    if not memo or memo.sig ~= sig then
+        memo = { sig = sig, by = {} }
+        Spells._rush_memo[trigger_context] = memo
+    end
+    local key = tostring(absorber_id) .. "|" .. tostring(Combat.effective_stat(absorber_id, "spd"))
+    local hit = memo.by[key]
+    if hit ~= nil then
+        return hit or nil
+    end
+    local found = Spells._rush_search(absorber_id, du, au, trigger_context)
+    memo.by[key] = found or false
+    return found
+end
+
+---S271: the rim gaps (inches) the landing search tries, on the eight
+---Spells.NEARBY_DEPLOY bearings. ONE gap, mid-way inside "nearby" (1"): the
+---move test is the cost (measured ~3 ms a call on a crowded board, a boxed ally
+---failing every point), and 4 gaps x 8 bearings let one boxed ally cost ~90 ms
+---per window build. A legal point that exists only at another rim gap on
+---these bearings is not found (stated limit; the seat then is not offered that
+---ally).
+Spells.RUSH_SEARCH_GAPS = { 0.5 }
+
+---S271: Spells._rush_landing_point's memo (weak keys: the trigger contexts).
+Spells._rush_memo = setmetatable({}, { __mode = "k" })
+
+---S271: the board read the memo is valid for -- every unit's id and position,
+---the defender, and the terrain pieces' count.
+---@param defender_id string
+---@return string
+function Spells._rush_board_sig(defender_id)
+    local ids = {}
+    for uid in pairs(State.units) do
+        ids[#ids + 1] = uid
+    end
+    table.sort(ids)
+    local parts = { tostring(defender_id), tostring(#(State.terrain_pieces or {})) }
+    for _, uid in ipairs(ids) do
+        local x, _, z = Movement.xyz(State.units[uid].position)
+        parts[#parts + 1] = uid .. "@" .. tostring(x) .. "," .. tostring(z)
+    end
+    return table.concat(parts, ";")
+end
+
+---S271: the grid search behind Spells._rush_landing_point (no memo).
+---@return table|nil point
+function Spells._rush_search(absorber_id, du, au, trigger_context)
+    local dx, dy, dz = Movement.xyz(du.position)
+    local ax, _, az = Movement.xyz(au.position)
+    if not dx or not ax then
+        return nil
+    end
+    -- The defender's radius as the nearby clause reads it (0 without Bridge:
+    -- Movement.rim_distance_position's rule -- slot 1's reach test reads it so too).
+    local rd, ra = Movement.base_radius_of(du, 0), Movement.base_radius_of(au)
+    local reach = Movement.to_tts(Combat.effective_stat(absorber_id, "spd") * 2)
+    local pts = {}
+    local function add(ux, uz, gap, k)
+        local d = Movement.to_tts(rd + ra + gap)
+        local p = { dx + ux * d, dy or 1, dz + uz * d }
+        local ex, ez = p[1] - ax, p[3] - az
+        local far = math.sqrt(ex * ex + ez * ez)
+        if far <= reach then
+            table.insert(pts, { p = p, far = far, k = k })
+        end
+    end
+    -- First the straight line toward the absorber, at the edge of "nearby" and
+    -- mid-way: the nearest points, and the only ones an ally at the edge of its
+    -- reach can use (the reach test's boundary).
+    local tx, tz = ax - dx, az - dz
+    local tl = math.sqrt(tx * tx + tz * tz)
+    if tl > 1e-6 then
+        add(tx / tl, tz / tl, Config.ENGAGEMENT_RANGE, 1)
+        add(tx / tl, tz / tl, 0.5, 2)
+    end
+    -- Then the eight bearings (Spells.NEARBY_DEPLOY) at each search gap.
+    for gi, gap in ipairs(Spells.RUSH_SEARCH_GAPS) do
+        if gap <= Config.ENGAGEMENT_RANGE then
+            for bi, b in ipairs(Spells.NEARBY_DEPLOY.BEARINGS) do
+                add(b[1], b[2], gap, gi * 100 + bi)
+            end
+        end
+    end
+    table.sort(pts, function(a, b)
+        if a.far ~= b.far then
+            return a.far < b.far
+        end
+        return a.k < b.k
+    end)
+    for _, c in ipairs(pts) do
+        if Spells._rush_point_ok(absorber_id, c.p, trigger_context) then
+            return c.p
         end
     end
     return nil

@@ -302,7 +302,7 @@ COMBOS = {
 # The strategy layer per Seeker (owner-approved, 2026-12-19): information to weigh, never orders. `card` is the round
 # card (shown once at the start of every round, after that reply's facts; its last sentence names the command that
 # gives the full notes), `guide` the full notes `handbook <seeker>` adds after the deck guide (one entry per line, ""
-# a blank line), `when` the situational triggers core.py computes for this Seeker (core.STRATEGY_TRIGGERS). Written
+# a blank line), `when` the per-Seeker hints core.py adds for this Seeker (core.HINTS, group "seeker"; docs/dev/agent_hints.md). Written
 # to STRATEGY.json (main), never into DECKS.md. A Seeker with no entry gets no strategy text at all.
 STRATEGY = {
     "griza": {
@@ -331,6 +331,10 @@ STRATEGY = {
             'melee with the target, within 6" of her with line of effect. It costs 1 AP, so twice in one activation, '
             "and Griza herself stays out of the fight. The Spirits are the Tragedies, Epher, and any unit carrying Umberland Lantern. A "
             "Spirit sent in first, with Griza activating after it, is what makes it available.",
+            # EffectRegistry's Spirit Master swap (effects/registry.lua 298-330) and APSkills.spirit_master_pair_check
+            # (effects/skills.lua 470-475): the attack uses the master's abilities (Reach included), not the Spirit's
+            "- A Spirit Master attack uses Griza's abilities, not the Spirit's: a Spirit's own Reach or other skills "
+            "do not count for it.",
             "- Last Wail gives a defeated Spirit one more action of up to 2 AP (a charge counts), whatever defeated "
             "it. A Spirit beside a wounded enemy carrier is a threat even when it is about to die.",
             "- In Griza's own activation a spell can be paid with her health (Soul Sacrifice), which leaves the echo "
@@ -340,6 +344,15 @@ STRATEGY = {
             "- Essence Burst only does damage when the healed ally is engaged with an enemy at that moment. With "
             "Dilemma of Fate the opponent picks the effect. Its heal triggers Essence Burst only when the engaged "
             "ally actually recovers health: an ally at full health recovers nothing and triggers nothing.",
+            # Somber Surrender: a swift with no timing, offered in your own unit's action menu and at the quiet points
+            # of the enemy's activations (effects/spells_swift.lua 5014-5019, R28-e; seen in the menus of the test
+            # games); slots: an ally you own takes 1 to its health, ANOTHER ally recovers that much (effects/spells.lua
+            # 653-686); Essence Burst reads the allies that recovered (combat.lua 2367-2406) and engaged enemies
+            # (effects/legacies.lua 404-438), damage = the printed cost 3 (effects/spells.lua 12915, ruling E1)
+            "- Somber Surrender (3, swift) is offered in your own unit's action menu and at the quiet points of the "
+            "enemy's activations. It needs two allies you own: one takes damage (1 up to its health), another recovers "
+            "that much. When that other ally is wounded and engaged with an enemy, Essence Burst deals 3 to an enemy "
+            "engaged with it.",
             "",
             "How her losses usually go:",
             "- A relic carrier dies: minus 10, and a husk appears there that either side can claim. It has happened in the last "
@@ -376,8 +389,10 @@ STRATEGY = {
             "Card facts that cost games:",
             "- An attachment can only go on a unit that is being deployed or is unengaged. Umberland Lantern and Tear "
             "of Gold drawn late have no legal bearer in a melee.",
+            # templates.lua 4729 (an exhausted holder cannot) and 4738-4744 (Movement.is_within 1": distance and LoE)
             "- Distract exhausts the unit that uses it: one that has not activated yet this round loses its "
-            "activation.",
+            'activation. Only a unit not yet exhausted can use it, for itself or an ally nearby (within 1" with '
+            "line of effect).",
             "- Echo of Sarstan plays the spell it finds at once and free, a channel included, even in the enemy's "
             "turn. A spell with no legal target at that moment stays in hand.",
             "- Deadly Bargain's Spirit costs its echo. A relic on the banished ally passes to the Spirit deployed in "
@@ -391,7 +406,7 @@ STRATEGY = {
             "- Pact of Demise on an enemy relic carrier leaves that relic's husk where the carrier stood, for either "
             "side to claim.",
         ],
-        "when": ["carrier_low", "last_round_claims", "swift_unpayable"],
+        "when": ["husk_lands", "self_damage_reach", "lone_engager", "spirit_master_reach", "long_range"],
     },
 }
 

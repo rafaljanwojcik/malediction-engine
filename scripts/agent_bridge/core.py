@@ -17,10 +17,12 @@ changed.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from adapter import BadValue, GameAdapter
 
@@ -147,6 +149,11 @@ NOISE_LINE = re.compile(r"^Undo no longer available\b")
 # dropped for any other (and when the seat is not known yet)
 PRIVATE_LINE = re.compile(r"^\[private (\w+)\]")
 # round 12e: the parts of a CARRIERS line that move with the units (a point, a distance): not a reason to show it again
+# fault triage 6: Orders notes of the bridge's own default behaviour (no order of the seat's): "BY DEFAULT", never
+# "STANDING ORDERS DID"
+DEFAULT_NOTE_STARTS = ("passed a quiet point after your carrier was damaged",)
+# fault triage 13: the husk spot a carrier's line names ("if it falls, a husk at (x,z)"): part of its diff key
+CARRIER_SPOT = re.compile(r"a husk at \((-?[\d.]+),(-?[\d.]+)\)")
 CARRIER_SHAPE = re.compile(r'\(-?[\d.]+,-?[\d.]+\)|\(?-?[\d.]+" from the husk\)?')
 # round 12c: the Lua side's deck fact (lua/agent_view.lua AB.deck_take_fact), "DECK: this takes ... (the enemy's: R15)"
 DECK_FACT = re.compile(r"DECK: (?:this|a pick) takes .*?\(the enemy's: R[^)]*\)")
@@ -392,6 +399,18 @@ def _runefold_step(s: str) -> str:
     parts = _split_top(body) if mu else [body]
     parts = [RUNEFOLD_PART.sub(r"\1runefold (from its discard)", x) for x in parts]
     return head + ", ".join(parts)
+
+
+def _kill_words(g: dict) -> str:
+    """S270: a BEST SHOTS / GAINS row's kill chance; with Protection absorbers (the Lua `absorbers`, `kill` the absorbed
+    case, `kill_unabsorbed` the plain one) "kill X% while E4 absorbs (Y% if not)"."""
+    k = f"kill {_num(g.get('kill') or 0)}%"
+    ab = g.get("absorbers")
+    if isinstance(ab, list) and ab:
+        k += f" while {_join(ab)} {'absorbs' if len(ab) == 1 else 'absorb'}"
+        if g.get("kill_unabsorbed") is not None:
+            k += f" ({_num(g['kill_unabsorbed'])}% if not)"
+    return k
 
 
 def _other_source(g: dict) -> str:
@@ -1020,17 +1039,17 @@ def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> st
 
 # ---------------------------------------------------------------------------------------------- the strategy layer
 # Per-Seeker notes to weigh, never orders (decks.py STRATEGY, written to STRATEGY.json): a round card once at the start
-# of every round, the full notes in `handbook <seeker>`, and situational lines (STRATEGY_TRIGGERS) for the triggers a
+# of every round, the full notes in `handbook <seeker>`, and the per-Seeker hints (HINTS, group "seeker") a
 # Seeker's entry lists. Switched off for evaluation by AGENT_BRIDGE_NO_STRATEGY=1 (`serve --no-strategy`): then
 # nothing of it is read or shown, and every reply is what it was without the layer.
 STRATEGY_FILE = HERE / "STRATEGY.json"
 STRATEGY_HEAD = "### Strategy notes (to weigh, not orders)"
 STRATEGY_CARD = "STRATEGY NOTES (once a round): "
 STRATEGY_NOTE = "NOTE: "
-STRATEGY_TRIGGERS = ("carrier_low", "last_round_claims", "swift_unpayable")
 _STRATEGY: dict | None = None
 _DIRECT: set | None = None
 _TAGGED: set | None = None
+_TAG_CARDS: dict | None = None
 
 
 def strategy_on() -> bool:
@@ -1053,13 +1072,14 @@ def strategy_of(key: str | None) -> dict | None:
 def direct_damage_cards() -> set:
     """The cards data/card_effect_tags.json tags `damage_direct` (damage with no attack roll), Legacies left out (no
     Legacy is drawn or discarded): the classification the decks' "good at" line already uses."""
-    global _DIRECT, _TAGGED
+    global _DIRECT, _TAGGED, _TAG_CARDS
     if _DIRECT is None:
         try:
             cards = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8")).get("cards") or {}
         except (OSError, ValueError):
             cards = {}
         _TAGGED = set(cards)
+        _TAG_CARDS = cards
         _DIRECT = {
             n
             for n, c in cards.items()
@@ -1073,6 +1093,155 @@ def tagged_cards() -> set:
     never counted by direct_damage_cards, so a count over such cards is a count of the tagged ones only."""
     direct_damage_cards()
     return _TAGGED or set()
+
+
+# ---------------------------------------------------------------------------------------------- the hints
+# docs/dev/agent_hints.md. ONE registry: every hint the bridge can add to a reply. Each is a fact about the position
+# (never an order), computed by Core._hint_<name> from the view; it FIRES when it becomes true or gets worse, never on
+# every reply while it stays true. Groups: GENERAL (every seat and Seeker; off only by AGENT_BRIDGE_HINTS_OFF=general
+# or by name) and SEEKER (only when the seat's Seeker's STRATEGY entry lists it, and only with the strategy switch on).
+# To disable one for good, delete its row (and its _hint_ function); at run time AGENT_BRIDGE_HINTS_OFF="a,b" (names,
+# or the words general / seeker), `serve --hints-off a,b`.
+class Hint(NamedTuple):
+    name: str
+    group: str  # "general" | "seeker"
+    tier: str  # "early" (a round or two ahead) | "decision" (about the prompt in front of the agent)
+    priority: int  # higher first; a relic carrier or Seeker dying, or the game ending at the next End Phase, ranks top
+    cap_round: int  # lines per round at most
+    cap_game: int  # lines per game at most
+    precondition: str  # one sentence
+    line: str  # the line's shape
+    fields: str  # the view facts it reads
+    why: str  # the loss it answers (the twenty recorded games)
+
+
+HINTS_PER_REPLY = 2
+HINTS_PER_ROUND = 4
+HINTS_PER_GAME = 40
+HINTS = {
+    h.name: h
+    for h in (
+        Hint(
+            "low_health", "general", "decision", 100, 2, 12,
+            "A relic carrier or the Seeker of the seat is at half health or less while the enemy has damage that "
+            "needs no attack roll still to come, reachable in a discard or on the table.",
+            "LOW HEALTH: carrier M2 at 4/10; the enemy can still deal damage without an attack roll (counts and names)",
+            "units hp/max_hp/carrier/seeker; `deck enemy` piles; card tags",
+            "Carriers and Seekers at low health died to spells that needed no roll.",
+        ),
+        Hint(
+            "one_defeat_to_40", "general", "early", 95, 1, 4,
+            "One defeat of the cheapest unit of a side (its row's defeat worth) takes the other side's mastery to "
+            "the win total.",
+            "NOTE: the enemy 33/40: one defeat of your M4 (Card, +7) gives the enemy 40, 40 or more at the next End "
+            "Phase if ahead then",
+            "me/opp mastery, win_at, units defeat/carrier",
+            "Games ended at the End Phase after one defeat nobody had counted.",
+        ),
+        Hint(
+            "last_round_claims", "general", "decision", 85, 1, 2,
+            "The deck clock's last round before the deciding Refresh, and husk claims in reach change the result.",
+            "NOTE: last round by the deck clock (...): mastery you 20, enemy 25, as things stand you lose; husk "
+            "claims in reach ... change that: ...",
+            "clock, race claims, husks could, mastery",
+            "Last-round claims were left on the table in games lost by less than 10.",
+        ),
+        Hint(
+            "husk_lands", "seeker", "decision", 90, 2, 6,
+            "A Last Wail prompt of an own carrier, an own carrier's menu with a move while one attack can defeat it, "
+            "or a Pact of Demise target prompt with an enemy carrier on the table.",
+            "NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it",
+            "decision type/unit/options, race carriers text",
+            "A carrier's husk fell where the enemy claimed it.",
+        ),
+        Hint(
+            "self_damage_reach", "seeker", "decision", 80, 2, 4,
+            "A prompt asks how much damage to deal to an own unit, and the largest amount leaves it at or below the "
+            "smallest enemy damage without an attack roll.",
+            "NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an "
+            "attack roll counted (Card)",
+            "decision options/unit, units hp, `deck enemy` piles, card tags",
+            "Somber Surrender's damage left the own unit in reach of a small damage spell.",
+        ),
+        Hint(
+            "lone_engager", "seeker", "decision", 60, 2, 4,
+            "An own non-Seeker unit is engaged and two or more enemy units can attack it.",
+            "NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 "
+            "(20 -> 25); your units not yet activated besides it: M2",
+            "units engaged/exposure/defeat/exhausted, opp mastery",
+            "Units fed into a fight one at a time against a group.",
+        ),
+        Hint(
+            "spirit_master_reach", "seeker", "decision", 50, 1, 4,
+            "A Spirit ally is engaged while the Seeker with Spirit Master has not activated.",
+            "NOTE: your Spirit M3 (Card) is engaged; M1 has not activated and is 7.2\" centre to centre (...); SPD 6",
+            "units traits/engaged/x/z/exhausted/skills; me.spirit_master (wanted from Lua)",
+            "Spirit Master went unused while a Spirit stood in melee.",
+        ),
+        Hint(
+            "reuse_damage", "general", "early", 45, 1, 3,
+            "The ENEMY DISCARD fact names a damage-without-roll card a live reuse effect reaches.",
+            "NOTE: the enemy's reuse effect now reaches damage without an attack roll in a discard: Card, Card",
+            "opp.discard_reuse, card tags",
+            "A damage spell replayed from the discard finished a wounded carrier.",
+        ),
+        Hint(
+            "swift_unpayable", "general", "early", 40, 1, 3,
+            "No own unit is left to activate this round (or the last one's menu) and a swift in hand costs more than "
+            "the echo.",
+            "NOTE: you hold Card (printed cost 3) with 1 echo and no unit left to activate after this one this round",
+            "me.hand/echo/to_activate, decision unit",
+            "All echo went on units; the reaction swift could not be paid.",
+        ),
+        Hint(
+            "deck_clock", "general", "early", 35, 1, 3,
+            "The deck clock first shows which side comes up short first and at which Refresh, or that changes.",
+            "NOTE: deck clock: you come up short first, 1 Refresh(es) before the enemy: ... (the R13 Refresh)",
+            "clock",
+            "Leaders sat still and lost to the deck end.",
+        ),
+        Hint(
+            "last_husk_claimed", "general", "early", 30, 1, 1,
+            "Every husk is used up.",
+            "NOTE: all 4 husks are claimed: from here only defeats and relic losses change the mastery",
+            "husks",
+            "Pilots kept guarding husks that were gone.",
+        ),
+        Hint(
+            "long_range", "seeker", "early", 20, 1, 3,
+            "An enemy unit with RNG 8 or more is on the table while the seat's Seeker has RNG 0 (one line per card).",
+            "NOTE: E3 (Card) has RNG 12; your Seeker M1 has RNG 0",
+            "units rng/card/seeker",
+            "A melee Seeker's Spirits were shot on the way in.",
+        ),
+    )
+}  # fmt: skip
+
+
+def hints_off() -> set:
+    """The run-time hint switch: AGENT_BRIDGE_HINTS_OFF="name1,name2" (or "general" / "seeker" for a group)."""
+    return {x.strip() for x in os.environ.get("AGENT_BRIDGE_HINTS_OFF", "").split(",") if x.strip()}
+
+
+def hints_table_md() -> str:
+    """The registry as the Markdown table docs/dev/agent_hints.md holds (a test keeps the two equal)."""
+    rows = [
+        "| name | group | tier | priority | per round / game | precondition | line | reads | why |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for h in HINTS.values():
+        cells = [h.name, h.group, h.tier, str(h.priority), f"{h.cap_round} / {h.cap_game}", h.precondition, h.line,
+                 h.fields, h.why]  # fmt: skip
+        rows.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
+    return "\n".join(rows)
+
+
+def direct_damage_amount(card: str) -> int | None:
+    """The damage a damage_direct card's tag text names ("Deal 2 damage to ..."), or None."""
+    direct_damage_cards()
+    why = ((_TAG_CARDS or {}).get(card) or {}).get("why") or {}
+    m = re.search(r"(\d+) damage", str(why.get("damage_direct") or ""))
+    return int(m.group(1)) if m else None
 
 
 class Orders:
@@ -2112,12 +2281,23 @@ class Core:
         self.passive_stop_round = None
         self.help_seen: set = set()  # efficiency pass: the prompt types whose PROMPT_HELP was shown this game
         # the strategy layer (strategy_on): the switch, the round its card was last shown in, trigger -> the round its
-        # line was last said in, the enemy-deck facts read for carrier_low (key, facts), and the strategy state a
+        # line was last said in, and the strategy state a
         # replaced Core of the same TTS game hands on (session.carry_numbering: game id, round, said)
         self.strategy = strategy_on()
         self.strat_round = None
-        self.strat_said: dict = {}
-        self._strat_deck: tuple | None = None
+        # the enemy-deck facts read for the hints (Core._enemy_piles: key, facts); per hint, the failures (summary,
+        # the session record)
+        self._low_deck: tuple | None = None
+        self.trigger_failures: dict = {}
+        # the hints (_hint_lines): key -> {m, round, present} of each fact said or dropped; the facts waiting to be
+        # shown; per hint the lines shown this game, per (hint, round) and per round
+        self.hint_state: dict = {}
+        self.hint_pending: dict = {}
+        self._hint_seq = 0
+        self.hint_counts: dict = {}
+        self.hint_round_counts: dict = {}
+        self.hints_round: dict = {}
+        self._hint_failed: dict = {}  # hint -> the round it last raised in (not run again that round)
         self._carry_strat: tuple | None = None
         self._strat_tail = ""  # the strategy lines the last _render ended with ("\n" + line each)
 
@@ -2143,6 +2323,7 @@ class Core:
         "interrupt",
         "_bound_base",
         "strategy",
+        "trigger_failures",
     )
 
     def _new_game(self) -> None:
@@ -2175,7 +2356,9 @@ class Core:
             gid, rnd, said = self._carry_strat
             self._carry_strat = None
             if key is not None and key == gid and self.strat_round is None:
-                self.strat_round, self.strat_said = rnd, dict(said)
+                self.strat_round = rnd
+                for k, x in said.items():
+                    setattr(self, k, x)
         if key is not None:
             self.game_seen = key
         epoch = d.get("link_epoch")
@@ -2828,7 +3011,7 @@ class Core:
                 + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
-                + f"kill {_num(g.get('kill') or 0)}%, mean {_num(g.get('mean') or 0)} dmg, worth {_num(g.get('worth'))}"
+                + f"{_kill_words(g)}, mean {_num(g.get('mean') or 0)} dmg, worth {_num(g.get('worth'))}"
             )
             if g.get("carrier") and g.get("swing") is not None:
                 pen = (g.get("swing") or 0) - (g.get("worth") or 0)
@@ -2873,7 +3056,7 @@ class Core:
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
                 + f"hit {_num(g.get('hit') or 0)}% an attack, mean {_num(g.get('mean') or 0)} dmg, "
-                + f"kill {_num(g.get('kill') or 0)}%, worth {_num(g.get('worth'))} if killed"
+                + f"{_kill_words(g)}, worth {_num(g.get('worth'))} if killed"
             )
             if g.get("carrier") and g.get("swing") is not None:
                 s += f" (swing {_num(g.get('swing'))})"
@@ -2891,8 +3074,12 @@ class Core:
             return None
         rows = cls._shot_texts(bs)
         if rows:
+            # S270: the Lua side's legend (why hit % may sit far below kill %), once with the figures
+            lg = bs.get("legend")
             return (
-                "BEST SHOTS this round (your top attacks by kill chance x worth, then mean damage; low odds included): "
+                "BEST SHOTS this round (your top attacks by kill chance x worth, then mean damage; low odds included"
+                + (f"; {lg}" if isinstance(lg, str) and lg else "")
+                + "): "
                 + " | ".join(rows)
             )
         no = bs.get("none")
@@ -3378,10 +3565,17 @@ class Core:
                 # keyed by the Lua side's `key` (its facts) when sent, else its text less points and distances
                 keys = [str(c["key"]) if c.get("key") is not None else None for c in cobj]
                 L["k:carriers"] = "|".join(keys) if all(keys) else CARRIER_SHAPE.sub("", L["carriers"])
+                spots = [f"{round(float(x))},{round(float(z))}" for x, z in CARRIER_SPOT.findall(L["carriers"])]
+                if spots:
+                    L["k:carriers"] += "|spots=" + ";".join(spots)  # fault triage 13
                 for c, k in zip(cs, keys, strict=True):
                     cid = (re.match(r"^([ME]\d+)\b", c) or re.match(r"^(\S+)", c)).group(1)
                     L["cc:" + cid] = c
-                    L["ck:" + cid] = k if k else CARRIER_SHAPE.sub("", c)
+                    # fault triage 13: the husk spot (to the inch) is in the key, so a moved carrier's line is shown
+                    # again (the Lua key and the fallback both leave points out)
+                    sp = CARRIER_SPOT.search(c)
+                    spot = f"|spot={round(float(sp.group(1)))},{round(float(sp.group(2)))}" if sp else ""
+                    L["ck:" + cid] = (k if k else CARRIER_SHAPE.sub("", c)) + spot
         ss = me.get("spell_sums")
         if isinstance(ss, list) and ss:
             # round 16b (review13d H3): the most damage the seat's own hand spells deal one enemy this round (the Lua
@@ -3684,6 +3878,7 @@ class Core:
         # S178 round 6 (LIVE05 D43): the decision the view facts (BEST SHOTS) were read for
         self.facts_dec = d.get("id")
         out = []
+        prev_round = self.render_round
         rt = self._round_turn(v)
         if rt:
             out.append(rt)
@@ -3819,6 +4014,12 @@ class Core:
                 keep.update({k: x for k, x in self.last.items() if k in hold})
                 lines = keep
         self.last = lines
+        en = ((v.get("me") or {}).get("exposure_note") if isinstance(v, dict) else None) or None
+        if isinstance(en, str):
+            # S270: the Lua side's note (enemies counted on several EXPOSURE lines), once, right after that line
+            ix = next((i for i, x in enumerate(out) if isinstance(x, str) and x.startswith("EXPOSURE (")), None)
+            if ix is not None:
+                out.insert(ix + 1, en)
         if self.score and d.get("status") == "decision":
             # round 14 (brief item 4): the 40 rule once a game per side, where a total first shows 40 or more
             for side, total in (("you", self.score[0]), ("the enemy", self.score[1])):
@@ -3835,29 +4036,52 @@ class Core:
             for nt in self.order_notes:
                 cnt[nt] = cnt.get(nt, 0) + 1
             notes = [nt + (f" (x{n})" if n > 1 else "") for nt, n in cnt.items()]
-            out.append("STANDING ORDERS DID: " + "; ".join(notes[-8:]))
+            # fault triage 6: what the bridge did by its own default (no order of the seat's) is labelled so
+            dflt = [nt for nt in notes if nt.startswith(DEFAULT_NOTE_STARTS)]
+            mine = [nt for nt in notes if not nt.startswith(DEFAULT_NOTE_STARTS)]
+            if mine:
+                out.append("STANDING ORDERS DID: " + "; ".join(mine[-8:]))
+            if dflt:
+                out.append("BY DEFAULT (no order of yours; the bridge's built-in behaviour): " + "; ".join(dflt[-8:]))
             self.order_notes = []
         ql = self._quiet_line()
         if ql:
             out.append(ql)
         if self.events:
-            out.append("EVENTS:")
-            out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
+            if rt and isinstance(prev_round, int) and isinstance(v.get("round"), int):
+                # fault triage 14 (s4 L104: R5's last enemy activation read as R6's, under the R6 banner): the lines
+                # are everything since the seat's last reply, which was in R<prev>; the game side marks no round in
+                # them, so the span is said, and where it ends
+                rnd = v["round"]
+                out.append(
+                    f"EVENTS (since your last reply, in R{prev_round}: in order through the end of R{prev_round}"
+                    + (f" to R{rnd - 1}" if rnd - prev_round > 1 else "")
+                    + f" into R{rnd}):"
+                )
+                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
+                out.append(f"  -- now R{rnd} --")
+            else:
+                out.append("EVENTS:")
+                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
             self.events = []
         pl = self._play_line(d, v, lines)
         if pl:
             out.append(pl)
         out.append(self._decision_text(d, full))
         self._strat_tail = ""
-        if self.strategy:
-            # the strategy layer: after the reply's facts, marked as notes (nothing at all with the switch off)
-            sl = self._strategy_lines(d, v)
-            if sl:
-                out += sl
-                self._strat_tail = "".join("\n" + x for x in sl)
+        # the strategy layer's round card (switch on) and the hints (docs/dev/agent_hints.md): after the reply's facts
+        sl = (self._strategy_lines(d, v) if self.strategy else []) + self._hint_lines(d, v)
+        if sl:
+            out += sl
+            self._strat_tail = "".join("\n" + x for x in sl)
         if d.get("status") == "decision":
             self.shown = (d.get("id"), d.get("type"))  # round 13: the decision this seat was last shown
         return "\n".join(out)
+
+    def _trigger_failed(self, name: str) -> None:
+        """A trigger that raised: counted per trigger (Core.summary's `trigger_failures`, the session record), never
+        shown in the agent's replies."""
+        self.trigger_failures[name] = self.trigger_failures.get(name, 0) + 1
 
     def _before_notes(self, text: str, add: str) -> str:
         """`text` + `add`, but with the strategy lines the last _render ended with kept last (after the facts)."""
@@ -3877,32 +4101,108 @@ class Core:
         return rnd
 
     def _strategy_lines(self, d: dict, v: dict) -> list[str]:
-        """The strategy layer's lines for this reply: the seat's Seeker's round card in the first decision reply of
-        each card slot (_strategy_slot), then each situational line its entry lists whose trigger holds (each at most
-        once a round, a trigger that failed included). The Seeker is this seat's own (the view's `me`,
-        Core.my_seeker), never the other seat's. Never raises."""
+        """The strategy layer's round card: the seat's Seeker's card in the first decision reply of each card slot
+        (_strategy_slot). The Seeker is this seat's own (the view's `me`, Core.my_seeker), never the other seat's.
+        (The situational lines are hints: _hint_lines.)"""
         if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
             return []
         st = strategy_of(self.my_seeker)
-        rnd = v.get("round")
-        if not st or not isinstance(rnd, int):
+        if not st or not isinstance(v.get("round"), int):
             return []
-        out = []
         slot = self._strategy_slot(v)
         if st.get("card") and self.strat_round != slot:
             self.strat_round = slot
-            out.append(STRATEGY_CARD + str(st["card"]))
-        for trig in st.get("when") or []:
-            if trig not in STRATEGY_TRIGGERS or self.strat_said.get(trig) == rnd:
+            return [STRATEGY_CARD + str(st["card"])]
+        return []
+
+    def _hints_active(self) -> list[str]:
+        """The hint names that run for this seat now (HINTS order): the GENERAL group always, the PER-SEEKER group
+        only with the strategy switch on and when the seat's Seeker's STRATEGY entry lists the hint; minus the
+        run-time switch AGENT_BRIDGE_HINTS_OFF (names, or the words "general" / "seeker")."""
+        off = hints_off()
+        st = strategy_of(self.my_seeker) if self.strategy else None
+        listed = set((st or {}).get("when") or [])
+        out = []
+        for name, h in HINTS.items():
+            if name in off or h.group in off:
+                continue
+            if h.group == "seeker" and name not in listed:
+                continue
+            out.append(name)
+        return out
+
+    def _hint_lines(self, d: dict, v: dict) -> list[str]:
+        """The hints for this reply (docs/dev/agent_hints.md). Each hint function returns the facts it sees now as
+        (key, metric, text); a fact FIRES when it becomes true (a new key, or one absent since an earlier round) or
+        gets worse (a larger metric). Fired facts wait in `hint_pending`; each reply shows at most HINTS_PER_REPLY of
+        them, highest priority first, within HINTS_PER_ROUND / HINTS_PER_GAME and the hint's own caps; one not shown
+        by the end of its round is dropped (and fires again only when it becomes true again or worse). A hint that
+        raises is counted (trigger_failures) and shown nowhere."""
+        if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        rnd = v.get("round")
+        if not isinstance(rnd, int):
+            return []
+        # the pending facts of an earlier round are dropped (marked said, so they need to become true again)
+        for k, p in list(self.hint_pending.items()):
+            if p["round"] != rnd:
+                self.hint_state[k] = {"m": p["m"], "round": p["round"], "present": True}
+                del self.hint_pending[k]
+        names = self._hints_active()
+        present: dict = {}
+        for name in names:
+            h = HINTS[name]
+            if self.hint_counts.get(name, 0) >= h.cap_game or self._hint_failed.get(name) == rnd:
                 continue
             try:
-                line = getattr(self, "_trig_" + trig)(d, v)
-            except Exception:  # a note never breaks a reply; a failed trigger is not tried again this round
-                self.strat_said[trig] = rnd
-                line = None
-            if line:
-                self.strat_said[trig] = rnd
-                out.append(STRATEGY_NOTE + line)
+                items = getattr(self, "_hint_" + name)(d, v) or []
+            except Exception:  # a hint never breaks a reply: counted, shown nowhere, not run again this round
+                self._trigger_failed(name)
+                self._hint_failed[name] = rnd
+                continue
+            for key, metric, text in items:
+                present[(name, *key)] = (metric, text)
+        for k, st in self.hint_state.items():
+            if k[0] in names:
+                st["present"] = k in present
+        for k, (m, text) in present.items():
+            st = self.hint_state.get(k)
+            worse = st is not None and m is not None and st.get("m") is not None and m > st["m"]
+            new = st is None or (not st.get("present", True) and st.get("round") != rnd)
+            if st is not None and k not in self.hint_pending and st.get("round") == rnd and not worse:
+                new = False
+            if new or worse or k in self.hint_pending:
+                self.hint_pending[k] = {
+                    "m": m,
+                    "round": rnd,
+                    "text": text,
+                    "seq": self.hint_pending.get(k, {}).get("seq", self._hint_seq),
+                }
+                self._hint_seq += 1
+            if st is not None:
+                st["present"] = True
+        # a pending fact that is no longer true now is not shown
+        for k in [k for k in self.hint_pending if k[0] in names and k not in present]:
+            del self.hint_pending[k]
+        out = []
+        order = sorted(self.hint_pending, key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
+        for k in order:
+            name = k[0]
+            h = HINTS[name]
+            if (
+                len(out) >= HINTS_PER_REPLY
+                or self.hints_round.get(rnd, 0) >= HINTS_PER_ROUND
+                or sum(self.hint_counts.values()) >= HINTS_PER_GAME
+            ):
+                break
+            if self.hint_round_counts.get((name, rnd), 0) >= h.cap_round or self.hint_counts.get(name, 0) >= h.cap_game:
+                continue
+            p = self.hint_pending.pop(k)
+            out.append(p["text"])
+            self.hint_state[k] = {"m": p["m"], "round": rnd, "present": True}
+            self.hint_counts[name] = self.hint_counts.get(name, 0) + 1
+            self.hint_round_counts[(name, rnd)] = self.hint_round_counts.get((name, rnd), 0) + 1
+            self.hints_round[rnd] = self.hints_round.get(rnd, 0) + 1
         return out
 
     @staticmethod
@@ -3913,98 +4213,512 @@ class Core:
             if isinstance(u, dict) and (u.get("mine") or str(u.get("id", "")).startswith("M"))
         ]
 
-    def _trig_carrier_low(self, d: dict, v: dict) -> str | None:
-        """carrier_low: a relic carrier of this seat, or its Seeker, at half its health or less, while the enemy has
-        damage that needs no attack roll: a card tagged damage_direct (direct_damage_cards; data/card_effect_tags.json
-        classifies the twelve standard decks' cards only) still to come in its standard list, reachable in a discard
-        by a live reuse effect, or an enemy unit on the table whose card is so tagged (its skill deals the damage). The
-        piles are the `deck enemy` answer (the Lua AB.enemy_deck_list). Only what is known is stated: never "none"."""
-        low = []
-        for u in self._own_units(v):
-            hp, mx = u.get("hp"), u.get("max_hp")
-            if not (_number(hp) and _number(mx)) or hp <= 0 or mx <= 0 or hp * 2 > mx:
-                continue
-            if u.get("carrier") or u.get("seeker"):
-                who = "Carrier" if u.get("carrier") else "Your Seeker"
-                low.append(f"{who} {u.get('id')} is at {_num(hp)}/{_num(mx)}")
-        if not low:
-            return None
-        op = v.get("opp") or {}
-        key = (v.get("round"), tuple(low), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
-        if self._strat_deck is None or self._strat_deck[0] != key:
-            try:
-                q = self.adapter.query("deck", name="enemy")
-            except (BadValue, ValueError, KeyError):
-                q = {}
-            self._strat_deck = (key, q if isinstance(q, dict) else {})
-        q = self._strat_deck[1]
-        who = "; ".join(low[:1] + [x[0].lower() + x[1:] for x in low[1:]])
-        dd, tagged = direct_damage_cards(), tagged_cards()
-        table = sorted(
-            f"{u.get('id')} ({u.get('card')})"
+    @staticmethod
+    def _enemy_units(v: dict) -> list:
+        return [
+            u
             for u in v.get("units") or []
-            if isinstance(u, dict)
-            and not (u.get("mine") or str(u.get("id", "")).startswith("M"))
-            and u.get("card") in dd
-        )
-        if not q.get("piles"):
-            if not table:
-                return (
-                    f"{who}; the enemy's piles are not available now, so its damage without an attack roll cannot be "
-                    "counted (`deck enemy` shows them)"
-                )
-            return (
-                f"{who}; the enemy can deal damage without an attack roll (on the table: {', '.join(table)}; its piles "
-                "are not available now)"
-            )
-        left = {}
+            if isinstance(u, dict) and not (u.get("mine") or str(u.get("id", "")).startswith("M"))
+        ]
+
+    @staticmethod
+    def _worth(u: dict) -> int | None:
+        """What a unit's defeat gives the other side, from its row's `defeat` words (AB.defeat_words: "defeat: you
+        +7", "defeat: enemy +10, you -10")."""
+        m = re.search(r"(?:you|enemy) \+(\d+)", str(u.get("defeat") or ""))
+        return int(m.group(1)) if m else None
+
+    def _enemy_piles(self, v: dict) -> dict:
+        """The `deck enemy` answer (the Lua AB.enemy_deck_list), read once per enemy public state and round; {} when
+        the game side cannot answer. A query that raises raises (the hint that asked is counted as failed)."""
+        op = v.get("opp") or {}
+        key = (v.get("round"), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
+        if self._low_deck is None or self._low_deck[0] != key:
+            q = self.adapter.query("deck", name="enemy")
+            self._low_deck = (key, q if isinstance(q, dict) else {})
+        return self._low_deck[1]
+
+    def _no_roll_damage(self, v: dict) -> dict:
+        """The enemy's damage without an attack roll (cards tagged damage_direct, direct_damage_cards; the
+        classification covers the twelve standard decks' cards only): {piles, standard, untagged, left {card: n},
+        reach {(pile, card): n}, table [codes], count, smallest (the least damage one such card's tag text names, or
+        None)}."""
+        q = self._enemy_piles(v)
+        dd, tagged = direct_damage_cards(), tagged_cards()
+        table = sorted(f"{u.get('id')} ({u.get('card')})" for u in self._enemy_units(v) if u.get("card") in dd)
+        left: dict = {}
+        reach: dict = {}
         untagged = False
-        if q.get("standard"):
+        piles = bool(q.get("piles"))
+        if piles and q.get("standard"):
             for c in q.get("cards") or []:
                 if not isinstance(c, dict):
                     continue
                 untagged = untagged or c.get("card") not in tagged
                 if c.get("card") in dd and (c.get("left") or 0) > 0:
                     left[str(c["card"])] = int(c["left"])
-        reach: dict = {}
-        for e in q.get("reuse") or []:
-            if not isinstance(e, dict):
-                continue
-            for c in e.get("cards") or []:
-                if not isinstance(c, dict):
+        if piles:
+            for e in q.get("reuse") or []:
+                if not isinstance(e, dict):
                     continue
-                untagged = untagged or c.get("card") not in tagged
-                if c.get("card") in dd:
-                    k = (str(e.get("pile") or "its"), str(c["card"]))
-                    reach[k] = max(reach.get(k, 0), int(c.get("n") or 1))
+                for c in e.get("cards") or []:
+                    if not isinstance(c, dict):
+                        continue
+                    untagged = untagged or c.get("card") not in tagged
+                    if c.get("card") in dd:
+                        k = (str(e.get("pile") or "its"), str(c["card"]))
+                        reach[k] = max(reach.get(k, 0), int(c.get("n") or 1))
+        names = set(left) | {c for _, c in reach} | {re.sub(r"^\S+ \((.*)\)$", r"\1", t) for t in table}
+        amounts = [a for a in (direct_damage_amount(n) for n in names) if a]
+        return {
+            "piles": piles,
+            "standard": bool(q.get("standard")),
+            "untagged": untagged,
+            "left": left,
+            "reach": reach,
+            "table": table,
+            "count": sum(left.values()) + sum(reach.values()) + len(table),
+            "smallest": min(amounts) if amounts else None,
+            # (ties by name: the same card whatever the set's order)
+            "smallest_card": min(sorted(names), key=lambda n: direct_damage_amount(n) or 99) if amounts else None,
+        }
 
+    @staticmethod
+    def _no_roll_parts(nr: dict) -> list[str]:
         def names(m: dict) -> str:
             return ", ".join(f"{n} x{k}" if k > 1 else n for n, k in sorted(m.items()))
 
         parts = []
-        if left:
-            parts.append(f"{sum(left.values())} still to come: {names(left)}")
+        if nr["left"]:
+            parts.append(f"{sum(nr['left'].values())} still to come: {names(nr['left'])}")
         for pile in ("its", "yours"):
-            m = {c: k for (p, c), k in reach.items() if p == pile}
+            m = {c: k for (pp, c), k in nr["reach"].items() if pp == pile}
             if m:
                 parts.append(f"{sum(m.values())} reachable in {'its' if pile == 'its' else 'your'} discard: {names(m)}")
-        if table:
-            parts.append(f"on the table: {', '.join(table)}")
-        if q.get("standard") and not untagged:
-            if not parts:
-                return None
-            return f"{who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
-        # a custom deck, or cards outside the classification: say what the count covers
-        cover = (
-            "its deck list is unknown, so what is still to come cannot be counted"
-            if not q.get("standard")
-            else "some of its cards are outside the classification"
-        )
-        counted = f"; counted: {'; '.join(parts)}" if parts else ""
-        return (
-            f"{who}; the enemy may deal damage without an attack roll ({cover}; the count covers the printed standard "
-            f"decks' cards only{counted})"
-        )
+        if nr["table"]:
+            parts.append(f"on the table: {', '.join(nr['table'])}")
+        return parts
+
+    # ------------------------------------------------------------------ the hints (HINTS registry, one each)
+    def _hint_low_health(self, d: dict, v: dict) -> list:
+        """low_health: a relic carrier of this seat, or its Seeker, at half its health or less (alive), while the
+        enemy has damage that needs no attack roll still to come, reachable in a discard by a live reuse effect, or on
+        the table. Only what is known is stated, never "none"; nothing known: no line. Key: the unit; metric: how far
+        below half it is plus the damage count (its health dropping or more damage reaching it is worse)."""
+        if v.get("phase") == "setup":
+            return []
+        low = []
+        for u in self._own_units(v):
+            hp, mx = u.get("hp"), u.get("max_hp")
+            if not (_number(hp) and _number(mx)) or hp <= 0 or mx <= 0 or hp * 2 > mx or u.get("wail"):
+                continue
+            if u.get("carrier") or u.get("seeker"):
+                who = "carrier" if u.get("carrier") else "your Seeker"
+                tag = " (your Seeker)" if u.get("carrier") and u.get("seeker") else ""
+                low.append((str(u.get("id")), f"{who} {u.get('id')}{tag} at {_num(hp)}/{_num(mx)}", hp, mx))
+        if not low:
+            return []
+        nr = self._no_roll_damage(v)
+        if not nr["piles"] and not nr["table"]:
+            return []  # nothing known about such damage (the piles could not be read): no line
+        parts = self._no_roll_parts(nr)
+        if not parts and nr["piles"] and nr["standard"] and not nr["untagged"]:
+            return []
+        if not nr["piles"]:
+            cover = "its piles are not available now"
+        elif not nr["standard"]:
+            cover = "its deck list is unknown, so what is still to come cannot be counted"
+        elif nr["untagged"]:
+            cover = "some of its cards are outside the classification"
+        else:
+            cover = None
+        out = []
+        for uid, who, hp, mx in low:
+            if cover is None:
+                text = f"LOW HEALTH: {who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+            else:
+                counted = f"; counted: {'; '.join(parts)}" if parts else ""
+                text = (
+                    f"LOW HEALTH: {who}; the enemy may deal damage without an attack roll ({cover}; the count covers "
+                    f"the printed standard decks' cards only{counted})"
+                )
+            out.append(((uid,), (mx - hp) * 100 + nr["count"], text))
+        return out
+
+    def _hint_reuse_damage(self, d: dict, v: dict) -> list:
+        """reuse_damage (early): the ENEMY DISCARD fact (opp.discard_reuse, AB.discard_reuse_fact) names a card that
+        deals damage without an attack roll that a live reuse effect reaches. Key: one; metric: how many such cards
+        are named (a new one is worse)."""
+        dr = str((v.get("opp") or {}).get("discard_reuse") or "")
+        if not dr:
+            return []
+        dd = direct_damage_cards()
+        hits = sorted({n for n in dd if re.search(r"(?<![\w'])" + re.escape(n) + r"(?![\w'])", dr)})
+        if not hits:
+            return []
+        return [
+            (
+                ("reuse",),
+                len(hits),
+                f"NOTE: the enemy's reuse effect now reaches damage without an attack roll in a discard: {', '.join(hits)} "
+                "(ENEMY DISCARD names the effect and the count)",
+            )
+        ]
+
+    def _hint_one_defeat_to_40(self, d: dict, v: dict) -> list:
+        """one_defeat_to_40 (early): the enemy's mastery plus what one defeat of a unit of this seat on the table gives
+        it (the cheapest; a carrier's +10 swing too) reaches the win total; the same for this seat (a gain). Facts:
+        me / opp mastery, the unit rows' `defeat` words, win_at."""
+        if v.get("phase") in ("setup", "game_over"):
+            return []
+        win = v.get("win_at") or WIN_AT
+        m, o = (v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery")
+        if not (_number(m) and _number(o)):
+            return []
+        out = []
+        for side, total, units, who in (
+            ("risk", o, self._own_units(v), "the enemy"),
+            ("gain", m, self._enemy_units(v), "you"),
+        ):
+            rows = sorted(
+                (w, str(u.get("id")), str(u.get("card")), bool(u.get("carrier")))
+                for u in units
+                if (u.get("hp") or 0) > 0 and (w := self._worth(u)) is not None
+            )
+            if not rows or total + rows[0][0] < win:
+                continue
+            w, uid, card, car = rows[0]
+            cars = [f"{r[1]} (+{r[0]}, carrier: its owner -10)" for r in rows if r[3]]
+            whose = "your" if side == "risk" else "the enemy's"
+            text = (
+                f"NOTE: {who} {_num(total)}/{_num(win)}: one defeat of {whose} {uid} ({card}, +{w}) gives {who} "
+                f"{_num(total + w)}, {_num(win)} or more at the next End Phase if ahead then"
+                + (f"; carriers: {', '.join(cars)}" if cars else "")
+            )
+            out.append(((side,), None, text))
+        return out
+
+    def _hint_last_husk_claimed(self, d: dict, v: dict) -> list:
+        """last_husk_claimed (early): every husk is used up (HUSKS): from here only defeats and relic losses move
+        mastery."""
+        hs = [h for h in v.get("husks") or [] if isinstance(h, dict)]
+        if v.get("phase") == "setup" or not hs or not all(h.get("used") for h in hs):
+            return []
+        return [
+            (
+                ("husks",),
+                None,
+                f"NOTE: all {len(hs)} husks are claimed: from here only defeats and relic losses change the mastery",
+            )
+        ]
+
+    def _hint_deck_clock(self, d: dict, v: dict) -> list:
+        """deck_clock (early): the deck clock names the side that comes up short first and the Refresh (clock
+        first_short and short rounds, Core._clock_end); fires when it first shows and when that changes."""
+        ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
+        if not ck or v.get("phase") in ("setup", "game_over"):
+            return []
+        first, end = self._clock_end(ck)
+        if first is None:
+            return []
+        m, o = (v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery")
+        return [((first, end), None, f"NOTE: deck clock: {self._clock_first_text(ck, m, o)} (the R{end} Refresh)")]
+
+    def _hint_long_range(self, d: dict, v: dict) -> list:
+        """long_range (early, per Seeker: a melee Seeker's weakness): an enemy unit with RNG 8 or more is on the
+        table while this seat's Seeker has RNG 0 (unit rows' rng). Key: the enemy card name (copies of one card count
+        once)."""
+        sk = next((u for u in self._own_units(v) if u.get("seeker")), None)
+        if not sk or (sk.get("rng") or 0) != 0:
+            return []
+        out, seen = [], set()
+        for u in self._enemy_units(v):
+            r, card = u.get("rng"), str(u.get("card"))
+            if _number(r) and r >= 8 and card not in seen and (u.get("hp") or 0) > 0:
+                seen.add(card)
+                out.append(
+                    (
+                        (card,),
+                        None,
+                        f"NOTE: {u.get('id')} ({card}) has RNG {_num(r)}; your Seeker {sk.get('id')} has RNG 0",
+                    )
+                )
+        return out
+
+    def _hint_swift_unpayable(self, d: dict, v: dict) -> list:
+        """swift_unpayable (early): the seat has no unit left to activate this round, or is at its last unit's menu
+        (me.to_activate, Core._last_unit), and holds a swift whose PRINTED cost (me.hand cost) is above its echo. Key:
+        the card; metric: the shortfall."""
+        me = v.get("me") or {}
+        echo = me.get("echo")
+        if not _number(echo) or v.get("phase") != "action":
+            return []
+        last = (d.get("type") == "action_choose_action" and d.get("unit_mine", True) and self._last_unit(d)) or me.get(
+            "to_activate"
+        ) == 0
+        if not last:
+            return []
+        out = []
+        for c in me.get("hand") or []:
+            if isinstance(c, dict) and c.get("type") == "swift" and _number(c.get("cost")) and c["cost"] > echo:
+                out.append(
+                    (
+                        (str(c.get("card")),),
+                        c["cost"] - echo,
+                        f"NOTE: you hold {c.get('card')} (printed cost {_num(c['cost'])}) with {_num(echo)} echo and "
+                        "no unit left to activate after this one this round",
+                    )
+                )
+        return out[:1] if len({k for k, _, _ in out}) == 1 else out
+
+    def _hint_last_round_claims(self, d: dict, v: dict) -> list:
+        """last_round_claims (decision): by the deck clock this is the last round before the Refresh that ends the
+        game, and the husk claims in reach (RACE claims now, HUSKS claimers after moves; +10 each) would change the
+        result there (Core._deck_end_result, the clock line's rule)."""
+        ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
+        rnd = v.get("round")
+        if not ck or v.get("phase") in ("setup", "game_over") or not isinstance(rnd, int):
+            return []
+        first, end = self._clock_end(ck)
+        if first is None or rnd != end - 1:
+            return []
+        rc = v.get("race") if isinstance(v.get("race"), dict) else {}
+        reach: dict = {"me": {}, "opp": {}}
+        for side in ("me", "opp"):
+            for c in (rc.get(side) or {}).get("claims") or []:
+                if isinstance(c, dict) and c.get("husk") and not c.get("denied_by"):
+                    reach[side].setdefault(str(c["husk"]), []).append(f"{_join(c.get('by'))} now")
+        for h in v.get("husks") or []:
+            if not isinstance(h, dict) or h.get("used") or not h.get("id"):
+                continue
+            for side, pre in (("me", "M"), ("opp", "E")):
+                could = [str(x) for x in h.get("could") or [] if str(x).startswith(pre)]
+                if could and str(h["id"]) not in reach[side]:
+                    reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
+        me, op = v.get("me") or {}, v.get("opp") or {}
+        m, o = me.get("mastery"), op.get("mastery")
+        win = v.get("win_at") or WIN_AT
+        if not (_number(m) and _number(o)) or not (reach["me"] or reach["opp"]):
+            return []
+        a, b = 10 * len(reach["me"]), 10 * len(reach["opp"])
+        now = self._deck_end_result(first, m, o, win)
+        if all(self._deck_end_result(first, m + x, o + y, win) == now for x, y in ((a, 0), (0, b), (a, b))):
+            return []
+
+        def side_text(who: str, r: dict) -> str:
+            return f"{who} " + ("; ".join(f"{h} ({', '.join(bb)})" for h, bb in sorted(r.items())) or "none")
+
+        return [
+            (
+                ("last", rnd),
+                None,
+                f"NOTE: last round by the deck clock (the R{end} Refresh ends the game; "
+                f"{self._clock_first_text(ck, m, o)}): mastery you {_num(m)}, enemy {_num(o)}, as things stand {now}; "
+                "husk claims in reach, +10 each at the end phase, change that: "
+                + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"]))),
+            )
+        ]
+
+    def _hint_lone_engager(self, d: dict, v: dict) -> list:
+        """lone_engager (decision, per Seeker): an own non-Seeker unit is engaged (unit rows' `engaged`) and two or
+        more enemy units can attack it (its EXPOSURE `by` list: u.exposure.now/next .by, AB.exposure); states what its
+        defeat gives the enemy and the enemy's mastery after it, and how many other own units have not activated.
+        Key: the unit; metric: the attackers' count."""
+        if v.get("phase") != "action":
+            return []
+        o = (v.get("opp") or {}).get("mastery")
+        out = []
+        fresh = [u for u in self._own_units(v) if not u.get("exhausted") and (u.get("hp") or 0) > 0]
+        for u in self._own_units(v):
+            if not u.get("engaged") or u.get("seeker") or (u.get("hp") or 0) <= 0 or u.get("wail"):
+                continue
+            by = self._attackers_of(u)
+            if len(by) < 2:
+                continue
+            w = self._worth(u)
+            car = " and it carries a relic: you -10, a husk where it falls" if u.get("carrier") else ""
+            gain = (
+                f"its defeat gives the enemy +{w} ({_num(o)} -> {_num(o + w)}){car}"
+                if w is not None and _number(o)
+                else f"its defeat scores for the enemy{car}"
+            )
+            others = [x.get("id") for x in fresh if x.get("id") != u.get("id")]
+            out.append(
+                (
+                    (str(u.get("id")),),
+                    len(by),
+                    f"NOTE: {u.get('id')} ({u.get('card')}, hp {_num(u.get('hp'))}) is engaged and {len(by)} enemy units "
+                    f"can attack it ({', '.join(by)}); {gain}; your units not yet activated besides it: "
+                    + (", ".join(others) if others else "none"),
+                )
+            )
+        return out
+
+    @staticmethod
+    def _attackers_of(u: dict) -> list[str]:
+        """The enemy codes the unit row's exposure names as able to attack it (AB.exposure: `now` / `next` parts with
+        `by` entries "E2 melee x1 ..."), else its `attackers` list when the view sends one; [] without either."""
+        out: list = []
+        if isinstance(u.get("attackers"), list):
+            out = [str(x) for x in u["attackers"]]
+        ex = u.get("exposure")
+        if isinstance(ex, dict) and isinstance(ex.get("text"), str):
+            # the view's form: {"text": "EXPOSURE M3: rest of this round: E1 ranged x1, E2 melee x2 = ...; their next
+            # activations there: ..."} (AB.exposure_text)
+            out += re.findall(r"\b(E\d+) [^,;=()]*?x\d+", ex["text"])
+        elif isinstance(ex, dict):
+            for part in ("now", "next"):
+                p = ex.get(part)
+                for b in (p or {}).get("by") or [] if isinstance(p, dict) else []:
+                    m = re.match(r"^([E]\d+)\b", str(b))
+                    if m:
+                        out.append(m.group(1))
+        elif isinstance(ex, str):
+            out += re.findall(r"\b(E\d+)\b", ex)
+        return list(dict.fromkeys(out))
+
+    def _hint_husk_lands(self, d: dict, v: dict) -> list:
+        """husk_lands (decision, per Seeker): at a Last Wail prompt of an own relic carrier (its unit row: carrier,
+        wail), at an own carrier's action menu with a move or charge while its CARRIERS entry names enemies that can
+        attack it this round (race.opp carriers `by`), and at a Pact of Demise target prompt while an enemy carrier is
+        on the table (race.me carriers): where its husk would lie and who is near (the entry's own words,
+        AB.carrier_spot_text; for a unit in its Last Wail, which has no entry, the units within 3" of where it stands
+        now, centre to centre from the unit rows)."""
+        ty = str(d.get("type") or "")
+        rc = v.get("race") if isinstance(v.get("race"), dict) else {}
+        own = {str(c.get("target")): c for c in (rc.get("opp") or {}).get("carriers") or [] if isinstance(c, dict)}
+        theirs = {str(c.get("target")): c for c in (rc.get("me") or {}).get("carriers") or [] if isinstance(c, dict)}
+        rows = {str(u.get("id")): u for u in v.get("units") or [] if isinstance(u, dict)}
+        out = []
+
+        def spot_words(c: dict) -> str:
+            m = re.search(
+                r"if it falls, (a husk at \([^)]*\)[^|]*?)(?:; (?:not )?attackable|; a Seeker|; hp |$)",
+                str(c.get("text") or ""),
+            )
+            return m.group(1).strip() if m else "a husk where it stands when it is removed"
+
+        if ty == "last_wail" or "Last Wail" in str(d.get("prompt") or ""):
+            uid = str(d.get("unit") or "")
+            u = rows.get(uid)
+            if u and u.get("carrier") and (u.get("mine") or uid.startswith("M")):
+                try:
+                    x, z = float(u["x"]), float(u["z"])
+                    near = sorted(
+                        (math.hypot(float(w["x"]) - x, float(w["z"]) - z), i)
+                        for i, w in rows.items()
+                        if i != uid and (w.get("hp") or 0) > 0 and "x" in w
+                    )
+                    mine = [f'{i} {dd:.1f}"' for dd, i in near if dd <= 3 and i.startswith("M")]
+                    them = [f'{i} {dd:.1f}"' for dd, i in near if dd <= 3 and i.startswith("E")]
+                    where = (
+                        f"it stands at ({_num(x)},{_num(z)}) now; within 3\" of that spot (centre to centre): yours "
+                        f"{', '.join(mine) or 'none'}, the enemy's {', '.join(them) or 'none'}"
+                    )
+                except (KeyError, TypeError, ValueError):
+                    where = "its position is not in the view"
+                out.append(
+                    (
+                        (uid, "wail"),
+                        None,
+                        f"NOTE: {uid} carries a relic and is in its Last Wail: its husk lies where its one action ends "
+                        f"(you -10 then); {where}",
+                    )
+                )
+        if ty == "action_choose_action" and d.get("unit_mine", True):
+            uid = str(d.get("unit") or "")
+            c = own.get(uid)
+            if c and c.get("by") and any(o.get("kind") in ("move", "charge") for o in d.get("options") or []):
+                out.append(
+                    (
+                        (uid, "menu"),
+                        len(c.get("by") or []),
+                        f"NOTE: {uid} carries a relic and {_join(c.get('by'))} can attack it this round: if it falls, "
+                        f"{spot_words(c)}",
+                    )
+                )
+        if "Pact of Demise" in json.dumps(d) and ty.startswith("action_select_spell"):
+            for uid, c in sorted(theirs.items()):
+                out.append(
+                    ((uid, "pact"), None, f"NOTE: the enemy's {uid} carries a relic: if it falls, {spot_words(c)}")
+                )
+        return out
+
+    def _hint_self_damage_reach(self, d: dict, v: dict) -> list:
+        """self_damage_reach (decision, per Seeker): a prompt asks how much damage to deal to an own unit (Somber
+        Surrender's amount slot: options "amount N", 1 up to that unit's health, so the largest amount IS its health),
+        and the enemy has damage without an attack roll (_no_roll_damage): the amounts that leave the unit at or below
+        the smallest such damage. The unit: the own units at that health (the decision's `unit` is the active unit,
+        not the damaged one)."""
+        if "how much damage" not in str(d.get("prompt") or ""):
+            return []
+        nums = [
+            int(x) for o in d.get("options") or [] for x in re.findall(r"^amount (\d+)$", str(o.get("label") or ""))
+        ]
+        if not nums:
+            return []
+        nr = self._no_roll_damage(v)
+        small = nr["smallest"]
+        if small is None:
+            return []
+        hp = max(nums)
+        who = [str(u.get("id")) for u in self._own_units(v) if u.get("hp") == hp]
+        unit = f"{who[0]} " if len(who) == 1 else ""
+        cut = max(1, hp - small)
+        return [
+            (
+                (str(d.get("id")),),
+                None,
+                f"NOTE: the unit you damage {unit}is at {hp}: amounts of {cut} or more leave it at {small} or less; the "
+                f"smallest enemy damage without an attack roll counted is {small} ({nr['smallest_card']}; "
+                f"{nr['count']} such cards or units counted)",
+            )
+        ]
+
+    def _hint_spirit_master_reach(self, d: dict, v: dict) -> list:
+        """spirit_master_reach (decision, per Seeker): a Spirit ally (traits) is engaged with an enemy while this
+        seat's Seeker has Spirit Master (skills) and has not activated: the distance from the Seeker to it. With the
+        Lua field me.spirit_master ([{spirit, rim, loe, within, one_move}], wanted from APSkills.spirit_proxy_ok /
+        Movement.is_within) its words; else centre to centre from the unit rows' x, z (bases not counted)."""
+        if v.get("phase") != "action":
+            return []
+        own = self._own_units(v)
+        sk = next((u for u in own if u.get("seeker")), None)
+        if not sk or sk.get("exhausted") or "Spirit Master" not in str(sk.get("skills") or ""):
+            return []
+        facts = {
+            str(x.get("spirit")): x
+            for x in (v.get("me") or {}).get("spirit_master") or []
+            if isinstance(x, dict) and x.get("spirit")
+        }
+        out = []
+        for u in own:
+            if u is sk or not u.get("engaged") or "Spirit" not in (u.get("traits") or []) or (u.get("hp") or 0) <= 0:
+                continue
+            uid = str(u.get("id"))
+            f = facts.get(uid)
+            if f:
+                txt = (
+                    f'{_num(f.get("rim"))}" rim to rim'
+                    + (", line of effect" if f.get("loe") else ", no line of effect")
+                    + ("; within Spirit Master's 6\" now" if f.get("within") else "")
+                    + ("; one move gets there with 1 AP left" if f.get("one_move") else "")
+                )
+            else:
+                try:
+                    dist = math.hypot(float(u["x"]) - float(sk["x"]), float(u["z"]) - float(sk["z"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+                txt = f'{dist:.1f}" centre to centre (bases not counted; Spirit Master needs 6" with line of effect)'
+            out.append(
+                (
+                    (uid,),
+                    None,
+                    f"NOTE: your Spirit {uid} ({u.get('card')}) is engaged; {sk.get('id')} has not activated and is "
+                    f"{txt}; SPD {_num(sk.get('spd'))}",
+                )
+            )
+        return out
 
     @staticmethod
     def _clock_end(ck: dict) -> tuple[str | None, int | None]:
@@ -4052,72 +4766,6 @@ class Core:
         if first == "opp":
             return "you win"
         return "you win" if m > o else "a draw" if m == o else "you lose"
-
-    def _trig_last_round_claims(self, d: dict, v: dict) -> str | None:
-        """last_round_claims: by the deck clock this is the last round before the Refresh that ends the game, and the
-        claims in reach (the RACE claims now, race.me / race.opp `claims`, and the HUSKS facts' claimers after moves,
-        `could`; +10 a husk) would change the result there (Core._deck_end_result, the clock line's rule)."""
-        ck = v.get("clock") if isinstance(v.get("clock"), dict) else None
-        rnd = v.get("round")
-        if not ck or v.get("phase") in ("setup", "game_over") or not isinstance(rnd, int):
-            return None
-        first, end = self._clock_end(ck)
-        if first is None or rnd != end - 1:
-            return None
-        rc = v.get("race") if isinstance(v.get("race"), dict) else {}
-        reach: dict = {"me": {}, "opp": {}}
-        for side in ("me", "opp"):
-            for c in (rc.get(side) or {}).get("claims") or []:
-                if isinstance(c, dict) and c.get("husk") and not c.get("denied_by"):
-                    reach[side].setdefault(str(c["husk"]), []).append(f"{_join(c.get('by'))} now")
-        for h in v.get("husks") or []:
-            if not isinstance(h, dict) or h.get("used") or not h.get("id"):
-                continue
-            for side, pre in (("me", "M"), ("opp", "E")):
-                could = [str(x) for x in h.get("could") or [] if str(x).startswith(pre)]
-                if could and str(h["id"]) not in reach[side]:
-                    reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
-        me, op = v.get("me") or {}, v.get("opp") or {}
-        m, o = me.get("mastery"), op.get("mastery")
-        win = v.get("win_at") or WIN_AT
-        if not (_number(m) and _number(o)) or not (reach["me"] or reach["opp"]):
-            return None
-        a, b = 10 * len(reach["me"]), 10 * len(reach["opp"])
-        now = self._deck_end_result(first, m, o, win)
-        if all(self._deck_end_result(first, m + x, o + y, win) == now for x, y in ((a, 0), (0, b), (a, b))):
-            return None
-
-        def side_text(who: str, r: dict) -> str:
-            return f"{who} " + ("; ".join(f"{h} ({', '.join(bb)})" for h, bb in sorted(r.items())) or "none")
-
-        return (
-            f"last round by the deck clock (the R{end} Refresh ends the game; {self._clock_first_text(ck, m, o)}): "
-            f"mastery you {_num(m)}, enemy {_num(o)}, as things stand {now}; husk claims in reach, +10 each at the end "
-            "phase, change that: " + "; ".join((side_text("you", reach["me"]), side_text("the enemy", reach["opp"])))
-        )
-
-    def _trig_swift_unpayable(self, d: dict, v: dict) -> str | None:
-        """swift_unpayable: at the seat's last activation of the round (its unit menu, every other own unit
-        exhausted: Core._last_unit) its echo is below the PRINTED cost of a swift it holds (the view's me.hand cost
-        is the card's echo_cost; no effective cost is sent)."""
-        if d.get("type") != "action_choose_action" or not d.get("unit_mine", True) or not self._last_unit(d):
-            return None
-        me = v.get("me") or {}
-        echo = me.get("echo")
-        if not _number(echo):
-            return None
-        held: dict = {}
-        for c in me.get("hand") or []:
-            if isinstance(c, dict) and c.get("type") == "swift" and _number(c.get("cost")) and c["cost"] > echo:
-                held.setdefault(f"{c.get('card')} (printed cost {_num(c['cost'])})", None)
-        if not held:
-            return None
-        cards = ", ".join(held)
-        return (
-            f"you hold {cards} with {_num(echo)} echo at your last activation this round: at that cost "
-            + ("it cannot" if len(held) == 1 else "they cannot")
-            + " be paid in the enemy's activations after it unless your echo rises"
-        )
 
     def _play_line(self, d: dict, v: dict, lines: dict) -> str | None:
         """S174: PLAY_LINE (a) in the first reply of a round that is not setup or a reaction prompt, (b) at the seat's
@@ -4316,7 +4964,13 @@ class Core:
                 continue
             new, old = lines["cc:" + i], str(self.last.get("cc:" + i) or "")
             mt, mo = tail.search(new), tail.search(old)
-            if mt and mo and CARRIER_SHAPE.sub("", new[: mt.start()]) == CARRIER_SHAPE.sub("", old[: mo.start()]):
+            same_spot = CARRIER_SPOT.findall(new) == CARRIER_SPOT.findall(old)
+            if (
+                mt
+                and mo
+                and same_spot
+                and CARRIER_SHAPE.sub("", new[: mt.start()]) == CARRIER_SHAPE.sub("", old[: mo.start()])
+            ):
                 parts.append(f"{i} carrier: {mt.group(1)}")
             else:
                 parts.append(new)
@@ -8927,6 +9581,12 @@ class Core:
             "wakeups_by_type": dict(sorted(self.by_type.items(), key=lambda t: -t[1])),
             "auto_by_type": self.auto_by_type,
             "over": self.over,
+            # the strategy layer's and the LOW HEALTH fact's triggers that raised (name -> count): a broken trigger
+            # shows here, never in a reply
+            "trigger_failures": dict(self.trigger_failures),
+            # per hint, the lines shown this game (docs/dev/agent_hints.md)
+            "hints": dict(self.hint_counts),
+            "hints_total": sum(self.hint_counts.values()),
         }
 
     def stop(self) -> str:

@@ -393,7 +393,14 @@ def carry_numbering(old: Core | None, new: Core) -> None:
         and getattr(old, "game_seen", None) is not None
         and getattr(old, "strat_round", None) is not None
     ):
-        new._carry_strat = (old.game_seen, old.strat_round, dict(getattr(old, "strat_said", {}) or {}))
+        import copy
+
+        said = {
+            k: copy.deepcopy(getattr(old, k))
+            for k in ("hint_state", "hint_counts", "hint_round_counts", "hints_round")
+            if hasattr(old, k)
+        }
+        new._carry_strat = (old.game_seen, old.strat_round, said)
 
 
 class _Job:
@@ -452,6 +459,9 @@ class Session:
             row["seat"] = self.seat
         if self.core is not None and self.core.orders.lines:
             row["orders"] = list(self.core.orders.lines)
+        tf = getattr(self.core, "trigger_failures", None) if self.core is not None else None
+        if tf:
+            row["trigger_failures"] = dict(tf)  # a broken trigger in the session record (never in a reply)
         name = f"agent_trail_{self.seat}.jsonl" if self.seat else "agent_trail.jsonl"
         try:
             with open(Path(d) / name, "a", encoding="utf-8", newline="\n") as f:
