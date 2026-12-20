@@ -41,7 +41,7 @@ Added while the switch is on:
 
 | command | answers |
 |---|---|
-| `threats deck` | The enemy's profile by class. Classes come in the order of what decides games: removal, damage without a roll, forced movement, extra attacks and refreshes, cancels, reach, healing, cards coming back. Each class line lists:<br>- the cards with copies still possible, most first, each with its echo cost (and the cost from its discard when a reuse effect can play it) and its sentence of printed text;<br>- what is in play: units on the table (their skills and attachments now), its Seeker when it is off the table, its Legacy.<br>Classes with nothing in them share one line. Spell-damage raisers (Empower Spell, Witchcraft and its half-health bound, Frailty) get one line. |
+| `threats deck` | The enemy's profile by class. Classes come in the order of what decides games: removal, damage without a roll, forced movement, exhausting a unit, extra attacks and refreshes, cancels, reach, healing, cards coming back. Each class line lists:<br>- the cards with copies still possible, most first, each with its echo cost (and the cost from its discard when a reuse effect can play it) and its sentence of printed text;<br>- what is in play: units on the table (their skills and attachments now), its Seeker when it is off the table, its Legacy. When nothing of its deck is left in that class, the count says "in play only" and the units follow with no second "in play:".<br>Classes with nothing in them share one line. Spell-damage raisers (Empower Spell, Witchcraft and its half-health bound, Frailty) get one line. |
 | `threats <your unit>` | What could punish that unit **this round**, on public facts (below), class by class, then the old answer for that unit. |
 | bare `threats` | The old answer, then one line naming `threats deck`. |
 | `combos` | The sheet of the seat's Seeker (`combos.sheet`), or the old answer when the Seeker has no sheet. |
@@ -86,13 +86,27 @@ A card counts as a threat now only if public facts allow it (`threats.judge`):
 - **The unit's own defences**, where printed text makes them apply:
   - Spell Immunity: it may ignore a spell.
   - Heavy: it may ignore forced movement.
-  - Resistance and Shielded take damage off, but only text that says "deal" settles that. Helm of Wrath's Resistance
-    counts only at half health or less; Shielded only while the unit is refreshed.
+  - Resistance and Shielded take damage off every damage without a roll, "deal N" and "suffers N" alike (below).
+    Helm of Wrath's Resistance counts only at half health or less; Shielded only while the unit is refreshed, and a
+    verdict never rests on it (below).
   - Persist: if not exhausted, it may exhaust to survive at 1.
-- **The card's own limits**: "a non-Seeker unit / enemy" or "non-Fallen" target; Pact of Demise's own ally must be a
-  non-Seeker engaged with the target, of its rank or higher (its "non-Seeker" is that ally, so the rank rule is what
-  takes a Seeker out: no non-Seeker unit is legendary); Dire only from the unit engaged with it. A unit on the table is
-  judged skill by skill (Cursehost Boar: Death Throes needs a position, Dire only an engagement).
+- **The card's own limits**: "a non-Seeker unit / enemy" (also "non-Seeker refreshed unit") or "non-Fallen" target;
+  Pact of Demise's own ally must be a non-Seeker engaged with the target, of its rank or higher (its "non-Seeker" is
+  that ally, so the rank rule is what takes a Seeker out: no non-Seeker unit is legendary); Dire only from the unit
+  engaged with it. A unit on the table is judged skill by skill (Cursehost Boar: Death Throes needs a position, Dire
+  only an engagement).
+- **Exhausting a unit**: an already exhausted unit cannot lose this round's activation again. "Exhaust a basic enemy"
+  takes a basic unit only; a row that shows no rank is "depends", never safe. "If it recovered 5 or more health this
+  way" needs the unit to miss at least 5 health (Twisted Charity heals it to full first). Overwhelm depends on its
+  ranged attack, and only a defender of its rank or lower; for a Reckless Researcher not on the table, its card's
+  printed rank decides.
+- **A retaliation** (Counterattack, Riposte) depends on this unit attacking that enemy and scoring a hit (or a graze).
+  It answers whether that enemy is refreshed or exhausted. For a unit not on the table (in the deck, or its Seeker off
+  the table) it reads "once that unit is in play".
+- **Left as is, toward warning:** Dire and a retaliation are still listed for a unit that has already activated this
+  round, although it does not activate or attack again before the round ends.
+- **Heavy** ignores pushing, pulling, placing and swapping. It does not stop a unit being taken over (Entrap the
+  Mind).
 - **Positions the view does not measure** ("within 3 inches", "nearby", "of that husk", the swap's 10 inches) are
   stated as conditions and never judged.
 
@@ -104,7 +118,8 @@ A card counts as a threat now only if public facts allow it (`threats.judge`):
 
 How damage without a roll is reported:
 - **The verdict** "could defeat it alone this round" uses the unconditional printed amount, plus the most a spell is
-  raised by an enemy unit still to activate, less the unit's own reduction.
+  raised by an enemy unit still to activate, less the unit's own Resistance. It comes first on its line, so a list cut
+  to its first names ("+2 more (3 copies)") still says that the unit can be defeated.
 - **A conditional larger amount** goes under "depends" with its condition. Example: Liastrum Discharge's "deal 4
   damage instead" if a hit was scored on it this activation.
 - **A varying amount** is shown with the rule that sets it. It counts toward the verdict only when a stated bound
@@ -112,8 +127,61 @@ How damage without a roll is reported:
   - X paid in echo: at most the enemy's echo, +2 at 6 or more;
   - the cost of a card from its deck: the dearest card on its known list;
   - that spell's cost: its dearest healing spell.
-- **"Suffers N damage"** text (Dire, Death Throes) against a unit with Resistance or Shielded is listed as "not settled
-  by the text", with no verdict (questions for the owner).
+- **"Suffers N damage"** (Dire, Death Throes, Hazardous) is judged like "deal N": the unit's
+  Resistance and Shielded take it off, unless the effect's own text says the damage cannot be reduced, prevented or
+  ignored, or the dealing unit on the table has Relentless (owner, 2026-12-20). This is what the engine does: every
+  such damage goes through `Combat.apply_damage` (`lua/combat.lua`), whose pipeline runs the reduction handlers of
+  `lua/effects/templates.lua` whatever the source; Dire and Noxious Fumes (`templates.lua`, the `on_activate_aura`
+  handler), Death Throes (the `aoe_damage` handler) and Hazardous (`lua/terrain.lua`) all use it. Relentless is
+  `Combat.is_relentless`, read on the dealing unit.
+- **Shielded and the unit's own activation.** Shielded holds only while the unit is refreshed (`own_refreshed`), and a
+  unit is exhausted the moment its activation starts (`lua/actions.lua`). So damage dealt on its own activation start
+  (Dire, Noxious Fumes, a Hazardous tick there) meets no Shielded, and neither does Hazardous damage on entering
+  (its own move; a push onto the terrain is the only other way in, and the lookup counts the common case). Death
+  Throes, spells and skills meet Shielded while the unit is refreshed.
+- **A verdict never rests on Shielded.** A refreshed unit's Shielded holds only until it activates, and the enemy can
+  still cast a spell after that, when Shielded does nothing. So a source that is less than the unit's health only
+  thanks to Shielded is listed among the lethal ones, with its own words: `Twin Flames x3 [2 echo] (2 +1 raised = 3;
+  survives only while refreshed (Shielded 2))`. Resistance holds all round and is subtracted without condition
+  (`threats.hard_reduction`). An absorb or area Resistance is named only when it saves the unit without Shielded.
+- **Allied absorbs** count where the engine applies them (owner, 2026-12-20). When a source could defeat the unit,
+  the verdict stays, and the allies that would save it are named, in the view's way for attacks ("kill X% while E4
+  absorbs"):
+  - `unless absorbed: M9 Protection 1 (if within 1 inch of it, with an absorb left)`: an ally whose printed text says
+    it "may absorb damage that would be dealt to a nearby ally" (Protection: 1 inch, N times per activation) or "to an
+    ally within N inches" (Martyr's Vexillum). It takes the damage before the unit's own reductions, up to its own
+    health; the rest goes on to the unit, still reduced (`templates.lua` `_create_protection_handler`, FAQ p34). An
+    ally whose health is too low to save it is not named.
+  - `1 less if within 1 inch of M9 (Guardian's Aegis: area Resistance 1)`: an ally whose text makes "Resistance N
+    skill ... active for this unit and all nearby allies" takes N off, like the unit's own Resistance
+    (`templates.lua` `_create_damage_reduction_aura_handler`, other allies within 1 inch).
+  - When it saves the unit from only some of the sources, the shorter side follows its name: ", enough for: A, B" or
+    ", not enough for: C". An ally that saves it from the same sources as the one before it says ", the same". At
+    most three allies of each kind are named (those that save it from the most first), and the rest are counted
+    ("+2 more"). The lethal list is never written again per ally.
+  - Nothing is named for a Relentless dealer, and a unit never absorbs for itself.
+  - **Left as is, toward the lethal verdict:** each absorb and each area Resistance is judged alone, so a Protection
+    that saves the unit only together with a nearby Aegis is not named.
+  - Where the engine offers them: Protection and Martyr's Vexillum answer every damage applied with a continuation
+    channel (`Combat.apply_damage` with its fourth argument): spells (`Combat.apply_damage_seq`), skills, Essence
+    Burst, Dire and the other activation-start damage (`actions.lua` drains `on_activation_start` on its async arm),
+    Death Throes on a defeat the engine waits for, and Hazardous on the unit's own move or activation start. They are
+    not offered on a Hazardous tick from a push or other forced move, or on Death Throes from a defeat resolved
+    without waiting (`terrain.lua` `apply_hazardous_damage`, the sync arm of the `aoe_damage` handler); both depend on
+    a position, so the lookup never gives them a verdict anyway. A printed cost the bearer pays (Fang of the Damned's
+    3) is applied without the channel, so nothing absorbs it (`actions.lua`). The area Resistance is a reduction and
+    meets every damage.
+  - What the view does not carry, so each name keeps its condition: base sizes and line of effect (the engine's
+    "within 1 inch" is rim to rim, with line of effect; the view has only each unit's centre), and the absorbs each
+    Protection has left this activation (`State.current_activation.protection_uses`; a new enemy activation starts
+    them again).
+
+The reply stays within 1,800 characters by construction (`threats.UNIT_STEPS`). Every group names at most four
+sources and counts the rest. When the reply is still longer, it is rendered again with less detail, step by step:
+three names a group and no phrases, then two names with "not this round" and "cannot affect it" given as counts,
+then one name with "depends" counted too. Every deck of `decks.py` as the enemy's list, in the worst state the tests
+know (a unit at hp 2 with Resistance 1 and two Protection allies, one with Martyr's Vexillum and Guardian's Aegis;
+or every unit of the list on the table), fits within 1,800; the last step stays under 1,500.
 
 A spell resolving now (fix round, S4) is taken out of "still to come" (`threats.adjust_resolving`):
 - The game side counts printed copies less the table and the piles, so a spell on its way, in no pile yet, still reads
@@ -172,17 +240,23 @@ the view's reach check reads them.
 |---|---|---|
 | `removal` removal without damage | an imperative "Defeat ... and an enemy"; "Return a non-Seeker unit ... to its owner's hand" | 2 |
 | `no_roll` damage without a roll | "Deal N damage to a unit / an enemy / each / all / any number of units"; Noxious Fumes, Dire, Death Throes, Essence Burst, Retribution. Never "to an ally you own", a unit's own recoil, or its own attack's extra damage. | 29 |
-| `forced` forced movement | push, pull, "Place a unit", "Swap the positions of two units", "gain Knockback", a husk moved | 12 |
-| `extra` extra attacks and refreshes | "Refresh an ally"; an attack or charge performed by an ally or outside an activation; several attacks in one action; a free attack; an extra action; an enemy unit taken over. Never a unit's own attack skill ("This unit performs ..."). | 38 |
-| `cancel` cancels a spell | "cancel it / that spell" | 5 |
+| `forced` forced movement | push, pull, "Place a unit", "Swap the positions of two units", "gain Knockback", a husk moved; "choose a non-Seeker enemy to control" (Entrap the Mind: the caster moves your unit with its own actions) | 13 |
+| `exhaust` exhausting a unit | "Exhaust a (basic) enemy"; "exhaust that unit"; "exhaust the defender". An exhausted unit loses its activation this round. Never "exhaust this unit" (a unit's own cost), never "Its owner may exhaust that enemy" (the side it hits chooses: Choice of Malady), never a unit deployed exhausted from hand (Mind Harvest). | 3 |
+| `extra` extra attacks and refreshes | "Refresh an ally"; an attack or charge performed by an ally or outside an activation; several attacks in one action; a free attack; an extra action; an enemy unit taken over; a retaliation ("it may retaliate after the damage resolves": Counterattack, Riposte). Never a unit's own attack skill ("This unit performs ..."). | 43 |
+| `cancel` cancels a spell | "cancel it / that spell"; "it may ignore that spell" (Spell Immunity on an enemy unit); "spells cannot be played" (Speak no Evil) | 10 |
 | `reach` reach after a move | what extends where a unit can strike beyond the view's reach check (EXPOSURE): a free or extra move, +SPD or +RNG from a card, placing or swapping its own unit, a charge outside the usual one, melee Reach, a deploy anywhere or into contact, an extra action. Never a plain RNG stat, a defensive move, or Brutal Charge (+2 POW and Knockback). | 48 |
 | `heal` healing | "recovers N health"; "recovers health equal to / until". Never "1 extra health". | 25 |
 | `recover` cards coming back | play or return a card from a discard pile; "Choose ... from your discard pile. Play"; a defeated unit returned to its owner's hand (Everlasting Heart) | 11 |
 
-Two classes go beyond the six first asked for, because both punish a player who does not know they are still in the
-enemy's deck:
-- `cancel`: a spell cancelled before it resolves.
+Three classes go beyond the six first asked for, because each punishes a player who does not know they are still in
+the enemy's deck:
+- `cancel`: a spell cancelled before it resolves, ignored by the unit it targets, or not playable at all.
 - `removal`: a carrier defeated or bounced with no damage.
+- `exhaust`: a unit that loses its activation (owner, 2026-12-20). It is judged for one unit too (`UNIT_CLASSES`).
+
+The owner's rulings of 2026-12-20 on tagging: Counterattack and Riposte are `extra`; Spell Immunity and Speak no Evil
+are `cancel`; Entrap the Mind is `forced` by its text (the caster moves the unit), and not `removal`, since control
+returns to the owner and nothing leaves the table.
 
 A phrase note (`threats.NOTES`) prefixes Arcane Mirroring's sentence with "copies your own 1-AP action".
 
@@ -191,6 +265,7 @@ Judgement calls the text settles one way, kept for review:
 - Overrun and Rushdown are a unit's own move and charge (Rushdown's second attack is `extra`).
 - Shifting Winds is in no class.
 - Empower Spell, Witchcraft and Writhing Pain raise spell damage and deal none themselves.
+- Choice of Malady is not `exhaust`: its owner chooses whether the unit is exhausted.
 
 ### The review method
 
@@ -254,15 +329,18 @@ cheap checks pass (the unit is a carrier or the Seeker at its own menu). Its row
 were made without the lookups. The general hints' limit of 5 counts the pointer. `audit_hints.py` and
 `capture_fixtures.py` cover it.
 
-To measure it, run `python scripts/agent_bridge/audit_hints.py --pointer <game folders>`. On the 82 recorded Griza games
-(`scripts/cache/seeker_runs/griza/games`, local data):
-- 12 lines, 0.15 a game, in 0.6% of own activation menus;
-- reasons: removal 7, forced movement 4, damage without a roll 1;
-- 3 lines were judged with a recorded `deck enemy` answer, every class live by the tool's re-check;
-- 9 lines were judged with the stand-in, and by the same re-check every class was live. The stand-in is the printed
+To measure it, run `python scripts/agent_bridge/audit_hints.py --pointer <game folders>`. Measured 2026-12-20 on the
+132 recorded Griza games (every folder of `scripts/cache/seeker_runs/griza/games` with a `req` folder, local data):
+- 30 lines, 0.23 a game, in 1.0% of own activation menus (30 of 3,131);
+- reasons: removal 13, forced movement 9, damage without a roll 8;
+- 19 lines were judged with a recorded `deck enemy` answer, every class live by the tool's re-check;
+- 11 lines were judged with the stand-in, and by the same re-check every class was live. The stand-in is the printed
   list less every card the record's public lines show leaving before that decision (bid, cast, deployed, equipped,
   discarded: `audit_hints.seen_in`). A card that leaves in a way the record does not word is still counted, so these
-  9 lines and their live share are an upper bound.
+  11 lines and their live share are an upper bound.
+
+The code before this date's fix round gives the same 30 lines on the same games, so the Shielded rule above changes no
+pointer line there.
 
 The second fix round removed two lines of the first count: Unmake, bid for the initiative and banished in public before
 that decision (base_morrida_s1, round 4; the old stand-in was the printed list with every copy left), and a Demanifest

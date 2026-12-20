@@ -22,7 +22,7 @@ lookup's job.
 | `sources` | Never shown. For every statement field, a list with one source per sentence, in order. |
 
 No other field is accepted. The rendered sheet, header included, is at most **1,800 characters**; the module refuses
-a longer entry and a test checks every entry. **Griza's sheet is 1,799 characters: 1 character to spare.** Any
+a longer entry and a test checks every entry. **Griza's sheet is 1,796 characters: 4 characters to spare.** Any
 addition to it needs an equal cut.
 
 ### `sources`
@@ -65,6 +65,12 @@ Sentences are counted at ".", "!" or "?" followed by a space or the end of the t
 - **Never claim more than the engine does.** The agent plays the engine. Where the engine is narrower than the
   text (a defeat path with no offer, a payment it refuses), the sheet says what the engine does, the source says
   "engine only" with the code, and the difference goes to the owner as a question.
+- **Where the sheet follows the engine, a test pins the engine's code.** Owner, 2026-12-20: the sheet says what the
+  engine does, and changes when the engine does. Griza's Last Wail sentence "Griza's own defeat counts" rests on
+  `_last_wail_spirit` in `lua/effects/legacies.lua`, the subject test both Last Wail doors use: a defeated unit its
+  seat owns whose card has the Spirit subtype (or that an item made a Spirit), with no Seeker left out, and Griza's
+  card is a Spirit. `test_combos.GrizaRulings` reads that function and fails if its condition changes, so the sheet
+  cannot drift from the engine unseen.
 - **Plain wording**: short sentences, common words, no shorthand the playing agent would have to guess.
 
 ## Adding a Seeker's sheet

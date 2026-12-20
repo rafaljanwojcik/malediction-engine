@@ -248,8 +248,9 @@ WHY_PROPERTY = {
 LOOKUP_DESCRIPTIONS = {
     "threats": "Per unit, each enemy the reach check says can attack it this round (now / charge / after a move) "
     "with the odds of one attack, and the same for your units against theirs (args: optional unit id). Added: args "
-    "'deck': what the enemy's cards can still do, by effect class (removal, damage without a roll, forced movement, "
-    "extra attacks, cancels, reach, healing, cards coming back), copies and echo costs; public only. args: one of "
+    "'deck': what the enemy's cards can still do, by effect class (removal without damage, damage without a roll, "
+    "forced movement, exhausting a unit, extra attacks and refreshes, cancels a spell, reach after a move, healing, "
+    "cards coming back), copies and echo costs; public only. args: one of "
     "your units: first what could punish it this round, then the per-attacker answer.",
     "combos": "No args: a short sheet on how to play your Seeker, when there is one. args: a unit id: what that unit "
     "can add now (castable spells, usable skills, relic and legacy verbs).",

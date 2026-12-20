@@ -285,5 +285,78 @@ class GrizaNumbers(unittest.TestCase):
         self.assertIn("only in her own activation", " ".join(self.e["watch"]))
 
 
+class GrizaRulings(unittest.TestCase):
+    """Owner's rulings 2026-12-20 behind the sheet: each sentence's source names the ruling, and the Last Wail
+    sentence says what the engine does, pinned to the engine's own condition."""
+
+    LEGACIES = ROOT / "lua" / "effects" / "legacies.lua"
+
+    def setUp(self):
+        self.e = RAW["griza"]
+
+    def test_essence_burst_printed_cost_is_an_owner_ruling(self):
+        src = self.e["sources"]["plays.3.how"][1]
+        self.assertIn("owner ruling 2026-12-20", src)
+        self.assertIn("printed cost", src)
+
+    def test_soul_sacrifice_above_the_cost_is_an_owner_ruling(self):
+        src = self.e["sources"]["plays.3.needs"][1]
+        self.assertIn("owner ruling 2026-12-20", src)
+        self.assertNotIn("Q3", src)
+        self.assertIn("stays above the cost", _play(self.e, "Essence Burst")["needs"])
+
+    def _spirit_test(self) -> str:
+        """The body of the engine's Last Wail subject test (lua/effects/legacies.lua `_last_wail_spirit`)."""
+        src = self.LEGACIES.read_text(encoding="utf-8")
+        m = re.search(r"\nlocal function _last_wail_spirit\(unit, player_key\)\n(.*?)\nend\n", src, re.S)
+        self.assertIsNotNone(m, "the engine's Last Wail subject test moved or was renamed: re-read it, fix the sheet")
+        return m.group(1)
+
+    def test_last_wail_engine_condition_counts_griza_herself(self):
+        """The engine offers Last Wail for any defeated unit its seat owns whose card has the Spirit subtype (or that
+        an item made a Spirit); nothing leaves out the Seeker. Griza's own card is a Spirit, so her own defeat is
+        offered. If the engine's condition changes, this goes red and the sheet must follow it."""
+        body = self._spirit_test()
+        code = "\n".join(ln.split("--", 1)[0] for ln in body.splitlines())
+        self.assertIn("(unit._entrapped_true_owner or unit.owner) ~= player_key", code)
+        self.assertIn('EffectRegistry.card_has_subtype(unit.card_name, "Spirit")', code)
+        self.assertIn("unit.spirit_type", code)
+        for word in ("seeker", "card_type", "_id ==", "legacy", "source"):
+            self.assertNotIn(word, code.lower(), f"the subject test now reads {word!r}: does Griza still count?")
+        src = self.LEGACIES.read_text(encoding="utf-8")
+        reg = re.search(r"function Legacies\._register_last_wail\(player_key\)\n(.*?)\nend\n", src, re.S).group(1)
+        self.assertEqual(reg.count("_last_wail_spirit(unit, player_key)"), 2, "both doors use the subject test")
+        cards = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8"))["cards"]
+        griza = next(c for c in cards if c["name"] == "Griza, Lingering Wound")
+        self.assertIn("Spirit", griza.get("subtypes") or [])
+        p = _play(self.e, "Last Wail")
+        self.assertIn("Griza's own defeat counts", p["how"])
+        self.assertTrue(any("_last_wail_spirit" in s for s in self.e["sources"]["plays.4.how"]))
+
+    # the whole body of `_last_wail_spirit`, comments and indentation left out, as read on 2026-12-20
+    LAST_WAIL_BODY = (
+        "if not unit or (unit._entrapped_true_owner or unit.owner) ~= player_key then\n"
+        "return false\n"
+        "end\n"
+        'local is_spirit = EffectRegistry.card_has_subtype(unit.card_name, "Spirit")\n'
+        "if not is_spirit and unit.spirit_type then\n"
+        "is_spirit = true\n"
+        "end\n"
+        "return is_spirit == true"
+    )
+
+    def test_last_wail_engine_condition_is_pinned_whole(self):
+        """Any change to the engine's condition (an exclusion by card name, by rank, by a flag: fix round 2026-12-20,
+        M19 / M20) turns this red, whatever words it uses."""
+        lines = [ln.split("--", 1)[0].strip() for ln in self._spirit_test().splitlines()]
+        body = "\n".join(ln for ln in lines if ln)
+        self.assertEqual(
+            body,
+            self.LAST_WAIL_BODY,
+            "the engine's Last Wail condition changed: re-check Griza's sheet (COMBOS.json, \"Griza's own defeat "
+            'counts"), then update LAST_WAIL_BODY',
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
