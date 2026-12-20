@@ -189,3 +189,48 @@ What this run taught:
   about to be deployed.
 - **In the best matchup the agent needed nothing**, so the best-matchup baseline is the test of whether hints
   cost anything.
+
+### Griza, run 4: the lookups (2026-12-20)
+
+Commit 374e671, against the Hard bot's Polinore, blind Opus pilots, the same brief in both arms. Baseline: the
+defaults (general hints on, lookups off). Lookups: the same plus `--lookups`. Ten seeds first; the stop rule
+fired on one primary metric (risky ends per round, -0.20, about 0.6 standard deviations in the expected
+direction), so fifteen more seeds were played per arm. Paired by seed, lookups minus baseline:
+
+| Primary metric | Baseline | Lookups | Difference, seeds 1-25 | Seeds 1-10 | Seeds 11-25 |
+|---|---|---|---|---|---|
+| Mean lead through the game | -5.7 | -4.2 | +1.6 (sd 16.5) | +3.2 | +0.5 |
+| Own units lost per round | 0.85 | 0.83 | -0.02 (sd 0.29) | -0.06 | +0.01 |
+| Risky ends per round (50% or more this round) | 0.93 | 0.96 | +0.03 (sd 0.41) | -0.20 | +0.18 |
+| Share of 80% kills taken | 0.78 | 0.66 | -0.12 (sd 0.42, 18 seeds) | -0.12 | -0.13 |
+
+Wins: 5 of 25 in each arm. Mean final margin -21.4 against -22.1. **No practical difference.** The gap that
+triggered the extension reversed in the new seeds: it was noise. The one metric that moved the same way in both
+halves is the share of 80% kills taken, and it moved the wrong way; it is a small effect on 18 seeds and is not
+a finding, but it is the thing to watch if the lookups are ever switched on by default.
+
+How much the lookups were used, in the lookups arm, over 25 games: the `combos` sheet was read in 18 games;
+`threats <own unit>` was called 23 times in 17 games; `threats deck` 4 times in 4 games; the pointer was shown 9
+times in 8 games. The baseline pilots called the old `threats` forms 17 times in all.
+
+What this run taught:
+
+- **Being able to look a thing up did not change play either.** The pilots read the sheet once and asked about a
+  unit about once a game. The losses were not for want of that information.
+- **The pilots' reports name the same few causes in both arms,** and none is covered by a lookup:
+  - A dying relic carrier's Last Wail move or charge moves where its husk drops, and a carrier's defeat anywhere
+    leaves a husk the enemy can claim in the same End Phase. Many games turned on this; the prompt shows only
+    the defeat's own figures.
+  - Damage without a roll (Twin Flames, Liastrum Discharge, recast from the discard) reaches at any range, so a
+    low carrier or Seeker is not safe by distance. The shown kill chance counts attacks only.
+  - Forced movement (Knockback, Pull) takes a lone denier off its husk.
+  - A relic on a cheap or low unit, or on the Seeker, makes that unit's defeat a swing of 13 to 20.
+  - Spirit Master was reported as never usable in many games: the Spirit must have the enemy within Griza's
+    own 1 inch reach and be within 6 inches of her with line of effect, and the view offers it "after a move"
+    without saying where Griza must stand.
+- **These are facts for the view at the moment of the decision,** in its own figures (the swing of a defeat with
+  the husk it leaves, the kill chance with the spells counted), not for a hint line or a lookup.
+
+Records: `scripts/cache/seeker_runs/griza/run4_manifest.json` (local): every game's folder, brief, server log,
+pilot transcript and report, the summaries with the call counts, the metrics, and the decision to extend,
+written before the new seeds were started.
