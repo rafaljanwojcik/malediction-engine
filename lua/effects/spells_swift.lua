@@ -4271,6 +4271,11 @@ local function _check_timing_window_once(window_type, context, on_done)
                 -- at all -- the two-sides-disagreeing failure again, arriving
                 -- through the door rather than through the scan.
                 trigger_context = context,
+                -- S273 fix round (F5): _play_reactive_swift never resumes a
+                -- held walk, so a slot that commits the cast (a reveal_hidden
+                -- slot; answered_by is refused below by name) is refused
+                -- before the echo is spent.
+                no_resume = true,
                 on_targets = function(picked)
                     dispatch(picked or {})
                 end,
@@ -4712,14 +4717,25 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     -- read at payment; the cast line says it when the swift resolves.
     local cost_note = Spells.disruptor_note(player_key, card_name, cost)
 
+    -- S273 fix round (F3, F5): a held walk (Phases.slot_commits_cast) is resumed
+    -- below, now that the cast is paid, and `on_spell_played` waits for it so
+    -- its readers (the game log's "on <units>", the cue glow) see the answers.
+    -- Fired once either way.
+    local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(targets)
+    local function fire_played()
+        Events.fire("on_spell_played", {
+            player_key = player_key,
+            card_name = card_name,
+            card_type = card.card_type,
+            targets = targets,
+            cost_note = cost_note,
+        })
+    end
+
     -- Fire spell played event
-    Events.fire("on_spell_played", {
-        player_key = player_key,
-        card_name = card_name,
-        card_type = card.card_type,
-        targets = targets,
-        cost_note = cost_note,
-    })
+    if not held_walk then
+        fire_played()
+    end
 
     -- Phase 2F: counter-spell window for proactive swifts.
     -- S72 S1: the frame is the per-cast record.
@@ -4944,21 +4960,44 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
 
     -- S206: the spell-played reactions (Spellbreaker) answer first; a cancel
     -- skips the counter window and settles the swift as a cancelled one.
-    Spells.spell_played_reactions({
-        player_key = player_key,
-        card_name = card_name,
-        card_type = card.card_type,
-        targets = targets,
-        door = "proactive",
-        cost = cost,
-        async = callback ~= nil,
-    }, function(reaction)
-        if reaction.cancelled then
-            finish(true)
-            return
-        end
-        open_counter_window()
-    end)
+    local function ask_reactions()
+        Spells.spell_played_reactions({
+            player_key = player_key,
+            card_name = card_name,
+            card_type = card.card_type,
+            targets = targets,
+            door = "proactive",
+            cost = cost,
+            async = callback ~= nil,
+        }, function(reaction)
+            if reaction.cancelled then
+                finish(true)
+                return
+            end
+            open_counter_window()
+        end)
+    end
+
+    -- S273 fix round (F5): resume a held walk here, as the channel door does
+    -- (Spells' _cast_after_payment): the cast is paid, its tail is open and its
+    -- card held. The answers land in `targets` in place (the counter window's
+    -- copy, `counter_context.targets`, is taken from them after the walk).
+    if
+        held_walk
+        and Phases.resume_deferred_walk(targets, function()
+            counter_context.targets = Spells.public_targets(targets)
+            -- pcall'd: the tail is open by now, so a throwing listener must not
+            -- strand the paid cast (the bare fire above runs before the tail).
+            local ok_fire, err_fire = pcall(fire_played)
+            if not ok_fire and printToAll then
+                printToAll("[Engine] on_spell_played failed: " .. tostring(err_fire), { r = 1, g = 0.4, b = 0.4 })
+            end
+            ask_reactions()
+        end)
+    then
+        return sync_result
+    end
+    ask_reactions()
 
     return sync_result
 end
@@ -5146,7 +5185,11 @@ local function _proactive_window_cast(pk, card_name, on_done)
     end
     local pick_opts = {
         on_targets = function(picked)
-            if not picked or #picked == 0 then
+            -- S273 fix round (F5): a walk held in front of a slot that commits
+            -- the cast (Phases.slot_commits_cast) hands over its answers so far,
+            -- possibly none; both paid stages (the channel door's and
+            -- _proactive_swift_after_payment) resume it. Not an empty pick.
+            if (not picked or #picked == 0) and not Phases.has_deferred_walk(picked) then
                 cancel()
                 return
             end
@@ -5636,6 +5679,10 @@ function SpellsSwift._register_resolvers()
 
         local check = Spells.can_play_spell(player_key, card_name)
         if not check.valid then
+            -- S273 fix round (F6): a refused cast's held walk is never resumed.
+            if Phases and Phases.drop_deferred_walk then
+                Phases.drop_deferred_walk(targets)
+            end
             if callback then
                 callback(check)
             end
@@ -5658,6 +5705,10 @@ function SpellsSwift._register_resolvers()
             local result = nil
             Spells.pay_cast_cost(player_key, card_name, cost, callback ~= nil, function(ok, reason, charged)
                 if not ok then
+                    -- S273 fix round (F6): see the refusal above.
+                    if Phases and Phases.drop_deferred_walk then
+                        Phases.drop_deferred_walk(targets)
+                    end
                     result = { valid = false, reason = reason }
                     if callback then
                         callback(result)

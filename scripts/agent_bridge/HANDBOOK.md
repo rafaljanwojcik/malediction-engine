@@ -1,8 +1,7 @@
 # Playing Malediction through the agent bridge
 
 You play one seat. The other seat is the player (or the Hard bot in the harness). Talk to the player in the
-chat; the tools only move the pieces. When the player is your opponent (a live TTS game), keep your plans to
-yourself.
+chat; the tools only move the pieces. In a live TTS game the player is your opponent: keep your plans to yourself.
 
 ## How to play
 Play proactively and aggressively: make something happen every round. Contest the husks, trade when the trade is
@@ -34,8 +33,8 @@ the end score nothing.
   your next reply says `GAME OVER FOR YOU, no result claimed`: call `stop`.
 - The TTS chat shows nothing of yours; the player sees your moves on the table and the tools you call in their
   chat app. At the start ask the player once whether they want the game narrated in this chat; if yes, narrate
-  each of your turns in a line or two from the EVENTS and the act replies. The player IS your opponent: never
-  reveal your hand, your face-down bids, your mulligan or what you intend to do next.
+  each of your turns in a line or two from the EVENTS and the act replies. Never reveal your hand, your
+  face-down bids, your mulligan or what you intend to do next.
 
 ## Two-agent games
 The other seat is another agent; it gets the same view of you that you get of it (your hand, face-down bids,
@@ -88,7 +87,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   less, cross Hazardous terrain for lethal damage or end in it, take Hazardous damage on the way (once per unit per
   round, later a line), or land where the summed `EXPOSURE` can defeat the unit (once per unit per round, later a
   line). A plain move WALKS ROUND Hazardous terrain whenever a route round it fits the move (a charge and a shift keep
-  their straight line); a move that still takes the damage is one with no such route, or one that ends on the piece. The engine's move check refuses a move with the reason and the
+  their straight line); one that still takes the damage has no such route or ends on the piece. The engine's move check refuses a move with the reason and the
   nearest legal point. End the step with `!` (`move 3,4!`, `charge E2!`, `3!`) to send it as written.
 - Retaliation (free hits, rules 6.6): a move, charge or ranged attack out of an engagement, and a skill that says
   "Provokes retaliation" (Teleport, Heal, Pray), draw one from every engaged enemy first, EXHAUSTED ones too
@@ -138,8 +137,8 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   would allow.
 - A spell or skill aimed at a unit: `"cast <card> on M2"` or `"skill Heal M9"` answers its target prompt; without a
   target the prompt is shown to you (target prompts are never answered for you).
-- `rules <card, relic or skill name>` gives its full text; `rules <word>` a glossary term, else the rule sections,
-  cut (`rules <word>!` in full).
+- `rules <card, relic or skill name>` gives its full text (drop an apostrophe: `rules Martyrs Vexillum`); `rules
+  <word>` a glossary term, else the rule sections, cut (`rules <word>!` in full).
 - `state full` shows the whole view again (the terrain once a game; `state terrain` lists it; `state full!` sends it
   all); `state brief` only what changed. A HAND card's text is shown the first time it is in your hand. A skill
   step that would do nothing (a Heal at full health) is refused before anything is sent (`!`).
@@ -156,9 +155,10 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   (activation-start windows such as Dreadheart's Presence), `swift <card> at quiet points` (a quiet point or swift
   step is passed for you unless such an order names a card offered, an event of this activation made one castable
   (TRIGGERED line), or the unit activating can attack your Seeker, a relic carrier, a unit whose defeat takes the
-  enemy to 40 or a sole denier: a `QUIET POINT` line, once an activation for those units; `QUIET POINTS` names the
-  cards passed, once a round; Somber Surrender, with no trigger, is offered ONLY at quiet points), `reserve N`
-  (echo a swift may not go below), `retaliate always | never [M3]`, `push max | none`, `claim first | second`,
+  enemy to 40 or a sole denier, or damage with no roll can defeat your Seeker or a carrier this round:
+  a `QUIET POINT` line, once an activation for those units; `QUIET POINTS` names the cards passed, once a round;
+  Somber Surrender, with no trigger, is offered ONLY at quiet points), `reserve N` (echo a swift may not go below),
+  `retaliate always | never [M3]`, `push max | none`, `claim first | second`,
   `legacy <prompt> never | always`, `decline <prompt> always` (any optional prompt by its type, e.g. `decline
   necrophage always`), `swift <card> never`, `decline swifts`, `swift <card> only after attacks` / `only when a unit
   of mine is targeted`, `clear`. Send them as one text (one per line, or separated by `;` or `,`). A new order
@@ -200,7 +200,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - A defeated Seeker gives the enemy its cost each time and returns to your Seeker zone (rules 11): it can be
   deployed again, and the husk it left can be claimed by any unit, that Seeker included.
 - The game ends when a player has 40+ mastery (most mastery wins); a player who alone cannot draw at a Refresh
-  LOSES, whatever the mastery; when both cannot draw at the same Refresh, more mastery wins, equal is a draw.
+  LOSES, whatever the mastery.
 - Everkeep Reliquary's trade prompt can open in the middle of an attack:
   "attack declared; it resolves after this answer".
 - Runefold Acquisition's discard cast is never Dual Spell's second cast, and after a Runefold channel no second
@@ -225,7 +225,8 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   3.7): both players bid; a tie is a die roll; the winner chooses the deployment zone OR round 1's initiative.
 - Reaching 40 does not end the game until the round ends: victory is checked at the end of the End Phase, and
   mastery can still be lost in that round. A defeated unit gives the enemy mastery equal to its cost.
-  Banishing a unit gives no mastery (Deadly Bargain banishes).
+  Banishing a unit without defeating it gives no mastery (Deadly Bargain); a defeat then a banish (Reaper's Edge)
+  scores.
 - A defeated relic carrier gives the enemy its cost AND costs its owner up to 10; a husk appears where it stood,
   claimable at this end phase (rulebook, Losing Relics).
 - Claims are not a choice: at the end phase a unit within 1" (in line of effect) of a husk, not engaged, with no
@@ -239,7 +240,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - Telekinesis places ANY unit, an enemy's too. A non-flying unit with no SPD (Primal Totem) never moves.
 - Tempest Scepter: a free ranged attack against each unit the line of sight passes through, your own included.
 - The `RACE` line is facts only: each side's mastery and the points it needs, the husks the claim check allows as things stand
-  (claims are made at the end phase) with who can deny each, and the units whose defeat alone gives the points needed (`RACE DEFEATS`). Whether it
+  with who can deny each, and the units whose defeat alone gives the points needed (`RACE DEFEATS`). Whether it
   wins is decided by both totals at the end of the End Phase (40 or more and strictly ahead).
 
 ## Sight
@@ -269,8 +270,8 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   from round 1. At a shared deck end +1 mastery wins, so any kill or claim, however small, decides it. The `!!!
   DECK:` and `DECK END` lines give the need, the rounds left, the units you can attack this round and the kill plans.
 - When you must score, a low-odds attack that risks little beats a certain draw.
-- Every reply comes within 75 s; a longer call reads `STILL RUNNING` (or the CLI's `still waiting`): call `wait`,
-  which returns the reply. A newer call of your seat releases an older one still waiting.
+- Every reply comes within 75 s; a longer call reads `STILL RUNNING` (or the CLI's `still waiting`): call `wait`
+  for the reply. A newer call of your seat releases an older one still waiting.
 ## The scoreless middle (every agent-vs-agent game so far)
 - The side that must score needs points before the short Refresh: start the push early. A push plan:
   - Arrive together: a group attack is a sequence of single activations (they alternate), so move the group in

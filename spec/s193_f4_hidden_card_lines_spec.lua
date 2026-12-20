@@ -221,7 +221,9 @@ describe("S193 F4 -- lines naming hidden cards, the cast reveal, the cast line",
                         position_filter = filter,
                     },
                 },
-            }, { on_cancel = function() end, on_targets = function() end })
+                -- S273: no cast door here (nothing is paid), so the opponent's slot is
+                -- asked in the walk rather than held for after a payment.
+            }, { no_defer = true, on_cancel = function() end, on_targets = function() end })
             assert.are.equal("player2", State.pending_decision.player_key)
         end
 

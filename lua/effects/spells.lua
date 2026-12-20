@@ -15419,8 +15419,17 @@ local _cast_after_payment
 function Spells.play_spell(player_key, card_name, targets, callback)
     targets = targets or {}
 
+    -- S273 fix round (F6): every refusal below forgets the walk held in front of
+    -- a committing slot (Phases.slot_commits_cast) -- it will never be resumed.
+    local function forget_held_walk()
+        if Phases and Phases.drop_deferred_walk then
+            Phases.drop_deferred_walk(targets)
+        end
+    end
+
     local check = Spells.can_play_spell(player_key, card_name)
     if not check.valid then
+        forget_held_walk()
         -- S179 / S180: a refused cast leaves no dragged unit model on the board.
         Spells.settle_unit_handoff(player_key, card_name)
         if callback then
@@ -15439,6 +15448,7 @@ function Spells.play_spell(player_key, card_name, targets, callback)
     if def and type(def.refuse_targets) == "function" then
         local ok_t, why = pcall(def.refuse_targets, targets, player_key)
         if ok_t and type(why) == "string" and why ~= "" then
+            forget_held_walk()
             Spells.settle_unit_handoff(player_key, card_name)
             if printToAll then
                 printToAll(
@@ -15471,6 +15481,7 @@ function Spells.play_spell(player_key, card_name, targets, callback)
     if def and def.x_cost then
         x = Spells.x_of(def, targets)
         if not x then
+            forget_held_walk()
             local refused = { valid = false, reason = "X must be a whole number of at least 1" }
             if callback then
                 callback(refused)
@@ -15491,6 +15502,7 @@ function Spells.play_spell(player_key, card_name, targets, callback)
     end
     Spells.pay_cast_cost(player_key, card_name, cost, callback ~= nil, function(ok, reason, charged)
         if not ok then
+            forget_held_walk()
             Spells.settle_unit_handoff(player_key, card_name)
             result = { valid = false, reason = reason }
             if callback then
@@ -15559,14 +15571,28 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     -- read now, at payment; the cast line says it when the spell resolves.
     local cost_note = Spells.disruptor_note(player_key, card_name, cost)
 
+    -- S273 fix round (F3): a cast whose walk is held in front of a committing
+    -- slot (Phases.slot_commits_cast) fires `on_spell_played` once that walk
+    -- has finished (below, before the reactions), not now: its readers read
+    -- `targets` on the spot -- the game log's "casts X on <units>", the cue
+    -- glow, the agent mirror's cast line -- and now it holds only the answers
+    -- given before the payment (none, for Dilemma of Fate and Mind Harvest).
+    -- Fired exactly once either way.
+    local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(targets)
+    local function fire_played()
+        Events.fire("on_spell_played", {
+            player_key = player_key,
+            card_name = card_name,
+            card_type = card.card_type,
+            targets = targets,
+            cost_note = cost_note,
+        })
+    end
+
     -- Fire spell played event
-    Events.fire("on_spell_played", {
-        player_key = player_key,
-        card_name = card_name,
-        card_type = card.card_type,
-        targets = targets,
-        cost_note = cost_note,
-    })
+    if not held_walk then
+        fire_played()
+    end
 
     -- Phase 2F: counter-spell window
     -- S72 S1: the frame is the per-cast record (charged / printed cost, healed).
@@ -15865,21 +15891,46 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
 
     -- S206: the spell-played reactions (Spellbreaker) answer first; a cancel
     -- skips the counter window and settles the cast as a cancelled one.
-    Spells.spell_played_reactions({
-        player_key = player_key,
-        card_name = card_name,
-        card_type = card.card_type,
-        targets = targets,
-        door = "channel",
-        cost = cost,
-        async = callback ~= nil,
-    }, function(reaction)
-        if reaction.cancelled then
-            counter_done({ cancelled = true })
-            return
-        end
-        open_counter_window()
-    end)
+    local function ask_reactions()
+        Spells.spell_played_reactions({
+            player_key = player_key,
+            card_name = card_name,
+            card_type = card.card_type,
+            targets = targets,
+            door = "channel",
+            cost = cost,
+            async = callback ~= nil,
+        }, function(reaction)
+            if reaction.cancelled then
+                counter_done({ cancelled = true })
+                return
+            end
+            open_counter_window()
+        end)
+    end
+
+    -- S273 (rules 7.3, "Declare spell and spend echo" first): a walk that stopped
+    -- in front of a committing slot -- the opponent's choice of Dilemma of Fate,
+    -- Mind Harvest's look at a hand (Phases.slot_commits_cast) -- is resumed
+    -- HERE: the cast is paid, its tail record is open and its card is held, so
+    -- there is no way back. The answers are appended to `targets` in place before
+    -- the reactions, the counter window and the resolver read them.
+    -- S273 fix round (F3): `on_spell_played` fires here, once the walk is done.
+    if
+        held_walk
+        and Phases.resume_deferred_walk(targets, function()
+            -- pcall'd: the tail is open by now, so a throwing listener must
+            -- not strand the paid cast (the bare fire above runs before it).
+            local ok_fire, err_fire = pcall(fire_played)
+            if not ok_fire and printToAll then
+                printToAll("[Engine] on_spell_played failed: " .. tostring(err_fire), { r = 1, g = 0.4, b = 0.4 })
+            end
+            ask_reactions()
+        end)
+    then
+        return sync_result
+    end
+    ask_reactions()
 
     return sync_result
 end

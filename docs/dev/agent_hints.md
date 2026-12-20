@@ -206,7 +206,9 @@ either has nothing to see or is broken: `trigger_failures` tells which.
 - `me.best_shots` / `me.gains` rows (`skill`, `through`, `n`, `kill`, `kill_unabsorbed`, `absorbers`, `mean`,
   `worth`, `via`): `proxy_attack`'s attack in reach, with the figures BEST SHOTS itself shows (never recomputed).
   `kill` is every defence together; `kill_unabsorbed` every one but Protection; `kill_nofist` every one but
-  Caldera's Fist.
+  Caldera's Fist. `doomed` (a text): the target is the enemy a Pact of Demise now resolving defeats anyway, so the
+  row's expected gain is 0 and `proxy_attack` names no attack on it; `move_x` / `move_z`: the point the unit (a
+  Spirit Master's master) moves to on a `via` "move" row, printed "(after a move to (x,z))".
 - `me.spirit_master` rows (`master`, `spirit`, `rim`, `loe`, `within`, `one_move`; the engine's own within-6"-with-
   line-of-effect verdict): `proxy_attack`'s line for a Spirit one move of its master away.
 - `engaged_with` on each unit row (the codes it is engaged with; absent when not engaged): `heal_burst` and

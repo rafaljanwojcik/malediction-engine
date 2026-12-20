@@ -508,11 +508,13 @@ class TestAfterLine(unittest.TestCase):
             "[damage] M4 (Brighthold Custodian) lost 3 health to a spell (Twin Flames)",
         ]
         out = self.run_answer(d, sel, after, events)
-        self.assertIn("AFTER YOUR distract ANSWER: M6 hp 5 -> 1 (this attack's own damage; then, in these events: 3 "
-                      "to a spell (Twin Flames))", out)  # fmt: skip
+        self.assertIn("AFTER YOUR distract ANSWER: M6 hp 5 -> 1 (the distracted hit (a critical graze); then, in these "
+                      "events: 3 to a spell (Twin Flames))", out)  # fmt: skip
 
     def test_distract_then_a_second_attack_is_said_apart(self):
-        # b3a_s10 L94: "AFTER YOUR distract ANSWER: M1 hp 7 -> 0 (lost 7)": the distracted hit 1, then a hit of 6
+        # b3a_s10 L95 (the record's line number): "AFTER YOUR distract ANSWER: M1 hp 7 -> 0 (lost 7)". Griza run 4
+        # (item 2): the distracted hit's roll line (d20=17, hit 6) was in the reply BEFORE the prompt; both lines of
+        # the answer's events are LATER attacks (a critical graze of 1, then a hit of 6), not the distracted one
         st = {"unit": "M1", "hp": 7, "worth": 10, "seeker": True, "damage": 6, "attacker": "E1"}
         d = _p(71, "distract", [{"code": "1", "label": "distract"}, {"code": "2", "label": "do not distract"}],
                unit="M6", stakes=st)  # fmt: skip
@@ -530,8 +532,8 @@ class TestAfterLine(unittest.TestCase):
             "def=16 \u2192 hit, rolled damage 6",
         ]
         out = self.run_answer(d, wail, after, events)
-        self.assertIn("AFTER YOUR distract ANSWER: M1 hp 7 -> 0 (this attack dealt 1; then, in these events: 6 from a "
-                      "later attack)", out)  # fmt: skip
+        self.assertIn("AFTER YOUR distract ANSWER: M1 hp 7 -> 0 (the distracted hit (a critical graze); then, in these "
+                      "events: 1 from a later attack (a critical graze); 6 from a later attack (a hit))", out)  # fmt: skip
 
 
 class TestEchoAcrossTheRefresh(unittest.TestCase):

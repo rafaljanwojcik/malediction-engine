@@ -423,11 +423,10 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                                 else
                                     assert.is_true(u.exhausted == true, "Mind Harvest: deployed exhausted")
                                     assert.are.equal(e2, State.players.player2.echo, "free: the owner spends nothing")
-                                    assert.are.equal(
-                                        e1 - 2 + COST,
-                                        State.players.player1.echo,
-                                        "the caster nets the cost"
-                                    )
+                                    -- S273: Mind Harvest's 2 is spent before the look (inside
+                                    -- walk(S)), so `e1` is already net of it.
+                                    assert.are.equal(30 - 2, e1, "paid before the look")
+                                    assert.are.equal(e1 + COST, State.players.player1.echo, "the caster nets the cost")
                                     assert.are.same({ "Twin Flames" }, State.players.player2.hand)
                                 end
                             end
@@ -552,7 +551,15 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                             end
                             drop(S.model, S.color, { 5, 1, 5 })
                             assert.is_true(said_anything_about("Could not validate"))
-                            assert_home(S.model, S.home_x, "throw")
+                            if S.name == "Mind Harvest" then
+                                -- S273: Mind Harvest is paid before the look, so a fault at its
+                                -- compelled deploy slot ends the walk and the PAID cast
+                                -- resolves: the taken unit deploys (the default point, as the
+                                -- compelled give-up's forfeit does).
+                                assert.is_not_nil(deployed(), "the paid cast resolves")
+                            else
+                                assert_home(S.model, S.home_x, "throw")
+                            end
                             assert.is_nil(Spells._unit_drag)
                             assert.is_nil(Phases._pending_position_spell)
                         end)
@@ -583,6 +590,18 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                             Spells.pay_cast_cost = function(_, _, _, _, on_paid)
                                 on_paid(false, "cancelled")
                             end
+                            if S.name == "Mind Harvest" then
+                                -- S273: Mind Harvest pays BEFORE the look (rules 7.3), so a
+                                -- refused payment shows no hand and raises no deploy prompt.
+                                State.players.player1.hand = { "Mind Harvest" }
+                                State.players.player2.hand = { "Armored Revenant", "Twin Flames" }
+                                Phases._action_spell("player1", S.name, nil)
+                                assert.are.equal("action_choose_action", State.pending_decision.type)
+                                assert.is_false(said_anything_about("is looking at"), "no look")
+                                assert.is_nil(deployed())
+                                assert.is_true(untouched(S.model), "nothing moved")
+                                return
+                            end
                             walk(S)
                             drop(S.model, S.color, { 5, 1, 5 })
                             assert.is_nil(deployed())
@@ -595,6 +614,12 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                                 return { valid = false, reason = "probe" }
                             end
                             drop(S.model, S.color, { 5, 1, 5 })
+                            if S.name == "Mind Harvest" then
+                                -- S273: checked and paid before the look; the paid cast is not
+                                -- asked again, so the drop deploys.
+                                assert.are.equal(S.model, deployed().guid)
+                                return
+                            end
                             assert.is_nil(deployed())
                             assert_home(S.model, S.home_x, "can_play refused")
                         end)
@@ -626,6 +651,9 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                                 State.players.player2.hand = { "Armored Revenant" }
                             end
                             Phases._walk_target_slots("player1", S.name, Spells.DEFINITIONS[S.name], {
+                                -- S273: a door of our own pays nothing, so no slot is held for
+                                -- after a payment (Mind Harvest's look would otherwise be).
+                                no_defer = true,
                                 on_targets = function()
                                     ResolutionStack.push({
                                         type = "spell",
@@ -658,6 +686,7 @@ for _, GLIDE in ipairs({ "instant", "delayed" }) do
                                 State.players.player2.hand = { "Armored Revenant" }
                             end
                             Phases._walk_target_slots("player1", S.name, Spells.DEFINITIONS[S.name], {
+                                no_defer = true, -- S273: see the countered case above
                                 on_targets = on_targets,
                                 on_cancel = function() end,
                             })

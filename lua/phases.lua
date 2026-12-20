@@ -5052,7 +5052,12 @@ function Phases._action_spell(pk, card_name, targets)
     -- the last slot resolves"). A cast refused here is illegal at the moment the
     -- seat asked for it; if something later makes it legal the seat simply casts
     -- again, and play_spell still re-checks either way.
-    if (not targets or #targets == 0) and Spells.can_play_spell then
+    -- S273: the answers of a walk that stopped in front of a committing slot
+    -- (Phases.slot_commits_cast) arrive here as a short -- possibly EMPTY --
+    -- array. It is a composed answer, not a first entry: straight to
+    -- play_spell, which pays and then resumes the walk.
+    local deferred = Phases.has_deferred_walk(targets)
+    if not deferred and (not targets or #targets == 0) and Spells.can_play_spell then
         local pre = Spells.can_play_spell(pk, card_name)
         if pre and not pre.valid then
             -- S193 (R-H2): the refused card goes back to a hidden hand.
@@ -5078,13 +5083,13 @@ function Phases._action_spell(pk, card_name, targets)
     -- FIRST and gated identically, so a def carrying both (every migrated card
     -- keeps target_filter so has_target and the Spell Recall listing are
     -- unchanged) walks its slots instead of raising a single unit picker.
-    if def.target_slots and (not targets or #targets == 0) then
+    if not deferred and def.target_slots and (not targets or #targets == 0) then
         Phases._walk_target_slots(pk, card_name, def)
         return
     end
 
     -- If spell needs targets and none provided, prompt for target selection
-    if def.target_filter and (not targets or #targets == 0) then
+    if not deferred and def.target_filter and (not targets or #targets == 0) then
         -- S30 A4: this call used to pass no opts at all, so `on_refused` was
         -- nil — and a refused render (the documented CLR/NRE class on the unit
         -- target buttons) then fired nothing whatsoever: no prompt, no message,
@@ -5252,6 +5257,9 @@ function Phases._prompt_skill_slots(uid, skill_name)
         return
     end
     Phases._walk_target_slots(pk, skill_name, { target_slots = slots }, {
+        -- S273 fix round (F5): Phases._action_skill never resumes a held walk,
+        -- so a committing slot is refused before the AP is spent.
+        no_resume = true,
         on_targets = function(answers)
             if not answers or #answers == 0 then
                 Phases._prompt_action()
@@ -6270,7 +6278,10 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
                 -- this point (the AP is charged inside _action_skill), so the
                 -- card stays in the discard and the seat simply gets its prompt
                 -- back.
-                if not answers or #answers == 0 then
+                -- S273: a walk stopped in front of a committing slot hands over a
+                -- short (possibly empty) array; the recall resumes it once the 2 AP
+                -- are spent and the card has left the discard (the resolver).
+                if (not answers or #answers == 0) and not Phases.has_deferred_walk(answers) then
                     if printToAll then
                         printToAll("Nothing to target for recalled " .. tostring(spell_name) .. ".", REFUSAL_AMBER)
                     end
@@ -8654,8 +8665,123 @@ function Phases._resolve_slot_field(v, answers, per_slot, trigger_context, pk)
     return v, false
 end
 
+---S273 (rules 7.3: "1. Declare spell and spend echo. 2. Declare targets for the
+---first sentence"): does prompting `slot` COMMIT the cast? True for a slot the
+---OTHER seat answers (Dilemma of Fate's mode: "An opponent chooses an effect")
+---and for a slot that reveals a hidden pile (Mind Harvest: "Look at an
+---opponent's hand"). Asked before payment, either one hands the caster
+---information it could then walk away from for free (a Cancel, a Soul
+---Sacrifice decline). The walk therefore stops in front of such a slot, the
+---door pays, and the cast's paid stage resumes the walk from it
+---(Phases.resume_deferred_walk).
+---@param slot table|nil
+---@return boolean
+function Phases.slot_commits_cast(slot)
+    return type(slot) == "table" and (slot.answered_by == "opponent" or slot.reveal_hidden == true)
+end
+
+---S273: the walks stopped in front of a committing slot, one per seat:
+---`{ card_name, answers, resume = fn(on_done), dispatching? }`. `answers` is the
+---very table the walk handed its door (the door passes it on to the cast
+---unchanged), so the paid stage finds its walk by identity. A record leaves on
+---resume, and on a refusal (Phases.drop_deferred_walk: Spells.play_spell's
+---refusals, Liastrum Transmuter's own). While a record is LIVE
+---(Phases.deferred_walk_live) a second deferral by the same seat is refused;
+---a record that is not live (a door that refused on a path that does not drop
+---it) is replaced, harmlessly -- lookup is by table identity.
+Phases._deferred_walks = {}
+
+---S273 fix round (F6): forget the deferred walk `targets` belongs to -- its
+---door refused the cast, so it is never resumed. Returns whether one was found.
+---@param targets table|nil
+---@return boolean dropped
+function Phases.drop_deferred_walk(targets)
+    if type(targets) ~= "table" then
+        return false
+    end
+    for key, rec in pairs(Phases._deferred_walks) do
+        if rawequal(rec.answers, targets) then
+            Phases._deferred_walks[key] = nil
+            return true
+        end
+    end
+    return false
+end
+
+---S273 fix round (F4): is `pk`'s deferred walk still waiting for its cast to be
+---paid? Yes while its door is still dispatching (the synchronous part), and
+---while a prompt is up that is not the seat's action menu -- its payment
+---(Soul Sacrifice, a Catalyst offer) waits on that prompt. With nothing pending,
+---or the menu, no cast of that seat is in flight: the record is left over.
+---@param pk string
+---@return boolean
+function Phases.deferred_walk_live(pk)
+    local rec = Phases._deferred_walks[pk]
+    if not rec then
+        return false
+    end
+    if rec.dispatching then
+        return true
+    end
+    local d = State.pending_decision
+    return type(d) == "table" and d.type ~= "action_choose_action"
+end
+
+---S273: is `targets` the partial answers of a walk waiting to resume after the
+---payment?
+---@param targets table|nil
+---@return boolean
+function Phases.has_deferred_walk(targets)
+    if type(targets) ~= "table" then
+        return false
+    end
+    for _, rec in pairs(Phases._deferred_walks) do
+        if rawequal(rec.answers, targets) then
+            return true
+        end
+    end
+    return false
+end
+
+---S273: resume the walk `targets` belongs to, now that its cast is paid. The
+---remaining slots are asked COMMITTED: every prompt is compelled (no Cancel,
+---save a slot whose decline is printed as a choice -- `decline_skips`), and an
+---abort -- nothing to pick, a fault, an unrenderable prompt -- ends the walk with
+---the answers it has: the paid cast resolves on what it was given ("Ignore
+---invalid targets", 7.3). S273 fix round (F1): a list slot the OTHER seat
+---answers is the exception -- an answer that never comes takes the first
+---printed option (by_default in the walk), so the opponent cannot annul a paid
+---cast by not answering. The answers are appended to `targets` in place;
+---`on_done()` runs exactly once when the walk ends. Returns false (and calls
+---nothing) when `targets` has no deferred walk.
+---@param targets table|nil
+---@param on_done fun()
+---@return boolean resumed
+function Phases.resume_deferred_walk(targets, on_done)
+    if type(targets) ~= "table" then
+        return false
+    end
+    for key, rec in pairs(Phases._deferred_walks) do
+        if rawequal(rec.answers, targets) then
+            Phases._deferred_walks[key] = nil
+            rec.resume(on_done)
+            return true
+        end
+    end
+    return false
+end
+
 ---Walk a def's ordered target_slots, collecting one answer per slot, and cast
 ---once at the end with the flattened array the resolver expects.
+---
+---S273: a slot that commits the cast (Phases.slot_commits_cast) is not asked
+---here. The walk stops in front of it and hands its door the answers so far, as
+---if it had finished; the door pays and casts as always, and the cast's paid
+---stage resumes the walk (Phases.resume_deferred_walk). `opts.no_defer` asks
+---every slot now (a replay, which pays nothing). `opts.no_resume` (S273 fix
+---round, F5) is for a door that cannot resume a held walk (the proactive and
+---reactive swift doors, a skill's `def.slots`): a committing slot there aborts
+---the walk through on_cancel, nothing spent, no record kept.
 ---@param pk string caster's player key
 ---@param card_name string
 ---@param def table spell definition carrying `target_slots`
@@ -8710,6 +8836,8 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
     local per_slot = {} -- what each slot contributed, for `on_slot` back-refs
     local told_notes = {} -- S205 fix round: each slot `refused_note` is said once a walk
     local settled = false
+    -- S273: true once the cast is paid and the walk resumed (Phases.resume_deferred_walk).
+    local committed = false
 
     local function abort(reason)
         if settled then
@@ -8913,6 +9041,58 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
         return pk
     end
 
+    ---S273 fix round (F1; developer's ruling under delegation, docs/decisions.md):
+    ---once the cast is PAID (a committed walk), a list slot the OTHER seat answers
+    ---is not allowed to end the cast with nothing. Its answer that never comes --
+    ---declines until the bounded give-up, a junk answer, a prompt that cannot
+    ---render -- takes the FIRST printed option instead (the option the built-in
+    ---bot answers first), said in plain words in the chat and the game log. Dilemma
+    ---of Fate: "An opponent chooses an effect for you to resolve", ruled S31 "No
+    ---decline -- must choose". Returns the continuation, or nil when the slot is
+    ---not such a slot (before the payment, or the caster's own slot: unchanged).
+    ---@param slot table
+    ---@param options table[] the painted options, first first
+    ---@param accept fun(values: table)
+    ---@return fun()|nil
+    local function by_default(slot, options, accept)
+        if not committed or asker(slot) == pk or type(options) ~= "table" then
+            return nil
+        end
+        local first = options[1]
+        local value, label = first, nil
+        if type(first) == "table" then
+            value, label = first.value, first.label
+        end
+        if value == nil then
+            return nil
+        end
+        return function()
+            if settled then
+                return
+            end
+            local who = asker(slot)
+            local word = (who == "player1") and "Player 1" or "Player 2"
+            if GameLog and GameLog.seat then
+                local ok_w, w = pcall(GameLog.seat, who)
+                if ok_w and type(w) == "string" and w ~= "" then
+                    word = w
+                end
+            end
+            local line = word
+                .. " did not choose for "
+                .. tostring(card_name)
+                .. ", so the first option was taken by default: "
+                .. tostring(label or value)
+            if printToAll then
+                printToAll(line, { r = 1, g = 0.8, b = 0.4 })
+            end
+            if GameLog and GameLog.note then
+                GameLog.note(line)
+            end
+            accept({ value })
+        end
+    end
+
     -- S73: pre-answered slots (see the `fixed` arm in `step`).
     local fixed = type(opts.fixed) == "table" and opts.fixed or nil
 
@@ -8986,6 +9166,143 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
     end
 
     local step
+
+    ---S273: would slot `slot`'s own branch REFUSE it as authored, whatever the
+    ---board? Those refusals (a routed unit / anchored position / roll slot, a
+    ---routed options function, an unknown source or source owner, an opponent
+    ---peek, a hidden pile shown to the seat that does not own it -- each with
+    ---its reason in its branch below) must keep firing before the payment, so
+    ---such a slot is never deferred: the walk reaches the branch and aborts with
+    ---nothing spent, as before. Static only: the same tests the branches make
+    ---before they read any pile or candidate.
+    ---@param slot table
+    ---@return boolean
+    local function refused_as_authored(slot)
+        local routed = asker(slot) ~= pk
+        if slot.kind == "unit" or slot.kind == "roll" then
+            return routed
+        end
+        if slot.kind == "position" then
+            return routed and not slot.free
+        end
+        if slot.kind ~= "card_name" then
+            return false
+        end
+        if slot.options ~= nil then
+            return routed and type(slot.options) == "function"
+        end
+        local source = slot.source
+        if source ~= "deck" and source ~= "hand" and source ~= "discard" and source ~= "peek" then
+            return true
+        end
+        local source_owner = slot.source_owner
+        if source_owner ~= nil and source_owner ~= "caster" and source_owner ~= "opponent" then
+            return true
+        end
+        if source == "peek" and source_owner == "opponent" then
+            return true
+        end
+        local owner = pk
+        if source_owner == "opponent" then
+            owner = (pk == "player1") and "player2" or "player1"
+        end
+        if asker(slot) ~= owner and source ~= "discard" then
+            return not (slot.reveal_hidden and source == "hand" and not routed)
+        end
+        return false
+    end
+
+    ---S273: stop in front of committing slot `i` (Phases.slot_commits_cast) and
+    ---hand the door the answers so far, exactly as finish() would. The record's
+    ---`resume` continues this same walk -- same `answers` table, same closures --
+    ---once the door has paid, with the walk committed and its continuations all
+    ---pointing at the paid stage's `on_done`.
+    local function defer(i)
+        if settled then
+            return
+        end
+        -- S273 fix round (F5): a door that cannot resume a held walk refuses
+        -- the spell here, before its door has charged anything.
+        if opts.no_resume then
+            abort(
+                tostring(card_name)
+                    .. " cannot be cast this way: it asks the other player or shows a hidden hand after it is "
+                    .. "paid for, and a spell cast from here cannot wait for that. Nothing is spent."
+            )
+            return
+        end
+        -- S273 fix round (F4): one held cast per seat. A second cast dispatched
+        -- while the first waits for its payment (a driver casting over the Soul
+        -- Sacrifice prompt) would replace the first one's record, and the first
+        -- cast would then resolve with no answers. Refused, nothing spent; the
+        -- pending prompt is left alone.
+        if Phases.deferred_walk_live(pk) then
+            settled = true
+            Phases._tell_seat(
+                pk,
+                "Cannot cast "
+                    .. tostring(card_name)
+                    .. ": your "
+                    .. tostring(Phases._deferred_walks[pk].card_name)
+                    .. " is still being paid for. Nothing is spent.",
+                REFUSAL_AMBER
+            )
+            if opts.on_cancel then
+                opts.on_cancel()
+            else
+                if Bridge and Bridge.release_spell_drop then
+                    Bridge.release_spell_drop()
+                end
+                if State.pending_decision == nil then
+                    Phases._prompt_action()
+                end
+            end
+            return
+        end
+        settled = true
+        local outer = opts
+        local rec = {
+            card_name = card_name,
+            answers = answers,
+            -- true while the door below is still on the stack (deferred_walk_live)
+            dispatching = true,
+            resume = function(on_done)
+                local done_ran = false
+                local function done()
+                    if done_ran then
+                        return
+                    end
+                    done_ran = true
+                    on_done()
+                end
+                committed = true
+                settled = false
+                opts = {
+                    on_targets = function()
+                        done()
+                    end,
+                    on_cancel = function()
+                        done()
+                    end,
+                    on_refused = function()
+                        done()
+                    end,
+                    -- (S273 fix round, F6: no trigger_context / cast_from_hand
+                    -- here -- the walk captured both at entry, `trigger_context`
+                    -- and `cast_info`, and never reads opts for them again.)
+                }
+                step(i)
+            end,
+        }
+        Phases._deferred_walks[pk] = rec
+        if outer.on_targets then
+            outer.on_targets(answers)
+        else
+            Phases._action_spell(pk, card_name, answers)
+        end
+        rec.dispatching = nil
+    end
+
     step = function(i)
         local slot = slots[i]
         if not slot then
@@ -9126,6 +9443,15 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             end
         end
 
+        -- S273: the cost first (rules 7.3). A slot that asks the other seat or
+        -- shows a hidden pile is not asked before the cast is paid -- see
+        -- Phases.slot_commits_cast. Below `fixed` (a pre-answered slot asks
+        -- nobody) and below `skip` (a skipped slot shows nothing).
+        if not committed and not opts.no_defer and Phases.slot_commits_cast(slot) and not refused_as_authored(slot) then
+            defer(i)
+            return
+        end
+
         -- S31: `mandatory` — the slot a seat may not decline. Dilemma of Fate
         -- reads "an opponent CHOOSES an effect for you to resolve" and prints
         -- no decline, but its mode slot is routed to that opponent by
@@ -9185,7 +9511,11 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             abort("Could not compute whether slot " .. i .. " of " .. tostring(card_name) .. " is mandatory")
             return
         end
-        local compelled = mand_now and true or nil
+        -- S273: once the cast is paid (a resumed, committed walk) no prompt may
+        -- be declined -- the spell is played and resolves -- except a slot whose
+        -- decline is itself a printed choice (`decline_skips`: Mind Harvest's
+        -- "you may choose a unit").
+        local compelled = (mand_now or (committed and not slot.decline_skips)) and true or nil
 
         if slot.kind == "unit" then
             -- 🔴 S31 review F2: a unit slot CANNOT be routed to the other seat,
@@ -9424,6 +9754,9 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 end
                 return
             end
+            -- S273 fix round (F1): a paid cast's opponent-answered slot that is
+            -- never answered takes its first option (see by_default).
+            local default_pick = by_default(slot, options, accept)
             Phases._prompt_spell_slot_choice(asker(slot), "action_select_spell_slot_mode", {
                 card_name = card_name,
                 prompt = slot.prompt or card_name,
@@ -9436,6 +9769,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                     accept({ value })
                 end,
                 on_cancel = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort(nil)
                 end,
                 -- S29 fixed the stranding here by hard-wiring the walk's own
@@ -9448,6 +9785,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 -- set_pending_decision guards _refused against _resolved, so
                 -- this cannot double-fire alongside a callback.
                 on_refused = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort_refused()
                 end,
             })
@@ -9486,6 +9827,8 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             -- Unlike the unit slot, nothing here is computed relative to the
             -- asking seat: the option list comes from the unit an EARLIER slot
             -- named, so swapping the key swaps only who is asked.
+            -- S273 fix round (F1): see by_default.
+            local default_pick = by_default(slot, options, accept)
             Phases._prompt_spell_slot_choice(asker(slot), "action_select_spell_slot_item", {
                 card_name = card_name,
                 prompt = slot.prompt or card_name,
@@ -9498,6 +9841,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                     accept({ value })
                 end,
                 on_cancel = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort(nil)
                 end,
                 -- S29 fixed the stranding here by hard-wiring the walk's own
@@ -9510,6 +9857,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 -- set_pending_decision guards _refused against _resolved, so
                 -- this cannot double-fire alongside a callback.
                 on_refused = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort_refused()
                 end,
             })
@@ -9861,6 +10212,9 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 end
                 return
             end
+            -- S273 fix round (F1): see by_default. A decline_skips slot keeps
+            -- its printed skip (its on_cancel below runs that first).
+            local default_pick = by_default(slot, options, accept)
             Phases._prompt_spell_slot_choice(asker(slot), "action_select_spell_slot_card_name", {
                 -- context.card_name is the CARD_DB key of the SPELL BEING CAST,
                 -- never the card being picked -- the same convention the mode
@@ -9898,6 +10252,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                         accept(skip_values())
                         return
                     end
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort(nil)
                 end,
                 -- Same three-way wiring as the mode and item branches, and the
@@ -9907,6 +10265,10 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 -- a cosmetic gap (S29 found it, S30 A1 routed it through the
                 -- caller's own on_refused where there is one).
                 on_refused = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort_refused()
                 end,
             })
@@ -10745,6 +11107,8 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             -- bounded streak all ride along inside _prompt_spell_slot_choice
             -- (which also calls _note_prompt_raised) -- nothing to duplicate
             -- here.
+            -- S273 fix round (F1): see by_default.
+            local default_pick = by_default(slot, options, accept)
             Phases._prompt_spell_slot_choice(asker(slot), "action_select_spell_slot_number", {
                 card_name = card_name,
                 prompt = slot.prompt or card_name,
@@ -10756,12 +11120,20 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                     accept({ value })
                 end,
                 on_cancel = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort(nil)
                 end,
                 -- Same three-way wiring as the mode, item and card_name
                 -- branches; the refusal arm is the load-bearing one (see the
                 -- card_name branch's note on the measured freeze).
                 on_refused = function()
+                    if default_pick then
+                        default_pick()
+                        return
+                    end
                     abort_refused()
                 end,
             })

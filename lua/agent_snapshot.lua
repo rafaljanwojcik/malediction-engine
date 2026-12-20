@@ -1268,6 +1268,10 @@ do
             _dmgctx_hooked = "public",
             -- S270 fix round: the first attack after a Fang of the Damned use (public: the roll is announced)
             _fang_attack = "public",
+            -- S273: the last Pact of Demise cast (AB.note_pact, from on_spell_played: its caster and two targets,
+            -- announced). The mirror sees no event, so its AB.pact_doomed reads the cast from this record; never
+            -- saved (a reload falls back to the board read)
+            pact_cast = "public",
             _l = "public",
             _named_cast = "redacted",
             _prevent_hooked = "public",
@@ -1328,6 +1332,8 @@ do
             _pending_position_skill = "public",
             _pending_position_spell = "public",
             _pending_reforge_skill = "public",
+            -- S273: a walk held in front of a committing slot until its cast is paid: closures, never shipped
+            _deferred_walks = "never",
             hand_browse_observer = "never",
         },
         Movement = {

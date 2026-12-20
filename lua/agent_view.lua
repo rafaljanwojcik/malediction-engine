@@ -2651,10 +2651,24 @@ do
         return res
     end
 
+    ---S273 (triage #10): a reach_spot `legs` list rounded to a tenth ({ {x, z} ... }), nil for none.
+    function AB.legs_r1(legs)
+        if type(legs) ~= "table" or #legs == 0 then
+            return nil
+        end
+        local out = {}
+        for _, lg in ipairs(legs) do
+            out[#out + 1] = { x = r1(lg.x), z = r1(lg.z) }
+        end
+        return out
+    end
+
     ---Can `uid` claim husk `hid` at this round's end phase? { rim, now (Endgame.can_claim_relic passes now), why (its
     ---reason when not), never (a reason no move cures: AB.claim_barrier), could (its moves left this round reach claim
     ---range along a legal path: AB.reach_spot), moves, with (public effects that would get it there: AB.could_with) }.
     ---The claim itself is read at the end phase; an enemy near the husk or an engagement there can still stop it.
+    ---`via` (when `could` by a route): { x, z = where the last move ends, moves, legs = each move's end point in
+    ---order (S273) }.
     function AB.husk_reach(uid, hid)
         local u, h = State.units[uid], State.husks and State.husks[hid]
         if not (u and u.position and h and h.position) then
@@ -2685,14 +2699,16 @@ do
             local res = AB.reach_spot(uid, hx, hz, radius(u) + hr + 0.6, moves, 1.0)
             if res and res.left and res.left <= 0.4 then
                 x.could = true
-                x.via = { x = r1(res.x), z = r1(res.z), moves = res.moves }
+                x.via = { x = r1(res.x), z = r1(res.z), moves = res.moves, legs = AB.legs_r1(res.legs) }
+                x.via.first = x.via.legs and x.via.legs[1] or nil
             elseif res and (res.left or 0) >= 99 then
                 -- round 18b (review15a P2): the 0.6" ring round the husk can be all bases (own units standing at it,
                 -- its allies beside it): the route search then finds no path; the rest of claim range (0.95") is tried
                 local res2 = AB.reach_spot(uid, hx, hz, radius(u) + hr + 0.95, moves, 1.0)
                 if res2 and res2.left and res2.left <= 0.04 then
                     x.could = true
-                    x.via = { x = r1(res2.x), z = r1(res2.z), moves = res2.moves }
+                    x.via = { x = r1(res2.x), z = r1(res2.z), moves = res2.moves, legs = AB.legs_r1(res2.legs) }
+                    x.via.first = x.via.legs and x.via.legs[1] or nil
                 elseif res2 and (res2.left or 0) >= 99 then
                     x.no_route = true
                 end
@@ -2799,12 +2815,18 @@ do
                 local okl, legs = pcall(AB.route_legs, uid, route, moves, spd, true, true)
                 if okl and #legs > 0 then
                     local fin = legs[#legs]
-                    return { x = fin.x, z = fin.z, left = fin.left, moves = #legs }
+                    -- S273 (triage #10): each move's own end point, in order (the first is where the first move goes)
+                    local ends = {}
+                    for _, lg in ipairs(legs) do
+                        ends[#ends + 1] = { x = lg.x, z = lg.z }
+                    end
+                    return { x = fin.x, z = fin.z, left = fin.left, moves = #legs, legs = ends }
                 end
             end
         end
         local old = u.position
         local x, z, left, n = nil, nil, nil, 0
+        local ends = {}
         local ok, err = pcall(function()
             for _ = 1, moves do
                 local t = AB.toward(uid, tx, tz, nil, stop, { step = step, wet_ok = true })
@@ -2816,6 +2838,7 @@ do
                 end
                 n = n + 1
                 x, z, left = t.x, t.z, t.left
+                ends[#ends + 1] = { x = t.x, z = t.z }
                 probe_put(u, { t.x, old[2] or 1.1, t.z })
                 if (t.left or 99) <= 0.05 then
                     break
@@ -2826,7 +2849,7 @@ do
         if not ok then
             return nil, tostring(err)
         end
-        return { x = x, z = z, left = left, moves = n }
+        return { x = x, z = z, left = left, moves = n, legs = (n > 0) and ends or nil }
     end
 
     ---`move toward ... all`: every move `uid` still has this activation (AB.moves_left: its AP left, a free move such
@@ -4871,7 +4894,10 @@ do
                             x.after_move = { x = r1(t.x), z = r1(t.z), rim = r1(left), in_range = left <= 1.0 or nil }
                         end
                         if hz0.could and hz0.via and (hz0.via.moves or 1) > 1 then
-                            x.this_round = { moves = hz0.via.moves, x = hz0.via.x, z = hz0.via.z }
+                            -- S273 (triage #10): x, z = where the LAST move ends (in claim range), never a waypoint;
+                            -- legs = each move's end point in order; first = legs[1], where the first move goes from here
+                            x.this_round = { moves = hz0.via.moves, x = hz0.via.x, z = hz0.via.z, legs = hz0.via.legs }
+                            x.this_round.first = hz0.via.first
                         end
                     end
                     x.could = hz0.could or nil
@@ -4948,7 +4974,8 @@ do
     ---of Endgame.can_claim_relic a unit of the other side can break this round -- an enemy within 1" of the husk (step
     ---5) and the claimer engaged (step 4). An enemy denies by standing within 1" now, by getting there along a legal
     ---path with its moves left (AB.reach_spot), or by engaging a claimer: a charge (the engine's charge door, at its
-    ---speed now, terrain included) or a melee attack after a move from within engagement range (AB.attack_plan).
+    ---speed now, terrain included) or a melee attack after a move (AB.attack_plan), each only where Engagement reads
+    ---the unit engaged with that claimer at the plan's landing (S273: a Reach charge can stop out of engagement).
     ---Strings "E5 (charge on M3)", sorted by id.
     -- S272: per AB.husk_deny list, which claimers each entry stops (nil: every claim; false: an "unopposed" note)
     local deny_stops = setmetatable({}, { __mode = "k" })
@@ -4960,7 +4987,6 @@ do
         local side = State.units[claimers[1]] and State.units[claimers[1]].owner
         local okh, hr = pcall(Endgame.husk_radius, h)
         hr = (okh and tonumber(hr)) or 0.4
-        local eng = tonumber(Config and Config.ENGAGEMENT_RANGE) or 1
         local out = {}
         local ids = {}
         for uid, u in pairs(State.units or {}) do
@@ -4999,6 +5025,39 @@ do
             if d <= 1.0 then
                 why, all = 'within 1" of it now', true
             end
+            -- S273 (triage #3, l4p s15): an attack engages only where its unit then stands within 1" with line of
+            -- effect (Endgame.can_claim_relic step 4 reads Engagement): a Reach 2-3 charge that stops at its Reach, or
+            -- a move to a point in Reach, engages nobody. The engine's Engagement at the plan's own landing (the unit
+            -- put there for the check and put back), whatever the reach; a plan from where it stands engages nobody it
+            -- is not engaged with now.
+            -- where the plan's unit lands: a charge at the charge door's own landing, not the plan's tenth-of-an-inch
+            -- copy (a melee-reach stop sits at exactly 1" rim to rim, and the rounded point can fall just outside
+            -- engagement, or just inside another one: spec 3c)
+            local function landing_of(pl, cid)
+                local lx, lz = pl.x, pl.z
+                if pl.via == "charge" then
+                    local okc, cc = pcall(AB.reach_ctx, eid)
+                    local dest = okc and type(cc) == "table" and type(cc.chg) == "table" and cc.chg[cid] or nil
+                    if type(dest) == "table" then
+                        local dx, dz = xz(dest)
+                        lx, lz = dx or lx, dz or lz
+                    end
+                end
+                return lx, lz
+            end
+            local function engages_at(pl, cid)
+                if not (pl and pl.via ~= "now" and pl.x and pl.z) then
+                    return false
+                end
+                local old = e.position
+                local lx, lz = landing_of(pl, cid)
+                probe_put(e, { lx, (old[2] or old.y or 1.1), lz })
+                AB.reengage()
+                local okw, with = pcall(Engagement.is_engaged_with, eid, cid)
+                e.position = old
+                AB.reengage()
+                return okw and with == true
+            end
             if not all then
                 for _, cid in ipairs(live) do
                     local okw, with = pcall(Engagement.is_engaged_with, eid, cid)
@@ -5006,8 +5065,7 @@ do
                         now_eng[#now_eng + 1] = cid
                     else
                         local plan = AB.attack_plan(eid, cid)
-                        local mr = tonumber(AB.reach_ctx(eid).r.melee) or 1
-                        if plan and plan.kind == "melee" and (plan.via == "charge" or mr <= eng + 0.01) then
+                        if plan and plan.kind == "melee" and engages_at(plan, cid) then
                             by_act[#by_act + 1] = {
                                 cid = cid,
                                 how = (plan.via == "charge" and "charge on " or "move and engage ") .. AB.code(cid),
@@ -5026,7 +5084,8 @@ do
                     return true, nil
                 end
                 local old = e.position
-                probe_put(e, { pl.x, (old[2] or old.y or 1.1), pl.z })
+                local lx, lz = landing_of(pl, b.cid)
+                probe_put(e, { lx, (old[2] or old.y or 1.1), lz })
                 AB.reengage()
                 local left = {}
                 for _, cid in ipairs(now_eng) do
@@ -6011,6 +6070,7 @@ do
                     else
                         pcall(AB.spell_cast_line, data)
                     end
+                    pcall(AB.note_pact, data)
                 end
                 if name == "on_move_resolved" and type(data) == "table" and data.forced then
                     pcall(function()
@@ -6194,6 +6254,139 @@ do
         return n, assign
     end
 
+    ---S273 (triage #7): the last Pact of Demise cast, as the engine plays it (on_spell_played: its two targets, the
+    ---ally sacrificed and the enemy taken with it; a cast is public): { pk, ally, enemy }. Read by AB.pact_doomed only
+    ---while that cast still resolves.
+    function AB.note_pact(data)
+        if type(data) ~= "table" or data.card_name ~= "Pact of Demise" or type(data.targets) ~= "table" then
+            return
+        end
+        local ids = {}
+        for _, t in ipairs(data.targets) do
+            local tid = type(t) == "table" and (t.unit_id or t.target_id or t.id) or t
+            ids[#ids + 1] = type(tid) == "string" and tid or false
+        end
+        if ids[1] and ids[2] then
+            AB.pact_cast = { pk = data.player_key, ally = ids[1], enemy = ids[2] }
+        end
+    end
+
+    ---S273 (triage #7; owner ruling 2026-12-19, docs/decisions.md: the ally's whole defeat, its Last Wail action
+    ---included, runs BEFORE the Pact's enemy is defeated): the enemy a Pact of Demise now resolving defeats once its
+    ---ally's defeat completes (effects/spells.lua _resolvers.pact_of_demise: process_defeat(ally) then
+    ---process_defeat(enemy)). The cast is under way while its frame is on the ResolutionStack (source_id "Pact of
+    ---Demise", the caster's seat); the ally's defeat is under way while it is asked about / acts through its Last
+    ---Wail, while it is `_defeating`, or once it is gone. The targets come from the cast (AB.note_pact); without that
+    ---record (a view loaded mid-cast) the one enemy engaged with the ally, of its rank or lower, as the resolver
+    ---checked, read only while the one such ally has not yet acted in its Last Wail (nil otherwise: the board may have
+    ---changed since the cast). { enemy = uid, ally = uid, pk = caster } or nil; never an enemy whose own defeat is
+    ---already under way (`_defeating`, or its own Last Wail: a pending defeat of its own).
+    function AB.pact_doomed()
+        local stack = ResolutionStack and ResolutionStack._stack
+        if type(stack) ~= "table" then
+            return nil
+        end
+        local pk = nil
+        for i = #stack, 1, -1 do
+            local f = stack[i]
+            if type(f) == "table" and f.type == "spell" and f.source_id == "Pact of Demise" then
+                pk = type(f.context) == "table" and f.context.player_key or nil
+                break
+            end
+        end
+        if not pk then
+            return nil
+        end
+        local rec = AB.pact_cast
+        local ally, enemy
+        if type(rec) == "table" and rec.pk == pk then
+            ally, enemy = rec.ally, rec.enemy
+        else
+            -- (no record: the board is read as it is NOW, which is the board at the cast only while the ally has not
+            -- yet acted in its Last Wail: asked about it, or at its grant's menu with the grant unused. Exactly one
+            -- such ally and exactly one enemy that qualifies, else nothing: no note is better than a wrong one)
+            local function unacted(uid)
+                local pd = State.pending_decision
+                local ctx = pd and type(pd.context) == "table" and pd.context or {}
+                if pd and pd.type == "last_wail" and (pd.unit_id == uid or ctx.unit_id == uid) then
+                    return true
+                end
+                if AB.last_wail_unit() ~= uid then
+                    return false
+                end
+                for _, g in ipairs(State.current_activation.granted_actions or {}) do
+                    if type(g) == "table" and g.last_wail and g.unit_id == uid and not g.consumed and not g.closed then
+                        return true
+                    end
+                end
+                return false
+            end
+            local n_ally = 0
+            for uid, u in pairs(State.units or {}) do
+                if u.owner == pk and (u._defeating or AB.last_wail_of(uid)) then
+                    n_ally = n_ally + 1
+                    ally = uid
+                end
+            end
+            if n_ally ~= 1 or not unacted(ally) then
+                return nil
+            end
+            local cands = {}
+            local au = ally and State.units[ally]
+            if au then
+                local ro = Config and Config.RANK_ORDER or {}
+                local ar = ro[(CARD_DB[au.card_name] or {}).rank] or 1
+                for uid, u in pairs(State.units) do
+                    if u.owner ~= pk and (ro[(CARD_DB[u.card_name] or {}).rank] or 1) <= ar then
+                        local okw, w = pcall(Engagement.is_engaged_with, ally, uid)
+                        if okw and w then
+                            cands[#cands + 1] = uid
+                        end
+                    end
+                end
+            end
+            enemy = (#cands == 1) and cands[1] or nil
+        end
+        local eu = enemy and State.units[enemy]
+        -- (fix round, view_verify A1: an enemy in its OWN Last Wail is already a pending defeat, counted as such)
+        if not (eu and eu.owner ~= pk) or eu._defeating or AB.last_wail_of(enemy) then
+            return nil
+        end
+        local au = ally and State.units[ally]
+        if au and not (au._defeating or AB.last_wail_of(ally)) then
+            return nil
+        end
+        return { enemy = enemy, ally = ally, pk = pk }
+    end
+
+    ---The defeats already under way that RACE counts as paid (AB.race; AB.win_defeats reads the same set): a Spirit
+    ---defeated and waiting on (or acting through) its Last Wail (S267 D), a defeat still resolving after its Last
+    ---Wail action or any other (S273 triage #8, l4p s12 L89: the unit still in State.units with `_defeating`,
+    ---Combat.process_defeat paying the mastery only after its on_unit_defeated drain -- the set AB.mastery_pending
+    ---reads), and last the enemy a Pact of Demise now resolving defeats after its ally (S273 triage #7,
+    ---AB.pact_doomed). { ids (sorted, the Pact's enemy last), set, all_wail (every one a Last Wail), doom }.
+    function AB.pending_defeats()
+        local wl = {}
+        local all_wail = true
+        for uid, u in pairs(State.units or {}) do
+            if (u.position and AB.last_wail_of(uid)) or u._defeating then
+                wl[#wl + 1] = uid
+                all_wail = all_wail and not u._defeating
+            end
+        end
+        table.sort(wl)
+        local doom = AB.pact_doomed()
+        if doom then
+            wl[#wl + 1] = doom.enemy
+            all_wail = false
+        end
+        local set = {}
+        for _, uid in ipairs(wl) do
+            set[uid] = true
+        end
+        return { ids = wl, set = set, all_wail = all_wail, doom = doom }
+    end
+
     ---Round 9 (review6: cut, not patched): the mastery race as single engine facts, both sides, no forecast. Per side:
     ---its mastery and the points it needs to Config.MASTERY_TO_WIN; the husks the engine's claim check allows NOW
     ---(the view's husk lines, AB.husk_reach `now`), each with the enemies that can deny it this round (AB.husk_deny);
@@ -6210,13 +6403,8 @@ do
         -- S267 (D): a Spirit defeated and waiting on (or acting through) its Last Wail is removed after it: its
         -- defeat's mastery (Combat.defeat_mastery to the other side; a carrier's owner -10, not below 0) counted now
         local pend, pend_txt = {}, {}
-        local wl = {}
-        for uid, u in pairs(State.units or {}) do
-            if u.position and AB.last_wail_of(uid) then
-                wl[#wl + 1] = uid
-            end
-        end
-        table.sort(wl)
+        local pd = AB.pending_defeats()
+        local wl, all_wail, doom, pend_set = pd.ids, pd.all_wail, pd.doom, pd.set
         for _, uid in ipairs(wl) do
             local u = State.units[uid]
             do
@@ -6225,8 +6413,12 @@ do
                 local worth = tonumber(pay.worth) or 0
                 local gain_side = opp_of(u.owner)
                 pend[gain_side] = (pend[gain_side] or 0) + worth
+                local why = pay.why
+                if doom and uid == doom.enemy then
+                    why = "Pact of Demise: defeated once " .. AB.code(doom.ally) .. "'s defeat completes"
+                end
                 local txt = string.format("+%d for %s's defeat", worth, AB.code(uid))
-                    .. (pay.why and (" (" .. pay.why .. ")") or "")
+                    .. (why and (" (" .. why .. ")") or "")
                 if carrier(u) then
                     local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
                     -- (Combat.lose_relic_on_defeat: the TRUE owner pays, S269)
@@ -6247,7 +6439,11 @@ do
             local target = (om0 >= win) and (om0 + 1) or win
             local r = { mastery = m, need = math.max(0, target - m), claims = {}, defeats = {} }
             if pend[side] and #pend_txt > 0 then
-                r.pending = "with the pending Last Wail defeat counted: " .. table.concat(pend_txt, "; ")
+                -- S273: a defeat still resolving that is no Last Wail (or a Pact's enemy) is said as such
+                r.pending = (
+                    all_wail and "with the pending Last Wail defeat counted: "
+                    or "with the pending defeats counted (still resolving): "
+                ) .. table.concat(pend_txt, "; ")
             end
             if om0 >= win then
                 r.need_to_pass = om0
@@ -6306,7 +6502,8 @@ do
             if r.need > 0 then
                 for _, tid in ipairs(ids) do
                     local t = State.units[tid]
-                    if t.owner ~= side then
+                    -- S273: a defeat already counted as pending above is no defeat to make
+                    if t.owner ~= side and not pend_set[tid] then
                         local okw, worth = pcall(Combat.defeat_mastery, t.card_name)
                         worth = (okw and tonumber(worth)) or 0
                         -- (a relic carrier's defeat also takes 10 off its owner: the total to pass is the lower one)
@@ -6979,6 +7176,14 @@ do
         local opp = opp_of(seat)
         local m = tonumber((State.players[seat] or {}).mastery) or 0
         local o = tonumber((State.players[opp] or {}).mastery) or 0
+        -- S273 (triage #7): as RACE reads them -- the defeats already under way counted as paid (its totals) and
+        -- none of those units a defeat to make (AB.pending_defeats: a Last Wail, a defeat resolving, the Pact's enemy)
+        local pend_set = AB.pending_defeats().set
+        local counted = false
+        if race and race.me and race.opp and tonumber(race.me.mastery) and tonumber(race.opp.mastery) then
+            counted = tonumber(race.me.mastery) ~= m or tonumber(race.opp.mastery) ~= o
+            m, o = tonumber(race.me.mastery), tonumber(race.opp.mastery)
+        end
         local function open_of(list)
             local open, denied = {}, {}
             for _, c in ipairs(type(list) == "table" and list or {}) do
@@ -7027,7 +7232,7 @@ do
         local cand = {}
         for _, tid in ipairs(ids) do
             local t = State.units[tid]
-            local dw = (t and t.owner == opp) and AB.defeat_worth(tid) or nil
+            local dw = (t and t.owner == opp and not pend_set[tid]) and AB.defeat_worth(tid) or nil
             if dw and (dw.worth > 0 or dw.loss > 0) then
                 local code = AB.code(tid)
                 cand[#cand + 1] = { code = code, dw = dw, rows = by_t[code] or {}, shot = (by_t[code] or {})[1] }
@@ -7265,11 +7470,12 @@ do
         local more = (#singles - #s_txt) + (#pairs_ - #p_txt)
         local head = (#s_txt + #p_txt > 0) and "YOUR WIN BY DEFEATS" or "YOUR WIN BY CLAIMS"
         local text = string.format(
-            "!!! %s: you %d/%d, enemy %d%s: %s%s",
+            "!!! %s: you %d/%d, enemy %d%s%s: %s%s",
             head,
             m,
             win,
             o,
+            counted and " (the defeats still resolving counted)" or "",
             (oc > 0) and string.format(" (+%d at the End Phase: its claim%s now)", oc, (#their_open > 1) and "s" or "")
                 or "",
             table.concat(parts, " | "),
@@ -7313,12 +7519,19 @@ do
             if not best then
                 order[#order + 1] = e.unit
             end
+            -- S273 (triage #7): a target a Pact of Demise defeats anyway (`doomed`) only when the unit has no other
             if
                 not best
-                or e.v > best.v + 1e-9
+                or (best.doomed and not e.doomed)
                 or (
-                    math.abs(e.v - best.v) <= 1e-9
-                    and (e.kill > best.kill or (e.kill == best.kill and e.mean > best.mean))
+                    (not e.doomed or best.doomed)
+                    and (
+                        e.v > best.v + 1e-9
+                        or (
+                            math.abs(e.v - best.v) <= 1e-9
+                            and (e.kill > best.kill or (e.kill == best.kill and e.mean > best.mean))
+                        )
+                    )
                 )
             then
                 best_of[e.unit] = e
@@ -7348,6 +7561,10 @@ do
                 leaves_husk = b.leaves_husk,
                 rend = b.rend,
                 rend_left_out = b.rend_left_out,
+                -- S273: see AB.shot_rows
+                doomed = b.doomed,
+                move_x = b.move_x,
+                move_z = b.move_z,
             }
         end
         return out
@@ -7369,6 +7586,9 @@ do
         end
         local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
         local sole_of = {}
+        -- S273 (triage #7): the enemy a Pact of Demise now resolving defeats after its ally (AB.pact_doomed): an attack
+        -- on it is legal (owner ruling 2026-12-19) but its defeat comes anyway, so it gains nothing (`v` 0) and says so
+        local doom = AB.pact_doomed()
         for _, aid in ipairs(ids) do
             local a = State.units[aid]
             if a and a.owner == seat then
@@ -7455,7 +7675,18 @@ do
                         -- S272 fix round 4 (item 5): Rend paid inside these attacks is in the plain figure (AB.swings_kill);
                         -- S272 fix round 5: and in the Protection / Caldera's Fist figures (AB.swings_kill_defended)
                         local rend_in = AB.has_rend(sw)
+                        local doomed = nil
+                        if doom and doom.enemy == tid then
+                            doomed = "defeated anyway by Pact of Demise once "
+                                .. AB.code(doom.ally)
+                                .. "'s defeat completes: attacking it gains nothing"
+                        end
                         out[#out + 1] = {
+                            doomed = doomed,
+                            -- S273 (triage #11): where the unit moves before it attacks (a move plan: Spirit Master's
+                            -- master, or the attacker itself), the point the plan was found from
+                            move_x = (plan.via == "move" and plan.x) or nil,
+                            move_z = (plan.via == "move" and plan.z) or nil,
                             rend = rend_in and AB.live_level(aid, "Rend") or nil,
                             rend_left_out = nil,
                             leaves_husk = leaves and leaves.text or nil,
@@ -7473,7 +7704,7 @@ do
                             worth = worth,
                             carrier = car,
                             swing = car and swing or nil,
-                            v = (tonumber(kill) or 0) * swing,
+                            v = doomed and 0 or ((tonumber(kill) or 0) * swing),
                             -- S267 (A3): an attack through a Spirit (Spirit Master) or with Fang's free attack
                             skill = plan.skill == "Spirit Master" and plan.skill or nil,
                             through = plan.through,
@@ -7556,6 +7787,10 @@ do
                     leaves_husk = e.leaves_husk,
                     rend = e.rend,
                     rend_left_out = e.rend_left_out,
+                    -- S273: see AB.shot_rows
+                    doomed = e.doomed,
+                    move_x = e.move_x,
+                    move_z = e.move_z,
                 }
             end
             -- S270 (1c): why "hit 50%" may sit beside "kill 95%" (core.py prints it once with the line)
@@ -9147,8 +9382,9 @@ do
                 end
             end
             -- S270: one note per reply (core.py prints it once beside the EXPOSURE lines): an enemy counted on several
-            -- units' lines attacks only one target per action; the two rounds are summed; heals and Protection
-            -- between them are not counted
+            -- units' lines attacks only one target per action; S273 (triage #6): the two parts of a line (the rest of
+            -- this round, their next activations) are separate figures, never added; heals and Protection between them
+            -- are not counted
             local sh = {}
             for c in pairs(shared) do
                 sh[#sh + 1] = c
@@ -9158,8 +9394,8 @@ do
             if #sh > 0 then
                 shared_note = "EXPOSURE counts the same enemies on several of your units ("
                     .. table.concat(sh, ", ")
-                    .. "): each attacks one target per action, so the lines do not add up; a line sums this round "
-                    .. "and their next activations, and leaves out heals and Protection between them"
+                    .. "): each attacks one target per action, so the lines do not add up; this round and their next "
+                    .. "activations are two figures, not a sum; heals, Protection between them left out"
             end
             v.me.exposure_note = shared_note
         end
@@ -23585,7 +23821,21 @@ do
     function AB.threats(only)
         local seat = me()
         local lines = {}
-        for _, side in ipairs({ seat, opp_of(seat) }) do
+        -- S273 (triage #4): `threats <unit>` reads that unit's side only; the other side's section would list none of
+        -- its units and say "no unit can be attacked", which is not true: it says it is not shown instead
+        local only_side = only and State.units[only] and State.units[only].owner or nil
+        local sides = { seat, opp_of(seat) }
+        local skipped_note = nil
+        if only_side then
+            skipped_note = ((only_side == seat) and "ENEMY UNITS" or "YOUR UNITS")
+                .. ": not shown for one named unit ('threats' alone shows them)"
+            sides = { only_side }
+            if only_side ~= seat then
+                lines[#lines + 1] = skipped_note
+                skipped_note = nil
+            end
+        end
+        for _, side in ipairs(sides) do
             local head = (side == seat) and "YOUR UNITS, the enemies that can attack each this round:"
                 or "ENEMY UNITS, your units that can attack each this round:"
             local rows = {}
@@ -23763,6 +24013,9 @@ do
                         .. table.concat(mv, " | ")
                 end
             end
+        end
+        if skipped_note then
+            lines[#lines + 1] = skipped_note
         end
         local po = State.players[opp_of(seat)] or {}
         lines[#lines + 1] = "NOT COUNTED: spells in the enemy's hand ("
@@ -27029,7 +27282,15 @@ do
                     local shots = {}
                     local okr, rows = pcall(AB.shot_rows, u0.owner, sids)
                     for _, e in ipairs((okr and rows) or {}) do
-                        shots[e.target] = { via = e.via, kind = e.kind, n = e.n, mean = e.mean, kill = e.kill }
+                        -- S273: `doomed` (AB.shot_rows: a Pact of Demise now resolving defeats that target anyway)
+                        shots[e.target] = {
+                            via = e.via,
+                            kind = e.kind,
+                            n = e.n,
+                            mean = e.mean,
+                            kill = e.kill,
+                            doomed = e.doomed and true or nil,
+                        }
                     end
                     local skills = {}
                     for sname, def in pairs(APSkills and APSkills.DEFINITIONS or {}) do
@@ -28925,7 +29186,8 @@ do
         end
         local now, nx = x.now, x["next"]
         if now and nx and now.attacks == nx.attacks and math.abs(now.pkill - nx.pkill) < 0.005 then
-            return "this round and their next activations there: " .. one(now)
+            -- S273 (triage #6): each part alone, never added
+            return "each of this round and their next activations there: " .. one(now)
         end
         local t = { "rest of this round: " .. (now and one(now) or "none") }
         if nx then
@@ -29220,7 +29482,9 @@ do
                 end
             end
             if bodies.now and bodies.now == bodies["next"] then
-                texts[1] = "this round and their next activations: " .. bodies.now
+                -- S273 (triage #6): the same figures for each part alone, never the two added ("each of"; the old words
+                -- read as a sum)
+                texts[1] = "each of this round and their next activations: " .. bodies.now
             else
                 if bodies.now then
                     texts[#texts + 1] = "rest of this round: " .. bodies.now

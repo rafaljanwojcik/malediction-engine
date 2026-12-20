@@ -1438,9 +1438,42 @@ describe("S31 Stage B Wave 1 target slots", function()
             )
         end)
 
+        ---S273 fix round (F1, developer's ruling under delegation): a paid
+        ---Dilemma whose opponent never answered (a give-up, a refused render)
+        ---is not ended with nothing -- the opponent's choice is taken by default,
+        ---the FIRST printed option ("heal"), said in plain words, and the caster's
+        ---own target is asked next (compelled). Answered, the heal resolves.
+        local function assert_defaulted_to_heal(msg)
+            assert.is_true(
+                said_anything_about("so the first option was taken by default"),
+                msg .. " -- said in plain words: " .. table.concat(said, " | ")
+            )
+            assert_pending("action_select_spell_target", msg)
+            assert.are.equal("player1", State.pending_decision.player_key, msg .. " -- the caster's own slot")
+            assert.is_true(State.pending_decision.context.mandatory == true, msg .. " -- compelled")
+            assert.are.equal(7, State.players.player1.echo, msg .. " -- paid before the opponent was asked")
+            assert.is_nil(State.players.player1.hand[1], msg .. " -- the card is not back in hand")
+            State.units["a1"].health = 5
+            answer({ target_id = "a1" })
+            assert.are.equal(13, State.units["a1"].health, msg .. " -- the heal resolved (5 + 8)")
+            assert.are.equal("Dilemma of Fate", State.players.player1.discard[1], msg .. " -- it is discarded")
+            assert.are.equal(20, State.units["e1"].health, msg .. " -- the damage mode did not run")
+        end
+
+        ---S273: the cast is dispatched with the answers given BEFORE the payment
+        ---(none: slot 1 commits the cast) and the paid cast appends the rest in
+        ---place, so the targets table is recorded by reference and read after.
+        local function spy_casts_by_ref()
+            local real = Spells.play_spell
+            Spells.play_spell = function(pk, name, targets, done)
+                table.insert(casts, { pk = pk, card_name = name, targets = targets })
+                return real(pk, name, targets, done)
+            end
+        end
+
         it("hands the resolver [1] = 'heal', [2] = the ally", function()
             seed_board()
-            capture_casts()
+            spy_casts_by_ref()
 
             cast("player1", "Dilemma of Fate")
             assert_pending("action_select_spell_slot_mode", "Dilemma of Fate -- slot 1 never opened")
@@ -1454,7 +1487,7 @@ describe("S31 Stage B Wave 1 target slots", function()
             -- The resolver's damage loop starts at 2 and stops at 3, so a
             -- multi-select whose answers landed anywhere else damages nobody.
             seed_board()
-            capture_casts()
+            spy_casts_by_ref()
 
             cast("player1", "Dilemma of Fate")
             assert_pending("action_select_spell_slot_mode", "Dilemma of Fate -- slot 1 never opened")
@@ -1464,33 +1497,27 @@ describe("S31 Stage B Wave 1 target slots", function()
             assert_targets({ "damage", "e1", "e2" }, "Dilemma of Fate, damage branch")
         end)
 
-        it("charges nothing when the walk is cancelled at slot 2", function()
-            -- ⚠️ STILL TRUE AFTER RULING 2, AND DELIBERATELY SO. `mandatory` is
-            -- on slot 1 alone. The OPPONENT names the effect and may not
-            -- decline it; the CASTER resolves it and may still cancel their own
-            -- cast. A `mandatory` that leaked onto slot 2 would take that away.
-            --
-            -- 🔴 THE REASON THIS COMMENT USED TO GIVE IS NO LONGER TRUE. It
-            -- said the walk "refuses `mandatory` on a unit slot outright, so it
-            -- would abort every Dilemma instead" -- i.e. that the field was
-            -- unusable here rather than merely unwanted. The S31 fix round
-            -- deleted that refusal (Barter's ally slot needed it), so
-            -- `Phases._walk_target_slots` now forwards the field to
-            -- `Phases._prompt_spell_target` and a slot 2 carrying it would
-            -- genuinely compel the caster. What defends this test is therefore
-            -- the RULING, not a mechanism: nothing stops an author writing the
-            -- field here, so the assertion below has to.
+        it("S273: slot 2 cannot be cancelled -- the cast is paid before the opponent chooses", function()
+            -- Rules 7.3: "1. Declare spell and spend echo." Until S273 the
+            -- caster saw the opponent's choice and could cancel here for free
+            -- (this test used to assert exactly that). The cost is now paid
+            -- before slot 1 is asked, so slot 2 is compelled by the committed
+            -- walk (Phases.resume_deferred_walk), not by the def: a cancel is
+            -- asked again.
             seed_board()
             State.players.player1.echo = 10
             spy_casts()
 
             cast("player1", "Dilemma of Fate")
             assert_pending("action_select_spell_slot_mode", "Dilemma of Fate -- slot 1 never opened")
+            assert.are.equal(7, State.players.player1.echo, "paid before the opponent is asked")
             answer({ card_name = "heal" })
             assert_pending("action_select_spell_target")
+            assert.is_true(State.pending_decision.context.mandatory == true, "no Cancel painted")
             answer("cancel")
 
-            assert_aborted_clean("Dilemma of Fate")
+            assert_pending("action_select_spell_target", "a cancel is asked again")
+            assert.are.equal(7, State.players.player1.echo, "and nothing is refunded")
         end)
 
         -- ========================================================
@@ -1533,10 +1560,10 @@ describe("S31 Stage B Wave 1 target slots", function()
             -- quietly compel the CASTER's own target pick, which is a rules
             -- change and not a crash. This assertion is now the only thing
             -- stopping it.
-            assert.is_not_true(
-                slots[2].mandatory,
-                "the caster may still cancel their own cast -- only the OPPONENT's pick is compelled"
-            )
+            -- S273: slot 2 is still not mandatory ON THE DEF -- the caster's
+            -- pick is compelled by the committed walk once the cast is paid
+            -- (Phases.resume_deferred_walk), which is what every door shares.
+            assert.is_not_true(slots[2].mandatory, "slot 2's compulsion comes from the paid cast, not the def")
         end)
 
         it("RE-RAISES the mode slot when the opponent declines, instead of aborting the cast", function()
@@ -1573,9 +1600,12 @@ describe("S31 Stage B Wave 1 target slots", function()
                 State.pending_decision.context.mandatory == true,
                 "and still compelled, so the HUD paints no decline on the retry either"
             )
-            assert.are.equal(10, State.players.player1.echo, "the caster's echo is untouched across the re-raise")
-            assert.are.equal("Dilemma of Fate", State.players.player1.hand[1], "and the card has not moved")
-            assert.are.equal(0, #casts, "and nothing was cast")
+            -- S273: the cast was paid BEFORE slot 1 was first asked (rules 7.3),
+            -- so the echo is spent once and the card is held; the re-raise
+            -- neither refunds nor charges again.
+            assert.are.equal(7, State.players.player1.echo, "paid once, before the first ask")
+            assert.is_nil(State.players.player1.hand[1], "the card is held by the paid cast")
+            assert.are.equal(1, #casts, "one cast, waiting on the opponent")
         end)
 
         it("still resolves normally once the opponent does answer", function()
@@ -1599,7 +1629,7 @@ describe("S31 Stage B Wave 1 target slots", function()
             assert.are.equal(16, State.units["e2"].health)
         end)
 
-        it("BOUNDS the re-raise -- a seat that only ever declines falls out to the ordinary cancel", function()
+        it("BOUNDS the re-raise -- a seat that only ever declines falls out to the first option", function()
             -- 🔴 WITHOUT THIS THE RULING IS A FREEZE, NOT A RULE. The re-raise
             -- runs inside the decision callback, and with an auto-resolver
             -- installed (the harness, and whatever Stage 3's bot ends up being)
@@ -1635,7 +1665,10 @@ describe("S31 Stage B Wave 1 target slots", function()
                 said_anything_about("still declined after 3 re-prompts"),
                 "the give-up must say why it stopped asking: " .. table.concat(said, " | ")
             )
-            assert_aborted_clean("Dilemma of Fate", "the bounded escape takes the ORDINARY cancel teardown")
+            -- S273: the cast was paid before slot 1 was asked, so the bounded
+            -- escape may not end it with nothing. S273 fix round (F1): the
+            -- opponent's choice is taken by default -- the first printed option.
+            assert_defaulted_to_heal("the bounded escape takes the first option for the opponent")
         end)
 
         it("does NOT re-raise a refused render -- that unwinds", function()
@@ -1666,7 +1699,9 @@ describe("S31 Stage B Wave 1 target slots", function()
             State._on_pending_decision = nil
 
             assert.are.equal(1, attempts, "a refused render is attempted ONCE -- it is not a decline")
-            assert_aborted_clean("Dilemma of Fate", "and the walk unwinds rather than spinning on the failed render")
+            -- S273: no refund (the cast is paid); S273 fix round (F1): the
+            -- unanswered choice is taken by default rather than ending the cast.
+            assert_defaulted_to_heal("and the walk goes on with the default rather than spinning on the failed render")
         end)
     end)
 end)

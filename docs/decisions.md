@@ -17,6 +17,17 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **A spell's cost is paid before an opponent chooses for it or a hidden pile is shown.** By the rulebook
+  (7.3: "Declare spell and spend echo" comes first), 2026-12-20. Dilemma of Fate asked the opponent, and Mind
+  Harvest showed the opponent's hand, before the caster paid, so a caster could see the answer and cancel for
+  free. Now the cost is paid first, and after it the cast cannot be cancelled. Not changed, and open with the
+  owner: a look at your own deck top and a die roll still come before payment (the Fortune's Favor ruling), and
+  the counter window still opens after the opponent's choice.
+- **A paid spell whose opponent never chooses resolves with the first printed option.** Developer's ruling under
+  delegation, 2026-12-20; the owner may overrule. Reachable only through a fault or a scripted seat (a player
+  has no decline button). The card says "An opponent chooses an effect for you to resolve" and the standing
+  ruling is "no decline, must choose", so the caster does not lose the cost for nothing; the log says the choice
+  was taken by default.
 - **Essence Burst deals the spell's printed cost.** Owner, 2026-12-20 ("printed"). Not the echo or health
   actually paid after a reduction or Soul Sacrifice. Already the engine's behaviour.
 - **Soul Sacrifice needs health above the cost.** Owner, 2026-12-20. Griza cannot pay a cost that would defeat

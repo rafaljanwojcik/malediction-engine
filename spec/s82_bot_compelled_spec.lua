@@ -210,7 +210,7 @@ describe("S82 BOT2-f -- a compelled slot routed to the bot gets a legal option",
         assert.are.equal(11, State.units.ally.health, "the heal mode: 8 recovered")
     end)
 
-    it("the M1 answer (a repeatable decline) annulled the human's cast -- the reproduction", function()
+    it("the M1 answer (a repeatable decline) no longer annuls the human's cast -- the reproduction", function()
         -- Put M1's answer back for this prompt only: GENERIC's "decline" first.
         stub(Bot.SPECIFIC, "action_select_spell_slot_mode", function()
             return {}
@@ -220,10 +220,18 @@ describe("S82 BOT2-f -- a compelled slot routed to the bot gets a legal option",
         assert.are.equal("action_select_spell_slot_mode", State.pending_decision.type)
         run_bot()
         assert.are.equal(1, #lines_with("still declined"), "the engine gave up on the compelled slot")
-        assert.are.equal("action_choose_action", State.pending_decision.type, "back to the human's menu")
+        -- S273 fix round (F1, developer's ruling under delegation): the human
+        -- paid BEFORE the bot was asked (rules 7.3), so the give-up may not end
+        -- the paid cast with nothing. The FIRST printed option is taken for the
+        -- opponent ("heal"), said in plain words, and the caster's own slot is next.
+        assert.are.equal(1, #lines_with("so the first option was taken by default"), "said in plain words")
+        assert.are.equal("action_select_spell_target", State.pending_decision.type, "the caster picks the ally")
         assert.are.equal("player1", State.pending_decision.player_key)
-        assert.are.equal(10, State.players.player1.echo, "the cast was annulled: nothing spent")
-        assert.is_true(has(State.players.player1.hand, DILEMMA))
+        assert.are.equal(7, State.players.player1.echo, "the cast was paid before the opponent was asked")
+        State.resolve_decision({ target_id = "ally" })
+        assert.are.equal(11, State.units.ally.health, "the default (heal) resolved: 8 recovered")
+        assert.is_false(has(State.players.player1.hand, DILEMMA))
+        assert.is_true(has(State.players.player1.discard, DILEMMA))
     end)
 
     it("Mind Harvest: the bot answers the compelled deploy point at once (no re-prompts)", function()

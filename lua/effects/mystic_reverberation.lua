@@ -482,6 +482,9 @@ function MysticReverberation.repeat_on(data, role, detail, sub, done, amount)
         Phases._walk_target_slots(pk, card_name, def, {
             fixed = _fixed_for(def, dispatched, k, sub),
             trigger_context = data.trigger_context,
+            -- S273: a replay pays nothing and goes through no cast door, so no
+            -- slot is held back for after a payment (Phases.slot_commits_cast).
+            no_defer = true,
             on_targets = function(targets)
                 replay(targets)
             end,

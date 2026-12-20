@@ -295,6 +295,9 @@ describe("S35 free position slot (D1)", function()
     ---@return table
     local function walk_opts()
         return {
+            -- S273: these drive the walk with no cast door (nothing is paid), so an
+            -- opponent-answered slot is asked in the walk, not held for after a payment.
+            no_defer = true,
             on_targets = function(t)
                 got_answers = t
                 table.insert(log, "targets")

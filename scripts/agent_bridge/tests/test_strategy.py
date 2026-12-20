@@ -1179,7 +1179,7 @@ class TestReviewFixes(On):
             [
                 "NOTE (play): Pact of Demise (2) on M1 and E1 (engaged by distance): both defeated; you +3, the enemy +3; "
                 "E1 carries a relic: the enemy -8 (10, never below 0), a husk at (1.2,0) where it stood; net +8 for you; M1 acts once "
-                "first (Last Wail, up to 2 AP): attack E1, kill 40%"
+                "first (Last Wail, up to 2 AP)"  # S273 fix round (view_verify A3): never the Pact's own enemy
             ],
         )
         v = self.pact_view()

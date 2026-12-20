@@ -390,19 +390,27 @@ describe("S31 closeout", function()
 
         it("a legal walked cast still reaches the resolver with its flattened array", function()
             local _, _, enemy = seed_dilemma()
-            spy_casts()
+            -- S273: the walk stops in front of the opponent's slot and casts with
+            -- the answers so far (none); the paid cast resumes it and appends the
+            -- rest IN PLACE. So the cast's targets table is kept by reference.
+            local seen = nil
+            local real = Spells.play_spell
+            Spells.play_spell = function(pk, name, targets, done)
+                seen = targets
+                table.insert(casts, { pk = pk, card_name = name })
+                return real(pk, name, targets, done)
+            end
 
             Phases._action_spell("player1", "Dilemma of Fate", nil)
             answer({ card_name = "damage" }) -- slot 1, the opponent's mode choice
             answer({ target_id = enemy }) -- slot 2, the caster's victim
 
-            -- 🔴 THE RE-ENTRY. _walk_target_slots' finish() calls
-            -- Phases._action_spell(pk, card_name, answers) with a NON-EMPTY
-            -- array, which must fall past the gate and cast. A gate that fired
-            -- on re-entry would strand the walk one step from the end with
-            -- every prompt already answered.
+            -- 🔴 THE RE-ENTRY. _walk_target_slots hands Phases._action_spell the
+            -- answers so far (S273: an EMPTY array marked as a deferred walk),
+            -- which must fall past the gate and cast. A gate that fired on
+            -- re-entry would re-walk or strand the cast.
             assert.are.equal(1, #casts, "the walk must dispatch exactly one cast")
-            assert.are.same({ "damage", enemy }, casts[1].targets, "flattened positionally, in slot order")
+            assert.are.same({ "damage", enemy }, seen, "flattened positionally, in slot order")
             assert.are.equal(16, State.units[enemy].health, "and the effect must land: 4 damage")
             assert.is_false(said_anything_about("Cannot cast"))
 
@@ -426,7 +434,15 @@ describe("S31 closeout", function()
                 -- exactly why the gate is sound. The hand is emptied here from the
                 -- OUTSIDE, from the decision hook, to manufacture the one case that
                 -- tells "first entry only" apart from "every entry".
-                local _, _, enemy = seed_dilemma()
+                --
+                -- S273: Rites of Healing, not Dilemma of Fate. Dilemma's walk now
+                -- asks nothing before the payment (its opponent's slot commits the
+                -- cast), so no Dilemma prompt can sit between the first entry and
+                -- play_spell any more. Rites' two slots are the caster's own and
+                -- are still asked before the payment.
+                local _, ally = seed_dilemma()
+                State.players.player1.hand = { "Rites of Healing" }
+                State.units[ally].health = 10
                 spy_casts()
                 State._on_pending_decision = function(d)
                     table.insert(raises, { type = d.type, player_key = d.player_key })
@@ -435,9 +451,9 @@ describe("S31 closeout", function()
                     end
                 end
 
-                Phases._action_spell("player1", "Dilemma of Fate", nil)
-                answer({ card_name = "damage" })
-                answer({ target_id = enemy })
+                Phases._action_spell("player1", "Rites of Healing", nil)
+                answer({ card_name = "single" })
+                answer({ target_id = ally })
 
                 assert.are.equal(1, #casts, "the re-entry must still REACH play_spell")
                 assert.is_true(
@@ -445,7 +461,7 @@ describe("S31 closeout", function()
                     "and be refused by play_spell's seam"
                 )
                 assert.is_false(said_anything_about("Cannot cast"), "the pre-check must not fire a second time")
-                assert.are.equal(20, State.units[enemy].health, "nothing lands either way")
+                assert.are.equal(10, State.units[ally].health, "nothing lands either way")
                 -- 🔴 AND THE SEAM'S OWN TEARDOWN, because this test is now the
                 -- only thing holding it. MEASURED with a beacon on both
                 -- branches over the WHOLE suite: the on_spell_done
@@ -458,9 +474,10 @@ describe("S31 closeout", function()
                 -- KILLING MUTATION (lua/phases.lua, the gate's own condition):
                 --   `(not targets or #targets == 0)` -> `(not targets or #targets >= 0)`
                 -- One character (`=` -> `>`). The gate then fires on every entry:
-                -- MEASURED, the re-entry is refused by the pre-check, "Cannot cast
-                -- Dilemma of Fate: card not in hand" is printed and play_spell is
-                -- never reached (0 casts).
+                -- MEASURED (on Dilemma of Fate, before S273 moved its prompts past
+                -- the payment), the re-entry is refused by the pre-check, "Cannot
+                -- cast ...: card not in hand" is printed and play_spell is never
+                -- reached (0 casts).
             end
         )
     end)
