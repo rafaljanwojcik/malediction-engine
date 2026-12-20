@@ -388,6 +388,9 @@ def carry_numbering(old: Core | None, new: Core) -> None:
     # round card (and a situational line) already shown this round is not shown again by the new Core in the same game
     if old is not None and hasattr(old, "strategy"):
         new.strategy = old.strategy
+    # the lookups' switch likewise (docs/dev/agent_lookups.md)
+    if old is not None and hasattr(old, "lookups"):
+        new.lookups = old.lookups
     # the hints' state, caps and counts (and the failures) go with the GAME, whatever the Seeker and the switch: a
     # re-pairing never shows a hint again or resets a cap
     if old is not None and getattr(old, "game_seen", None) is not None:
@@ -404,6 +407,15 @@ def carry_numbering(old: Core | None, new: Core) -> None:
                 "hints_round",
                 "hint_kind_counts",
                 "trigger_failures",
+                # the lookups: the calls per form, the (round, unit) pairs looked up (the pointer stays quiet for
+                # them), the start lines shown (never twice in one game); the pointer's counts and caps are the
+                # hints' above
+                "lookup_calls",
+                "lookup_seen",
+                "lookups_started",
+                # the last view read: the lookups answer from it, so a re-paired Core asks the game side for no view
+                # the command did not ask for before (fix round, drift M-7)
+                "view_now",
             )
             if hasattr(old, k)
         }

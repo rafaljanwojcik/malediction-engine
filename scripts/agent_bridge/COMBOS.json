@@ -1,0 +1,91 @@
+{
+ "griza": {
+  "wins": "Relics decide her games: in community games a win averages 2.5 relics, a loss 1.3. Spirits, heals and spent units do her work.",
+  "plays": [
+   {
+    "name": "Relics: claim and contest",
+    "how": "Reach husks early; claims come in the End Phase. Your unit within 1 inch of a husk blocks an enemy claim.",
+    "needs": "Your unit within 1 inch of the husk, in line of effect, not engaged; no enemy within 1 inch of it.",
+    "fails": "A carrier's defeat costs 10 and leaves a husk anyone may claim."
+   },
+   {
+    "name": "Spirit Master: attack through a Spirit",
+    "how": "Engage the target with a Spirit first. Griza, within 6 inches and in line of effect of it, pays 1 AP per attack, up to two.",
+    "needs": "A Spirit unit, or one an item makes a Spirit (e.g. [Umberland Lantern]). It may be exhausted, and can activate after.",
+    "fails": "It uses Griza's ACC, POW and abilities, not its own. A Counterattack or Riposte hits the Spirit."
+   },
+   {
+    "name": "Essence Burst: heal for damage",
+    "how": "Heal, by a spell, a wounded ally engaged with an enemy. Essence Burst deals the spell's printed cost to one enemy engaged with it.",
+    "needs": "Any wound is enough. Griza may pay with her health (Soul Sacrifice) if it stays above the cost.",
+    "fails": "An unhurt ally recovers nothing: no damage. An effect the opponent picks may not heal (e.g. [Dilemma of Fate])."
+   },
+   {
+    "name": "Last Wail: spend Spirits",
+    "how": "A defeated Spirit ally you own may first take one action of up to 2 AP: attack, move, charge or shift. Your own spell's defeat counts (e.g. [Pact of Demise]).",
+    "needs": "A defeat, not a banish or a return to hand; the enemy still gains mastery for it.",
+    "fails": "A Spirit defeated during another Spirit's Last Wail action gets none."
+   }
+  ],
+  "watch": [
+   "Health paid by Soul Sacrifice or self-damage leaves a unit easy to finish.",
+   "Her health pays only in her own activation: keep echo for swift spells."
+  ],
+  "sources": {
+   "wins": [
+    "docs/dev/seeker_notes/griza_community.md (a): 'Relics per win 2.5, per loss 1.31'",
+    "docs/dev/seeker_notes/griza_community.md (b) 1, the publisher's overview: 'fights on several fronts using spirits', 'healing spells are weapons', 'treat units as a resource' (advice, not a rule)"
+   ],
+   "plays.1.how": [
+    "game_rules.md 12 'Claiming a Relic (during End Phase)' (RB p16); 'early' is advice from the relic figures in wins",
+    "game_rules.md 12 condition 3: 'No enemies are nearby the husk (within 1\")'"
+   ],
+   "plays.1.needs": [
+    "game_rules.md 12, the four claim conditions (RB p16; FAQ p14)"
+   ],
+   "plays.1.fails": [
+    "game_rules.md 11 'Losing Relics' (RB p17): husk on the unit's position, owner loses 10, the new husk can be claimed as normal"
+   ],
+   "plays.2.how": [
+    "data/skill_taxonomy.json Spirit Master: 'Another Spirit ally ... performs a melee attack'; game_rules.md 6.3: a melee target is within 1\" and in LoE",
+    "data/skill_taxonomy.json Spirit Master: 'within 6 inches', ap_cost 1; game_rules.md 8 (RB p11): every measurement requires LoE; engine skills.lua Movement.is_within(unit, proxy, 6) includes LoE; game_rules.md 6.1: 2 AP per activation"
+   ],
+   "plays.2.needs": [
+    "data/card_database.json Umberland Lantern: 'This unit becomes a Spirit.'",
+    "game_rules.md 6.7 Extra Actions: 'Do not interfere with normal activation', 'Can be performed even if the unit is exhausted'; engine: the Spirit Master resolver never exhausts the Spirit"
+   ],
+   "plays.2.fails": [
+    "data/skill_taxonomy.json Spirit Master: 'using this unit's ACC, POW, and abilities instead of its own'; FAQ p31 SPIRIT MASTER (attachments)",
+    "faq_july2026.md SPIRIT MASTER (p31): 'The spirit who performed the attack'; Riposte 'Yes'"
+   ],
+   "plays.3.how": [
+    "data/skill_taxonomy.json Essence Burst: 'recover health from a spell you play' (a skill's heal is not a spell)",
+    "Essence Burst: 'deal damage equal to that spell's cost to one enemy engaged with one of those allies'; printed cost: engine ruling E1 (legacies.lua Essence Burst, spell_cost)"
+   ],
+   "plays.3.needs": [
+    "Essence Burst: the damage is the spell's cost, not the health recovered; engine combat.lua recover_health records any recovery above 0",
+    "data/skill_taxonomy.json Soul Sacrifice; 'stays above the cost': engine ruling E2, spells.lua Spells.soul_sacrifice_unit (health > cost), docs/architecture/engine_contracts.md Soul Sacrifice paragraph; owner question Q3"
+   ],
+   "plays.3.fails": [
+    "Essence Burst: 'recover health'; engine combat.lua: 'a heal that recovered nothing is not a recovery', so no burst",
+    "data/card_database.json Dilemma of Fate: 'An opponent chooses an effect for you to resolve'"
+   ],
+   "plays.4.how": [
+    "data/skill_taxonomy.json Last Wail: 'Whenever a Spirit ally you own is defeated ... an action that costs up to 2 AP'; game_rules.md 6.7 owner ruling 2026-11-20: a charge or a shift counts",
+    "docs/decisions.md 'Last Wail is offered on every defeat of a Spirit, whatever the source' (Pact of Demise, Gift of Flesh); data/card_database.json Pact of Demise text; spec s266 P1, G1"
+   ],
+   "plays.4.needs": [
+    "docs/decisions.md: 'A banish or a return to hand is not a defeat'; game_rules.md 11 Mastery Gains FAQ: 'Defeating your OWN unit ... DOES give your opponent mastery' (Gift of Flesh: half, by its text)"
+   ],
+   "plays.4.fails": [
+    "engine only: lua/effects/legacies.lua, both Last Wail doors return while Legacies._last_wail_active is set; spec/effects/legacies_spec.lua 'a Last Wail sub-activation already live blocks a nested trigger silently'; not in the card text or docs/decisions.md: owner question"
+   ],
+   "watch.1": [
+    "data/skill_taxonomy.json Soul Sacrifice ('deal damage to this unit'); data/card_database.json Somber Surrender ('Deal any amount of damage to an ally you own'); advice"
+   ],
+   "watch.2": [
+    "data/skill_taxonomy.json Soul Sacrifice: 'During this unit's activation'; engine spells.lua soul_sacrifice_unit reads the active unit"
+   ]
+  }
+ }
+}

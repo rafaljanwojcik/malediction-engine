@@ -12,7 +12,8 @@ merged: an existing capture keeps its situations.
 
 `build` writes the fixture: every captured situation (the first file to hold a key wins), plus one recorded setup
 prompt (tests/fixtures/recorded_prompts.json.xz), each with the lines EVERY hint gives on it alone (HINTS, the
-strategy switch on). Read the printed lines before keeping the file: they are what the tests then pin.
+strategy switch on; the lookups' pointer, core.LOOKUP_HINT_ROWS, with the lookups on). Read the printed lines before
+keeping the file: they are what the tests then pin.
 
 docs/dev/agent_hints.md, "Adding a Seeker" and "The real-view fixtures".
 """
@@ -290,17 +291,20 @@ def build(files: list) -> dict:
     src["setup_plain"] = {"decision": st["decision"], "view": v}
 
     def lines_for(x, hint):
-        os.environ["AGENT_BRIDGE_HINTS_OFF"] = ",".join(n for n in C.HINTS if n != hint)
+        # every row of the registry, the lookups' pointer included (C.ALL_HINTS; the pointer runs with the lookups on)
+        os.environ["AGENT_BRIDGE_HINTS_OFF"] = ",".join(n for n in C.ALL_HINTS if n != hint)
         try:
             ad = Fake([x["decision"]])
             ad.view_data = copy.deepcopy(x["view"])
             ad.query_reply = {"deck": x.get("deck_enemy") or {}}
             c = C.Core(ad)
             c.strategy = True
+            c.lookups = hint in C.LOOKUP_HINTS
             t = c.wait_for_turn(1)
         finally:
             os.environ.pop("AGENT_BRIDGE_HINTS_OFF", None)
-        return [ln for ln in t.split("\n") if ln.startswith(("NOTE: ", "LOW HEALTH: ", "NOTE (play): "))]
+        heads = ("NOTE: ", "LOW HEALTH: ", "NOTE (play): ", C.POINTER_PREFIX)
+        return [ln for ln in t.split("\n") if ln.startswith(heads)]
 
     out = {}
     for k, x in sorted(src.items()):
@@ -310,7 +314,7 @@ def build(files: list) -> dict:
             "view": x["view"],
             "deck_enemy": x.get("deck_enemy"),
             "hint": hint_of.get(base),
-            "expect": {h: lines_for(x, h) for h in C.HINTS},
+            "expect": {h: lines_for(x, h) for h in C.ALL_HINTS},
         }
         out[k] = e
         print(k, e["hint"], "->", json.dumps({h: y for h, y in e["expect"].items() if y}, ensure_ascii=False)[:600])

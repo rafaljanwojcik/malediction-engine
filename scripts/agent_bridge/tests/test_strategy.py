@@ -98,13 +98,14 @@ class TestData(unittest.TestCase):
     def test_the_hard_limits(self):
         # the owner's limits (2026-12-19): per Seeker at most 3 plays and 3 risks, at most 5 general hints, the round
         # card under 500 characters
-        general = [n for n, h in C.HINTS.items() if h.group == "general"]
+        # every pushed line counts, the lookups' pointer (core.LOOKUP_HINT_ROWS) included
+        general = [n for n, h in C.ALL_HINTS.items() if h.group == "general"]
         self.assertLessEqual(len(general), 5, general)
         for key, e in decks.STRATEGY.items():
             self.assertLessEqual(len(e.get("plays") or []), 3, key)
             self.assertLessEqual(len(e.get("when") or []), 3, key)
             self.assertLess(len(e["card"]), 500, key)
-        for h in C.HINTS.values():
+        for h in C.ALL_HINTS.values():
             self.assertIn(h.kind, C.HINT_KINDS, h.name)
 
     def test_the_guide_and_card_lead_with_how_the_deck_wins(self):

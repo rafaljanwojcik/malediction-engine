@@ -243,17 +243,45 @@ WHY_PROPERTY = {
 }
 
 
+# the lookups' descriptions of `threats` and `combos` (the switch on: core.lookups_on, `--lookups`;
+# docs/dev/agent_lookups.md); while off the tools are TOOLS as they were
+LOOKUP_DESCRIPTIONS = {
+    "threats": "Per unit, each enemy the reach check says can attack it this round (now / charge / after a move) "
+    "with the odds of one attack, and the same for your units against theirs (args: optional unit id). Added: args "
+    "'deck': what the enemy's cards can still do, by effect class (removal, damage without a roll, forced movement, "
+    "extra attacks, cancels, reach, healing, cards coming back), copies and echo costs; public only. args: one of "
+    "your units: first what could punish it this round, then the per-attacker answer.",
+    "combos": "No args: a short sheet on how to play your Seeker, when there is one. args: a unit id: what that unit "
+    "can add now (castable spells, usable skills, relic and legacy verbs).",
+}
+
+
 def tools_for(record_why: bool) -> list:
-    """The tool list as served: TOOLS itself without the switch; with it, a copy whose act takes `why`."""
-    if not record_why:
+    """The tool list as served: TOOLS itself without the switches; with `record_why`, a copy whose act takes `why`;
+    with the lookups on, a copy whose threats and combos say what they answer then."""
+    from core import lookups_on
+
+    lookups = lookups_on()
+    if not record_why and not lookups:
         return TOOLS
     out = []
     for t in TOOLS:
-        if t["name"] == "act":
+        if t["name"] == "act" and record_why:
             t = json.loads(json.dumps(t))
             t["inputSchema"]["properties"]["why"] = dict(WHY_PROPERTY)
+        if t["name"] in LOOKUP_DESCRIPTIONS and lookups:
+            t = json.loads(json.dumps(t))
+            t["description"] = LOOKUP_DESCRIPTIONS[t["name"]]
         out.append(t)
     return out
+
+
+def handbook_file_text(text: str) -> str:
+    """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended (the same as
+    core.handbook_text)."""
+    from core import lookups_help, lookups_on
+
+    return text + lookups_help() if lookups_on() else text
 
 
 PROMPTS = [
@@ -431,6 +459,8 @@ class Server:
                 self.error(mid, -32002, "Resource not found", {"uri": uri})
                 return
             text = (HERE / r["file"]).read_text(encoding="utf-8")
+            if r["file"] == "HANDBOOK.md":
+                text = handbook_file_text(text)
             if self.record_why and r["file"] == "HANDBOOK.md":
                 text = with_why(text)
             self.result(mid, {"contents": [{"uri": uri, "mimeType": r["mimeType"], "text": text}]})
@@ -442,7 +472,7 @@ class Server:
             if params.get("name") != "briefing":
                 self.error(mid, -32602, f"Unknown prompt: {params.get('name')}")
                 return
-            hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+            hb = handbook_file_text((HERE / "HANDBOOK.md").read_text(encoding="utf-8"))
             if self.record_why:
                 hb = with_why(hb)
             self.result(
@@ -486,6 +516,9 @@ def main(argv=None) -> int:
         # the per-Seeker layer on (as AGENT_BRIDGE_STRATEGY=1, `cli.py serve --strategy`; off by default since
         # 2026-12-19). `--no-strategy`, the old switch, is accepted and changes nothing.
         os.environ["AGENT_BRIDGE_STRATEGY"] = "1"
+    if "--lookups" in argv:
+        # the lookups on (as AGENT_BRIDGE_LOOKUPS=1, `cli.py serve --lookups`; off by default)
+        os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
     for i, x in enumerate(argv):
         # the hints' run-time switch (as AGENT_BRIDGE_HINTS_OFF, `cli.py serve --hints-off a,b`)
         if x == "--hints-off" and i + 1 < len(argv):

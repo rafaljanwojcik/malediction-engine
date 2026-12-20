@@ -64,7 +64,9 @@ Further rules:
 ## The three parts
 
 Owner, 2026-12-19, after run 3: the mechanism should be universal, not a set of lines written per matchup, and
-the playing agent should be able to look things up instead of being told everything.
+the playing agent should be able to look things up instead of being told everything. Built 2026-12-20, off unless
+switched on: [agent_lookups.md](agent_lookups.md) and [agent_lookups_combos.md](agent_lookups_combos.md). A new
+Seeker needs only a `combos` sheet; `threats` reads any deck from printed text.
 
 | Part | Delivery | Content |
 |---|---|---|

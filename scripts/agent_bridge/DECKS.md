@@ -49,7 +49,7 @@ AP skills in this deck (pilots barely used them; each is an action, compare it w
 Combos (from the card text; AP / echo costs in brackets):
 - Soul Sacrifice: in Griza's activation pay a spell's cost with her health instead of echo.
 - Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.
-- Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with one of them: Dilemma of Fate's heal (3), Somber Surrender (3, swift: hurt one ally, heal another).
+- Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if the opponent chooses its heal (an opponent chooses its effect).
 - Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.
 - Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge or a shift (a skill of up to 2 AP too); it ends after that action.
 

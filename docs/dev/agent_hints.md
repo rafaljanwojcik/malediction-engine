@@ -31,6 +31,18 @@ is still accepted and changes nothing. `summary` says which layers ran (`layers`
 `general_hints_off`, `seeker_layer` (the switch on and the Seeker has an entry) and `seeker_hints`, `hints_off`).
 `audit_hints.py` and `capture_fixtures.py` turn the layer on for their own runs.
 
+**The lookups' pointer** (`threats_lookup`, [agent_lookups.md](agent_lookups.md)) runs only with the lookups switch on
+(`AGENT_BRIDGE_LOOKUPS=1`, `serve --lookups`). It names `threats <unit>` for a relic carrier or the Seeker at its
+activation menu when a class the enemy can use THIS ROUND bites where it stands. It is a risk line under the same
+limits as the others (the reply's two lines, the kind's 3 a round and 12 a game, its own 1 and 3), lowest priority, never
+beside a LOW HEALTH line about the same unit, and judged at every prompt, so a waiting line is dropped away from that
+menu and when `threats <unit>` is called. Its row is in the table below but sits in `core.LOOKUP_HINT_ROWS` beside
+`HINTS` (the real-view tests pin every `HINTS` row to a capture made without the lookups); its function is
+`Core._pointer_threats_lookup`; the general hints' limit of 5 counts it. `audit_hints.py --pointer` measures it: 12
+lines over the 82 recorded Griza games (0.15 a game); 3 judged with a recorded `deck enemy` answer, 9 with the
+stand-in (the printed list less the cards the record shows leaving: an upper bound), every one live this round by the
+tool's own re-check.
+
 Why each surviving hint sits in its group: `low_health`, `one_defeat_to_40`, `last_round_claims`, `lone_engager` are
 about the score, a carrier, the Seeker or a defeat, which every deck faces. `husk_lands`, `self_damage_reach`,
 `proxy_attack`, `heal_burst`, `pact_line` follow Griza's cards (Last Wail, Somber Surrender, Spirit Master, Essence
@@ -83,6 +95,7 @@ under 500 characters.
 | husk_lands | risk | seeker | decision | 90 | 2 / 6 | A Last Wail prompt of an own carrier, an own carrier's menu with a move or charge while an enemy can attack it this round, or a Pact of Demise target prompt with an enemy carrier on the table. | NOTE: M2 carries a relic (why): if it falls, a husk at (x,z): who can claim it | decision type/unit/options, race carriers text | A carrier's husk fell where the enemy claimed it. |
 | self_damage_reach | risk | seeker | decision | 80 | 2 / 4 | A prompt asks how much damage to deal to an own unit up to its health (Somber Surrender's amount), and the enemy has damage without an attack roll. | NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an attack roll counted (Card) | decision options/unit, units hp, `deck enemy` piles, card tags | Somber Surrender's damage left the own unit in reach of a small damage spell. |
 | lone_engager | risk | general | decision | 60 | 2 / 4 | An own non-Seeker unit (its defeat feeds the enemy) is engaged and two or more enemy units can attack it. | NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 (20 -> 25); your units not yet activated besides it: M2 | units engaged/exposure/defeat/exhausted, opp mastery | Units fed into a fight one at a time against a group. |
+| threats_lookup | risk | general | decision | 40 | 1 / 3 | The lookups switch on; the activation menu of an own relic carrier or the Seeker where, THIS ROUND, a class the enemy can use bites (threats.pointer_units: its echo covers the card, the unit's own defences and the card's own limits do not stop it; one card's damage without a roll reaches its health, a forced movement while it is in claim range of a husk, a removal); no `threats <unit>` for it this round, and no LOW HEALTH line about it in the same reply. Judged at every prompt: dropped away from that menu. | LOOKUP: `threats M2` lists what the enemy's cards could do to M2 (relic carrier) this round | decision type/unit/own_activation, units hp/carrier/seeker/skills/traits/exhausted/engaged_with, husks mine, opp echo, `deck enemy` piles (asked last), card text classes (threats.py) | Run 3: the losses came from what the view does not know (no-roll damage, forced movement, removal); a lookup helps only when it is used at the moment it applies. |
 
 ## The evidence that kept each hint
 
@@ -117,6 +130,7 @@ Dropped (do not re-add without new evidence):
 ## The audit
 
     python scripts/agent_bridge/audit_hints.py <game folder> [<game folder> ...] [--json out.json]
+    python scripts/agent_bridge/audit_hints.py --pointer <game folder> [...] [--json out.json]
 
 It replays recorded games through the registry, each hint alone, and reports per hint how often it would fire per
 game and what followed: for a play, whether the pilot took that line in the same activation (not taken = the model
@@ -126,6 +140,15 @@ needs a hint, not whether it obeys one. A headless game's folder holds what it n
 `AGENT_BRIDGE_RECORD_VIEWS=1` (it then writes `views.jsonl`, about 40 KB a view; the answers are not in it, so a
 play's "taken" cannot be read there). The session record (`agent_trail.jsonl`) names on each reply the hints it
 showed (`hints`).
+
+`--pointer` replays each game once with the lookups on and every general hint competing for the reply, each decision
+with the `deck enemy` answer recorded most recently before it (else the stand-in below, counted apart), and
+re-checks every pointer line shown: was each class it names live this round (a way to play the card now: its echo
+covers the cheapest way, and a card from hand needs a card in the enemy's public hand; no Spell Immunity against a
+spell; the unconditional printed damage plus a raiser still to activate less the unit's own Resistance reaching its
+health; no ready Persist). Without a recorded `deck enemy` answer it judges against a stand-in, the printed list less
+every card the record's public lines show leaving before that decision; the lines judged so are reported apart, as an
+upper bound.
 
 ## Add, tune, disable or remove a hint
 
