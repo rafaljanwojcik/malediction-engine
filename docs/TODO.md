@@ -17,14 +17,10 @@ The method is written down in `docs/dev/seeker_guides_framework.md`; follow it a
 **Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
 visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
 matchups improved.
-**Next for the guides (owner, 2026-12-19):** Griza's run 3 showed no change in play from hints that repeat what
-the view already shows (results in the framework page). The `threats` and `combos` lookups are built
-(`docs/dev/agent_lookups.md`, off unless switched on); only Griza has a `combos` sheet.
-Test on Griza against the Hard bot's Polinore: ten games per arm on the same code, fifteen more per arm only if a
-primary metric shows a moderate gap in the expected direction. Primary metrics, fixed: mean lead through the game,
-own units lost per round, activations ended at a shown kill risk of 50% or more this round (per round), share of
-kills of 80% or more taken. Also recorded: how often each lookup is called. Then a few Auric games for harm, and
-later a second opponent with a different profile.
+**Next for the guides.** Griza's run 3 (hints) and run 4 (the `threats` and `combos` lookups, 25 games per arm
+against Polinore) both showed no practical difference in play; results and what the pilots' reports name as the
+causes of the losses are in the framework page. The lookups stay off unless switched on. What to build next is
+for the owner to decide.
 
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
