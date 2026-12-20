@@ -148,6 +148,11 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
   `mcp_server.py --strategy` turns them on (`--no-strategy`, the old switch, is accepted and changes nothing).
 - Hints (short factual lines a reply may carry: risks and the deck's plays): `docs/dev/agent_hints.md`.
   `audit_hints.py` replays recorded games through them; `capture_fixtures.py` captures the real views their tests use.
+- Lookups (`threats deck`: what the enemy's cards can still do, by effect class, from the printed card text;
+  `threats <your unit>`: what could punish it this round; both in `threats.py`; `combos`: a short sheet for the Seeker
+  played, in `combos.py`; a pointer line naming `threats <your unit>`): OFF by default; `AGENT_BRIDGE_LOOKUPS=1`,
+  `serve --lookups` or `mcp_server.py --lookups` turns them on. The old `threats` and `combos` answers stay as they
+  were either way. `docs/dev/agent_lookups.md`; `audit_hints.py --pointer` measures the pointer.
 - `tests/`: `python -m unittest discover -s scripts/agent_bridge/tests -p "test_*.py"`.
 - Developers only: `AGENT_BRIDGE_ALLOW_SLOW=1` lets a game start without the mirror (the mod then builds the AI's
   decisions itself, slowly), and `MALEDICTION_MOD_FILE` names the save or built `global.lua` to read the game's code

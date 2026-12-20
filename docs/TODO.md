@@ -18,15 +18,8 @@ The method is written down in `docs/dev/seeker_guides_framework.md`; follow it a
 visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
 matchups improved.
 **Next for the guides (owner, 2026-12-19):** Griza's run 3 showed no change in play from hints that repeat what
-the view already shows (results in the framework page). The per-Seeker lines are off unless switched on. To build
-and test, three parts (design in the framework page, "The three parts"):
-- **`threats`, a lookup for the playing agent,** keyed on effect classes and on no Seeker: what the enemy's deck
-  can still do (reach after a move, forced movement, damage without a roll, extra attacks and refreshes, healing,
-  return from the discard pile), from each card's printed text, with the copies left; and what could punish a
-  given unit where it stands. Public information only. The view points at it when it matters.
-- **`combos`, a lookup of the Seeker being played:** how the deck wins, its three or four main plays with what
-  each needs and how it goes wrong. Never pushed; one line at the start says it exists. Griza's guide converts.
-- **Pushed hints stay few,** under the same limits across all parts.
+the view already shows (results in the framework page). The `threats` and `combos` lookups are built
+(`docs/dev/agent_lookups.md`, off unless switched on); only Griza has a `combos` sheet.
 Test on Griza against the Hard bot's Polinore: ten games per arm on the same code, fifteen more per arm only if a
 primary metric shows a moderate gap in the expected direction. Primary metrics, fixed: mean lead through the game,
 own units lost per round, activations ended at a shown kill risk of 50% or more this round (per round), share of

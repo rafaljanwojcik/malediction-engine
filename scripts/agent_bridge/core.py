@@ -1087,7 +1087,73 @@ def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> st
                 st = strategy_of(key) if (strategy_on() if strategy is None else strategy) else None
                 if st and st.get("guide"):
                     hb = hb.rstrip("\n") + "\n\n" + STRATEGY_HEAD + "\n" + "\n".join(st["guide"]) + "\n"
+    if lookups_on():
+        # the lookups' help (docs/dev/agent_lookups.md): only with the switch on, so the handbook is unchanged while off
+        hb += lookups_help()
     return hb
+
+
+# ---------------------------------------------------------------------------------------------- the lookups
+# docs/dev/agent_lookups.md. Two lookups the agent calls itself: `threats deck` and `threats <own unit>` (threats.py:
+# the enemy's deck by effect class, and what could punish one own unit this round) and `combos` (combos.py: a short
+# sheet for the Seeker played). OFF by default; AGENT_BRIDGE_LOOKUPS=1, `serve --lookups` or `mcp_server.py --lookups`
+# turns them on. While off every reply is today's. While on the old answers stay as they were (bare `threats`,
+# `threats <enemy unit>`, `combos <unit>`); added: `threats deck`, the class view before the old answer of
+# `threats <own unit>`, the sheet for bare `combos`, ONE start line, the pointer hint (LOOKUP_HINT_ROWS:
+# threats_lookup, under the hints' limits) and the counts in `summary`.
+POINTER_PREFIX = "LOOKUP: "
+START_PREFIX = "LOOKUPS AVAILABLE: "
+THREATS_START = (
+    START_PREFIX + "`threats deck` lists what the enemy's cards can still do, by effect; `threats <your unit>` adds "
+    "what could punish that unit this round."
+)
+# the line bare `threats` ends with while the switch is on (its old answer above it, unchanged)
+THREATS_DECK_TAIL = "(`threats deck`: what the enemy's cards can still do, by effect)"
+# the lines the switch adds to a view reply: the start line and the pointer
+LOOKUP_START_PREFIXES = (POINTER_PREFIX, START_PREFIX)
+LOOKUPS_HELP_HEAD = "## Lookups (call them when they help)"
+# the call counts per form (summary.lookup_calls): each form answered / refused (a bad argument, nothing to read) /
+# failed (an error, answered as the switch off does); the old forms are counted too, with the switch on or off, so
+# the arms of an experiment compare
+LOOKUP_FORMS = ("threats deck", "threats <own unit>", "combos", "threats", "threats <enemy unit>", "combos <unit>")
+LOOKUP_OUTCOMES = ("answered", "refused", "failed")
+
+
+def lookups_on() -> bool:
+    """The lookups' switch: OFF unless AGENT_BRIDGE_LOOKUPS=1 (`serve --lookups`, `mcp_server.py --lookups`)."""
+    return os.environ.get("AGENT_BRIDGE_LOOKUPS") == "1"
+
+
+def lookups_help() -> str:
+    """The handbook's lookups section (appended only while the switch is on)."""
+    return (
+        f"\n\n{LOOKUPS_HELP_HEAD}\n"
+        "- `threats` and `threats <enemy unit>` answer as above. Added while the lookups are on:\n"
+        "- `threats deck`: what the enemy's cards can still do, by effect (removal, damage without a roll, forced "
+        "movement, extra attacks and refreshes, cancelled spells, reach, healing, cards coming back), with the copies "
+        "still possible and each card's echo cost. Public only: its printed list less what is on the table and in its "
+        "face-up piles; never its hand.\n"
+        "- `threats <your unit>`: what could punish that unit this round (what the enemy can pay for now, its own "
+        "defences, what depends on where units stand), what only later, then the answer above for that unit.\n"
+        "- `combos`: a short sheet on how to play your Seeker, when there is one. `combos <unit>`: as above.\n"
+        "- A `LOOKUP:` line names `threats <your unit>` when it may change your choice for that unit.\n"
+    )
+
+
+def _lookup_module(name: str):
+    """threats.py or combos.py, imported when first needed; None when the install does not hold it (the Claude Desktop
+    bundle, scripts/build_mcpb.py, ships a fixed file list): the lookups then answer as the switch off does."""
+    import importlib
+
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        return None
+
+
+def _combos_module():
+    """combos.py (the `combos` sheets), or None."""
+    return _lookup_module("combos")
 
 
 # ---------------------------------------------------------------------------------------------- the strategy layer
@@ -1352,6 +1418,31 @@ HINTS = {
         ),
     )
 }  # fmt: skip
+# The lookups' pointer (docs/dev/agent_lookups.md): a row of the same shape, run by the same engine under the same
+# limits (_hint_lines: edge-triggered facts, kind risk, the reply's two lines and the kind's per-round and per-game
+# caps, its own caps; counted in `hints`) and listed in the same table, but kept beside HINTS: tests/test_strategy.py
+# pins every HINTS row to a captured real view on which it fires, and the pointer runs only with the lookups on, which
+# those captures were not made with. Its function is Core._pointer_<name>.
+LOOKUP_HINT_ROWS = {
+    h.name: h
+    for h in (
+        Hint(
+            "threats_lookup", "general", "decision", 40, 1, 3,
+            "The lookups switch on; the activation menu of an own relic carrier or the Seeker where, THIS ROUND, a "
+            "class the enemy can use bites (threats.pointer_units: its echo covers the card, the unit's own defences "
+            "and the card's own limits do not stop it; one card's damage without a roll reaches its health, a forced "
+            "movement while it is in claim range of a husk, a removal); no `threats <unit>` for it this round, and no "
+            "LOW HEALTH line about it in the same reply. Judged at every prompt: dropped away from that menu.",
+            "LOOKUP: `threats M2` lists what the enemy's cards could do to M2 (relic carrier) this round",
+            "decision type/unit/own_activation, units hp/carrier/seeker/skills/traits/exhausted/engaged_with, husks "
+            "mine, opp echo, `deck enemy` piles (asked last), card text classes (threats.py)",
+            "Run 3: the losses came from what the view does not know (no-roll damage, forced movement, removal); a "
+            "lookup helps only when it is used at the moment it applies.",
+        ),
+    )
+}  # fmt: skip
+LOOKUP_HINTS = set(LOOKUP_HINT_ROWS)
+ALL_HINTS = {**HINTS, **LOOKUP_HINT_ROWS}
 
 
 def hints_off() -> set:
@@ -1365,7 +1456,7 @@ def hints_table_md() -> str:
         "| name | kind | group | tier | priority | per round / game | precondition | line | reads | why |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for h in HINTS.values():
+    for h in ALL_HINTS.values():
         cells = [h.name, h.kind, h.group, h.tier, str(h.priority), f"{h.cap_round} / {h.cap_game}", h.precondition,
                  h.line, h.fields, h.why]  # fmt: skip
         rows.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
@@ -2480,6 +2571,15 @@ class Core:
         self._hint_failed: dict = {}  # hint -> the round it last raised in (not run again that round)
         self._carry_strat: tuple | None = None
         self._strat_tail = ""  # the strategy lines the last _render ended with ("\n" + line each)
+        # the lookups (lookups_on; docs/dev/agent_lookups.md): the switch, the calls per form this game, the
+        # (round, unit) pairs `threats <unit>` was called for (the pointer is not shown for them), the start lines
+        # shown, the last view read (the lookups answer from it, never building a new one when there is one)
+        self.lookups = lookups_on()
+        self.lookup_calls: dict = {f: dict.fromkeys(LOOKUP_OUTCOMES, 0) for f in LOOKUP_FORMS}
+        self.lookup_seen: set = set()
+        self.lookups_started = False
+        self._lookup_bypass = False
+        self.view_now: dict | None = None
 
     # the fields a new game in the same session keeps (the session's counters, the agent's own policy, the wiring)
     KEEP_ACROSS_GAMES = (
@@ -2505,6 +2605,7 @@ class Core:
         "strategy",
         "trigger_failures",
         "view_record",
+        "lookups",
     )
 
     def _new_game(self) -> None:
@@ -3967,6 +4068,7 @@ class Core:
             )
         # the last view's units (round 10: a reaction's outcome is read from them)
         self.units_now = {u["id"]: u for u in v.get("units") or [] if u.get("id")}
+        self.view_now = v  # the lookups read the last view (Core._lookup)
         self.orders.units = self.units_now
         self.hand_costs = [
             (str(c.get("card")), c.get("cost") or 0)
@@ -4261,7 +4363,11 @@ class Core:
         out.append(self._decision_text(d, full))
         self._strat_tail = ""
         # the strategy layer's round card (switch on) and the hints (docs/dev/agent_hints.md): after the reply's facts
-        sl = (self._strategy_lines(d, v) if self.strategy else []) + self._hint_lines(d, v)
+        sl = (
+            (self._strategy_lines(d, v) if self.strategy else [])
+            + self._lookup_start_lines(d, v)
+            + self._hint_lines(d, v)
+        )
         if sl:
             out += sl
             self._strat_tail = "".join("\n" + x for x in sl)
@@ -4314,13 +4420,35 @@ class Core:
         st = strategy_of(self.my_seeker) if self.strategy else None
         listed = set((st or {}).get("when") or []) | set((st or {}).get("plays") or [])
         out = []
-        for name, h in HINTS.items():
+        for name, h in ALL_HINTS.items():
             if name in off or h.group in off:
                 continue
             if h.group == "seeker" and name not in listed:
                 continue
+            if name in LOOKUP_HINTS and not self.lookups:
+                continue  # the pointer is part of the lookups: never run while they are off
             out.append(name)
         return out
+
+    def _lookup_start_lines(self, d: dict, v: dict) -> list[str]:
+        """The lookups' start line (switch on): ONE line, once a game at the first decision reply, naming `threats
+        deck` and `threats <your unit>`, then combos.start_line's sentence when the seat's Seeker has a sheet."""
+        if not self.lookups or self.lookups_started or d.get("status") != "decision":
+            return []
+        if not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        self.lookups_started = True
+        line = THREATS_START
+        mod = _combos_module()
+        if mod is not None and self.my_seeker:
+            try:
+                extra = mod.start_line(self.my_seeker)
+            except Exception:  # the sheet's module never breaks a reply: counted, shown nowhere
+                self._trigger_failed("combos")
+                extra = None
+            if extra:
+                line += " " + str(extra).strip()
+        return [line]
 
     def _hint_lines(self, d: dict, v: dict) -> list[str]:
         """The hints for this reply (docs/dev/agent_hints.md). Each hint function returns the facts it sees now as
@@ -4345,13 +4473,13 @@ class Core:
         judged: set = set()
         present: dict = {}
         for name in names:
-            h = HINTS[name]
+            h = ALL_HINTS[name]
             # a hint past its game cap is still judged when one of its facts can end the game (ENDS_THE_GAME)
             spent = self.hint_counts.get(name, 0) >= h.cap_game and not any(e[0] == name for e in ENDS_THE_GAME)
             if spent or self._hint_failed.get(name) == rnd:
                 continue
             try:
-                items = getattr(self, "_hint_" + name)(d, v)
+                items = getattr(self, ("_pointer_" if name in LOOKUP_HINTS else "_hint_") + name)(d, v)
             except Exception:  # a hint never breaks a reply: counted, shown nowhere, not run again this round
                 self._trigger_failed(name)
                 self._hint_failed[name] = rnd
@@ -4386,10 +4514,10 @@ class Core:
             m = self.hint_pending[k]["m"] if k in self.hint_pending else None
             return k in ENDS_THE_GAME and isinstance(m, tuple) and bool(m) and m[0] is True
 
-        order = sorted(self.hint_pending, key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
+        order = sorted(self.hint_pending, key=lambda k: (-ALL_HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
 
         def can(k) -> bool:
-            h = HINTS[k[0]]
+            h = ALL_HINTS[k[0]]
             kind = h.kind
             if ends(k):
                 # outside every cap, once a round
@@ -4408,9 +4536,9 @@ class Core:
         ready = [k for k in order if can(k)]
         # the two lines of a reply: the top two by priority; when both kinds wait, the top of each (a risk never
         # crowds out every play, nor a play every risk)
-        tops = {kind: next((k for k in ready if HINTS[k[0]].kind == kind), None) for kind in HINT_KINDS}
+        tops = {kind: next((k for k in ready if ALL_HINTS[k[0]].kind == kind), None) for kind in HINT_KINDS}
         if all(tops.values()):
-            pick = sorted(tops.values(), key=lambda k: (-HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
+            pick = sorted(tops.values(), key=lambda k: (-ALL_HINTS[k[0]].priority, self.hint_pending[k]["seq"]))
         else:
             pick = ready
         out = []
@@ -4420,9 +4548,13 @@ class Core:
                 break
             if not can(k):
                 continue  # a line already shown in this reply spent a budget this one needs: the next in order
+            if k[0] in LOOKUP_HINTS and ("low_health", *k[1:]) in shown:
+                # the lookups' pointer never beside a LOW HEALTH line about the same unit: dropped, not shown
+                self.hint_pending.pop(k, None)
+                continue
             shown.append(k)
             name = k[0]
-            kind = HINTS[name].kind
+            kind = ALL_HINTS[name].kind
             if ends(k):
                 self.hint_round_counts[(f"{name} (ends)", rnd)] = 1
             p = self.hint_pending.pop(k)
@@ -4503,7 +4635,18 @@ class Core:
         None)}."""
         q = self._enemy_piles(v)
         dd, tagged = direct_damage_cards(), tagged_cards()
-        table = sorted(f"{u.get('id')} ({u.get('card')})" for u in self._enemy_units(v) if u.get("card") in dd)
+        amount_of = direct_damage_amount
+        T = _lookup_module("threats") if self.lookups else None
+        if T is not None and T.data_ok():
+            # the lookups on (fix round, decision D): the printed-text class threats.py uses, so this line and
+            # `threats <unit>` never name different cards; every card of the database is read, a unit row by its
+            # skills and attachments now (an equipped relic is read on its carrier)
+            dd, tagged, amount_of = T.no_roll_cards(), set(T._db()), T.damage_amount
+            table = sorted(
+                f"{u.get('id')} ({u.get('card')})" for u in self._enemy_units(v) if "no_roll" in T.row_classes(u)
+            )
+        else:
+            table = sorted(f"{u.get('id')} ({u.get('card')})" for u in self._enemy_units(v) if u.get("card") in dd)
         left: dict = {}
         reach: dict = {}
         untagged = False
@@ -4527,7 +4670,7 @@ class Core:
                         k = (str(e.get("pile") or "its"), str(c["card"]))
                         reach[k] = max(reach.get(k, 0), int(c.get("n") or 1))
         names = set(left) | {c for _, c in reach} | {re.sub(r"^\S+ \((.*)\)$", r"\1", t) for t in table}
-        amounts = [a for a in (direct_damage_amount(n) for n in names) if a]
+        amounts = [a for a in (amount_of(n) for n in names) if a]
         return {
             "piles": piles,
             "standard": bool(q.get("standard")),
@@ -4538,7 +4681,7 @@ class Core:
             "count": sum(left.values()) + sum(reach.values()) + len(table),
             "smallest": min(amounts) if amounts else None,
             # (ties by name: the same card whatever the set's order)
-            "smallest_card": min(sorted(names), key=lambda n: direct_damage_amount(n) or 99) if amounts else None,
+            "smallest_card": min(sorted(names), key=lambda n: amount_of(n) or 99) if amounts else None,
         }
 
     @staticmethod
@@ -4784,6 +4927,43 @@ class Core:
                 )
             )
         return out
+
+    def _pointer_threats_lookup(self, d: dict, v: dict) -> list | None:
+        """threats_lookup (the lookups' pointer, switch on): at the activation menu of an own relic carrier or the
+        seat's Seeker, a class the enemy can use THIS ROUND bites where it stands (threats.pointer_units: its echo
+        covers the card, the unit's own defences and the card's own limits do not stop it), and `threats <unit>` was
+        not called for it this round. It names the command and the unit, never the answer. Key: the unit; metric: the
+        number of classes that bite. Judged at every decision while on: away from such a menu nothing holds, so a fact
+        left waiting is dropped (no line at an unrelated prompt). `deck enemy` is asked only after the cheap checks
+        (the unit is a carrier or the Seeker at its own menu)."""
+        if not self.lookups:
+            return None
+        if v.get("phase") != "action" or d.get("type") != "action_choose_action" or not d.get("own_activation"):
+            return []
+        threats = _lookup_module("threats")
+        if threats is None:
+            return None
+        out = []
+        for uid, why in threats.pointer_units(d, v, lambda: self._lookup_deck(v, d)):
+            if (v.get("round"), uid) in self.lookup_seen:
+                continue
+            u = self.units_now.get(uid) or {}
+            tag = ", ".join(t for k, t in (("carrier", "relic carrier"), ("seeker", "your Seeker")) if u.get(k))
+            out.append(
+                (
+                    (uid,),
+                    len(why),
+                    f"{POINTER_PREFIX}`threats {uid}` lists what the enemy's cards could do to {uid} ({tag}) this round",
+                )
+            )
+        return out
+
+    def _lookup_deck(self, v: dict, d: dict | None = None) -> dict:
+        """The `deck enemy` answer the lookups read (Core._enemy_piles: one query per enemy public state and round),
+        with a spell resolving now taken out of "still to come" (threats.adjust_resolving, from public facts)."""
+        threats = _lookup_module("threats")
+        q = self._enemy_piles(v)
+        return threats.adjust_resolving(q, v, d) if threats is not None else q
 
     @staticmethod
     def _attackers_of(u: dict) -> list[str]:
@@ -9935,6 +10115,8 @@ class Core:
 
     def _helper(self, name: str, *args: str) -> str:
         """threats [unit] | odds <attacker> <target> [with <card or skill> ...] | combos [unit] | husks."""
+        if not self._lookup_bypass and name in ("threats", "combos"):
+            return self._lookup(name, *args)
         unit = (args[0] if args else (self.cur or {}).get("unit") or "") or ""
         if name == "kill_plan":
             if not args:
@@ -9968,6 +10150,104 @@ class Core:
                 parts.append(s)
             if parts:
                 text += "\nENEMY RANGED REACH (rim to rim, the engine's range): " + "; ".join(parts)
+        return text
+
+    def _old_helper(self, name: str, *args: str) -> str:
+        """The helper's answer as the switch off gives it (the game side's, unchanged)."""
+        self._lookup_bypass = True
+        try:
+            return self._helper(name, *args)
+        finally:
+            self._lookup_bypass = False
+
+    def _count_lookup(self, form: str, outcome: str) -> None:
+        self.lookup_calls.setdefault(form, dict.fromkeys(LOOKUP_OUTCOMES, 0))
+        self.lookup_calls[form][outcome] = self.lookup_calls[form].get(outcome, 0) + 1
+
+    def _lookup(self, name: str, *args: str) -> str:
+        """`threats` and `combos` by form (docs/dev/agent_lookups.md), every call counted per form and outcome. The
+        old answers stay exactly as they were, switch on or off: bare `threats`, `threats <enemy unit>`, `combos
+        <unit>`. With the switch on: `threats deck` the enemy's profile by class; `threats <own unit>` the class view
+        of that unit this round, then its old answer; bare `threats` ends with one line naming `threats deck`; bare
+        `combos` the seat's sheet (combos.py), the old answer when there is none. The lookups read the last view the
+        bridge rendered and the `deck enemy` answer: no other game query. An error is counted (trigger_failures, the
+        form's `failed`) and answered as the switch off does."""
+        old_err = re.compile(rf"^{re.escape(name)}: ")
+        if name == "combos":
+            if args:
+                out = self._old_helper(name, *args)
+                self._count_lookup("combos <unit>", "refused" if old_err.match(out) else "answered")
+                return out
+            if self.lookups:
+                mod = _combos_module()
+                try:
+                    text = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
+                except Exception:  # the sheet's module never breaks a reply: counted, the game side's answer instead
+                    self._trigger_failed("combos")
+                    self._count_lookup("combos", "failed")
+                    return self._old_helper(name)
+                if text:
+                    self._count_lookup("combos", "answered")
+                    return str(text)
+            out = self._old_helper(name)
+            self._count_lookup("combos", "refused" if old_err.match(out) else "answered")
+            return out
+        arg = str(args[0]).strip() if args else ""
+        if not arg:
+            out = self._old_helper(name, *args)
+            self._count_lookup("threats", "refused" if old_err.match(out) else "answered")
+            return out + ("\n" + THREATS_DECK_TAIL if self.lookups else "")
+        uid = arg.upper()
+        if arg.lower() == "deck":
+            if not self.lookups:
+                out = self._old_helper(name, *args)
+                self._count_lookup("threats deck", "refused" if old_err.match(out) else "answered")
+                return out
+            return self._threats_deck()
+        own = (self.units_now.get(uid) or {}).get("mine") or (uid.startswith("M") and uid in self.units_now)
+        if not own:
+            out = self._old_helper(name, *args)
+            self._count_lookup("threats <enemy unit>", "refused" if old_err.match(out) else "answered")
+            return out
+        old = self._old_helper(name, uid)
+        if not self.lookups:
+            self._count_lookup("threats <own unit>", "refused" if old_err.match(old) else "answered")
+            return old
+        v = self.view_now
+        threats = _lookup_module("threats")
+        if threats is None or not isinstance(v, dict):
+            self._count_lookup("threats <own unit>", "refused")
+            return old
+        self.lookup_seen.add((v.get("round"), uid))
+        self.hint_pending.pop(("threats_lookup", uid), None)  # no pointer after the call (fix round, drift 2)
+        try:
+            text = threats.unit_text(uid, self._lookup_deck(v, self.cur), v)
+        except Exception:  # the lookup never breaks a reply: counted, the old answer alone
+            self._trigger_failed("threats")
+            self._count_lookup("threats <own unit>", "failed")
+            return old
+        ok = text.startswith("THREATS to ") and "cannot be read" not in text
+        self._count_lookup("threats <own unit>", "answered" if ok else "refused")
+        return text + "\n" + old
+
+    def _threats_deck(self) -> str:
+        """`threats deck` (switch on): the enemy's profile by class from the last view and the `deck enemy` piles."""
+        v = self.view_now
+        threats = _lookup_module("threats")
+        if threats is None:
+            self._count_lookup("threats deck", "refused")
+            return "threats deck: the lookup is not installed here; `deck enemy` lists the enemy's piles"
+        if not isinstance(v, dict):
+            self._count_lookup("threats deck", "refused")
+            return "threats deck: no view has been read yet; call wait first"
+        try:
+            text = threats.profile_text(self._lookup_deck(v, self.cur), v)
+        except Exception:  # the lookup never breaks a reply: counted
+            self._trigger_failed("threats")
+            self._count_lookup("threats deck", "failed")
+            return "threats deck: the lookup failed here; `deck enemy` lists the enemy's piles"
+        ok = text.startswith(threats.PROFILE_HEAD)
+        self._count_lookup("threats deck", "answered" if ok else "refused")
         return text
 
     KP_FOOTER = re.compile(r"^\s*(?:NOT COUNTED in the cumulative kill:|\(each step by reach's checks)")
@@ -10339,6 +10619,11 @@ class Core:
             # which layers ran: the general hints (off only by AGENT_BRIDGE_HINTS_OFF=general) and the per-Seeker layer
             # (round card, handbook notes, per-Seeker hints: off unless AGENT_BRIDGE_STRATEGY=1 / `serve --strategy`)
             "layers": self._layers(),
+            # the lookups (docs/dev/agent_lookups.md): the calls per form this game and the pointer lines shown
+            "lookup_calls": {
+                **{f: dict(c) for f, c in self.lookup_calls.items()},
+                "pointer_shown": self.hint_counts.get("threats_lookup", 0),
+            },
         }
 
     def _layers(self) -> dict:
@@ -10350,11 +10635,17 @@ class Core:
         off = hints_off()
         on = bool(self.strategy) and strategy_of(self.my_seeker) is not None
         return {
-            "general_hints": any(HINTS[n].group == "general" for n in active),
-            "general_hints_off": sorted(n for n, h in HINTS.items() if h.group == "general" and n not in active),
+            "general_hints": any(ALL_HINTS[n].group == "general" for n in active),
+            # (the lookups' pointer is not "off" while the lookups are: it belongs to them)
+            "general_hints_off": sorted(
+                n
+                for n, h in ALL_HINTS.items()
+                if h.group == "general" and n not in active and not (n in LOOKUP_HINTS and not self.lookups)
+            ),
             "seeker_layer": on,
-            "seeker_hints": sorted(n for n in active if HINTS[n].group == "seeker") if on else [],
+            "seeker_hints": sorted(n for n in active if ALL_HINTS[n].group == "seeker") if on else [],
             "hints_off": sorted(off),
+            "lookups": bool(self.lookups),
         }
 
     def stop(self) -> str:

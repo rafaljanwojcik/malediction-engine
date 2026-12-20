@@ -55,6 +55,11 @@ SERVER_FILES = (
     "scripts/agent_bridge/http_adapter.py",
     "scripts/agent_bridge/mirror.py",
     "scripts/agent_bridge/two_seats.py",
+    # the lookups (docs/dev/agent_lookups.md; core loads them when the switch is on): threats.py reads
+    # data/card_database.json and data/skill_taxonomy.json (below), combos.py its COMBOS.json and the card database
+    "scripts/agent_bridge/threats.py",
+    "scripts/agent_bridge/combos.py",
+    "scripts/agent_bridge/COMBOS.json",
     # the mirror's host (build_lua.MIRROR_EXTRA) and the harness's bridge chunk
     "scripts/agent_bridge/mirror_host.lua",
     "scripts/agent_bridge/bridge.lua",

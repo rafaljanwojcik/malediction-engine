@@ -110,7 +110,8 @@ COMBOS = {
         'Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, '
         "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.",
         "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "
-        "one of them: Dilemma of Fate's heal (3), Somber Surrender (3, swift: hurt one ally, heal another).",
+        "one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if "
+        "the opponent chooses its heal (an opponent chooses its effect).",
         "Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both "
         "defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's "
         "owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.",

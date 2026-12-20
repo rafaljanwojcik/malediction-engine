@@ -164,6 +164,9 @@ def serve(args) -> int:
         os.environ["AGENT_BRIDGE_STRATEGY"] = "1"
     if getattr(args, "hints_off", None):
         os.environ["AGENT_BRIDGE_HINTS_OFF"] = str(args.hints_off)
+    if getattr(args, "lookups", False):
+        # the lookups ON for this host (core.lookups_on; docs/dev/agent_lookups.md; off by default)
+        os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
     two = args.two_seats or args.me == "both"
     if two:
         if args.no_game:
@@ -343,6 +346,9 @@ def main(argv=None) -> int:
     # the hints' run-time switch (docs/dev/agent_hints.md): names or the words general / seeker, comma separated (the
     # same as AGENT_BRIDGE_HINTS_OFF). Not in the help text.
     s.add_argument("--hints-off", default=None, help=argparse.SUPPRESS)
+    # the lookups' switch (`threats` by effect class, `combos` sheets, the pointer; the same as AGENT_BRIDGE_LOOKUPS=1;
+    # off by default). Not in the help text.
+    s.add_argument("--lookups", action="store_true", help=argparse.SUPPRESS)
     o = sub.add_parser("orders")
     o.add_argument("text", nargs="*")
     for h in ("threats", "odds", "combos", "husks", "kill-plan"):

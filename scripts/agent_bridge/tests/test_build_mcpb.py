@@ -54,6 +54,12 @@ class Files(unittest.TestCase):
             "lua/agent_view.lua",
             "docs/reference/game_rules.md",
             "data/card_database.json",
+            # the lookups (docs/dev/agent_lookups.md): threats.py reads card_database.json and skill_taxonomy.json,
+            # combos.py COMBOS.json and card_database.json
+            "scripts/agent_bridge/threats.py",
+            "scripts/agent_bridge/combos.py",
+            "scripts/agent_bridge/COMBOS.json",
+            "data/skill_taxonomy.json",
         ):
             self.assertIn(need, self.names, need)
 
@@ -67,7 +73,14 @@ class Files(unittest.TestCase):
         for name in sorted(shipped):
             text = (HERE / f"{name}.py").read_text(encoding="utf-8")
             for other in local - shipped:
-                for form in (f"import {other}\n", f"from {other} import", f"import {other} as"):
+                # (the lazy forms too: core loads the lookups' modules with _lookup_module / importlib)
+                for form in (
+                    f"import {other}\n",
+                    f"from {other} import",
+                    f"import {other} as",
+                    f'_lookup_module("{other}")',
+                    f'import_module("{other}")',
+                ):
                     self.assertNotIn(form, text, f"{name}.py imports {other}.py, which the bundle does not hold")
 
     def test_nothing_forbidden(self):
@@ -187,6 +200,59 @@ class Bundle(unittest.TestCase):
         self.assertEqual(got[1]["result"]["serverInfo"]["name"], "malediction-agent-bridge", r.stderr[-500:])
         self.assertEqual([t["name"] for t in got[2]["result"]["tools"]], B.server_tool_names())
         self.assertIn("Rule sections", got[3]["result"]["content"][0]["text"])
+
+    def test_the_lookups_answer_from_the_bundle_alone(self):
+        """The switch on, the lookups load from the staged bundle (never the repository) and answer what they answer
+        in the repository: `threats`, `threats <unit>`, `combos`, the handbook's lookups section. The input is a real
+        recorded view and its `deck enemy` answer (tests/fixtures/strategy_real.json.xz, case "low")."""
+        import lzma
+
+        case = json.loads(lzma.decompress((HERE / "tests" / "fixtures" / "strategy_real.json.xz").read_bytes()))["low"]
+        script = (
+            "import json, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import core, threats, combos\n"
+            "from adapter import GameAdapter\n"
+            "case = json.loads(sys.stdin.read())\n"
+            "class A(GameAdapter):\n"
+            "    def start(self): pass\n"
+            "    def stop(self): pass\n"
+            "    def decision(self, timeout_s=50.0): return {'status': 'waiting'}\n"
+            "    def answer(self, *a, **k): return {}\n"
+            "    def view(self, active=None, full=False): return case['view']\n"
+            "    def query(self, op, **kw):\n"
+            "        return case['deck_enemy'] if op == 'deck' else {'text': 'GAME SIDE ' + op}\n"
+            "c = core.Core(A())\n"
+            "c._view_lines(case['view'])\n"
+            "print(json.dumps({'files': [threats.__file__, combos.__file__, core.__file__],\n"
+            "    'on': c.lookups, 'threats': c.helper('threats', 'deck'), 'unit': c.helper('threats', 'M4'),\n"
+            "    'combos': c.helper('combos'), 'handbook': core.lookups_help() in core.handbook_text('griza')}))\n"
+        )
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        env["AGENT_BRIDGE_LOOKUPS"] = "1"
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", script, str(self.staging / "scripts" / "agent_bridge")],
+            input=json.dumps(case),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=self.dir,
+            env=env,
+            timeout=120,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        for f in got["files"]:
+            self.assertTrue(Path(f).resolve().is_relative_to(self.staging.resolve()), f)
+        self.assertTrue(got["on"])
+        self.assertTrue(got["handbook"])
+        import combos
+        import threats
+
+        self.assertEqual(got["threats"], threats.profile_text(case["deck_enemy"], case["view"]))
+        self.assertEqual(got["unit"], threats.unit_text("M4", case["deck_enemy"], case["view"]) + "\nGAME SIDE threats")
+        self.assertEqual(got["combos"], combos.sheet("griza") or "GAME SIDE combos")
+        self.assertIn("damage without a roll", got["threats"])
 
     def test_the_bundle_knows_it_is_the_extension(self):
         self.assertTrue(MP.is_extension(self.staging))
