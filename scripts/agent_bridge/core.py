@@ -1129,8 +1129,9 @@ def lookups_help() -> str:
     return (
         f"\n\n{LOOKUPS_HELP_HEAD}\n"
         "- `threats` and `threats <enemy unit>` answer as above. Added while the lookups are on:\n"
-        "- `threats deck`: what the enemy's cards can still do, by effect (removal, damage without a roll, forced "
-        "movement, extra attacks and refreshes, cancelled spells, reach, healing, cards coming back), with the copies "
+        "- `threats deck`: what the enemy's cards can still do, by effect (removal without damage, damage without a "
+        "roll, forced movement, exhausting a unit, extra attacks and refreshes, cancels a spell, reach after a move, "
+        "healing, cards coming back), with the copies "
         "still possible and each card's echo cost. Public only: its printed list less what is on the table and in its "
         "face-up piles; never its hand.\n"
         "- `threats <your unit>`: what could punish that unit this round (what the enemy can pay for now, its own "

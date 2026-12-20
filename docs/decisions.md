@@ -17,6 +17,23 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Essence Burst deals the spell's printed cost.** Owner, 2026-12-20 ("printed"). Not the echo or health
+  actually paid after a reduction or Soul Sacrifice. Already the engine's behaviour.
+- **Soul Sacrifice needs health above the cost.** Owner, 2026-12-20. Griza cannot pay a cost that would defeat
+  her. Already the engine's behaviour.
+- **Resistance and Shielded reduce damage a unit "suffers", unless the effect says otherwise.** Owner,
+  2026-12-20. "Suffers N damage" (Dire, Death Throes, Hazardous terrain) is damage dealt to the unit. Already
+  the engine's behaviour: all three go through `Combat.apply_damage`, and only a Relentless dealer skips the
+  reductions. Shielded still needs the unit refreshed, so it does not meet damage at the unit's own activation
+  start.
+- **The connector's lookups follow the engine, not a separate reading.** Owner, 2026-12-20. Whether Griza's own
+  defeat gives a Last Wail action (it does: `_last_wail_spirit` in `lua/effects/legacies.lua` asks only for an
+  owned Spirit), and which allied absorbs meet damage without a roll (Protection, Martyr's Vexillum, Guardian's
+  Aegis), are stated in the `combos` sheet and the `threats` answers as the engine has them; a test reads the
+  Lua so the sheet cannot drift.
+- **Effect classes in `threats`.** Owner, 2026-12-20 ("yes to all"). Counterattack and Riposte are extra
+  attacks; Spell Immunity and Speak no Evil count as cancelling a spell; exhausting an enemy unit is its own
+  class. Entrap the Mind is forced movement only: by its text the unit never leaves the table.
 - **Phasing does not prevent a critical graze.** Owner, 2026-12-19. Phasing says "Whenever a graze is scored
   against this unit, it prevents the damage"; a natural 1 scores a critical graze, a different result (as in the
   Riposte ruling of 2026-11-17), and its 1 damage goes through. The FAQ has no entry.

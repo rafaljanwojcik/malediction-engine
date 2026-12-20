@@ -295,7 +295,17 @@ REAL_STATES = json.loads(
 
 # Every class's tag count over the whole database (data/card_database.json, 246 cards). A changed pattern moves a
 # count: read the review (THREATS_REVIEW) in both directions, then update this.
-COUNTS = {"removal": 2, "no_roll": 29, "forced": 12, "extra": 38, "cancel": 5, "reach": 48, "heal": 25, "recover": 11}
+COUNTS = {
+    "removal": 2,
+    "no_roll": 29,
+    "forced": 13,
+    "exhaust": 3,
+    "extra": 43,
+    "cancel": 10,
+    "reach": 48,
+    "heal": 25,
+    "recover": 11,
+}
 
 # Read against the printed text, both directions (the tag review). (card, class, tagged?)
 KNOWN = [
@@ -387,6 +397,21 @@ KNOWN = [
     ("Neutralizing Ward", "cancel", True),
     ("Striga Hunter", "cancel", True),  # Spellbreaker
     ("Ark of Lamentation", "cancel", False),
+    # owner's rulings 2026-12-20, by printed effect text
+    ("Armored Revenant", "extra", True),  # Cleave ("it may perform a free melee attack"), with Counterattack
+    ("Warden's Lancer", "extra", True),  # Riposte only: "it may retaliate after the damage resolves"
+    ("Brighthold Custodian", "extra", True),  # Riposte
+    ("Speak no Evil", "cancel", True),  # "spells cannot be played"
+    ("Spelleater Mask", "cancel", True),  # Spell Immunity: "it may ignore that spell"
+    ("Gateway Guardian", "cancel", True),  # Spell Immunity
+    ("Entrap the Mind", "forced", True),  # the caster controls your unit and moves it
+    ("Entrap the Mind", "removal", False),  # control comes back to its owner: nothing leaves the table
+    ("Dark Bindings", "exhaust", True),  # "Exhaust a basic enemy"
+    ("Twisted Charity", "exhaust", True),  # "If it recovered 5 or more health this way, exhaust that unit"
+    ("Reckless Researcher", "exhaust", True),  # Overwhelm: "exhaust the defender"
+    ("Choice of Malady", "exhaust", False),  # "Its owner may exhaust that enemy": the side it hits chooses
+    ("Mind Harvest", "exhaust", False),  # a unit from your hand deployed exhausted: none on the table loses a turn
+    ("Brighthold Custodian", "exhaust", False),  # Distract exhausts itself
 ]
 
 
@@ -602,6 +627,20 @@ class TestProfile(unittest.TestCase):
         self.assertNotIn("Twinblades Skirmisher x", t)  # 3 printed, 2 on the table, 1 banished
         self.assertIn("damage without a roll", t.splitlines()[-1])  # in the "none" line
 
+    def test_a_class_in_play_only_says_it_once(self):
+        """Nothing of its deck left in a class: the count says "in play only" and the units follow with no second
+        "in play:" (M38)."""
+        c = copy.deepcopy(REAL["low"])
+        for x in c["deck_enemy"]["cards"]:
+            x["left"] = 0
+        c["deck_enemy"]["reuse"] = []
+        t = T.profile_text(c["deck_enemy"], c["view"])
+        line = next(ln for ln in t.splitlines() if ln.startswith("- extra attacks and refreshes"))
+        self.assertTrue(
+            line.startswith("- extra attacks and refreshes (in play only): E4 Spellbound Bahig'udjin"), line
+        )
+        self.assertNotIn("in play:", line)
+
     def test_every_recorded_enemy_deck(self):
         """Eight Seekers' decks (the recorded two-seat games) with their printed lists: the reply stays within the
         bound and names only cards of that list, units on the table or Legacy skills."""
@@ -625,6 +664,27 @@ class TestProfile(unittest.TestCase):
             t = T.profile_text(standard_answer(key, {"units": []}), {"units": []})
             self.assertLessEqual(len(t), 1800, key)
             self.assertNotIn("cannot be counted", t, key)
+
+    def test_every_standard_deck_with_its_units_on_the_table(self):
+        """The bound with the new class (owner, 2026-12-20): every deck of decks.py, its list still to come and every
+        unit of its list on the table at once (each class names more sources in play than any real game)."""
+        for key, printed in decks.TAGS["decks"].items():
+            db = T._db()
+            units = [
+                {"id": f"E{i}", "card": n, "hp": 5, "max_hp": 8, "mine": False, "exhausted": False, "x": 0, "z": 0}
+                for i, n in enumerate(sorted(printed), 1)
+                if (db.get(n) or {}).get("card_type") in ("unit", "seeker")
+            ]
+            for u in units:
+                u["skills"] = ", ".join(
+                    f"{s['name']} {s['level']}" if s.get("level") else s["name"]
+                    for s in db[u["card"]].get("skills") or []
+                )
+            v = {"units": units, "opp": {"echo": 9, "hand_size": 5}}
+            t = T.profile_text(standard_answer(key, v), v)
+            self.assertLessEqual(len(t), 1800, (key, len(t)))
+            # the new class has its line, or is named among the classes with nothing
+            self.assertIn(T.LABEL["exhaust"], t, key)
 
     @unittest.skipUnless(GAMES.is_dir(), "the recorded games are local data")
     def test_the_bound_on_every_recorded_answer(self):
@@ -911,11 +971,16 @@ class TestThisRoundRules(unittest.TestCase):
         with_row(c["view"], "M4", carrier=True, hp=3, skills="Jinx, Shielded 2", exhausted=False)
         f = T.unit_facts("M4", c["deck_enemy"], c["view"])
         self.assertEqual(f["defences"]["shielded"], 2)
-        self.assertNotIn("Twin Flames", sources_of(f, "no_roll", "lethal"))
+        # a spell may come after the unit has activated, when Shielded is down (fix round 2026-12-20, F2): still
+        # lethal, with the words that say it survives only while refreshed
+        twin = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Twin Flames")
+        self.assertEqual(twin.get("shield_only"), 2)
+        self.assertNotIn("Twin Flames", sources_of(f, "no_roll", "short"))
         with_row(c["view"], "M4", exhausted=True)
         f = T.unit_facts("M4", c["deck_enemy"], c["view"])
         self.assertEqual(f["defences"]["shielded"], 0)
-        self.assertIn("Twin Flames", sources_of(f, "no_roll", "lethal"))
+        twin = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Twin Flames")
+        self.assertIsNone(twin.get("shield_only"))
 
     def test_persist_only_while_refreshed(self):
         c = copy.deepcopy(REAL["low"])
@@ -963,7 +1028,7 @@ class TestThisRoundRules(unittest.TestCase):
         own["engaged_with"] = [boar["id"]]
         f = T.unit_facts(own["id"], deck, v)
         nr = f["facts"]["no_roll"]
-        dire = [s for s in nr["short"] + nr["lethal"] + nr["open"] if s.get("unit") == boar["id"]]
+        dire = [s for s in nr["short"] + nr["lethal"] if s.get("unit") == boar["id"]]
         self.assertEqual(len(dire), 1)
         # judged and shown by its own sentence, not the Death Throes sentence before it
         self.assertEqual(
@@ -1006,6 +1071,489 @@ class TestThisRoundRules(unittest.TestCase):
         dep = {s["card"]: s["why"] for s in f["facts"]["no_roll"]["depends"]}
         self.assertEqual(dep.get("Retribution"), "only if this unit attacks")
         self.assertNotIn("Retribution", sources_of(f, "no_roll", "now"))
+
+
+def add_row(v: dict, **kw) -> dict:
+    row = {"mine": True, "exhausted": False, "traits": ["basic", "melee"], "skills": "", "x": 0, "z": 0}
+    row.update(kw)
+    v["units"].append(row)
+    return row
+
+
+def no_roll_line(t: str) -> str:
+    return next(ln for ln in t.splitlines() if ln.startswith("- damage without a roll"))
+
+
+class TestSuffersDamage(unittest.TestCase):
+    """Owner's ruling 2026-12-20: Resistance and Shielded reduce "suffers N damage" (Dire, Death Throes, Hazardous) as
+    they reduce "deal N", unless the effect's own text says otherwise. As the engine does: every such damage goes
+    through Combat.apply_damage, whose pipeline runs the reduction handlers (effects/templates.lua) whatever the
+    source; Shielded only while the unit is refreshed, and a unit is exhausted when its activation starts, so damage on
+    its own activation start (Dire, Noxious Fumes) or as it enters terrain meets no Shielded."""
+
+    def dire_state(self, skills: str, hp: int, exhausted: bool = False) -> tuple:
+        c = copy.deepcopy(REAL["low"])
+        add_row(
+            c["view"],
+            id="E9",
+            card="Bloodfeast Raptor",
+            hp=8,
+            max_hp=8,
+            mine=False,
+            skills="Dire 3",
+            engaged_with=["M4"],
+        )
+        with_row(c["view"], "M4", skills=skills, hp=hp, engaged_with=["E2", "E9"], exhausted=exhausted)
+        return c["deck_enemy"], c["view"]
+
+    def test_resistance_reduces_dire(self):
+        deck, v = self.dire_state("Jinx, Resistance 1", 3)
+        f = T.unit_facts("M4", deck, v)
+        dire = next(s for s in f["facts"]["no_roll"]["short"] if s.get("unit") == "E9")
+        self.assertEqual(dire["effective"], 2)
+        t = T.unit_text("M4", deck, v)
+        self.assertNotIn("not settled by the text", t)
+        self.assertIn("E9 Bloodfeast Raptor (3 -1 its own reduction = 2)", t)
+        deck, v = self.dire_state("Jinx, Resistance 1", 2)
+        self.assertIn("E9", [s.get("unit") for s in T.unit_facts("M4", deck, v)["facts"]["no_roll"]["lethal"]])
+
+    def test_shielded_never_meets_damage_on_its_own_activation_start(self):
+        deck, v = self.dire_state("Jinx, Shielded 2", 3, exhausted=False)
+        f = T.unit_facts("M4", deck, v)
+        self.assertEqual(f["defences"]["shielded"], 2)
+        self.assertIn("E9", [s.get("unit") for s in f["facts"]["no_roll"]["lethal"]], "Dire 3 on hp 3: no Shielded")
+        dire = next(s for s in f["facts"]["no_roll"]["lethal"] if s.get("unit") == "E9")
+        self.assertIsNone(dire.get("shield_only"), "its own activation start: Shielded never holds")
+        # a spell: Shielded takes 2 off only while the unit stays refreshed, and the enemy may cast it after the unit
+        # has activated (fix round 2026-12-20, F2): Twin Flames 2 +1 raised = 3 is lethal, and says so
+        twin = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Twin Flames")
+        self.assertEqual(twin["effective"], 3)
+        self.assertEqual(twin["shield_only"], 2)
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertTrue(line.startswith("- damage without a roll: could defeat it alone this round: "), line)
+        self.assertIn("Twin Flames x3 [2 echo] (2 +1 raised = 3; survives only while refreshed (Shielded 2))", line)
+        self.assertNotIn("each less than its health: Twin Flames", line)
+        self.assertNotIn("its own reduction", line)
+
+    def test_a_varying_amount_lethal_but_for_shielded_says_so(self):
+        """Liastrum Decimation, X at most the echo 2, +1 raised = 3, on hp 3 with Shielded 2 refreshed: lethal, and it
+        survives only while refreshed (F2, the bound's own branch)."""
+        deck, v = self.dire_state("Jinx, Shielded 2", 3, exhausted=False)
+        v["opp"]["echo"] = 2
+        deck["cards"].append({"card": "Liastrum Decimation", "n": 1, "left": 1, "cost": "X"})
+        f = T.unit_facts("M4", deck, v)
+        dec = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Liastrum Decimation")
+        self.assertEqual(dec["shield_only"], 2)
+        self.assertIn(
+            "Liastrum Decimation [X echo] (the amount varies: at most 2, X is the echo it pays; survives only while "
+            "refreshed "
+            "(Shielded 2))",
+            T.unit_text("M4", deck, v),
+        )
+
+    def test_shielded_is_never_shown_on_damage_at_its_own_activation_start(self):
+        """Dire 3 on a refreshed Shielded 2 unit at hp 4: less than its health, shown with no reduction (M37)."""
+        deck, v = self.dire_state("Jinx, Shielded 2", 4, exhausted=False)
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertIn("E9 Bloodfeast Raptor (3)", line)
+        self.assertNotIn("E9 Bloodfeast Raptor (3 -2 its own reduction", line)
+
+    def test_entering_terrain_meets_no_shielded(self):
+        """Hazardous on entering alone (its own move): Resistance only (M30; the printed Hazardous text also says
+        "starting their activation", so "entering" needs its own test)."""
+        d = {"resistance": 1, "shielded": 2}
+        self.assertEqual(T.reduction({"text": "non-flying units entering this terrain suffer 3 damage"}, d), 1)
+
+    def test_the_reduction_rule_by_text(self):
+        d = {"resistance": 1, "shielded": 2}
+        dire = T.skill_text("Dire", 3)
+        throes = T.skill_text("Death Throes", 3)
+        hazard = T.skill_text("Hazardous", 3)
+        self.assertIn("activates", dire)
+        self.assertEqual(T.reduction({"text": dire}, d), 1)  # its own activation start: exhausted
+        self.assertEqual(T.reduction({"text": hazard}, d), 1)  # starting its activation, or entering
+        self.assertEqual(T.reduction({"text": throes}, d), 3)  # another unit's defeat: Shielded if refreshed
+        self.assertEqual(T.reduction({"text": "Deal 5 damage to a unit"}, d), 3)
+        # the effect's own text says otherwise; a Relentless dealer (lua/combat.lua Combat.is_relentless)
+        self.assertEqual(T.reduction({"text": "Deal 3 damage to a unit. That damage cannot be reduced"}, d), 0)
+        self.assertEqual(T.reduction({"text": dire, "relentless": True}, d), 0)
+
+    def test_a_relentless_unit_on_the_table(self):
+        deck, v = self.dire_state("Jinx, Resistance 1", 3)
+        with_row(v, "E9", skills="Dire 3, Relentless")
+        f = T.unit_facts("M4", deck, v)
+        self.assertIn("E9", [s.get("unit") for s in f["facts"]["no_roll"]["lethal"]])
+
+
+class TestAlliedAbsorbs(unittest.TestCase):
+    """Owner's ruling 2026-12-20: allied absorbs count in the no-roll verdicts wherever the engine applies them.
+    Protection (templates.lua _create_protection_handler) and Martyr's Vexillum (legacies.lua) answer every damage
+    applied with a continuation channel (Combat.apply_damage's 4-argument form: spells, skills, Dire, Death Throes on
+    an async defeat, Hazardous on the unit's own move); the Guardian's Aegis area Resistance is a reduction handler and
+    meets every damage. The view carries no base sizes, line of effect or Protection uses, so the range is stated as a
+    condition and the verdict stays "could defeat it", with "unless" and the ally named."""
+
+    def lethal_state(self, hp: int = 2) -> tuple:
+        c = copy.deepcopy(REAL["low"])  # Twin Flames 2 +1 raised = 3 on M4
+        with_row(c["view"], "M4", hp=hp)
+        return c["deck_enemy"], c["view"]
+
+    def test_protection_is_named_with_its_condition(self):
+        deck, v = self.lethal_state()
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=6, max_hp=12, skills="Protection 1, Resistance 1")
+        t = T.unit_text("M4", deck, v)
+        line = no_roll_line(t)
+        self.assertIn("could defeat it alone this round: ", line)
+        self.assertIn("Twin Flames x3 [2 echo] (2 +1 raised = 3)", line)
+        self.assertIn("unless absorbed: M9 Protection 1 (if within 1 inch of it, with an absorb left)", line)
+        self.assertLessEqual(len(t), 1800)
+
+    def test_an_absorber_too_weak_to_save_it_is_not_named(self):
+        deck, v = self.lethal_state()
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=1, max_hp=12, skills="Protection 1")
+        self.assertNotIn("unless absorbed", T.unit_text("M4", deck, v))  # 3: 1 absorbed, 2 still reach hp 2
+
+    def test_martyrs_vexillum_by_its_printed_range(self):
+        deck, v = self.lethal_state()
+        add_row(v, id="M9", card="Disgraced Kinship", hp=5, max_hp=10, skills="Onslaught", att=["Martyr's Vexillum"])
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertIn("M9 Martyr's Vexillum (if within 3 inches of it)", line)
+
+    def test_an_area_resistance_is_subtracted_with_its_condition(self):
+        deck, v = self.lethal_state(hp=3)
+        add_row(v, id="M9", card="Spellbound Gargoyle", hp=8, max_hp=8, skills="Resistance 1", att=["Guardian's Aegis"])
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertIn("Twin Flames x3 [2 echo] (2 +1 raised = 3)", line)
+        self.assertTrue(line.endswith("; 1 less if within 1 inch of M9 (Guardian's Aegis: area Resistance 1)"), line)
+        # Unmake's 10 less 1 still reaches 3: the area saves it from the others only
+        deck["cards"].append({"card": "Unmake", "n": 1, "left": 1, "cost": 5})
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertIn("Unmake [5 echo] (10 +1 raised = 11)", line)
+        # the shorter side is named, never the lethal list again (fix round 2026-12-20, F1)
+        self.assertIn(
+            "1 less if within 1 inch of M9 (Guardian's Aegis: area Resistance 1), not enough for: Unmake", line
+        )
+
+    def test_an_area_save_counts_the_units_own_reduction(self):
+        """Resistance 1, hp 5, Ymirian Rage 5 +1 raised = 6: 5 reaches 5, so lethal; with the Aegis 6 -1 -1 = 4, so
+        saved. Leaving out the unit's own Resistance (6 -1 = 5) would name no area (M42)."""
+        deck, v = self.lethal_state(hp=5)
+        with_row(v, "M4", skills="Jinx, Resistance 1")
+        deck["cards"].append({"card": "Ymirian Rage", "n": 1, "left": 1, "cost": 3})  # "Deal 5 damage to a unit"
+        add_row(v, id="M9", card="Spellbound Gargoyle", hp=8, max_hp=8, skills="Resistance 1", att=["Guardian's Aegis"])
+        f = T.unit_facts("M4", deck, v)
+        rage = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Ymirian Rage")
+        self.assertEqual([a["unit"] for a in rage["area_saves"]], ["M9"])
+        self.assertIn("1 less if within 1 inch of M9", no_roll_line(T.unit_text("M4", deck, v)))
+
+    def test_no_area_save_for_damage_that_cannot_be_reduced(self):
+        """A source whose own text says the damage cannot be reduced: no area Resistance named (M43)."""
+        _deck, v = self.lethal_state(hp=5)
+        add_row(v, id="M9", card="Spellbound Gargoyle", hp=8, max_hp=8, skills="Resistance 1", att=["Guardian's Aegis"])
+        row = T.own_row("M4", v)
+        s = {"card": "X", "kind": "deck", "raw": 5, "text": "Deal 5 damage to a unit. That damage cannot be reduced"}
+        T._absorbed([s], row, v, T.defences(row), 5)
+        self.assertEqual(s["area_saves"], [])
+        self.assertEqual(T._absorb_words([s]), [])
+
+    def test_the_spell_raise_counts_in_the_absorb(self):
+        """Liastrum Decimation, X at most the echo 5, +1 raised: 6 on hp 2. An absorber at hp 4 leaves 2, which still
+        reaches 2, so it is not named; without the raise it would be (M34)."""
+        deck, v = self.lethal_state(hp=2)
+        v["opp"]["echo"] = 5
+        deck["cards"].append({"card": "Liastrum Decimation", "n": 1, "left": 1, "cost": "X"})
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=4, max_hp=12, skills="Protection 1")
+        f = T.unit_facts("M4", deck, v)
+        dec = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Liastrum Decimation")
+        self.assertEqual(dec["raw"], 6)
+        self.assertEqual(dec["saved_by"], [])
+        with_row(v, "M9", hp=5)  # 6 -5 = 1 < 2: this one saves it
+        dec = next(
+            s for s in T.unit_facts("M4", deck, v)["facts"]["no_roll"]["lethal"] if s["card"] == "Liastrum Decimation"
+        )
+        self.assertEqual([a["unit"] for a in dec["saved_by"]], ["M9"])
+
+    def test_a_defeated_ally_absorbs_nothing(self):
+        """An ally at hp 0 in the view: never named (M35). A Protection at hp 0 could never save by the arithmetic alone
+        (it absorbs up to its health), so the case that needs the check is an area Resistance: Twin Flames 3 on hp 3,
+        which a live Aegis bearer would bring to 2."""
+        deck, v = self.lethal_state(hp=3)
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=0, max_hp=12, skills="Protection 1")
+        add_row(
+            v, id="M10", card="Spellbound Gargoyle", hp=0, max_hp=8, skills="Resistance 1", att=["Guardian's Aegis"]
+        )
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertNotIn("unless absorbed", line)
+        self.assertNotIn("less if within", line)
+        with_row(v, "M10", hp=8)  # alive: named
+        self.assertIn("1 less if within 1 inch of M10", no_roll_line(T.unit_text("M4", deck, v)))
+
+    def test_the_absorb_is_taken_before_the_units_own_reduction(self):
+        """FAQ p34 and templates.lua (`unreduced = payload.amount + target_reduction`, the absorb taken from it): the
+        absorb comes off the figure BEFORE the target's own reductions. Resistance 1, hp 4, Ymirian Rage 5 +1 raised = 6
+        (5 after Resistance: lethal), an absorber at hp 1: 6 -1 -1 = 4 still reaches 4, so it is not named. Taking the
+        absorb off the reduced 5 would give 3 and name an ally that does not save it (M44, the costly direction)."""
+        deck, v = self.lethal_state(hp=4)
+        with_row(v, "M4", skills="Jinx, Resistance 1")
+        deck["cards"].append({"card": "Ymirian Rage", "n": 1, "left": 1, "cost": 3})
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=1, max_hp=12, skills="Protection 1")
+        f = T.unit_facts("M4", deck, v)
+        rage = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Ymirian Rage")
+        self.assertEqual(rage["raw"], 6)
+        self.assertEqual(rage["saved_by"], [])
+        self.assertNotIn("unless absorbed", T.unit_text("M4", deck, v))
+        with_row(v, "M9", hp=2)  # 6 -2 -1 = 3 < 4: this one saves it
+        rage = next(s for s in T.unit_facts("M4", deck, v)["facts"]["no_roll"]["lethal"] if s["card"] == "Ymirian Rage")
+        self.assertEqual([a["unit"] for a in rage["saved_by"]], ["M9"])
+
+    def test_an_absorb_that_saves_only_with_shielded_is_not_named(self):
+        """Twin Flames 3 on hp 2, Shielded 2 refreshed, an absorber at hp 1: 3 -1 = 2 still reaches 2 once Shielded is
+        down, so it is not named (fix round 2026-12-20, F2: a save never rests on Shielded)."""
+        deck, v = self.lethal_state(hp=2)
+        with_row(v, "M4", skills="Jinx, Shielded 2", exhausted=False)
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=1, max_hp=12, skills="Protection 1")
+        f = T.unit_facts("M4", deck, v)
+        twin = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Twin Flames")
+        self.assertEqual(twin["shield_only"], 2)
+        self.assertEqual(twin["saved_by"], [])
+
+    def test_a_long_lethal_list_keeps_its_verdict_and_counts_the_rest(self):
+        """Five sources that could defeat a unit at hp 1: four named after the verdict, the fifth counted (F1)."""
+        deck, v = self.lethal_state(hp=1)
+        for card, cost in (("Unmake", 5), ("Ymirian Rage", 3), ("Liastrum Decimation", "X")):
+            deck["cards"].append({"card": card, "n": 1, "left": 1, "cost": cost})
+        f = T.unit_facts("M4", deck, v)
+        names = [s["card"] for s in f["facts"]["no_roll"]["lethal"]]
+        self.assertEqual(len(names), 5, names)
+        line = no_roll_line(T._unit_render(f, deck, v, T.UNIT_STEPS[0]))
+        self.assertTrue(line.startswith("- damage without a roll: could defeat it alone this round: "), line)
+        self.assertIn("; +1 more (1 copy)", line)
+        self.assertEqual(sum(1 for n in names if n in line), 4, line)
+
+    def test_absorbers_are_capped_and_the_lethal_list_is_never_repeated(self):
+        """Four allies that each save the unit from all but Unmake: the shorter side once, "the same" after it, three
+        named and the rest counted (fix round 2026-12-20, F1)."""
+        deck, v = self.lethal_state(hp=2)
+        deck["cards"].append({"card": "Unmake", "n": 1, "left": 1, "cost": 5})
+        for i in range(4):
+            add_row(v, id=f"M{9 + i}", card="Akhenzan Shieldmage", hp=6, max_hp=12, skills="Protection 1")
+        line = no_roll_line(T.unit_text("M4", deck, v))
+        self.assertIn(
+            "unless absorbed: M9 Protection 1 (if within 1 inch of it, with an absorb left, not enough for: Unmake), "
+            "M10 Protection 1 (if within 1 inch of it, with an absorb left, the same), "
+            "M11 Protection 1 (if within 1 inch of it, with an absorb left, the same), +1 more",
+            line,
+        )
+        self.assertEqual(line.count("Twin Flames"), 1, line)
+
+    def test_every_deck_in_the_worst_case_state_stays_within_the_bound(self):
+        """Every deck of decks.py as the enemy's list, every copy left, echo 12, against a unit at hp 2 with Resistance
+        1 and none, one or two Protection allies (the first with Martyr's Vexillum and Guardian's Aegis): within 1800,
+        and the verdict first on the line whenever a source could defeat it (fix round 2026-12-20, F1)."""
+        db = T._db()
+        states = []
+        for key, printed in decks.TAGS["decks"].items():
+            for n_prot in (0, 1, 2):
+                c = copy.deepcopy(REAL["low"])
+                v = c["view"]
+                deck = dict(c["deck_enemy"])
+                deck["cards"] = [
+                    {"card": n, "n": k, "left": k, "cost": db[n].get("echo_cost")}
+                    for n, k in printed.items()
+                    if n in db
+                ]
+                with_row(v, "M4", hp=2, skills="Jinx, Resistance 1")
+                v["opp"]["echo"] = 12
+                for i in range(n_prot):
+                    add_row(
+                        v,
+                        id=f"M{9 + i}",
+                        card="Gateway Guardian",
+                        hp=3 + 3 * i,
+                        max_hp=12,
+                        traits=["elite"],
+                        skills="Protection 2, Resistance 1",
+                        att=["Martyr's Vexillum", "Guardian's Aegis"] if i == 0 else [],
+                    )
+                states.append((key, n_prot, deck, v))
+        for key, n_prot, deck, v in states:
+            t = T.unit_text("M4", deck, v)
+            self.assertLessEqual(len(t), 1800, (key, n_prot, len(t)))
+            if T.unit_facts("M4", deck, v)["facts"].get("no_roll", {}).get("lethal"):
+                self.assertTrue(
+                    no_roll_line(t).startswith("- damage without a roll: could defeat it alone this round: "),
+                    (key, n_prot),
+                )
+        # the last step, the floor the reply falls back to, keeps a wide margin (measured: 1,326 at most)
+        for key, n_prot, deck, v in states:
+            f = T.unit_facts("M4", deck, v)
+            self.assertLessEqual(len(T._unit_render(f, deck, v, T.UNIT_STEPS[-1])), 1500, (key, n_prot))
+
+    def test_every_deck_with_its_units_on_the_table_stays_within_the_bound(self):
+        """Every unit of a deck's list on the table at once beside its list still to come (more sources in each group
+        than any real game): within 1800 at the last step at worst."""
+        db = T._db()
+        for key, printed in decks.TAGS["decks"].items():
+            c = copy.deepcopy(REAL["low"])
+            v = c["view"]
+            for i, n in enumerate(sorted(printed), 20):
+                if (db.get(n) or {}).get("card_type") in ("unit", "seeker"):
+                    skills = ", ".join(
+                        f"{s['name']} {s['level']}" if s.get("level") else s["name"] for s in db[n].get("skills") or []
+                    )
+                    add_row(v, id=f"E{i}", card=n, hp=5, max_hp=8, mine=False, skills=skills, engaged_with=["M4"])
+            with_row(v, "M4", hp=2, engaged_with=[f"E{i}" for i in range(20, 20 + len(printed))])
+            v["opp"]["echo"] = 12
+            t = T.unit_text("M4", standard_answer(key, v), v)
+            self.assertLessEqual(len(t), 1800, (key, len(t)))
+
+    def test_no_absorb_for_a_relentless_dealer_and_none_from_the_unit_itself(self):
+        deck, v = self.lethal_state()
+        with_row(v, "M4", skills="Jinx, Protection 1")
+        self.assertNotIn("unless absorbed", T.unit_text("M4", deck, v))
+        add_row(v, id="E9", card="Bloodfeast Raptor", hp=8, max_hp=8, mine=False, skills="Dire 3, Relentless")
+        with_row(v, "M4", engaged_with=["E2", "E9"], skills="Jinx")
+        add_row(v, id="M9", card="Akhenzan Shieldmage", hp=6, max_hp=12, skills="Protection 1")
+        f = T.unit_facts("M4", deck, v)
+        dire = next(s for s in f["facts"]["no_roll"]["lethal"] if s.get("unit") == "E9")
+        self.assertEqual(dire.get("saved_by"), [])
+        twin = next(s for s in f["facts"]["no_roll"]["lethal"] if s["card"] == "Twin Flames")
+        self.assertEqual([a["unit"] for a in twin["saved_by"]], ["M9"])
+
+
+class TestExhaustClass(unittest.TestCase):
+    """The new class (owner, 2026-12-20): a card or skill whose printed text exhausts an enemy unit; an exhausted unit
+    loses its activation this round."""
+
+    def test_the_class_is_listed_and_judged_for_a_unit(self):
+        self.assertIn("exhaust", T.LABEL)
+        self.assertIn("exhaust", T.UNIT_CLASSES)
+
+    def test_the_agent_is_shown_every_class_by_its_label(self):
+        """The handbook's lookups section and the MCP tool description (both shown only with the switch on) name every
+        class, in the order and words the replies use (fix round 2026-12-20, F7)."""
+        import mcp_server
+
+        labels = [lab for _k, lab in T.CLASSES]
+        for where, text in (("lookups_help", C.lookups_help()), ("mcp", mcp_server.LOOKUP_DESCRIPTIONS["threats"])):
+            flat = re.sub(r"\s+", " ", text)
+            self.assertIn("(" + ", ".join(labels) + ")", flat, where)
+
+    def test_dark_bindings_takes_a_basic_unit_only(self):
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Dark Bindings", "n": 1, "left": 1, "cost": 2})
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])  # basic, refreshed
+        self.assertIn("Dark Bindings", sources_of(f, "exhaust", "now"))
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])  # Griza: legendary
+        db = next(s for s in f["facts"]["exhaust"]["blocked"] if s["card"] == "Dark Bindings")
+        self.assertEqual(db["why"], "a basic target only")
+        with_row(c["view"], "M4", exhausted=True)
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        db = next(s for s in f["facts"]["exhaust"]["blocked"] if s["card"] == "Dark Bindings")
+        self.assertEqual(db["why"], "it is already exhausted")
+        self.assertIn("- exhausting a unit:", T.unit_text("M4", c["deck_enemy"], c["view"]))
+
+    def test_twisted_charity_needs_five_missing_health(self):
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Twisted Charity", "n": 1, "left": 1, "cost": 3})
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])  # hp 4 of 8: it would recover 4
+        tc = next(s for s in f["facts"]["exhaust"]["blocked"] if s["card"] == "Twisted Charity")
+        self.assertEqual(tc["why"], "it would recover less than 5 health")
+        with_row(c["view"], "M4", hp=3)
+        self.assertIn("Twisted Charity", sources_of(T.unit_facts("M4", c["deck_enemy"], c["view"]), "exhaust", "now"))
+        # "a non-Seeker refreshed unit": the Seeker is out
+        with_row(c["view"], "M2", hp=2)
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])
+        tc = next(s for s in f["facts"]["exhaust"]["blocked"] if s["card"] == "Twisted Charity")
+        self.assertEqual(tc["why"], "a non-Seeker target only")
+
+    def test_overwhelm_depends_on_its_attack_and_the_rank(self):
+        c = copy.deepcopy(REAL["low"])
+        add_row(
+            c["view"],
+            id="E9",
+            card="Reckless Researcher",
+            hp=8,
+            max_hp=8,
+            mine=False,
+            skills="Overwhelm",
+            traits=["elite", "melee+ranged"],
+        )
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])  # basic: of its rank or lower
+        ow = next(s for s in f["facts"]["exhaust"]["depends"] if s.get("unit") == "E9")
+        self.assertEqual(ow["why"], "if its ranged attack targets it")
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])  # legendary
+        ow = next(s for s in f["facts"]["exhaust"]["blocked"] if s.get("unit") == "E9")
+        self.assertEqual(ow["why"], "only a defender of its rank or lower")
+
+    def test_entrap_the_mind_is_forced_movement_and_heavy_does_not_stop_it(self):
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Entrap the Mind", "n": 1, "left": 1, "cost": 6})
+        with_row(c["view"], "M4", skills="Jinx, Heavy")
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        self.assertIn("Entrap the Mind", sources_of(f, "forced", "now"))
+        self.assertIn("Momentum Weaver", sources_of(f, "forced", "blocked"))  # a push: Heavy may ignore it
+
+    def test_a_retaliation_is_only_if_it_is_attacked(self):
+        c = copy.deepcopy(REAL["low"])  # E4: Counterattack, Riposte, engaged with M2
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])
+        dep = {(s.get("unit"), s["why"]) for s in f["facts"]["extra"]["depends"]}
+        self.assertIn(("E4", "only if this unit attacks it and scores a hit"), dep)
+        self.assertIn(("E4", "only if this unit attacks it and scores a graze"), dep)  # Riposte (M23)
+        with_row(c["view"], "E4", exhausted=True)  # it retaliates whether refreshed or exhausted
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])
+        self.assertIn("E4", [s.get("unit") for s in f["facts"]["extra"]["depends"]])
+
+    def test_a_retaliation_from_a_unit_not_on_the_table(self):
+        """Brighthold Custodian still in its deck: it applies once that unit is in play, never "attacks it" as if it
+        stood there (fix round 2026-12-20, F5)."""
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Brighthold Custodian", "n": 1, "left": 1, "cost": 4})
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        bc = next(s for s in f["facts"]["extra"]["depends"] if s["card"] == "Brighthold Custodian")
+        self.assertEqual(bc["why"], "once that unit is in play: if this unit attacks it and scores a graze")
+
+    def test_dark_bindings_with_no_rank_shown_depends(self):
+        """A row with no rank trait is never called safe from "Exhaust a basic enemy" (fix round 2026-12-20, F3)."""
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Dark Bindings", "n": 1, "left": 1, "cost": 2})
+        with_row(c["view"], "M4", traits=["melee"])
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        db = next(s for s in f["facts"]["exhaust"]["depends"] if s["card"] == "Dark Bindings")
+        self.assertEqual(db["why"], "only a basic unit, and its rank is not shown")
+        self.assertNotIn("Dark Bindings", sources_of(f, "exhaust", "blocked"))
+
+    def test_overwhelm_from_the_deck_reads_its_printed_rank(self):
+        """Reckless Researcher still in its deck (printed elite): Griza, legendary, is out of reach; a basic unit
+        depends on its attack (fix round 2026-12-20, F4)."""
+        c = copy.deepcopy(REAL["low"])
+        c["deck_enemy"]["cards"].append({"card": "Reckless Researcher", "n": 1, "left": 1, "cost": 6})
+        self.assertEqual(T._db()["Reckless Researcher"]["rank"], "elite")
+        f = T.unit_facts("M2", c["deck_enemy"], c["view"])
+        rr = next(s for s in f["facts"]["exhaust"]["blocked"] if s["card"] == "Reckless Researcher")
+        self.assertEqual(rr["why"], "only a defender of its rank or lower")
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        rr = next(s for s in f["facts"]["exhaust"]["depends"] if s["card"] == "Reckless Researcher")
+        self.assertEqual(rr["why"], "if its ranged attack targets it")
+
+    def test_an_activated_exhauster_waits_for_the_next_round(self):
+        """Reckless Researcher on the table and already activated: "not this round", with its reason (M29)."""
+        c = copy.deepcopy(REAL["low"])
+        add_row(
+            c["view"],
+            id="E9",
+            card="Reckless Researcher",
+            hp=8,
+            max_hp=8,
+            mine=False,
+            skills="Overwhelm",
+            traits=["elite", "melee+ranged"],
+            exhausted=True,
+        )
+        f = T.unit_facts("M4", c["deck_enemy"], c["view"])
+        self.assertIn(
+            ("E9", "it has activated this round"), [(s.get("unit"), s["why"]) for s in f["facts"]["exhaust"]["later"]]
+        )
 
 
 class TestPointerAudit(unittest.TestCase):

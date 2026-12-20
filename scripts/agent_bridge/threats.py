@@ -36,6 +36,8 @@ CLASSES = (
     ("removal", "removal without damage"),
     ("no_roll", "damage without a roll"),
     ("forced", "forced movement"),
+    # an exhausted unit loses its activation this round (owner, 2026-12-20)
+    ("exhaust", "exhausting a unit"),
     ("extra", "extra attacks and refreshes"),
     ("cancel", "cancels a spell"),
     ("reach", "reach after a move"),
@@ -46,7 +48,7 @@ CLASSES = (
 LABEL = dict(CLASSES)
 CLASSES_IDX = {k: i for i, (k, _) in enumerate(CLASSES)}
 # the classes that can punish one of the agent's units where it stands (`threats <own unit>`)
-UNIT_CLASSES = ("removal", "no_roll", "forced", "extra", "reach")
+UNIT_CLASSES = ("removal", "no_roll", "forced", "exhaust", "extra", "reach")
 
 # "This unit " / "this unit " before a verb: the card's own attack or move, not an extra one (fixed width, 10 chars)
 _NOT_SELF = r"(?<![Tt]his unit )"
@@ -96,9 +98,10 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bchoose a non-Seeker enemy to control\b",
     ),
     # an attack outside the usual one per action: a free or granted attack, several attacks in one action, an attack
-    # outside its activation, a refresh (it activates again)
+    # outside its activation, a refresh (it activates again), a retaliation (Counterattack, Riposte: owner 2026-12-20)
     "extra": (
         r"\b[Rr]efresh an ally\b",
+        r"\bit may retaliate after the damage resolves\b",
         _NOT_SELF + r"\b(?:may )?performs? (?:a |an )?(?:free )?(?:melee |ranged )?(?:attack|charge)\b",
         r"\bperforms? up to (?:two|three) separate melee attacks\b",
         r"\bperforms two separate melee attacks\b",
@@ -112,7 +115,8 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bperforms that same action or ability\b",
         r"\bchoose a non-Seeker enemy to control\b",
     ),
-    # a unit of the agent's moved by the enemy: pushed, pulled, placed or swapped; or a husk moved from under it
+    # a unit of the agent's moved by the enemy: pushed, pulled, placed or swapped; a husk moved from under it; or the
+    # unit itself taken over and moved with its own actions (owner, 2026-12-20)
     "forced": (
         r"\b[Pp]ush(?:es)? (?:the defender|those units|damaged units)\b",
         r"\bpull the defender\b",
@@ -120,14 +124,26 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b[Pp]lace a unit anywhere within \d+ inches\b",
         r"\b[Ss]wap the positions of two units\b",
         r"\b[Pp]lace the chosen husk\b",
+        r"\bchoose a non-Seeker enemy to control\b",
+    ),
+    # a unit of the agent's exhausted by the enemy: it loses its activation this round (never "exhaust this unit", a
+    # unit's own cost, and never "Its owner may exhaust", which the side it hits chooses)
+    "exhaust": (
+        r"(?:^|[.:]\s+)Exhaust an? (?:basic |elite |unique )?enemy\b",
+        r"\bexhaust (?:that unit|the defender)\b",
     ),
     # a unit of the agent's taken off the table with no damage: defeated outright or returned to its owner's hand
     "removal": (
         r"(?:^|[.:]\s+)Defeat\b[^.]*\band an enemy\b",
         r"\b[Rr]eturn a non-Seeker unit\b[^.]*\bto its owner's hand\b",
     ),
-    # a spell of the agent's cancelled before it resolves
-    "cancel": (r"\bcancel (?:it|that spell)\b",),
+    # a spell of the agent's cancelled before it resolves, ignored by the unit it would affect, or not playable at all
+    # (owner, 2026-12-20: Spell Immunity, "spells cannot be played")
+    "cancel": (
+        r"\bcancel (?:it|that spell)\b",
+        r"\bit may ignore that spell\b",
+        r"\bspells cannot be played\b",
+    ),
     # health recovered (a number, or "health equal to / until"); never "1 extra health" (it adds to another heal)
     "heal": (
         r"\brecovers? \d+ health\b",
@@ -171,9 +187,10 @@ RELATED = {
     "no_roll": r"\bdamage\b",
     "reach": r"\b(?:move|SPD|RNG|charge|place|swap|teleport|deploy)\b",
     "extra": r"\b(?:attack|refresh|action)\b",
-    "forced": r"\b(?:push|pull|place|swap)",
+    "forced": r"\b(?:push|pull|place|swap|control)",
+    "exhaust": r"\bexhaust",
     "removal": r"\b(?:defeat|return|banish)",
-    "cancel": r"\bcancel",
+    "cancel": r"\b(?:cancel|ignore that spell|spells cannot)",
     "heal": r"\b(?:recover|health)\b",
     "recover": r"\bdiscard\b",
 }
@@ -556,6 +573,9 @@ def sources(deck: dict | None, view: dict | None) -> dict:
                     "exhausted": bool(u.get("exhausted")),
                     "cost": 0,
                     "spell": False,
+                    # its damage cannot be reduced, prevented or absorbed (lua/combat.lua Combat.is_relentless reads
+                    # the dealing unit's skills: `dealt_by` for Dire, Noxious Fumes, Death Throes)
+                    "relentless": _skill_level(u, "Relentless") is not None,
                 }
                 if key == "no_roll":
                     src["amount"] = damage_amount(str(u.get("card")), [(where, text)])
@@ -743,7 +763,8 @@ def profile_text(deck: dict | None, view: dict | None) -> str:
         if deck_srcs:
             parts.append(_named(deck_srcs, PROFILE_PER_CLASS, n=66, brief=True))
         if fixed:
-            parts.append("in play: " + _named(fixed, PER_CLASS, with_phrase=False))
+            # the count already says "in play" when nothing of its deck is left (the reply's bound: 1800 characters)
+            parts.append(("in play: " if deck_srcs else "") + _named(fixed, PER_CLASS, with_phrase=False))
         if sr["known"]:
             count = f"{n} left" if n else "in play only"
         else:
@@ -828,9 +849,69 @@ def defences(row: dict) -> dict:
     return out
 
 
-# a damage text that says "is dealt" (Resistance, Shielded: "whenever it is dealt damage") is settled; "suffers N
-# damage" (Dire, Death Throes, Hazardous) is not settled by printed text against those defences: stated, no verdict
-_DEALT = re.compile(r"\b[Dd]eal\b")
+# Owner's ruling 2026-12-20, as the engine does it: Resistance and Shielded reduce "suffers N damage" (Dire, Death
+# Throes, Hazardous) as they reduce "deal N" (every such damage goes through lua/combat.lua Combat.apply_damage, whose
+# pipeline runs the reduction handlers of effects/templates.lua whatever the source), unless the effect's own text says
+# the damage cannot be reduced, or the dealer has Relentless. Shielded holds only while the unit is refreshed, and a
+# unit is exhausted the moment its activation starts (lua/actions.lua), so damage on its own activation start (Dire,
+# Noxious Fumes, Hazardous) or as it enters terrain (its own move; a forced move is the only other way in) meets none.
+_UNREDUCED = re.compile(r"\bcannot be\b[^.]*\b(?:reduced|prevented|ignored)\b")
+_OWN_TURN = re.compile(r"\b(?:activates|starting their activation|entering)\b")
+
+
+def reduction(s: dict, d: dict) -> int:
+    """What the unit's own reductions (defences(): Resistance, Shielded while refreshed) take off one no-roll source."""
+    text = s.get("text") or s.get("phrase") or ""
+    if s.get("relentless") or _UNREDUCED.search(text):
+        return 0
+    return (d.get("resistance") or 0) + (0 if _OWN_TURN.search(text) else (d.get("shielded") or 0))
+
+
+def hard_reduction(s: dict, d: dict) -> int:
+    """The part of reduction() that holds all round: Resistance. Shielded holds only until the unit activates, and the
+    enemy may play a spell after that (owner's ruling 2026-12-20 asks for Shielded only where the engine would apply
+    it), so a verdict never rests on it: a source lethal but for Shielded is lethal, "survives only while refreshed"."""
+    text = s.get("text") or s.get("phrase") or ""
+    if s.get("relentless") or _UNREDUCED.search(text):
+        return 0
+    return d.get("resistance") or 0
+
+
+# Allied absorbs (owner, 2026-12-20), by printed text: "may absorb damage that would be dealt to a nearby ally"
+# (Protection, effects/templates.lua: an ally within 1 inch, N times per activation, overflow past its health to the
+# target) or "... to an ally within N inches" (Martyr's Vexillum, effects/legacies.lua: no count); "Resistance N skill is
+# active for this unit and all nearby allies" (Guardian's Aegis, templates.lua's area reduction: other allies within 1
+# inch). The view carries no base sizes, line of effect or Protection uses, so each is stated with its condition.
+_ABSORB = re.compile(r"\bmay absorb damage that would be dealt to (?:a nearby ally|an ally within (\d+) inches)")
+_AREA_RES = re.compile(r"\bResistance (\d+) skill is active for this unit and all nearby allies\b")
+
+
+def allied_absorbs(row: dict, view: dict) -> tuple:
+    """([absorber], [area reduction]) among the unit's allies on the table: absorber {unit, what, range, hp, count}
+    (count: Protection's absorbs per activation), area {unit, what, level, range}."""
+    uid = str(row.get("id"))
+    absorbers, areas = [], []
+    for u in (view or {}).get("units") or []:
+        if (
+            not isinstance(u, dict)
+            or str(u.get("id")) == uid
+            or not (u.get("mine") or str(u.get("id")).startswith("M"))
+        ):
+            continue
+        if not isinstance(u.get("hp"), int | float) or u["hp"] <= 0:
+            continue
+        for where, text in row_segments(u):
+            m = _ABSORB.search(text)
+            if m:
+                rng = f"{m.group(1)} inches" if m.group(1) else "1 inch"
+                count = _skill_level(u, "Protection") if not m.group(1) else None
+                absorbers.append({"unit": str(u.get("id")), "what": where, "range": rng, "hp": u["hp"], "count": count})
+            a = _AREA_RES.search(text)
+            if a:
+                areas.append({"unit": str(u.get("id")), "what": where, "level": int(a.group(1)), "range": "1 inch"})
+    return absorbers, areas
+
+
 # a condition on where units stand, which the view does not measure: stated, never judged
 _POSITION = re.compile(
     r"\b(?:within \d+ inches(?! of that point)|nearby|on that terrain piece|on this terrain|it passes over|"
@@ -846,12 +927,35 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
     d = defences(row)
     if s.get("spell") and d["spell_immunity"]:
         return {"now": False, "why": "it may ignore spells (Spell Immunity)"}
-    if key == "forced" and d["heavy"]:
+    # Heavy: "Pushing, pulling, placing, and swapping are forced movement effects"; a unit taken over (Entrap the Mind)
+    # moves by its own actions, which Heavy does not ignore
+    if key == "forced" and d["heavy"] and not re.search(r"\bto control\b", text):
         return {"now": False, "why": "Heavy: it may ignore a forced movement"}
-    # "non-Seeker" limits the TARGET only as "a non-Seeker unit / enemy" (Demanifest, Entrap the Mind); Pact of Demise's
-    # "a non-Seeker ally you own" is the caster's own ally, and its rank rule below decides for a Seeker
-    if re.search(r"\bnon-Seeker (?:unit|enemy)\b", text) and row.get("seeker"):
+    if key == "exhaust" and row.get("exhausted"):
+        return {"now": False, "why": "it is already exhausted"}
+    # "non-Seeker" limits the TARGET only as "a non-Seeker unit / enemy" (Demanifest, Entrap the Mind, Twisted Charity's
+    # "non-Seeker refreshed unit"); Pact of Demise's "a non-Seeker ally you own" is the caster's own ally, and its rank
+    # rule below decides for a Seeker
+    if re.search(r"\bnon-Seeker (?:refreshed )?(?:unit|enemy)\b", text) and row.get("seeker"):
         return {"now": False, "why": "a non-Seeker target only"}
+    unsure = ""  # a target limit the row cannot settle: "depends" where it would be "now"
+    if key == "exhaust":
+        if re.search(r"\bExhaust a basic enemy\b", text):
+            if _rank(row) is None:  # a row with no rank: never called safe (fix round 2026-12-20, F3)
+                unsure = "only a basic unit, and its rank is not shown"
+            elif _rank(row) != RANKS["basic"]:
+                return {"now": False, "why": "a basic target only"}
+        m = re.search(r"\bIf it recovered (\d+) or more health\b", text)
+        hp, mx = row.get("hp"), row.get("max_hp")
+        if m and isinstance(hp, int | float) and isinstance(mx, int | float) and mx - hp < int(m.group(1)):
+            return {"now": False, "why": f"it would recover less than {m.group(1)} health"}
+        if re.search(r"\bIf the defender is of this unit's rank or lower\b", text):
+            src_row = next((u for u in _enemy_rows(view) if u.get("id") == s.get("unit")), None)
+            # a unit not on the table: its card's printed rank (fix round 2026-12-20, F4)
+            printed = RANKS.get(str((_db().get(s["card"]) or {}).get("rank") or "").lower())
+            mine, theirs = _rank(row), (_rank(src_row) if src_row else printed)
+            if mine is not None and theirs is not None and mine > theirs:
+                return {"now": False, "why": "only a defender of its rank or lower"}
     if re.search(r"\bnon-Fallen\b", text) and any(str(t) == "Fallen" for t in row.get("traits") or []):
         return {"now": False, "why": "a non-Fallen target only"}
     if re.search(r"\ban enemy of the same rank or lower that are engaged with each other\b", text):
@@ -890,8 +994,16 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
                 return {"now": False, "why": "needs a draw: its hand is empty"}
             ints = [c for _w, c in ways if isinstance(c, int)]
             return {"now": False, "why": f"costs {min(ints) if ints else '?'}, the enemy has {echo:g} echo"}
-    if s["kind"] == "table" and s.get("exhausted") and key in ("forced", "extra", "reach"):
+    # a retaliation answers your attack whether the unit is refreshed or exhausted (rules 6.6)
+    m = re.search(r"\bWhenever a (hit|graze) is scored against this unit, it may retaliate\b", text)
+    if m:
+        if s["kind"] != "table":  # not on the table yet (fix round 2026-12-20, F5)
+            return {"now": None, "why": f"once that unit is in play: if this unit attacks it and scores a {m.group(1)}"}
+        return {"now": None, "why": f"only if this unit attacks it and scores a {m.group(1)}"}
+    if s["kind"] == "table" and s.get("exhausted") and key in ("forced", "exhaust", "extra", "reach"):
         return {"now": False, "why": "it has activated this round"}
+    if re.search(r"\bperforms a ranged attack\b[^.]*\.[^.]*\bexhaust the defender\b", text):
+        return {"now": None, "why": "if its ranged attack targets it"}
     if s["kind"] == "table" and re.search(r"\bengaged with this unit activates\b", text):
         eng = {str(x) for x in row.get("engaged_with") or []}
         if str(s.get("unit")) not in eng:
@@ -903,7 +1015,9 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
         return {"now": None, "why": "when its spell heals a unit engaged with this one"}
     m = _POSITION.search(text)
     if m:
-        return {"now": None, "why": f"if: {m.group(0)}"}
+        return {"now": None, "why": f"if: {m.group(0)}" + (f"; {unsure}" if unsure else "")}
+    if unsure:
+        return {"now": None, "why": unsure}
     return {"now": True, "why": ""}
 
 
@@ -961,7 +1075,7 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
         srcs = _order(sr["classes"][key])
         if not srcs:
             continue
-        f = {"now": [], "later": [], "blocked": [], "depends": [], "lethal": [], "short": [], "varies": [], "open": []}
+        f = {"now": [], "later": [], "blocked": [], "depends": [], "lethal": [], "short": [], "varies": []}
         for s in srcs:
             j = judge(s, row, view, sr, key)
             s = dict(s, why=j["why"])
@@ -981,14 +1095,17 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
         if key == "no_roll":
             for s in f["now"]:
                 amt = s.get("amount")
-                text = s.get("text") or ""
-                res = (d["resistance"] + d["shielded"]) if _DEALT.search(text) else 0
-                unsettled = (d["resistance"] or d["shielded"]) and not _DEALT.search(text)
+                # the verdict rests on Resistance only; Shielded (sh) is named where it alone keeps the unit alive
+                res = hard_reduction(s, d)
+                sh = reduction(s, d) - res
                 if amt is None:
                     b = bound(s, sr, deck)
                     s["bound"] = b
                     if b and isinstance(hp, int | float) and b[0] + (amp if s.get("spell") else 0) - res >= hp:
                         f["lethal"].append(s)
+                        s["raw"] = b[0] + (amp if s.get("spell") else 0)
+                        if sh and s["raw"] - res - sh < hp:
+                            s["shield_only"] = sh
                     else:
                         f["varies"].append(s)
                     continue
@@ -996,35 +1113,145 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
                 eff = base + (amp if s.get("spell") else 0) - res
                 s["effective"] = eff
                 cond = s.get("cond")
-                if unsettled:
-                    f["open"].append(s)
-                elif isinstance(hp, int | float) and eff >= hp:
+                if isinstance(hp, int | float) and eff >= hp:
                     f["lethal"].append(s)
+                    s["raw"] = eff + res
+                    if sh and eff - sh < hp:
+                        s["shield_only"] = sh
                 elif cond and isinstance(hp, int | float) and cond[0] + (amp if s.get("spell") else 0) - res >= hp:
                     s["why"] = f"{cond[0]} if {cond[1]}"
                     f["depends"].append(s)
                 else:
                     f["short"].append(s)
+            _absorbed(f["lethal"], row, view, d, hp)
         out["facts"][key] = f
     return out
 
 
+def _absorbed(lethal: list, row: dict, view: dict, d: dict, hp) -> None:
+    """For each lethal source, the allies whose absorb would save the unit (`saved_by`) and the area reductions that
+    would (`area_saves`), as the engine applies them: an absorber takes the damage before the unit's own reductions, up
+    to its health, and the rest goes on to the unit, still reduced (FAQ p34, effects/templates.lua); an area Resistance
+    takes its level off like the unit's own. None for a Relentless dealer (its damage cannot be absorbed or reduced).
+    The unit's own reduction is its Resistance only (hard_reduction): a save never rests on Shielded."""
+    absorbers, areas = allied_absorbs(row, view)
+    for s in lethal:
+        s["saved_by"], s["area_saves"] = [], []
+        if s.get("relentless") or not isinstance(hp, int | float) or not isinstance(s.get("raw"), int | float):
+            continue
+        raw, res = s["raw"], hard_reduction(s, d)
+        for a in absorbers:
+            if max(0, raw - min(raw, a["hp"]) - res) < hp:
+                s["saved_by"].append(a)
+        if not _UNREDUCED.search(s.get("text") or ""):
+            for a in areas:
+                if raw - res - a["level"] < hp:
+                    s["area_saves"].append(a)
+
+
 def _amt_text(s: dict, amp: int, d: dict) -> str:
+    # Shielded, where it alone keeps the unit alive: the source stays lethal, with its own words (fix round, F2)
+    sh = f"; survives only while refreshed (Shielded {s['shield_only']})" if s.get("shield_only") else ""
     if s.get("bound"):
         b, why = s["bound"]
-        return f" (the amount varies: at most {b}, {why})"
+        return f" (the amount varies: at most {b}, {why}{sh})"
     if s.get("amount") is None:
         return " (the amount varies)"
     parts = [str(s.get("base") if s.get("base") is not None else s["amount"])]
     if s.get("spell") and amp:
         parts.append(f"+{amp} raised")
-    res = (d["resistance"] + d["shielded"]) if _DEALT.search(s.get("text") or "") else 0
+    res = hard_reduction(s, d)
     if res:
         parts.append(f"-{res} its own reduction")
     tail = f" = {s.get('effective')}" if len(parts) > 1 and s.get("effective") is not None else ""
     cond = s.get("cond")
     more = f"; {cond[0]} if {cond[1]}" if cond else ""
-    return " (" + " ".join(parts) + tail + more + ")"
+    return " (" + " ".join(parts) + tail + more + sh + ")"
+
+
+def _label(s: dict) -> str:
+    return f"{s.get('unit')} {s['card']}" if s["kind"] == "table" else s["card"]
+
+
+def _first(names: list, k: int) -> str:
+    """The first k names, the rest counted."""
+    return ", ".join(names[:k]) + (f", +{len(names) - k} more" if len(names) > k else "")
+
+
+def _enough_for(group: list, lethal: list, k: int) -> str:
+    """The tail when the ally saves the unit from only some of the lethal sources: ', enough for: A, B' or, when that
+    is shorter, ', not enough for: C' (the lethal list is never written again per ally; at most k names, the rest
+    counted)."""
+    if len(group) == len(lethal):
+        return ""
+    ids = {id(s) for s in group}
+    yes = _first(list(dict.fromkeys(_label(s) for s in group)), k)
+    no = _first(list(dict.fromkeys(_label(s) for s in lethal if id(s) not in ids)), k)
+    return f", enough for: {yes}" if len(yes) <= len(no) else f", not enough for: {no}"
+
+
+def _absorb_words(lethal: list, k_abs: int = 3, k: int = PER_CLASS) -> list:
+    """The view's way for attacks ("kill X% while E4 absorbs"): the lethal verdict stands, and the allies whose absorb
+    or area Resistance would save the unit are named, each with the range the view does not measure: at most k_abs of
+    each kind (those that save it from the most first), the rest counted; an ally that saves it from the same sources
+    as the one before it says so instead of naming them again."""
+    out = []
+
+    def grouped(field: str) -> list:
+        by: dict = {}
+        for s in lethal:
+            for a in s.get(field) or []:
+                by.setdefault((a["unit"], a["what"]), (a, []))[1].append(s)
+        return sorted(by.values(), key=lambda x: -len(x[1]))
+
+    def tails(groups: list) -> list:
+        out, prev = [], None
+        for _a, group in groups[:k_abs]:
+            ids = {id(s) for s in group}
+            out.append(", the same" if ids == prev and len(group) < len(lethal) else _enough_for(group, lethal, k))
+            prev = ids
+        return out
+
+    groups = grouped("saved_by")
+    if groups:
+        words = []
+        for (a, _group), tail in zip(groups, tails(groups), strict=False):
+            cond = f"if within {a['range']} of it" + (", with an absorb left" if a.get("count") else "")
+            words.append(f"{a['unit']} {a['what']} ({cond}{tail})")
+        if len(groups) > k_abs:
+            words.append(f"+{len(groups) - k_abs} more")
+        out.append("unless absorbed: " + ", ".join(words))
+    groups = grouped("area_saves")
+    for (a, _group), tail in zip(groups, tails(groups), strict=False):
+        out.append(
+            f"{a['level']} less if within {a['range']} of {a['unit']} ({a['what']}: area Resistance {a['level']})"
+            + tail
+        )
+    if len(groups) > k_abs:
+        out.append(f"+{len(groups) - k_abs} more area Resistance")
+    return out
+
+
+UNIT_BOUND = 1800  # the reply's bound, in characters
+# the detail of `threats <your unit>`, step by step until the reply is within UNIT_BOUND: per group the sources named
+# (k, the rest counted), the allies named per kind of absorb, the phrase length in "now" (0: names only), and the groups
+# given as a count alone. The last step names one source a group; every class line keeps its verdict first.
+UNIT_STEPS = (
+    {"k": PER_CLASS, "abs": 3, "n": 70, "counted": ()},
+    {"k": 3, "abs": 2, "n": 0, "counted": ()},
+    {"k": 2, "abs": 1, "n": 0, "counted": ("later", "blocked")},
+    {"k": 1, "abs": 1, "n": 0, "counted": ("later", "blocked", "depends")},
+)
+
+
+def _some(texts: list, srcs: list, k: int) -> str:
+    """The first k texts, the rest counted (with the copies a deck source can still bring)."""
+    out = texts[:k]
+    rest = srcs[k:]
+    if rest:
+        c = sum(copies(s) for s in rest)
+        out.append(f"+{len(rest)} more" + (f" ({c} cop{'ies' if c != 1 else 'y'})" if c else ""))
+    return "; ".join(out)
 
 
 def unit_text(uid: str, deck: dict | None, view: dict | None) -> str:
@@ -1033,8 +1260,18 @@ def unit_text(uid: str, deck: dict | None, view: dict | None) -> str:
     f = unit_facts(uid, deck, view)
     if f is None:
         return f"threats: {str(uid).upper()} is not one of your units on the table"
+    t = ""
+    for step in UNIT_STEPS:
+        t = _unit_render(f, deck, view, step)
+        if len(t) <= UNIT_BOUND:
+            break
+    return t
+
+
+def _unit_render(f: dict, deck: dict | None, view: dict | None, step: dict) -> str:
+    k, n, counted = step["k"], step["n"], step["counted"]
     row = f["row"]
-    tags = [t for k, t in (("carrier", "relic carrier"), ("seeker", "your Seeker")) if row.get(k)]
+    tags = [t for key, t in (("carrier", "relic carrier"), ("seeker", "your Seeker")) if row.get(key)]
     echo = f["echo"]
     head = (
         f"THREATS to {row.get('id')} ({row.get('card')}, hp {_num(row.get('hp'))}/{_num(row.get('max_hp'))}"
@@ -1064,6 +1301,7 @@ def unit_text(uid: str, deck: dict | None, view: dict | None) -> str:
         lines.append("  its own defences now: " + "; ".join(own))
     sr = sources(deck, view)
     amp = amp_now(sr)
+
     none = []
     for key in UNIT_CLASSES:
         x = f["facts"].get(key)
@@ -1073,51 +1311,61 @@ def unit_text(uid: str, deck: dict | None, view: dict | None) -> str:
         parts = []
         if key == "no_roll":
             if x["lethal"]:
+                # the verdict first: a cut list still says the unit can be defeated, and how many more could
                 lead = "could defeat it alone this round" if not d["persist"] else "could deal its health this round"
-                parts.append(f"{lead}: " + "; ".join(_src_text(s, False) + _amt_text(s, amp, d) for s in x["lethal"]))
+                parts.append(
+                    f"{lead}: "
+                    + _some([_src_text(s, False) + _amt_text(s, amp, d) for s in x["lethal"]], x["lethal"], k)
+                )
+                parts += _absorb_words(x["lethal"], step["abs"], k)
             if x["short"]:
                 parts.append(
                     "each less than its health: "
-                    + "; ".join(_src_text(s, False) + _amt_text(s, amp, d) for s in x["short"])
+                    + _some([_src_text(s, False) + _amt_text(s, amp, d) for s in x["short"]], x["short"], k)
                 )
             if x["varies"]:
-                parts.append("; ".join(_src_text(s, False) + _amt_text(s, amp, d) for s in x["varies"]))
-            if x["open"]:
-                parts.append(
-                    "against its Resistance / Shielded, not settled by the text: "
-                    + "; ".join(_src_text(s, True, 70) + f" ({s.get('amount')})" for s in x["open"])
-                )
+                parts.append(_some([_src_text(s, False) + _amt_text(s, amp, d) for s in x["varies"]], x["varies"], k))
         elif key == "forced":
             if f["claims"]:
                 parts.append(f"it is in claim range of {', '.join(f['claims'])}")
             if x["now"]:
-                parts.append("now: " + _named(x["now"], PER_CLASS, n=70))
+                parts.append("now: " + _named(x["now"], k, with_phrase=bool(n), n=n or 70))
         else:
             if key == "removal" and row.get("engaged_with"):
                 parts.append("it is engaged with " + ", ".join(str(e) for e in row["engaged_with"]))
             if x["now"]:
-                parts.append("now: " + _named(x["now"], PER_CLASS, n=70))
+                parts.append("now: " + _named(x["now"], k, with_phrase=bool(n), n=n or 70))
         if x["depends"]:
-            parts.append(
-                "depends on what the view does not settle: "
-                + "; ".join(_src_text(s, False) + f" ({s['why']})" for s in _merge(x["depends"])[:PER_CLASS])
-            )
-        if x["later"]:
-            parts.append(
-                "not this round"
-                + (f" (enemy echo {echo:g})" if echo is not None else "")
-                + ": "
-                + "; ".join(
-                    _src_text(s, False) + (f" ({s['why']})" if "draw" in s.get("why", "") else "")
-                    for s in _merge(x["later"])[:PER_CLASS]
+            dep = _merge(x["depends"])
+            if "depends" in counted:
+                parts.append(f"depends on what the view does not settle: {len(dep)}, not named (the reply's limit)")
+            else:
+                parts.append(
+                    "depends on what the view does not settle: "
+                    + _some([_src_text(s, False) + f" ({s['why']})" for s in dep], dep, k)
                 )
-                + (f"; +{len(x['later']) - PER_CLASS} more" if len(x["later"]) > PER_CLASS else "")
-            )
+        if x["later"]:
+            later = _merge(x["later"])
+            lead = "not this round" + (f" (enemy echo {echo:g})" if echo is not None else "")
+            if "later" in counted:
+                parts.append(f"{lead}: {len(later)}, not named (the reply's limit)")
+            else:
+                parts.append(
+                    f"{lead}: "
+                    + _some(
+                        [_src_text(s, False) + (f" ({s['why']})" if "draw" in s.get("why", "") else "") for s in later],
+                        later,
+                        k,
+                    )
+                )
         if x["blocked"]:
-            parts.append(
-                "cannot affect it: "
-                + "; ".join(_src_text(s, False) + f" ({s['why']})" for s in _merge(x["blocked"])[:PER_CLASS])
-            )
+            blocked = _merge(x["blocked"])
+            if "blocked" in counted:
+                parts.append(f"cannot affect it: {len(blocked)}, not named (the reply's limit)")
+            else:
+                parts.append(
+                    "cannot affect it: " + _some([_src_text(s, False) + f" ({s['why']})" for s in blocked], blocked, k)
+                )
         if not parts:
             none.append(LABEL[key])
             continue

@@ -1,6 +1,6 @@
 {
  "griza": {
-  "wins": "Relics decide her games: in community games a win averages 2.5 relics, a loss 1.3. Spirits, heals and spent units do her work.",
+  "wins": "Relics decide her games: community wins average 2.5 relics, losses 1.3. Spirits, heals and spent units do her work.",
   "plays": [
    {
     "name": "Relics: claim and contest",
@@ -22,9 +22,9 @@
    },
    {
     "name": "Last Wail: spend Spirits",
-    "how": "A defeated Spirit ally you own may first take one action of up to 2 AP: attack, move, charge or shift. Your own spell's defeat counts (e.g. [Pact of Demise]).",
-    "needs": "A defeat, not a banish or a return to hand; the enemy still gains mastery for it.",
-    "fails": "A Spirit defeated during another Spirit's Last Wail action gets none."
+    "how": "A defeated Spirit you own may first take one action of up to 2 AP: attack, move, charge or shift. Your own spell's defeat counts (e.g. [Pact of Demise]). Griza's own defeat counts.",
+    "needs": "A defeat, not a banish or a return to hand; the enemy still gains mastery.",
+    "fails": "A Spirit defeated during another Spirit's Last Wail gets none."
    }
   ],
   "watch": [
@@ -60,11 +60,11 @@
    ],
    "plays.3.how": [
     "data/skill_taxonomy.json Essence Burst: 'recover health from a spell you play' (a skill's heal is not a spell)",
-    "Essence Burst: 'deal damage equal to that spell's cost to one enemy engaged with one of those allies'; printed cost: engine ruling E1 (legacies.lua Essence Burst, spell_cost)"
+    "Essence Burst: 'deal damage equal to that spell's cost to one enemy engaged with one of those allies'; the printed cost: owner ruling 2026-12-20 (engine legacies.lua Essence Burst, spell_cost)"
    ],
    "plays.3.needs": [
     "Essence Burst: the damage is the spell's cost, not the health recovered; engine combat.lua recover_health records any recovery above 0",
-    "data/skill_taxonomy.json Soul Sacrifice; 'stays above the cost': engine ruling E2, spells.lua Spells.soul_sacrifice_unit (health > cost), docs/architecture/engine_contracts.md Soul Sacrifice paragraph; owner question Q3"
+    "data/skill_taxonomy.json Soul Sacrifice; 'stays above the cost': owner ruling 2026-12-20; engine spells.lua Spells.soul_sacrifice_unit (health > cost), docs/architecture/engine_contracts.md Soul Sacrifice paragraph"
    ],
    "plays.3.fails": [
     "Essence Burst: 'recover health'; engine combat.lua: 'a heal that recovered nothing is not a recovery', so no burst",
@@ -72,7 +72,8 @@
    ],
    "plays.4.how": [
     "data/skill_taxonomy.json Last Wail: 'Whenever a Spirit ally you own is defeated ... an action that costs up to 2 AP'; game_rules.md 6.7 owner ruling 2026-11-20: a charge or a shift counts",
-    "docs/decisions.md 'Last Wail is offered on every defeat of a Spirit, whatever the source' (Pact of Demise, Gift of Flesh); data/card_database.json Pact of Demise text; spec s266 P1, G1"
+    "docs/decisions.md 'Last Wail is offered on every defeat of a Spirit, whatever the source' (Pact of Demise, Gift of Flesh); data/card_database.json Pact of Demise text; spec s266 P1, G1",
+    "engine only: lua/effects/legacies.lua _last_wail_spirit, the subject test of both Last Wail doors: any defeated unit its seat owns whose card has the Spirit subtype (or that an item made a Spirit), no Seeker left out; data/card_database.json Griza, Lingering Wound: subtypes Spirit; owner ruling 2026-12-20: the sheet says what the engine does and follows it (tests/test_combos.py GrizaRulings pins the condition)"
    ],
    "plays.4.needs": [
     "docs/decisions.md: 'A banish or a return to hand is not a defeat'; game_rules.md 11 Mastery Gains FAQ: 'Defeating your OWN unit ... DOES give your opponent mastery' (Gift of Flesh: half, by its text)"
