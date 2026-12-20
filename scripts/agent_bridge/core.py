@@ -265,7 +265,8 @@ def _halves(m: re.Match) -> str:
     while b.endswith(")") and b.count(")") > b.count("("):
         b, tail = b[:-1], ")" + tail  # the bracket that closes the move-plan line, not the half's own
     if m.group("a").strip() == b.strip():
-        return f"rest of this round and their next activations there: {m.group('a')}{tail}"
+        # fix round (view_verify A6): each part alone, never added (the Lua AB.exposure_brief words)
+        return f"each of this round and their next activations there: {m.group('a')}{tail}"
     return m.group(0)
 
 
@@ -464,6 +465,19 @@ def _leaves_husk_words(g: dict) -> str:
         # fix round 5 (review s4 D7): several husks, the claim said once for all of them
         hs = ", ".join(hs[:-1]) + f" and {hs[-1]} {claim}"
     return f"; its move leaves {hs}: {m.group('g')} at the end phase ({m.group('m')}){m.group('tail') or ''}"
+
+
+def _move_to_words(g: dict) -> str:
+    """S273 (the Lua `move_x` / `move_z`): the point a plan "after a move" moves its unit to (a Spirit Master's
+    master included), " to (x,z)"; "" without it."""
+    x, z = g.get("move_x"), g.get("move_z")
+    return f" to ({_num(x)},{_num(z)})" if g.get("via") == "move" and _number(x) and _number(z) else ""
+
+
+def _doomed_words(g: dict) -> str:
+    """S273 (the Lua `doomed`, AB.pact_doomed): the target is the enemy a Pact of Demise now resolving defeats anyway
+    once its ally's defeat completes (the row's expected gain is 0). "" without it."""
+    return f"; Pact of Demise defeats {g['target']} anyway: attacking it gains nothing" if g.get("doomed") else ""
 
 
 def _other_source(g: dict) -> str:
@@ -988,7 +1002,14 @@ def names_starting(topic: str) -> list[str]:
     t = topic.strip().lower()
     if not t:
         return []
-    return [n for n in known_names() if re.match(re.escape(t) + r"(?![\w])", n.lower())]
+    # Griza run 4 (item 19: an apostrophe breaks the pilot's shell): a name may be given without its apostrophes
+    t2 = t.replace("'", "")
+    return [
+        n
+        for n in known_names()
+        if re.match(re.escape(t) + r"(?![\w])", n.lower())
+        or re.match(re.escape(t2) + r"(?![\w])", n.lower().replace("'", ""))
+    ]
 
 
 # S267 (L): the twelve Seekers' keys by their Seeker card and their Legacy card (data/card_effect_tags.json "decks";
@@ -1173,6 +1194,7 @@ _TAGGED: set | None = None
 _TAG_CARDS: dict | None = None
 _CHOOSER: set | None = None
 _CARD_TEXT: dict | None = None
+_CARD_SKILLS: dict | None = None
 _CARD_COST: dict | None = None
 
 
@@ -1213,8 +1235,13 @@ def direct_damage_cards() -> set:
             db = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8")).get("cards") or []
         except (OSError, ValueError):
             db = []
-        global _CHOOSER, _CARD_TEXT
+        global _CHOOSER, _CARD_TEXT, _CARD_SKILLS
         _CARD_TEXT = {str(c.get("name")): str(c.get("ability_text") or "") for c in db if isinstance(c, dict)}
+        _CARD_SKILLS = {
+            str(c.get("name")): {str(s.get("name")) for s in c.get("skills") or [] if isinstance(s, dict)}
+            for c in db
+            if isinstance(c, dict)
+        }
         global _CARD_COST
         _CARD_COST = {
             str(c.get("name")).lower(): c["echo_cost"]
@@ -1244,6 +1271,12 @@ def card_text_of(name: str) -> str:
     """A card's printed text (data/card_database.json ability_text), "" when it has none."""
     direct_damage_cards()
     return (_CARD_TEXT or {}).get(name, "")
+
+
+def card_skill_names(name: str) -> set:
+    """The skill names a card prints (data/card_database.json skills), an empty set when it has none."""
+    direct_damage_cards()
+    return (_CARD_SKILLS or {}).get(name, set())
 
 
 # a heal as a printed card says it ("An ally recovers 5 health", "Another ally recovers health equal to ...")
@@ -1525,6 +1558,10 @@ class Orders:
         self.quiet_passed: set = set()
         # round 18c (X1): (round, activating unit, cards, units) of each quiet point the guard woke the seat for
         self.quiet_woken: set = set()
+        # Griza run 4 (item 12): Core's check of damage with no attack roll that can defeat the seat's Seeker or a
+        # relic carrier this round (d -> (units, text) or None); None: no such check
+        self.quiet_risk = None
+        self.quiet_risk_woken: dict = {}  # its key (round, unit, cards, units) -> the decision id it woke the seat at
         # S269: the Lua damage record's rows (their `seq`) already named with a quiet-point pass -> the decision id that
         # named them (the same decision applied again names them again; any other does not). Reset per game.
         self.hit_reported: dict = {}
@@ -1599,7 +1636,19 @@ class Orders:
             if k in kinds and all(ln in probe.failed for ln in lines):
                 new[k] = kinds[k] + lines
         kinds.update(new)
-        keep = {k: getattr(self, k) for k in ("units", "quiet_passed", "never_noted", "hand", "held", "quiet_woken")}
+        keep = {
+            k: getattr(self, k)
+            for k in (
+                "units",
+                "quiet_passed",
+                "never_noted",
+                "hand",
+                "held",
+                "quiet_woken",
+                "quiet_risk",
+                "quiet_risk_woken",
+            )
+        }
         self.__init__()
         self.kinds = kinds
         self.__dict__.update(keep)
@@ -1885,6 +1934,13 @@ class Orders:
         if not hit:
             return ""
         self.never_noted |= {(d.get("round"), c) for c in hit}
+        if declared_window_card(hit[0]):
+            # Griza run 4 (item 14, l4p s18): a card whose only window is an attack's declaration (Rush of Salvation)
+            # never opens at an activation start
+            return (
+                f" ['swift {hit[0]} never' declines it at every window it opens in (it opens only as an opponent "
+                "declares an attack or its target); 'vs ...' narrows it]"
+            )
         return (
             f" ['swift {hit[0]} never' declines it at every window, activation starts included; 'swift <card> when "
             "... activates' or 'vs ...' narrow it]"
@@ -2020,10 +2076,15 @@ class Orders:
         return keys
 
     def _last_copy(self, card: str) -> str:
-        """Round 14 (review11c V13): an order's cast of the last copy in hand says so."""
+        """Round 14 (review11c V13): an order's cast of the last copy in hand says so. Griza run 4 (item 14, b4p s14
+        L107-L111: "the order has no card now", then the absorber prompt was cancelled, the card stayed and the order
+        cast it again): the cast is not paid yet when the note is given."""
         n = self.hand.get(str(card).lower())
         if n is not None and n <= 1:
-            return f" (your last {card} in hand: the order has no card now)"
+            return (
+                f" (your last {card} in hand: once the cast resolves the order has no card left; a cancel at its next "
+                "prompt keeps the card, and the order stays live)"
+            )
         return ""
 
     def _carrier_hits(self, d: dict) -> str:
@@ -2108,6 +2169,21 @@ class Orders:
                             "windows)"
                         )
                         return None
+            # Griza run 4 (item 12, b4p s18 L97: Somber Surrender passed while the carrier stood at 2 and the enemy
+            # held Liastrum Discharge, which then defeated it): damage with no attack roll the public facts show able to
+            # defeat the Seeker or a relic carrier this round wakes the seat too, once an activation per card and units
+            open_cards = sorted(c for c in cards if c and c.lower() not in self.swift_never and not self.decline_swifts)
+            risk = self.quiet_risk(d) if open_cards and callable(self.quiet_risk) else None
+            if risk:
+                k = ("no_roll", d.get("round"), str(d.get("unit") or ""), tuple(open_cards), tuple(risk[0]))
+                # (the same decision applied again wakes again; another one with the same key is passed)
+                if self.quiet_risk_woken.setdefault(k, d.get("id")) == d.get("id"):
+                    self.held[d.get("id")] = (
+                        f"QUIET POINT: {', '.join(open_cards)} castable now; {risk[1]}. No order of yours covers this "
+                        "window: answer it ('pass' passes; asked once per activation for these units; 'swift <card> "
+                        "never' passes such windows)"
+                    )
+                    return None
             o = self._opt(d, "pass") or next(
                 (x for x in d.get("options") or [] if str(x.get("label")).lower() == "pass"), None
             )
@@ -2432,6 +2508,8 @@ class Core:
         self.mastery_by_round: dict = {}
         self._extra_steps: list = []
         self.orders = Orders()
+        self.orders.quiet_risk = self._quiet_no_roll  # Griza run 4 (item 12)
+        self._quiet_deck: tuple | None = None  # its own `deck enemy` read (the hints' _low_deck is left as it is)
         self.order_notes: list[str] = []
         self.trail = lambda fn, args, reply: None  # set by the session: the agent-facing record
         self.seat: str | None = None
@@ -2542,6 +2620,7 @@ class Core:
         # standing (me.standing.result), the round of the seat's last attack (me.last_attack_round), the round an
         # attack or a charge of this seat was last sent in (between views), the round the passive-round stop was made
         self.best_shots: dict | None = None
+        self.gains_live = False
         self.standing: str | None = None
         self.last_attack_round = None
         self.attack_sent_round = None
@@ -2617,6 +2696,7 @@ class Core:
         self.__dict__.update(keep)
         self.orders.quiet_passed = set()
         self.orders.quiet_woken = set()
+        self.orders.quiet_risk_woken = {}
         self.orders.hit_reported = {}  # S269: the damage rows named belong to the old game
         self.orders.hit_max_seq = 0
 
@@ -3065,9 +3145,20 @@ class Core:
         Resistance (its card one unit only, an attacker without Relentless), "; Resistance K applies" with no
         computed result (S269: Shielded, the Aegis aura and Protection apply in the same pipeline)."""
         out = []
+        # Griza run 4 (item 5): the damage rolled or dealt to each card since the last view (Core._view_lines resets it)
+        seen = self.__dict__.setdefault("_dmg_seen", {})
+        # (fix round, view_verify A5) and the health recovered (a `[heal]` line): a heal can lift the unit above half
+        healed = self.__dict__.setdefault("_heal_seen", {})
         for i, x in enumerate(lines):
             m = self.ROLL_DAMAGE.match(x) if isinstance(x, str) else None
             if not m:
+                md = self.DAMAGE_LINE_CARD.match(x) if isinstance(x, str) else None
+                if md:
+                    seen[md.group(1).strip().lower()] = seen.get(md.group(1).strip().lower(), 0) + int(md.group(2))
+                mh = self.HEAL_LINE_CARD.match(x) if isinstance(x, str) else None
+                if mh:
+                    k = mh.group(1).strip().lower()
+                    healed[k] = healed.get(k, 0) + int(mh.group(2))
                 out.append(x)
                 continue
             card, n = m.group(2).strip(), int(m.group(4))
@@ -3093,8 +3184,57 @@ class Core:
                     # S269: never a computed figure: the same pipeline also applies Shielded, the Aegis aura and
                     # Protection (combat.lua), which this reply does not know; the engine's own figures are its lines
                     tail = f"; Resistance {int(mr.group(1))} applies"
+                    cond = self._half_hp_resistance(us[0])
+                    if cond:
+                        tail = self._half_hp_tail(us[0], card, cond)
+            if n > 0:
+                seen[card.lower()] = seen.get(card.lower(), 0) + n
             out.append(f"{m.group(1)}, rolled damage {n}{tail}{m.group(5)}")
         return out
+
+    DAMAGE_LINE_CARD = re.compile(r"^\[damage\] [ME]\d+ \(([^()]*)\) lost (\d+) health\b")
+    # bridge.lua's Combat.recover_health hook: "[heal] M1 (<card>) 3 -> 6 (healed 3, ...)"
+    HEAL_LINE_CARD = re.compile(r"^\[heal\] [ME]\d+ \(([^()]*)\) \d+ -> \d+ \(healed (\d+)\b")
+    # a printed condition on a Resistance an attachment grants (Helm of Wrath: "Resistance 2 skill is active only when
+    # unit's health is lower than or equal than half HP")
+    HALF_HP_RESISTANCE = re.compile(r"\bResistance (\d+) skill is active only when [^.]*\bhalf HP\b", re.I)
+
+    def _half_hp_resistance(self, u: dict) -> tuple | None:
+        """Griza run 4 (item 5, l4p s25 L36: "Resistance 2 applies" on two hits at 10/10 and 6/10 with Helm of Wrath):
+        (level, attachment) when the unit's only Resistance is one an attachment grants on its printed half-health
+        condition (data/card_database.json ability_text); None when the unit's own card or another attachment gives a
+        Resistance too, or there is no such attachment."""
+        cond = None
+        for a in [str(a) for a in u.get("att") or []]:
+            m = self.HALF_HP_RESISTANCE.search(card_text_of(a))
+            if m:
+                cond = (int(m.group(1)), a)
+            elif "Resistance" in card_skill_names(a):
+                return None
+        if cond and "Resistance" in card_skill_names(str(u.get("card") or "")):
+            return None
+        return cond
+
+    def _half_hp_tail(self, u: dict, card: str, cond: tuple) -> str:
+        """The roll line's tail for a half-health Resistance: its hp in the last view (hp falls only by damage) and the
+        damage rolled or dealt to its card since that view, in this reply's lines (rolled damage is at least what was
+        dealt): at or below half before any of it, and still after every heal of its card seen since that view (a
+        `[heal]` line), it applies; above half after all of the damage, it is off; else the condition is said.
+
+        Order (fix round, view_verify A5): every view is read while the console's game stands still -- it moves only
+        inside a `decision` / `answer` request, whose reply carries every line logged up to its end (bridge.lua
+        AB.events) -- so a line in a reply after a view happened after it, and a view after a reply includes that
+        reply's lines (Core._view_lines resets the count then). The TTS mod's journal prints no `damage=` roll line, so
+        no tail is written there."""
+        lv, src = cond
+        hp, mx = u.get("hp"), u.get("max_hp")
+        if not (_number(hp) and _number(mx)) or mx <= 0:
+            return f"; Resistance {lv} applies only at or below half health ({src})"
+        if (hp + self.__dict__.get("_heal_seen", {}).get(card.lower(), 0)) * 2 <= mx:
+            return f"; Resistance {lv} applies"
+        if (hp - self.__dict__.get("_dmg_seen", {}).get(card.lower(), 0)) * 2 > mx:
+            return f"; Resistance {lv} off: above half health ({src})"
+        return f"; Resistance {lv} applies only at or below half health ({src})"
 
     def _private(self, r: dict) -> None:
         """Round 12b (review9 E1, Mind Harvest): lines the game side gives this seat only (`private`, a list of
@@ -3294,13 +3434,14 @@ class Core:
                 f"{g['unit']}{' (active)' if str(g['unit']) == aid else ''} {verb} {g['target']}"
                 + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
-                + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
+                + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}"
+                + f"{_move_to_words(g)}): "
                 + f"{_gains_kill_words(g)}, mean {_num(g.get('mean') or 0)} dmg, worth {_num(g.get('worth'))}"
             )
             if g.get("carrier") and g.get("swing") is not None:
                 pen = (g.get("swing") or 0) - (g.get("worth") or 0)
                 s += f", swing {_num(g.get('swing'))} (+{_num(g.get('worth'))} you, -{_num(pen)} the enemy)"
-            s += _leaves_husk_words(g)
+            s += _leaves_husk_words(g) + _doomed_words(g)
             rows.append(s)
         hparts = []
         for h in husks or []:
@@ -3326,26 +3467,30 @@ class Core:
         return "GAINS this round (each unit alone, its best target): " + " | ".join(rows)
 
     @staticmethod
-    def _shot_texts(bs, skip=()) -> list[str]:
-        """S175: the BEST SHOTS entries (the Lua side's me.best_shots.shots) as texts, the units in `skip` left out."""
+    def _shot_texts(bs, skip=(), live=False) -> list[str]:
+        """S175: the BEST SHOTS entries (the Lua side's me.best_shots.shots) as texts, the units in `skip` left out;
+        `live`: a doomed target's too (S273: the Pact of Demise defeats it anyway; no stop recommends it)."""
         out = []
         shots = bs.get("shots") if isinstance(bs, dict) else None
         via_w = {"now": "", "move": ", after a move", "charge": ", a charge"}
         for g in shots if isinstance(shots, list) else []:
             if not (isinstance(g, dict) and g.get("unit") and g.get("target")) or str(g["unit"]) in skip:
                 continue
+            if live and g.get("doomed"):
+                continue
             verb = "charge" if g.get("via") == "charge" else "attack"
             s = (
                 f"{g['unit']} {verb} {g['target']}"
                 + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
-                + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}): "
+                + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}"
+                + f"{_move_to_words(g)}): "
                 + f"hit {_num(g.get('hit') or 0)}% an attack, mean {_num(g.get('mean') or 0)} dmg, "
                 + f"{_kill_words(g)}, worth {_num(g.get('worth'))} if killed"
             )
             if g.get("carrier") and g.get("swing") is not None:
                 s += f" (swing {_num(g.get('swing'))})"
-            s += f", kill x worth {_num(g.get('ev') or 0)}"
+            s += f", kill x worth {_num(g.get('ev') or 0)}" + _doomed_words(g)
             out.append(s)
         return out
 
@@ -3958,6 +4103,11 @@ class Core:
         gl = self._gains_line(me.get("gains"), v.get("husks"), v.get("active"))
         if gl:
             L["gains"] = gl
+        # S273: GAINS lists something besides attacks on a target the Pact of Demise defeats anyway (the PLAY line)
+        live = [g for g in me.get("gains") or [] if not (isinstance(g, dict) and g.get("doomed"))]
+        self.gains_live = gl is not None and (
+            len(live) == len(me.get("gains") or []) or self._gains_line(live, v.get("husks")) is not None
+        )
         so = me.get("standoff")
         if isinstance(so, dict) and so.get("text"):
             # S174: once a round (the text names the round count), from the 2nd round in a row with no attack by
@@ -4069,6 +4219,8 @@ class Core:
             )
         # the last view's units (round 10: a reaction's outcome is read from them)
         self.units_now = {u["id"]: u for u in v.get("units") or [] if u.get("id")}
+        self._dmg_seen = {}  # Griza run 4 (item 5): the damage seen since this view (Core._rolled_damage)
+        self._heal_seen = {}  # fix round (view_verify A5): and the health recovered since it
         self.view_now = v  # the lookups read the last view (Core._lookup)
         self.orders.units = self.units_now
         self.hand_costs = [
@@ -4959,6 +5111,71 @@ class Core:
             )
         return out
 
+    def _quiet_no_roll(self, d: dict) -> tuple | None:
+        """Griza run 4 (item 12): at a quiet point the standing orders would pass, the seat's Seeker or relic carriers
+        (at half health or less, alive, not in a Last Wail) that damage with no attack roll can defeat this round by
+        the public facts (threats.unit_facts' no_roll class: the enemy's echo covers the card, the unit's own defences
+        and the card's limits do not stop it, the damage reaches its health; Persist not ready): ((codes), text), or
+        None. Read from the last view and the enemy's public piles (`deck enemy`, read here only after the cheap checks
+        and kept apart from the hints' read, so every other line stays as it was). Whatever the lookups' switch says;
+        it names no lookup."""
+        v = self.view_now
+        if not isinstance(v, dict) or v.get("phase") != "action":
+            return None
+        own = [
+            u
+            for u in v.get("units") or []
+            if isinstance(u, dict)
+            and u.get("mine")
+            and (u.get("carrier") or u.get("seeker"))
+            and not u.get("wail")
+            and _number(u.get("hp"))
+            and _number(u.get("max_hp"))
+            and u["hp"] > 0
+            and u["hp"] * 2 <= u["max_hp"]
+        ]
+        if not own:
+            return None
+        threats = _lookup_module("threats")
+        if threats is None or not threats.data_ok():
+            return None
+        op = v.get("opp") or {}
+        key = (v.get("round"), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
+        if self._low_deck is not None and self._low_deck[0] == key:
+            deck = self._low_deck[1]
+        else:
+            if self._quiet_deck is None or self._quiet_deck[0] != key:
+                try:
+                    q = self.adapter.query("deck", name="enemy")
+                except Exception:  # noqa: BLE001 (a busy game: nothing judged)
+                    q = {}
+                self._quiet_deck = (key, q if isinstance(q, dict) else {})
+            deck = self._quiet_deck[1]
+        if not deck.get("piles"):
+            return None
+        codes, parts = [], []
+        for u in own:
+            f = threats.unit_facts(str(u.get("id")), deck, v)
+            nr = ((f or {}).get("facts") or {}).get("no_roll")
+            if not f or not nr or f["defences"].get("persist"):
+                continue
+            srcs = [s for s in nr.get("lethal") or [] if s.get("amount") is not None]
+            if not srcs:
+                continue
+            named = list(
+                dict.fromkeys(
+                    f"{s['card']} ({_num(s['effective'])})" if _number(s.get("effective")) else str(s["card"])
+                    for s in srcs
+                )
+            )
+            tag = ", ".join(t for k, t in (("seeker", "your Seeker"), ("carrier", "RELIC carrier")) if u.get(k))
+            codes.append(str(u.get("id")))
+            parts.append(
+                f"{u.get('id')} ({tag}, hp {_num(u.get('hp'))}) can be defeated this round by damage with no attack "
+                f"roll: {', '.join(named[:4])}"
+            )
+        return (tuple(codes), "; ".join(parts)) if codes else None
+
     def _lookup_deck(self, v: dict, d: dict | None = None) -> dict:
         """The `deck enemy` answer the lookups read (Core._enemy_piles: one query per enemy public state and round),
         with a spell resolving now taken out of "still to come" (threats.adjust_resolving, from public facts)."""
@@ -5143,6 +5360,8 @@ class Core:
         for g in rows:
             if not (isinstance(g, dict) and g.get("skill") and g.get("through") and g.get("target")):
                 continue
+            if g.get("doomed"):
+                continue  # S273: the Pact of Demise defeats that target anyway
             uid, via, tgt = str(g.get("unit")), str(g.get("through")), str(g.get("target"))
             u = units.get(uid)
             if not u or (u.get("exhausted") and not u.get("active")) or (uid, via, tgt) in seen:
@@ -5150,6 +5369,7 @@ class Core:
             seen.add((uid, via, tgt))
             n = g.get("n") or 1
             how = {"now": "now", "move": "after a move", "charge": "after a charge"}.get(str(g.get("via")), "now")
+            how += _move_to_words(g)
             out.append(
                 (
                     (uid, via, tgt),
@@ -5352,8 +5572,16 @@ class Core:
                     )
                 parts.append(f"net {'+' if net >= 0 else ''}{net} for you")
                 if spirit:
+                    # (fix round, view_verify A3: never the pair's own enemy, which the Pact defeats anyway)
                     best = sorted(
-                        (s for s in shots if isinstance(s, dict) and str(s.get("unit")) == uid and s.get("target")),
+                        (
+                            s
+                            for s in shots
+                            if isinstance(s, dict)
+                            and str(s.get("unit")) == uid
+                            and s.get("target")
+                            and str(s.get("target")) != str(e.get("id"))
+                        ),
                         key=lambda s: -(s.get("ev") or 0),
                     )
                     act = (
@@ -5445,7 +5673,7 @@ class Core:
         if (
             ty == "action_choose_action"
             and d.get("unit_mine", True)
-            and ("gains" in lines or self._shot_texts(self.best_shots))
+            and (("gains" in lines and self.gains_live) or self._shot_texts(self.best_shots, live=True))
         ):
             key = (rnd, d.get("unit"))
             if not self._attacked_this_round(rnd) and key != self.play_key:
@@ -5498,7 +5726,11 @@ class Core:
         for uid, u in self.units_now.items():
             if str(uid).startswith("M") and u.get("exhausted") and not u.get("active") and uid != d.get("unit"):
                 skip.add(str(uid))
-        shots = [s for s in self._shot_texts(self.best_shots, skip) if units is None or s.split(" ", 1)[0] in units]
+        shots = [
+            s
+            for s in self._shot_texts(self.best_shots, skip, live=True)
+            if units is None or s.split(" ", 1)[0] in units
+        ]
         if not shots:
             return None
         self.passive_stop_round = rnd
@@ -9288,7 +9520,16 @@ class Core:
         u = self.units_now.get(unit)
         when = " (read at your next decision, after the opponent's play)" if settled else ""
         if u is None:
-            return f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board)" + when + tail
+            # Griza run 4 (item 2, b4p s1 L93: "M3 hp 5 -> defeated" after a preview of "survives at 4"): a defeated
+            # unit's later hits are said apart too
+            split = self._after_split(ty, unit, hp0, None, evs, st) if not settled else ""
+            return (
+                f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board"
+                + (f"; {split}" if split else "")
+                + ")"
+                + when
+                + tail
+            )
         hp1 = u.get("hp")
         what = "unchanged" if hp1 == hp0 else f"lost {_num((hp0 or 0) - (hp1 or 0))}" if (hp1 or 0) < hp0 else ""
         if pre and hp1 == hp0:
@@ -9336,7 +9577,7 @@ class Core:
             what = "unchanged: the absorber took the whole hit"
         elif st.get("fist") and not fist_ev and hp1 == hp0 and not pre and not (opp_first and not settled):
             what = (what + "; " if what else "") + "Caldera's Fist may still be used on this attack's damage left"
-        split = self._after_split(ty, unit, hp0, hp1, evs) if not settled else ""
+        split = self._after_split(ty, unit, hp0, hp1, evs, st) if not settled else ""
         if split:
             what = split
         return (
@@ -9348,31 +9589,45 @@ class Core:
 
     DAMAGE_LINE = re.compile(r"^\[damage\] ([ME]\d+) \([^()]*\) lost (\d+) health to (.+)$")
 
-    def _after_split(self, ty: str, unit: str, hp0, hp1, evs: list | None) -> str:
+    ROLL_RESULT = re.compile(r"(?:→|->) (\w+), (?:damage=|rolled damage )\d+")
+    RESULT_WORDS = {"hit": "a hit", "crit_hit": "a critical hit", "graze": "a graze", "crit_graze": "a critical graze"}
+
+    def _after_split(self, ty: str, unit: str, hp0, hp1, evs: list | None, st: dict | None = None) -> str:
         """Fix round 4 (h3p_s8 L147: "AFTER YOUR distract ANSWER: M6 hp 5 -> 1 (lost 4)": the distracted hit dealt 1,
-        then a Twin Flames cast 3; b3a_s10 L94: "M1 hp 7 -> 0 (lost 7)": the distracted hit 1, then a second attack
-        6): for a Distract answer, the events' later hits on the unit (its attack lines after the first, and its
-        [damage] lines, which no attack writes) are said apart from the answered attack. "" when there are none."""
+        then a Twin Flames cast 3): for a Distract answer, the events' later hits on the unit are said apart from the
+        answered attack. Griza run 4 (item 2, b4p s6 L92: "M3 hp 3 -> 0 (lost 3)" after a preview of "survives at 2"):
+        the answered attack's roll line came BEFORE the prompt, so EVERY attack line on the unit in the answer's events
+        is a later attack, and the distracted hit's own figure is the stakes' (`after_reaction`: the critical graze's
+        damage). An attack line names its target by card only: where another unit has that card too, the hit is said
+        with that doubt. "" when the events hold no later hit."""
         if ty != "distract" or not evs or not (_number(hp0) and (hp1 is None or _number(hp1))):
             return ""
         card = str((self.units_now.get(unit) or {}).get("card") or self._react_card or "").lower()
-        if card and sum(1 for x in self.units_now.values() if str(x.get("card") or "").lower() == card) > 1:
-            card = ""  # an attack line names its target by card only: another unit has that card too
-        hits, later = [], []
+        shared = bool(card) and sum(1 for x in self.units_now.values() if str(x.get("card") or "").lower() == card) > 1
+        later = []
         for e in evs:
             line = str(e)
             m = self.ATTACK_LINE.search(line)
             if m and card and m.group(1).strip().lower() == card:
-                hits.append(int(m.group(2)))
-                if len(hits) > 1:
-                    later.append(f"{m.group(2)} from a later attack")
+                if int(m.group(2)) <= 0:
+                    continue
+                mr = self.ROLL_RESULT.search(line)
+                res = self.RESULT_WORDS.get(mr.group(1)) if mr else None
+                on = f" on a {m.group(1).strip()} (another unit has that card too)" if shared else ""
+                later.append(f"{m.group(2)} from a later attack" + (f" ({res})" if res else "") + on)
                 continue
             md = self.DAMAGE_LINE.match(line)
             if md and md.group(1) == unit:
                 later.append(f"{md.group(2)} to {md.group(3)}")
         if not later:
             return ""
-        first = f"this attack dealt {hits[0]}" if hits else "this attack's own damage"
+        ar = (st or {}).get("after_reaction") if isinstance((st or {}).get("after_reaction"), dict) else {}
+        cg = ar.get("damage")
+        first = (
+            f"the distracted hit: {_num(cg)} (a critical graze)"
+            if _number(cg)
+            else "the distracted hit (a critical graze)"
+        )
         return f"{first}; then, in these events: " + "; ".join(later)
 
     def _own_snapshot(self) -> dict | None:
@@ -10453,7 +10708,7 @@ class Core:
                 s += (
                     f"; its attacks this activation{via}: {sh.get('kind')} x{_num(sh.get('n'))}, "
                     f"mean {_num(sh.get('mean'))} dmg, kill {_num(sh.get('kill'))}%"
-                )
+                ) + _doomed_words(dict(sh, target=r["id"]))
             if r.get("threatens"):
                 s += "; it can reach you next activation"
             if r.get("threatens_with"):
@@ -10472,7 +10727,16 @@ class Core:
                     )
                 tr = h.get("this_round")
                 if tr:
-                    s += f"; in claim range this round with {tr.get('moves')} moves (via ({_num(tr.get('x'))},{_num(tr.get('z'))}))"
+                    # Griza run 4 (item 10, l4p s22 L150: "(via (-2.1,1.9))", 6.5" from a unit of SPD 5): the point is
+                    # where the LAST move ends (the Lua AB.reach_spot's last leg), on a route round what is in the
+                    # way; a `first` point (the first leg's end) is said when the view sends one
+                    end = f"({_num(tr.get('x'))},{_num(tr.get('z'))})"
+                    f1 = tr.get("first") if isinstance(tr.get("first"), dict) else None
+                    s += f"; in claim range this round with {tr.get('moves')} moves (" + (
+                        f"first move to ({_num(f1.get('x'))},{_num(f1.get('z'))}), the last ends at {end})"
+                        if f1
+                        else f"the last move ends at {end}: not a point for the first move)"
+                    )
                 if h.get("could_with"):
                     s += f"; COULD with a public effect: {_join(h['could_with'])}"
             lines.append(s)
@@ -10572,6 +10836,13 @@ class Core:
         got = self._card_text(topic)
         if got:
             return self._with_skills(got)
+        # Griza run 4 (item 19): the name without its apostrophes ('rules Martyrs Vexillum') is the printed name
+        bare = topic.strip().lower().replace("'", "")
+        same = [n for n in known_names() if "'" in n and n.lower().replace("'", "") == bare]
+        if len(same) == 1:
+            got = self._card_text(same[0])
+            if got:
+                return self._with_skills(got)
         # round 11 (review8 B10): the start of a name ('rules Runefold'): one name gives its text, several are listed
         hits = [n for n in names_starting(topic) if n.lower() != topic.strip().lower()]
         if len(hits) == 1:

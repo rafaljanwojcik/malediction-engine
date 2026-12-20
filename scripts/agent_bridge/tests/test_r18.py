@@ -596,14 +596,15 @@ class TestR6Size(unittest.TestCase):
     def test_identical_exposure_halves_once(self):
         h = "E3 ranged x1 (after a move) = 1 attack, mean 2.3 dmg on hp 16, together kill 0%"
         t = f"EXPOSURE M5: rest of this round: {h}; their next activations there: {h}; its defeat: the enemy +4"
-        # AMENDED fix round 4 (b3p_s5): the second label reads "next round (their next activations) there"
+        # AMENDED fix round 4 (b3p_s5): the second label reads "next round (their next activations) there"; AMENDED
+        # S273 fix round (view_verify A6): "each of", the two figures apart, never a sum (the Lua wording)
         self.assertEqual(
             scrub(t),
-            f"EXPOSURE M5: rest of this round and next round (their next activations) there: {h}; its defeat: the "
+            f"EXPOSURE M5: each of this round and next round (their next activations) there: {h}; its defeat: the "
             "enemy +4",
         )
         t2 = f"(move plan: to (1,2); rest of this round: {h}; their next activations there: {h})"
-        self.assertTrue(scrub(t2).endswith(f"rest of this round and next round (their next activations) there: {h})"))
+        self.assertTrue(scrub(t2).endswith(f"each of this round and next round (their next activations) there: {h})"))
         diff = f"rest of this round: {h}; their next activations there: E3 ranged x2 = 2 attacks, kill 5%"
         self.assertEqual(
             scrub(diff), diff.replace("their next activations there", "next round (their next activations) there")

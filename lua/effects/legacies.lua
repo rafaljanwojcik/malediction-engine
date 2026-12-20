@@ -1843,7 +1843,16 @@ function Legacies._register_liastrum_transmuter(player_key)
                     -- Sacrifice route here, so a No that leaves the price
                     -- unpayable is "Cancel cast".
                     local function play_it(targets)
+                        -- S273 fix round (F6): this door refuses on its own
+                        -- paths (no Spells.play_spell), so it forgets a walk held
+                        -- in front of a committing slot itself.
+                        local function forget_held_walk()
+                            if Phases and Phases.drop_deferred_walk then
+                                Phases.drop_deferred_walk(targets)
+                            end
+                        end
                         if State.current_activation ~= activation_ref then
+                            forget_held_walk()
                             done_once()
                             return
                         end
@@ -1860,6 +1869,7 @@ function Legacies._register_liastrum_transmuter(player_key)
                             0,
                             function(ok_c, _why, price, commit)
                                 if not ok_c then
+                                    forget_held_walk()
                                     -- S193 (R-H2): never cast, the card stays hidden.
                                     Spells.tell_seat(
                                         player_key,
@@ -1871,6 +1881,7 @@ function Legacies._register_liastrum_transmuter(player_key)
                                 end
                                 local charged = price or discounted
                                 if (State.players[player_key].echo or 0) < charged then
+                                    forget_held_walk()
                                     -- Defensive: offer_catalyst only settles a No
                                     -- as a decline when echo covers the price.
                                     done_once()

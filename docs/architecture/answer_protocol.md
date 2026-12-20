@@ -139,7 +139,7 @@ variadic.
 ### Six rules an author will hit — each one measured in S31
 
 *(R1, R2 and R5 were amended in S35; each amendment is marked in place and none of the six was
-withdrawn.)*
+withdrawn. R7, the committing slot, was added in S273.)*
 
 **R1. 🔴 A hidden pile is never enumerated to the seat that does not own it.** A card_name slot
 paints **one button per distinct card in the pile**, so pointing it at the caster's own deck or
@@ -262,9 +262,56 @@ the unrecognised-answer path uses. **Two things are what make that safe, and bot
   returned ok, and a suppressed Cancel over zero buttons is a prompt with no live control at all. A
   truthy pcall is not evidence that a picker is answerable.
 
-A decline on a compelled slot costs the caster nothing while it is being re-asked: the walk does no
-engine work until the last slot resolves (contract 1, §3), so even the bounded give-up unwinds before
-`Spells.play_spell` — card back to hand, echo untouched.
+A decline on a compelled slot asked BEFORE the payment costs the caster nothing while it is being
+re-asked: the walk does no engine work until the last slot resolves (contract 1, §3), so even the
+bounded give-up unwinds before `Spells.play_spell` — card back to hand, echo untouched. A compelled
+slot asked AFTER the payment (a committing slot, R7) is different: the cast is paid, so it cannot
+unwind. A list slot (mode, item, card_name, number) the **other seat** answers takes its **first
+printed option** when its answer never comes — declines until the bounded give-up, a junk answer, a
+prompt that cannot render — and the chat and the game log say "<seat> did not choose for <card>, so
+the first option was taken by default: <option>" (S273 fix round; developer's ruling under
+delegation, in docs/decisions.md). It is the option the built-in bot answers first. Any other abort
+after the payment (the caster's own slot, nothing to pick, a fault) ends the cast with the answers it
+has, and the card and the echo are spent. Mind Harvest's opponent-answered deploy point keeps its own
+forfeit to the default point.
+
+**R7. A slot that asks the other seat or reveals a hidden pile is asked after the payment (S273).**
+Rules 7.3: "1. Declare spell and spend echo. 2. Declare targets for the first sentence." A slot with
+`answered_by = "opponent"` (Dilemma of Fate's mode) or `reveal_hidden = true` (Mind Harvest's look at
+the opponent's hand) gives the caster information, and asked before the payment it could be walked
+away from for free — the next prompt's Cancel, or a Soul Sacrifice decline with too little echo
+(Griza run 4, b4p s17). `Phases.slot_commits_cast` names those slots. The walk stops in front of the
+first one and hands its door the answers so far, as if it had finished; the door checks and pays as
+it always does; the cast's paid stage — `_cast_after_payment` for every door that ends in
+`Spells.play_spell`, the `spell_recall` resolver for Spell Recall — calls
+`Phases.resume_deferred_walk`, which asks the rest **committed**: every prompt is compelled (save a
+`decline_skips` slot, whose decline is a printed choice), the answers are appended to the same targets
+table, and an abort resolves the cast with what it has (an opponent-answered list slot takes its first
+option instead, see above). Order for Dilemma of Fate: the payment (Catalyst, Soul Sacrifice), the
+opponent's choice, the caster's target, then `on_spell_played` (held back until the walk is done, so
+the game log's "casts X on <units>", the cue glow and the agent mirror see the answers; fired once),
+the spell-played reactions and the counter window. A fully pre-answered cast (`opts.fixed`, a
+composed targets array) asks nobody and is unchanged; a replay passes `no_defer`.
+
+**The scope is exactly those two flags.** A look at the caster's **own** deck top (a `peek` source:
+Hunter's Sense, Choice of Brutality, Rewrite Destiny) and a **die roll** (a `roll` slot: Chaotic
+Bargain, Fortune's Favor) are **still asked before the payment**, so the payment's own exits (a Soul
+Sacrifice "Cancel cast" with too little echo, a Catalyst decline) still follow them for free. That
+question goes to the session owner (it touches the S34 Fortune's Favor ruling) and is not changed
+here. Nor is the counter window's place: it opens after the opponent's choice and after Mind
+Harvest's look.
+
+**Which paid stages resume, and what the others do.** `_cast_after_payment` (every door ending in a
+channel's `Spells.play_spell`), `_proactive_swift_after_payment` (a swift resolver's paid stage,
+whichever door reached it — the hand, the proactive window, Echo of Sarstan) and the `spell_recall`
+resolver resume. The reactive swift door and a skill's `def.slots` walk cannot; they pass
+`no_resume`, and a committing slot there aborts the walk through the door's `on_cancel` before anything
+is spent, with no record kept. One walk may be held per seat: while it waits for its payment (its door
+still dispatching, or a prompt other than the seat's action menu up), a second deferral by that seat
+is refused, nothing spent and the pending prompt left alone. A refused cast forgets its record
+(`Phases.drop_deferred_walk`: `Spells.play_spell`'s refusals, the swift wrapper's, Liastrum
+Transmuter's own); a record left by a door that refuses on another path is not live, and is replaced
+by the seat's next deferral.
 
 ## 3. Contracts the walk obeys — each of these cost something to learn
 
@@ -272,7 +319,8 @@ engine work until the last slot resolves (contract 1, §3), so even the bounded 
    (`State.resolve_decision` nils it *before* invoking the callback — that is what makes the chain
    legal at all). But anything that raises a decision **mid-walk** plain-clobbers the next slot
    with no callback, no `on_refused` and nothing printed. So the walk does **no engine work** until
-   the last slot resolves.
+   the last slot resolves — or until it stops in front of a committing slot (R7), which is its last
+   slot before the payment.
 2. **Compute each slot's candidates in the walk, before delegating.** `_prompt_spell_target` pcalls
    the target scan and coerces a throw to `{}` — the same branch as a legitimately empty list. A
    transient fault is indistinguishable from "no valid targets" unless the caller looked first.

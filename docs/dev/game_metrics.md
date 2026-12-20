@@ -95,7 +95,8 @@ One row per own unit defeated (`losses`; a banished unit is a row with `banished
   view's exposure text, by half (0: no exposure entry, i.e. no enemy reach shown). The text has two halves: `rest of
   this round: ...` (the enemy activations left this round) and `their next activations there: ...` (next round), each
   followed by its conditional figures (`with Liastrum Stride (seen played): ...`); when the two are the same the view
-  writes one part, `this round and their next activations: ...`, which counts for both. `this_round` is the highest
+  writes one part, `each of this round and their next activations: ...` (before S273: without `each of`), which
+  counts for both (the same figures for each half alone, never added). `this_round` is the highest
   `together kill N%` of the first half (0 when the text has none: no enemy attack left this round), `next_round` of the
   second, `this_or_next` of all (the single figure of the earlier versions);
 - **risk_where_left_{this_round, next_round, this_or_next}**: the same three for where it ended its own last

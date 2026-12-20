@@ -72,7 +72,8 @@ class TestHandbook(unittest.TestCase):
             "whole base",  # the board edge
             "has no path until they move",  # amended round 16: the advice half of the line went, the fact stays
             "not needed",  # optional follow-up steps
-            "Banishing a unit gives no mastery",
+            # Griza run 4 (item 15): only a banish WITHOUT a defeat scores nothing (FAQ, MASTERY)
+            "Banishing a unit without defeating it gives no mastery",
             "`deck`",
         ):
             self.assertIn(s, self.hb)

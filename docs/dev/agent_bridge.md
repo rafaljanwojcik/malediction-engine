@@ -2792,7 +2792,7 @@ seat reads names the other seat's hand, deck, face-down choices or a cast that h
 | S4 | done | the trigger-order label's "resolve next: " prefix and " — unit [code]" tail go before the order key is matched |
 | S5 | done | `reach`: "; no charge: <reason>" |
 | S8 | done | labels matched with brackets and inch marks left out on both sides |
-| R6 / S13(a)(b) / T11(a) / P12 | done | (scrub, every reply) identical EXPOSURE halves said once ("rest of this round and their next activations there: ..."); per-enemy COULD clauses with one card grouped ("E7/E6/E1 COULD with Adrenaline Rush (seen played: discard)"; the slash keeps a plain attacker apart); COULDs whose only seen copy was banished unplayed dropped from an "exposed there to" list while it keeps another entry; R6(c) zero activation effects ("Regeneration +3 (hp 17 -> 17)") left out |
+| R6 / S13(a)(b) / T11(a) / P12 | done | (scrub, every reply) identical EXPOSURE halves said once ("each of this round and their next activations there: ..." since S273); per-enemy COULD clauses with one card grouped ("E7/E6/E1 COULD with Adrenaline Rush (seen played: discard)"; the slash keeps a plain attacker apart); COULDs whose only seen copy was banished unplayed dropped from an "exposed there to" list while it keeps another entry; R6(c) zero activation effects ("Regeneration +3 (hp 17 -> 17)") left out |
 | P4 | done (Python half) | the first view of the game names `deck enemy` once; the list facts on rows are Lua's |
 | handbook (item 6) | done | exhausted units retaliate and take free hits (rulebook p13), a melee attack never provokes, Teleport / Heal / Pray provoke, a graze is not a hit; a channel by one unit can grant another an action and an exhausted unit acts on a grant; an initiative tie goes to the challenger (the holder loses initiative and its card); `deck enemy` is public and what it is for; no unit activates while another is active; danger stops once per unit per round; waits and the turn-passed line; the denier line names Telekinesis and Unmake |
 | round 18b fields | rendered | `opp.standard_list` kept by `Core._view` from ANY view read (a helper or an order's view cannot swallow it) and printed as its own line when it changes; race side `defeats_need` heads the RACE DEFEATS list ("worth N+"); stakes `pending` as "damage 8 (9 before its reductions)" (S12); check_place `nearest` as before ("'place X,Z' is the nearest point that fits"); the Lua "runefold (a spell from its discard)" kept as is (the fallback rewrites only a menu step that names a card); exposure `cond_text` / `cost`, kill-plan `exposure`, husk `no_route` and the list traits arrive inside the Lua texts and are printed as sent; R3's `protected_text` is said once when the Lua side also puts it in `attacks_note` |
@@ -3485,3 +3485,83 @@ From the 40-game Griza comparison (arms b3p / h3p / b3a / h3a, `scripts/cache/se
   15)"; a row whose shown kill % leaves Rend out says "Rend 3 counted only there" in the bracket with the plain
   figure. The Distract / swift-window series sentence (AB.more_attacks) reaches the reply whole at each attack; core.py
   reads no attack count from it.
+
+## Distract outcomes, conditional Resistance, Pact of Demise targets, move points and quiet-point wakes (2026-12-20)
+
+From the Griza run 4 triage (arms b4p / l4p). Tests: `tests/test_griza4_triage.py`; specs
+`spec/s273_view_griza4_spec.lua`, `spec/s273_dilemma_order_spec.lua`.
+
+- **A target the Pact of Demise defeats anyway** (Lua `AB.pact_doomed`): while a Pact of Demise resolves (its frame
+  on the ResolutionStack, the ally's defeat under way, its Last Wail included), the enemy it takes is counted as a
+  pending defeat by RACE and by YOUR WIN BY DEFEATS (`AB.win_defeats` now reads RACE's totals, says "(the defeats
+  still resolving counted)" when they differ from the raw totals, and offers no unit whose defeat is already under
+  way as a way to win; both read `AB.pending_defeats`). Shot rows, GAINS, BEST SHOTS and `reach`'s look shots on
+  that enemy carry `doomed` (rows: a text, with `v` and `ev` 0; look shots: true). core.py appends "; Pact of Demise
+  defeats E1 anyway: attacking it gains nothing" to the GAINS, BEST SHOTS and `reach` lines; the passive-round stop,
+  the PLAY line's trigger and `proxy_attack` ignore such rows. The cast's targets come from `AgentView.pact_cast`
+  (`AB.note_pact`, from `on_spell_played`); it ships in the snapshot as public (a cast and its targets are
+  announced), so the mirror, which sees no event, reads the same targets. It is not saved: a view rebuilt after a
+  reload reads the board instead (the one enemy of the ally's rank or lower engaged with it), and only while the one
+  ally in its Last Wail has not yet acted in it (asked about it, or at its grant's menu with the grant unused). Two
+  such allies, two such enemies, or an ally that has acted (or whose defeat runs on): nothing is doomed. An enemy in
+  its own Last Wail is not doomed either: it is already a pending defeat, counted once.
+- **A defeat still resolving** (l4p s12 L89): RACE counts every unit whose defeat is under way (`_defeating`: the
+  Last Wail is over, the mastery not yet paid) besides the units in a Last Wail, and the Pact's enemy. RACE's pending
+  part says "with the pending Last Wail defeat counted: ..." when every one of them is a Last Wail, else "with the
+  pending defeats counted (still resolving): ...". RACE DEFEATS lists no unit already counted there.
+- **The `pact_line` note** names the Spirit's best Last Wail shot only on a target other than the pair's enemy (the
+  Pact defeats that one anyway); with no other target it says "acts once first (Last Wail, up to 2 AP)" alone.
+- **The point of a plan after a move**: shot rows, GAINS and BEST SHOTS carry `move_x` / `move_z` on a `via` "move"
+  row (the attacker's point, or a Spirit Master's master's). core.py prints "(melee x2, after a move to (12.3,4.5))"
+  in GAINS and BEST SHOTS and "(after a move to (12.3,4.5))" in the `proxy_attack` note. Rows without these fields
+  print as before.
+- **Husk denial by a charge or a move** (`AB.husk_deny`, l4p s15 R5 L103): a charge or move denies a claim only
+  where the engine's Engagement reads the unit engaged with the claimer at its landing (Endgame.can_claim_relic
+  refuses a claim by an engaged unit). A Reach charge that stops within its Reach but out of engagement (Epher,
+  Reach 3, with no base contact free) denies nothing.
+- **`threats <unit>`** builds that unit's side only. The other side's section is not built, and the reply says so:
+  "ENEMY UNITS: not shown for one named unit ('threats' alone shows them)" (or "YOUR UNITS: ..." for an enemy unit),
+  never "no unit can be attacked" for units it did not look at.
+- **EXPOSURE's two parts are two figures, never a sum**: one part shown for two identical parts reads "each of this
+  round and their next activations: ..." (a kill-plan step's landing: "each of ... there: ..."), and the note on
+  enemies counted on several units ends "this round and their next activations are two figures, not a sum; heals,
+  Protection between them left out". core.py's own merge of two identical halves (`_halves`, a rounded figure the Lua
+  did not merge) uses the same "each of" words, then the "next round (their next activations)" label.
+- **Husk denial by a charge from an engagement** (`AB.husk_deny`): whether a charger still holds the claimers it is
+  engaged with now is read at the charge door's own landing, the point its engagement with the charged claimer is
+  read at, not at the plan's rounded copy (spec 3c: the rounded point kept an engagement the real landing leaves).
+- **A spell's cost is paid before the opponent chooses** (Dilemma of Fate; rules 7.3: spend the echo, then declare
+  targets): a slot the other seat answers, or one that reveals a hidden pile (`Phases.slot_commits_cast`), is asked
+  only after the payment; the walk waits in `Phases._deferred_walks` (closures: never shipped in a snapshot) and
+  resumes from that slot once paid, every later prompt compelled. The caster can no longer see the choice and then
+  cancel for free.
+- **Distract AFTER line** (b4p s6 L92 "M3 hp 3 -> 0 (lost 3)" after "it survives at 2"): the answered attack's roll
+  line comes in the reply BEFORE the prompt, so every attack line on the unit in the answer's events is a LATER attack
+  (`_after_split`; the b3a_s10 reading of fix round 4 took the first of them for the distracted hit, wrongly). The
+  line starts with the distracted hit's own figure from the stakes (`after_reaction.damage`), names each later hit
+  with its result, says a hit on a card another unit shares with that doubt, and a defeated unit is split too:
+  `M3 hp 3 -> 0 (the distracted hit: 1 (a critical graze); then, in these events: 6 from a later attack (a critical
+  hit))`.
+- **Half-health Resistance** (Helm of Wrath, l4p s25 L36): when a unit's only Resistance is an attachment's whose
+  printed text makes it "active only when unit's health is lower than or equal than half HP", the roll line's tail is
+  `Resistance N applies` only when the unit's hp in the last view plus every heal of its card since that view (a
+  `[heal]` line) is at half or less, `Resistance N off: above half health (Helm of Wrath)` when that hp less every
+  damage rolled or dealt to its card since that view (roll lines and `[damage]` lines) is still above half, else
+  `Resistance N applies only at or below half health (Helm of Wrath)`. The order holds because the console's game
+  moves only inside a `decision` or `answer` request, whose reply carries every line logged up to its end: a view
+  (also the one read when a plan ends with the turn passed) includes every line already delivered, and every line
+  after it happened after it. The TTS mod's journal prints no `damage=` roll line, so no tail is written there.
+- **`reach` husk line**: "(via (X,Z))" was the END of the last move (AB.reach_spot's last leg); it reads `first move
+  to (x1,z1), the last ends at (X,Z)` from the view's `this_round.first` {x, z} (each move's end point is in
+  `this_round.legs`), or `the last move ends at (X,Z): not a point for the first move` for a view without it.
+- **Quiet points and damage with no roll** (b4p s18 L97): a quiet point the orders would pass wakes the seat (once per
+  round, activating unit, cards and units; `swift X never` / `decline swifts` still pass) when the seat's Seeker or a
+  relic carrier, alive at half health or less and not in a Last Wail, can be defeated this round by damage with no
+  attack roll by `threats.unit_facts` (the no_roll class's lethal sources with a known amount; Persist not ready).
+  Read from the last view and the enemy's public piles; the `deck enemy` read is its own (the hints' `_low_deck` cache
+  is not touched), and the line names no lookup. The wake reads the public `deck enemy` answer whether or not the
+  lookups switch is on, by intent: it is public information both arms can already ask for.
+- **Notes**: `swift <card> never` on a card whose only window is an attack's declaration no longer says "activation
+  starts included"; an order's cast of the last copy says a cancel at its next prompt keeps the card and the order.
+- **`rules` without an apostrophe**: `rules Martyrs Vexillum` finds Martyr's Vexillum (a shell breaks on the
+  apostrophe); `names_starting` ignores apostrophes too.

@@ -194,6 +194,17 @@ describe("S35 walk capabilities (A1-A4)", function()
         end
     end
 
+    ---S273: record every cast and FORWARD it to the real play_spell, keeping the
+    ---targets table BY REFERENCE: a walk stopped in front of a committing slot
+    ---casts with the answers so far and the paid cast appends the rest in place.
+    local function spy_casts_by_ref()
+        local real = Spells.play_spell
+        Spells.play_spell = function(pk, name, targets, done)
+            table.insert(casts, { pk = pk, card_name = name, targets = targets })
+            return real(pk, name, targets, done)
+        end
+    end
+
     ---The option VALUES on the pending decision, as a multiset.
     ---@return table<string, number> counts
     ---@return number total
@@ -1239,7 +1250,10 @@ describe("S35 walk capabilities (A1-A4)", function()
             -- skip; the empty window must reach the same terminal: the walk
             -- skips with the placeholder and the cast dispatches. Looking IS
             -- casting -- the caster pays every time.
-            capture_casts()
+            -- S273: the reveal slot commits the cast (Phases.slot_commits_cast),
+            -- so it is asked after the payment, inside the real play_spell: the
+            -- recorder forwards, and keeps the targets table by reference.
+            spy_casts_by_ref()
             seed()
             with_slots("Shatter", {
                 {
@@ -1275,7 +1289,7 @@ describe("S35 walk capabilities (A1-A4)", function()
             -- comment at the announce site calls unconditional printing
             -- load-bearing ("what keeps 'announced' from becoming a function
             -- of the hidden hand's contents"). Pin it against the bare shape.
-            capture_casts()
+            spy_casts_by_ref() -- S273: see the test above
             seed()
             with_slots("Shatter", {
                 {
