@@ -22,6 +22,11 @@ against Polinore) and run 5 (the faults from those games fixed and the defeat fi
 no practical difference in results; the tables and what the pilots' reports name as the causes of the losses are in
 the framework page. The lookups stay off unless switched on. What to build next is for the owner to decide.
 
+**Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
+builds the best counter deck to it, stress tests the player's deck against that counter, and proposes improvements
+to the player's deck. All of it rests on the statistics gathered in the per-seeker tuning rounds (the stored games,
+metrics and pilot reports), so it comes after those rounds.
+
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local
 MCP server packaged for the Claude app), whether a local one is accepted or only one reached over the network, and
