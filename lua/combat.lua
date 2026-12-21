@@ -1521,6 +1521,30 @@ function Combat.is_relentless(source_unit_id, target_id)
     return EffectRegistry.has_skill(source_unit_id, "Relentless") and true or false
 end
 
+---S276 (owner ruling 2026-12-21, Rush of Salvation against Phasing): does `target_id`'s Phasing prevent this
+---attack's damage? Phasing: "Whenever a graze is scored against this unit, it prevents the damage." True for a
+---plain graze (`source_context.attack_result == "graze"`, the field the Phasing handler reads; a critical graze is
+---not prevented, owner 2026-12-19) against a unit holding Phasing, unless the dealer is Relentless. Prevented
+---damage is not damage "that would be dealt", so a Rush of Salvation absorber takes none of it: the absorb sites
+---hand such damage to the defender, whose own Phasing prevents it (and says so).
+---@param attacker_id string|nil
+---@param target_id string|nil
+---@param ctx table|nil the attack damage context ({ source_context = { attack_result = ... } })
+---@return boolean
+function Combat.phasing_prevents_attack(attacker_id, target_id, ctx)
+    local sc = type(ctx) == "table" and ctx.source_context or nil
+    if type(sc) ~= "table" or sc.attack_result ~= "graze" then
+        return false
+    end
+    if type(target_id) ~= "string" or not State.units[target_id] then
+        return false
+    end
+    if not (EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(target_id, "Phasing")) then
+        return false
+    end
+    return not Combat.is_relentless(attacker_id, target_id)
+end
+
 ---Owner's ruling 2026-12-10: would destroying (one copy of) `item` on `unit_id` end its Relentless? True
 ---only when the unit has Relentless now and its ONLY source is that item: exactly one Relentless entry
 ---on the unit, granted by an equipped copy of `item` (the grant id EffectRegistry.attachment_source_prefix

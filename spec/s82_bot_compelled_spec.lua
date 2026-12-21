@@ -182,6 +182,7 @@ after_each(function()
         saved[i].tbl[saved[i].key] = saved[i].val
     end
     saved = {}
+    Bot.set_level("player2", nil)
     Bot.stop()
     State.bot_players = {}
     State.pending_decision = nil
@@ -191,6 +192,9 @@ end)
 -- =========================================================================
 describe("S82 BOT2-f -- a compelled slot routed to the bot gets a legal option", function()
     it("Dilemma of Fate: the bot CHOOSES a mode, and the human's cast goes on", function()
+        -- S276: an Easy seat answers with the first offered option (Normal and Hard weigh the two since the owner's
+        -- ruling of 2026-12-21: spec/s276_bot_dilemma_answer_spec.lua).
+        Bot.set_level("player2", "easy")
         State.players.player1.hand = { DILEMMA }
         human_casts(DILEMMA)
         local mode = State.pending_decision

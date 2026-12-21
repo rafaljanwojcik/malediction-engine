@@ -22,7 +22,26 @@ against Polinore), run 5 (the faults from those games fixed and the defeat figur
 5's faults fixed and the melee-against-ranged orientation hint, ten games) all showed no practical difference in
 results: 3 wins of 10 on seeds 1 to 10 each time, with seeds 9 and 10 won and seeds 1, 2, 3, 5 and 7 lost in every
 arm. The tables and what the pilots' reports name are in the framework page. The lookups stay off unless switched
-on. What to build next is for the owner to decide.
+on. **Decided by the owner, 2026-12-21:** the second Seeker is Londriel (worst matchup In'Gor, best Auric by the
+community figures in `docs/dev/seeker_notes/londriel_community.md`); its baselines are recorded after the rulings
+of 2026-12-21 are merged, because the counter window ruling changes her game.
+
+**The agent's own game plan (owner's idea, 2026-12-21).** Before the game starts the Hard opponent writes its own
+plan, which it can look up and amend during play, the way a player plans when they sit down and see the matchup:
+the plan for the whole game (how it means to win and by which round, terrain and husk placement, the bid and the
+corner, deployment order, what to do in the first rounds, which relics and objectives to go for), its deck's combos
+and strong plays, and the weaknesses to guard (its own deck's, and what the enemy can punish). It holds two parts: the plan itself, and the agent's
+own versions of the combos and weaknesses sheets for this game (where that makes sense), kept in the same shape as
+our written `combos` and `threats` lookups so they are looked up the same way. It is written before terrain
+placement, because setup is part of the plan. It is built from the cards actually in play, not only from the two
+Seekers, because a combo or a weakness plays out differently with the deck and the enemy at hand. The connector
+gives it the material at the start (its deck with card texts, our written sheet for the Seeker as a seed when there
+is one, the enemy's likely threats by effect), keeps the plan short (a cap), refuses lines it can prove wrong (a
+card not in the deck), and returns it on request instead of pushing it into every reply. The agent is given the
+enemy's full deck list before the game (owner, 2026-12-21: assume players see each other's lists; he will confirm
+it); the hand and the deck order stay hidden, and the plan is amended as cards are played, discarded and banished. Measured as a third arm
+of the Londriel test on the same seeds: baseline, our written guide, the self-built plan. Outcomes only, never
+adherence to the plan.
 
 **Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
 builds the best counter deck to it, stress tests the player's deck against that counter, and proposes improvements

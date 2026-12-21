@@ -3003,6 +3003,8 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
         deliver({ cancelled = false })
         return sync_result
     end
+    -- S276: the responder's walk held in front of a die roll or a deck look (check_timing_window's pick_opts).
+    local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(targets)
 
     -- Pay the cost (S72, RP-11): echo, or Soul Sacrifice's health -- the one
     -- seam all three casting paths share (Spells.pay_cast_cost). It answers
@@ -3012,6 +3014,10 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
     local cost = Spells.get_echo_cost(responder, card_name)
 
     local function proceed()
+        -- S276 fix round (A-B1): paid -- the held record no longer reads as a cast being paid for.
+        if held_walk then
+            Phases.mark_deferred_paid(targets)
+        end
         -- Set activation flags (reactive swifts don't set channel_played).
         -- R28-c (S79): only for the activation's OWN seat -- a reaction the
         -- other seat plays is not "a spell you played this activation" for
@@ -3179,6 +3185,10 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
             end
 
             if spell_cancelled then
+                -- S276: a held walk is never asked for a cancelled swift.
+                if held_walk then
+                    Phases.drop_deferred_walk(targets)
+                end
                 close_out()
                 return
             end
@@ -3191,38 +3201,60 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
             -- downstream of its own gate.
             -- S133: the window's context rides along (its attacker is asked for
             -- Shifting Winds / Brewing Fate / Disembody).
-            _gate_swift_immunity(def, card_name, targets, function(dispatch_targets)
-                if not dispatch_targets then
-                    close_out()
-                    return
-                end
+            -- S276 (owner ruling 2026-12-21, pay before looking): a held walk (a
+            -- die roll, a look at the deck top -- Fortune's Favor's extra die) is
+            -- asked now, after the payment and the nested counter window; its
+            -- answers land in `targets` in place before the gate reads them.
+            local function gate_and_resolve()
+                _gate_swift_immunity(def, card_name, targets, function(dispatch_targets)
+                    if not dispatch_targets then
+                        close_out()
+                        return
+                    end
 
-                -- Counter-spell and reversion effects cancel the triggering spell.
-                -- Inside the non-voided branch on purpose: a swift that was
-                -- ignored did not happen, so it cannot have cancelled anything.
-                -- Unreachable today (both carry {card_name, player_key} targets,
-                -- neither of which is a unit id, so neither can ever be voided)
-                -- -- but the ordering is the part that has to stay true.
-                --
-                -- S28 Stage A moved this AHEAD of the dispatch. close_out is now
-                -- the resolver's completion, and for a SYNCHRONOUS resolver that
-                -- fires inside resolve_swift_effect -- so a flag still set after
-                -- the call would be written one statement after post_resolved had
-                -- already read it into deliver({cancelled = ...}).
-                if def.effect == "counter_spell" or def.effect == "reversion" then
-                    triggering_cancelled = true
-                end
+                    -- Counter-spell and reversion effects cancel the triggering spell.
+                    -- Inside the non-voided branch on purpose: a swift that was
+                    -- ignored did not happen, so it cannot have cancelled anything.
+                    -- Unreachable today (both carry {card_name, player_key} targets,
+                    -- neither of which is a unit id, so neither can ever be voided)
+                    -- -- but the ordering is the part that has to stay true.
+                    --
+                    -- S28 Stage A moved this AHEAD of the dispatch. close_out is now
+                    -- the resolver's completion, and for a SYNCHRONOUS resolver that
+                    -- fires inside resolve_swift_effect -- so a flag still set after
+                    -- the call would be written one statement after post_resolved had
+                    -- already read it into deliver({cancelled = ...}).
+                    if def.effect == "counter_spell" or def.effect == "reversion" then
+                        triggering_cancelled = true
+                    end
 
-                dispatched = Spells._copy_targets(dispatch_targets)
-                SpellsSwift.resolve_swift_effect(
-                    def,
-                    card_name,
-                    dispatch_targets,
-                    responder,
-                    trigger_context,
-                    close_out
-                )
-            end, trigger_context)
+                    dispatched = Spells._copy_targets(dispatch_targets)
+                    SpellsSwift.resolve_swift_effect(
+                        def,
+                        card_name,
+                        dispatch_targets,
+                        responder,
+                        trigger_context,
+                        close_out
+                    )
+                end, trigger_context)
+            end
+            if
+                held_walk
+                and Phases.resume_deferred_walk(targets, function()
+                    Spells.fire_targets_declared({
+                        player_key = responder,
+                        card_name = card_name,
+                        card_type = "swift",
+                        targets = targets,
+                        reactive = true,
+                    })
+                    gate_and_resolve()
+                end)
+            then
+                return
+            end
+            gate_and_resolve()
         end
 
         -- Nested counter-spell window: opponent can counter this reactive swift.
@@ -3268,6 +3300,9 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
 
     Spells.pay_cast_cost(responder, card_name, cost, on_done ~= nil, function(ok, reason, charged)
         if not ok then
+            if held_walk then
+                Phases.drop_deferred_walk(targets)
+            end
             deliver({ cancelled = false, reason = reason })
             return
         end
@@ -3279,6 +3314,9 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
 
     return sync_result
 end
+
+---S276 fix round: the reactive door, reachable from specs (its payment-failure arm drops a held walk's record).
+SpellsSwift._play_reactive_swift = _play_reactive_swift
 
 ---The targets a reaction window fills in FOR the responder when the answer
 ---named none -- the whole of door 9's synthesis, in one pure function.
@@ -4271,11 +4309,16 @@ local function _check_timing_window_once(window_type, context, on_done)
                 -- at all -- the two-sides-disagreeing failure again, arriving
                 -- through the door rather than through the scan.
                 trigger_context = context,
-                -- S273 fix round (F5): _play_reactive_swift never resumes a
-                -- held walk, so a slot that commits the cast (a reveal_hidden
-                -- slot; answered_by is refused below by name) is refused
-                -- before the echo is spent.
-                no_resume = true,
+                -- S273 fix round (F5): a slot that commits the cast by showing a
+                -- hidden hand (reveal_hidden; answered_by is refused below by
+                -- name) is refused before the echo is spent. S276 (owner ruling
+                -- 2026-12-21, pay before looking): a die roll or a look at the
+                -- responder's own deck top is held instead, and
+                -- _play_reactive_swift resumes it once the swift is paid and its
+                -- nested counter window has let it resolve (Fortune's Favor).
+                no_resume = function(slot)
+                    return type(slot) ~= "table" or slot.reveal_hidden == true or slot.answered_by ~= nil
+                end,
                 on_targets = function(picked)
                     dispatch(picked or {})
                 end,
@@ -4717,25 +4760,24 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
     -- read at payment; the cast line says it when the swift resolves.
     local cost_note = Spells.disruptor_note(player_key, card_name, cost)
 
-    -- S273 fix round (F3, F5): a held walk (Phases.slot_commits_cast) is resumed
-    -- below, now that the cast is paid, and `on_spell_played` waits for it so
-    -- its readers (the game log's "on <units>", the cue glow) see the answers.
-    -- Fired once either way.
+    -- S273 fix round (F5): a held walk (Phases.slot_commits_cast). S276 (owner
+    -- ruling 2026-12-21): it is resumed after the spell-played reactions and the
+    -- counter window let the swift resolve (`after_window`, below), and
+    -- `on_spell_played` fires here, at payment, as for every cast.
     local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(targets)
-    local function fire_played()
-        Events.fire("on_spell_played", {
-            player_key = player_key,
-            card_name = card_name,
-            card_type = card.card_type,
-            targets = targets,
-            cost_note = cost_note,
-        })
+    -- S276 fix round (A-B1): paid -- the held record no longer reads as a cast being paid for.
+    if held_walk then
+        Phases.mark_deferred_paid(targets)
     end
 
     -- Fire spell played event
-    if not held_walk then
-        fire_played()
-    end
+    Events.fire("on_spell_played", {
+        player_key = player_key,
+        card_name = card_name,
+        card_type = card.card_type,
+        targets = targets,
+        cost_note = cost_note,
+    })
 
     -- Phase 2F: counter-spell window for proactive swifts.
     -- S72 S1: the frame is the per-cast record.
@@ -4943,18 +4985,48 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
         targets = Spells.public_targets(targets),
     }
 
+    -- S276 (owner ruling 2026-12-21): after the reactions and the counter
+    -- window. A held walk is resumed only for a swift that goes on to resolve;
+    -- a cancelled one asks nobody, shows nothing and rolls nothing (its record
+    -- is dropped, the cost stays spent), as at the channel door.
+    local window_done = false
+    local function after_window(cancelled)
+        if window_done then
+            return
+        end
+        window_done = true
+        if held_walk then
+            if cancelled then
+                Phases.drop_deferred_walk(targets)
+            elseif
+                Phases.resume_deferred_walk(targets, function()
+                    Spells.fire_targets_declared({
+                        player_key = player_key,
+                        card_name = card_name,
+                        card_type = card.card_type,
+                        targets = targets,
+                    })
+                    finish(false)
+                end)
+            then
+                return
+            end
+        end
+        finish(cancelled)
+    end
+
     local function open_counter_window()
         if callback then
             SpellsSwift.check_timing_window(
                 "spell_play",
                 counter_context,
                 once(function(counter_res)
-                    finish(counter_res and counter_res.cancelled or false)
+                    after_window(counter_res and counter_res.cancelled or false)
                 end)
             )
         else
             local counter_res = SpellsSwift.check_timing_window("spell_play", counter_context)
-            finish(counter_res and counter_res.cancelled or false)
+            after_window(counter_res and counter_res.cancelled or false)
         end
     end
 
@@ -4971,32 +5043,15 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
             async = callback ~= nil,
         }, function(reaction)
             if reaction.cancelled then
-                finish(true)
+                after_window(true)
                 return
             end
             open_counter_window()
         end)
     end
 
-    -- S273 fix round (F5): resume a held walk here, as the channel door does
-    -- (Spells' _cast_after_payment): the cast is paid, its tail is open and its
-    -- card held. The answers land in `targets` in place (the counter window's
-    -- copy, `counter_context.targets`, is taken from them after the walk).
-    if
-        held_walk
-        and Phases.resume_deferred_walk(targets, function()
-            counter_context.targets = Spells.public_targets(targets)
-            -- pcall'd: the tail is open by now, so a throwing listener must not
-            -- strand the paid cast (the bare fire above runs before the tail).
-            local ok_fire, err_fire = pcall(fire_played)
-            if not ok_fire and printToAll then
-                printToAll("[Engine] on_spell_played failed: " .. tostring(err_fire), { r = 1, g = 0.4, b = 0.4 })
-            end
-            ask_reactions()
-        end)
-    then
-        return sync_result
-    end
+    -- S273 / S276: payment -> on_spell_played -> reactions -> counter window ->
+    -- (not cancelled) a held walk's remaining slots -> Spell Immunity -> resolver.
     ask_reactions()
 
     return sync_result

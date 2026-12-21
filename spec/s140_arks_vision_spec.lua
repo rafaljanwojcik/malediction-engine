@@ -80,6 +80,7 @@ local function reset_all()
     end
     ResolutionStack.reset()
     Flow._record = nil
+    Phases._deferred_walks = {}
     Phases._move_continuation = nil
     Phases._action_mode = nil
     State.current_phase = "action"
@@ -374,7 +375,10 @@ describe("S140 H -- Hunter's Sense triggers Ark's Vision before its own choice",
     it("H12. the walk does not look: the cast-time picker raises, and no Ark's Vision prompt", function()
         deck({ PRIEST, WARD, LIGHT, "C4" })
         local got = nil
+        -- S276: a look at the deck top is asked after the payment (Phases.slot_commits_cast); this bare walk
+        -- (nothing paid) asks it now, as the resumed walk does.
         Phases._walk_target_slots("player1", "Hunter's Sense", Spells.DEFINITIONS["Hunter's Sense"], {
+            no_defer = true,
             on_targets = function(t)
                 got = t
             end,
@@ -579,7 +583,13 @@ describe("S140 B -- Chaotic Bargain's odd discard may take a second copy", funct
         deck({ "D1", "D2" })
         State.players.player1.hand = hand
         Combat._die_override = 3
-        Phases._walk_target_slots("player1", CB, Spells.DEFINITIONS[CB], { on_targets = function() end })
+        -- S276: the roll is asked after the payment (Phases.slot_commits_cast); this bare walk asks it now.
+        Phases._walk_target_slots(
+            "player1",
+            CB,
+            Spells.DEFINITIONS[CB],
+            { no_defer = true, on_targets = function() end }
+        )
         -- The roll slot raises the die prompt first when it is not overridden.
         if pending_type() == "die_roll" then
             State.resolve_decision("roll")
@@ -651,6 +661,10 @@ describe("S140 B -- Chaotic Bargain's odd discard may take a second copy", funct
     it("B6b. Spell Recall (the recalled card is in a DISCARD): one copy in hand is offered", function()
         deck({ "D1", "D2" })
         caster_activation()
+        -- S276: the roll now comes after the recall is paid (Phases.slot_commits_cast), so the recall itself must be
+        -- legal: the caster holds Spell Recall (before, the walk's picker was asked ahead of the skill's own check).
+        State.units.cb_caster.skills = { { name = "Spell Recall", level = 1 } }
+        EffectRegistry.register_unit_skills("cb_caster")
         State.players.player1.hand = { CB }
         State.players.player1.discard = { CB }
         Combat._die_override = 3

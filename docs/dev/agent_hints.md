@@ -109,6 +109,8 @@ counted in `trigger_failures` and not run again that round.
   - It sends no query of its own. With the standard decks it fires for Griza, Auric and Thundersteps against Polinore,
     Londriel and Kar-Mamok. Not a per-Seeker hint, so the owner's limit of 5 general hints (`test_the_hard_limits`)
     counts the per-decision rows only.
+  - The melee_vs_ranged orientation hint stays, in its own group outside the limit of five general hints (owner,
+    2026-12-21).
 
 ## The registry
 

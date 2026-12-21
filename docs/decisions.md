@@ -17,12 +17,78 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **Rush of Salvation against a Phasing defender: Phasing prevents the graze first, the runner absorbs nothing.**
+  Owner, 2026-12-21. Rush of Salvation: "As an opponent declares an attack against an ally, another ally may
+  perform a move with twice its SPD as long as it finishes that action nearby the defender. If it does, it absorbs
+  the damage that would be dealt to the defender." Phasing: "Whenever a graze is scored against this unit, it
+  prevents the damage." Prevented damage is not damage "that would be dealt". A critical graze is not prevented
+  (the ruling of 2026-12-19), so the runner absorbs its 1; Relentless still beats both. Code:
+  `Combat.phasing_prevents_attack`, read at the three Rush absorb sites (`perform_attack`,
+  `Actions.apply_attack_damage`, the spell attacks' `_spell_attack_damage`); the damage goes to the defender, whose
+  own Phasing prevents it. The spell-attack site is inert: a spell attack's damage carries no attack result, so
+  Phasing never meets a spell attack's graze (existing behaviour, unchanged). The extra damage of Rend and Devastate
+  that a Rush absorber takes (`effects/skills.lua`) rides on hits only, so Phasing never meets it either. The
+  predicate's Relentless term is unreachable at its three callers (they drop a Relentless absorber first) and kept
+  so it is correct on its own. Unchanged: the runner's OWN Phasing still prevents a graze it absorbs; Protection and
+  Martyr's Vexillum already absorbed nothing of a graze a Phasing defender prevents (their absorb runs after
+  Phasing and finds 0). Spec `spec/s276_rush_phasing_spec.lua`.
+- **The bot's answer to Dilemma of Fate: Normal and Hard pick the option that helps the caster less; Easy keeps the
+  first option (the heal).** Owner, 2026-12-21. Card: "An opponent chooses an effect for you to resolve: - Choose an
+  ally. It recovers 8 health. - Choose up to two enemies. Deal 4 damage to each of them." The heal is worth the
+  most health the caster can recover on one unit, min(8, missing), plus that unit's kill value (and 100 for a
+  Seeker or relic carrier) when an engaged bot unit's printed hit reaches its health; the damage is worth the best
+  two of the bot's units, min(health, 4 after its reductions), plus the kill value (and 100 for a Seeker or relic
+  carrier) when the 4 defeats it; the 100 is counted once (not again when the kill value already holds the
+  winning-kill bonus), an exhausted bot unit threatens nothing, and a bot unit with Spell Immunity counts 0 (its
+  owner may ignore the spell, and the bot does: `M5.spell_immunity`). Damage only when strictly less; a tie goes to
+  the heal. Only a cast by a human or an agent is weighed: a seat that is not a bot, or a remote seat (an agent's
+  seat is on the bot roster, `State.is_remote`); a built-in bot's own Dilemma against a bot keeps the first option,
+  so bot-vs-bot games do not change. Code: `Bot.dilemma_worth`, `Bot.dilemma_order`, key `dilemma_answer`
+  (`lua/bot.lua`). Spec `spec/s276_bot_dilemma_answer_spec.lua`.
+- **Pay before looking, everywhere.** Owner, 2026-12-21, by the rulebook (7.3: "1. Declare spell and spend echo.
+  2. Declare targets for the first sentence"). A spell that looks at its caster's own deck top or rolls a die as
+  part of its cast pays its cost before the look or the roll, and cannot be cancelled for a refund after it:
+  Hunter's Sense ("Look at the top three cards of your deck..."), Choice of Brutality ("Look at the top two
+  cards..."), Rewrite Destiny ("Look at the top two cards..."), Chaotic Bargain ("Roll a die: ...") and Fortune's
+  Favor ("After a player makes an attack roll, roll an extra die. Use either of the die results..."). This overrules
+  the session ruling of S34 (Fortune's Favor's "roll before echo": a cancelled offer wasted the roll and cost
+  nothing). It extends the ruling of 2026-12-20 (a spell's cost is paid before an opponent chooses for it or a
+  hidden pile is shown: Dilemma of Fate, Mind Harvest). A look at an empty deck shows nothing and is refused before
+  payment, as before. Code: `Phases.slot_commits_cast` (a `roll` slot, a `peek` source, a `looks_at_deck` slot);
+  the reactive swift door now resumes a held roll or deck look. Spec `spec/s276_pay_before_look_spec.lua`.
+- **The counter window opens right after payment.** Owner, 2026-12-21. Before the opponent's choice, a reveal, a
+  look or a roll; a countered spell does not resolve, nobody chooses, nothing is shown, and the cost stays spent. A
+  cast's order is now: the targets a caster declares freely (asked before payment, as before) -> payment ->
+  `on_spell_played` (the cast line) -> the spell-played reactions (Spellbreaker) -> the `spell_play` counter
+  window -> (not cancelled) the slots held for after payment (the opponent's choice, the look, the roll, and every
+  slot after them, compelled) -> Spell Immunity -> the resolver. Spell Recall opens no counter window (as before)
+  but its Spellbreaker reaction moved before the held slots too. Spec `spec/s276_pay_before_look_spec.lua`.
+  **The cast lines** (builder's choice in the S276 fix round): `on_spell_played` comes at the payment for every cast,
+  so a held cast's answers are not on it; once its held slots are answered (not countered, before it resolves) the
+  door fires `on_spell_targets_declared` (`Spells.fire_targets_declared`), and the game log ("Red's Dilemma of Fate
+  targets ..."), the cue glow and the agent mirror's line and journal (with Chaotic Bargain's die) read it. A cast
+  that is not held fires nothing more; a countered held cast has only its payment-time line. The line also names
+  the option the opponent chose ("Red's Dilemma of Fate (damage) targets ..."), public once chosen. Two held casts
+  of one seat coexist (`Phases._deferred_walks` is keyed by the cast's answers table); an unpaid one blocks the
+  seat's next held cast while any prompt but the action menu is up (its payment may take several prompts). A
+  reload during a held cast's counter window settles like any interrupted cast: the card is discarded, the echo
+  stays spent and the effect is lost. Spec
+  `spec/s276_cast_lines_spec.lua`, `spec/s276_held_walks_spec.lua`.
+- **The Last Wail action is an action, not an activation.** Owner, 2026-12-21. Protection: "Once per activation,
+  this unit may absorb damage that would be dealt to a nearby ally." Last Wail: a defeated Spirit may "perform an
+  action that costs up to 2 AP". The Last Wail action shares the per-activation counts of the activation it
+  happens in: Protection's uses and Stone's Dominance's latches (per seat), and `skill_usage` when that activation
+  is the Spirit's own (it died in its own activation). In another unit's activation `skill_usage` stays the
+  Spirit's own: it is keyed by skill name only and belongs to the acting unit, so sharing it would let the
+  activating enemy's Curse or Pray use up the Spirit's own once-per-activation skill. (FAQ IHRENIV, "can it perform
+  an ability that costs AP through its Last Wail action? Yes", is not contradicted.) An Undo inside the Last Wail
+  action keeps the sharing (`State.pop_undo`). A Last Wail outside any activation starts fresh. Code:
+  `Actions.share_with_outer`. Spec `spec/s272_engine_wail_protection_spec.lua`.
 - **A spell's cost is paid before an opponent chooses for it or a hidden pile is shown.** By the rulebook
   (7.3: "Declare spell and spend echo" comes first), 2026-12-20. Dilemma of Fate asked the opponent, and Mind
   Harvest showed the opponent's hand, before the caster paid, so a caster could see the answer and cancel for
-  free. Now the cost is paid first, and after it the cast cannot be cancelled. Not changed, and open with the
-  owner: a look at your own deck top and a die roll still come before payment (the Fortune's Favor ruling), and
-  the counter window still opens after the opponent's choice.
+  free. Now the cost is paid first, and after it the cast cannot be cancelled. Extended to a look at your own deck
+  top and a die roll, and the counter window moved before the choice, by the rulings of 2026-12-21 above.
 - **A paid spell whose opponent never chooses resolves with the first printed option.** Developer's ruling under
   delegation, 2026-12-20; the owner may overrule. Reachable only through a fault or a scripted seat (a player
   has no decline button). The card says "An opponent chooses an effect for you to resolve" and the standing
@@ -660,7 +726,8 @@ and `spec/s206_striga_hunter_bot_spec.lua`.
   (`on_spell_played`: Disruptor's surcharge, Syphon's discard) stays done. No card is marked "cannot be cancelled"
   (grep found no such flag), so every spell can be cancelled.
 - **Timing**: after the spell is played and paid, before the `spell_play` counter window and before resolution; a
-  cancel skips the counter window. If the shot defeats the active unit the activation ends with it (the existing
+  cancel skips the counter window. (Since the owner's ruling of 2026-12-21 both also come before the slots a cast
+  holds for after payment -- Dilemma of Fate's choice, a look, a roll -- so a cancel asks nobody.) If the shot defeats the active unit the activation ends with it (the existing
   teardown) and the spell is cancelled only on a hit; a spell whose own target was defeated by the shot meets the
   existing fizzle rules.
 - **The seam's doors**: the channel door, the proactive swift door and the reactive swift door (so a counter swift is
@@ -718,11 +785,10 @@ enemy." Code: `Legacies._register_stones_dominance`, `Legacies.stones_dominance_
   its own latches. **The latch is the one of the activation the attack was made in** (review fix F1): the activation is
   stamped on the attack's result when its damage is first booked (`Combat.note_attack_dealt`), so a retaliation that
   kills the attacker (Counterattack, Riposte) or the active unit before the check runs does not open the idle latch
-  for a second echo in the same activation. **A sub-activation (Last Wail's action, the only one) is its own activation**
-  for these latches: it is a fresh activation record, as for `skill_usage` and Protection's uses. (Open question for
-  the owner, 2026-12-19: Last Wail grants "an action" and Protection is "Once per activation"; should the Last Wail
-  action share the outer activation's Protection count, and if so `skill_usage` and these latches too? Until he
-  rules, all three stay fresh; spec `spec/s272_engine_wail_protection_spec.lua`.) The chat line names
+  for a second echo in the same activation. **A Last Wail action shares these latches with the activation it happens in**
+  (owner, 2026-12-21: "the Last Wail action is an action, not an activation"; it shares Protection's uses too, while
+  `skill_usage` stays the Spirit's own unless it dies in its own activation; see the owner rulings at the top, spec
+  `spec/s272_engine_wail_protection_spec.lua`). The chat line names
   the attacker's card even when the attacker is gone (stamped with the seat).
 - **The damage counted is what the attack dealt to its target**: after reductions and preventions, with an absorbed
   share (Protection, Martyr's Vexillum, a Rush of Salvation absorber) and overkill included: Trial of Stone's FAQ

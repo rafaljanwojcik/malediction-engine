@@ -3119,7 +3119,7 @@ and Step 0 runs again. What the test driver papers over and a bot would need:
 - **Five new prompts, all at the BEARER's seat, three of them during the opponent's turn:** `sentinel` (`{charge=true|false}`, after an enemy attack resolves), `unleash` (`{card_name=<enemy id>}` — the pick is the yes), `command_beast` (`{card_name=<ally id>}`, then the usual granted-move drag), `catalyst` (`{exhaust=true|false}`, before any echo is paid), `convoke_fallen` (`{card_name=<deck card>}` or decline). ~~A bot is never asked and always declines (and a bot's spell affordability is NOT widened by Catalyst) — a bot that wants these needs its own answer path.~~ *S92 (M5-ctl-3): built — a driven bot seat is asked all five and answers through `Bot.tick`, on the opponent's turn too (Sentinel / Unleash: a likely kill or an idle bearer; Command Beast: the granted-move ranking; Catalyst: exhaust a bearer that is idle or when the discount is needed; Convoke: the costliest card), and Catalyst DOES widen a driven bot's affordability (`catalyst_min_cost`), on its own menu cast only (`Spells.bot_may_ask`). An undriven bot seat still declines (§7.bg).*
 - **Forecasting:** a bot must treat an enemy Gilded Sentries / Discordant Voice that is ready as a charge threat at the moment it attacks, and a ready Liastrum Accumulator near the active unit as −2 on the opponent's cast.
 - **The reactive charge's landing is engine-computed**; a bot cannot choose it. It opens no swift reaction window (RC-e); S146: its roll does open the after-roll proactive swift step (`Combat.after_roll_offer`, a human seat holding Brutal Outburst).
-- **Live driver:** a spell cast through the menu door (`{action="spell", card_name=…}`) walks the slot prompts first (Dilemma of Fate: the OPPONENT answers `{card_name="heal"|"damage"}`), then the target, then `catalyst`, then `soul_sacrifice` (`{sacrifice=false}`), then pays. Place a Sentinel bearer with `Phases.reactive_charge_able` as the oracle. Relentless Surge (Storm's Eye) is answered `{}` to decline.
+- **Live driver:** a spell cast through the menu door (`{action="spell", card_name=…}`) walks the slot prompts first, then `catalyst`, then `soul_sacrifice` (`{sacrifice=false}`), then pays; since S273 / S276 a slot that asks the opponent, shows a hidden hand, looks at the deck top or rolls a die (Dilemma of Fate: the OPPONENT answers `{card_name="heal"|"damage"}`, then the target) is asked after the payment and the counter window. Place a Sentinel bearer with `Phases.reactive_charge_able` as the oracle. Relentless Surge (Storm's Eye) is answered `{}` to decline.
 
 ### 7.az — The twelve pack spells, batch 4 (S78, contract G44)
 
@@ -3210,7 +3210,10 @@ The register above was the specification for this; `lua/bot.lua` is the first co
   a position slot is answered from the plan's checked points, not the centre — §7.bg.)*
 - **Skills (BOT2-e):** `Bot.SKILL_KINDS` (15; *16 with S85's Battle Cry, 19 since S92 — Teleport / Overrun / Relocate, kind `"point"`*) is the included set; `{action="skill", skill_name=<display name>}`.
 - **Compelled slots (BOT2-f):** a slot routed TO the bot by the opponent's cast (Dilemma of Fate, Mind Harvest) is
-  answered with a legal option at once — M1's decline annulled the human's Dilemma.
+  answered with a legal option at once — M1's decline annulled the human's Dilemma. *(S276, owner 2026-12-21: a
+  Normal or Hard bot answers a human's or an agent's Dilemma (an agent's seat is a remote seat on the bot
+  roster: `State.is_remote`) with the option that helps the caster less, `Bot.dilemma_order`; Easy and a built-in
+  bot's own cast keep the first option.)*
 - **Soak recipe:** pick spell-rich seekers explicitly — `onSeekerRed_morrida(); onSeekerBlue_polinore()` before
   `onConfirmSeekers()`. With random seekers both S82 decks drew only excluded spells and the bot cast nothing.
 

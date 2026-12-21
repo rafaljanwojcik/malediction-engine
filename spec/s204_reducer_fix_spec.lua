@@ -439,18 +439,25 @@ describe("S204 fix F1 -- the cast's own hand cards are never its discount's disc
         Phases._prompt_runefold_pick("kr")
         assert.are.equal("runefold_pick", pending_type(), "fixture: the Runefold picker")
         State.resolve_decision({ card_name = CB })
-        assert.are.equal("action_select_spell_slot_card_name", pending_type(), "the bargain's discard")
-        State.resolve_decision({ card_name = FILLER })
     end
 
     it(
-        "F1-9. the Runefold door: Chaotic Bargain from the discard at 1 echo -- the walk's card is not on offer",
+        "F1-9. the Runefold door: Chaotic Bargain from the discard at 1 echo -- paid first, then roll and discard",
         function()
+            -- S276 (owner ruling 2026-12-21, pay before looking): the bargain's die is rolled after the payment, so
+            -- its discard is asked after it too; the reducer's discard comes first, from the whole hand, and the
+            -- bargain's own discard then takes from what is left.
             runefold_cb(1, { FILLER, UNMAKE })
             local d = State.pending_decision
             assert.are.equal("optional_discard", d and d.type)
-            assert.are.same({ UNMAKE }, d.context.candidates)
+            assert.are.same({ FILLER, UNMAKE }, d.context.candidates, "nothing answered before the payment")
             State.resolve_decision({ card_name = UNMAKE })
+            assert.are.equal(
+                "action_select_spell_slot_card_name",
+                pending_type(),
+                "the bargain's discard, after the roll"
+            )
+            State.resolve_decision({ card_name = FILLER })
             assert.are.equal(1, count(State.players.player1.discard, UNMAKE))
             assert.are.equal(1, count(State.players.player1.discard, FILLER))
             assert.are.equal(1, count(State.players.player1.banish, CB), "resolved, then banished")

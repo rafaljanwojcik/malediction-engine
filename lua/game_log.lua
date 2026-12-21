@@ -723,6 +723,19 @@ function H.on_spell_played(p)
     GameLog.add(text)
 end
 
+---S276 fix round (A-S2): a held cast's targets, once its held slots are answered (Spells.fire_targets_declared; its
+---`on_spell_played` line came at the payment, before them). Only unit targets are named; none, no line.
+function H.on_spell_targets_declared(p)
+    if type(p) ~= "table" or type(p.card_name) ~= "string" then
+        return
+    end
+    local names = unit_targets(p.targets)
+    if #names > 0 then
+        local opt = (type(p.option) == "string") and (" (" .. p.option .. ")") or ""
+        GameLog.add(seat(p.player_key) .. "'s " .. p.card_name .. opt .. " targets " .. table.concat(names, ", "))
+    end
+end
+
 function H.on_spell_resolved(p)
     if type(p) == "table" and p.cancelled == true and type(p.card_name) == "string" then
         GameLog.add(seat(p.player_key) .. "'s " .. p.card_name .. " is cancelled")
@@ -848,6 +861,7 @@ GameLog.EVENTS = {
     "on_health_recovered",
     "on_unit_defeated",
     "on_spell_played",
+    "on_spell_targets_declared",
     "on_spell_resolved",
     "on_skill_used",
     "on_unit_deployed",

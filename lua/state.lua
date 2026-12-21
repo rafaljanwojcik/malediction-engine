@@ -2918,6 +2918,18 @@ function State.pop_undo()
         return false
     end
     _deserialize_keeping_hot_seat(State.undo_snapshot)
+    -- S276 fix round (B-2; owner ruling 2026-12-21, "the Last Wail action is an action, not an activation"): an
+    -- Undo inside a Last Wail action restores the sub-activation record as a COPY, while the activation it happens in
+    -- (Actions._saved_activation) stays live: point the copy's shared counts back at that record's tables
+    -- (Actions.begin_sub_activation shares Protection's uses, Stone's Dominance's latches and, for the Spirit's own
+    -- activation, skill_usage).
+    local act = State.current_activation
+    local saved = rawget(_G, "Actions") and Actions._saved_activation
+    if type(act) == "table" and act.is_sub_activation and type(saved) == "table" and saved ~= act then
+        if Actions.share_with_outer then
+            Actions.share_with_outer(act, saved)
+        end
+    end
     State.undo_snapshot = nil
     State.undo_mover = nil
     State.undo_grant = nil

@@ -287,31 +287,36 @@ it always does; the cast's paid stage — `_cast_after_payment` for every door t
 `Phases.resume_deferred_walk`, which asks the rest **committed**: every prompt is compelled (save a
 `decline_skips` slot, whose decline is a printed choice), the answers are appended to the same targets
 table, and an abort resolves the cast with what it has (an opponent-answered list slot takes its first
-option instead, see above). Order for Dilemma of Fate: the payment (Catalyst, Soul Sacrifice), the
-opponent's choice, the caster's target, then `on_spell_played` (held back until the walk is done, so
-the game log's "casts X on <units>", the cue glow and the agent mirror see the answers; fired once),
-the spell-played reactions and the counter window. A fully pre-answered cast (`opts.fixed`, a
-composed targets array) asks nobody and is unchanged; a replay passes `no_defer`.
+option instead, see above). Order for Dilemma of Fate since S276 (owner rulings of 2026-12-21): the
+payment (Catalyst, Soul Sacrifice), `on_spell_played` (at payment, as for every cast: the cast line
+names no unit yet), the spell-played reactions, the counter window, and only then -- not cancelled --
+the opponent's choice and the caster's target. A countered cast asks nobody (its record is dropped).
+A fully pre-answered cast (`opts.fixed`, a composed targets array) asks nobody and is unchanged; a
+replay passes `no_defer`.
 
-**The scope is exactly those two flags.** A look at the caster's **own** deck top (a `peek` source:
-Hunter's Sense, Choice of Brutality, Rewrite Destiny) and a **die roll** (a `roll` slot: Chaotic
-Bargain, Fortune's Favor) are **still asked before the payment**, so the payment's own exits (a Soul
-Sacrifice "Cancel cast" with too little echo, a Catalyst decline) still follow them for free. That
-question goes to the session owner (it touches the S34 Fortune's Favor ruling) and is not changed
-here. Nor is the counter window's place: it opens after the opponent's choice and after Mind
-Harvest's look.
+**S276 widened the scope** (owner, 2026-12-21, "pay first everywhere"): a look at the caster's **own**
+deck top (a `peek` source: Hunter's Sense, Choice of Brutality; a slot declaring `looks_at_deck`:
+Rewrite Destiny) and a **die roll** (a `roll` slot: Chaotic Bargain, Fortune's Favor) commit the cast
+too. A look at an empty deck is not held (nothing to show; refused unpaid as before). The reactive
+swift door resumes a held roll or deck look (Fortune's Favor) and still refuses a `reveal_hidden` or
+routed slot before the echo.
 
 **Which paid stages resume, and what the others do.** `_cast_after_payment` (every door ending in a
 channel's `Spells.play_spell`), `_proactive_swift_after_payment` (a swift resolver's paid stage,
 whichever door reached it — the hand, the proactive window, Echo of Sarstan) and the `spell_recall`
-resolver resume. The reactive swift door and a skill's `def.slots` walk cannot; they pass
-`no_resume`, and a committing slot there aborts the walk through the door's `on_cancel` before anything
-is spent, with no record kept. One walk may be held per seat: while it waits for its payment (its door
-still dispatching, or a prompt other than the seat's action menu up), a second deferral by that seat
-is refused, nothing spent and the pending prompt left alone. A refused cast forgets its record
+resolver resume, and since S276 the reactive swift door (`_play_reactive_swift`) resumes a held roll or
+deck look (Fortune's Favor). A skill's `def.slots` walk cannot; it passes `no_resume = true`, and a
+committing slot there aborts the walk through the door's `on_cancel` before anything is spent, with no
+record kept; the reactive door passes a `no_resume` predicate that still refuses a `reveal_hidden` or
+routed slot the same way. Records are keyed by the cast's answers table (S276 fix round), so several
+held casts of one seat coexist (a paid one waits on its counter window). An UNPAID held cast blocks a
+second deferral by its seat while its door is still dispatching or a prompt other than the action menu
+is up (its payment may take several prompts: a reducer offer, then Soul Sacrifice); that deferral is
+refused, nothing spent and the pending prompt left alone. A refused cast forgets its record
 (`Phases.drop_deferred_walk`: `Spells.play_spell`'s refusals, the swift wrapper's, Liastrum
-Transmuter's own); a record left by a door that refuses on another path is not live, and is replaced
-by the seat's next deferral.
+Transmuter's own, the doors' cancels and payment failures); a door that returns with its record neither
+paid nor waiting on a prompt has it dropped by the walk, and the seat's next deferral purges any unpaid
+record of the seat that is not live.
 
 ## 3. Contracts the walk obeys — each of these cost something to learn
 
@@ -928,9 +933,10 @@ context as `extra_die_value` (the engine's own copy, which the resolver prefers 
 positional answer) and **cleared by the resolver that consumes it**. On a STACKED second cast of
 Fortune's Favor in one window, option 1 is labelled from the EFFECTIVE standing die
 (`new_die_value or die_value`) and "original" means *keep the standing result* — the card's
-"either of the die results" on a second copy means {standing result, fresh extra}. Also ruled and
-recorded: picking "original" is strictly dominated by cancelling (roll-before-echo keeps the
-universal no-cost-cancel contract; player-favorable, accepted).
+"either of the die results" on a second copy means {standing result, fresh extra}. Also ruled in S34
+and **overruled by the owner on 2026-12-21**: picking "original" was dominated by a free cancel
+(roll before echo). Since S276 the echo is paid before the extra die and the choice after it is
+compelled (`docs/decisions.md`, "Pay before looking, everywhere").
 
 ### ⚠️ A slot's answer is a PAYLOAD, and the engine's own value beats it (S33)
 

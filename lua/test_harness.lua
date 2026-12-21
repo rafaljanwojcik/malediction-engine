@@ -4325,8 +4325,13 @@ if Phases and Events and State then
                     ctx.assert_eq(s67b_pending_type(), "action_select_spell_slot_mode", "the decline RE-RAISES slot 1")
                     ctx.assert_eq(s67b_pending_seat(), "player2", "still at the opponent")
                     ctx.assert_true(State.pending_decision ~= first, "a fresh raise, not the old decision")
-                    ctx.assert_eq(State.players.player1.echo, 10, "the decline charged nothing")
-                    ctx.assert_true(s67b_has(State.players.player1.hand, "Dilemma of Fate"), "the card is still held")
+                    -- rules 7.3 (owner, 2026-12-20): the 3 echo is paid before the opponent chooses, and the
+                    -- cast cannot be backed out of after it
+                    ctx.assert_eq(State.players.player1.echo, 7, "paid before the opponent's choice")
+                    ctx.assert_true(
+                        not s67b_has(State.players.player1.hand, "Dilemma of Fate"),
+                        "the card has left the hand: the cast is committed"
+                    )
 
                     ctx.assert_eq(
                         UI_Decision._swift_reaction_slot(2),
@@ -4351,8 +4356,8 @@ if Phases and Events and State then
                 end)),
                 {
                     tags = { "s67", "s31", "spells", "walk" },
-                    description = "S31: Dilemma of Fate's mode slot goes to the opponent with no Cancel, a decline "
-                        .. "re-raises it free, and slot 2 returns to the caster with max_targets 2",
+                    description = "S31: Dilemma of Fate's mode slot goes to the opponent with no Cancel after the "
+                        .. "3 echo is paid, a decline re-raises it, and slot 2 returns to the caster (max_targets 2)",
                 }
             )
 
@@ -5849,7 +5854,8 @@ if Phases and Events and State then
                         onDecisionBtn1()
                         ctx.assert_eq(s67c.ptype(), "action_select_spell_slot_card_name", "a decline re-raises")
                         ctx.assert_true(State.pending_decision ~= d0, "as a FRESH prompt, not the same one left up")
-                        ctx.assert_eq(State.players.player1.echo, 10, "the decline spent nothing")
+                        -- S276 (owner, 2026-12-21): the 2 echo is paid before the look
+                        ctx.assert_eq(State.players.player1.echo, 8, "paid before the look; the decline spent no more")
                         ctx.assert_eq(#State.players.player1.deck, 5, "and the deck is untouched")
 
                         ctx.assert_true(s67c.click_label("Shatter") == 2, "picked Shatter")
@@ -5866,8 +5872,8 @@ if Phases and Events and State then
                 end),
                 {
                     tags = { "s67", "s35", "peek", "card_name", "click" },
-                    description = "Hunter's Sense peek slot: deduped top-3 on the buttons, compelled (no Cancel, a "
-                        .. "decline re-raises), the pick goes to hand and the rest under the deck",
+                    description = "Hunter's Sense peek slot: paid before the look, deduped top-3 on the buttons, "
+                        .. "compelled (no Cancel, a decline re-raises), the pick to hand, the rest under the deck",
                 }
             )
 

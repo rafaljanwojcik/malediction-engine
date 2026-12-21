@@ -3101,21 +3101,21 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     if Spells.mark_channel_played then
         Spells.mark_channel_played(caster_pk, card.card_type)
     end
-    -- S273 fix round (F3): a recalled spell whose walk is held in front of a
-    -- committing slot (Phases.slot_commits_cast) fires this once the walk is
-    -- done (below, before the reactions), so its readers see the answers.
+    -- S273: a recalled spell whose walk is held in front of a committing slot
+    -- (Phases.slot_commits_cast). S276 (owner ruling 2026-12-21): the walk is
+    -- resumed after the spell-played reactions let the spell resolve
+    -- (ask_reactions, below), and on_spell_played fires here, as for every cast.
     local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(spell_targets)
-    local function fire_played()
-        Events.fire("on_spell_played", {
-            player_key = caster_pk,
-            card_name = spell_name,
-            card_type = card.card_type,
-            targets = spell_targets,
-        })
+    -- S276 fix round (A-B1): paid -- the held record no longer reads as a cast being paid for.
+    if held_walk then
+        Phases.mark_deferred_paid(spell_targets)
     end
-    if not held_walk then
-        fire_played()
-    end
+    Events.fire("on_spell_played", {
+        player_key = caster_pk,
+        card_name = spell_name,
+        card_type = card.card_type,
+        targets = spell_targets,
+    })
 
     -- S72 S1: a recall PLAYS a spell, so it gets the per-cast record every other
     -- cast carries -- a ResolutionStack frame whose `healed` list
@@ -3447,10 +3447,34 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     -- tail record are open, and before the spell resolves. The recall still
     -- opens no counter-swift window (the engine's precedent, unchanged). With no
     -- reaction the seam answers synchronously and the recall runs as before.
+    -- S273 (rules 7.3, the cost first) and S276 (owner ruling 2026-12-21): a
+    -- recalled spell whose walk stopped in front of a committing slot (Dilemma
+    -- of Fate's opponent's choice, a look at the deck top, a die roll --
+    -- Phases.slot_commits_cast) asks it once the 2 AP are spent, the card is
+    -- out of the discard, the tail record is open AND the spell-played
+    -- reactions have let it resolve; a cancelled recall asks nobody (its
+    -- record is dropped). The answers land in `spell_targets` in place.
+    local function go_on()
+        if
+            held_walk
+            and Phases.resume_deferred_walk(spell_targets, function()
+                Spells.fire_targets_declared({
+                    player_key = caster_pk,
+                    card_name = spell_name,
+                    card_type = card.card_type,
+                    targets = spell_targets,
+                })
+                resolve_recalled()
+            end)
+        then
+            return
+        end
+        resolve_recalled()
+    end
     local function ask_reactions()
         if not Spells.spell_played_reactions then
             -- a partially loaded spec (no seam): the recall as before
-            resolve_recalled()
+            go_on()
             return
         end
         Spells.spell_played_reactions({
@@ -3463,32 +3487,16 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
             async = true,
         }, function(reaction)
             if reaction.cancelled then
+                if held_walk then
+                    Phases.drop_deferred_walk(spell_targets)
+                end
                 cancel_recall()
                 return
             end
-            resolve_recalled()
+            go_on()
         end)
     end
 
-    -- S273 (rules 7.3, the cost first): a recalled spell whose walk stopped in
-    -- front of a committing slot (Dilemma of Fate's opponent's choice --
-    -- Phases.slot_commits_cast) asks it now, with the 2 AP spent, the card out
-    -- of the discard and the tail record open. The answers land in
-    -- `spell_targets` in place. S273 fix round (F3): `on_spell_played` fires
-    -- once the walk is done.
-    if
-        held_walk
-        and Phases.resume_deferred_walk(spell_targets, function()
-            -- pcall'd: the tail is open by now (see the channel door's twin).
-            local ok_fire, err_fire = pcall(fire_played)
-            if not ok_fire and printToAll then
-                printToAll("[Engine] on_spell_played failed: " .. tostring(err_fire), { r = 1, g = 0.4, b = 0.4 })
-            end
-            ask_reactions()
-        end)
-    then
-        return
-    end
     ask_reactions()
 end
 

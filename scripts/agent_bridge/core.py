@@ -9844,7 +9844,9 @@ class Core:
         self, plan: list, words: list, unpaid: str | None, echo0, e1, d: dict | None, evs: list | None
     ) -> str | None:
         """D: the open cast's card as the plan names it when it paid before its cast line (rulebook 7.3: "Declare spell
-        and spend echo"; a spell whose opponent chooses first, Dilemma of Fate, raises that choice before the line).
+        and spend echo"). Since engine S276 every cast's line comes at payment, so this finds nothing there; it stays
+        for an older game side, where a spell whose opponent chooses first (Dilemma of Fate) raised that choice
+        before the line.
         Fix round (review S4: the drop alone could be a standing order's swift of the same cost): on evidence only,
         all of: the echo fell (by any amount: a reduced price is its real amount); no step before the cast step could
         spend (only 'activate' steps); the open decision is that cast's own (its `about` / `prompt` names the card);
@@ -9905,8 +9907,9 @@ class Core:
                 self.echo_pending = e1 if e1 is not None else echo0
                 own = self._paid_before_line(plan, words, unpaid, echo0, e1, d, evs) if new_cast else None
                 if own:
-                    # D (Griza n5p_s6 #76): a spell whose opponent chooses before its cast line (Dilemma of Fate,
-                    # Mind Harvest; rulebook 7.3) pays first: the drop by its cost is its own spend, nothing pending
+                    # D (Griza n5p_s6 #76): on an older game side a spell whose opponent chooses before its cast
+                    # line (Dilemma of Fate, Mind Harvest; rulebook 7.3) paid first: the drop by its cost is its own
+                    # spend, nothing pending (engine S276: the line now comes at payment for every cast)
                     self.echo_pending = None
                     out.append(f"ECHO {_num(echo0)} -> {_num(e1)} (spent {_num(echo0 - e1)}: {own})")
                 elif echo0 is not None and e1 is not None and e1 != echo0:

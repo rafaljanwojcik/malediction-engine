@@ -8674,22 +8674,50 @@ end
 ---Sacrifice decline). The walk therefore stops in front of such a slot, the
 ---door pays, and the cast's paid stage resumes the walk from it
 ---(Phases.resume_deferred_walk).
+---S276 (owner ruling 2026-12-21, "pay first everywhere"): also a look at the
+---caster's own deck top (a `peek` source -- Hunter's Sense, Choice of Brutality
+----- or a slot that declares `looks_at_deck`, Rewrite Destiny's arrangement) and
+---a die roll (a `roll` slot -- Chaotic Bargain, Fortune's Favor). This overrules
+---the S34 "roll before echo" ruling of Fortune's Favor.
 ---@param slot table|nil
 ---@return boolean
 function Phases.slot_commits_cast(slot)
-    return type(slot) == "table" and (slot.answered_by == "opponent" or slot.reveal_hidden == true)
+    if type(slot) ~= "table" then
+        return false
+    end
+    return slot.answered_by == "opponent"
+        or slot.reveal_hidden == true
+        or slot.kind == "roll"
+        or slot.source == "peek"
+        or slot.looks_at_deck == true
 end
 
----S273: the walks stopped in front of a committing slot, one per seat:
----`{ card_name, answers, resume = fn(on_done), dispatching? }`. `answers` is the
----very table the walk handed its door (the door passes it on to the cast
----unchanged), so the paid stage finds its walk by identity. A record leaves on
----resume, and on a refusal (Phases.drop_deferred_walk: Spells.play_spell's
----refusals, Liastrum Transmuter's own). While a record is LIVE
----(Phases.deferred_walk_live) a second deferral by the same seat is refused;
----a record that is not live (a door that refused on a path that does not drop
----it) is replaced, harmlessly -- lookup is by table identity.
+---S273: the walks stopped in front of a committing slot:
+---`{ pk, card_name, answers, resume = fn(on_done), dispatching?, paid?, prompt? }`, KEYED BY `answers` -- the
+---very table the walk handed its door (the door passes it on to the cast unchanged), so the paid stage finds its
+---walk by identity. S276 fix round (A-B1): keyed by the answers table, not by the seat, so two held casts of one
+---seat coexist (a Hunter's Sense waiting on its counter window while the same seat's Fortune's Favor answers a
+---Spellbreaker shot's roll); a second record of a seat used to REPLACE the first, which then resolved paid with no
+---answers. A record leaves on resume, and on a refusal (Phases.drop_deferred_walk: Spells.play_spell's refusals,
+---Liastrum Transmuter's own, the doors' cancels). While a record of the seat is LIVE (Phases.deferred_walk_live:
+---not paid yet) a second deferral by the same seat is refused; an unpaid record that is not live (a door that
+---refused on a path that does not drop it) is purged when the seat defers again.
 Phases._deferred_walks = {}
+
+---S276 fix round (A-B1): the paid stage of a cast marks its held walk paid (the doors call this right after the
+---payment), so the record no longer reads as a cast still being paid for (Phases.deferred_walk_live).
+---@param targets table|nil
+function Phases.mark_deferred_paid(targets)
+    if type(targets) ~= "table" then
+        return
+    end
+    for _, rec in pairs(Phases._deferred_walks) do
+        if rawequal(rec.answers, targets) then
+            rec.paid = true
+            return
+        end
+    end
+end
 
 ---S273 fix round (F6): forget the deferred walk `targets` belongs to -- its
 ---door refused the cast, so it is never resumed. Returns whether one was found.
@@ -8708,23 +8736,33 @@ function Phases.drop_deferred_walk(targets)
     return false
 end
 
----S273 fix round (F4): is `pk`'s deferred walk still waiting for its cast to be
----paid? Yes while its door is still dispatching (the synchronous part), and
----while a prompt is up that is not the seat's action menu -- its payment
----(Soul Sacrifice, a Catalyst offer) waits on that prompt. With nothing pending,
----or the menu, no cast of that seat is in flight: the record is left over.
+---S273 fix round (F4): is one of `pk`'s deferred walks still waiting for its
+---cast to be paid? Yes while its door is still dispatching (the synchronous
+---part), and while any prompt other than the action menu is up -- its payment
+---may take several prompts in turn (a Catalyst or reducer offer, then Soul
+---Sacrifice: S276 fix round 2 restored this S273 rule after an identity match on
+---the first prompt let a second cast purge the record at the second prompt).
+---S276 fix round (A-B1): a PAID record (Phases.mark_deferred_paid) is never live
+----- it waits on its counter window, not on a payment -- so two held casts of one
+---seat coexist; and a record that is neither paid nor waiting on a prompt when
+---its door returns is dropped there (the walk's defer), so no stale record makes
+---a later prompt read as a payment. Returns the live record as the second value.
 ---@param pk string
----@return boolean
+---@return boolean live
+---@return table|nil rec
 function Phases.deferred_walk_live(pk)
-    local rec = Phases._deferred_walks[pk]
-    if not rec then
-        return false
-    end
-    if rec.dispatching then
-        return true
-    end
     local d = State.pending_decision
-    return type(d) == "table" and d.type ~= "action_choose_action"
+    for _, rec in pairs(Phases._deferred_walks) do
+        if rec.pk == pk and not rec.paid then
+            if rec.dispatching then
+                return true, rec
+            end
+            if type(d) == "table" and d.type ~= "action_choose_action" then
+                return true, rec
+            end
+        end
+    end
+    return false, nil
 end
 
 ---S273: is `targets` the partial answers of a walk waiting to resume after the
@@ -8779,9 +8817,13 @@ end
 ---if it had finished; the door pays and casts as always, and the cast's paid
 ---stage resumes the walk (Phases.resume_deferred_walk). `opts.no_defer` asks
 ---every slot now (a replay, which pays nothing). `opts.no_resume` (S273 fix
----round, F5) is for a door that cannot resume a held walk (the proactive and
----reactive swift doors, a skill's `def.slots`): a committing slot there aborts
----the walk through on_cancel, nothing spent, no record kept.
+---round, F5) is for a door that cannot resume a held walk: `true` refuses every
+---committing slot (a skill's `def.slots`, Phases._prompt_skill_slots); a
+---predicate refuses only the slots it names (S276: the reactive swift door
+---resumes a held roll or deck look and refuses a hidden-hand or routed slot). A
+---refused slot aborts the walk through on_cancel, nothing spent, no record kept.
+---Every other door resumes (the channel door, the proactive swift door -- the
+---hand, the proactive window, Echo of Sarstan -- and Spell Recall).
 ---@param pk string caster's player key
 ---@param card_name string
 ---@param def table spell definition carrying `target_slots`
@@ -9222,28 +9264,37 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
             return
         end
         -- S273 fix round (F5): a door that cannot resume a held walk refuses
-        -- the spell here, before its door has charged anything.
-        if opts.no_resume then
+        -- the spell here, before its door has charged anything. S276: a door
+        -- may pass a predicate instead (the reactive swift door resumes a roll
+        -- or a deck look, and still refuses the rest).
+        local no_resume = opts.no_resume
+        if type(no_resume) == "function" then
+            local ok_nr, refuse = pcall(no_resume, slots[i])
+            no_resume = (not ok_nr) or refuse
+        end
+        if no_resume then
             abort(
                 tostring(card_name)
-                    .. " cannot be cast this way: it asks the other player or shows a hidden hand after it is "
-                    .. "paid for, and a spell cast from here cannot wait for that. Nothing is spent."
+                    .. " cannot be cast this way: it asks the other player, shows hidden cards or rolls a die "
+                    .. "after it is paid for, and a spell cast from here cannot wait for that. Nothing is spent."
             )
             return
         end
-        -- S273 fix round (F4): one held cast per seat. A second cast dispatched
-        -- while the first waits for its payment (a driver casting over the Soul
-        -- Sacrifice prompt) would replace the first one's record, and the first
-        -- cast would then resolve with no answers. Refused, nothing spent; the
-        -- pending prompt is left alone.
-        if Phases.deferred_walk_live(pk) then
+        -- S273 fix round (F4): one UNPAID held cast per seat. A second cast
+        -- dispatched while the first waits for its payment (a driver casting
+        -- over the Soul Sacrifice prompt) is refused, nothing spent, the pending
+        -- prompt left alone. S276 fix round: records are keyed by the cast's
+        -- answers, so a PAID held cast (waiting on its counter window) never
+        -- blocks a second one and the two coexist (Phases.deferred_walk_live).
+        local live_now, live_rec = Phases.deferred_walk_live(pk)
+        if live_now then
             settled = true
             Phases._tell_seat(
                 pk,
                 "Cannot cast "
                     .. tostring(card_name)
                     .. ": your "
-                    .. tostring(Phases._deferred_walks[pk].card_name)
+                    .. tostring(live_rec and live_rec.card_name)
                     .. " is still being paid for. Nothing is spent.",
                 REFUSAL_AMBER
             )
@@ -9261,7 +9312,17 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
         end
         settled = true
         local outer = opts
+        -- S276 fix round (A-B1): no live record of this seat (above), so an
+        -- unpaid record of it is stale -- its door refused on a path that does
+        -- not drop it: purge it. PAID records stay (they wait on their counter
+        -- window and resume from there).
+        for key, old in pairs(Phases._deferred_walks) do
+            if old.pk == pk and not old.paid then
+                Phases._deferred_walks[key] = nil
+            end
+        end
         local rec = {
+            pk = pk,
             card_name = card_name,
             answers = answers,
             -- true while the door below is still on the stack (deferred_walk_live)
@@ -9294,13 +9355,23 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 step(i)
             end,
         }
-        Phases._deferred_walks[pk] = rec
+        Phases._deferred_walks[answers] = rec
         if outer.on_targets then
             outer.on_targets(answers)
         else
             Phases._action_spell(pk, card_name, answers)
         end
         rec.dispatching = nil
+        -- S276 fix round 2: a door that neither paid nor left a prompt up
+        -- (anything but the action menu: its payment's prompts) refused the cast
+        -- on a path that does not drop the record -- drop it now, so it cannot
+        -- later read as a cast being paid for (Phases.deferred_walk_live).
+        if not rec.paid then
+            local d = State.pending_decision
+            if type(d) ~= "table" or d.type == "action_choose_action" then
+                Phases.drop_deferred_walk(answers)
+            end
+        end
     end
 
     step = function(i)
@@ -9447,7 +9518,30 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
         -- shows a hidden pile is not asked before the cast is paid -- see
         -- Phases.slot_commits_cast. Below `fixed` (a pre-answered slot asks
         -- nobody) and below `skip` (a skipped slot shows nothing).
-        if not committed and not opts.no_defer and Phases.slot_commits_cast(slot) and not refused_as_authored(slot) then
+        -- S276: a look at an EMPTY deck shows nothing, so it is asked unpaid as
+        -- before (the deck's size is public): a cast with nothing to look at is
+        -- refused there without spending anything.
+        -- A peek slot whose count is an authoring mistake (a throw, not a number,
+        -- below 1) is not held either: its branch below names the mistake with
+        -- nothing spent, as before (the count is a number, it shows no card).
+        local looks_at_nothing = false
+        if slot.source == "peek" or slot.looks_at_deck == true then
+            local p = State.players and State.players[pk]
+            looks_at_nothing = not (p and type(p.deck) == "table" and #p.deck > 0)
+        end
+        if slot.source == "peek" and not looks_at_nothing then
+            local n, n_faulted = resolve_field(slot.peek_count)
+            if n_faulted or type(n) ~= "number" or n ~= n or n < 1 then
+                looks_at_nothing = true
+            end
+        end
+        if
+            not committed
+            and not opts.no_defer
+            and Phases.slot_commits_cast(slot)
+            and not refused_as_authored(slot)
+            and not looks_at_nothing
+        then
             defer(i)
             return
         end
