@@ -221,6 +221,76 @@ class TestFault5EchoBeforeAnOpenCast(unittest.TestCase):
         self.assertIn("ECHO 4 -> 2 (spent 2)", out3)
         self.assertNotIn("3 -> 2", out3)
 
+    def test_d_a_cast_that_pays_before_its_line_is_its_own_spend(self):
+        # Griza n5p_s6 #76 / #81: Dilemma of Fate pays before the opponent chooses (rulebook 7.3), so the echo fell
+        # by its cost with no "[spell]" line yet; that was worded "by the steps before the cast", then "ECHO 3 -> 3 (net
+        # 0 ...)" after the target
+        c = self.dilemma(6, 3)
+        out1 = c.act(["cast Dilemma of Fate"])
+        self.assertIn("ECHO 6 -> 3 (spent 3: Dilemma of Fate)", out1)
+        self.assertNotIn("by the steps before the cast", out1)
+        self.assertIsNone(c.echo_pending)
+        out2 = c.act(["target M1"])
+        self.assertNotIn("ECHO", out2)
+
+    # the target prompt as the game side sent it (n5p_s6 out/198.txt: its `about` / `prompt`, the [OPP] choice line)
+    OPP_CHOSE = (
+        "[OPP] action_select_spell_slot_mode -> chose: heal (you pick one of your units: it recovers 8) (for Dilemma "
+        "of Fate)"
+    )
+
+    def dilemma(self, echo, after, events=None, about="Dilemma of Fate"):
+        opts = [{"code": "1", "label": "cast Dilemma of Fate", "kind": "spell", "card": "Dilemma of Fate"}] + [
+            self.MENU[-1]
+        ]
+        tgt = prompt(2, "action_select_spell_target", self.TWO)
+        tgt.update(about=about, prompt=f"{about} -- choose the target", own_activation=True)
+        return self.scripted(
+            [menu(1, opts=opts), tgt, menu(3, ap=0, opts=opts)],
+            {1: (after, [self.OPP_CHOSE] if events is None else events), 2: (after, [spell_line("Dilemma of Fate")])},
+            echo,
+        )
+
+    def test_d_a_reduced_price_is_the_real_amount(self):
+        # review S4: the only spend in the window, at a price other than the printed 3
+        out = self.dilemma(6, 4).act(["cast Dilemma of Fate"])
+        self.assertIn("ECHO 6 -> 4 (spent 2: Dilemma of Fate)", out)
+
+    def test_d_another_spend_in_the_window_is_not_the_casts(self):
+        # review S4: a standing order's swift of the same cost, cast in the window, explains the drop as well
+        swift = "[swift] Red casts Rush of Salvation (swift) on M1 (Knight)"
+        c = self.dilemma(6, 3, events=[self.OPP_CHOSE, swift])
+        out = c.act(["cast Dilemma of Fate"])
+        self.assertNotIn("spent 3: Dilemma of Fate", out)
+        self.assertIn("by the steps before the cast", out)
+        self.assertEqual(c.echo_pending, 3)
+
+    def test_d_a_prompt_of_another_card_is_not_the_casts(self):
+        c = self.dilemma(6, 3, about="Somber Surrender")
+        out = c.act(["cast Dilemma of Fate"])
+        self.assertNotIn("spent 3: Dilemma of Fate", out)
+
+    def test_d_a_step_before_the_cast_could_have_spent(self):
+        # review (D's "only activate steps before the cast"): a skill step first may have spent some of the drop
+        opts = [self.MENU[0], {"code": "2", "label": "cast Dilemma of Fate", "kind": "spell", "card": "Dilemma of Fate"},
+                self.MENU[-1]]  # fmt: skip
+        tgt = prompt(3, "action_select_spell_target", self.TWO)
+        tgt.update(about="Dilemma of Fate", prompt="Dilemma of Fate -- choose the target", own_activation=True)
+        c = self.scripted(
+            [menu(1, opts=opts), menu(2, ap=1, opts=opts), tgt, menu(4, ap=0, opts=opts)],
+            {1: (5, []), 2: (2, [self.OPP_CHOSE])},
+            6,
+        )
+        out = c.act(["skill Pray", "cast Dilemma of Fate"])
+        self.assertNotIn(": Dilemma of Fate)", out)
+        self.assertIn("ECHO 6 -> 2 (spent 4 by the steps before the cast", out)
+
+    def test_d_no_drop_is_no_spend(self):
+        c = self.dilemma(6, 6)
+        out = c.act(["cast Dilemma of Fate"])
+        self.assertNotIn("ECHO", out)
+        self.assertEqual(c.echo_pending, 6)
+
     def test_case2_a_cast_resolved_then_a_skills_prompt_open_is_told_at_once(self):
         # the reviewer's repro: the cast resolves at once (5 -> 3), then Pray's target is left open
         stgt = prompt(3, "action_select_skill_target", self.TWO)

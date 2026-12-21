@@ -178,5 +178,37 @@ class TestDefeatFiguresBudget(unittest.TestCase):
             self.assertLessEqual(grown[k], cap, f"the three add {grown[k]} chars to the {k} reply, cap {cap}")
 
 
+class TestDeployOverlapBudget(unittest.TestCase):
+    """The recorded fixtures above hold no deploy_place menu with `excludes` (the verifier: the pinned deploy size did
+    not move when per-option overlap tags added ~1,000 characters a menu). The recorded run-5 menu of Griza seed 10
+    (tests/fixtures/deploy_excludes_n5p_s10.json, 21 options, 49 overlapping pairs): its overlap facts are ONE
+    NOT TOGETHER line, and what they add to the reply is capped. Measured: 267 characters added (2,944 against
+    2,677); the per-option tags added 544; the line is cut past 300 characters."""
+
+    GROWTH = 340
+
+    def _reply(self, with_excludes: bool) -> str:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from core import Core  # noqa: PLC0415
+        from test_core import Fake  # noqa: PLC0415
+
+        d = json.loads(
+            (Path(__file__).resolve().parent / "fixtures" / "deploy_excludes_n5p_s10.json").read_text("utf-8")
+        )
+        dec = copy.deepcopy(d["decision"])
+        if not with_excludes:
+            for o in dec["options"]:
+                o.pop("excludes", None)
+        return Core(Fake([dec])).wait_for_turn(1)
+
+    def test_one_line_and_its_growth(self):
+        full, base = self._reply(True), self._reply(False)
+        self.assertEqual(full.count("NOT TOGETHER"), 1)
+        self.assertNotIn("not with", full)
+        budget = json.loads(rf.BUDGET.read_text(encoding="utf-8"))["types"]["deploy_place"]["full"]
+        self.assertLessEqual(len(full), budget)
+        self.assertLessEqual(len(full) - len(base), self.GROWTH, f"{len(full)} against {len(base)} without")
+
+
 if __name__ == "__main__":
     unittest.main()

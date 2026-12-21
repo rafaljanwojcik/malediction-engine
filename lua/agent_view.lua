@@ -167,6 +167,8 @@ do
 
     AB.codes = { unit = {}, n_own = 0, n_opp = 0 } -- stable short ids: own units M1.., enemies E1..
     AB.cur = { item = nil, id = 0 }
+    -- S276 (run 5, B): the units whose EXPOSURE is being built (a denier's own figure read inside it; AB.exposure)
+    local exp_busy = {}
     AB.log_mark = 0
 
     -- Two piloted seats (console me=both): every request names its seat (the Python side fills it from the token,
@@ -391,6 +393,10 @@ do
     ---records. Returns how many units it put back.
     function AB.probe_recover()
         local n = 0
+        -- S276 (B fix round): an EXPOSURE build cut short leaves its unit marked as being built
+        for k in pairs(exp_busy) do
+            exp_busy[k] = nil
+        end
         -- fix round 12b: an activation check (AB.can_cast_next) cut short between its write and its restore
         if type(AB._act_probe) == "table" then
             State.current_activation, State.current_phase = AB._act_probe.act, AB._act_probe.phase
@@ -4297,7 +4303,7 @@ do
                 .. string.format(
                     ' (then Spirit Master through %s, within 6" of it with line of effect there: the move 1 AP '
                         .. "(none if free), Spirit Master 1 AP each: the steps 'move %s,%s' then 'skill Spirit Master "
-                        .. "on %s %s')",
+                        .. "on %s, %s')",
                     p.through,
                     AB.num(p.x),
                     AB.num(p.z),
@@ -4307,7 +4313,7 @@ do
         elseif p.skill == "Spirit Master" and p.through then
             out = out
                 .. string.format(
-                    " (Spirit Master through %s, 1 AP each: the step 'skill Spirit Master on %s %s')",
+                    " (Spirit Master through %s, 1 AP each: the step 'skill Spirit Master on %s, %s')",
                     p.through,
                     p.through,
                     t and AB.code(t) or "E?"
@@ -11845,7 +11851,7 @@ do
     ---Why a granted prompt offers only part of what its card says: the attack half when no target is painted (the
     ---attack check's reason for the nearest enemy), the AP budget, and whether a charge / shift is offered.
     local ENTRAP_TAG = ", the enemy's unit under your control (Entrap the Mind)"
-    local function grant_info(d)
+    local function grant_info(d, opts)
         local ctx = d.context or {}
         local uid = ctx.unit_id
         local u = uid and State.units[uid]
@@ -11916,8 +11922,18 @@ do
         end
         -- S275 (Griza run 4): a relic carrier's husk drops where its Last Wail action leaves it
         if carrier(u) and AB.last_wail_of(uid) then
+            -- S276 (run 5, G): one reading at every point is said here once (AB.wail_husk_texts)
+            local wn = AB.cur.wail_note
+            wn = (wn and opts ~= nil and wn.list == opts) and wn or nil
+            local tail = "moves it; each move and charge option says who can claim it there)"
+            if wn then
+                tail = "moves it); at every move and charge point"
+                    .. (wn.stands and " and where it stands" or "")
+                    .. " alike: "
+                    .. wn.text
+            end
             parts[#parts + 1] = "a RELIC carrier: its husk drops where this action leaves it (a move, charge or shift "
-                .. "moves it; each move and charge option says who can claim it there)"
+                .. tail
         end
         if d.type ~= "action_granted_move" and type(ctx.targets) == "table" and #ctx.targets == 0 then
             local best, bd = nil, nil
@@ -12107,11 +12123,15 @@ do
     ---claimed it): in a relic carrier's Last Wail action, the husk drops where the action leaves it. Each move and
     ---charge option (its point) and the give-up option (where it stands) get the claim reading of a husk there
     ---(AB.husk_left, AB.husk_left_words with `full`) as their text, after any text they have.
+    ---S276 (run 5, G): when every move / charge point (two or more) reads the same, the reading is said once
+    ---(AB.cur.wail_note, for this option list: grant_info's INFO line), and the give-up too when it reads the same.
     function AB.wail_husk_texts(uid, opts)
+        AB.cur.wail_note = nil
         local u = uid and State.units[uid]
         if not (u and carrier(u) and AB.last_wail_of(uid)) then
             return
         end
+        local rows = {}
         for _, o in ipairs(opts) do
             local px, pz, head = nil, nil, nil
             if (o.kind == "move" or o.kind == "charge") and o.x and o.z then
@@ -12123,9 +12143,29 @@ do
                 local okh, hl = pcall(AB.husk_left, uid, px, pz)
                 local hw = okh and AB.husk_left_words(hl, true) or nil
                 if hw then
-                    o.text = (o.text and (o.text .. "; ") or "") .. head .. hw
+                    rows[#rows + 1] = { o = o, head = head, hw = hw, point = px ~= nil }
                 end
             end
+        end
+        local same, pts, stands = nil, 0, false
+        for _, r in ipairs(rows) do
+            if r.point then
+                pts = pts + 1
+                same = (pts == 1 or same == r.hw) and r.hw or false
+            end
+        end
+        if not (same and pts >= 2) then
+            same = nil
+        end
+        for _, r in ipairs(rows) do
+            if same and r.hw == same then
+                stands = stands or not r.point
+            else
+                r.o.text = (r.o.text and (r.o.text .. "; ") or "") .. r.head .. r.hw
+            end
+        end
+        if same then
+            AB.cur.wail_note = { list = opts, text = same, stands = stands }
         end
     end
     FULL.action_granted_ap_choose = granted_options
@@ -19988,10 +20028,13 @@ do
             local mx = tonumber(ctx.max_targets) or 1
             local mn = tonumber(ctx.min_targets) or 1
             if mx > 1 and ctx.distinct then
+                -- S276 (run 5, C): Spirit Master's reach rule up front (the NOT OFFERED clause's words)
+                local sm_rule = "; Spirit Master: your Spirit ally and the enemy, in the Spirit's melee reach with the "
+                    .. "master's abilities: a Spirit's own Reach does not count"
                 out[#out + 1] = "pick "
                     .. ((mn == mx) and tostring(mx) or (mn .. " to " .. mx))
                     .. " DIFFERENT targets in one answer: 'targets E1, E2' (any order"
-                    .. ((ctx.skill_name == "Spirit Master") and "; Spirit Master: your Spirit ally and the enemy" or "")
+                    .. ((ctx.skill_name == "Spirit Master") and sm_rule or "")
                     .. "); one 'target X' alone is refused (wrong number of targets)"
             elseif mx > 1 and ty == "action_select_skill_target" then
                 out[#out + 1] = "pick 1 to "
@@ -20011,7 +20054,7 @@ do
                     .. " is allowed; it resolves when that answer arrives)"
             end
         elseif ty and ty:find("^action_granted_") then
-            out[#out + 1] = grant_info(d)
+            out[#out + 1] = grant_info(d, opts)
         elseif ty == "calderas_fist" then
             out[#out + 1] = "each option destroys the item it names (Caldera's Fist): '+2 dmg' = this attack deals 2 extra "
                 .. "damage, '-2 dmg' = it deals 2 fewer; decline keeps the item"
@@ -21231,8 +21274,9 @@ do
         local uid = ctx.unit_id or d.unit_id
         local u = uid and State.units[uid]
         if u and carrier(u) then
-            out[1].text = "a RELIC carrier: a move, charge or shift in it moves where its husk drops (each move and "
-                .. "charge option then says who can claim it there)"
+            -- (S276 G: the action's menu may say one reading for all its points, in its INFO line)
+            out[1].text = "a RELIC carrier: a move, charge or shift in it moves where its husk drops (the action's menu "
+                .. "says who can claim it at its move and charge points)"
             AB.wail_husk_texts(uid, out)
         end
         return out
@@ -23091,7 +23135,7 @@ do
                 .. table.concat(through, ", ")
                 .. " (the step 'skill Spirit Master on "
                 .. through[1]
-                .. " "
+                .. ", "
                 .. AB.code(t)
                 .. "')"
         end
@@ -24840,15 +24884,37 @@ do
         if not land then
             return nil
         end
-        local kill, mean = AB.exposure_worst(land)
+        local kill = AB.exposure_worst(land)
         if kill < AB.EXPOSURE_STOP_KILL then
             return nil
         end
         local here = AB.exposure(uid)
-        local kill0 = AB.exposure_worst(here)
-        if kill <= kill0 + 0.05 then
+        -- S276 (run 5, H): part by part (a stand at now 5% / next 99% hid a landing at now 98%): a part whose kill at
+        -- the landing is the stop's and above the same part where it stands, unless the other part is clearly better
+        -- at the landing (a move out of this round's danger). A landing the two parts' max against max finds worse
+        -- always gets a part (its largest landing figure's); the mean gate then reads that part's mean only, so a stop
+        -- the old gate made on the other part's mean can drop (deliberate). That part's standing figure is said.
+        local function pk(x, k)
+            return (type(x) == "table" and x[k] and x[k].pkill) or 0
+        end
+        local worse = kill > AB.exposure_worst(here) + 0.05
+        local part, kill0 = nil, 0
+        for _, k in ipairs({ "now", "next" }) do
+            local other = (k == "now") and "next" or "now"
+            local lk, hk = pk(land, k), pk(here, k)
+            if
+                lk >= AB.EXPOSURE_STOP_KILL
+                and lk > hk + 0.05
+                and (worse or pk(land, other) >= pk(here, other) - 0.05)
+                and (not part or lk > pk(land, part))
+            then
+                part, kill0 = k, hk
+            end
+        end
+        if not part then
             return nil
         end
+        local mean = land[part].mean or 0
         local act = State.current_activation
         local cost = (o and o.kind == "charge") and 2 or ((o and o.free) and 0 or 1)
         local last_ap = act and act.unit_id == uid and (math.floor(tonumber(ap_left()) or 0) - cost) <= 0
@@ -24888,7 +24954,11 @@ do
             kind = "exposure",
             text = land.text
                 .. two
-                .. string.format(" (where it stands now: kill %d%%; ", AB.pct_n(kill0))
+                .. string.format(
+                    " (where it stands now: kill %d%% %s; ",
+                    AB.pct_n(kill0),
+                    (part == "now") and "this round" or "next round"
+                )
                 .. table.concat(why, "; ")
                 .. ")"
                 .. (extras and ("; " .. extras) or "")
@@ -25825,6 +25895,22 @@ do
                     .. ((to.undecided and i == 1) and AB.UNDECIDED_ORDER[(to.holder == seat) and 1 or 2] or "")
                     .. (fz and ("; your Frenzied " .. table.concat(fz, ", ") .. " must activate before it") or "")
             end
+            -- S276 (run 5, A): the cumulative % assumes this step's unit still stands at its turn: with an enemy
+            -- activation before it, the plan's kill without its swings (the same Persist reading as the headline)
+            if nb > 0 and #order > 1 then
+                local sw = {}
+                for _, x in ipairs(acc) do
+                    if x.step ~= i then
+                        sw[#sw + 1] = x
+                    end
+                end
+                local hp = tu.health or 0
+                local ko = c.cum_p and AB.swings_kill_persist(sw, hp) or AB.swings_kill(sw, hp)
+                -- (a Spirit Master step needs its Spirit too)
+                local who = AB.code(c.uid)
+                    .. ((p.skill == "Spirit Master" and p.through) and (" or " .. tostring(p.through)) or "")
+                lines[#lines] = lines[#lines] .. "; if " .. who .. " falls first: kill " .. pct(ko)
+            end
             plan_out[#plan_out + 1] = {
                 unit = AB.code(c.uid),
                 via = p.via,
@@ -26261,7 +26347,8 @@ do
                 .. "it ends, a public grant's attackers and a seen move effect's (COULD, a straight-line bound) named "
                 .. "with it; ONLY AFTER: the step needs that earlier step's unit "
                 .. "out of the way first, so keep the order; turn order: the enemy activations between the steps by "
-                .. "alternation, the % is not changed by it)"
+                .. "alternation; the % assumes every step's unit is still alive and the target still in reach when its "
+                .. "turn comes)"
         end
         if absorbed_kill then
             conditions[#conditions + 1] = pct(absorbed_kill) .. " if Protection absorbs"
@@ -30052,6 +30139,33 @@ do
                 end
                 local okh, hl = pcall(AB.husk_left, uid, nil, nil, spent)
                 local hw = (okh and type(hl) == "table" and #hl.open > 0) and AB.husk_left_words(hl) or nil
+                -- S276 (run 5, B): a claim held only by deniers that can themselves fall this round (each, or one of
+                -- a joint set) is said with the held words, each such denier's own kill this round beside it (its
+                -- own EXPOSURE, cached per board; a denier whose figure is being built is taken as standing, and a
+                -- read made while one is being built is not cached). Its figure may count the same enemy attacks as
+                -- this one's: the words state each figure, no order of play.
+                if not hw and okh and type(hl) == "table" and #hl.held > 0 and #hl.deniers > 0 then
+                    exp_busy[uid] = true
+                    local falls, n = {}, 0
+                    local okf, errf = pcall(function()
+                        for _, code in ipairs(hl.deniers) do
+                            local did = AB.uid_of(code)
+                            local xd = (did and not exp_busy[did]) and AB.exposure(did) or nil
+                            local kd = xd and xd.now and xd.now.pkill or 0
+                            if kd >= AB.EXPOSURE_STOP_KILL then
+                                n = n + 1
+                                falls[#falls + 1] = code .. " is itself at kill " .. AB.pct_n(kd) .. "% this round"
+                            end
+                        end
+                    end)
+                    exp_busy[uid] = nil
+                    if not okf then
+                        error(errf, 0)
+                    end
+                    if n > 0 and (hl.jointly or n == #hl.deniers) then
+                        hw = AB.husk_left_words(hl) .. " (" .. table.concat(falls, "; ") .. ")"
+                    end
+                end
                 if hw then
                     local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
                     local lost = AB.floored_loss(u._entrapped_true_owner or u.owner, pen)
@@ -30125,7 +30239,10 @@ do
         if not ok then
             return nil
         end
-        AB._exp_cache.v[ck] = res or false
+        -- S276 (B fix round): a read made inside another one's build left that one's denier figure out: not cached
+        if next(exp_busy) == nil then
+            AB._exp_cache.v[ck] = res or false
+        end
         return res or nil
     end
 

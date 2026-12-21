@@ -245,9 +245,9 @@ class TestEndsActivation(unittest.TestCase):
 class TestDeployExcludes(unittest.TestCase):
     def decisions(self):
         first = [
-            {"code": "1", "label": "place Knight (its base overlaps option 2's: not both)", "kind": "place", "x": 1.0,
+            {"code": "1", "label": "place Knight", "kind": "place", "x": 1.0,
              "z": 1.0, "staged_idx": 1, "excludes": ["2"]},
-            {"code": "2", "label": "place Boar (its base overlaps option 1's: not both)", "kind": "place", "x": 1.5,
+            {"code": "2", "label": "place Boar", "kind": "place", "x": 1.5,
              "z": 1.0, "staged_idx": 2, "excludes": ["1"]},
             {"code": "3", "label": "place Boar", "kind": "place", "x": 5.0, "z": 5.0, "staged_idx": 2},
         ]  # fmt: skip
@@ -273,6 +273,61 @@ class TestDeployExcludes(unittest.TestCase):
             c.wait_for_turn(1)
             out = c.act(["place 1,1", step])
             self.assertEqual([a[:2] for a in ad.answers], [(1, "1"), (2, code)], out)
+
+    # the recorded deploy_place of Griza run 5 seed 10 (its first five options, as the game side sent them): the agent
+    # planned option 1 then option 4, which 1 excludes, and learned it only from the stop (agent_trail DECISION #11-#12)
+    N5P_S10 = [
+        {"card": "Tragedy of the Wronged", "code": "1", "excludes": ["4", "16", "20"], "kind": "place",
+         "label": "place Tragedy of the Wronged", "staged_idx": 2, "x": -11.7, "z": 11.7},
+        {"card": "Tragedy of the Wronged", "code": "2", "excludes": ["16", "18", "20"], "kind": "place",
+         "label": "place Tragedy of the Wronged", "staged_idx": 2, "x": -12.3, "z": 11.1},
+        {"card": "Tragedy of the Wronged", "code": "3", "excludes": ["4", "16", "17", "20"], "kind": "place",
+         "label": "place Tragedy of the Wronged", "staged_idx": 2, "x": -11.1, "z": 12.3},
+        {"card": "Griza, Lingering Wound", "code": "4", "excludes": ["1", "3", "12", "17"], "kind": "place",
+         "label": "place Griza, Lingering Wound", "staged_idx": 1, "x": -10.5, "z": 12.9},
+        {"card": "Griza, Lingering Wound", "code": "21", "kind": "done", "label": "done"},
+    ]  # fmt: skip
+
+    def test_one_line_names_each_pair_once(self):
+        # verifier: the per-option tags printed every pair twice (about 1,000 characters a menu); one line, each pair
+        # once, under the lower option (only pairs of listed options)
+        ad = Fake([prompt(20, "deploy_place", json.loads(json.dumps(self.N5P_S10)))])
+        out = Core(ad).wait_for_turn(1)
+        self.assertIn("OPTIONS: 1=place Tragedy of the Wronged@(-11.7,11.7) | 2=", out)
+        self.assertNotIn("not with", out)
+        self.assertIn("\nNOT TOGETHER (bases overlap): 1 with 4; 3 with 4\n", out)
+
+    def test_the_recorded_menu(self):
+        d = json.loads((Path(__file__).parent / "fixtures" / "deploy_excludes_n5p_s10.json").read_text("utf-8"))
+        out = Core(Fake([d["decision"]])).wait_for_turn(1)
+        line = next(ln for ln in out.split("\n") if ln.startswith("NOT TOGETHER"))
+        self.assertTrue(line.startswith("NOT TOGETHER (bases overlap): 1 with 4,16,20; 2 with 16,18,20; 3 with "), line)
+        self.assertLessEqual(len(line), 340, line)
+        self.assertEqual(out.count("NOT TOGETHER"), 1)
+        # every pair it names is a real pair, named once; the cut ones counted
+        import re
+
+        named = [(int(a), int(b)) for a, bs in re.findall(r"(\d+) with ([\d,]+)", line) for b in bs.split(",")]
+        real = {
+            tuple(sorted((int(o["code"]), int(x)))) for o in d["decision"]["options"] for x in o.get("excludes") or []
+        }
+        self.assertEqual(len(named), len(set(named)))
+        self.assertTrue(set(named) <= real)
+        more = re.search(r"\(\+(\d+) more pairs?\)", line)
+        self.assertEqual(len(named) + (int(more.group(1)) if more else 0), len(real))
+
+    def test_a_long_list_is_cut_with_its_count(self):
+        opts = [{"code": str(i), "label": "place Boar", "kind": "place", "x": i, "z": 0, "staged_idx": 1,
+                 "excludes": [str(j) for j in range(1, 41) if j != i]} for i in range(1, 41)]  # fmt: skip
+        out = Core(Fake([prompt(1, "deploy_place", opts)])).wait_for_turn(1)
+        line = next(ln for ln in out.split("\n") if ln.startswith("NOT TOGETHER"))
+        self.assertLessEqual(len(line), 340)
+        self.assertRegex(line, r"\(\+\d+ more pairs\)$")
+
+    def test_no_line_without_excludes(self):
+        ad = Fake([prompt(1, "deploy_place", [{"code": "1", "label": "place Boar", "kind": "place", "x": 5, "z": 5,
+                                                "excludes": []}])])  # fmt: skip
+        self.assertNotIn("NOT TOGETHER", Core(ad).wait_for_turn(1))
 
 
 class TestGatedEnd(unittest.TestCase):

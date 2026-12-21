@@ -485,7 +485,7 @@ def _other_source(g: dict) -> str:
     through a Spirit ally (1 AP each), Fang of the Damned's free attack (its bearer suffers 3 first)."""
     out = ""
     if g.get("through"):
-        out += f" through {g['through']} with Spirit Master (1 AP each; 'skill Spirit Master on {g['through']} {g['target']}')"
+        out += f" through {g['through']} with Spirit Master (1 AP each; 'skill Spirit Master on {g['through']}, {g['target']}')"
     if g.get("fang"):
         out += " (+1 free Fang of the Damned attack: it suffers 3 first)"
     return out
@@ -542,6 +542,34 @@ NR_TAIL = "; not in the kill %: "
 NR_SAY = "could finish it with no roll"
 NR_STRIP = re.compile(r"(; not in the kill %: |(?<=: no attack reaches it), but ).*$")
 NR_GONE = "no attack reaches it"
+# B2: the view's stop bar (lua AB.EXPOSURE_STOP_KILL): a carrier's / the Seeker's EXPOSURE line at it this round is
+# never held
+EXPOSURE_STOP_KILL = 0.10
+# the this-round part of an EXPOSURE unit line (lua AB.exposure): "rest of this round: ..." (up to the next round's
+# part), or "each of this round and their next activations: ..." when both parts have the same figures (raw, or as
+# the agent reads it: "each of this round and next round (their next activations): ..."), and its plain figure
+EXPO_NOW = re.compile(r"\b(?:rest of this round|each of this round and [^:]*?their next activations\)?(?: there)?): ")
+EXPO_NEXT = re.compile(r";?\s*(?:next round \()?their next activations")
+TOGETHER_KILL = re.compile(r"\btogether kill (\d+(?:\.\d+)?)%")
+
+
+def _max_kill(text) -> float:
+    """The kill chance THIS round of an EXPOSURE unit line, as a fraction: the first plain "together kill N%" of its
+    this-round part (EXPO_NOW), the figure the Lua stop bar reads (a "with <card> (...)" condition's own figure after
+    it, the next round's part, the husk clause and the no-roll tail after the figures are not it); 0 when the line
+    has no this-round part. (Fix round, review B1 / S1: the "each of" form's figure came after the cut and read 0; a
+    condition's figure counted.)"""
+    t = str(text)
+    m = EXPO_NOW.search(t)
+    if not m:
+        return 0.0
+    part = t[m.end() :]
+    if m.group(0).startswith("rest of"):
+        part = EXPO_NEXT.split(part, 1)[0]
+    k = TOGETHER_KILL.search(part)
+    return float(k.group(1)) / 100 if k else 0.0
+
+
 # S275: an own unit's "only denier" trait (AB.sole_denier's text), which gets the forced-movement tail
 ONLY_DENIER = re.compile(r"^M\d+ is your only denier of ")
 # efficiency pass (v43 player2: EXPOSURE, HUSKS, CARRIERS, RACE DEFEATS, DECK END / CLOCK 8% of the replies at reaction
@@ -614,8 +642,42 @@ DEAD_LABELS = ("first option", "first unit")
 TINY_MOVE = 0.5
 # round 15 (review12c C6): prompt types the Lua side's PROMPT_WORDS word; PROMPT_HELP is their fallback
 LUA_WORDED = ("molechs_augury", "runefold_pick", "pull_decision", "persist")
-# round 15 (review12b B10): the Lua deploy label's overlap list, shown as one OVERLAPS line instead
-OVERLAP_TAG = re.compile(r"\s*\(its base overlaps option [^)]*\)")
+# Griza run 5 s10 (agent_trail DECISION #11-#12; verifier: per-option tags cost ~1,000 characters a menu): the Lua
+# deploy_place options' `excludes` (listed points of another staged unit its base would overlap), each pair once
+NOT_TOGETHER = "NOT TOGETHER (bases overlap): "
+NOT_TOGETHER_MAX = 300
+
+
+def not_together_line(opts: list) -> str | None:
+    """ONE line for a menu whose options carry `excludes`: each pair of listed options once, under the lower code
+    ("1 with 4,16,20; 2 with 16,18"), cut past NOT_TOGETHER_MAX characters with "(+N more pairs)"; None without pairs.
+    (It replaces the old OVERLAPS line, read from a label form the Lua no longer emits.)"""
+    codes = {str(o.get("code")) for o in opts if isinstance(o, dict)}
+    pairs: set = set()
+    for o in opts:
+        if not isinstance(o, dict) or not isinstance(o.get("excludes"), list):
+            continue
+        for x in o["excludes"]:
+            a, b = str(o.get("code")), str(x)
+            if b in codes and a != b and a.isdigit() and b.isdigit():
+                pairs.add(tuple(sorted((int(a), int(b)))))
+    if not pairs:
+        return None
+    groups: dict = {}
+    for a, b in sorted(pairs):
+        groups.setdefault(a, []).append(b)
+    parts, shown = [], 0
+    for a, bs in groups.items():
+        part = f"{a} with {','.join(str(b) for b in bs)}"
+        if parts and len(NOT_TOGETHER) + len("; ".join([*parts, part])) > NOT_TOGETHER_MAX:
+            break
+        parts.append(part)
+        shown += len(bs)
+    rest = len(pairs) - shown
+    more = f" (+{rest} more pair{'s' if rest != 1 else ''})" if rest else ""
+    return NOT_TOGETHER + "; ".join(parts) + more
+
+
 # round 14: 'end all', 'end all!', 'end all except M1, M4' (the '!' is read apart)
 END_ALL = re.compile(r"^end all(?:\s+except\s+([me]\d+(?:\s*(?:,|\band\b)\s*[me]\d+)*))?\s*!?$", re.I)
 HUSK_RULE = (
@@ -700,7 +762,8 @@ def swift_trigger(o: dict, d: dict | None = None) -> str | None:
 # after the name, with or without its card name in brackets), and a final '!' (cast anyway)
 # (round 10: several unit ids for a multi-target skill, 'skill Spirit Master M5, E6' / 'skill Sweep on E1, E2')
 CAST_STEP = re.compile(
-    r"^(cast|skill)\s+(.+?)(?:\s+(?:on|at)\s+(.+?)|\s+([me]\d+(?:\s*,\s*[me]\d+)*)(?:\s*\([^)]*\))?)?\s*!?$", re.I
+    r"^(cast|skill)\s+(.+?)(?:\s+(?:on|at)\s+(.+?)|\s+([me]\d+(?:(?:\s*,\s*|\s+)[me]\d+)*)(?:\s*\([^)]*\))?)?\s*!?$",
+    re.I,
 )
 
 # one line per prompt: what is being asked (the card a prompt names is quoted from the card data below it)
@@ -880,9 +943,9 @@ def step_target(m: re.Match) -> str:
 
 
 def step_targets(t: str | None) -> list[str]:
-    """The unit ids a step's target names: 'E6' -> ['E6'], 'M5, E6' / 'M5 and E6' -> ['M5', 'E6']; [] for a point or
-    nothing."""
-    parts = [x.strip().upper() for x in re.split(r"\s*,\s*|\s+and\s+", str(t or "").strip()) if x.strip()]
+    """The unit ids a step's target names: 'E6' -> ['E6'], 'M5, E6' / 'M5 and E6' / 'M5 E6' -> ['M5', 'E6']; [] for a
+    point or nothing."""
+    parts = [x.strip().upper() for x in re.split(r"\s*,\s*|\s+and\s+|\s+", str(t or "").strip()) if x.strip()]
     return parts if parts and all(re.match(r"^[ME]\d+$", x) for x in parts) else []
 
 
@@ -1484,6 +1547,115 @@ LOOKUP_HINT_ROWS = {
 }  # fmt: skip
 LOOKUP_HINTS = set(LOOKUP_HINT_ROWS)
 ALL_HINTS = {**HINTS, **LOOKUP_HINT_ROWS}
+# The orientation hints (docs/dev/agent_hints.md, "Orientation"): a block about the matchup, not a fact of the decision
+# in front of the agent, shown once at the game's start (round 1) and once more at round 2's first decision; outside
+# the per-reply engine (_hint_lines: its two lines a reply and the kinds' caps), off by name or with its group through
+# AGENT_BRIDGE_HINTS_OFF, counted in the summary's `hints`, listed in the same table. Function: Core._orient_<name>,
+# returning True (show), False (judged: nothing to show) or None (cannot judge yet: tried again at the next reply).
+ORIENTATION_HINT_ROWS = {
+    h.name: h
+    for h in (
+        Hint(
+            "melee_vs_ranged", "general", "start", 0, 1, 2,
+            "The seat's own deck has a ranged share under 0.2 and the enemy's 0.5 or more (ranged_share: the unit "
+            "copies of a deck list with a printed range above 0); the seat's own from its own cards once 20 are seen "
+            "(its `deck` answer, hand, units), else its Seeker's printed list when every own card seen (4 or more) "
+            "fits it, a foreign card or an exceeded count ruling the list out for the game; the enemy's from a `deck "
+            "enemy` answer already read, else its printed standard list when the view's standard-list fact says it "
+            "plays one; either unknown: never. Shown at the first decision of round 1 and of round 2 that is not a "
+            "reaction prompt in the enemy's activation.",
+            "MELEE AGAINST RANGED (you have almost no range, most of theirs shoot; to weigh, not orders): five "
+            "lines (MELEE_VS_RANGED)",
+            "the seat's `deck` answer, me.hand, own unit rows; opp.standard_list (kept), opp.legacy card, the enemy "
+            "Seeker's row; a cached `deck enemy` answer (cards n); data/card_database.json stats.range, "
+            "card_effect_tags.json decks",
+            "Run 5, a melee deck against a ranged one: the losses fell back and attacked late; the wins fought by R2-R3 "
+            "with several attackers on one target.",
+            "orientation",
+        ),
+    )
+}  # fmt: skip
+ORIENTATION_ROUNDS = (1, 2)
+# the own cards a `deck` answer, the hand and the own units must show before the seat's own share is judged (a deck is
+# 30 cards; most of it seen)
+OWN_DECK_SEEN_MIN = 20
+# the own cards seen (hand, units) that must all fit the Seeker's printed list before that list is taken as the deck
+OWN_DECK_FIT_MIN = 4
+# the shares the matchup block needs (docs/reference/deck_profiles.md "Ranged share")
+RANGED_SHARE_MINE_BELOW = 0.2
+RANGED_SHARE_THEIRS_FROM = 0.5
+# Every rule claim checked (2026-12-21): a move then an attack, 1 AP each of the 2 (game_rules.md 6.1-6.3); a charge's
+# target rim within 2x SPD + melee reach, line of sight at the declaration (6.4); tall terrain (1" or more) blocks line
+# of sight, and so do units and husks (8, 9.1; Pinpoint: "can trace line of sight through other units"); a ranged
+# attack while engaged is legal and every engaged enemy may retaliate first, a move away provokes the same, a shift
+# does not (6.2, 6.3, 6.5, 6.6; lua/actions.lua ranged_attack retaliation); EXPOSURE's kill % is every enemy that
+# can reach the unit attacking it together (lua/agent_view.lua AB.exposure).
+MELEE_VS_RANGED = (
+    "MELEE AGAINST RANGED (you have almost no range, most of theirs shoot; to weigh, not orders):\n"
+    "- Waiting is not safe: a shooter can move, then shoot; falling back may not leave its reach. Test wins fought by "
+    "R2-R3.\n"
+    "- The approach costs a round under fire: once, together, ending where the group charges next round (2x SPD + "
+    "reach, line of sight); tall terrain and units in the way block their sight.\n"
+    "- Hit first what came forward (husk claimers, melee units, a shooter in reach): two or three attacks on one "
+    "target a round, not one alone.\n"
+    "- EXPOSURE's kill % has every enemy in reach on that one unit; they cannot shoot you all. A high figure on the "
+    "first unit in buys the rest's arrival.\n"
+    "- An engaged shooter can still shoot, but each enemy engaged with it may retaliate first, also if it moves off "
+    "(a 2-AP shift does not)."
+)
+_UNIT_RANGE: dict | None = None
+_STD_DECKS: dict | None = None
+
+
+def _deck_data() -> None:
+    global _UNIT_RANGE, _STD_DECKS
+    if _UNIT_RANGE is None:
+        try:
+            db = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8")).get("cards") or []
+        except (OSError, ValueError):
+            db = []
+        # a unit card's printed range (a Seeker card is not a unit card: deck_profiles.md counts it apart)
+        _UNIT_RANGE = {
+            str(c.get("name")): (c.get("stats") or {}).get("range") or 0
+            for c in db
+            if isinstance(c, dict) and c.get("card_type") == "unit"
+        }
+        try:
+            tags = json.loads((ROOT / "data" / "card_effect_tags.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tags = {}
+        _STD_DECKS = {k: dict(v) for k, v in (tags.get("decks") or {}).items() if isinstance(v, dict)}
+
+
+def standard_deck(key: str | None) -> dict | None:
+    """A standard Seeker deck's printed list {card: copies} (data/card_effect_tags.json "decks"), or None."""
+    _deck_data()
+    d = (_STD_DECKS or {}).get(str(key or ""))
+    return dict(d) if d else None
+
+
+def answer_deck(q) -> dict | None:
+    """The printed list {card: copies} of a `deck enemy` answer (its `cards`' n), or None when it holds none (a custom
+    deck's list is hidden: `standard` false; a busy or refused answer: no `piles`)."""
+    if not (isinstance(q, dict) and q.get("piles") and q.get("standard") and isinstance(q.get("cards"), list)):
+        return None
+    out: dict = {}
+    for c in q["cards"]:
+        if isinstance(c, dict) and c.get("card") and _number(c.get("n")):
+            out[str(c["card"])] = out.get(str(c["card"]), 0) + int(c["n"])
+    return out or None
+
+
+def ranged_share(cards: dict | None) -> float | None:
+    """The fraction of a deck list's unit copies with a printed range above 0 (docs/reference/deck_profiles.md "Ranged
+    share", scripts/policy/study6.py `profile`): from the card data, whatever deck the list is; None with no unit card
+    the data knows."""
+    _deck_data()
+    units = [(n, k) for n, k in (cards or {}).items() if n in (_UNIT_RANGE or {}) and _number(k)]
+    total = sum(int(k) for _, k in units)
+    if not total:
+        return None
+    return sum(int(k) for n, k in units if (_UNIT_RANGE or {}).get(n, 0) > 0) / total
 
 
 def hints_off() -> set:
@@ -1497,7 +1669,7 @@ def hints_table_md() -> str:
         "| name | kind | group | tier | priority | per round / game | precondition | line | reads | why |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for h in ALL_HINTS.values():
+    for h in (*ALL_HINTS.values(), *ORIENTATION_HINT_ROWS.values()):
         cells = [h.name, h.kind, h.group, h.tier, str(h.priority), f"{h.cap_round} / {h.cap_game}", h.precondition,
                  h.line, h.fields, h.why]  # fmt: skip
         rows.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
@@ -2645,6 +2817,12 @@ class Core:
         # the enemy-deck facts read for the hints (Core._enemy_piles: key, facts); per hint, the failures (summary,
         # the session record)
         self._low_deck: tuple | None = None
+        # the seat's own deck's ranged share once its `deck` answer showed most of it (Core._note_own_deck)
+        self._own_share: float | None = None
+        # the seat's own `deck` answer last read {card: copies}, and whether a card it was seen with is not its Seeker's
+        # printed list (Core._own_share_now)
+        self._own_deck_seen: dict | None = None
+        self._own_foreign = False
         self.trigger_failures: dict = {}
         # the hints (_hint_lines): key -> {m, round, present} of each fact said or dropped; the facts waiting to be
         # shown; per hint the lines shown this game, per (hint, round) and per round
@@ -4447,8 +4625,16 @@ class Core:
                         # efficiency pass (v43 player2: EXPOSURE 21% of the replies, a third of it the other units'
                         # lines at the active unit's menus): at its own menu only the active unit's changed line; the
                         # others that changed are named, and shown whole at the next reply that is not this menu
-                        held_x = [x for x in chk if x != f"xp:{active}"]
-                        chk = [x for x in chk if x == f"xp:{active}"]
+                        # B2 (Griza n5p_s3: carrier M6 at kill 99% held on its last menu): a carrier's or the
+                        # Seeker's line at the view's stop bar (AB.EXPOSURE_STOP_KILL) is never held
+                        urgent = {
+                            f"xp:{u.get('id')}"
+                            for u in v.get("units") or []
+                            if isinstance(u, dict) and (u.get("carrier") or u.get("seeker"))
+                        }
+                        urgent = {x for x in chk if x in urgent and _max_kill(lines[x]) >= EXPOSURE_STOP_KILL}
+                        held_x = [x for x in chk if x != f"xp:{active}" and x not in urgent]
+                        chk = [x for x in chk if x == f"xp:{active}" or x in urgent]
                         hold.update(held_x)
                     ch = [lines[x] for x in chk]
                     self._nr_mark(ch)
@@ -4549,10 +4735,12 @@ class Core:
         out.append(self._decision_text(d, full))
         self._strat_tail = ""
         # the strategy layer's round card (switch on) and the hints (docs/dev/agent_hints.md): after the reply's facts
+        hl = self._hint_lines(d, v)
         sl = (
             (self._strategy_lines(d, v) if self.strategy else [])
+            + self._orientation_lines(d, v)
             + self._lookup_start_lines(d, v)
-            + self._hint_lines(d, v)
+            + hl
         )
         if sl:
             out += sl
@@ -4615,6 +4803,137 @@ class Core:
                 continue  # the pointer is part of the lookups: never run while they are off
             out.append(name)
         return out
+
+    def _orientation_lines(self, d: dict, v: dict) -> list[str]:
+        """The orientation hints (ORIENTATION_HINT_ROWS): each once in round 1 and once in round 2, at the first
+        decision reply of that round where it can be judged. The mark (hint_round_counts[(name, round)]) is set when it
+        is judged, shown or not; it rides with the hints' state, so a reconnect or a re-paired connector of the same
+        game does not repeat it, and a new game (Core._new_game) starts it again. Runs after _hint_lines (the reply's
+        record of the hints shown, _hint_last, gets its name)."""
+        if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        rnd = v.get("round")
+        if rnd not in ORIENTATION_ROUNDS:
+            return []
+        if str(d.get("type")) in DEFER_AT and self._out_of_turn(d):
+            return []  # fix round (review nit): never first at a reaction prompt in the enemy's activation
+        off = hints_off()
+        out = []
+        for name, h in ORIENTATION_HINT_ROWS.items():
+            if name in off or h.group in off or (name, rnd) in self.hint_round_counts:
+                continue
+            if self._hint_failed.get(name) == rnd:
+                continue
+            try:
+                fire = getattr(self, "_orient_" + name)(d, v)
+            except Exception:  # a hint never breaks a reply: counted, shown nowhere, not run again this round
+                self._trigger_failed(name)
+                self._hint_failed[name] = rnd
+                continue
+            if fire is None:
+                continue  # not judged yet: the next reply of the round tries again
+            self.hint_round_counts[(name, rnd)] = 1 if fire else 0
+            if fire:
+                out.append(MELEE_VS_RANGED if name == "melee_vs_ranged" else "")
+                self.hint_counts[name] = self.hint_counts.get(name, 0) + 1
+                self._hint_last = [*self._hint_last, name]
+                self._hint_shown_since.append(name)
+        return [x for x in out if x]
+
+    def _enemy_deck_list(self, v: dict) -> dict | None:
+        """The enemy's printed deck list {card: copies} with no query of its own: a `deck enemy` answer another reader
+        already holds (Core._enemy_piles / _no_roll_deck), else, when the view's standard-list fact (kept in std_list:
+        the Lua side sends it only for a standard deck) says it plays a standard deck, that Seeker's printed list (its
+        face-up Legacy or its Seeker's row names it); None when it cannot be known (an imported deck's list is
+        hidden)."""
+        for cache in (self._low_deck, getattr(self, "_quiet_deck", None)):
+            got = answer_deck(cache[1]) if isinstance(cache, tuple) and len(cache) > 1 else None
+            if got:
+                return got
+        if not self.std_list:
+            return None
+        op = v.get("opp") or {}
+        names = [(op.get("legacy") or {}).get("card") if isinstance(op.get("legacy"), dict) else None]
+        names += [u.get("card") for u in self._enemy_units(v) if u.get("seeker")]
+        for n in names:
+            lst = standard_deck(seeker_key(n))
+            if lst:
+                return lst
+        return None
+
+    def _note_own_deck(self, cards: list) -> None:
+        """The seat's own deck as far as it is seen, when the seat reads its own `deck` answer (Core.deck: the cards
+        still in its deck), with the hand and its own non-Seeker units of the last view read: its ranged share
+        (ranged_share, from the card data: an imported deck is read the same way) kept for the game once
+        OWN_DECK_SEEN_MIN cards are seen (fix round, review S3: the Seeker's printed list is not the seat's deck when
+        it imported one; the view says nothing of the seat's own list)."""
+        seen: dict = {}
+
+        def add(name, n=1) -> None:
+            if name and _number(n):
+                seen[str(name)] = seen.get(str(name), 0) + int(n)
+
+        for c in cards:
+            if isinstance(c, dict):
+                add(c.get("card") or c.get("name"), c.get("n") if c.get("n") is not None else 1)
+        self._own_deck_seen = dict(seen)
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        for name, n in self._own_cards_in_view(v).items():
+            add(name, n)
+        if sum(seen.values()) >= OWN_DECK_SEEN_MIN:
+            share = ranged_share(seen)
+            if share is not None:
+                self._own_share = share
+
+    def _own_cards_in_view(self, v: dict) -> dict:
+        """The seat's own cards a view shows: its hand and its own non-Seeker units on the table {card: copies}."""
+        seen: dict = {}
+        for h in ((v or {}).get("me") or {}).get("hand") or []:
+            name = h.get("card") if isinstance(h, dict) else h
+            if name:
+                seen[str(name)] = seen.get(str(name), 0) + 1
+        for u in self._own_units(v or {}):
+            if not u.get("seeker") and self._owned(u) and u.get("card"):
+                seen[str(u["card"])] = seen.get(str(u["card"]), 0) + 1
+        return seen
+
+    def _own_share_now(self, v: dict) -> float | None:
+        """The seat's own ranged share (follow-up to review S3), in this order: (1) from its own cards once
+        OWN_DECK_SEEN_MIN are seen (its `deck` answer with its hand and units: Core._note_own_deck); (2) else from its
+        Seeker's printed standard list, when every own card seen now (hand, own units, a smaller `deck` answer), at
+        least OWN_DECK_FIT_MIN of them, fits that list (the name in it, its copies not exceeded) and no card seen
+        earlier this game failed it; (3) else None (a foreign card or an exceeded count marks the deck not standard for
+        the game: an imported deck that passed round 1 is caught at round 2 once one shows)."""
+        if self._own_share is not None:
+            return self._own_share
+        if self._own_foreign:
+            return None
+        me = v.get("me") or {}
+        lst = standard_deck(me.get("seeker_key") or seeker_key(me.get("seeker")) or self.my_seeker)
+        if not lst:
+            return None
+        # each set of cards seen at one moment apart (the deck answer was read earlier: a card drawn since is in both)
+        sets = [s for s in (dict(self._own_deck_seen or {}), self._own_cards_in_view(v)) if s]
+        if any(lst.get(name, 0) < n for s in sets for name, n in s.items()):
+            self._own_foreign = True
+            return None
+        if max((sum(s.values()) for s in sets), default=0) < OWN_DECK_FIT_MIN:
+            return None
+        return ranged_share(lst)
+
+    def _orient_melee_vs_ranged(self, d: dict, v: dict) -> bool | None:
+        """The seat's deck has almost no ranged units and the enemy's mostly shoots (RANGED_SHARE_*): the shares from
+        the card data (ranged_share) over the seat's own deck as its `deck` answer showed it (_note_own_deck) and the
+        enemy's printed list (_enemy_deck_list). None when either is not known now (the seat never read its deck)."""
+        mine = self._own_share_now(v)
+        if mine is None:
+            return None
+        if mine >= RANGED_SHARE_MINE_BELOW:
+            return False
+        theirs = ranged_share(self._enemy_deck_list(v))
+        if theirs is None:
+            return None
+        return theirs >= RANGED_SHARE_THEIRS_FROM
 
     def _lookup_start_lines(self, d: dict, v: dict) -> list[str]:
         """The lookups' start line (switch on): ONE line, once a game at the first decision reply, naming `threats
@@ -6228,17 +6547,12 @@ class Core:
         opts = []
         all_opts = d.get("options") or []
         dup = self._dup_labels(d)
-        overl = 0
         for o in all_opts:
             if PLANNED.search(str(o.get("label"))):
                 o["label"] = PLANNED.sub("target ", str(o["label"]))  # round 16 (E8): the bot's plan marker
             if len(all_opts) > 1 and str(o.get("label")).strip().lower() in DEAD_LABELS:
                 continue  # round 14 (review11a Y9, review11c V16): the bot's dead fallback is no choice of the seat
             lab = str(o.get("label"))
-            if OVERLAP_TAG.search(lab):
-                # round 15 (review12b B10 / efficiency: 29 overlap lists, 3.1K a prompt): one line below says it
-                lab = OVERLAP_TAG.sub("", lab)
-                overl += 1
             s = f"{o['code']}={lab}"
             if str(o.get("label")) in dup:
                 # round 15 (review12b B3: "claim Boots of Celerity for M6" twice, husk_1 and husk_5): the option's
@@ -6393,11 +6707,9 @@ class Core:
         if cut_swift:
             texts.append(f"  ({', '.join(cut_swift)}: its text as at your earlier window; 'rules <card>' repeats it)")
         lines.append("OPTIONS: " + " | ".join(opts))
-        if overl:
-            lines.append(
-                f"OVERLAPS: {overl} of the listed points overlap another listed point (one unit per base: a plan that "
-                "places two overlapping points stops at the second; '!' sends it)"
-            )
+        nt = not_together_line(all_opts)
+        if nt:
+            lines.append(nt)
         mv = [o for o in all_opts if o.get("kind") == "move"]
         rnd = d.get("round", self.round_now)
         # (live_setup_g1, fault 4c) once a round per unit and per kind of move: a free move's samples (Dash's [0AP])
@@ -6997,11 +7309,12 @@ class Core:
             exact = [] if routed else [o for o in opts if str(o.get("label")).lower() == low]
             # the label as the menu prints it, with its point: 'place Umberland Shade@(9.9,-4.2)'; round 15
             # (review12b B10): the label less its bracket ("(its base overlaps option 1, 2: not both)") too
+            low_pt = low.replace(" @", "@")
             exact = exact or [
                 o
                 for o in opts
                 if o.get("x") is not None
-                and low.replace(" @", "@")
+                and low_pt
                 in (
                     f"{str(o.get('label')).lower()}@({_num(o['x'])},{_num(o['z'])})",
                     re.sub(r"\s*\([^()]*\)\s*$", "", str(o.get("label"))).strip().lower()
@@ -9059,6 +9372,23 @@ class Core:
                         )
                         carried = True
                         break
+                    named = CAST_STEP.match(step.strip()) if isinstance(step, str) else None
+                    if (
+                        named
+                        and step_target(named)
+                        and c2 is None
+                        and v2 is None
+                        and i + 1 >= len(plan)
+                        and self._cast_open(nxt)
+                        and any(x.get("target") for x in nxt.get("options") or [])
+                    ):
+                        # I (Griza n5p_s1 L204: 'skill Spirit Master on M1 E9' -> "plan done", the prompt open)
+                        stop = (
+                            f"STOPPED at step {i + 1}'s target ({step!r}): {step_target(named)} does not answer it "
+                            "(the target prompt is open: answer it, or cancel)"
+                        )
+                        carried = True
+                        break
                     o2 = next((x for x in nxt.get("options") or [] if c2 is not None and x.get("code") == c2), None)
                     forced = isinstance(step, str) and step.strip().endswith("!")
                     if o2 and not forced and o2.get("useful") is False and o2.get("why_not"):
@@ -9510,6 +9840,30 @@ class Core:
             f"R{self.round_now} Refresh came in this plan)"
         )
 
+    def _paid_before_line(
+        self, plan: list, words: list, unpaid: str | None, echo0, e1, d: dict | None, evs: list | None
+    ) -> str | None:
+        """D: the open cast's card as the plan names it when it paid before its cast line (rulebook 7.3: "Declare spell
+        and spend echo"; a spell whose opponent chooses first, Dilemma of Fate, raises that choice before the line).
+        Fix round (review S4: the drop alone could be a standing order's swift of the same cost): on evidence only,
+        all of: the echo fell (by any amount: a reduced price is its real amount); no step before the cast step could
+        spend (only 'activate' steps); the open decision is that cast's own (its `about` / `prompt` names the card);
+        and no cast line of this seat in the window's events (any of them could explain the drop)."""
+        at = max((i for i, w in enumerate(words) if w.startswith("cast ")), default=None)
+        if at is None or not unpaid or not (_number(echo0) and _number(e1)) or echo0 - e1 <= 0:
+            return None
+        if any(not w.startswith("activate ") for w in words[:at]):
+            return None
+        about = str((d or {}).get("about") or (d or {}).get("prompt") or "").strip().lower()
+        if not about.startswith(str(unpaid).lower()):
+            return None
+        mine = SEAT_WORDS.get((d or {}).get("seat") or self.seat or "", (None,))[0]
+        for _i, word, tag, _c, _p in self._cast_lines(evs or []):
+            if tag == "you" or (tag is None and (mine is None or word == mine)):
+                return None
+        name = str([s for s in plan if isinstance(s, str)][at]).strip()[5:].strip()
+        return name[: len(unpaid)] if name.lower().startswith(str(unpaid)) else str(unpaid)
+
     def _plan_outcome(
         self,
         plan: list,
@@ -9549,7 +9903,13 @@ class Core:
                 # (echo0 is the echo at this reply's start: a cast left open by an earlier reply paid in this one
                 # when this plan's cast step was sent after it, so its spend is among "the steps before the cast")
                 self.echo_pending = e1 if e1 is not None else echo0
-                if echo0 is not None and e1 is not None and e1 != echo0:
+                own = self._paid_before_line(plan, words, unpaid, echo0, e1, d, evs) if new_cast else None
+                if own:
+                    # D (Griza n5p_s6 #76): a spell whose opponent chooses before its cast line (Dilemma of Fate,
+                    # Mind Harvest; rulebook 7.3) pays first: the drop by its cost is its own spend, nothing pending
+                    self.echo_pending = None
+                    out.append(f"ECHO {_num(echo0)} -> {_num(e1)} (spent {_num(echo0 - e1)}: {own})")
+                elif echo0 is not None and e1 is not None and e1 != echo0:
                     ch = e1 - echo0
                     out.append(
                         f"ECHO {_num(echo0)} -> {_num(e1)} ("
@@ -9710,7 +10070,7 @@ class Core:
         if u is None:
             # Griza run 4 (item 2, b4p s1 L93: "M3 hp 5 -> defeated" after a preview of "survives at 4"): a defeated
             # unit's later hits are said apart too
-            split = self._after_split(ty, unit, hp0, None, evs, st) if not settled else ""
+            split = self._after_split(ty, unit, hp0, None, evs, st, declined) if not settled else ""
             return (
                 f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board"
                 + (f"; {split}" if split else "")
@@ -9765,7 +10125,7 @@ class Core:
             what = "unchanged: the absorber took the whole hit"
         elif st.get("fist") and not fist_ev and hp1 == hp0 and not pre and not (opp_first and not settled):
             what = (what + "; " if what else "") + "Caldera's Fist may still be used on this attack's damage left"
-        split = self._after_split(ty, unit, hp0, hp1, evs, st) if not settled else ""
+        split = self._after_split(ty, unit, hp0, hp1, evs, st, declined) if not settled else ""
         if split:
             what = split
         return (
@@ -9780,7 +10140,9 @@ class Core:
     ROLL_RESULT = re.compile(r"(?:→|->) (\w+), (?:damage=|rolled damage )\d+")
     RESULT_WORDS = {"hit": "a hit", "crit_hit": "a critical hit", "graze": "a graze", "crit_graze": "a critical graze"}
 
-    def _after_split(self, ty: str, unit: str, hp0, hp1, evs: list | None, st: dict | None = None) -> str:
+    def _after_split(
+        self, ty: str, unit: str, hp0, hp1, evs: list | None, st: dict | None = None, declined: bool = False
+    ) -> str:
         """Fix round 4 (h3p_s8 L147: "AFTER YOUR distract ANSWER: M6 hp 5 -> 1 (lost 4)": the distracted hit dealt 1,
         then a Twin Flames cast 3): for a Distract answer, the events' later hits on the unit are said apart from the
         answered attack. Griza run 4 (item 2, b4p s6 L92: "M3 hp 3 -> 0 (lost 3)" after a preview of "survives at 2"):
@@ -9811,6 +10173,19 @@ class Core:
             return ""
         ar = (st or {}).get("after_reaction") if isinstance((st or {}).get("after_reaction"), dict) else {}
         cg = ar.get("damage")
+        dmg = (st or {}).get("damage")
+        if declined:
+            # F (Griza n5p_s1 L119): Distract declined: the hit was not distracted; its damage is the stakes'
+            first = f"the answered hit: {_num(dmg)}" if _number(dmg) else "the answered hit"
+            # fix round (review nit): the stakes' figure is the attack's damage before the target's reductions (lua
+            # AB.window stakes: "before the target's reductions"); the unit's own reducing skills are named, never
+            # computed (S269: the pipeline also applies auras and Protection this reply does not know)
+            red = re.findall(
+                r"\b(?:Resistance|Shielded) \d+", str((self.units_now.get(unit) or {}).get("skills") or "")
+            )
+            if _number(dmg) and red:
+                first += f" before its reductions ({', '.join(red)})"
+            return f"{first}; then, in these events: " + "; ".join(later)
         first = (
             f"the distracted hit: {_num(cg)} (a critical graze)"
             if _number(cg)
@@ -10722,6 +11097,10 @@ class Core:
         if not isinstance(cards, list) or (not cards and q.get("size") is None):
             why = q.get("error") if isinstance(q, dict) and q.get("error") else "the game side has no 'deck' query"
             return f"deck: not available ({why})"
+        try:
+            self._note_own_deck(cards)
+        except Exception:  # the hint's reader never breaks the reply
+            self._trigger_failed("melee_vs_ranged")
         count: dict = {}
         info: dict = {}
         for c in cards:
@@ -11099,9 +11478,12 @@ class Core:
             "general_hints": any(ALL_HINTS[n].group == "general" for n in active),
             # (the lookups' pointer is not "off" while the lookups are: it belongs to them)
             "general_hints_off": sorted(
-                n
-                for n, h in ALL_HINTS.items()
-                if h.group == "general" and n not in active and not (n in LOOKUP_HINTS and not self.lookups)
+                [
+                    n
+                    for n, h in ALL_HINTS.items()
+                    if h.group == "general" and n not in active and not (n in LOOKUP_HINTS and not self.lookups)
+                ]
+                + [n for n, h in ORIENTATION_HINT_ROWS.items() if h.group == "general" and (n in off or h.group in off)]
             ),
             "seeker_layer": on,
             "seeker_hints": sorted(n for n in active if ALL_HINTS[n].group == "seeker") if on else [],

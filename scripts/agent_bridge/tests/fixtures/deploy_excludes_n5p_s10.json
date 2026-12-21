@@ -1,0 +1,355 @@
+{
+ "source": "scripts/cache/seeker_runs/griza/games/n5p_s10/out/43.txt (next): the game side deploy_place of Griza run 5 seed 10, R1",
+ "decision": {
+  "id": 20,
+  "info": "zone: within 6\" of the corner (-15.0,15.0); board x -15..15, z -15..15. some listed points of DIFFERENT staged units overlap: once one is used, the points it overlaps are refused (each option's `excludes`). STAGED: Griza, Lingering Wound; Tragedy of the Wronged (placed next unless you name another); Tragedy of Greed. Name the unit to place another: 'place Griza, Lingering Wound near M1', or pick a listed 'place <unit>' option",
+  "options": [
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "1",
+    "excludes": [
+     "4",
+     "16",
+     "20"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -11.7,
+    "z": 11.7
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "2",
+    "excludes": [
+     "16",
+     "18",
+     "20"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -12.3,
+    "z": 11.1
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "3",
+    "excludes": [
+     "4",
+     "16",
+     "17",
+     "20"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -11.1,
+    "z": 12.3
+   },
+   {
+    "card": "Griza, Lingering Wound",
+    "code": "4",
+    "excludes": [
+     "1",
+     "3",
+     "12",
+     "17"
+    ],
+    "kind": "place",
+    "label": "place Griza, Lingering Wound",
+    "staged_idx": 1,
+    "x": -10.5,
+    "z": 12.9
+   },
+   {
+    "card": "Griza, Lingering Wound",
+    "code": "5",
+    "excludes": [
+     "8",
+     "9",
+     "10",
+     "11",
+     "13",
+     "14",
+     "15",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Griza, Lingering Wound",
+    "staged_idx": 1,
+    "x": -13.2,
+    "z": 13.2
+   },
+   {
+    "card": "Griza, Lingering Wound",
+    "code": "6",
+    "excludes": [
+     "8",
+     "9",
+     "10",
+     "12",
+     "13",
+     "14",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Griza, Lingering Wound",
+    "staged_idx": 1,
+    "x": -12.7,
+    "z": 13.9
+   },
+   {
+    "card": "Griza, Lingering Wound",
+    "code": "7",
+    "excludes": [
+     "8",
+     "9",
+     "10",
+     "13",
+     "15",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Griza, Lingering Wound",
+    "staged_idx": 1,
+    "x": -13.9,
+    "z": 12.7
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "8",
+    "excludes": [
+     "5",
+     "6",
+     "7",
+     "13",
+     "14",
+     "15",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -13.2,
+    "z": 13.2
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "9",
+    "excludes": [
+     "5",
+     "6",
+     "7",
+     "13",
+     "14",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -12.7,
+    "z": 13.9
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "10",
+    "excludes": [
+     "5",
+     "6",
+     "7",
+     "13",
+     "15",
+     "19"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -13.9,
+    "z": 12.7
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "11",
+    "excludes": [
+     "5",
+     "16",
+     "17",
+     "18",
+     "20"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -12.2,
+    "z": 12.2
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "code": "12",
+    "excludes": [
+     "4",
+     "6",
+     "16",
+     "17"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of the Wronged",
+    "staged_idx": 2,
+    "x": -11.4,
+    "z": 13.3
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "13",
+    "excludes": [
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -13.2,
+    "z": 13.2
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "14",
+    "excludes": [
+     "5",
+     "6",
+     "8",
+     "9"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -12.7,
+    "z": 13.9
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "15",
+    "excludes": [
+     "5",
+     "7",
+     "8",
+     "10"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -13.9,
+    "z": 12.7
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "16",
+    "excludes": [
+     "1",
+     "2",
+     "3",
+     "11",
+     "12"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -12.2,
+    "z": 12.2
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "17",
+    "excludes": [
+     "3",
+     "4",
+     "11",
+     "12"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -11.4,
+    "z": 13.3
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "18",
+    "excludes": [
+     "2",
+     "11"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -13.3,
+    "z": 11.4
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "19",
+    "excludes": [
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -13.9,
+    "z": 13.9
+   },
+   {
+    "card": "Tragedy of Greed",
+    "code": "20",
+    "excludes": [
+     "1",
+     "2",
+     "3",
+     "11"
+    ],
+    "kind": "place",
+    "label": "place Tragedy of Greed",
+    "staged_idx": 3,
+    "x": -11.5,
+    "z": 11.5
+   },
+   {
+    "code": "21",
+    "kind": "answer",
+    "label": "done"
+   }
+  ],
+  "own_activation": false,
+  "round": 1,
+  "seat": "player1",
+  "staged": [
+   {
+    "card": "Griza, Lingering Wound",
+    "idx": 1,
+    "no": 1
+   },
+   {
+    "card": "Tragedy of the Wronged",
+    "idx": 2,
+    "no": 2
+   },
+   {
+    "card": "Tragedy of Greed",
+    "idx": 3,
+    "no": 3
+   }
+  ],
+  "staged_idx": 2,
+  "status": "decision",
+  "type": "deploy_place"
+ }
+}

@@ -106,7 +106,8 @@ COMBOS = {
         "again when you play it.",
     ],
     "griza": [
-        "Soul Sacrifice: in Griza's activation pay a spell's cost with her health instead of echo.",
+        "Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, "
+        "even at 0 echo, while her health stays above the cost.",
         'Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, '
         "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.",
         "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "

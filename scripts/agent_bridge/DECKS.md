@@ -47,7 +47,7 @@ AP skills in this deck (pilots barely used them; each is an action, compare it w
 - Sweep (1 AP; Epher, the Setting Sun): This unit performs two separate melee attacks with -2 ACC against two different enemies.
 
 Combos (from the card text; AP / echo costs in brackets):
-- Soul Sacrifice: in Griza's activation pay a spell's cost with her health instead of echo.
+- Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, even at 0 echo, while her health stays above the cost.
 - Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.
 - Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if the opponent chooses its heal (an opponent chooses its effect).
 - Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.

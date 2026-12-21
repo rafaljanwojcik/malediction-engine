@@ -10,8 +10,8 @@
    },
    {
     "name": "Spirit Master: attack through a Spirit",
-    "how": "Engage the target with a Spirit first. Griza, within 6 inches and in line of effect of it, pays 1 AP per attack, up to two.",
-    "needs": "A Spirit unit, or one an item makes a Spirit (e.g. [Umberland Lantern]). It may be exhausted, and can activate after.",
+    "how": "Griza, within 6 inches and in line of effect of the Spirit, pays 1 AP per attack, up to two.",
+    "needs": "A Spirit within 1 inch of the target (its Reach does not count); an item makes one (e.g. [Umberland Lantern]). It may be exhausted and activate after.",
     "fails": "It uses Griza's ACC, POW and abilities, not its own. A Counterattack or Riposte hits the Spirit."
    },
    {
@@ -47,11 +47,10 @@
     "game_rules.md 11 'Losing Relics' (RB p17): husk on the unit's position, owner loses 10, the new husk can be claimed as normal"
    ],
    "plays.2.how": [
-    "data/skill_taxonomy.json Spirit Master: 'Another Spirit ally ... performs a melee attack'; game_rules.md 6.3: a melee target is within 1\" and in LoE",
     "data/skill_taxonomy.json Spirit Master: 'within 6 inches', ap_cost 1; game_rules.md 8 (RB p11): every measurement requires LoE; engine skills.lua Movement.is_within(unit, proxy, 6) includes LoE; game_rules.md 6.1: 2 AP per activation"
    ],
    "plays.2.needs": [
-    "data/card_database.json Umberland Lantern: 'This unit becomes a Spirit.'",
+    "data/skill_taxonomy.json Spirit Master: 'Another Spirit ally ... performs a melee attack'; game_rules.md 6.3: a melee target is within 1\" and in LoE; it uses Griza's 'abilities instead of its own', so not the Spirit's Reach; data/card_database.json Umberland Lantern: 'This unit becomes a Spirit.'",
     "game_rules.md 6.7 Extra Actions: 'Do not interfere with normal activation', 'Can be performed even if the unit is exhausted'; engine: the Spirit Master resolver never exhausts the Spirit"
    ],
    "plays.2.fails": [
