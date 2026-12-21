@@ -1588,7 +1588,10 @@ is the same: the live Lua changed its option order meanwhile, and an option-1 pi
   kill plan on a carrier has a CARRIER line with the same, and the plan's units ending within 1" of that husk.
 - **Turn order (X4).** `AB.turn_order(seat, uids)` (alternation, Actions.get_next_activating_player; the Frenzied order
   of Actions.can_activate): each kill-plan step after the first says "turn order: N enemy activations before this
-  step (k from now); your Frenzied M13 must activate before it". The % is unchanged.
+  step (k from now); your Frenzied M13 must activate before it". The cumulative % assumes every step's unit is still
+  alive and the target still in reach when its turn comes (the plan's note says so). A step of a plan of two or more
+  steps that has an enemy activation before it adds "; if M3 falls first: kill N%": the kill chance over the plan's
+  swings without that step's (a Spirit Master step names the master and the Spirit: "if M2 or M1 falls first").
 - **Absorbers at the cast (T7, U5).** A damage spell's target row names "PROTECTION E3 (Protection 2, hp 16) may absorb
   it (their choice)" (`absorbers`) and Andravon's Protection; the kill plan's cards line too. Rush of Salvation's
   target rows say who can end nearby the defender (`AB.rush_reach`: the card's own position_filter on 12 ring points
@@ -2643,7 +2646,7 @@ through the brace strip and the length cut.
 |---|---|---|
 | R1 (SEVERE, ruling 40) | done | the generic hold above; one example per door, each resolved and cancelled (20); the door scan |
 | T1 | done | `AB.free_hit_fact(uid, action)`: the engaged enemies' free hits by `Engagement.get_retaliators` (exhausted ones too: rulebook p13, rules_july2026_diff.md row 22), each hit's odds, their joint kill chance and the defeat's price. A skill row whose `APSkills.DEFINITIONS` entry has `provokes_retaliation` (Heal, Curse, Pray, Teleport, Reforge, Necromancy, Call Spellbound, Relocate) gets the fact in its text and a stop `{text, kind = "free_hit"}` when the kill chance is above 0. Moves and charges use the same fact |
-| R2 / S1 | done | `AB.exposure_stop`, in `AB.move_stops` (check_move, toward, reach_point, the menu's charge rows; the menu's sample move rows have `no_exposure`): `{text, kind = "exposure"}` when the landing's kill chance is at least 10%, worse than where the unit stands, and the summed mean reaches the hp it arrives with, or the unit is a carrier, the Seeker or a game-ending defeat, or the step spends its last AP. S1: `AB.exposure(uid, x, z, loss)` puts the figures on hp - loss ("hp 5 (8 - 3 as it enters Hazardous)") |
+| R2 / S1 | done | `AB.exposure_stop`, in `AB.move_stops` (check_move, toward, reach_point, the menu's charge rows; the menu's sample move rows have `no_exposure`): `{text, kind = "exposure"}` when the landing's kill chance is at least 10%, worse than where the unit stands, and the summed mean reaches the hp it arrives with, or the unit is a carrier, the Seeker or a game-ending defeat, or the step spends its last AP. The two parts of the figure (the rest of this round; next round) are judged each on its own (run 5, seed 2: a stand at 5% this round and 99% next hid a landing at 98% this round from a guard that compared the larger of the two): a part stops when it is at least 10% at the landing, more than 5 points above the same part where the unit stands, and the landing is not clearly better (5 points) in the other part, so a move that trades this round's danger for next round's is not stopped. The text names the part ("where it stands now: kill 5% this round") and the mean is that part's. S1: `AB.exposure(uid, x, z, loss)` puts the figures on hp - loss ("hp 5 (8 - 3 as it enters Hazardous)") |
 | P3 | done | the end stop needs the summed kill chance at or above `AB.EXPOSURE_STOP_KILL` = 10%; its text says "(together kill N%)". The threshold: under 10% a defeat needs the rarest rolls, and every stop costs a call |
 | T2 | done | `AB.multi_attack`: a multi-attack skill whose targets may repeat (Bot.SKILL_MODEL attacks > 1; APSkills multi_target not distinct: Onslaught), legal from where the unit stands with its AP, counts in `AB.attack_plan` (plan `skill`, `n` 3). EXPOSURE, kill plans and DECK END read it ("E3 Onslaught x3"). Sweep (distinct targets) adds nothing on one target |
 | R6 | done (a, b, c) | (a) equal halves are one: "this round and their next activations: ..."; (b) a banished card gives no COULD, and one COULD clause names every enemy it could bring in ("E1, E4 COULD with X"); (c) no activation fact for a heal at full health with nothing to offset |
@@ -3001,7 +3004,7 @@ No Lua change (no payload field was needed).
 | A2. 'end all' waits on | a paused 'end all' that pauses again on the opponent's activations goes on inside the same wait call while its timeout lasts (its own 45 s budget capped by it) | 33 back-to-back "'end all' goes on" waits (v41): 1.4% of the calls |
 | A3. PLAN NOT FINISHED | the line names the decision shown above ("DECISION #N above is yours now (no wait needed)") | 33 "unchanged" waits after it in the trails (1.4%) |
 | B. reaction prompts defer | at `DEFER_AT` prompts (swift window, absorb, Andravon's Protection, retaliation, distract, ...) inside the enemy's activation (`_out_of_turn`, public facts) EXPOSURE, HUSKS, CARRIERS, RACE DEFEATS, DECK END and DECK CLOCK are not printed; their diff base stays what the seat last SAW (`hold`), so the next other prompt shows the change; a `DEFERRED (...)` line names those that changed. Never deferred: a line with `!!!` (the DECK CLOCK line carries the `!!! DECK` alarm), AT STAKE, RACE, the units, EVENTS, warnings; `state brief` / `state full` print everything | see the table below (with C-F) |
-| C. menu EXPOSURE | at the active unit's own menu only its changed EXPOSURE line; the other units whose line changed are named ("changed too: M2, M6 (shown after this menu; 'state brief' now)") and shown at the next reply that is not that menu (same `hold`) | |
+| C. menu EXPOSURE | at the active unit's own menu only its changed EXPOSURE line; the other units whose line changed are named ("changed too: M2, M6 (shown after this menu; 'state brief' now)") and shown at the next reply that is not that menu (same `hold`). Never held: the changed line of a relic carrier or the Seeker whose plain kill chance this round is 10% or more (`_max_kill`, `EXPOSURE_STOP_KILL`; a "with <card>" figure does not count), printed at that menu (run 5, seed 3: a carrier at 99% was held at the last menu before it fell) | |
 | D. head line | `head_delta`: the round and phase, then only the parts that changed (a new round / phase, or a part that came or went: the whole line) | |
 | E. STATS traits | a unit whose stats are unchanged but whose traits changed: `STATS M6 (stats as before) traits now: ...` (hp, point, flags: the ENEMIES / YOURS line) | |
 | F. ASKED help | a prompt type's fixed PROMPT_HELP sentence once a game (keyed by its text); a full state repeats it; the engine's own prompt words (`d.prompt`) always | the action-menu sentence was 57 copies in v43 player2 |
@@ -3617,11 +3620,18 @@ b4p_s18, b4p_s19, b4p_s10, b4p_s5, b4p_s24 and l4p_s19, in `tests/fixtures/defea
     for the defeat under way, no other Last Wail live) reads `the husk it leaves where it stands (its Last Wail may
     move it first)`. The row carries the text only (no row field). A claim the seat can still deny, and a defeat at
     under 10%, are left out: with them the clause was on most carrier activations of the run-4 games (see Measured
-    below).
+    below). One held claim is said all the same: when the deniers that hold it are themselves at 10% or more this
+    round (every one of alternative deniers; any one of deniers needed together), the clause reads `... unless M3
+    denies it (M3 is itself at kill 99% this round)`, with no swing (run 5, seed 3: the only denier was at 100% and
+    the enemy claimed the husk). The denier's figure is its own EXPOSURE (the same cached read; a unit being read is
+    not read again, and nothing is cached while such a read is under way), so it may count attackers the carrier's
+    figure counts too.
 - **A relic carrier's Last Wail**: at the offer, the use option's text says a move, charge or shift moves where its
   husk drops, and the decline's says who can claim it where it stands; at the Last Wail action menu the INFO line says
   the husk drops where the action leaves it, and each move and charge option (its own point) and `end the grant`
-  carry `its husk drops there: E3 can claim it this End Phase (+10)` (the same readings and words as above),
+  carry `its husk drops there: E3 can claim it this End Phase (+10)` (the same readings and words as above; when two
+  or more points read the same, the words come off the options and the INFO line says them once: `at every move and
+  charge point [and where it stands] alike: ...`),
   `... unless M2 denies it`, or `no enemy reaches its claim range this round by its moves now` (with a public effect
   that would get one there: `E5 with Liastrum Stride`). Never "safe": a card the view cannot see may still get an
   enemy there.
@@ -3675,3 +3685,37 @@ b4p_s18, b4p_s19, b4p_s10, b4p_s5, b4p_s24 and l4p_s19, in `tests/fixtures/defea
   the stated saves, the said entry kept; then the kill chance of a claimer that walks instead and the swing only
   beside a claim that goes with the printed kill %, a present engagement with one more charge, the bounded search):
   not measured again.
+
+## Run 5's faults: what the pilots were told wrongly or too late (2026-12-21)
+
+Ten games of Griza against the Hard bot's Polinore (run 5) and the pilots' reports named these; each was traced in
+the records before it was changed. The figures' own changes are written where the figures are described (the kill
+plan's turn order, `AB.exposure_stop`, menu EXPOSURE, "Defeat figures" above).
+
+- **Kill plan.** The cumulative % assumed every step's unit alive at its turn. The note says so now, and a later
+  step adds "; if M3 falls first: kill N%" (seed 6: a plan read 98% whose last step's unit was at 99% to fall
+  before it).
+- **A held claim whose denier is itself falling** is said in EXPOSURE (seed 3), and a carrier's or the Seeker's
+  changed line at 10% or more is no longer held back at another unit's menu.
+- **The exposure stop** judges this round and next round each on its own (seed 2: a plain move landed at 98% with
+  no stop).
+- **Spirit Master.** The target prompt says the Spirit must have the enemy in melee reach with the master's
+  abilities (a Spirit's own Reach does not count); the combos sheet says the same for Griza (1 inch). The
+  one-step form the view suggests has a comma, `skill Spirit Master on M1, E9`, and `step_targets` also reads
+  the list without one. A step whose named targets leave its own target prompt open replies `STOPPED at step N's
+  target (...)`, not "plan done".
+- **Echo after a cast that pays before its cast line** (Dilemma of Fate, Mind Harvest: the opponent chooses
+  first). `Core._paid_before_line`: when echo fell, only `activate` steps came before the cast, the open decision
+  names the card and no other cast line of the seat is in the window, the line reads `ECHO 6 -> 3 (spent 3:
+  Dilemma of Fate)` and nothing is left pending (it read "spent 3 by the steps before the cast", then
+  "ECHO 3 -> 3 (net 0)").
+- **A declined Distract** reads "the answered hit: N before its reductions (...)", not "the distracted hit".
+- **Last Wail menu.** Husk words that are the same at every move and charge point are said once on the INFO line.
+- **Deploy points that exclude each other.** One line under OPTIONS names each clashing pair once: `NOT TOGETHER
+  (bases overlap): 1 with 4,16,20; 2 with 16,18,20` (`not_together_line`; cut at 300 characters with "(+N more
+  pairs)"). On the 26 recorded run-5 deploy menus the line is 70 to 315 characters (mean 189). The old `OVERLAPS:`
+  line and its label pattern, dead since round 15, are removed.
+- **Not faults.** Fang of the Damned's heal after a Distract (the owner's ruling: a hit reduced by Distract is
+  still a hit); the grazes in the kill % (an exact distribution over the result classes).
+
+The orientation hint `melee_vs_ranged` that came from the same games is in `agent_hints.md`.

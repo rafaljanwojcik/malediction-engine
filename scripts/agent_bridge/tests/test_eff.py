@@ -266,6 +266,85 @@ class TestMenuExposure(unittest.TestCase):
         self.assertIn("M2: b2", nxt)
         self.assertNotIn("M1: b1", nxt)  # shown at the menu already
 
+    # B2 (Griza n5p_s3, trail lines 89-92): carrier M6 at kill 99% was named "changed too" on the last menu before
+    # it fell; a carrier's or the Seeker's changed line at the stop bar (10%) or above is printed at the menu
+    DOOM = (
+        "rest of this round: E7 melee x1 (charge), E4 ranged x2, E6 melee x1 (charge) = 4 attacks, mean 6.5 dmg on "
+        "hp 3, together kill 99%; its defeat: the enemy +3, you -10"
+    )
+
+    def _menu_reply(self, m2, text):
+        v1 = board("a1", "a2")
+        v2 = board("b1")
+        v2["units"][1] = xp_unit("M2", text, x=3, **m2)
+        ad = Script([unit_choice(1, ("M1", "M2")), menu(2)], {1: v1, 2: v2})
+        c = Core(ad)
+        c.wait_for_turn(1)
+        return c.act(["activate M1"])
+
+    def test_a_carrier_in_danger_is_never_held(self):
+        for flag in ({"carrier": True}, {"seeker": True}):
+            out = self._menu_reply(flag, self.DOOM)
+            self.assertIn("M2: " + self.DOOM, out)
+            self.assertNotIn("changed too", out)
+
+    # fix round (review B1): the same figures this round and next are one "each of" part (agent_view.lua AB.exposure),
+    # raw or as the agent reads it ("next round (their next activations)"); the figure follows that label
+    EACH_OF = (
+        "each of this round and their next activations: E7 melee x1 (charge), E4 ranged x2 = 3 attacks, mean 5.1 dmg "
+        "on hp 6, together kill 81%; its defeat: the enemy +3, you -10"
+    )
+    EACH_OF_READ = EACH_OF.replace("their next activations: ", "next round (their next activations): ")
+    # review S1: the Lua stop bar reads the plain figure; a "with <card>" condition's own figure is not this round's
+    COND = (
+        "rest of this round: E4 ranged x1 = 1 attack, mean 0.6 dmg on hp 9, together kill 0%; with Liastrum Stride "
+        "(seen played): E4 ranged x2 after its move, together kill 21%; next round (their next activations) there: "
+        "E4 ranged x2, E2 melee x1 = 3 attacks, mean 7.9 dmg on hp 9, together kill 55%; its defeat: the enemy +3, "
+        "you -10"
+    )
+
+    def test_an_each_of_line_at_the_bar_is_never_held(self):
+        for text in (self.EACH_OF, self.EACH_OF_READ):
+            out = self._menu_reply({"carrier": True}, text)
+            self.assertNotIn("changed too", out, text)
+            self.assertIn("together kill 81%", out)
+            out = self._menu_reply({"carrier": True}, text.replace("kill 81%", "kill 9%"))
+            self.assertIn("changed too: M2", out, text)
+
+    def test_the_bar_itself_is_shown(self):
+        # review (B2's boundary): at exactly the Lua stop bar (10%) the line is printed, as the Lua stop is made there
+        out = self._menu_reply({"carrier": True}, self.DOOM.replace("kill 99%", "kill 10%"))
+        self.assertNotIn("changed too", out)
+
+    def test_only_the_plain_figure_of_this_round_counts(self):
+        out = self._menu_reply({"carrier": True}, self.COND)
+        self.assertIn("changed too: M2", out, "0% this round: the condition's 21% and next round's 55% do not count")
+        out = self._menu_reply({"carrier": True}, self.COND.replace("together kill 0%", "together kill 12%"))
+        self.assertNotIn("changed too", out)
+
+    def test_max_kill_reads_each_form(self):
+        from core import _max_kill
+
+        self.assertEqual(_max_kill(self.DOOM), 0.99)
+        self.assertEqual(_max_kill(self.EACH_OF), 0.81)
+        self.assertEqual(_max_kill(self.EACH_OF_READ), 0.81)
+        self.assertEqual(_max_kill(self.COND), 0.0)
+        self.assertEqual(
+            _max_kill("next round (their next activations) there: E1 x2 = 2 attacks, together kill 50%"), 0
+        )
+        # a husk clause after the figures names another unit's kill (agent_view.lua AB.husk_left): not this unit's
+        husk = (
+            self.DOOM.replace("kill 99%", "kill 5%")
+            + "; and the husk it leaves: E2 claims (M3 is itself at kill 99% this round)"
+        )
+        self.assertEqual(_max_kill(husk), 0.05)
+
+    def test_low_odds_or_a_plain_unit_stay_held(self):
+        out = self._menu_reply({}, self.DOOM)
+        self.assertIn("changed too: M2", out)
+        out = self._menu_reply({"carrier": True}, self.DOOM.replace("kill 99%", "kill 9%"))
+        self.assertIn("changed too: M2", out)
+
 
 class TestHeadAndStats(unittest.TestCase):
     def test_head_delta(self):

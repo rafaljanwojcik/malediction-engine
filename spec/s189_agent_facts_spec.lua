@@ -531,6 +531,98 @@ describe("S189 agent facts (Lua)", function()
             assert.truthy(c2.text:find("You are behind on mastery, 20 to 30.", 1, true), c2.text)
         end)
 
+        -- S276 (run 5, H): a stand at now 5% / next 99% and a landing at now 98% was not stopped (the two parts' max
+        -- was compared): the stop is judged part by part
+        it("(H) a jump in one part is a stop even when the other part's figure hides it", function()
+            card_unit("M", "player1", { -10, 1, 0 }, MAULER, 2)
+            -- E beside M, exhausted: nothing this round, its next activation kills M where it stands
+            card_unit("E", "player2", { -8.4, 1, 0 }, RAIDER)
+            State.units.E.exhausted = true
+            -- F far off and fresh: it attacks M this round at the landing beside it
+            card_unit("F", "player2", { 10, 1, 0 }, RAIDER)
+            local AV = board("player1")
+            local d3 = { 8.4, 1.1, 0 }
+            local here = AV.exposure("M")
+            local land = AV.exposure("M", d3[1], d3[3], 0)
+            local h_now = here and here.now and here.now.pkill or 0
+            local h_next = here and here["next"] and here["next"].pkill or 0
+            local l_now = land and land.now and land.now.pkill or 0
+            assert.is_true(h_now < 0.05, "PRECONDITION: nothing this round where it stands")
+            assert.is_true(l_now >= AV.EXPOSURE_STOP_KILL, "PRECONDITION: a kill this round at the landing")
+            assert.is_true(
+                AV.exposure_worst(land) <= AV.exposure_worst(here) + 0.05,
+                "PRECONDITION: the two parts' max hides the jump: " .. h_next .. " vs " .. l_now
+            )
+            local c = AV.exposure_stop("M", d3, 0, { kind = "move" })
+            assert.is_table(c, "the stop")
+            assert.truthy(c.text:find("(where it stands now: kill 0% this round; ", 1, true), c.text)
+            -- control: a landing no worse in either part is no stop
+            assert.is_nil(AV.exposure_stop("M", { -10.5, 1.1, 0 }, 0, { kind = "move" }))
+        end)
+
+        -- S276 (H fix round): the part-by-part stop on stand-in figures (AB.exposure's shape: hp, text, now / next
+        -- { pkill, mean }); M a Mauler on 2 hp, not the Seeker, no activation (only the mean can make the stop)
+        local function stop_with(here, land, hp)
+            hp = hp or 2
+            card_unit("M", "player1", { 0, 1, 0 }, MAULER, hp)
+            local AV = board("player1")
+            local function fig(f)
+                return {
+                    hp = hp,
+                    text = "EXPOSURE stub",
+                    now = f[1] and { pkill = f[1], mean = f[2] } or nil,
+                    ["next"] = f[3] and { pkill = f[3], mean = f[4] } or nil,
+                }
+            end
+            AV.exposure = function(_, x)
+                return fig(x and land or here)
+            end
+            return AV.exposure_stop("M", { 5, 1.1, 0 }, 0, { kind = "move" })
+        end
+
+        it("(H) a move that trades this round's danger for next round's is no stop", function()
+            assert.is_nil(stop_with({ 0.99, 5, 0, 0 }, { 0, 0, 0.99, 5 }))
+        end)
+
+        it("(H) a jump this round hidden by next round's figure is a stop, said for this round", function()
+            local c = stop_with({ 0.05, 1, 0.99, 5 }, { 0.98, 5, 0.99, 5 })
+            assert.truthy(c and c.text:find("(where it stands now: kill 5% this round; ", 1, true), c and c.text)
+        end)
+
+        it("(H) what the old max-against-max stopped is still stopped", function()
+            local c = stop_with({ 0.5, 5, 0.5, 5 }, { 0.9, 5, 0.1, 1 })
+            assert.truthy(c and c.text:find("(where it stands now: kill 50% this round; ", 1, true), c and c.text)
+        end)
+
+        it("(H) a jump under 10% in one part is no stop", function()
+            assert.is_nil(stop_with({ 0, 0, 0.5, 5 }, { 0.08, 3, 0.5, 5 }))
+        end)
+
+        it("(H) the mean is the stop's part's: a small mean there and no other reason is no stop", function()
+            assert.is_nil(stop_with({ 0, 0, 0.99, 5 }, { 0.5, 1, 0.99, 5 }))
+            local c = stop_with({ 0, 0, 0.99, 5 }, { 0.5, 3, 0.99, 5 })
+            assert.truthy(c and c.text:find("the summed mean reaches its hp", 1, true), c and c.text)
+        end)
+
+        it("(H) of two parts that both jump, the stop is the larger landing figure's (its mean is said)", function()
+            -- hp 5: this round's part (90%, mean 6) stops; next round's (50%, mean 1) alone would not
+            local c = stop_with({ 0, 0, 0, 0 }, { 0.9, 6, 0.5, 1 }, 5)
+            assert.truthy(
+                c and c.text:find("(where it stands now: kill 0% this round; the summed mean reaches its hp", 1, true),
+                c and c.text
+            )
+        end)
+
+        it("(H) a stop in next round's part reads next round's mean", function()
+            -- next round's part jumps (this round's does not): its mean decides, not this round's
+            assert.is_nil(stop_with({ 0.9, 6, 0, 0 }, { 0.9, 6, 0.95, 1 }, 5))
+            local c = stop_with({ 0.9, 1, 0, 0 }, { 0.9, 1, 0.95, 6 }, 5)
+            assert.truthy(
+                c and c.text:find("(where it stands now: kill 0% next round; the summed mean reaches its hp", 1, true),
+                c and c.text
+            )
+        end)
+
         it("(e) ONE DEFEAT says what reaching 40 does and when", function()
             card_unit("M", "player1", { 0, 1, 0 }, BERSERKER)
             card_unit("E", "player2", { 1.6, 1, 0 }, MAULER)

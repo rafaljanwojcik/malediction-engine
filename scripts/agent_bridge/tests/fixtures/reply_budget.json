@@ -104,7 +104,7 @@
   },
   "deploy_place": {
    "full": 11222,
-   "update": 2483
+   "update": 2584
   },
   "deploy_select": {
    "full": 10562,
@@ -225,22 +225,22 @@
  },
  "sequences": {
   "v43-player2": {
-   "chars": 357687,
+   "chars": 358618,
    "measured": {
-    "chars": 325170,
-    "per_step": 1982.7,
+    "chars": 326016,
+    "per_step": 1987.9,
     "steps": 164
    },
-   "per_step": 2181.0
+   "per_step": 2186.7
   },
   "v44-player1": {
-   "chars": 132841,
+   "chars": 133276,
    "measured": {
-    "chars": 120764,
-    "per_step": 1677.3,
+    "chars": 121160,
+    "per_step": 1682.8,
     "steps": 72
    },
-   "per_step": 1845.0
+   "per_step": 1851.1
   }
  },
  "types": {
@@ -346,7 +346,7 @@
   },
   "deploy_place": {
    "full": 12345,
-   "update": 2732
+   "update": 2843
   },
   "deploy_select": {
    "full": 11619,

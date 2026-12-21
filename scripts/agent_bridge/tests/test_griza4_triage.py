@@ -32,8 +32,8 @@ def _p(i, ty, opts, **kw):
     return dict(prompt(i, ty, opts), **kw)
 
 
-def _answer(d, nxt, units_after, events):
-    """The AFTER line of answering reaction prompt `d` with its first option, the next decision `nxt`."""
+def _answer(d, nxt, units_after, events, step="1"):
+    """The AFTER line of answering reaction prompt `d` with `step` (its first option), the next decision `nxt`."""
 
     def on_answer(dec, code, value, ad):
         ad.view_data = after
@@ -52,7 +52,7 @@ def _answer(d, nxt, units_after, events):
             u["hp"] = d["stakes"]["hp"]
     c = Core(ad)
     c.wait_for_turn(1)
-    out = c.act(["1"])
+    out = c.act([step])
     return next((ln for ln in out.split("\n") if ln.startswith("AFTER YOUR")), out)
 
 
@@ -132,6 +132,69 @@ class TestDistractAfterLine(unittest.TestCase):
             "events: 4 from a later attack (a graze) on a Disgraced Kinship (another unit has that card too); 2 to a "
             "spell (Twin Flames))",
         )
+
+    def test_n5p_s1_a_declined_distract_is_the_plain_hit(self):
+        # Griza n5p_s1 L119: "do not distract" -> "M6 hp 8 -> 4 (the distracted hit: 1 (a critical graze); then ...)";
+        # the hit was not distracted: it dealt the stakes' 3
+        st = {"unit": "M6", "hp": 8, "worth": 5, "damage": 3, "attacker": "E6",
+              "after_reaction": {"name": "Distract", "damage": 1, "hp": 8}}  # fmt: skip
+        d = _p(91, "distract", DISTRACT_OPTS, unit="M6", stakes=st)
+        sel = _p(92, "action_select_unit", [{"code": "1", "label": "activate M1 (Disgraced Kinship)"}])
+        units = [
+            {"id": "M6", "card": "Brighthold Custodian", "mine": True, "hp": 4, "max_hp": 10, "x": 1, "z": 1},
+            {"id": "M8", "card": "Brighthold Custodian", "mine": True, "hp": 10, "max_hp": 10, "x": 5, "z": 1},
+            {"id": "E6", "card": "Akhenzan Shieldmage", "mine": False, "hp": 12, "max_hp": 12, "x": 2, "z": 1},
+        ]
+        events = [
+            "Blue (enemy) Akhenzan Shieldmage vs Brighthold Custodian — d20=1 + acc=2 = 3 vs def=11 → crit_graze, "
+            "rolled damage 1",
+        ]
+        line = _answer(d, sel, units, events, step="do not distract")
+        self.assertEqual(
+            line,
+            "AFTER YOUR distract ANSWER: M6 hp 8 -> 4 (the answered hit: 3; then, in these events: 1 from a later attack (a "
+            "critical graze) on a Brighthold Custodian (another unit has that card too))",
+        )
+
+    def test_a_declined_distract_on_a_unit_defeated_after(self):
+        # review (F's defeated branch): the unit gone from the board, the hit not distracted: the plain hit too
+        st = {"unit": "M3", "hp": 5, "worth": 5, "damage": 3, "attacker": "E1",
+              "after_reaction": {"name": "Distract", "damage": 1, "hp": 5}}  # fmt: skip
+        d = _p(64, "distract", DISTRACT_OPTS, unit="M3", stakes=st)
+        sel = _p(65, "action_select_unit", [{"code": "1", "label": "activate M1 (Griza, Lingering Wound)"}])
+        units = [
+            {"id": "M1", "card": "Griza, Lingering Wound", "mine": True, "hp": 11, "max_hp": 14, "x": 1, "z": 1},
+            {"id": "E1", "card": "Polinore, Prime Archivist", "mine": False, "hp": 14, "max_hp": 14, "x": 3, "z": 1},
+        ]
+        events = [
+            "Blue (enemy) Polinore, Prime Archivist vs Brighthold Custodian — d20=13 + acc=4 = 17 vs def=11 "
+            "→ hit, damage=4",
+        ]
+        line = _answer(d, sel, units, events, step="do not distract")
+        self.assertEqual(
+            line,
+            "AFTER YOUR distract ANSWER: M3 hp 5 -> defeated (gone from the board; the answered hit: 3; then, in "
+            "these events: 4 from a later attack (a hit))",
+        )
+
+    def test_the_answered_hit_is_before_the_units_reductions(self):
+        # review nit: the stakes' damage is the attack's before the target's reductions (agent_view.lua: "before the
+        # target's reductions"); a unit with a Resistance gets less: said, never computed (S269)
+        st = {"unit": "M6", "hp": 8, "worth": 5, "damage": 3, "attacker": "E6",
+              "after_reaction": {"name": "Distract", "damage": 1, "hp": 8}}  # fmt: skip
+        d = _p(91, "distract", DISTRACT_OPTS, unit="M6", stakes=st)
+        sel = _p(92, "action_select_unit", [{"code": "1", "label": "activate M1 (Disgraced Kinship)"}])
+        units = [
+            {"id": "M6", "card": "Brighthold Custodian", "mine": True, "hp": 6, "max_hp": 10, "x": 1, "z": 1,
+             "skills": ["Resistance 1"]},
+            {"id": "E6", "card": "Akhenzan Shieldmage", "mine": False, "hp": 12, "max_hp": 12, "x": 2, "z": 1},
+        ]  # fmt: skip
+        events = [
+            "Blue (enemy) Akhenzan Shieldmage vs Brighthold Custodian — d20=1 + acc=2 = 3 vs def=11 → crit_graze, "
+            "rolled damage 1",
+        ]
+        line = _answer(d, sel, units, events, step="do not distract")
+        self.assertIn("(the answered hit: 3 before its reductions (Resistance 1); then, in these events:", line)
 
 
 class TestConditionalResistance(unittest.TestCase):
@@ -384,7 +447,7 @@ SM_MOVE = {"unit": "M1", "target": "E1", "through": "M2", "skill": "Spirit Maste
            "n": 2, "hit": 75, "kill": 60, "mean": 6, "worth": 4, "ev": 2.4}  # fmt: skip
 DOOMED = "defeated anyway by Pact of Demise once M8's defeat completes: attacking it gains nothing"
 SM_HEAD = (
-    "M1 attack E1 through M2 with Spirit Master (1 AP each; 'skill Spirit Master on M2 E1') (melee x2, after a move"
+    "M1 attack E1 through M2 with Spirit Master (1 AP each; 'skill Spirit Master on M2, E1') (melee x2, after a move"
 )
 GAINS_HEAD = "GAINS this round (each unit alone, its best target): "
 SHOTS_HEAD = "BEST SHOTS this round (your top attacks by kill chance x worth, then mean damage; low odds included): "

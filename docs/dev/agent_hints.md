@@ -78,6 +78,38 @@ unit and an enemy, a heal that triggers on-heal damage) that another Seeker's en
 - A hint that raises an error shows nothing, is not run again that round and is counted (below).
 - A re-paired connector in the same game keeps the hints' state, caps and counts, whatever the Seeker and the switch.
 
+## Orientation
+
+An **orientation** hint (`core.ORIENTATION_HINT_ROWS`, function `Core._orient_<name>`) is about the matchup, not the
+decision in front of the agent: a short block shown at the first decision reply of round 1 where it can be judged and
+once more at round 2's first, never later, and never first at a reaction prompt inside the enemy's activation (it waits
+for the seat's next other decision). It is outside the engine above (not one of the reply's two lines, no kind's caps),
+is GENERAL (on by default; off by its name or `general` through `AGENT_BRIDGE_HINTS_OFF`), and is counted in
+`summary`'s `hints`. Its mark (`hint_round_counts[(name, round)]`) is set when it is judged, shown or not, so a
+reconnect or a re-paired connector of the same game does not show it again; a new game does. A reader that raises is
+counted in `trigger_failures` and not run again that round.
+
+- `melee_vs_ranged`: the seat's deck has a ranged share under 0.2 and the enemy's 0.5 or more. The share is
+  `core.ranged_share`: the unit copies of a deck's cards with a printed range above 0 (data/card_database.json
+  `stats.range`; the Seeker card is not a unit card), as `docs/reference/deck_profiles.md` counts it (Griza, Auric
+  0.00; Thundersteps 0.12; Polinore, Londriel 0.57; Kar-Mamok 0.60).
+  - The seat's own deck (`Core._own_share_now`), in this order: (1) once 20 or more of its own cards are seen (its
+    `deck` answer, if the seat read one, with its hand and its own non-Seeker units: `Core._note_own_deck`), the share
+    of those cards, so an imported deck is judged by what it holds; (2) else, when every own card seen (the hand and
+    own units of the view; a smaller `deck` answer checked apart, since a card drawn after it is in both) is in its
+    Seeker's printed list without exceeding its copies, and at least 4 are seen, that printed list; (3) else nothing
+    (no fire). A card not in the list, or more copies than it prints, rules the list out for the rest of the game, so
+    an imported deck that passed round 1 is caught at round 2 once such a card shows. In the ten run-5 games the setup
+    prompts before the hand is dealt (terrain, husks) show 0 own cards, so it is not judged there; the first reply
+    with a hand is the mulligan (the seat's DECISION #7 in every game: 7 cards, all in Griza's list, the enemy's
+    standard-list fact present), which passes (2): the hint shows there, in round 1 of all ten, with no `deck` read.
+  - The enemy's: a `deck enemy` answer another reader already holds (`core.answer_deck`; a hidden list, `standard`
+    false, is no list), else its Seeker's printed list when the view's standard-list fact says it plays a standard
+    deck. An imported enemy deck never fires it.
+  - It sends no query of its own. With the standard decks it fires for Griza, Auric and Thundersteps against Polinore,
+    Londriel and Kar-Mamok. Not a per-Seeker hint, so the owner's limit of 5 general hints (`test_the_hard_limits`)
+    counts the per-decision rows only.
+
 ## The registry
 
 Generated from `core.HINTS` (`core.hints_table_md()`); `tests/test_strategy.py` fails when this table and the code
@@ -96,6 +128,7 @@ under 500 characters.
 | self_damage_reach | risk | seeker | decision | 80 | 2 / 4 | A prompt asks how much damage to deal to an own unit up to its health (Somber Surrender's amount), and the enemy has damage without an attack roll. | NOTE: M3 is at 8; amounts of 6 or more leave it at 2 or less, the smallest enemy damage without an attack roll counted (Card) | decision options/unit, units hp, `deck enemy` piles, card tags | Somber Surrender's damage left the own unit in reach of a small damage spell. |
 | lone_engager | risk | general | decision | 60 | 2 / 4 | An own non-Seeker unit (its defeat feeds the enemy) is engaged and two or more enemy units can attack it. | NOTE: M4 (Card, hp 6) is engaged and 2 enemy units can attack it (E1, E3); its defeat gives the enemy +5 (20 -> 25); your units not yet activated besides it: M2 | units engaged/exposure/defeat/exhausted, opp mastery | Units fed into a fight one at a time against a group. |
 | threats_lookup | risk | general | decision | 40 | 1 / 3 | The lookups switch on; the activation menu of an own relic carrier or the Seeker where, THIS ROUND, a class the enemy can use bites (threats.pointer_units: its echo covers the card, the unit's own defences and the card's own limits do not stop it; one card's damage without a roll reaches its health, a forced movement while it is in claim range of a husk, a removal); no `threats <unit>` for it this round, and no LOW HEALTH line about it in the same reply. Judged at every prompt: dropped away from that menu. | LOOKUP: `threats M2` lists what the enemy's cards could do to M2 (relic carrier) this round | decision type/unit/own_activation, units hp/carrier/seeker/skills/traits/exhausted/engaged_with, husks mine, opp echo, `deck enemy` piles (asked last), card text classes (threats.py) | Run 3: the losses came from what the view does not know (no-roll damage, forced movement, removal); a lookup helps only when it is used at the moment it applies. |
+| melee_vs_ranged | orientation | general | start | 0 | 1 / 2 | The seat's own deck has a ranged share under 0.2 and the enemy's 0.5 or more (ranged_share: the unit copies of a deck list with a printed range above 0); the seat's own from its own cards once 20 are seen (its `deck` answer, hand, units), else its Seeker's printed list when every own card seen (4 or more) fits it, a foreign card or an exceeded count ruling the list out for the game; the enemy's from a `deck enemy` answer already read, else its printed standard list when the view's standard-list fact says it plays one; either unknown: never. Shown at the first decision of round 1 and of round 2 that is not a reaction prompt in the enemy's activation. | MELEE AGAINST RANGED (you have almost no range, most of theirs shoot; to weigh, not orders): five lines (MELEE_VS_RANGED) | the seat's `deck` answer, me.hand, own unit rows; opp.standard_list (kept), opp.legacy card, the enemy Seeker's row; a cached `deck enemy` answer (cards n); data/card_database.json stats.range, card_effect_tags.json decks | Run 5, a melee deck against a ranged one: the losses fell back and attacked late; the wins fought by R2-R3 with several attackers on one target. |
 
 ## The evidence that kept each hint
 
@@ -115,6 +148,17 @@ design and are **not yet audited on a favourable matchup**.
 | proxy_attack (play) | 0.5 / 0.4 | taken in the activation: 3 of 5 / 1 of 4 | the deck's main damage; missed in 5 of 9; not yet audited on a favourable matchup |
 | pact_line (play) | 0.4 / 0.3 | taken: 2 of 4 / 0 of 3 | a carrier swing of about 20, or a Spirit's free action; missed in 5 of 7; not yet audited on a favourable matchup |
 | heal_burst (play) | 0.2 / 0.2 | taken: 2 of 2 / 0 of 2 | the heal-as-damage finisher; not yet audited on a favourable matchup |
+
+`melee_vs_ranged` (orientation, 2 a game when it applies): run 5, Griza vs the Hard bot's Polinore, ten games: 5 or
+more melee attacks in rounds 2-3 in 3 of 3 wins and 0 of 7 losses; 5 of 7 losses pulled back more than 3" towards
+their corner in those rounds against 0 of 3 wins; over runs 3-5 (80 games) 5+ early attacks won 10 of 21 against 11 of
+59 otherwise (an association, not proof: falling back does not separate wins from losses outside run 5); units left at
+a shown kill chance of 80% or more died that round 22 of 47 times. Not yet measured as a hint: a ten-game test follows.
+Rules in its text: a move then an attack, 1 AP each (game_rules.md 6.1-6.3); a charge's reach 2x SPD + melee reach
+with line of sight at the declaration (6.4); tall terrain, units and husks block line of sight (8, 9.1; Pinpoint traces it through units); a ranged attack while engaged
+is legal and every engaged enemy may retaliate first, a move away provokes the same, a shift does not (6.2, 6.3, 6.5,
+6.6; lua/actions.lua); EXPOSURE's kill % is every enemy that can reach the unit together (lua/agent_view.lua
+AB.exposure).
 
 Dropped (do not re-add without new evidence):
 

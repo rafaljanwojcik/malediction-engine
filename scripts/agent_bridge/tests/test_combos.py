@@ -256,6 +256,11 @@ class GrizaNumbers(unittest.TestCase):
         )
         self.assertIn("line of effect", p["how"])
 
+    def test_spirit_master_the_spirit_itself_within_1_inch(self):
+        # C (Griza run 5): "Engage the target with a Spirit first" read as reach by the Spirit's own Reach; the attack
+        # uses Griza's abilities, so the Spirit itself stands within 1"
+        self.assertIn("within 1 inch of the target (its Reach does not count)", _play(self.e, "Spirit Master")["needs"])
+
     def test_spirit_master_retaliation_answers_the_spirit(self):
         # FAQ p31 SPIRIT MASTER: "A: The spirit who performed the attack." (graze and Riposte: "Yes")
         faq = (ROOT / "docs" / "reference" / "faq_july2026.md").read_text(encoding="utf-8")

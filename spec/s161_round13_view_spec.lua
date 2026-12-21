@@ -257,6 +257,77 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
         assert.truthy(kp:find("turn order: 1 enemy activation before this step", 1, true), kp)
     end)
 
+    -- S276 (run 5, A): the cumulative % assumes every step's unit is alive and in place at its turn; a step with an
+    -- enemy activation before it says the plan's kill without its swings
+    it("X4b. a step after an enemy activation says the kill if its unit falls first", function()
+        local AV = board("player1")
+        card_unit("P", "player1", { -10, 1, -10 }, PAXOS)
+        card_unit("D", "player1", { 2.5, 1, 1.6 }, RAIDER)
+        card_unit("F", "player1", { 2.5, 1, -1.6 }, RAIDER)
+        State.units.B.health = 14
+        State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+        State.units.P.exhausted = true
+        Engagement.update()
+        local r = AV.kill_plan("B")
+        local kp = r.text
+        local steps = {}
+        for line in kp:gmatch("[^\n]+") do
+            if line:match("^  %d+%. ") then
+                steps[#steps + 1] = line
+            end
+        end
+        local n = #r.plan
+        assert.are.equal(3, n, "PRECONDITION: three steps: " .. kp)
+        assert.are.equal(0, r.plan[1].enemy_before, "PRECONDITION: the first step goes at once")
+        assert.is_true((r.plan[n].enemy_before or 0) > 0, "PRECONDITION: an enemy activation before the last")
+        local function pc(x)
+            return AV.pct_n(x) .. "%"
+        end
+        -- the first step: no enemy before it, no clause
+        assert.is_nil(steps[1]:find("falls first", 1, true), steps[1])
+        -- the last step: without its swings the plan reads the step before's figure
+        local last = "if " .. r.plan[n].unit .. " falls first: kill " .. pc(r.plan[n - 1].p_kill)
+        assert.truthy(steps[n]:find(last, 1, true), steps[n])
+        -- a middle step: the plan's kill without ITS swings (steps 1 and 3), not the step before's figure
+        if (r.plan[2].enemy_before or 0) > 0 then
+            local k2 = tonumber(steps[2]:match("if " .. r.plan[2].unit .. " falls first: kill (%d+)%%"))
+            assert.truthy(k2, steps[2])
+            assert.is_true(k2 > AV.pct_n(r.plan[1].p_kill), steps[2])
+        end
+        -- the fixed note says what the % assumes
+        assert.truthy(
+            kp:find("the % assumes every step's unit is still alive and the target still in reach", 1, true),
+            kp
+        )
+        assert.is_nil(kp:find("the % is not changed by it", 1, true), kp)
+    end)
+
+    it("X4c. a one-step plan says no 'falls first', even after an enemy activation", function()
+        local AV = board("player1")
+        State.activation_order = { last_player = "player1", player1_done = false, player2_done = false }
+        local r = AV.kill_plan("B")
+        assert.are.equal(1, #r.plan, "PRECONDITION: one step: " .. r.text)
+        assert.is_true((r.plan[1].enemy_before or 0) > 0, "PRECONDITION: an enemy activation first: " .. r.text)
+        assert.is_nil(r.text:find("falls first", 1, true), r.text)
+    end)
+
+    it("X4d. with Persist ready on the target, the 'falls first' kill uses Persist as the headline does", function()
+        local AV = board("player1")
+        card_unit("B", "player2", { 2.5, 1, 0 }, "Deadeye Archer", 8)
+        card_unit("D", "player1", { 2.5, 1, 1.6 }, RAIDER)
+        State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
+        Engagement.update()
+        assert.is_true(AV.persist_ready("B"), "PRECONDITION: B can Persist")
+        local r = AV.kill_plan("B")
+        local n = #r.plan
+        assert.are.equal(2, n, "PRECONDITION: two steps: " .. r.text)
+        assert.is_true((r.plan[2].enemy_before or 0) > 0, "PRECONDITION: an enemy activation before step 2")
+        local p1 = r.plan[1]
+        assert.are_not.equal(AV.pct_n(p1.p_kill), AV.pct_n(p1.kill_no_persist), "PRECONDITION: Persist matters")
+        local line = r.text:match("\n  2%. [^\n]*")
+        assert.truthy(line:find("falls first: kill " .. AV.pct_n(p1.p_kill) .. "%", 1, true), line)
+    end)
+
     it("T7. a damage spell's target row names the Protection absorber; W6 Empower Spell is added", function()
         local AV = board("player1")
         card_unit("X", "player2", { 4.1, 1, 0 }, EXEMPLAR)

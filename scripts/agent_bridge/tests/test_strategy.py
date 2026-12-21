@@ -101,6 +101,9 @@ class TestData(unittest.TestCase):
         # every pushed line counts, the lookups' pointer (core.LOOKUP_HINT_ROWS) included
         general = [n for n, h in C.ALL_HINTS.items() if h.group == "general"]
         self.assertLessEqual(len(general), 5, general)
+        # the orientation blocks (core.ORIENTATION_HINT_ROWS: twice a game, outside the reply's two lines) are not
+        # among the per-decision 5; kept to one until the owner says otherwise
+        self.assertLessEqual(len(C.ORIENTATION_HINT_ROWS), 1, list(C.ORIENTATION_HINT_ROWS))
         for key, e in decks.STRATEGY.items():
             self.assertLessEqual(len(e.get("plays") or []), 3, key)
             self.assertLessEqual(len(e.get("when") or []), 3, key)
@@ -1612,7 +1615,10 @@ class TestGoldens(unittest.TestCase):
                 v["me"]["seeker_key"] = "griza"
             core.adapter.put(st["decision"], v)
             out.append(core.wait_for_turn(1.0))
-        return out
+        # the orientation block (core.ORIENTATION_HINT_ROWS) reads the seat's own deck: a recorded seat replayed as
+        # Griza against a ranged deck gets `melee_vs_ranged` its own Seeker did not (twice at most: rounds 1 and 2)
+        self.assertLessEqual(sum(t.count(C.MELEE_VS_RANGED) for t in out), 2)
+        return [t.replace("\n" + C.MELEE_VS_RANGED, "") for t in out]
 
     def test_off_is_the_golden_text(self):
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0"}):

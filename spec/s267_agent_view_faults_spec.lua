@@ -678,3 +678,72 @@ describe("S267 J / L: facts", function()
         assert.are.equal("liena", AV.seeker_key(nil, "Liena, Who Dreams"))
     end)
 end)
+
+-- =========================================================================
+-- S276 (run 5 triage): C the Spirit Master target prompt states the reach rule up front; I the one-step command form
+-- the view suggests is the handbook's, with a comma between the two targets
+describe("S276 C / I: Spirit Master's prompt and step form", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("C. the Spirit Master target prompt says the Spirit's own Reach does not count", function()
+        sm_board({ 4, 1, 0 }, { 5.6, 1, 0 })
+        local AV = view("player1")
+        local sm = APSkills.DEFINITIONS["Spirit Master"].multi_target
+        local ctx = {
+            skill_name = "Spirit Master",
+            unit_id = "g",
+            valid_targets = { { unit_id = "c" }, { unit_id = "e" } },
+            max_targets = sm.max,
+            min_targets = sm.min,
+            distinct = sm.distinct,
+        }
+        local d = { type = "action_select_skill_target", player_key = "player1", context = ctx }
+        local info = tostring(AV.prompt_info({ pk = "player1" }, d, ctx, {}))
+        assert.truthy(info:find("Spirit Master: your Spirit ally and the enemy", 1, true), "PRECONDITION: " .. info)
+        assert.truthy(info:find("a Spirit's own Reach does not count", 1, true), info)
+        -- another distinct picker says nothing of it
+        ctx.skill_name = "Sweep"
+        local other = tostring(AV.prompt_info({ pk = "player1" }, d, ctx, {}))
+        assert.is_nil(other:find("Reach does not count", 1, true), other)
+    end)
+
+    it("I. the suggested Spirit Master step has a comma between the Spirit and the enemy", function()
+        sm_board({ 4, 1, 0 }, { 5.6, 1, 0 })
+        local AV = view("player1")
+        local c, e = AV.code("c"), AV.code("e")
+        local want = "'skill Spirit Master on " .. c .. ", " .. e .. "'"
+        local now = AV.plan_tag({ skill = "Spirit Master", through = c, via = "now" }, "e")
+        assert.truthy(now:find(want, 1, true), now)
+        local mv = AV.plan_tag({ skill = "Spirit Master", through = c, via = "move", x = 1, z = 2 }, "e")
+        assert.truthy(mv:find(want, 1, true), mv)
+        local t = AV.odds("c", "e", "Spirit Master").text
+        assert.truthy(t:find("legal now through " .. c, 1, true), "PRECONDITION: " .. t)
+        assert.truthy(t:find(want, 1, true), t)
+    end)
+end)
+
+describe("S276 A: a Spirit Master step in the kill plan", function()
+    before_each(fresh)
+    after_each(teardown)
+
+    it("A-SM. 'falls first' names the Spirit too: the step needs both", function()
+        card_unit("g", "player1", { 0, 1, 0 }, GRIZA)
+        card_unit("s", "player1", { 4, 1, 0 }, GREED)
+        card_unit("e", "player2", { 5.6, 1, 0 }, RAIDER)
+        card_unit("f", "player2", { -14, 1, 14 }, RAIDER)
+        State.activation_order = { last_player = "player1", player1_done = false, player2_done = false }
+        Engagement.update()
+        local AV = view("player1")
+        local r = AV.kill_plan("e")
+        local sm = nil
+        for _, st in ipairs(r.plan) do
+            if st.skill == "Spirit Master" then
+                sm = st
+            end
+        end
+        assert.is_table(sm, "PRECONDITION: a Spirit Master step: " .. r.text)
+        assert.is_true(#r.plan > 1 and (sm.enemy_before or 0) > 0, "PRECONDITION: an enemy activation first")
+        assert.truthy(r.text:find("if " .. sm.unit .. " or " .. sm.through .. " falls first: kill ", 1, true), r.text)
+    end)
+end)

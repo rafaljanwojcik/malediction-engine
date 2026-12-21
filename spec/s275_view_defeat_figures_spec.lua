@@ -281,6 +281,265 @@ describe("S275 A: the husk a carrier's defeat leaves", function()
         assert.is_nil(x.husk)
     end)
 
+    -- S276 (run 5, B): the claim "held" only by an own unit that itself can fall this round (a real game: M3, at
+    -- 100%, was the only denier; the pilot was told nothing and the enemy claimed the husk and won)
+    it("A2 fragile. the only denier can itself fall this round: the held words are said, with its kill", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("o", "player1", { 0, 1, -1.6 }, RAIDER, 1)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local e, o = AV.code("e"), AV.code("o")
+        local hl = AV.husk_left("m")
+        assert.are.same({}, hl.open, "PRECONDITION: no open claim")
+        assert.are.same({ o }, hl.deniers, "PRECONDITION: o alone denies it")
+        local xo = AV.exposure("o")
+        local ko = xo and xo.now and xo.now.pkill or 0
+        assert.is_true(ko >= AV.EXPOSURE_STOP_KILL, "PRECONDITION: o can fall this round: " .. tostring(ko))
+        local x = AV.exposure("m")
+        local want = "and the husk it leaves: "
+            .. e
+            .. " can claim it this End Phase (+10) unless "
+            .. o
+            .. " denies it ("
+            .. o
+            .. " is itself at kill "
+            .. AV.pct_n(ko)
+            .. "% this round)"
+        assert.truthy(x.text:find(want, 1, true), x.text)
+        -- a claim that may not happen comes with no swing
+        assert.is_nil(x.text:find(": swing ", 1, true), x.text)
+        assert.is_nil(x.husk.swing)
+    end)
+
+    -- (the denier's own figure read through AV.exposure: a stand-in for one denier, the carrier's own read real)
+    local function with_denier_figures(AV, figs)
+        local real = AV.exposure
+        stub(AV, "exposure", function(uid, ...)
+            local f = figs[uid]
+            if f and select("#", ...) == 0 then
+                return {
+                    unit = AV.code(uid),
+                    hp = 1,
+                    text = "stub",
+                    now = { pkill = f[1] },
+                    ["next"] = { pkill = f[2] },
+                }
+            end
+            return real(uid, ...)
+        end)
+        return real
+    end
+
+    it("A2 fragile bar. a denier under 10% this round (its next part high) keeps the claim unsaid", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("o", "player1", { 0, 1, -1.6 }, RAIDER, 1)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local real = with_denier_figures(AV, { o = { 0.05, 0.99 } })
+        local x = real("m")
+        assert.is_table(x and x.now, "PRECONDITION: m is exposed this round")
+        assert.is_nil(x.text:find("husk", 1, true), x.text)
+    end)
+
+    it("A2 fragile or. two alternative deniers, one safe: the claim stays unsaid; both at risk: said", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("o1", "player1", { 0, 1, -1.6 }, RAIDER)
+        card_unit("o2", "player1", { 0, 1, 1.6 }, RAIDER)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local hl = AV.husk_left("m")
+        assert.are.same({}, hl.open, "PRECONDITION: no open claim")
+        assert.are.equal(2, #hl.deniers, "PRECONDITION: two deniers: " .. AV.json(hl))
+        assert.is_falsy(hl.jointly, "PRECONDITION: either alone denies it")
+        local real = with_denier_figures(AV, { o1 = { 0.99, 0.99 }, o2 = { 0.02, 0.5 } })
+        local x = real("m")
+        assert.is_nil(x.text:find("husk", 1, true), x.text)
+        AV._exp_cache = nil
+        with_denier_figures(AV, { o1 = { 0.99, 0.99 }, o2 = { 0.5, 0.5 } })
+        local x2 = real("m")
+        assert.truthy(x2.text:find(AV.code("o2") .. " is itself at kill 50% this round", 1, true), x2.text)
+    end)
+
+    it("A2 fragile bar edge. a denier at exactly 10% this round counts", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("o", "player1", { 0, 1, -1.6 }, RAIDER, 1)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local real = with_denier_figures(AV, { o = { AV.EXPOSURE_STOP_KILL, AV.EXPOSURE_STOP_KILL } })
+        local x = real("m")
+        assert.truthy(x.text:find(AV.code("o") .. " is itself at kill 10% this round", 1, true), x.text)
+    end)
+
+    it("A2 fragile joint. deniers needed together: one at risk is enough; none at risk, nothing", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        card_unit("o1", "player1", { -14, 1, -14 }, MASHR)
+        card_unit("o2", "player1", { -14, 1, 14 }, MASHR)
+        Engagement.update()
+        local AV = view("player1")
+        local o1, o2 = AV.code("o1"), AV.code("o2")
+        -- AB.husk_left's reading of a joint denial (its shape as A7b's real one: "unless M3 and M4 deny them")
+        local held = {
+            open = {},
+            held = { AV.code("e") },
+            deniers = { o1, o2 },
+            jointly = true,
+            short = {},
+            with = {},
+            paused = {},
+            instead = {},
+            instead_kill = {},
+        }
+        stub(AV, "husk_left", function()
+            return held
+        end)
+        local real = with_denier_figures(AV, { o1 = { 0.02, 0.02 }, o2 = { 0.5, 0.5 } })
+        local x = real("m")
+        assert.truthy(
+            x.text:find(
+                "unless " .. o1 .. " and " .. o2 .. " deny them (" .. o2 .. " is itself at kill 50% this round)",
+                1,
+                true
+            ),
+            x.text
+        )
+        AV._exp_cache = nil
+        with_denier_figures(AV, { o1 = { 0.02, 0.02 }, o2 = { 0.05, 0.05 } })
+        local x2 = real("m")
+        assert.is_nil(x2.text:find("husk", 1, true), x2.text)
+    end)
+
+    it("A2 fragile error. an error reading a denier is raised again: the read gives no figure", function()
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("o", "player1", { 0, 1, -1.6 }, RAIDER, 1)
+        card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local hl = AV.husk_left("m")
+        assert.are.same({ AV.code("o") }, hl.deniers, "PRECONDITION: o denies it")
+        local o = AV.code("o")
+        local real_uid = AV.uid_of
+        stub(AV, "uid_of", function(c)
+            if c == o then
+                error("boom")
+            end
+            return real_uid(c)
+        end)
+        assert.is_nil(AV.exposure("m"))
+    end)
+
+    -- m1 and m2, two carriers, each the only denier of the other's husk (each engaged with e beside it)
+    local function mutual_board()
+        card_unit("m1", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
+        card_unit("m2", "player1", { 0, 1, -1.6 }, MASHR, 3, "Everlasting Heart")
+        card_unit("e", "player2", { 1.6, 1, -0.8 }, RAIDER)
+        Engagement.update()
+        local AV = view("player1")
+        local hl1, hl2 = AV.husk_left("m1"), AV.husk_left("m2")
+        assert.are.same({ AV.code("m2") }, hl1.deniers, "PRECONDITION: m2 denies m1's husk: " .. AV.json(hl1))
+        assert.are.same({ AV.code("m1") }, hl2.deniers, "PRECONDITION: m1 denies m2's husk: " .. AV.json(hl2))
+        return AV
+    end
+
+    it("A2 mutual. two carriers denying each other's husk: the same text whichever is read first", function()
+        local AV = mutual_board()
+        local calls = 0
+        local real = AV.exposure
+        stub(AV, "exposure", function(...)
+            calls = calls + 1
+            return real(...)
+        end)
+        local a1 = AV.exposure("m1").text
+        local a2 = AV.exposure("m2").text
+        assert.is_true(calls <= 6, "bounded: " .. calls .. " reads")
+        AV._exp_cache = nil
+        local b2 = AV.exposure("m2").text
+        local b1 = AV.exposure("m1").text
+        assert.are.equal(a1, b1)
+        assert.are.equal(a2, b2)
+        assert.truthy(
+            a1:find("unless " .. AV.code("m2") .. " denies it (" .. AV.code("m2") .. " is itself", 1, true),
+            a1
+        )
+        assert.truthy(
+            a2:find("unless " .. AV.code("m1") .. " denies it (" .. AV.code("m1") .. " is itself", 1, true),
+            a2
+        )
+    end)
+
+    it("A2 mutual error. a Lua error in the denier read clears the reads in progress", function()
+        local AV = mutual_board()
+        -- the error in m2's read of its denier m1, inside m1's read of its denier m2 (both marked as being built)
+        local real_uid, real_x = AV.uid_of, AV.exposure
+        local m1, depth = AV.code("m1"), 0
+        stub(AV, "exposure", function(...)
+            depth = depth + 1
+            local r = real_x(...)
+            depth = depth - 1
+            return r
+        end)
+        stub(AV, "uid_of", function(c)
+            if c == m1 and depth >= 2 then
+                error("boom")
+            end
+            return real_uid(c)
+        end)
+        AV.exposure("m1")
+        AV.uid_of, AV.exposure = real_uid, real_x
+        -- (each read with no cache: a unit left marked as being built takes its partner as standing)
+        AV._exp_cache = nil
+        local t1 = AV.exposure("m1").text
+        AV._exp_cache = nil
+        local t2 = AV.exposure("m2").text
+        assert.truthy(t1:find(AV.code("m2") .. " is itself at kill", 1, true), t1)
+        assert.truthy(t2:find(AV.code("m1") .. " is itself at kill", 1, true), t2)
+    end)
+
+    it("A2 mutual abort. an unwind past every pcall (a CLR exception): AB.probe_recover clears the reads", function()
+        local AV = mutual_board()
+        -- the error in m2's read of its denier m1, inside m1's read of its denier m2 (both marked as being built)
+        local real_uid, real_x = AV.uid_of, AV.exposure
+        local m1, depth = AV.code("m1"), 0
+        stub(AV, "exposure", function(...)
+            depth = depth + 1
+            local r = real_x(...)
+            depth = depth - 1
+            return r
+        end)
+        stub(AV, "uid_of", function(c)
+            if c == m1 and depth >= 2 then
+                error("CLR")
+            end
+            return real_uid(c)
+        end)
+        -- only the "CLR" error passes every pcall (the others are caught as usual)
+        local real_pcall = pcall
+        rawset(_G, "pcall", function(f, ...)
+            local r = table.pack(real_pcall(f, ...))
+            if not r[1] and tostring(r[2]):find("CLR", 1, true) then
+                error(r[2], 0)
+            end
+            return table.unpack(r, 1, r.n)
+        end)
+        local ok, err = real_pcall(AV.exposure, "m1")
+        rawset(_G, "pcall", real_pcall)
+        assert.is_false(ok, "PRECONDITION: the read was cut short")
+        assert.truthy(tostring(err):find("CLR", 1, true), "PRECONDITION: by the CLR stand-in: " .. tostring(err))
+        AV.uid_of, AV.exposure = real_uid, real_x
+        AV.probe_recover()
+        -- (each read with no cache: a unit left marked as being built takes its partner as standing)
+        AV._exp_cache = nil
+        local t1 = AV.exposure("m1").text
+        AV._exp_cache = nil
+        local t2 = AV.exposure("m2").text
+        assert.truthy(t1:find(AV.code("m2") .. " is itself at kill", 1, true), t1)
+        assert.truthy(t2:find(AV.code("m1") .. " is itself at kill", 1, true), t2)
+    end)
+
     it("A2 odds. a kill chance under 10% this round: no husk words", function()
         card_unit("m", "player1", { 0, 1, 0 }, RAIDER, 12, RELIC)
         card_unit("e", "player2", { 1.6, 1, 0 }, MASHR)
@@ -408,6 +667,71 @@ describe("S275 A: a relic carrier's Last Wail", function()
         end
     )
 
+    -- S276 (run 5, G): the same long reading on every option of the menu is said once, in the INFO line
+    it("A4 same. one reading at every point: said once in the INFO line, not on each option", function()
+        wail_board()
+        State.units.e.position = { 14, 1, 14 }
+        local AV = view("player1")
+        local d = grant_decision(AV, false)
+        local opts = AV.options({ pk = "player1", kind = "decision", decision = d }) or {}
+        local moves = 0
+        for _, o in ipairs(opts) do
+            if o.kind == "move" then
+                moves = moves + 1
+            end
+            assert.is_nil(tostring(o.text):find("husk drops", 1, true), AV.json(o))
+        end
+        assert.is_true(moves >= 2, "PRECONDITION: two move options or more: " .. AV.json(opts))
+        local info = tostring(AV.prompt_info({ pk = "player1" }, d, d.context, opts))
+        local want = "every move and charge point and where it stands alike: no enemy reaches its claim range this "
+            .. "round by its moves now"
+        assert.truthy(info:find(want, 1, true), info)
+        assert.is_nil(info:find("each move and charge option says who can claim it there", 1, true), info)
+    end)
+
+    -- (a menu's rows as granted_options builds them: kind and point; the readings are AB.husk_left's, real)
+    local function rows_info(AV, d, opts)
+        AV.wail_husk_texts("w", opts)
+        return tostring(AV.prompt_info({ pk = "player1" }, d, d.context, opts))
+    end
+
+    it("A4 same edges. one point is no merge; a give-up that reads apart keeps its own text", function()
+        wail_board()
+        State.units.e.position = { 14, 1, 14 }
+        local AV = view("player1")
+        local d = grant_decision(AV, false)
+        -- one point only: kept on it
+        local one = { { kind = "move", x = -10, z = -10 }, { kind = "end_granted" } }
+        local info1 = rows_info(AV, d, one)
+        assert.truthy(tostring(one[1].text):find("its husk drops there: ", 1, true), AV.json(one))
+        assert.is_nil(info1:find(" alike: ", 1, true), info1)
+        -- two points alike, the give-up apart (e beside w): the points merged, the give-up's own text kept
+        State.units.e.position = { 1.6, 1, 0 }
+        Engagement.update()
+        AV._rc = {}
+        local two =
+            { { kind = "move", x = -10, z = -10 }, { kind = "move", x = -10, z = -12 }, { kind = "end_granted" } }
+        local info2 = rows_info(AV, d, two)
+        assert.is_nil(two[1].text, AV.json(two))
+        assert.truthy(
+            tostring(two[3].text):find("its husk drops where it stands: " .. AV.code("e"), 1, true),
+            AV.json(two)
+        )
+        assert.truthy(info2:find("at every move and charge point alike: no enemy reaches", 1, true), info2)
+        -- another list (not the one read): no merged words
+        local other = tostring(AV.prompt_info({ pk = "player1" }, d, d.context, {}))
+        assert.is_nil(other:find(" alike: ", 1, true), other)
+        -- the same list read again with readings that differ: the merged note is gone
+        for i = #two, 1, -1 do
+            two[i] = nil
+        end
+        two[1] = { kind = "move", x = -10, z = -10 }
+        two[2] = { kind = "move", x = 3.2, z = 0 }
+        local info3 = rows_info(AV, d, two)
+        assert.truthy(tostring(two[1].text):find("its husk drops there: ", 1, true), AV.json(two))
+        assert.is_nil(info3:find(" alike: ", 1, true), info3)
+    end)
+
     it("A4 control. the same grant on a unit with no relic: no husk words", function()
         wail_board()
         State.units.w.attachments = {}
@@ -430,6 +754,8 @@ describe("S275 A: a relic carrier's Last Wail", function()
         local AV = view("player1")
         local opts = AV.options({ pk = "player1", kind = "decision", decision = d }) or {}
         assert.truthy(tostring(opts[1].text):find("moves where its husk drops", 1, true), AV.json(opts))
+        -- S276 (G): no promise of a reading on each option (the action's menu may say it once for all its points)
+        assert.truthy(tostring(opts[1].text):find("the action's menu says who can claim it", 1, true), AV.json(opts))
         assert.truthy(
             tostring(opts[2].text):find("its husk drops where it stands: " .. AV.code("e") .. " can claim it", 1, true),
             AV.json(opts)

@@ -605,13 +605,14 @@ class TestEfficiency(unittest.TestCase):
         self.assertEqual(c._deck_end_delta(b), b)  # a new round: whole
 
     def test_overlap_lists_are_one_line(self):
+        # the Lua side's form since round 15: the overlap list in each option's `excludes`, not in its label (the old
+        # "(its base overlaps option ...)" label and its OVERLAPS line are gone); one NOT TOGETHER line names the pair
         opts = [
-            {"code": "1", "label": "place Tarok Beast (its base overlaps option 2's: not both)", "x": 1, "z": 1},
-            {"code": "2", "label": "place Tarok Beast (its base overlaps option 1's: not both)", "x": 1.5, "z": 1},
+            {"code": "1", "label": "place Tarok Beast", "x": 1, "z": 1, "excludes": ["2"]},
+            {"code": "2", "label": "place Tarok Beast", "x": 1.5, "z": 1, "excludes": ["1"]},
         ]
         out = Core(Fake([prompt(1, "deploy_place", opts)])).wait_for_turn(1)
-        self.assertNotIn("its base overlaps", out)
-        self.assertIn("OVERLAPS: 2 of the listed points overlap another listed point", out)
+        self.assertIn("\nNOT TOGETHER (bases overlap): 1 with 2\n", out)
 
     def test_rules_print_each_skill_text_once(self):
         class Cards(Fake):

@@ -108,6 +108,61 @@ class TestMultiTarget(unittest.TestCase):
         self.assertEqual(step_targets("M5, E6"), ["M5", "E6"])
         self.assertEqual(step_targets("3,4"), [])
         self.assertEqual(step_targets(None), [])
+        # I (Griza n5p_s1 L204: 'skill Spirit Master on M1 E9' named no target and left the prompt open)
+        self.assertEqual(step_targets("M1 E9"), ["M1", "E9"])
+        self.assertEqual(step_targets("m1  e9"), ["M1", "E9"])
+        self.assertEqual(step_targets("M5 and E6"), ["M5", "E6"])
+        self.assertEqual(step_targets("-11.5,-7"), [])
+        self.assertEqual(step_targets("Spirit Master"), [])
+
+    def test_a_pair_by_spaces_goes_in_one_answer(self):
+        for step in ("skill Spirit Master on M5 E1", "skill Spirit Master M5 E1"):
+            out, ad = self._run(step, "Spirit Master", PAIR)
+            self.assertEqual(ad.answers[1][2], {"targets": ["M5", "E1"]}, step)
+
+    def test_a_target_prompt_the_step_left_open_is_not_plan_done(self):
+        # the named targets do not answer the prompt (three different ones asked): it stays open, said so
+        ad = Fake([skill_menu(1, "Sweep"), target_prompt(2, "Sweep", dict(PAIR, min=3, max=3)), menu(3)])
+        core = Core(ad)
+        core.wait_for_turn(1)
+        out = core.act(["skill Sweep on E1, E2"])
+        self.assertEqual(len(ad.answers), 1)
+        self.assertNotIn("plan done", out)
+        self.assertIn("E1, E2 does not answer it (the target prompt is open: answer it, or cancel)", out)
+
+    def test_not_the_last_step_leaves_it_to_the_next_step(self):
+        # review (I's last-step condition): a later step may answer the open prompt itself
+        ad = Fake([skill_menu(1, "Sweep"), target_prompt(2, "Sweep", dict(PAIR, min=3, max=3)), menu(3)])
+        core = Core(ad)
+        core.wait_for_turn(1)
+        out = core.act(["skill Sweep on E1, E2", "cancel"])
+        self.assertNotIn("does not answer it (the target prompt is open", out)
+        self.assertEqual([a[:2] for a in ad.answers][1:], [(2, "4")], out)
+
+    def test_a_cast_prompt_with_no_target_options_is_not_it(self):
+        # review (I's "any target option"): the cast's own prompt is open but asks something other than a unit (an
+        # item's slot: Equip / Hand, test_s260's shape); the named unit waits for the target prompt after it
+        cast = {"code": "1", "label": "cast Call to Arms", "kind": "spell", "card": "Call to Arms"}
+        mode = prompt(
+            2, "action_select_spell_slot_mode", [{"code": "1", "label": "Equip"}, {"code": "2", "label": "Hand"}]
+        )
+        ad = Fake([menu(1, opts=[cast, {"code": "2", "label": "end activation", "kind": "end"}]), mode, menu(3)])
+        core = Core(ad)
+        core.wait_for_turn(1)
+        out = core.act(["cast Call to Arms on M1"])
+        self.assertNotIn("does not answer it (the target prompt is open", out)
+        self.assertIn("DECISION #2 action_select_spell_slot_mode", out)
+
+    def test_a_prompt_that_is_not_the_casts_is_not_it(self):
+        # review (I's _cast_open): the next prompt, a multi-target one the step's targets do not fill, is not the
+        # skill's own (a granted skill's: lua's action_granted_ap_skill_target)
+        granted = target_prompt(2, "Sweep", dict(PAIR, min=3, max=3))
+        granted["type"] = "action_granted_ap_skill_target"
+        ad = Fake([skill_menu(1, "Sweep"), granted, menu(3)])
+        core = Core(ad)
+        core.wait_for_turn(1)
+        out = core.act(["skill Sweep on E1, E2"])
+        self.assertNotIn("does not answer it (the target prompt is open", out)
 
 
 class TestUselessSkills(unittest.TestCase):
