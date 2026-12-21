@@ -1298,6 +1298,9 @@ do
             _act_probe = "mirror",
             _spread = "mirror",
             _rows_raw = "never",
+            -- S275: AB.husk_left's undo record, set only inside one read and cleared by its restore (or by
+            -- AB.probe_recover after an abort): holds live unit tables, never shipped
+            _husk_probe = "never",
             -- (round 5) set by the mirror's load only (TTS reads its deck): never shipped
             _looked_still = "never",
             -- (round 6, J-B) the same: the mirror's load sets it from ~peek_top

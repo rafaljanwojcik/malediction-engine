@@ -20,11 +20,13 @@ shows in a long game's later rounds beyond the two pinned sequences.
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 import os
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -86,6 +88,94 @@ class TestReplyBudget(unittest.TestCase):
         for seq in rf.load()["sequences"]:
             rows = [(ty, t) for ty, t, a in rf.render_sequence(seq) if not a]
             print(f"\n== {seq['game']} {seq['seat']}\n" + rf.size_table(rows))
+
+
+class TestDefeatFiguresBudget(unittest.TestCase):
+    """S275 (docs/dev/agent_bridge.md "Defeat figures"): one unit's menu carrying the husk clause (A, the Lua side's
+    EXPOSURE text in its longest form), the no-roll tail (B) and the forced-movement tail (C) at once stays inside its
+    type's budget, the full reply and the update after it, and (fix round 2, figures_verify2 finding 3) what the three
+    add to the same reply without them stays under GROWTH: the type's budget is far above this fixture's reply, so
+    only the growth sees a clause that gets longer. The recorded fixtures above carry none of the three."""
+
+    # the longest form of the A clause the Lua side writes (AB.husk_left_words: three named, the rest counted, a
+    # paused activation, an attacker instead of attacking with the kill then, the deniers short; the floored loss)
+    A = (
+        ", and the husk it leaves where it stands (its Last Wail may move it first): E1 (instead of attacking: the kill "
+        "is then 36%) or E2 (by straight-line distance, with its paused activation's AP left) or E3 (+2 more) can "
+        "claim it this End Phase (+10) (M2 and M5 cannot deny them all): swing 27 (you lose only 3 at your mastery)"
+    )
+    # measured with A above: the three add 728 characters to the full reply (6,610 against 5,882) and 404 to the
+    # update (2,265 against 1,861: the trait, unchanged, is not printed again); caps with about 150 characters of
+    # headroom, so a clause a few hundred characters longer goes red
+    GROWTH = {"full": 880, "update": 550}
+
+    def _replies(self, with_parts: bool) -> tuple[str, str]:
+        """The full reply and the update after it for b4p_s18 R5's M1 menu, with the three parts or without any."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import core as C  # noqa: PLC0415
+        import test_defeat_figures as T  # noqa: PLC0415
+
+        v, deck = T.case("b4p_s18_R5_M1")
+        u = T.unit(v, "M1")
+        # (the run-4 record's "this round and their next activations" reads "each of ..." in today's Lua text)
+        t = u["exposure"]["text"].replace(": this round and", ": each of this round and")
+        u["exposure"] = {"text": t + (self.A if with_parts else "")}
+        if with_parts:
+            # b4p_s5's real "only denier" trait (M3 there), on M1
+            v5, _ = T.case("b4p_s5_R4_M3")
+            lone = next(t for t in T.unit(v5, "M3")["traits"] if C.ONLY_DENIER.match(str(t)))
+            u["traits"] = [*list(u.get("traits") or []), "M1" + str(lone)[2:]]
+        th = C._lookup_module("threats")
+        real = th.unit_facts
+        kb = {"kind": "table", "card": "Momentum Weaver", "where": "Knockback 5", "text": "When it scores a hit, push."}
+        srcs = [dict(kb, unit=e) for e in ("E2", "E3", "E8")]
+
+        def facts(uid, d, view):
+            f = real(uid, d, view)
+            if f is not None and uid == "M1":
+                if with_parts:
+                    f = dict(f, facts=dict(f["facts"], forced={"now": srcs, "depends": []}))
+                else:
+                    f = dict(f, facts={k: x for k, x in f["facts"].items() if k not in ("no_roll", "forced")})
+            return f
+
+        with unittest.mock.patch.object(th, "unit_facts", facts):
+            c = T.core_for(v, deck)
+            full = c._render(T.menu(1, "M1", v["round"]), full=True)
+            # the next round, every unit's figures changed: the update carries the three again
+            v2 = copy.deepcopy(v)
+            v2["round"] = v["round"] + 1
+            for w in v2["units"]:
+                if isinstance(w.get("exposure"), dict):
+                    w["exposure"] = {"text": w["exposure"]["text"].replace("together kill", "together kill about")}
+            c.adapter.view_data = v2
+            upd = c._render(T.menu(2, "M1", v2["round"]), full=False, asked=True)
+        return full, upd
+
+    def test_a_b_and_c_together(self):
+        env = unittest.mock.patch.dict(os.environ, {})
+        env.start()
+        self.addCleanup(env.stop)
+        for k in ("AGENT_BRIDGE_LOOKUPS", "AGENT_BRIDGE_HINTS_OFF"):
+            os.environ.pop(k, None)
+        budget = json.loads(rf.BUDGET.read_text(encoding="utf-8"))["types"]["action_choose_action"]
+        full, upd = self._replies(True)
+        base_full, base_upd = self._replies(False)
+        import core as C  # noqa: PLC0415
+
+        for part in (self.A, C.NR_SAY, "; forced movement can take it off: E2 Knockback 5 (+2 more)"):
+            self.assertIn(part, full)
+            self.assertNotIn(part, base_full)
+        for part in (self.A, C.NR_SAY):
+            self.assertIn(part, upd)
+            self.assertNotIn(part, base_upd)
+        # (the trait did not change: the update does not print it again)
+        self.assertNotIn("; forced movement", upd)
+        self.assertLessEqual(len(full), budget["full"], f"full reply {len(full)} chars, budget {budget['full']}")
+        self.assertLessEqual(len(upd), budget["update"], f"update {len(upd)} chars, budget {budget['update']}")
+        grown = {"full": len(full) - len(base_full), "update": len(upd) - len(base_upd)}
+        for k, cap in self.GROWTH.items():
+            self.assertLessEqual(grown[k], cap, f"the three add {grown[k]} chars to the {k} reply, cap {cap}")
 
 
 if __name__ == "__main__":

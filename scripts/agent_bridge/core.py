@@ -537,6 +537,13 @@ STEPS_LINE = (
 )
 # round 14: the view's internal diff keys (never printed): stats, shape keys, per-husk / carrier / roster entries
 INTERNAL = ("s:", "k:", "hh:", "hk:", "cc:", "ck:", "ro:", "xp:", "sc:", "tr:")
+# S275: the no-roll tail of an EXPOSURE unit line (Core._no_roll_tails), the words that mark it, and its strip
+NR_TAIL = "; not in the kill %: "
+NR_SAY = "could finish it with no roll"
+NR_STRIP = re.compile(r"(; not in the kill %: |(?<=: no attack reaches it), but ).*$")
+NR_GONE = "no attack reaches it"
+# S275: an own unit's "only denier" trait (AB.sole_denier's text), which gets the forced-movement tail
+ONLY_DENIER = re.compile(r"^M\d+ is your only denier of ")
 # efficiency pass (v43 player2: EXPOSURE, HUSKS, CARRIERS, RACE DEFEATS, DECK END / CLOCK 8% of the replies at reaction
 # prompts): at these prompts inside the enemy's activation the board blocks below wait for the seat's next other
 # reply, which diffs them against what the seat last saw (AT STAKE, the alarms, RACE, the units and EVENTS stay)
@@ -2510,6 +2517,9 @@ class Core:
         self.orders = Orders()
         self.orders.quiet_risk = self._quiet_no_roll  # Griza run 4 (item 12)
         self._quiet_deck: tuple | None = None  # its own `deck enemy` read (the hints' _low_deck is left as it is)
+        self._deck_raised: tuple | None = None  # (public-state key, the exception) of a `deck enemy` query that raised
+        self._nr_said: dict = {}  # S275: uid -> (round, fact) of the no-roll tail last printed (Core._no_roll_tails)
+        self._nr_pending: dict = {}  # S275: uid -> (round, fact) of the tails in the last view's lines
         self.order_notes: list[str] = []
         self.trail = lambda fn, args, reply: None  # set by the session: the agent-facing record
         self.seat: str | None = None
@@ -2733,6 +2743,7 @@ class Core:
                 # far belong to the old link, and unit codes may have changed
                 self.cur = None
                 self.last = {}
+                self._nr_said = {}  # S275: the full view below carries the no-roll tails again
                 self.terrain_shown = False
                 self.reconnect_note = True
 
@@ -4074,6 +4085,13 @@ class Core:
                 L["u:" + u["id"]] = f"{u['id']} {stats} {pos}" + (" " + " ".join(flags) if flags else "")
                 L["s:" + u["id"]] = stats
             L["sc:" + u["id"]] = stats  # efficiency pass: the stats less the traits (a traits-only STATS line)
+            if u.get("traits") and u.get("mine"):
+                # S275: a lone denier the enemy can move by force (Core._forced_tail), said on its "only denier" trait
+                tr = [str(t) for t in u["traits"]]
+                for i, t in enumerate(tr):
+                    if ONLY_DENIER.match(t):
+                        tr[i] = t + self._forced_tail(u, v)
+                u = dict(u, traits=tr)
             if u.get("traits"):
                 L["u:" + u["id"]] += " (" + _join(u["traits"]) + ")"
                 L["s:" + u["id"]] = stats + " (" + _join(u["traits"]) + ")"
@@ -4083,10 +4101,21 @@ class Core:
         # round 17 (review14d M3 / M4, review14a J6, review14b: Epher "kills 0%" three times beside a summed 19.5 on 16
         # hp): each own unit's summed exposure as the Lua side words it, one line, shown when it changes
         xs = []
+        # S275: damage with no roll that could finish the Seeker or a carrier, beside the kill % (attacks only)
+        nrt = self._no_roll_tails(v)
+        said_x: dict = {}
         for u in v.get("units") or []:
             xt = self._exposure_text(u) if u.get("mine") or str(u.get("id", "")).startswith("M") else ""
+            tail = nrt.get(str(u.get("id")))
             if xt:
-                xs.append(xt if xt.startswith(str(u.get("id"))) else f"{u.get('id')}: {xt}")
+                xs.append(
+                    (xt if xt.startswith(str(u.get("id"))) else f"{u.get('id')}: {xt}") + (tail[0] if tail else "")
+                )
+            elif tail and tail[1] and not tail[2]:
+                xs.append(tail[0])
+            elif tail and tail[1]:
+                # said this round: not printed again, but its view key stays (no "no enemy reach now" for it)
+                said_x[str(u.get("id"))] = tail[0]
         # S189 (item 4d): beside the risk figures, the score when the seat is behind on mastery
         behind = ""
         mm, om = me.get("mastery"), op.get("mastery")
@@ -4097,6 +4126,8 @@ class Core:
             L["exposure"] = f"EXPOSURE (your units{behind}): " + " | ".join(xs)
             for t in xs:
                 L["xp:" + t.split(":", 1)[0].split()[0]] = t
+        for uid, t in said_x.items():
+            L["xp:" + uid] = t
         # S174 (anti-stall, the owner: "stating what it can gain, not just the risks"): beside the risks, what the
         # seat's units can gain this round (the Lua side's AB.gains: each unit alone, its best target) and the husks
         # it can claim or deny (the HUSKS facts); shown when it changes, never deferred (not a DEFER block)
@@ -4282,7 +4313,7 @@ class Core:
         diff base stays the last shown). Returns the names of those that changed (a DEFERRED line names them)."""
         out = []
         xk = [x for x in lines if x.startswith("xp:")]
-        if any(self.last.get(x) != lines[x] for x in xk) or any(
+        if any(self._xp_changed(self.last.get(x), lines[x]) for x in xk) or any(
             x.startswith("xp:") and x not in lines for x in self.last
         ):
             out.append("EXPOSURE")
@@ -4355,6 +4386,7 @@ class Core:
                 for k in lines
                 if not k.startswith(INTERNAL) and k != "roster"
             ]
+            self._nr_mark(lines[k] for k in lines if k.startswith("xp:"))
             self.roster_round = self.round_now
             if "deck_end" in lines:
                 hd, _, bd = lines["deck_end"].partition(": ")
@@ -4408,7 +4440,7 @@ class Core:
                 elif k == "exposure":
                     # round 17: only the units whose exposure changed
                     xk = [x for x in lines if x.startswith("xp:")]
-                    chk = [x for x in xk if self.last.get(x) != lines[x]]
+                    chk = [x for x in xk if self._xp_changed(self.last.get(x), lines[x])]
                     gone_x = [x[3:] for x in self.last if x.startswith("xp:") and x not in lines]
                     held_x = []
                     if active and not asked:
@@ -4419,6 +4451,7 @@ class Core:
                         chk = [x for x in chk if x == f"xp:{active}"]
                         hold.update(held_x)
                     ch = [lines[x] for x in chk]
+                    self._nr_mark(ch)
                     if ch or gone_x or held_x:
                         out.append(
                             "EXPOSURE (your units"
@@ -4777,7 +4810,19 @@ class Core:
         op = v.get("opp") or {}
         key = (v.get("round"), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
         if self._low_deck is None or self._low_deck[0] != key:
-            q = self.adapter.query("deck", name="enemy")
+            if self._quiet_deck is not None and self._quiet_deck[0] == key and self._quiet_deck[1].get("piles"):
+                # S275: the no-roll reads' own answer for the same public state (Core._no_roll_deck): not asked again
+                self._low_deck = self._quiet_deck
+                return self._low_deck[1]
+            if self._deck_raised is not None and self._deck_raised[0] == key:
+                # S275: the no-roll reads' query for this public state raised: not sent again, the hint fails as if
+                # its own query had raised
+                raise self._deck_raised[1]
+            try:
+                q = self.adapter.query("deck", name="enemy")
+            except Exception as e:  # noqa: BLE001 (remembered so Core._no_roll_deck does not send it again)
+                self._deck_raised = (key, e)
+                raise
             self._low_deck = (key, q if isinstance(q, dict) else {})
         return self._low_deck[1]
 
@@ -5119,9 +5164,46 @@ class Core:
         None. Read from the last view and the enemy's public piles (`deck enemy`, read here only after the cheap checks
         and kept apart from the hints' read, so every other line stays as it was). Whatever the lookups' switch says;
         it names no lookup."""
-        v = self.view_now
+        codes, parts = [], []
+        for u, named in self._no_roll_risks(self.view_now):
+            tag = ", ".join(t for k, t in (("seeker", "your Seeker"), ("carrier", "RELIC carrier")) if u.get(k))
+            codes.append(str(u.get("id")))
+            parts.append(
+                f"{u.get('id')} ({tag}, hp {_num(u.get('hp'))}) can be defeated this round by damage with no attack "
+                f"roll: {', '.join(n + (' ' + c if c else '') for n, c in named[:4])}"
+            )
+        return (tuple(codes), "; ".join(parts)) if codes else None
+
+    def _no_roll_deck(self, v: dict) -> dict:
+        """The enemy's public piles (`deck enemy`) for the reads that judge damage with no roll and forced movement
+        (the quiet-point wake, EXPOSURE's no-roll tail, the lone denier's forced-movement tail): the hints' read when it
+        is for the same public state, else this one's own (one query per round, enemy hand size, deck and discard
+        reuse; the hints' `_low_deck` is not touched). {} when the game is busy."""
+        op = v.get("opp") or {}
+        key = (v.get("round"), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
+        if self._low_deck is not None and self._low_deck[0] == key:
+            return self._low_deck[1]
+        if self._quiet_deck is None or self._quiet_deck[0] != key:
+            if self._deck_raised is not None and self._deck_raised[0] == key:
+                q = {}  # the hints' query for this public state raised: not sent again
+            else:
+                try:
+                    q = self.adapter.query("deck", name="enemy")
+                except Exception as e:  # noqa: BLE001 (a busy game: nothing judged)
+                    self._deck_raised = (key, e)
+                    q = {}
+            self._quiet_deck = (key, q if isinstance(q, dict) else {})
+        return self._quiet_deck[1]
+
+    def _no_roll_risks(self, v) -> list:
+        """Griza run 4 (item 12; S275): the seat's Seeker and relic carriers (alive at half health or less, not in a
+        Last Wail) that damage with no attack roll can defeat this round by the public facts (threats.unit_facts'
+        no_roll class: lethal sources with a known amount; Persist not ready): [(unit row, [(name, condition)])], the
+        sources nothing saves it from first. The condition (Core._nr_cond) is the save threats.py works out and the view
+        does not measure: an ally's absorb or area Resistance in range, Shielded refreshed; "" for none. The piles are
+        read (Core._no_roll_deck) only when such a unit stands, whatever the lookups' switch says."""
         if not isinstance(v, dict) or v.get("phase") != "action":
-            return None
+            return []
         own = [
             u
             for u in v.get("units") or []
@@ -5135,25 +5217,14 @@ class Core:
             and u["hp"] * 2 <= u["max_hp"]
         ]
         if not own:
-            return None
+            return []
         threats = _lookup_module("threats")
         if threats is None or not threats.data_ok():
-            return None
-        op = v.get("opp") or {}
-        key = (v.get("round"), op.get("hand_size"), op.get("deck"), op.get("discard_reuse"))
-        if self._low_deck is not None and self._low_deck[0] == key:
-            deck = self._low_deck[1]
-        else:
-            if self._quiet_deck is None or self._quiet_deck[0] != key:
-                try:
-                    q = self.adapter.query("deck", name="enemy")
-                except Exception:  # noqa: BLE001 (a busy game: nothing judged)
-                    q = {}
-                self._quiet_deck = (key, q if isinstance(q, dict) else {})
-            deck = self._quiet_deck[1]
+            return []
+        deck = self._no_roll_deck(v)
         if not deck.get("piles"):
-            return None
-        codes, parts = [], []
+            return []
+        out = []
         for u in own:
             f = threats.unit_facts(str(u.get("id")), deck, v)
             nr = ((f or {}).get("facts") or {}).get("no_roll")
@@ -5162,19 +5233,136 @@ class Core:
             srcs = [s for s in nr.get("lethal") or [] if s.get("amount") is not None]
             if not srcs:
                 continue
-            named = list(
-                dict.fromkeys(
-                    f"{s['card']} ({_num(s['effective'])})" if _number(s.get("effective")) else str(s["card"])
-                    for s in srcs
-                )
+            named: dict = {}
+            for s in sorted(srcs, key=lambda s: bool(self._nr_cond(s))):
+                n = f"{s['card']} ({_num(s['effective'])})" if _number(s.get("effective")) else str(s["card"])
+                named.setdefault(n, self._nr_cond(s))
+            out.append((u, list(named.items())))
+        return out
+
+    @staticmethod
+    def _nr_cond(s: dict) -> str:
+        """S275 (review finding 4): the save threats.unit_facts works out for a lethal no-roll source, in a few words:
+        "unless M5 stays within 1\"" (an ally's absorb: `saved_by`), "unless it stays within 1\" of M5" (an area
+        Resistance: `area_saves`), "unless its Shielded 2 holds" (`shield_only`), "(or another save)" when there are
+        more; "" when nothing saves it."""
+
+        def inch(r) -> str:
+            return re.sub(r"(\d+) inch(?:es)?", r'\1"', str(r))
+
+        sb, ar = list(s.get("saved_by") or []), list(s.get("area_saves") or [])
+        more = " (or another save)" if len(sb) + len(ar) > 1 else ""
+        if sb:
+            return f"unless {sb[0].get('unit')} stays within {inch(sb[0].get('range'))}{more}"
+        if ar:
+            return f"unless it stays within {inch(ar[0].get('range'))} of {ar[0].get('unit')}{more}"
+        if s.get("shield_only"):
+            return f"unless its Shielded {_num(s['shield_only'])} holds"
+        return ""
+
+    def _no_roll_tails(self, v: dict) -> dict:
+        """S275 (Griza run 4: "the shown kill chance counts attacks only"): per own unit at risk (Core._no_roll_risks),
+        the tail its EXPOSURE line gets: "; not in the kill %: Twin Flames (3) could finish it with no roll (+1 more)"
+        (one source named, the one nothing saves it from first, with its save's condition: "... with no roll unless M5
+        stays within 1\""; the rest counted), or for a unit no attack reaches, a whole entry "M1: no attack reaches it,
+        but Twin Flames (3) could finish it with no roll". Once per unit per round unless the fact changes
+        (`_nr_said`, set when the line is printed: Core._nr_mark). {uid: (text, is_entry, said)}: a said entry's
+        text is NR_GONE's "M1: no attack reaches it" (its view key stays, unchanged: Core._xp_changed), a said tail's
+        "" (nothing added)."""
+        out: dict = {}
+        self._nr_pending = {}
+        for u, named in self._no_roll_risks(v):
+            uid = str(u.get("id"))
+            name, cond = named[0]
+            fact = (
+                f"{name} could finish it with no roll"
+                + (f" {cond}" if cond else "")
+                + (f" (+{len(named) - 1} more)" if len(named) > 1 else "")
             )
-            tag = ", ".join(t for k, t in (("seeker", "your Seeker"), ("carrier", "RELIC carrier")) if u.get(k))
-            codes.append(str(u.get("id")))
-            parts.append(
-                f"{u.get('id')} ({tag}, hp {_num(u.get('hp'))}) can be defeated this round by damage with no attack "
-                f"roll: {', '.join(named[:4])}"
-            )
-        return (tuple(codes), "; ".join(parts)) if codes else None
+            key = (v.get("round"), fact)
+            self._nr_pending[uid] = key
+            said = self._nr_said.get(uid) == key
+            if self._exposure_text(u):
+                out[uid] = ("" if said else NR_TAIL + fact, False, said)
+            else:
+                out[uid] = (f"{uid}: {NR_GONE}" if said else f"{uid}: {NR_GONE}, but {fact}", True, said)
+        return out
+
+    def _nr_mark(self, texts) -> None:
+        """S275: the units whose no-roll tail was just printed (Core._no_roll_tails): said for this round and fact."""
+        for t in texts:
+            if isinstance(t, str) and NR_SAY in t:
+                uid = t.split(":", 1)[0].split()[0]
+                if uid in self._nr_pending:
+                    self._nr_said[uid] = self._nr_pending[uid]
+
+    @staticmethod
+    def _xp_changed(old, new) -> bool:
+        """An EXPOSURE unit line is printed again when it changed (its no-roll tail aside: Core._no_roll_tails adds it
+        only while it is unsaid, and then it counts as a change; a said tail's line, and a said "no attack reaches it"
+        entry, is the line as before)."""
+        if isinstance(new, str) and NR_SAY in new:
+            return True
+        return NR_STRIP.sub("", str(old)) != NR_STRIP.sub("", str(new)) if old is not None else True
+
+    def _forced_tail(self, u: dict, v: dict) -> str:
+        """S275 (Griza run 4, b4p_s24 / l4p_s19: Knockback took a lone denier off its husk): the tail of an own unit's
+        "only denier" trait (AB.sole_denier) when the enemy can move it by force this round, by threats.unit_facts'
+        forced class (its public reading: in play, its Legacy, its deck less what is seen; Heavy and an exhausted holder
+        judged there): "; forced movement can take it off: E4 Knockback 5" when a unit that pushes or pulls on a hit
+        can attack it this round (its EXPOSURE "this round" part names that enemy, a ranged attacker for a pull on a
+        ranged hit), else "may" for a source the view cannot place (a card it may hold, a position condition). One
+        source named, the rest counted; "" when none, or the enemy's piles cannot be read."""
+        threats = _lookup_module("threats")
+        if threats is None or not threats.data_ok():
+            return ""
+        deck = self._no_roll_deck(v)
+        if not deck.get("piles"):
+            return ""
+        f = threats.unit_facts(str(u.get("id")), deck, v)
+        fo = ((f or {}).get("facts") or {}).get("forced")
+        if not fo:
+            return ""
+        att = self._now_attack_kinds(u)
+        sure, maybe = [], []
+        for s in list(fo.get("now") or []) + list(fo.get("depends") or []):
+            m = re.search(r"\bscores a (ranged )?hit\b", str(s.get("text") or ""))
+            if m:
+                # a push or pull on a hit: only from a unit on the table that can attack it this round (a unit card
+                # still in its deck does not attack this round)
+                kinds = att.get(str(s.get("unit"))) if s.get("kind") == "table" else None
+                if kinds and (not m.group(1) or "ranged" in kinds):
+                    sure.append(s)
+                continue
+            maybe.append(s)
+
+        def name(s: dict) -> str:
+            if s.get("kind") == "table":
+                return f"{s.get('unit')} {s.get('where') if s.get('where') not in (None, 'text') else s.get('card')}"
+            return str(s.get("card"))
+
+        group = sure or maybe
+        if not group:
+            return ""
+        names = list(dict.fromkeys(name(s) for s in group))
+        return f"; forced movement {'can' if sure else 'may'} take it off: {names[0]}" + (
+            f" (+{len(names) - 1} more)" if len(names) > 1 else ""
+        )
+
+    @staticmethod
+    def _now_attack_kinds(u: dict) -> dict:
+        """The enemies the unit row's EXPOSURE says can attack it THIS round, with their attack words: {"E4":
+        {"melee"}} (the Lua text's "rest of this round: ..." or "each of this round and their next activations: ..."
+        part, up to its " = "); {} without one."""
+        ex = u.get("exposure")
+        t = ex.get("text") if isinstance(ex, dict) else ex
+        if not isinstance(t, str):
+            return {}
+        m = re.search(r"(?:rest of this round|each of this round and their next activations(?: there)?): ([^=]*) = ", t)
+        out: dict = {}
+        for code, kind in re.findall(r"\b(E\d+) (\S+) x\d+", m.group(1) if m else ""):
+            out.setdefault(code, set()).add(kind)
+        return out
 
     def _lookup_deck(self, v: dict, d: dict | None = None) -> dict:
         """The `deck enemy` answer the lookups read (Core._enemy_piles: one query per enemy public state and round),
@@ -10772,6 +10960,7 @@ class Core:
         v_full = str(detail).rstrip("!") == "full"
         if v_full:
             self.last = {}
+            self._nr_said = {}  # S275: a full view carries the no-roll tails again
             # round 15: the terrain never changes after setup: a full state lists it once a game ('state full!'
             # or 'state terrain' again)
             self.terrain_shown = bool(self.terrain_game and not force)

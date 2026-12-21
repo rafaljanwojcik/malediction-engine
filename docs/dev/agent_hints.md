@@ -219,6 +219,17 @@ either has nothing to see or is broken: `trigger_failures` tells which.
 - A relic carrier's loss in those words is floored at 0 ("you -3 (10, never below 0)"): `pact_line` floors both
   carriers' losses at the owner's mastery in the engine's order (the ally's defeat first, then the enemy's, which
   so loses at most its mastery plus what the ally's defeat gave it).
+- An own relic carrier's EXPOSURE text (`AB.husk_left`, no row field of its own) ends "and the husk it leaves: ..."
+  when its kill chance this round is 10% or more and the seat's side cannot stop every enemy that can claim that husk
+  at this End Phase (each claimer by its own unit); a claimer that could only walk there instead of attacking is
+  named with the kill chance then, and its claim alone adds no swing. A Last Wail's move, charge and give-up options
+  carry the same reading of their own point in their `text` ("its husk drops there: ...").
+- Facts core.py adds to existing lines from `threats.unit_facts` (the enemy's public piles, `deck enemy`; whatever
+  the lookups switch says): EXPOSURE's "; not in the kill %: <card> (N) could finish it with no roll" (with the save
+  that would stop it: `unless M5 stays within 1"`) for the Seeker and carriers at half health or less (once per unit
+  per round unless the fact changes; `Core._no_roll_tails`), and the "only denier" trait's "; forced movement can /
+  may take it off: <source>" (`Core._forced_tail`). They are not hints: no cap or registry entry, no `summary` count;
+  the LOW HEALTH hint stays as it is.
 
 ## Measured
 

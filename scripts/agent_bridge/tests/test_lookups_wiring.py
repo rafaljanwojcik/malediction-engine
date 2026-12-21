@@ -172,7 +172,11 @@ class TestSwitch(unittest.TestCase):
 
 
 class TestOff(unittest.TestCase):
-    """While off, every existing reply is byte-identical to today's."""
+    """While off, every existing reply is byte-identical to today's, but for the S275 defeat figures, which go on
+    whatever the switch says and have their own triggers (docs/dev/agent_bridge.md, "Defeat figures"): EXPOSURE's
+    no-roll tail (`deck enemy` read only while the seat's Seeker or a relic carrier stands at half health or less)
+    and the forced-movement tail of an own unit's "only denier" trait (`deck enemy` read only while such a trait is
+    on one of the seat's units). With neither, the reply is byte-identical and nothing is asked."""
 
     def setUp(self):
         self._env = mock.patch.dict(os.environ, {})
@@ -186,6 +190,9 @@ class TestOff(unittest.TestCase):
         v, deck = lethal_view()
         c = core_on(v, deck, lookups=False)
         c._view_lines(v)
+        # S275: the view's own no-roll read (Griza at half health: EXPOSURE's tail), whatever the switch says
+        n0 = len(c.adapter.queries)
+        self.assertEqual(c.adapter.queries[:n0], [("deck", {"name": "enemy"})])
         self.assertEqual(c.helper("threats"), OLD_THREATS)
         self.assertEqual(c.helper("threats", "M4"), OLD_THREATS)
         self.assertEqual(c.helper("threats", "E2"), OLD_THREATS)
@@ -194,13 +201,13 @@ class TestOff(unittest.TestCase):
             self.assertEqual(c.helper("combos"), OLD_COMBOS)
             self.assertEqual(c.helper("combos", "M4"), OLD_COMBOS)
         self.assertEqual(
-            [q for q in c.adapter.queries],
+            [q for q in c.adapter.queries[n0:]],
             [
-                ("threats", {"unit": "M2"}) if False else c.adapter.queries[0],
+                ("threats", {"unit": "M2"}) if False else c.adapter.queries[n0],
                 ("threats", {"unit": "M4"}),
                 ("threats", {"unit": "E2"}),
                 ("threats", {"unit": "DECK"}),
-                c.adapter.queries[4],
+                c.adapter.queries[n0 + 4],
                 ("combos", {"unit": "M4"}),
             ],
         )
@@ -303,11 +310,14 @@ class TestOn(unittest.TestCase):
         v, deck = lethal_view()
         c = core_on(v, deck)
         c._view_lines(v)
+        n0 = len(c.adapter.queries)  # S275: the view's own no-roll read (Griza at half health)
         self.assertEqual(c.helper("threats"), OLD_THREATS + "\n" + C.THREATS_DECK_TAIL)
         self.assertEqual(c.helper("threats", "E2"), OLD_THREATS)
         self.assertEqual(c.helper("combos", "M4"), OLD_COMBOS)
         self.assertEqual(
-            [q[0] for q in c.adapter.queries], ["threats", "threats", "combos"], "no `deck enemy` for the old forms"
+            [q[0] for q in c.adapter.queries[n0:]],
+            ["threats", "threats", "combos"],
+            "no `deck enemy` for the old forms",
         )
         ans = {"answered": 1, "refused": 0, "failed": 0}
         self.assertEqual(calls(c), {"threats": ans, "threats <enemy unit>": ans, "combos <unit>": ans})
@@ -558,6 +568,8 @@ class TestOn(unittest.TestCase):
         for u in v["units"]:
             if u["id"] == "M4":
                 u["carrier"] = False
+            if u["id"] == "M2":
+                u["hp"] = 8  # S275: above half health, so the view's own no-roll read (EXPOSURE's tail) asks nothing
         c = core_on(v, deck)
         c._view_lines(v)
         c._hint_lines(menu_of("M4"), v)

@@ -568,6 +568,8 @@ def sources(deck: dict | None, view: dict | None) -> dict:
                     "card": str(u.get("card")),
                     "kind": "table",
                     "unit": u.get("id"),
+                    # the text segment it comes from ("Knockback 5", an attachment's name, "text" for the card's own)
+                    "where": where,
                     "phrase": ph,
                     "text": text,
                     "exhausted": bool(u.get("exhausted")),
