@@ -234,3 +234,46 @@ What this run taught:
 Records: `scripts/cache/seeker_runs/griza/run4_manifest.json` (local): every game's folder, brief, server log,
 pilot transcript and report, the summaries with the call counts, the metrics, and the decision to extend,
 written before the new seeds were started.
+
+### Griza, run 5: the faults fixed and the defeat figures (2026-12-21)
+
+One arm, ten games (seeds 1 to 10), Griza against the Hard bot's Polinore on main `213e2e6`: the faults the
+recorded games showed are fixed (pull requests #151 and #152) and the view carries the defeat figures (#153; see
+`agent_bridge.md`, "Defeat figures"). Default settings, lookups off, run 4's brief text. Compared with run 4's
+stored baseline arm on the same seeds; the baseline was not played again, so day and pilot sessions differ, and a
+seed fixes the setup only. The manifest was written before the first game.
+
+| Metric (seeds 1 to 10, paired by seed) | Run 4 baseline | Run 5 | Difference (sd) |
+|---|---|---|---|
+| Wins | 3 of 10 | 3 of 10 | 0 |
+| Mean lead through the game | -3.5 | -0.6 | +2.9 (9.3) |
+| Own losses per round | 0.80 | 0.71 | -0.08 (0.26) |
+| Risky ends per round | 1.02 | 0.91 | -0.11 (0.32) |
+| Share of 80% kills taken | 0.89 | 0.48 | -0.41 (0.34) |
+| Share of reachable claims claimed | 0.58 | 0.86 | +0.28 (0.28) |
+| Own carriers lost | 0.8 | 0.9 | +0.1 (1.5) |
+| Enemy mastery from husk reclaims | 10 | 7 | -3 (11.6) |
+| Final margin | -10.0 | -13.4 | -3.4 (33.3) |
+
+**Reading.** No practical difference in results. The three risk metrics moved the expected way by about 0.3 of a
+standard deviation each, which ten games cannot tell from noise. The stop rule did not fire and the run was not
+extended. Two things did move by about one standard deviation, in opposite directions: more of the reachable claims
+were taken, and fewer of the kills shown at 80% or more were taken. The second may not be like for like (the new
+build showed 30 such kills against 22), but two pilots also wrote that the exposure stops and figures pushed them
+into a passive standoff against Polinore's ranged units.
+
+**The new lines in play.** All four reached the pilots: the husk clause 12 times in 3 games, the Last Wail husk
+texts 70 times in 5 games, the no-roll tail 18 times in all 10 games, the forced-movement tail 20 times in 3 games
+(a line repeated in a later reply is counted again). In seed 3 a carrier at 3 health and a 99% kill had no husk
+clause, and the enemy claimed its husk that End Phase; the cause has not been looked into.
+
+**What the pilots named** (reports in `pilot_reports/Pilot_n5p_seed_*.md`): no plan in the guide for an all-melee
+deck against a ranged one (three reports); the kill-plan total reads too high because it counts a unit's later
+attacks although it may die between them (three); Spirit Master needs the Spirit within 1 inch of the target and
+Reach does not count, said only after a refusal (three); Soul Sacrifice paying for a swift at no echo, and the
+Somber Surrender heal that sets off Essence Burst, are not in the guide as combo lines (two); the echo lines after
+Dilemma of Fate read "6 -> 3" and then "3 -> 3" (three).
+
+**Records.** `scripts/cache/seeker_runs/griza/run5_manifest.json` lists every game with its record, brief, server
+log, summary, pilot transcript and report; the mined metrics are in `metrics/run5/metrics.json`. All ten pilots ran
+on `claude-opus-5-5`.
