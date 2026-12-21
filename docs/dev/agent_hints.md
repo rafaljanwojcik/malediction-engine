@@ -153,7 +153,7 @@ design and are **not yet audited on a favourable matchup**.
 more melee attacks in rounds 2-3 in 3 of 3 wins and 0 of 7 losses; 5 of 7 losses pulled back more than 3" towards
 their corner in those rounds against 0 of 3 wins; over runs 3-5 (80 games) 5+ early attacks won 10 of 21 against 11 of
 59 otherwise (an association, not proof: falling back does not separate wins from losses outside run 5); units left at
-a shown kill chance of 80% or more died that round 22 of 47 times. Not yet measured as a hint: a ten-game test follows.
+a shown kill chance of 80% or more died that round 22 of 47 times. Measured in run 6 (ten games, seeds 1 to 10): the block reached every pilot twice a game, and the early play did not change (melee attacks in rounds 2 and 3: 3.5 a game against 3.3 in run 5; 3 wins of 10 in both). The association above did not repeat either: of the three games with five or more early attacks one was won, and the other two wins had 3 and 0. The hint has no measured effect; see `seeker_guides_framework.md`, run 6.
 Rules in its text: a move then an attack, 1 AP each (game_rules.md 6.1-6.3); a charge's reach 2x SPD + melee reach
 with line of sight at the declaration (6.4); tall terrain, units and husks block line of sight (8, 9.1; Pinpoint traces it through units); a ranged attack while engaged
 is legal and every engaged enemy may retaliate first, a move away provokes the same, a shift does not (6.2, 6.3, 6.5,
