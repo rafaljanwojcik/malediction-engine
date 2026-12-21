@@ -19,8 +19,10 @@ visualization: before and after, each seeker's best and worst matchups, with the
 matchups improved.
 **Next for the guides.** Griza's run 3 (hints) and run 4 (the `threats` and `combos` lookups, 25 games per arm
 against Polinore) both showed no practical difference in play; results and what the pilots' reports name as the
-causes of the losses are in the framework page. The lookups stay off unless switched on. What to build next is
-for the owner to decide.
+causes of the losses are in the framework page. The lookups stay off unless switched on. Next, agreed with the
+owner (2026-12-20): a ten-game test of the build with the faults from those games fixed and the defeat figures
+added (`docs/dev/agent_bridge.md`), against the stored Polinore baseline on the same seeds, extended to 25 only on
+a moderate gap.
 
 **Explore: the Hard opponent from ChatGPT, not only Claude.** Owner's request, 2026-12-12, for after the round of
 player-report fixes. To find out first: which ways the ChatGPT apps accept a tool server (the connector is a local

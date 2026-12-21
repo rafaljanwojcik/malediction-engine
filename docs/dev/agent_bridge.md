@@ -3565,3 +3565,113 @@ From the Griza run 4 triage (arms b4p / l4p). Tests: `tests/test_griza4_triage.p
   starts included"; an order's cast of the last copy says a cancel at its next prompt keeps the card and the order.
 - **`rules` without an apostrophe**: `rules Martyrs Vexillum` finds Martyr's Vexillum (a shell breaks on the
   apostrophe); `names_starting` ignores apostrophes too.
+
+## Defeat figures: the husk a defeat leaves, damage with no roll, forced movement on a lone denier (2026-12-20)
+
+From the Griza run 4 pilots' reports (`docs/dev/seeker_guides_framework.md`, "Griza, run 4"): dying carriers' husks
+claimed in the same End Phase, Twin Flames / Liastrum Discharge finishing a low carrier at range, Knockback taking a
+lone denier off its husk. Each is a fact on a line the reply already has, in its own figures. Tests:
+`tests/test_defeat_figures.py` (real states: the recorded views and the game side's own `deck enemy` answers of
+b4p_s18, b4p_s19, b4p_s10, b4p_s5, b4p_s24 and l4p_s19, in `tests/fixtures/defeat_figures_real.json.xz`); spec
+`spec/s275_view_defeat_figures_spec.lua` (A6 and A7: every unit of l4p_s21's view 236).
+
+- **The husk an own carrier's defeat leaves** (Lua `AB.husk_left`, `AB.husk_left_words`): who of the enemy can claim
+  it at this round's End Phase, read by the view's own end-phase claim reads on a stand-in husk at the carrier's
+  point, with the carrier taken off the board (its base and engagements gone, as after its removal): each enemy's
+  `AB.husk_reach` (Endgame.can_claim_relic now, or its moves left along a legal path to claim range), then
+  `AB.husk_deny` on those claimers (the carrier's side standing within 1" or engaging them).
+  - Relic carriers only: a defeated Seeker that carries no relic leaves nothing to claim (the engine spawns a husk
+    only for a relic: `Combat.lose_relic_on_defeat` calls `Endgame.spawn_husk` when the unit carries one; a Seeker
+    returns to its Seeker zone).
+  - A claim is denied only when the carrier's side can stop EVERY claimer, each by its own unit (`AB.deny_options`:
+    a unit makes one of its `husk_deny` entries; a charge or a move-and-engage, the "one of these" entries, stops one
+    claimer; standing within 1" of the husk stops them all). Else every claimer is named: `E1 or E2 can claim it this
+    End Phase (+10) (M3 cannot deny them all)`. A denied claim reads `... unless M4 denies it` (one unit is enough;
+    several that each could are joined by "or") or `... unless M3 and M4 deny them` (it takes both). A unit engaged
+    with several claimers now holds them all, and one more with a charge or a move-and-engage that keeps those
+    engagements where it lands (the engine's Engagement at the landing; spec A7b). The search is exact and bounded: a
+    branch whose units left cannot stop as many claimers as are left is dropped, and past `AB.HUSK_COVER_CAP` (2,000)
+    steps it stops and the words say `(M2 and M3 may not deny them all)` (spec A12).
+  - On EXPOSURE, the kill figure's attackers spend their AP on it (its plan uses the AP left, as the kill % assumes:
+    "if every listed enemy spends these attacks on it"): such an enemy claims only from where its attacks leave it
+    (its point, or the plan's landing after a move or a charge; the deny read takes it there). One the kill does not
+    need (the others' attacks alone kill at 10% or more) may walk there instead, named with the others' kill chance
+    alone: `E1 (instead of attacking: the kill is then 36%)`. A ranged attacker that needs both shots from 10" away is
+    not named (spec A8: Farsight Ambusher).
+  - An enemy whose activation a Last Wail paused counts by its AP left at its speed, a straight-line bound the words
+    say: `E1 (by straight-line distance, with its paused activation's AP left)`.
+  - Everything is put back, and an abort is covered: in TTS a CLR exception can unwind past the read's pcall, so the
+    read records what it writes first (`AB._husk_probe`: the stand-in husk in `State.husks`, the carrier it takes off
+    the board, the memos it replaces; the attackers it puts at their landings are probe points) and every entry
+    point's `AB.probe_recover` puts them back (the stand-in cannot live outside `State.husks`: `Endgame.can_claim_relic`
+    reads it there).
+  - EXPOSURE's `its defeat:` ends `, and the husk it leaves: E2 can claim it this End Phase (+10): swing 25` (swing:
+    the worth, the owner's -10 floored at its mastery, the claims its defeat opens, the husk's
+    `Config.RELIC_CLAIM_MASTERY_BONUS`; a floored loss is said, `swing 15 (you lose only 3 at your mastery)`, so the
+    swing adds up from the printed terms) when all of these hold: the unit is a relic carrier, the line is its
+    standing one (not a planned point), its kill chance this round is `AB.EXPOSURE_STOP_KILL` (10%) or more, and the
+    claim is open (above). The swing is said only when the claim is open without any claimer that walks instead of
+    attacking (it then goes with the kill % as printed); a claim open only through such claimers ends at `(+10)`, with
+    the lower kill chance in their words (spec A11: two Farsight Ambushers, 99% together, 36% each alone). A Spirit whose defeat opens a Last Wail (`AB.wail_on_defeat`, the engine's own condition:
+    the owner's Last Wail handler or Legacy skill, a Spirit subtype or Umberland Lantern's `spirit_type`, no offer made
+    for the defeat under way, no other Last Wail live) reads `the husk it leaves where it stands (its Last Wail may
+    move it first)`. The row carries the text only (no row field). A claim the seat can still deny, and a defeat at
+    under 10%, are left out: with them the clause was on most carrier activations of the run-4 games (see Measured
+    below).
+- **A relic carrier's Last Wail**: at the offer, the use option's text says a move, charge or shift moves where its
+  husk drops, and the decline's says who can claim it where it stands; at the Last Wail action menu the INFO line says
+  the husk drops where the action leaves it, and each move and charge option (its own point) and `end the grant`
+  carry `its husk drops there: E3 can claim it this End Phase (+10)` (the same readings and words as above),
+  `... unless M2 denies it`, or `no enemy reaches its claim range this round by its moves now` (with a public effect
+  that would get one there: `E5 with Liastrum Stride`). Never "safe": a card the view cannot see may still get an
+  enemy there.
+- **Damage with no roll beside the kill %** (core.py `_no_roll_tails`, on the quiet-point wake's read
+  `_no_roll_risks`, both `threats.unit_facts`' no_roll class): for the seat's Seeker and relic carriers at half health
+  or less, not in a Last Wail, with a lethal source of known amount (the enemy's echo covers it, the unit's defences
+  and the card's limits do not stop it, Persist not ready), the unit's EXPOSURE line ends `; not in the kill %: Twin
+  Flames (3) could finish it with no roll (+1 more)` (one source named, the rest counted); a unit no attack reaches
+  gets its own entry, `M1: no attack reaches it, but Twin Flames (3) could finish it with no roll`.
+  - The saves threats.py works out and the view does not measure are stated (`Core._nr_cond`): an ally's absorb
+    (`saved_by`) `... with no roll unless M5 stays within 1"`, an area Resistance (`area_saves`) `unless it stays
+    within 1" of M2`, Shielded (`shield_only`) `unless its Shielded 2 holds`, `(or another save)` when there are more.
+    A source nothing saves it from is named first. The quiet-point wake names its sources the same way.
+  - Once per unit per round unless the fact changes (`_nr_said`, set when the line is printed; the line printed again
+    without it reads as unchanged, and a said "no attack reaches it" entry keeps its view key, so it is no "no enemy
+    reach now" and no DEFERRED). A full view (`state full`) and a reconnect's full view carry the tails again.
+  - On whatever the lookups switch says (public information either arm can ask for). Its trigger: `deck enemy` is
+    read only while such a unit stands at half health or less, once per round and enemy public state, and the hints'
+    and the lookups' read (`_enemy_piles`) reuses that answer, so a reply asks once. Not to be confused with the LOW
+    HEALTH hint, which says only that the enemy still has such cards (no health or defence judged, inside the hints'
+    round caps).
+- **Forced movement on a lone denier** (core.py `_forced_tail`): an own unit's `only denier` trait (`AB.sole_denier`)
+  ends `; forced movement can take it off: E4 Knockback 5` when an enemy unit that pushes or pulls on a hit can attack
+  it this round (its EXPOSURE line's "this round" part names that enemy; a ranged attacker for a pull on a ranged hit),
+  else `; forced movement may take it off: Amblis Transposition` for a source the view cannot place (a card the enemy
+  may play, a position condition). From `threats.unit_facts`' forced class (in play, its Legacy, its deck less what is
+  seen and its discard reuse; Heavy and an exhausted holder judged there); a unit card still in its deck is not counted
+  (it does not attack this round). Nothing without the enemy's piles. `threats.sources` table entries carry `where`
+  (the segment: "Knockback 5") for the name. Its own trigger, apart from the no-roll one: `deck enemy` is read when
+  one of the seat's units carries an "only denier" trait in the view (the same one answer per round and public state),
+  whatever the units' health and the lookups switch.
+- **Byte-identical**: with no own Seeker or carrier at half health or less and no own "only denier" trait, the reply
+  is byte-identical and nothing is asked (`test_c_has_its_own_trigger`, `test_nothing_at_risk_is_byte_identical...`).
+- **Reply size**: a menu carrying the husk clause in its longest form, the no-roll tail and the forced-movement tail
+  at once stays inside the `action_choose_action` budget (`test_reply_budget.TestDefeatFiguresBudget`: 6,610 of
+  13,835 characters full, 2,265 of 12,854 for the update), and the three add at most 880 characters to the full
+  reply and 550 to the update against the same reply without them (measured 728 and 404), so a clause that grows by
+  a few hundred characters goes red.
+- **Measured** on the 50 run-4 games (b4p / l4p, 1,017 own activations): the stored views and `deck enemy` answers
+  replayed through the new core.py (the no-roll and forced-movement tails), and the console games replayed
+  deterministically with the new view on the run's own engine (the husk words; all 9,476 answers of the 50 replays
+  matched the recorded games). The husk clause on EXPOSURE: 72 prints in 20 games (1.4 a game, at most 12 in one),
+  where the first draft, which also named claims the seat could still deny and defeats under 10%, printed 1,036
+  (about one per own activation: noise, so tightened to the open claim at 10% or more this round). The Last Wail
+  texts: on 85 of the 183 Last Wail offers and action menus (the carriers'). The no-roll tail: 42 prints in 25 games
+  (0.8 a game, at most 4), 10 of them the "no attack reaches it" entry. The forced-movement tail: 64 prints in 22
+  games (1.3 a game), 40 "can" (a Knockback or Pull holder that can attack the denier) and 24 "may" (Amblis
+  Transposition); counting a unit card still in the enemy's deck added 16 prints and was dropped. The view's cost:
+  three games replayed with and without these additions took the same CPU (135.6 / 134.8 s, 70.5 / 69.9 s, 94.1 /
+  94.2 s). These figures predate the review's two fix rounds (the matching of deniers to claimers, the attackers' AP,
+  the stated saves, the said entry kept; then the kill chance of a claimer that walks instead and the swing only
+  beside a claim that goes with the printed kill %, a present engagement with one more charge, the bounded search):
+  not measured again.

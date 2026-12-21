@@ -335,7 +335,9 @@ class TestRoundCard(On):
             t = c.wait_for_turn(1) + c.state("full")
         self.assertNotIn("STRATEGY", t)
         self.assertNotIn(STRATEGY_NOTE, t)
-        self.assertEqual(c.adapter.queries, [], "no enemy-deck query either")
+        # the hints ask nothing; the one read left is S275's no-roll and forced-movement facts, which are on whatever
+        # the switches say (this view holds a unit at half health or less) and ask once for the public state
+        self.assertEqual(c.adapter.queries, [("deck", {"name": "enemy"})], "no hint asks for the enemy deck")
         # and the very reply a seat whose Seeker has no entry reads
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0", "AGENT_BRIDGE_HINTS_OFF": "general"}):
             v2 = self._all_triggers_view()

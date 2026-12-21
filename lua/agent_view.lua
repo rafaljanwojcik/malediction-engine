@@ -188,6 +188,10 @@ do
     -- restore writes `old` back, so a record whose unit no longer stands on one of its trial tables is settled.
     -- Each entry point (AV.rows, AV.view, AV.payload, AV.query) first puts back what an aborted probe left.
     AB._probes = {}
+    -- S275: AB.husk_left's record (the stand-in husk it writes into State.husks, the carrier it takes off the board,
+    -- the memos it replaces), set before its first write and cleared after its restore; AB.probe_recover settles one
+    -- an abort left
+    AB._husk_probe = nil
 
     ---Put unit table `u` on trial point `pos` (recorded first, see above).
     local function probe_put(u, pos)
@@ -391,6 +395,19 @@ do
         if type(AB._act_probe) == "table" then
             State.current_activation, State.current_phase = AB._act_probe.act, AB._act_probe.phase
             AB._act_probe = nil
+            n = n + 1
+        end
+        -- S275: AB.husk_left cut short between its writes and its restore: the stand-in husk out of State.husks, the
+        -- carrier it took off the board (position nil) back where it stood, the memos it replaced put back
+        local hp = AB._husk_probe
+        if type(hp) == "table" then
+            State.husks = State.husks or {}
+            State.husks[hp.hid] = hp.had
+            if hp.u.position == nil then
+                hp.u.position = hp.old
+            end
+            AB._rc, AB._ap_memo = hp.rc, hp.memo
+            AB._husk_probe = nil
             n = n + 1
         end
         for u, r in pairs(AB._probes) do
@@ -4979,6 +4996,9 @@ do
     ---Strings "E5 (charge on M3)", sorted by id.
     -- S272: per AB.husk_deny list, which claimers each entry stops (nil: every claim; false: an "unopposed" note)
     local deny_stops = setmetatable({}, { __mode = "k" })
+    -- fix round 2: per AB.husk_deny list, an entry's claimers together with the unit's present engagements, where
+    -- its action keeps them (AB.deny_options reads it; the entry's words and deny_stops are unchanged)
+    local deny_combos = setmetatable({}, { __mode = "k" })
     function AB.husk_deny(hid, claimers)
         local h = State.husks and State.husks[hid]
         if not (h and h.position and claimers and #claimers > 0) then
@@ -5012,6 +5032,7 @@ do
         end
         local stopped = {}
         local stops = {}
+        local combos = {}
         local function entry(text, which)
             out[#out + 1] = text
             stops[#out] = which
@@ -5102,7 +5123,7 @@ do
             if #now_eng < #live and #now_eng + ((#by_act > 0) and 1 or 0) >= #live then
                 for _, b in ipairs(by_act) do
                     local keep, left = keeps_now(b)
-                    b.leaves = left
+                    b.leaves, b.kept = left, keep
                     if keep and not act_all then
                         act_all = b
                     end
@@ -5169,6 +5190,21 @@ do
                             .. ((#by_act > 1) and ", one of these" or "")
                             .. (b.leaves and ("; it leaves " .. b.leaves .. " doing so") or "")
                     )
+                    -- fix round 2 (figures_verify2 finding 2): an action that keeps the engagements it has now (the
+                    -- unit at the plan's landing, Engagement) holds those claimers AND this one: for AB.deny_options
+                    -- only (the entry's words and stops are as before)
+                    if #now_eng > 0 then
+                        if b.kept == nil then
+                            b.kept = keeps_now(b)
+                        end
+                        if b.kept then
+                            local set = { [b.cid] = true }
+                            for _, cid in ipairs(now_eng) do
+                                set[cid] = true
+                            end
+                            combos[#out] = set
+                        end
+                    end
                 end
             end
         end
@@ -5180,6 +5216,7 @@ do
             end
         end
         deny_stops[out] = stops
+        deny_combos[out] = combos
         return out
     end
 
@@ -5224,6 +5261,34 @@ do
             end
         end
         return (#out > 0) and out or nil
+    end
+
+    ---S275 (review of S275 A, finding 2): AB.husk_deny's list `dn` as each denier's choices, for a matching: per own
+    ---unit (its code, in list order) the entries it can make, each { all = true } (it stops every claim there: within
+    ---1" of the husk, or engaged with every claimer) or { set = {claimer uid = true} } (only those claims: its present
+    ---engagements, or ONE charge / move-and-engage, the "one of these" entries; fix round 2: such an action that keeps
+    ---the unit's present engagements, by the engine's Engagement at its landing, holds those claimers too). A unit
+    ---makes one of its entries. The "unopposed" notes are left out. { units = {codes}, by = {code = {entries}} }; nil
+    ---for a list without its stops.
+    function AB.deny_options(dn)
+        local stops = type(dn) == "table" and deny_stops[dn] or nil
+        if not stops then
+            return nil
+        end
+        local combos = deny_combos[dn] or {}
+        local out = { units = {}, by = {} }
+        for i, txt in ipairs(dn) do
+            local s = stops[i]
+            local code = tostring(txt):match("^([ME]%d+)")
+            if s ~= false and code then
+                if not out.by[code] then
+                    out.by[code] = {}
+                    out.units[#out.units + 1] = code
+                end
+                table.insert(out.by[code], (s == nil) and { all = true } or { set = combos[i] or s })
+            end
+        end
+        return out
     end
 
     ---Round 12c (review9b N2): a claimer `cid` already in claim range of husk `hid` that the claim check refuses now
@@ -11849,6 +11914,11 @@ do
         elseif ctx.max_inches then
             parts[#parts + 1] = "a move of at most " .. tostring(ctx.max_inches) .. '"'
         end
+        -- S275 (Griza run 4): a relic carrier's husk drops where its Last Wail action leaves it
+        if carrier(u) and AB.last_wail_of(uid) then
+            parts[#parts + 1] = "a RELIC carrier: its husk drops where this action leaves it (a move, charge or shift "
+                .. "moves it; each move and charge option says who can claim it there)"
+        end
         if d.type ~= "action_granted_move" and type(ctx.targets) == "table" and #ctx.targets == 0 then
             local best, bd = nil, nil
             for eid, e in pairs(State.units or {}) do
@@ -12029,7 +12099,34 @@ do
         -- both, and 'end' as before: the label still starts with "end")
         local give_label = (give_up == "end_granted") and "end the grant (end_granted)" or give_up
         out[#out + 1] = { kind = give_up, label = give_label, send = give_up }
+        AB.wail_husk_texts(uid, out)
         return out
+    end
+
+    ---S275 (Griza run 4, b4p_s3 / b4p_s5 / l4p_s3: a dying carrier's Last Wail charge put its husk beside an enemy that
+    ---claimed it): in a relic carrier's Last Wail action, the husk drops where the action leaves it. Each move and
+    ---charge option (its point) and the give-up option (where it stands) get the claim reading of a husk there
+    ---(AB.husk_left, AB.husk_left_words with `full`) as their text, after any text they have.
+    function AB.wail_husk_texts(uid, opts)
+        local u = uid and State.units[uid]
+        if not (u and carrier(u) and AB.last_wail_of(uid)) then
+            return
+        end
+        for _, o in ipairs(opts) do
+            local px, pz, head = nil, nil, nil
+            if (o.kind == "move" or o.kind == "charge") and o.x and o.z then
+                px, pz, head = o.x, o.z, "its husk drops there: "
+            elseif o.kind == "end_granted" or o.kind == "decline" then
+                head = "its husk drops where it stands: "
+            end
+            if head then
+                local okh, hl = pcall(AB.husk_left, uid, px, pz)
+                local hw = okh and AB.husk_left_words(hl, true) or nil
+                if hw then
+                    o.text = (o.text and (o.text .. "; ") or "") .. head .. hw
+                end
+            end
+        end
     end
     FULL.action_granted_ap_choose = granted_options
     FULL.action_granted_choose = granted_options
@@ -21122,7 +21219,7 @@ do
     FULL.last_wail = function(d)
         local ctx = d.context or {}
         local ap = tostring(ctx.ap or 2)
-        return {
+        local out = {
             {
                 kind = "legacy",
                 label = "last_wail: one action of up to " .. ap .. " AP, then it is removed",
@@ -21130,6 +21227,15 @@ do
             },
             { kind = "decline", label = "decline (it is removed now)", send = { last_wail = false } },
         }
+        -- S275: a relic carrier's husk drops where its Last Wail action leaves it (the decline: where it stands)
+        local uid = ctx.unit_id or d.unit_id
+        local u = uid and State.units[uid]
+        if u and carrier(u) then
+            out[1].text = "a RELIC carrier: a move, charge or shift in it moves where its husk drops (each move and "
+                .. "charge option then says who can claim it there)"
+            AB.wail_husk_texts(uid, out)
+        end
+        return out
     end
     AB.CHOICE_INFO.last_wail = function(item, _d, ctx)
         local uid = ctx.unit_id
@@ -29334,6 +29440,406 @@ do
         )
     end
 
+    ---S275 (Griza run 4: a dying carrier's Last Wail moved its husk next to an enemy, b4p_s3, b4p_s5, l4p_s3): does
+    ---the defeat of `uid` open a Last Wail action first? The engine's own condition (effects/legacies.lua
+    ---_register_last_wail / _last_wail_spirit): the true owner's Last Wail handler is registered (or its Legacy
+    ---carries the skill: a mirror has no handlers), the unit is a Spirit (its card's subtype, or Umberland Lantern's
+    ---`spirit_type`), no offer was made for the defeat under way, and no other Last Wail action is live.
+    function AB.wail_on_defeat(uid)
+        local u = uid and State.units[uid]
+        if not u then
+            return false
+        end
+        local owner = u._entrapped_true_owner or u.owner
+        local by_src = Events and Events._handlers_by_source or {}
+        if not (by_src["legacy:last_wail:" .. tostring(owner)] or AB.has_legacy(owner, "Last Wail")) then
+            return false
+        end
+        local oks, sp = pcall(EffectRegistry.card_has_subtype, u.card_name, "Spirit")
+        if not ((oks and sp) or u.spirit_type) then
+            return false
+        end
+        return not (u._last_wail_offered or (Legacies and Legacies._last_wail_active))
+    end
+
+    ---S275 (Griza run 4: "a carrier's defeat anywhere leaves a husk the enemy can claim in the same End Phase"): who
+    ---can claim the husk relic carrier `uid` leaves at (x, z) (default where it stands) at this round's End Phase,
+    ---read by the view's own end-phase claim reads on a stand-in husk there: the carrier taken off the board (its
+    ---base and its engagements gone, as after its removal), each enemy unit's AB.husk_reach (Endgame.can_claim_relic
+    ---now, or its moves left along a legal path to claim range), then AB.husk_deny on those claimers (the carrier's
+    ---side standing within 1" or engaging them).
+    ---  * `spent` (AB.exposure: the kill figure's attackers, uid -> { plan, spare }): an attacker's plan spends its AP
+    ---    (AB.attacks_n), so as the kill % assumes ("if every listed enemy spends these attacks on it") it claims only
+    ---    if it stands in claim range where its attacks leave it (its point, or the plan's landing after a move or a
+    ---    charge; the deny read takes it there). One the kill does not need (`spare`: the others' attacks alone kill
+    ---    at AB.EXPOSURE_STOP_KILL or more, `kill`) may instead walk there by its moves: `instead`, with that chance
+    ---    (`instead_kill`); `sure` when the claim is open without any of those (it goes with the kill % as printed).
+    ---  * An enemy whose activation a Last Wail paused (Actions._saved_activation) and that is not in claim range is
+    ---    counted when its AP left at its speed covers the distance (a straight-line bound: `paused`).
+    ---  * A claim is stopped only when the carrier's side can stop EVERY claimer, each by its own unit (one unit makes
+    ---    one of its AB.deny_options entries: a "one of these" charge stops one claimer). Not so: every claimer is
+    ---    `open`, and `short` names the units that could stop some of them. A unit's present engagements and one more
+    ---    action that keeps them count together (AB.deny_options). The search is bounded: a count prunes it, and past
+    ---    AB.HUSK_COVER_CAP steps it stops unanswered (`unsure`: open, "may not deny them all").
+    ---Everything is put back (an abort's leftovers: AB._husk_probe, settled by AB.probe_recover). nil for a unit that is
+    ---no carrier; else { x, z, open = {codes}, held = {codes the carrier's side can all stop}, deniers = {codes},
+    ---jointly (the deniers are needed together), short = {codes}, with = {"E5 with Liastrum Stride"} (a public effect
+    ---that would get one there), paused = {codes}, instead = {codes}, instead_kill = {code = chance}, sure, unsure }.
+    AB.HUSK_COVER_CAP = 2000
+    function AB.husk_left(uid, x, z, spent)
+        local u = State.units[uid]
+        if not (u and u.position and carrier(u)) then
+            return nil
+        end
+        local px, pz = xz(u.position)
+        x, z = tonumber(x) or px, tonumber(z) or pz
+        local hid = "husk_av_probe"
+        local guid = nil
+        local hk = {}
+        for k in pairs(State.husks or {}) do
+            hk[#hk + 1] = k
+        end
+        table.sort(hk)
+        for _, k in ipairs(hk) do
+            local h = State.husks[k]
+            if type(h.guid) == "string" and h.guid ~= "" then
+                -- a husk standee's guid for the stand-in's base (Endgame.husk_radius), as AB.carrier_spot reads it
+                guid = h.guid
+            end
+        end
+        local old = u.position
+        State.husks = State.husks or {}
+        local had = State.husks[hid]
+        local rc0, memo0 = AB._rc, AB._ap_memo
+        local res = {
+            x = r1(x),
+            z = r1(z),
+            open = {},
+            held = {},
+            deniers = {},
+            short = {},
+            with = {},
+            paused = {},
+            instead = {},
+            instead_kill = {},
+        }
+        AB._husk_probe = { hid = hid, had = had, u = u, old = old, rc = rc0, memo = memo0 }
+        local ok, err = pcall(function()
+            local y = old[2] or old.y or 1.1
+            State.husks[hid] = { guid = guid, position = { x, y, z }, active = true }
+            u.position = nil
+            AB._rc, AB._ap_memo = {}, nil
+            reengage()
+            local h = State.husks[hid]
+            local okr, hr = pcall(Endgame.husk_radius, h)
+            hr = (okr and tonumber(hr)) or 0.4
+            local range = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+            local claimers = {}
+            local moved = {} -- the kill figure's attackers that move to attack: denied (or not) where they land
+            local walks = {} -- the kill figure's attackers that claim only by walking instead of attacking
+            local sv = Actions and Actions._saved_activation
+            for _, eid in ipairs(all_ids_sorted()) do
+                local e = State.units[eid]
+                local sp = type(spent) == "table" and spent[eid] or nil
+                local plan = sp and sp.plan or nil
+                if e.owner ~= u.owner and not AB.last_wail_of(eid) then
+                    local landed = false
+                    if plan then
+                        -- the kill figure's attacker: its plan spends its AP (AB.attacks_n), so from where its attacks
+                        -- leave it, in claim range there
+                        local sx, sz = xz(e.position)
+                        if plan.via ~= "now" and plan.x and plan.z then
+                            sx, sz = plan.x, plan.z
+                        end
+                        local d = (inches({ sx, y, sz }, h.position) or 99) - radius(e) - hr
+                        if sx and not AB.claim_barrier(eid) and d <= range then
+                            landed = true
+                            claimers[#claimers + 1] = eid
+                            if plan.via ~= "now" and plan.x and plan.z then
+                                moved[#moved + 1] = { e = e, old = e.position, at = { sx, y, sz } }
+                            end
+                        end
+                    end
+                    if not landed and (not plan or sp.spare) then
+                        -- (an attacker the kill does not need: by its moves, instead of attacking)
+                        local hz = AB.husk_reach(eid, hid)
+                        if hz and (hz.now or hz.could) then
+                            claimers[#claimers + 1] = eid
+                            if plan then
+                                res.instead[#res.instead + 1] = AB.code(eid)
+                                walks[eid] = true
+                                -- the kill chance with this one walking (the others' attacks alone: AB.exposure)
+                                res.instead_kill[AB.code(eid)] = tonumber(sp.kill)
+                            end
+                        elseif not plan and hz and not hz.never and type(sv) == "table" and sv.unit_id == eid then
+                            local ap = math.floor(tonumber(sv.ap_remaining or sv.ap) or 0)
+                            if ap > 0 and (tonumber(hz.rim) or 99) <= ap * spd_of(eid) + range then
+                                claimers[#claimers + 1] = eid
+                                res.paused[#res.paused + 1] = AB.code(eid)
+                            end
+                        elseif not plan and hz and hz.with then
+                            res.with[#res.with + 1] = AB.code(eid) .. " with " .. table.concat(hz.with, " or ")
+                        end
+                    end
+                end
+            end
+            if #claimers == 0 then
+                return
+            end
+            -- (each put at its landing for the check and put back; a probe point, so AB.probe_recover settles an abort)
+            for _, mv in ipairs(moved) do
+                probe_put(mv.e, mv.at)
+            end
+            if #moved > 0 then
+                reengage()
+            end
+            local okd, dn = pcall(AB.husk_deny, hid, claimers)
+            for _, mv in ipairs(moved) do
+                mv.e.position = mv.old
+            end
+            if #moved > 0 then
+                reengage()
+            end
+            if not okd then
+                error(dn, 0)
+            end
+            local opts = AB.deny_options(dn) or { units = {}, by = {} }
+            local function covers(o, cid)
+                return o.all or o.set[cid] == true
+            end
+            local cap = tonumber(AB.HUSK_COVER_CAP) or 2000
+            -- the reading of a claim by the claimers `list`: { open, held, deniers, short, jointly, unsure }
+            local function judge(list)
+                local r = { open = {}, held = {}, deniers = {}, short = {} }
+                -- who can stop each claimer at all
+                local stoppers = {}
+                for _, cid in ipairs(list) do
+                    stoppers[cid] = {}
+                    for _, un in ipairs(opts.units) do
+                        for _, o in ipairs(opts.by[un]) do
+                            if covers(o, cid) and stoppers[cid][#stoppers[cid]] ~= un then
+                                stoppers[cid][#stoppers[cid] + 1] = un
+                            end
+                        end
+                    end
+                end
+                -- a cover of every claimer by distinct units, each making one of its entries (first found, in
+                -- order). Bounded (fix round 2): a branch whose unused units cannot stop as many claimers as are left
+                -- is dropped (a count, never a wrong "no"), and past AB.HUSK_COVER_CAP steps the search stops with
+                -- no answer (`unsure`: the words then say "may not")
+                local steps, capped = 0, false
+                local function cover(used, covered)
+                    if capped then
+                        return nil
+                    end
+                    steps = steps + 1
+                    if steps > cap then
+                        capped = true
+                        return nil
+                    end
+                    local c, need = nil, 0
+                    for _, cid in ipairs(list) do
+                        if not covered[cid] then
+                            c = c or cid
+                            need = need + 1
+                        end
+                    end
+                    if not c then
+                        return {}
+                    end
+                    local can = 0
+                    for _, un in ipairs(opts.units) do
+                        if not used[un] then
+                            local best = 0
+                            for _, o in ipairs(opts.by[un]) do
+                                local n = 0
+                                for _, cid in ipairs(list) do
+                                    if not covered[cid] and covers(o, cid) then
+                                        n = n + 1
+                                    end
+                                end
+                                best = math.max(best, n)
+                            end
+                            can = can + best
+                        end
+                    end
+                    if can < need then
+                        return nil
+                    end
+                    for _, un in ipairs(opts.units) do
+                        if not used[un] then
+                            for _, o in ipairs(opts.by[un]) do
+                                if covers(o, c) then
+                                    local added = {}
+                                    for _, cid in ipairs(list) do
+                                        if not covered[cid] and covers(o, cid) then
+                                            covered[cid] = true
+                                            added[#added + 1] = cid
+                                        end
+                                    end
+                                    used[un] = true
+                                    local got = cover(used, covered)
+                                    used[un] = nil
+                                    for _, cid in ipairs(added) do
+                                        covered[cid] = nil
+                                    end
+                                    if got then
+                                        table.insert(got, 1, un)
+                                        return got
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    return nil
+                end
+                local seen = {}
+                local function add_unit(lst, un)
+                    if not seen[un] then
+                        seen[un] = true
+                        lst[#lst + 1] = un
+                    end
+                end
+                local solo = false
+                for _, cid in ipairs(list) do
+                    solo = solo or #stoppers[cid] == 0
+                end
+                if solo then
+                    -- an enemy nobody of the carrier's side can stop: it claims, whatever happens to the others
+                    for _, cid in ipairs(list) do
+                        if #stoppers[cid] == 0 then
+                            r.open[#r.open + 1] = AB.code(cid)
+                        else
+                            r.held[#r.held + 1] = AB.code(cid)
+                            for _, un in ipairs(stoppers[cid]) do
+                                add_unit(r.deniers, un)
+                            end
+                        end
+                    end
+                    return r
+                end
+                local cv = cover({}, {})
+                if not cv then
+                    -- each can be stopped, but not all of them at once (or, past the cap, maybe not): one gets there
+                    for _, cid in ipairs(list) do
+                        r.open[#r.open + 1] = AB.code(cid)
+                        for _, un in ipairs(stoppers[cid]) do
+                            add_unit(r.short, un)
+                        end
+                    end
+                    r.unsure = capped or nil
+                    return r
+                end
+                for _, cid in ipairs(list) do
+                    r.held[#r.held + 1] = AB.code(cid)
+                end
+                if #cv == 1 then
+                    -- one unit stops them all: every unit that can name itself so (alternatives, "or")
+                    for _, un in ipairs(opts.units) do
+                        for _, o in ipairs(opts.by[un]) do
+                            local all = true
+                            for _, cid in ipairs(list) do
+                                all = all and covers(o, cid)
+                            end
+                            if all then
+                                add_unit(r.deniers, un)
+                            end
+                        end
+                    end
+                else
+                    for _, un in ipairs(cv) do
+                        add_unit(r.deniers, un)
+                    end
+                    r.jointly = true
+                end
+                return r
+            end
+            local r = judge(claimers)
+            res.open, res.held, res.deniers, res.short = r.open, r.held, r.deniers, r.short
+            res.jointly, res.unsure = r.jointly, r.unsure
+            -- fix round 2 (figures_verify2 finding 1): `sure`, the claim is open without any claimer that walks
+            -- instead of attacking (so it goes with the kill figure as printed); else it comes only with the lower
+            -- kill chance its `instead` words state
+            if #res.open > 0 and not res.unsure then
+                local firm = {}
+                for _, cid in ipairs(claimers) do
+                    if not walks[cid] then
+                        firm[#firm + 1] = cid
+                    end
+                end
+                if #firm == #claimers then
+                    res.sure = true
+                elseif #firm > 0 then
+                    local rf = judge(firm)
+                    res.sure = (#rf.open > 0 and not rf.unsure) or nil
+                end
+            end
+        end)
+        State.husks[hid] = had
+        u.position = old
+        AB._rc, AB._ap_memo = rc0, memo0
+        AB._husk_probe = nil
+        reengage()
+        if not ok then
+            error(err, 0)
+        end
+        return res
+    end
+
+    ---S275: AB.husk_left's reading in words: "E2 can claim it this End Phase (+10)" (nobody of the carrier's side can
+    ---stop it), "E1 or E2 can claim it this End Phase (+10) (M3 cannot deny them all)" (each could be stopped, but not
+    ---every one at once; "may not" when the search stopped at its cap), "E1 (instead of attacking: the kill is then
+    ---36%)" for a claimer that walks instead of attacking, "E2 can claim it this End Phase (+10) unless M4 denies it"
+    ---("unless M3 and M4 deny them" when it takes both), or, with `full` (a Last Wail option, where the point is a
+    ---choice), "no enemy reaches its claim range this round by its moves now" (and a public effect that would get one
+    ---there). The +N is
+    ---Config.RELIC_CLAIM_MASTERY_BONUS. Never "safe": an enemy may still get there by a card the view cannot see. nil
+    ---when there is nothing to say.
+    function AB.husk_left_words(hl, full)
+        if type(hl) ~= "table" then
+            return nil
+        end
+        local claim = " can claim it this End Phase (+"
+            .. tostring(tonumber(Config and Config.RELIC_CLAIM_MASTERY_BONUS) or 10)
+            .. ")"
+        -- the first three claimers named, the rest counted
+        local function who(list)
+            local out = {}
+            for i, c in ipairs(list) do
+                if i <= 3 then
+                    local p = false
+                    for _, q in ipairs(hl.paused or {}) do
+                        p = p or q == c
+                    end
+                    local i2 = false
+                    for _, q in ipairs(hl.instead or {}) do
+                        i2 = i2 or q == c
+                    end
+                    local k = i2 and (hl.instead_kill or {})[c] or nil
+                    local then_k = k and (": the kill is then " .. AB.pct_n(k) .. "%") or ""
+                    out[#out + 1] = c
+                        .. (p and " (by straight-line distance, with its paused activation's AP left)" or "")
+                        .. (i2 and (" (instead of attacking" .. then_k .. ")") or "")
+                end
+            end
+            return table.concat(out, " or ") .. ((#list > 3) and (" (+" .. (#list - 3) .. " more)") or "")
+        end
+        if #hl.open > 0 then
+            local short = hl.short or {}
+            local deny_all = (hl.unsure and " may not" or " cannot") .. " deny them all)"
+            return who(hl.open) .. claim .. ((#short > 0) and (" (" .. table.concat(short, " and ") .. deny_all) or "")
+        elseif #hl.held > 0 then
+            if hl.jointly then
+                return who(hl.held) .. claim .. " unless " .. table.concat(hl.deniers, " and ") .. " deny them"
+            end
+            return who(hl.held) .. claim .. " unless " .. table.concat(hl.deniers, " or ") .. " denies it"
+        elseif full then
+            return "no enemy reaches its claim range this round by its moves now"
+                .. ((#hl.with > 0) and ("; " .. table.concat(hl.with, "; ")) or "")
+        end
+        return nil
+    end
+
     ---Round 17 (review14d M3 / M4, review14b M4, review14a J6): what the enemy units that can reach own unit `uid`
     ---can do to it TOGETHER, if it stands at (x, z) (default: where it is): (a) `now`, the rest of this round (the
     ---reach check AB.attack_plan: an exhausted enemy none, the active one its AP left) and (b) `next`, their next
@@ -29399,7 +29905,7 @@ do
                 end
                 -- round 18b: each enemy's own swings (a condition below replaces one enemy's)
                 p.per = p.per or {}
-                p.per[#p.per + 1] = { eid = eid, sw = own, n = plan.n }
+                p.per[#p.per + 1] = { eid = eid, sw = own, n = plan.n, plan = plan }
                 p.n = p.n + plan.n
                 p.mean = p.mean + mean * plan.n
                 p.by[#p.by + 1] = AB.code(eid)
@@ -29518,6 +30024,64 @@ do
                 end
                 if #hit_own > 0 then
                     cost[#cost + 1] = "its Death Throes " .. dt.level .. " on your " .. table.concat(hit_own, ", ")
+                end
+            end
+            -- S275 (Griza run 4): a carrier that can fall this round where it stands leaves a husk there: who of the
+            -- enemy can claim it at this End Phase with the carrier's side unable to stop every claimer (AB.husk_left;
+            -- the kill figure's attackers by the AP their attacks leave them), and the whole swing with it (the worth,
+            -- the -10 floored at the owner's mastery, the claims its defeat opens, the husk's +10).
+            -- Only at a kill chance this round of AB.EXPOSURE_STOP_KILL or more, and only an open claim: measured on
+            -- the 50 run-4 games, a claim one of the seat's units could still deny, or a defeat at under 10%, put the
+            -- clause on most carrier activations (docs/dev/agent_bridge.md, "Defeat figures", Measured)
+            if carrier(u) and not x and out.now and (out.now.pkill or 0) >= AB.EXPOSURE_STOP_KILL then
+                -- each attacker of the kill figure, and whether the others' attacks alone still kill at 10% or more
+                local spent = {}
+                local per = parts.now.per or {}
+                for i, pe in ipairs(per) do
+                    local sw = {}
+                    for j, q in ipairs(per) do
+                        if j ~= i then
+                            for _, s in ipairs(q.sw) do
+                                sw[#sw + 1] = s
+                            end
+                        end
+                    end
+                    local okk, pk = pcall(AB.swings_kill, sw, hp)
+                    local spare = (#sw > 0 and okk and (tonumber(pk) or 0) >= AB.EXPOSURE_STOP_KILL) or nil
+                    spent[pe.eid] = { plan = pe.plan, spare = spare, kill = spare and tonumber(pk) or nil }
+                end
+                local okh, hl = pcall(AB.husk_left, uid, nil, nil, spent)
+                local hw = (okh and type(hl) == "table" and #hl.open > 0) and AB.husk_left_words(hl) or nil
+                if hw then
+                    local pen = tonumber(Config and Config.RELIC_CARRIER_MASTERY_PENALTY) or 10
+                    local lost = AB.floored_loss(u._entrapped_true_owner or u.owner, pen)
+                    local swing = worth
+                        + lost
+                        + ((oks and type(sd) == "table" and tonumber(sd.gain)) or 0)
+                        + (tonumber(Config and Config.RELIC_CLAIM_MASTERY_BONUS) or 10)
+                    local wail = AB.wail_on_defeat(uid)
+                    -- fix round 2 (figures_verify2 finding 1): the swing only with a claim that goes with the kill %
+                    -- as printed (hl.sure); a claim only by walking instead of attacking comes with the lower chance
+                    -- its words state, so no swing is added up at this one
+                    if not hl.sure then
+                        swing = nil
+                    end
+                    cost[#cost + 1] = "and the husk it leaves"
+                        .. (wail and " where it stands (its Last Wail may move it first)" or "")
+                        .. ": "
+                        .. hw
+                        .. (
+                            swing
+                                and (
+                                    ": swing "
+                                    .. swing
+                                    -- the "you -10" above, as the engine floors it (the swing adds up from the printed terms)
+                                    .. ((lost < pen) and (" (you lose only " .. lost .. " at your mastery)") or "")
+                                )
+                            or ""
+                        )
+                    -- (the view's own result only: the row carries the text, AV.rows)
+                    out.husk = { open = hl.open, swing = swing, wail = wail or nil }
                 end
             end
             out.worth = worth
