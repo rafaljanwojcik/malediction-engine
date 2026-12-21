@@ -277,3 +277,63 @@ Dilemma of Fate read "6 -> 3" and then "3 -> 3" (three).
 **Records.** `scripts/cache/seeker_runs/griza/run5_manifest.json` lists every game with its record, brief, server
 log, summary, pilot transcript and report; the mined metrics are in `metrics/run5/metrics.json`. All ten pilots ran
 on `claude-opus-5-5`.
+
+### Griza, run 6: run 5's faults fixed and the melee-against-ranged hint (2026-12-21)
+
+One arm, ten games (seeds 1 to 10), Griza against the Hard bot's Polinore on the content of pull request #156
+(main `5bb06a1`): the faults run 5's games and reports showed are fixed (`agent_bridge.md`, "Run 5's faults") and
+the general orientation hint `melee_vs_ranged` is on (`agent_hints.md`). Default settings, lookups off, run 5's
+brief text. Compared with the stored arms of run 5 and run 4 on the same seeds; neither was played again. The
+manifest was written before the first game. Two changes were tested together, so a difference could not have been
+put on one of them.
+
+**Where the hint came from.** Run 5's games, read round by round: the three wins made five or more melee attacks in
+rounds 2 and 3 and none of the seven losses did; five of the seven losses pulled back more than 3 inches towards
+their corner in those rounds, which did not take them out of reach; units left at a shown kill chance of 80% or
+more died that round 22 of 47 times. Over runs 3 to 5 (80 games) five or more early attacks won 10 of 21 against 11
+of 59 otherwise.
+
+| Metric (seeds 1 to 10, paired by seed) | Run 4 baseline | Run 5 | Run 6 | Run 6 minus run 5 (sd) |
+|---|---|---|---|---|
+| Wins | 3 of 10 | 3 of 10 | 3 of 10 | 0 |
+| Mean lead through the game | -3.5 | -0.6 | -1.9 | -1.3 (7.4) |
+| Final margin | -10.0 | -13.4 | -14.9 | -1.5 (23.2) |
+| Own losses per round | 0.80 | 0.71 | 0.76 | +0.05 (0.20) |
+| Risky ends per round | 1.02 | 0.91 | 1.00 | +0.09 (0.47) |
+| Share of 80% kills taken | 0.89 | 0.43 | 0.81 | +0.38 (0.32) |
+| Share of reachable claims claimed | 0.58 | 0.86 | 0.61 | -0.25 (0.39) |
+| Own carriers lost | 0.8 | 0.9 | 1.1 | +0.2 (1.4) |
+| Enemy mastery from husk reclaims | 10 | 7 | 7 | 0 (13.3) |
+| Rounds | 5.3 | 5.4 | 6.1 | +0.7 (1.6) |
+| Melee attacks in rounds 2 and 3 | not counted | 3.3 | 3.5 | +0.2 |
+
+(Run 5's share of 80% kills taken reads 0.43 here and 0.48 in run 5's own table: the miner was run again over all
+three arms.)
+
+**Reading.** No practical difference in results, for the fourth run. The stop rule did not fire and the run was not
+extended.
+
+- **The hint did not change the early play.** It reached every pilot twice a game; attacks in rounds 2 and 3 stayed
+  where they were. The association it rested on did not repeat: of the three games with five or more early attacks
+  one was won (seed 9), and the other two wins had 3 (seed 6) and 0 (seed 10).
+- **The result follows the seed more than the build.** Seeds 9 and 10 were won in all three arms; seeds 1, 2, 3, 5
+  and 7 were lost in all three. Only seeds 4, 6 and 8 changed hands, one win each to a different arm.
+- **Run 5's passive reading did not repeat.** Kills shown at 80% or more were taken again at run 4's rate and
+  reachable claims were taken less, also at run 4's rate. So that pair of figures in run 5 reads as noise between
+  pilots, not as an effect of the defeat figures.
+- **The fixed lines printed.** The kill plan's "falls first" clause 39 times in 9 games, the "is itself at kill"
+  clause on a held husk claim 116 times in 9 games (repeats in later replies counted again), the NOT TOGETHER line
+  26 times in 10 games. No pilot met the one-step target form or a Last Wail menu with one reading.
+
+**What the pilots named** (run 6 reports; none triaged): EXPOSURE's kill % stands near 100% on most units on most
+turns and stops informing (two, and one more asks what to protect first); Decaying kills a unit on its forced
+activation and nothing says so at deployment (two games lost a husk denier this way); Deadly Bargain moving a relic
+to a fresh Spirit is not in the guide, and what a banished carrier costs is not said (four); a planning line
+suggested Spirit Master through a Spirit whose own Reach does not count, and the engine refused it (one); Rush of
+Salvation covers only the first of an attacker's two attacks (two); exactly 1.0 inch reads as in claim range in one
+line and not in another (three); Sweep offered under Last Wail with one target in reach (one); Teleport not offered
+under Last Wail (one).
+
+**Records.** `scripts/cache/seeker_runs/griza/run6_manifest.json` lists every game with its record, brief, server
+log, summary, pilot transcript and report; the mined metrics of the three arms are in `metrics/run6/metrics.json`.
+All ten pilots ran on `claude-opus-5-5`.

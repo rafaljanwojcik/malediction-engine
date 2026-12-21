@@ -18,9 +18,11 @@ The method is written down in `docs/dev/seeker_guides_framework.md`; follow it a
 visualization: before and after, each seeker's best and worst matchups, with the focus on how much the worst
 matchups improved.
 **Next for the guides.** Griza's run 3 (hints), run 4 (the `threats` and `combos` lookups, 25 games per arm
-against Polinore) and run 5 (the faults from those games fixed and the defeat figures added, ten games) all showed
-no practical difference in results; the tables and what the pilots' reports name as the causes of the losses are in
-the framework page. The lookups stay off unless switched on. What to build next is for the owner to decide.
+against Polinore), run 5 (the faults from those games fixed and the defeat figures added, ten games) and run 6 (run
+5's faults fixed and the melee-against-ranged orientation hint, ten games) all showed no practical difference in
+results: 3 wins of 10 on seeds 1 to 10 each time, with seeds 9 and 10 won and seeds 1, 2, 3, 5 and 7 lost in every
+arm. The tables and what the pilots' reports name are in the framework page. The lookups stay off unless switched
+on. What to build next is for the owner to decide.
 
 **Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
 builds the best counter deck to it, stress tests the player's deck against that counter, and proposes improvements
