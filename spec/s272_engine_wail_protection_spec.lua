@@ -1,14 +1,12 @@
--- S272: a Last Wail sub-activation is a fresh activation record, so it gets
--- a fresh Protection count. This pins the recorded decision (docs/decisions.md,
--- Stone's Dominance latches: "a fresh activation record, as for `skill_usage`
--- and Protection's uses").
+-- S272 / S276: the Last Wail action and the activation it happens in.
 --
--- Fix round 4 made the sub-activation share the outer record's Protection
--- uses (Protection 1: "Once per activation"; Last Wail: "perform an action").
--- No owner ruling backs that reading, and the same argument would apply to
--- `skill_usage` and Stone's Dominance, which stay fresh. Fix round 5 reverted
--- it; the question is open for the owner (docs/decisions.md). If the owner
--- rules for sharing, P1/P2 flip and the other latches need the same look.
+-- Owner ruling 2026-12-21: "the Last Wail action is an action, not an activation". Protection 1: "Once per
+-- activation, this unit may absorb damage that would be dealt to a nearby ally"; Last Wail: a defeated Spirit may
+-- "perform an action that costs up to 2 AP". So Protection's per-activation count is SHARED with the activation
+-- the Last Wail happens in (S272 fix round 5 kept it fresh until the owner ruled; P1/P2 flipped in S276), and so
+-- are Stone's Dominance's per-activation latches (kept per seat on the record). `skill_usage` stays the dying
+-- Spirit's own: it is keyed by skill name only and belongs to the acting unit, so sharing it would let the
+-- activating enemy's Curse or Pray use up the Spirit's own once-per-activation skill.
 -- Every unit is its REAL CARD_DB row (the s123 Protection board).
 
 require("config")
@@ -60,7 +58,7 @@ local function card_unit(id, owner, card_name, pos)
     return id
 end
 
-describe("S272 -- a Last Wail sub-activation gets a fresh Protection count (recorded decision)", function()
+describe("S276 -- the Last Wail action shares the activation's Protection count (owner ruling 2026-12-21)", function()
     local offers
 
     before_each(function()
@@ -111,24 +109,75 @@ describe("S272 -- a Last Wail sub-activation gets a fresh Protection count (reco
         Combat.apply_damage("RG", amount, { source = "attack", source_unit_id = "EN" }, function() end)
     end
 
-    it("P1. absorbed in the activation, then offered again during the Last Wail action", function()
+    it("P1. absorbed in the activation: not offered again during the Last Wail action", function()
         hit_rogarth(2)
         assert.are.equal(1, offers, "first hit: offered")
         assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
         hit_rogarth(2)
-        assert.are.equal(1, offers, "the sub-activation is a fresh record: offered again")
+        assert.are.equal(0, offers, "the Last Wail action is part of EN's activation: the use is spent")
         Actions.end_sub_activation()
         hit_rogarth(2)
-        assert.are.equal(0, offers, "back in EN's activation: its own use is still spent")
+        assert.are.equal(0, offers, "back in EN's activation: still spent")
     end)
 
-    it("P2. absorbed during the Last Wail action, then still offered in the rest of the activation", function()
+    it("P2. absorbed during the Last Wail action: not offered again in the rest of the activation", function()
         assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
         hit_rogarth(2)
         assert.are.equal(1, offers, "offered inside the Last Wail action")
         Actions.end_sub_activation()
         hit_rogarth(2)
-        assert.are.equal(1, offers, "the sub-activation's use does not touch EN's activation record")
+        assert.are.equal(0, offers, "the Last Wail action's use counts for EN's activation")
+    end)
+
+    it("P2b. an Undo inside the Last Wail action keeps the sharing (State.pop_undo)", function()
+        assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
+        State.push_undo("SP")
+        assert.is_true(State.pop_undo(), "fixture: the undo restores")
+        hit_rogarth(2)
+        assert.are.equal(1, offers, "offered inside the Last Wail action")
+        Actions.end_sub_activation()
+        hit_rogarth(2)
+        assert.are.equal(0, offers, "the use still counts for EN's activation after the undo")
+    end)
+
+    it("P4. Stone's Dominance's per-activation latches are shared too (per seat, on the record)", function()
+        local outer = State.current_activation
+        local latch = Legacies.stones_dominance_latch("player1", outer)
+        latch.echo = true
+        assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
+        local inner = Legacies.stones_dominance_latch("player1", State.current_activation)
+        assert.is_true(inner.echo == true, "the half used in the activation is used in its Last Wail action")
+        inner.draw = true
+        Actions.end_sub_activation()
+        assert.is_true(Legacies.stones_dominance_latch("player1", outer).draw == true, "and back")
+    end)
+
+    it(
+        "P6. the Spirit dying in ITS OWN activation: its Last Wail action shares that activation's skill_usage",
+        function()
+            -- S276 fix round (B-4): "an action, not an activation" -- the outer record is the same unit's, so a
+            -- once-per-activation skill it used is used in the Last Wail action too (and the other way round).
+            State.current_activation = { unit_id = "SP", ap = 0, skill_usage = { Curse = { uses = 1 } } }
+            assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
+            assert.are.equal(1, State.current_activation.skill_usage.Curse.uses, "the Spirit's own use is spent")
+            State.current_activation.skill_usage["Pray"] = { uses = 1 }
+            State.push_undo("SP")
+            State.pop_undo()
+            State.current_activation.skill_usage["Heal"] = { uses = 1 }
+            Actions.end_sub_activation()
+            assert.are.equal(1, State.current_activation.skill_usage.Pray.uses, "and the Last Wail action's counts")
+            assert.are.equal(1, State.current_activation.skill_usage.Heal.uses, "also after an Undo inside it")
+        end
+    )
+
+    it("P5. skill_usage stays the acting unit's own: fresh in the Last Wail action", function()
+        State.current_activation.skill_usage["Curse"] = { uses = 1 }
+        assert.is_true(Actions.begin_sub_activation("SP", 2, { controlled_by = "player1" }))
+        assert.is_nil(State.current_activation.skill_usage["Curse"], "the enemy's Curse use is not the Spirit's")
+        State.current_activation.skill_usage["Pray"] = { uses = 1 }
+        Actions.end_sub_activation()
+        assert.is_nil(State.current_activation.skill_usage["Pray"], "nor the other way round")
+        assert.are.equal(1, State.current_activation.skill_usage["Curse"].uses)
     end)
 
     it("P3. control: the next activation is a new one", function()

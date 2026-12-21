@@ -643,6 +643,12 @@ do
         return out
     end
 
+    ---S276 fix round (A-S2): on_spell_targets_declared -- a held cast's targets once its held slots are answered
+    ---(its on_spell_played came at the payment, with none): the same glow.
+    function P.on_spell_targets_declared(p)
+        return P.on_spell_played(p)
+    end
+
     ---on_item_equipped { unit_id, item_name, owner, reason }: a white glow on the
     ---bearer (not for a rollback: that is an equip being taken back).
     function P.on_item_equipped(p)
@@ -2036,6 +2042,7 @@ do
         "on_health_recovered",
         "on_unit_defeated",
         "on_spell_played",
+        "on_spell_targets_declared",
         "on_item_equipped",
         "on_relic_claimed",
         "on_skill_used",

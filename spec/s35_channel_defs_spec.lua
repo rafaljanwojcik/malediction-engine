@@ -367,7 +367,8 @@ describe("S35 channel def migrations (Stage C)", function()
             assert_pending("action_select_spell_slot_card_name", "a decline must re-raise the compelled keep")
             assert.is_true(said_anything_about("cannot be declined"), "the re-prompt names the compulsion")
             assert.are.same(before, State.players.player1.deck, "the deck is untouched while the walk runs")
-            assert.are.equal(30, State.players.player1.echo, "nothing spent yet -- the walk charges at the end")
+            -- S276 (owner ruling 2026-12-21, pay before looking): the 2 echo is spent before the look.
+            assert.are.equal(28, State.players.player1.echo, "paid before the top 3 were shown")
 
             answer({ card_name = "HS B" })
 
@@ -459,7 +460,8 @@ describe("S35 channel def migrations (Stage C)", function()
             assert_pending("action_select_spell_slot_card_name", "a decline must re-raise the compelled keep")
             assert.is_true(said_anything_about("cannot be declined"), "the re-prompt names the compulsion")
             assert.are.same(before, State.players.player1.deck, "the deck is untouched while the walk runs")
-            assert.are.equal(30, State.players.player1.echo, "nothing spent yet")
+            -- S276 (owner ruling 2026-12-21, pay before looking): the 3 echo is spent before the look.
+            assert.are.equal(27, State.players.player1.echo, "paid before the top 2 were shown")
 
             answer({ card_name = "CoB Keep Fixture" })
 
@@ -499,7 +501,8 @@ describe("S35 channel def migrations (Stage C)", function()
             assert.is_true(said_anything_about("cannot be declined"), "the re-prompt names the compulsion")
             assert.are.same(before, State.players.player1.deck, "the deck is untouched while the walk runs")
             assert.are.equal(0, #State.players.player1.banish, "and nothing is banished mid-walk")
-            assert.are.equal(30, State.players.player1.echo, "nothing spent yet -- the walk charges at the end")
+            -- S276 (owner ruling 2026-12-21, pay before looking): spent before the look at slot 1.
+            assert.are.equal(27, State.players.player1.echo, "paid before the top 2 were shown")
 
             answer({ target_id = enemy })
 
@@ -664,7 +667,8 @@ describe("S35 channel def migrations (Stage C)", function()
             assert_pending("action_select_spell_slot_mode", "a decline must re-raise the compelled arrangement")
             assert.is_true(said_anything_about("cannot be declined"), "the re-prompt names the compulsion")
             assert.are.same(before, State.players.player1.deck, "the deck is untouched while the walk runs")
-            assert.are.equal(30, State.players.player1.echo, "nothing spent yet")
+            -- S276 (owner ruling 2026-12-21, pay before looking): the 2 echo is spent before the look.
+            assert.are.equal(28, State.players.player1.echo, "paid before the arrangement named the top 2")
 
             answer({ card_name = "both_top" })
 

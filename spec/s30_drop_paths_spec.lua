@@ -973,6 +973,9 @@ describe("S30 drop paths", function()
                 -- A synthetic def, deliberately: this is about the WALK's slot
                 -- vocabulary, not about any shipped card's slot list.
                 Phases._walk_target_slots("player1", "Probe", { target_slots = fx.slots }, {
+                    -- S276: a roll slot is asked after the payment (Phases.slot_commits_cast); this walk pins
+                    -- the prompt the slot raises, so it asks it now.
+                    no_defer = true,
                     on_targets = function() end,
                     on_cancel = function() end,
                     on_refused = function() end,

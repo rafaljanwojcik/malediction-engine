@@ -1179,19 +1179,13 @@ Spells.DEFINITIONS = {
     -- its own slot (kind = "roll", raised mid-walk on the Combat.roll_die
     -- seam), and the offer is a PURE function of answers + trigger_context.
     --
-    -- ⚠️ A CANCELLED OFFER WASTES THE ROLL, AND THAT IS RULED ACCEPTABLE
-    -- (session owner, S34 Stage G). The walk sits ABOVE the echo deduction --
-    -- "Cancel on a reaction picker costs nothing" is the standing contract for
-    -- every card -- so a responder who rolls the extra die at slot 1 and then
-    -- cancels the mode prompt has spent nothing and the window resumes; the
-    -- roll was theatre. The alternative (echo before walk) breaks the no-cost
-    -- cancel contract everywhere, which is strictly worse.
-    --
-    -- Corollary, RULED ACCEPTED (S34 fix round [16]): under that ordering,
-    -- picking "original" is strictly dominated by cancelling -- same die
-    -- outcome, 2 echo cheaper -- so the rational line is always new-or-cancel
-    -- and the card is risk-free information. A real table would charge for
-    -- the roll; ours is deliberately player-favorable.
+    -- S276 (owner ruling 2026-12-21, "pay before looking"): the roll slot
+    -- COMMITS the cast (Phases.slot_commits_cast). The walk stops in front of
+    -- it, the reactive door pays the 2 echo, its nested counter window opens,
+    -- and only then is the extra die rolled; the mode prompt after it is
+    -- compelled. This overrules S34 Stage G's "a cancelled offer wastes the
+    -- roll" and its fix-round [16] corollary (picking "original" was dominated
+    -- by a free cancel): the look is paid for now.
     --
     -- ⚠️ STACKED CASTS, RULED (S34 fix round [1]). Two copies are deck-legal
     -- (elite = 2 per game_rules.md) and the chain re-check can offer the
@@ -1928,6 +1922,10 @@ Spells.DEFINITIONS = {
                 -- cards, so an abort-on-decline was a free look at the top 2.
                 -- "Arrange them" is imperative: once painted, compelled.
                 mandatory = true,
+                -- S276 (owner ruling 2026-12-21): the options name the deck top,
+                -- so the slot is a look -- asked after the payment
+                -- (Phases.slot_commits_cast).
+                looks_at_deck = true,
                 -- pk via A1 (4th argument): a quickened/reaction walk runs at
                 -- a non-active pk, so the peek must never read
                 -- State.active_player. Empty deck -> {} -> the mode branch
@@ -5326,6 +5324,9 @@ local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount,
         absorber
         and (amount or 0) > 0
         and not (Combat.is_relentless and Combat.is_relentless(attacker_id, target_id))
+        -- S276 (owner, 2026-12-21): a graze the defender's Phasing prevents is not damage "that would be dealt"
+        -- (inert today: a spell attack's context carries no attack_result, so Phasing never meets it).
+        and not (Combat.phasing_prevents_attack and Combat.phasing_prevents_attack(attacker_id, target_id, ctx))
     then
         hit_id = absorber_id
         c = {}
@@ -15571,28 +15572,28 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     -- read now, at payment; the cast line says it when the spell resolves.
     local cost_note = Spells.disruptor_note(player_key, card_name, cost)
 
-    -- S273 fix round (F3): a cast whose walk is held in front of a committing
-    -- slot (Phases.slot_commits_cast) fires `on_spell_played` once that walk
-    -- has finished (below, before the reactions), not now: its readers read
-    -- `targets` on the spot -- the game log's "casts X on <units>", the cue
-    -- glow, the agent mirror's cast line -- and now it holds only the answers
-    -- given before the payment (none, for Dilemma of Fate and Mind Harvest).
-    -- Fired exactly once either way.
+    -- S273: a cast whose walk is held in front of a committing slot
+    -- (Phases.slot_commits_cast). S276 (owner ruling 2026-12-21): the counter
+    -- window opens right after the payment, so the held walk is resumed only
+    -- once the spell-played reactions and the counter window let the spell
+    -- resolve (counter_done, below). `on_spell_played` fires here, at payment,
+    -- for every cast (the spell IS played and paid -- before Spellbreaker and
+    -- the counter window, docs/decisions.md): for a held cast it carries the
+    -- answers given before the payment only (none, for Dilemma of Fate).
     local held_walk = Phases and Phases.has_deferred_walk and Phases.has_deferred_walk(targets)
-    local function fire_played()
-        Events.fire("on_spell_played", {
-            player_key = player_key,
-            card_name = card_name,
-            card_type = card.card_type,
-            targets = targets,
-            cost_note = cost_note,
-        })
+    -- S276 fix round (A-B1): paid -- the held record no longer reads as a cast being paid for.
+    if held_walk then
+        Phases.mark_deferred_paid(targets)
     end
 
     -- Fire spell played event
-    if not held_walk then
-        fire_played()
-    end
+    Events.fire("on_spell_played", {
+        player_key = player_key,
+        card_name = card_name,
+        card_type = card.card_type,
+        targets = targets,
+        cost_note = cost_note,
+    })
 
     -- Phase 2F: counter-spell window
     -- S72 S1: the frame is the per-cast record (charged / printed cost, healed).
@@ -15866,7 +15867,30 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
             return
         end
         fired = true
-        finish(counter_result and counter_result.cancelled or false)
+        local cancelled = counter_result and counter_result.cancelled or false
+        -- S276 (owner ruling 2026-12-21): a held walk -- the opponent's choice of
+        -- Dilemma of Fate, Mind Harvest's look at a hand, a look at the deck top,
+        -- a die roll -- is asked only now, after the payment AND the counter
+        -- window. A cancelled cast asks nobody, shows nothing and rolls nothing:
+        -- its record is dropped and the cast settles as cancelled (cost spent).
+        if held_walk then
+            if cancelled then
+                Phases.drop_deferred_walk(targets)
+            elseif
+                Phases.resume_deferred_walk(targets, function()
+                    Spells.fire_targets_declared({
+                        player_key = player_key,
+                        card_name = card_name,
+                        card_type = card.card_type,
+                        targets = targets,
+                    })
+                    finish(false)
+                end)
+            then
+                return
+            end
+        end
+        finish(cancelled)
     end
 
     local function open_counter_window()
@@ -15909,27 +15933,11 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         end)
     end
 
-    -- S273 (rules 7.3, "Declare spell and spend echo" first): a walk that stopped
-    -- in front of a committing slot -- the opponent's choice of Dilemma of Fate,
-    -- Mind Harvest's look at a hand (Phases.slot_commits_cast) -- is resumed
-    -- HERE: the cast is paid, its tail record is open and its card is held, so
-    -- there is no way back. The answers are appended to `targets` in place before
-    -- the reactions, the counter window and the resolver read them.
-    -- S273 fix round (F3): `on_spell_played` fires here, once the walk is done.
-    if
-        held_walk
-        and Phases.resume_deferred_walk(targets, function()
-            -- pcall'd: the tail is open by now, so a throwing listener must
-            -- not strand the paid cast (the bare fire above runs before it).
-            local ok_fire, err_fire = pcall(fire_played)
-            if not ok_fire and printToAll then
-                printToAll("[Engine] on_spell_played failed: " .. tostring(err_fire), { r = 1, g = 0.4, b = 0.4 })
-            end
-            ask_reactions()
-        end)
-    then
-        return sync_result
-    end
+    -- S273 (rules 7.3, "Declare spell and spend echo" first) and S276 (owner
+    -- ruling 2026-12-21): the order of a cast is payment -> on_spell_played ->
+    -- the spell-played reactions (Spellbreaker) -> the counter window -> (not
+    -- cancelled) a held walk's remaining slots (counter_done) -> Spell Immunity
+    -- -> the resolver.
     ask_reactions()
 
     return sync_result
@@ -16367,6 +16375,37 @@ function Spells.announce_cast(data)
         return true
     end
     return false
+end
+
+---S276 fix round (A-S1, A-S2): a HELD cast (Phases.slot_commits_cast) fires `on_spell_played` at its payment, before
+---the counter window, with only the answers given before the payment (none, for Dilemma of Fate). Once its held
+---slots are answered -- not countered, right before it resolves -- the door fires `on_spell_targets_declared` with
+---the full answers, so the readers that name a cast's targets or its die (the game log, the cue glow, the agent
+---mirror's lines, Chaotic Bargain's die tail) get them. Fired once per held cast and never for any other cast, so a
+---non-held cast has no second line and a countered cast has only its payment-time one. pcall'd: the cast is paid and
+---its tail is open, so a throwing listener must not strand it.
+---@param data table { player_key, card_name, card_type, targets, reactive? }
+function Spells.fire_targets_declared(data)
+    -- The option the OTHER seat chose for the cast (Dilemma of Fate's "heal" / "damage": a mode slot with
+    -- `answered_by = "opponent"`), public once chosen: `data.option`, for the lines that name the targets.
+    pcall(function()
+        local def = Spells.DEFINITIONS[data.card_name]
+        local n = 0
+        for _, slot in ipairs((def and def.target_slots) or {}) do
+            n = n + 1
+            if slot.kind == "mode" and slot.answered_by == "opponent" then
+                local v = type(data.targets) == "table" and data.targets[n]
+                if type(v) == "string" and v ~= "" then
+                    data.option = v
+                end
+                return
+            end
+        end
+    end)
+    local ok, err = pcall(Events.fire, "on_spell_targets_declared", data)
+    if not ok and printToAll then
+        printToAll("[Engine] on_spell_targets_declared failed: " .. tostring(err), { r = 1, g = 0.4, b = 0.4 })
+    end
 end
 
 function Spells._register_cast_line()

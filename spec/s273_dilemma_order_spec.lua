@@ -634,8 +634,11 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
     -- F3: on_spell_played names the targets once they are known
     -- ------------------------------------------------------------
 
-    describe("F3 on_spell_played after the resumed walk", function()
-        it("fires ONCE, after the opponent's choice and the caster's target, with both answers", function()
+    describe("F3 on_spell_played (S276: at payment, before the counter window and the opponent's choice)", function()
+        -- S276 (owner ruling 2026-12-21): the counter window opens right after the payment, before the opponent's
+        -- choice, so `on_spell_played` -- "the spell is played and paid", before Spellbreaker and the counter window
+        -- (docs/decisions.md) -- fires at payment for a held cast too, with the answers given so far (none).
+        it("fires ONCE, at payment: before the counter window and the opponent's choice", function()
             seed()
             State.players.player1.hand = { DILEMMA }
             local fires = spy_played()
@@ -651,37 +654,41 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
                 return real_ctw(w, ctx, done)
             end
             Phases._action_spell("player1", DILEMMA)
-            assert.are.equal(0, #fires, "not while the opponent is still choosing")
+            assert.are.equal(1, #fires, "fired at payment, while the opponent is choosing")
+            assert.are.same({}, fires[1].targets, "with no answer yet")
+            assert.are.equal(1, counter_after, "the counter window has opened already, after the fire")
             answer({ card_name = "heal" })
-            assert.are.equal(0, #fires, "nor while the caster picks the target")
             answer({ target_id = "a1" })
             SpellsSwift.check_timing_window = real_ctw
             assert.are.equal(1, #fires, "once")
-            assert.are.same({ "heal", "a1" }, fires[1].targets, "the answers, as the readers copy them")
             assert.are.equal(5, hp_at_fire, "before the spell resolves")
-            assert.are.equal(1, counter_after, "and before the counter window, as for every other cast")
-            assert.is_true(log_has("casts Dilemma of Fate on a1"), table.concat(GameLog.lines(), " | "))
+            assert.are.equal(13, State.units.a1.health)
+            assert.is_true(log_has("casts Dilemma of Fate"), table.concat(GameLog.lines(), " | "))
         end)
 
-        it("the damage mode names both enemies in the cast line", function()
+        it("the damage mode names both enemies in the log (S276 fix round: on_spell_targets_declared)", function()
             seed()
             State.players.player1.hand = { DILEMMA }
             Phases._action_spell("player1", DILEMMA)
             answer({ card_name = "damage" })
             answer({ targets = { "e1", "e2" } })
-            assert.is_true(log_has("casts Dilemma of Fate on e1, e2"), table.concat(GameLog.lines(), " | "))
+            assert.is_true(log_has("casts Dilemma of Fate"), table.concat(GameLog.lines(), " | "))
+            assert.is_true(
+                log_has("Red's Dilemma of Fate (damage) targets e1, e2"),
+                table.concat(GameLog.lines(), " | ")
+            )
         end)
 
-        it("Spell Recall: fires once, after the walk, with the answers", function()
+        it("Spell Recall: fires once, at the recall's payment", function()
             seed({ skills = { "Spell Recall" } })
             State.players.player1.discard = { DILEMMA }
             local fires = spy_played()
             Phases._prompt_recall_spell_target("u1", "Spell Recall", DILEMMA, "player1")
-            assert.are.equal(0, #fires)
+            assert.are.equal(1, #fires)
             answer({ card_name = "heal" })
             answer({ target_id = "a1" })
             assert.are.equal(1, #fires)
-            assert.are.same({ "heal", "a1" }, fires[1].targets)
+            assert.are.equal(13, State.units.a1.health)
         end)
 
         it("a cast with no held walk still fires at payment, as before (a composed Dilemma)", function()
@@ -715,7 +722,9 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
             State.players.player1.echo = 1
             Phases._action_spell("player1", DILEMMA)
             assert_pending("soul_sacrifice", "player1")
-            local first = Phases._deferred_walks.player1
+            -- S276 fix round: records are keyed by the cast's answers table, not by the seat
+            local first = next(Phases._deferred_walks)
+            assert.is_not_nil(first, "fixture: the first cast is held")
             local prompt = State.pending_decision
             State.players.player1.echo = 10
 
@@ -723,7 +732,8 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
 
             assert.is_true(said_has("is still being paid for"), table.concat(said, " | "))
             assert.are.equal(prompt, State.pending_decision, "the payment prompt is left alone")
-            assert.are.equal(first, Phases._deferred_walks.player1, "the first record is kept")
+            assert.are.equal(1, nrec(), "only the first record")
+            assert.is_not_nil(Phases._deferred_walks[first], "the first record is kept")
             assert.are.equal(10, State.players.player1.echo, "nothing spent")
             assert.are.equal(2, #State.players.player1.hand)
 
@@ -737,7 +747,7 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
             assert.are.equal(1, #State.players.player1.hand, "one Dilemma played, one kept")
         end)
 
-        it("a door that refused synchronously leaves a record that is not live: the next cast goes on", function()
+        it("a door that refused synchronously leaves no record: the next cast goes on", function()
             seed({ skills = { "Spell Recall" } })
             State.players.player1.discard = { DILEMMA }
             State.players.player1.hand = { DILEMMA }
@@ -748,7 +758,8 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
             Phases._prompt_recall_spell_target("u1", "Spell Recall", DILEMMA, "player1")
             Spells.spell_ban = real_ban
             assert.are.equal(0, count("action_select_spell_slot_mode"), "fixture: the recall was refused")
-            assert.are.equal(1, nrec(), "fixture: the refused recall left its record (a path that does not drop)")
+            -- S276 fix round 2: the walk drops an unpaid record its door leaves with no payment prompt up
+            assert.are.equal(0, nrec(), "the refused recall's record is dropped when its door returns")
             if not (State.pending_decision and State.pending_decision.type == "action_choose_action") then
                 Phases._prompt_action()
             end
@@ -761,7 +772,9 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
         it("a record left over with the action menu up is not a held cast: the new cast goes on", function()
             seed()
             State.players.player1.hand = { DILEMMA }
-            Phases._deferred_walks.player1 = { card_name = DILEMMA, answers = {}, resume = function() end }
+            local left = {}
+            Phases._deferred_walks[left] =
+                { pk = "player1", card_name = DILEMMA, answers = left, resume = function() end }
             Phases._prompt_action()
             assert_pending("action_choose_action", "player1")
             Phases._action_spell("player1", DILEMMA)
@@ -817,12 +830,11 @@ describe("S273 Dilemma of Fate: payment before the opponent's choice", function(
             assert.is_not_nil(mode, "the opponent is asked")
             assert.are.equal("player2", mode.player_key)
             assert.are.equal(9, mode.echo, "paid first")
-            assert.are.equal(0, #fires)
+            assert.are.equal(1, #fires, "S276: on_spell_played at payment")
             answer({ card_name = "b" })
             assert.are.equal(1, #resolved, "the swift resolves")
             assert.are.same({ "b" }, resolved[1].targets)
             assert.are.equal(1, #fires)
-            assert.are.same({ "b" }, fires[1].targets)
             assert.are.equal(0, nrec())
         end)
 

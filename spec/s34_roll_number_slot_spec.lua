@@ -100,6 +100,9 @@ describe("S34 roll and number target slots", function()
     ---@return table
     local function walk_opts(extra)
         local opts = {
+            -- S276 (owner ruling 2026-12-21, pay before looking): a roll slot commits the cast and is asked after
+            -- the payment (Phases.slot_commits_cast); these bare walks pin the slot itself, so they ask it now.
+            no_defer = true,
             on_targets = function(t)
                 got_answers = t
                 table.insert(log, "targets")

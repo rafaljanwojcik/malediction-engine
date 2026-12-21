@@ -3470,8 +3470,9 @@ local function _create_protection_handler(effect, def)
         -- is dealt to the original target." -- no refreshed condition, and the
         -- absorb does not exhaust the protector. The per-activation cap below
         -- counts against the CURRENT activation (State.current_activation.
-        -- protection_uses, reset by Actions.begin_activation and by a
-        -- sub-activation).
+        -- protection_uses, reset by Actions.begin_activation; S276: a Last
+        -- Wail sub-activation SHARES the table of the activation it happens
+        -- in, Actions.share_with_outer).
         local protector = State.units[effect.unit_id]
         if not protector then
             return

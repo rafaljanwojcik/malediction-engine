@@ -3537,7 +3537,10 @@ From the Griza run 4 triage (arms b4p / l4p). Tests: `tests/test_griza4_triage.p
   targets): a slot the other seat answers, or one that reveals a hidden pile (`Phases.slot_commits_cast`), is asked
   only after the payment; the walk waits in `Phases._deferred_walks` (closures: never shipped in a snapshot) and
   resumes from that slot once paid, every later prompt compelled. The caster can no longer see the choice and then
-  cancel for free.
+  cancel for free. S276 (owner, 2026-12-21): a look at the caster's own deck top and a die roll are held the same
+  way, and the walk resumes only after the spell-played reactions and the counter window (a countered cast asks
+  nobody); the cast line (`on_spell_played`) now comes at payment for every cast, so the line below is for an
+  older game side.
 - **Distract AFTER line** (b4p s6 L92 "M3 hp 3 -> 0 (lost 3)" after "it survives at 2"): the answered attack's roll
   line comes in the reply BEFORE the prompt, so every attack line on the unit in the answer's events is a LATER attack
   (`_after_split`; the b3a_s10 reading of fix round 4 took the first of them for the distracted hit, wrongly). The

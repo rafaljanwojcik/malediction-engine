@@ -419,14 +419,24 @@ describe("S35 walk capabilities (A1-A4)", function()
         end)
 
         it("peeking is PURE: the deck is byte-identical after the paint and after the answer", function()
-            capture_casts()
             seed()
             with_slots("Shatter", {
                 { kind = "card_name", source = "peek", peek_count = 2, prompt = "Shatter -- keep one" },
             })
             State.players.player1.deck = { "Twin Flames", "Bone Shard", "Dark Bindings" }
 
-            cast("player1", "Shatter")
+            -- S276: a peek slot is asked after the payment (Phases.slot_commits_cast); the walk itself is what
+            -- this pins, so it is driven unpaid (no_defer), as the resumed walk asks it.
+            Phases._walk_target_slots("player1", "Shatter", Spells.DEFINITIONS["Shatter"], {
+                no_defer = true,
+                on_targets = function(t)
+                    local copy = {}
+                    for i, v in ipairs(t or {}) do
+                        copy[i] = v
+                    end
+                    table.insert(casts, { pk = "player1", card_name = "Shatter", targets = copy })
+                end,
+            })
 
             assert_pending("action_select_spell_slot_card_name")
             assert.are.same(

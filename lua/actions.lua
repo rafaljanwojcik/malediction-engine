@@ -1663,6 +1663,12 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 if absorber and Combat.is_relentless(attacker_id, target_id) then
                                     absorber = nil
                                 end
+                                -- S276 (owner, 2026-12-21): a graze the defender's Phasing prevents is
+                                -- not damage "that would be dealt": the runner absorbs nothing, and the
+                                -- defender's own Phasing meets it below.
+                                if absorber and Combat.phasing_prevents_attack(attacker_id, target_id, ATTACK_CTX) then
+                                    absorber = nil
+                                end
                                 if not absorber or result.damage <= 0 then
                                     damage_absorber_id = nil
                                     Combat.apply_damage(target_id, result.damage, ATTACK_CTX, _post_damage)
@@ -2502,6 +2508,10 @@ function Actions.apply_attack_damage(attacker_id, target_id, absorber_id, result
     local absorber = absorber_id and State.units[absorber_id]
     -- S198: a Relentless attacker's damage "cannot be ... absorbed" (Rush of Salvation).
     if absorber and Combat.is_relentless(attacker_id, target_id) then
+        absorber = nil
+    end
+    -- S276 (owner, 2026-12-21): a graze the defender's Phasing prevents is not damage "that would be dealt".
+    if absorber and Combat.phasing_prevents_attack(attacker_id, target_id, ctx) then
         absorber = nil
     end
     if not absorber or (result.damage or 0) <= 0 then
@@ -4720,11 +4730,8 @@ function Actions.begin_sub_activation(unit_id, ap_budget, opts)
         return false
     end
     -- Save current activation
-    Actions._saved_activation = State.current_activation
-    -- Create new sub-activation. It is a fresh activation record, as for
-    -- skill_usage: Protection's uses start again too (docs/decisions.md, the
-    -- Stone's Dominance latches; whether Last Wail should share the outer
-    -- activation's Protection count is an open question for the owner).
+    local outer = State.current_activation
+    Actions._saved_activation = outer
     State.current_activation = {
         unit_id = unit_id,
         ap = ap_budget,
@@ -4757,7 +4764,36 @@ function Actions.begin_sub_activation(unit_id, ap_budget, opts)
         controlled_by = opts.controlled_by,
         treat_as_ally = opts.treat_as_ally or false,
     }
+    if type(outer) == "table" then
+        Actions.share_with_outer(State.current_activation, outer)
+    end
     return true
+end
+
+---S276 (owner ruling 2026-12-21): "the Last Wail action is an action, not an activation" -- Last Wail is
+---Actions.begin_sub_activation's only caller. The sub-activation record `sub` is fresh for the acting unit's own
+---state (its AP, its flags), but the per-activation counts are those of the activation `outer` it happens in,
+---shared by reference:
+---  * Protection's uses ("Once per activation", per protector) and Stone's Dominance's latches (per seat);
+---  * `skill_usage` only when `outer` is the SAME unit's activation (the Spirit dying in its own activation:
+---    S276 fix round, B-4). It is keyed by skill name only and belongs to the acting unit, so for another unit's
+---    activation sharing it would let that unit's Curse or Pray use up the Spirit's own once-per-activation skill.
+---Also called by State.pop_undo: an Undo inside the Last Wail action restores `sub` as a copy (S276 fix round,
+---B-2). Without an outer activation (a Last Wail outside any activation) nothing is shared.
+---@param sub table the sub-activation record
+---@param outer table the activation it happens in (Actions._saved_activation)
+function Actions.share_with_outer(sub, outer)
+    if type(sub) ~= "table" or type(outer) ~= "table" then
+        return
+    end
+    outer.protection_uses = outer.protection_uses or {}
+    outer.stones_dominance = outer.stones_dominance or {}
+    sub.protection_uses = outer.protection_uses
+    sub.stones_dominance = outer.stones_dominance
+    if outer.unit_id ~= nil and outer.unit_id == sub.unit_id then
+        outer.skill_usage = outer.skill_usage or {}
+        sub.skill_usage = outer.skill_usage
+    end
 end
 
 ---End the current sub-activation, restoring the saved activation.

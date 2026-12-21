@@ -514,38 +514,34 @@ describe("S34 roll/number defs and the number-slot UI", function()
             assert.are.equal(2, #State.players.player2.discard)
         end)
 
-        it(
-            "cancelling at the mode slot costs nothing and resumes the attack -- the ruled-acceptable wasted roll",
-            function()
-                -- The walk sits ABOVE the echo deduction (door 9 walks before
-                -- _play_reactive_swift charges), so a responder who rolls the
-                -- extra die and then cancels has spent nothing -- the roll is
-                -- wasted theatre, RULED ACCEPTABLE by the session owner because
-                -- echo-before-walk would break the no-cost cancel contract for
-                -- every card.
-                attack_fixture()
-                local attack_result
-                install_reaction_driver(15, nil)
+        it("S276: the 2 echo is paid before the extra die; the choice after it cannot be cancelled", function()
+            -- Owner ruling 2026-12-21 (pay before looking) overrules S34's "ruled-acceptable wasted roll": the
+            -- roll slot commits the cast (Phases.slot_commits_cast), so the reactive door pays before the extra
+            -- die is rolled, and the mode prompt after it is compelled (a decline is asked again).
+            attack_fixture()
+            local attack_result
+            install_reaction_driver(15, nil)
 
-                Combat._die_override = 5
-                Actions.perform_attack("u1", "t1", "melee", function(r)
-                    attack_result = r
-                end)
+            Combat._die_override = 5
+            Actions.perform_attack("u1", "t1", "melee", function(r)
+                attack_result = r
+            end)
 
-                -- The walk is suspended at the mode prompt; the extra die has
-                -- ALREADY been rolled and stashed.
-                assert_pending("action_select_spell_slot_mode", "fixture: the offer must be on screen")
-                assert.is_nil(attack_result, "the interrupted attack must still be waiting")
+            assert_pending("action_select_spell_slot_mode", "fixture: the offer must be on screen")
+            assert.are.equal(8, State.players.player2.echo, "paid before the extra die was rolled")
+            assert.is_true(State.pending_decision.context.mandatory == true, "no Cancel after the roll")
+            assert.is_nil(attack_result, "the interrupted attack must still be waiting")
 
-                State.resolve_decision("decline")
+            State.resolve_decision("decline")
+            assert_pending("action_select_spell_slot_mode", "a decline is asked again")
+            assert.is_nil(attack_result)
 
-                assert.is_table(attack_result, "the emitter continuation must resume on the cancel")
-                assert.are.equal(18, State.units.t1.health, "the attack resolved with the ORIGINAL die")
-                assert.are.equal(10, State.players.player2.echo, "no echo was spent")
-                assert.are.equal("Fortune's Favor", State.players.player2.hand[1], "the card stays in hand")
-                assert.are.equal(0, #State.players.player2.discard, "and never reached the discard")
-            end
-        )
+            State.resolve_decision({ card_name = "original" })
+            assert.is_table(attack_result, "the attack resumes once the choice is made")
+            assert.are.equal(18, State.units.t1.health, "the attack resolved with the ORIGINAL die")
+            assert.are.equal(8, State.players.player2.echo, "the echo stays spent")
+            assert.are.equal(1, #State.players.player2.discard, "the card was played")
+        end)
     end)
 
     -- ============================================================

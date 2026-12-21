@@ -2199,6 +2199,130 @@ do
         return value + Bot.THREAT_WEIGHT * _hit_damage(target_id)
     end
 
+    ---S276 (owner ruling 2026-12-21; key "dilemma_answer", Normal and Hard): is `uid` a king -- a Seeker or a
+    ---relic carrier (the units whose loss weighs most, PP.heal_rank's reading)?
+    ---@return boolean
+    function Bot._dilemma_king(uid)
+        local u = State.units[uid]
+        local cd = u and CARD_DB and CARD_DB[u.card_name]
+        if cd and cd.card_type == "seeker" then
+            return true
+        end
+        for _, att in ipairs((u and u.attachments) or {}) do
+            local ad = CARD_DB and CARD_DB[att]
+            if ad and ad.card_type == "relic" then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---S276 fix round (B-8 a): what losing `uid` is worth to `for_pk`: Bot.kill_value, and for a king (a Seeker or a
+    ---relic carrier) Bot.KILL_WIN_BONUS ONCE -- not again when the kill value already holds the winning-kill bonus
+    ---(it adds exactly that bonus, and nothing else in it comes near it).
+    ---@return number
+    function Bot._dilemma_kill(uid, for_pk)
+        local kv = Bot.kill_value(uid, for_pk)
+        if Bot._dilemma_king(uid) and kv < Bot.KILL_WIN_BONUS then
+            kv = kv + Bot.KILL_WIN_BONUS
+        end
+        return kv
+    end
+
+    ---S276 (owner ruling 2026-12-21; key "dilemma_answer"): what each of Dilemma of Fate's options is worth to
+    ---its CASTER, the opponent of the answering seat `bot_pk` ("An opponent chooses an effect for you to
+    ---resolve: - Choose an ally. It recovers 8 health. - Choose up to two enemies. Deal 4 damage to each").
+    ---  heal    the best one caster's unit: min(8, missing health); a unit about to be lost otherwise (an
+    ---          engaged unit of `bot_pk` whose printed hit reaches its health) adds its kill value to `bot_pk`
+    ---          (Bot.kill_value) and, for a Seeker or a relic carrier, Bot.KILL_WIN_BONUS once (_dilemma_kill); an
+    ---          exhausted bot unit threatens nothing.
+    ---  damage  the best two of `bot_pk`'s units: min(health, 4 after the unit's own reductions --
+    ---          Templates.reduced_for; 0 with Spell Immunity, which the bot uses to ignore it); a 4 that defeats it
+    ---          adds its kill value to the caster and, for a Seeker or a relic carrier, the bonus once.
+    ---Both in points of health plus the mastery a kill is worth, so the two are compared directly.
+    ---@param bot_pk string
+    ---@return table { heal = number, damage = number }
+    function Bot.dilemma_worth(bot_pk)
+        local caster = _other(bot_pk)
+        local heal = 0
+        for uid, u in pairs(State.units or {}) do
+            if u.owner == caster and (tonumber(u.health) or 0) > 0 then
+                local hp = tonumber(u.health) or 0
+                local h = math.min(8, math.max(0, (tonumber(u.max_health) or hp) - hp))
+                if h > 0 then
+                    local w = h
+                    local lost = false
+                    if Engagement and Engagement.get_engaged_enemies then
+                        for _, eid in ipairs(Engagement.get_engaged_enemies(uid)) do
+                            local e = State.units[eid]
+                            -- S276 fix round (B-8 b): an exhausted unit makes no attack this round
+                            if e and e.owner == bot_pk and e.exhausted ~= true and _hit_damage(eid) >= hp then
+                                lost = true
+                                break
+                            end
+                        end
+                    end
+                    if lost then
+                        w = w + Bot._dilemma_kill(uid, bot_pk)
+                    end
+                    heal = math.max(heal, w)
+                end
+            end
+        end
+        local worths = {}
+        for uid, u in pairs(State.units or {}) do
+            local hp = tonumber(u.health) or 0
+            if u.owner == bot_pk and hp > 0 then
+                local suffered = 4
+                -- S276 fix round (B-8 c): a unit with Spell Immunity may ignore the spell (the channel door's
+                -- Spells.gate_channel_immunity asks its owner; the bot ignores a harmful enemy spell,
+                -- M5.spell_immunity), so the 4 lands nowhere
+                local immune = EffectRegistry
+                    and EffectRegistry.has_skill
+                    and EffectRegistry.has_skill(uid, "Spell Immunity")
+                if immune then
+                    suffered = 0
+                elseif Templates and Templates.reduced_for then
+                    local ok, r = pcall(Templates.reduced_for, uid, 4)
+                    if ok and type(r) == "number" then
+                        suffered = r
+                    end
+                end
+                local w = math.min(hp, suffered)
+                if suffered >= hp then
+                    w = w + Bot._dilemma_kill(uid, caster)
+                end
+                table.insert(worths, w)
+            end
+        end
+        table.sort(worths, function(a, b)
+            return a > b
+        end)
+        return { heal = heal, damage = (worths[1] or 0) + (worths[2] or 0) }
+    end
+
+    ---S276 (owner ruling 2026-12-21; key "dilemma_answer"): Dilemma of Fate's offered values in the order the
+    ---answering bot `bot_pk` sends them: "damage" first only when it helps the caster strictly less than the heal
+    ---(Bot.dilemma_worth); a tie, or anything unexpected, keeps the order as offered (the heal first).
+    ---@param bot_pk string
+    ---@param values table the offered option values, first first
+    ---@return table
+    function Bot.dilemma_order(bot_pk, values)
+        local ok, w = pcall(Bot.dilemma_worth, bot_pk)
+        if not ok or type(w) ~= "table" or w.damage >= w.heal then
+            return values
+        end
+        local out = {}
+        for _, v in ipairs(values) do
+            if v == "damage" then
+                table.insert(out, 1, v)
+            else
+                table.insert(out, v)
+            end
+        end
+        return out
+    end
+
     ---The Hard score of an attack (nil past the cap):
     ---p_kill * V + (1 - p_kill) * CHIP_WEIGHT * V * E[dealt] / max_hp, with V =
     ---Bot.kill_value(target, nil, attacker) and E[dealt] capped at the
@@ -3615,6 +3739,14 @@ do
     for _, k in ipairs(Bot.S187_KEYS) do
         Bot.S114_ONLY_HARD[k] = true
     end
+
+    ---S276 (owner ruling 2026-12-21; NORMAL AND HARD, never Easy): the answer to
+    ---Dilemma of Fate cast against the seat by a human or an agent (a seat that is
+    ---not a bot, or a remote seat: State.is_remote) is the option that helps the
+    ---caster less (Bot.dilemma_worth); a tie goes to the heal, the first option.
+    ---Easy, and a built-in bot's own cast, keep the first option.
+    Bot.TUNE.DILEMMA_ANSWER = true
+    Bot.TUNE_SWITCH_OF.dilemma_answer = "DILEMMA_ANSWER"
 
     ---Is S100 lever `key` on for seat `pk`? Never at an Easy seat (owner
     ---ruling: Easy's handicap is beginner mistakes -- it keeps walking in);
@@ -18219,6 +18351,20 @@ do
         -- play the revealed item ...").
         local cname = d.context and d.context.card_name
         local cdef = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[cname]
+        -- S276 (owner ruling 2026-12-21; key "dilemma_answer"): Dilemma of Fate cast against this seat by a human or
+        -- an agent -- the option that helps the caster less first (Bot.dilemma_order). An agent's seat is a remote
+        -- seat on the bot roster (State.is_remote), so "not a bot" alone missed it (S276 fix round, B-1); a built-in
+        -- bot's own cast is answered as before.
+        local dcaster = _other(d.player_key)
+        if
+            cdef
+            and cdef.effect == "dilemma_of_fate"
+            and d.type == "action_select_spell_slot_mode"
+            and (not _is_bot(dcaster) or (State.is_remote and State.is_remote(dcaster)))
+            and Bot.tuned(d.player_key, "dilemma_answer")
+        then
+            values = Bot.dilemma_order(d.player_key, values)
+        end
         local barter = cdef and cdef.effect == "barter"
         if barter and d.type == "action_select_spell_slot_mode" then
             local none = Spells.BARTER_NONE or "none"

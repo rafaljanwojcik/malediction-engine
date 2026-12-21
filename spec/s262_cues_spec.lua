@@ -413,6 +413,19 @@ describe("S262 table cues", function()
             assert.are.equal(0, #Cues._state().glows)
         end)
 
+        it("S276: a held cast's targets declared after its payment glow as its cast would", function()
+            duel()
+            Events.fire("on_spell_targets_declared", {
+                player_key = "player1",
+                card_name = "Dilemma of Fate",
+                card_type = "channel",
+                targets = { "heal", "def" },
+            })
+            local g = glows_on("std_def")
+            assert.are.equal(1, #g, "the cues subscribe to the event")
+            assert.are.same(Cues.BLUE, g[1].col)
+        end)
+
         it("a swift: orange at full opacity on the unit it affects; none on no unit", function()
             duel()
             Events.fire("on_spell_played", {

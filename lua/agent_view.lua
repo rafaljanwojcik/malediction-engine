@@ -5844,6 +5844,39 @@ do
         )
     end
 
+    ---S276 fix round (A-S1, A-S2): a HELD cast's answers once its held slots are answered (the engine's
+    ---on_spell_targets_declared, effects/spells.lua Spells.fire_targets_declared: its on_spell_played came at the payment,
+    ---before them): "[spell] Blue's Dilemma of Fate targets M12 (Raider)", with Chaotic Bargain's die (AB.roll_tail).
+    ---Nothing to name: no line.
+    function AB.spell_targets_line(data)
+        local ts = {}
+        for _, t in ipairs(type(data.targets) == "table" and data.targets or {}) do
+            local tid = type(t) == "table" and (t.unit_id or t.target_id or t.id) or t
+            if type(tid) == "string" and State.units[tid] then
+                ts[#ts + 1] = "\1" .. tid .. "\1 (" .. tostring(State.units[tid].card_name) .. ")"
+            end
+        end
+        local tail = AB.roll_tail(data)
+        if #ts == 0 and tail == "" then
+            return
+        end
+        local okw, word = false, nil
+        if Bridge and Bridge.seat_word then
+            okw, word = pcall(Bridge.seat_word, data.player_key)
+        end
+        AB.log_line(
+            "["
+                .. ((data.card_type == "swift") and "swift" or "spell")
+                .. "] "
+                .. tostring(okw and word or data.player_key)
+                .. "'s "
+                .. tostring(data.card_name)
+                .. ((type(data.option) == "string") and (" (" .. data.option .. ")") or "")
+                .. ((#ts > 0) and (" targets " .. table.concat(ts, ", ")) or "")
+                .. tail
+        )
+    end
+
     ---Round 16b (review13c G10): the die a cast rolled at the table, as its own slot answered it (Chaotic Bargain:
     ---the roll slot is the cast's first target, public: the die is rolled in the open), " (rolled 3: odd: discard a
     ---card, then draw 1)"; "" for every other cast.
@@ -6142,6 +6175,13 @@ do
                         pcall(AB.spell_cast_line, data)
                     end
                     pcall(AB.note_pact, data)
+                end
+                if
+                    name == "on_spell_targets_declared"
+                    and type(data) == "table"
+                    and type(data.card_name) == "string"
+                then
+                    pcall(AB.spell_targets_line, data)
                 end
                 if name == "on_move_resolved" and type(data) == "table" and data.forced then
                     pcall(function()
@@ -25129,8 +25169,8 @@ do
                     local okn, near = pcall(Movement.is_nearby, uid, t)
                     if okn and near then
                         -- S272: `left` = the absorbs left in the activation now, by the engine's own counter
-                        -- (State.current_activation.protection_uses, templates.lua; a Last Wail sub-activation, the
-                        -- only caller of Actions.begin_sub_activation, has its own table, actions.lua)
+                        -- (State.current_activation.protection_uses, templates.lua; S276, owner 2026-12-21: a Last
+                        -- Wail action shares the table of the activation it happens in, actions.lua)
                         local act = State.current_activation
                         local used = act and type(act.protection_uses) == "table" and tonumber(act.protection_uses[uid])
                             or 0
@@ -32471,6 +32511,35 @@ do
         AV.journal_walk_settle(p.player_key)
     end
 
+    ---S276 fix round (A-S1, A-S2): a held cast's answers once its held slots are answered (its on_spell_played line
+    ---came at the payment, before them): "<seat>'s <card> on <units> (rolled N: ...)"; nothing to name, no line.
+    function H.on_spell_targets_declared(p)
+        if type(p) ~= "table" or type(p.card_name) ~= "string" then
+            return
+        end
+        local ts = {}
+        for _, t in ipairs(type(p.targets) == "table" and p.targets or {}) do
+            local tid = type(t) == "table" and (t.unit_id or t.target_id or t.id) or t
+            if type(tid) == "string" and State.units and State.units[tid] then
+                ts[#ts + 1] = mark(tid)
+            end
+        end
+        local tail = AV.roll_tail(p)
+        if #ts == 0 and tail == "" then
+            return
+        end
+        AV.journal_note(
+            p.player_key,
+            "action",
+            tostring(p.player_key)
+                .. "'s "
+                .. p.card_name
+                .. ((type(p.option) == "string") and (" (" .. p.option .. ")") or "")
+                .. ((#ts > 0) and (" on " .. table.concat(ts, ", ")) or "")
+                .. tail
+        )
+    end
+
     function H.on_unit_deployed(p)
         if type(p) ~= "table" or type(p.unit_id) ~= "string" then
             return
@@ -32590,6 +32659,7 @@ do
         "on_health_recovered",
         "on_unit_defeated",
         "on_spell_played",
+        "on_spell_targets_declared",
         "on_unit_deployed",
         "on_unit_staged",
         "on_item_equipped",

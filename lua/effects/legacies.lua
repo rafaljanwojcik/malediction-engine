@@ -8561,9 +8561,11 @@ Legacies.STONES_DOMINANCE_DRAW_AT = 8
 ---own, cleared when the next activation starts. Review fix F1: the check passes
 ---the activation the attack was MADE in (Combat.note_attack_dealt's stamp), so a
 ---record that has since ended (the attacker killed by a retaliation drained
----first) still holds that activation's latch. A sub-activation (Last Wail,
----Entrap the Mind) is a fresh record, so it is its own activation here, as for
----skill_usage and protection_uses.
+---first) still holds that activation's latch. S276 (owner ruling 2026-12-21: "the Last
+---Wail action is an action, not an activation"): the Last Wail sub-activation
+---shares the `stones_dominance` table of the activation it happens in
+---(Actions.share_with_outer), as it shares `protection_uses` (and, in the
+---Spirit's own activation, `skill_usage`).
 ---@param pk string
 ---@param act table|false|nil
 ---@return table|nil latch { echo = true?, draw = true? }
