@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from adapter import ConsoleAdapter
-from core import Core
+from core import Core, _game_plan_module
 
 SEEKERS = (
     "auric",
@@ -400,6 +400,12 @@ def carry_numbering(old: Core | None, new: Core) -> None:
     # the lookups' switch likewise (docs/dev/agent_lookups.md)
     if old is not None and hasattr(old, "lookups"):
         new.lookups = old.lookups
+    # the game plan's and the lessons' switches likewise (docs/dev/agent_game_plan.md)
+    for k in ("plan_switch", "lessons_switch"):
+        if old is not None and hasattr(old, k):
+            setattr(new, k, getattr(old, k))
+    if hasattr(new, "_ensure_plan"):
+        new._ensure_plan()
     # the hints' state, caps and counts (and the failures) go with the GAME, whatever the Seeker and the switch: a
     # re-pairing never shows a hint again or resets a cap
     if old is not None and getattr(old, "game_seen", None) is not None:
@@ -429,6 +435,14 @@ def carry_numbering(old: Core | None, new: Core) -> None:
             if hasattr(old, k)
         }
         new._carry_strat = (old.game_seen, getattr(old, "strat_round", None), said)
+        # the game plan (the parts and their counts, the start block and the first act's stop said, the last
+        # reminder's round, the seat's own starting list, the lists read) and the lessons' state go over AT ONCE: the
+        # new Core shows and keeps the plan before its first decision too. Its first decision from another TTS game
+        # gives it a fresh plan (Core._check_new_game, Core._reset_plan_state)
+        for k in Core.PLAN_STATE:
+            if hasattr(old, k):
+                setattr(new, k, copy.deepcopy(getattr(old, k)))
+        new._carry_plan_game = old.game_seen
 
 
 class _Job:
@@ -473,6 +487,7 @@ class Session:
         self.job: _Job | None = None
         self.owed: list[_Job] = []
         self.interrupt = threading.Event()
+        self.ended_core: Core | None = None  # a game conceded or stopped: still takes `lessons write`
 
     def _trail(self, kind: str, args, reply: str) -> None:
         """Every agent-facing request and reply, as sent and as shown, in <game folder>/agent_trail.jsonl (a
@@ -788,6 +803,32 @@ class Session:
                         mk.close()
         return out
 
+    def _host_seekers(self, core) -> None:
+        """The two Seekers as the host started the game (a headless or two-seat game; a TTS game names none): the
+        lessons and the plan read them before the seat's first decision shows its own."""
+        mine, enemy = self.cfg.get("my_seeker"), self.cfg.get("bot_seeker")
+        if mine and enemy and hasattr(core, "host_seekers"):
+            core.host_seekers = (str(mine), str(enemy))
+
+    def _end_for_lessons(self, core, fn: str) -> str:
+        """With the lessons on, a game conceded or stopped before it was over: its Core is kept for `lessons write`
+        (until the next game) and the reply ends with the lessons' end line, once. "" otherwise."""
+        if not getattr(core, "lessons_switch", False):
+            return ""
+        gp = _game_plan_module()
+        if gp is None:
+            return ""
+        self._host_seekers(core)
+        self.ended_core = core
+        if core.over is None and (core.cur or {}).get("status") != "over":
+            core.ended = {"outcome": "conceded" if fn == "concede" else "stopped", "round": core.round_now}
+        with contextlib.suppress(Exception):
+            core._plan_allowed()  # the deck lists read while the game side still answers
+        if core.lessons_said:
+            return ""
+        core.lessons_said = True
+        return "\n" + gp.LESSONS_END_LINE
+
     def summary(self) -> dict:
         s = self.need().summary()
         if self.game is not None:
@@ -811,6 +852,14 @@ class Session:
 
             topic = str(args.get("topic", ""))
             return self.core.rules(topic) if self.core is not None else rules_text(topic)
+        if fn == "lessons":
+            # the lessons (docs/dev/agent_game_plan.md): after a concede or a stop the ended game's Core still takes
+            # `lessons write`, until the next game starts (then self.core answers)
+            core = self.core if self.core is not None else self.ended_core
+            if core is None:
+                core = self.need()
+            self._host_seekers(core)
+            return core.lessons_cmd(str(args.get("args", "")))
         core = self.need()
         if fn == "pair":
             # S-D: a fresh pairing code for the TTS mod (after a reload, or when the last one expired)
@@ -831,6 +880,10 @@ class Session:
         if fn == "orders":
             t = args.get("text", "")
             return core.set_orders(t if isinstance(t, list) else str(t))
+        if fn == "plan":
+            # the game plan (docs/dev/agent_game_plan.md): the text is kept whole (a part's own spaces and lines)
+            self._host_seekers(core)
+            return core.plan_cmd(str(args.get("args", "")))
         if fn in HELPERS:
             parts = [p for p in re.split(r"\s+", str(args.get("args", "")).strip()) if p]
             return core.helper(fn, *parts)
@@ -839,17 +892,18 @@ class Session:
         if fn == "summary":
             return json.dumps(self.summary())
         if fn in ("concede", "stop"):
+            end = self._end_for_lessons(core, fn)
             if self.game is not None:
                 if fn == "concede":
                     self.game.concede(self.seat)
                 out = json.dumps(self.summary())
                 self.game.leave(self.seat, json.loads(out))
                 self.core = None
-                return ("conceded; " if fn == "concede" else "stopped; ") + out
+                return ("conceded; " if fn == "concede" else "stopped; ") + out + end
             out = json.dumps(core.summary())
             core.stop()
             self.core = None
-            return ("conceded; " if fn == "concede" else "stopped; ") + out
+            return ("conceded; " if fn == "concede" else "stopped; ") + out + end
         raise KeyError(f"unknown function {fn}")
 
 

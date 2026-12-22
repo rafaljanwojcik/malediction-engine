@@ -2417,3 +2417,11 @@ centre more than 0.5" past the mat edge is ignored on purpose, yet the piece can
 - With no such piece the bot's search and picks are unchanged.
 - Not covered: the agent opponent's offered terrain spots (`AB.place_check`) use the records only; its real drop
   is checked like any other.
+
+## The agent's game plan: what is pushed and what is refused (2026-12-22)
+
+- The round reminder (`your plan: \`plan\``) is shown only while a plan is written; the enemy list in `plan material`
+  is the standard list's printed copies (`deck enemy`), so an imported enemy deck still shows no list (ruling 24
+  stands until the owner's 2026-12-21 decision is confirmed for imported decks); a card name is refused only on an
+  exact printed name, and a single-word name that is also a common word (Unmake, Barter ...) never at a sentence
+  start; lessons live in one local JSON file grouped by matchup (docs/dev/agent_game_plan.md).

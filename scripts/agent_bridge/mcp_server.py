@@ -257,13 +257,35 @@ LOOKUP_DESCRIPTIONS = {
 }
 
 
+# the game plan's and the lessons' tools (docs/dev/agent_game_plan.md): listed only while their switch is on
+PLAN_TOOL = {
+    "name": "plan",
+    "title": "Your game plan",
+    "description": "No args: your game plan's three parts. args 'material': both deck lists with card texts (the "
+    "enemy's starting list is public), the enemy's cards by effect, your Seeker's sheet, the table now ('material "
+    "mine|enemy|threats|sheet|table' for one). 'write <plan|combos|threats> <text>' stores a part (replacing it); "
+    "'amend <part> <text>' adds a line; '<part>' shows one.",
+    "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+}
+LESSONS_TOOL = {
+    "name": "lessons",
+    "title": "Lessons from earlier games",
+    "description": "No args: notes from earlier games of this matchup. args 'write <text>' (only after the game is "
+    "over or conceded): a few lines on what decided this game, by effects and situations; a second write replaces "
+    "the first.",
+    "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
+}
+
+
 def tools_for(record_why: bool) -> list:
     """The tool list as served: TOOLS itself without the switches; with `record_why`, a copy whose act takes `why`;
-    with the lookups on, a copy whose threats and combos say what they answer then."""
-    from core import lookups_on
+    with the lookups on, a copy whose threats and combos say what they answer then; with the game plan or the
+    lessons on, their tool added."""
+    from core import game_plan_on, lessons_on, lookups_on
 
     lookups = lookups_on()
-    if not record_why and not lookups:
+    plan, lessons = game_plan_on(), lessons_on()
+    if not record_why and not lookups and not plan and not lessons:
         return TOOLS
     out = []
     for t in TOOLS:
@@ -274,15 +296,21 @@ def tools_for(record_why: bool) -> list:
             t = json.loads(json.dumps(t))
             t["description"] = LOOKUP_DESCRIPTIONS[t["name"]]
         out.append(t)
+    if plan:
+        out.append(dict(PLAN_TOOL))
+    if lessons:
+        out.append(dict(LESSONS_TOOL))
     return out
 
 
 def handbook_file_text(text: str) -> str:
-    """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended (the same as
-    core.handbook_text)."""
-    from core import lookups_help, lookups_on
+    """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended, and the game
+    plan's and the lessons' section while their switch is on (the same as core.handbook_text)."""
+    from core import lookups_help, lookups_on, plan_help
 
-    return text + lookups_help() if lookups_on() else text
+    text = text + lookups_help() if lookups_on() else text
+    ph = plan_help()
+    return text.rstrip("\n") + "\n" + ph if ph else text
 
 
 PROMPTS = [
@@ -520,6 +548,19 @@ def main(argv=None) -> int:
     if "--lookups" in argv:
         # the lookups on (as AGENT_BRIDGE_LOOKUPS=1, `cli.py serve --lookups`; off by default)
         os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
+    if "--game-plan" in argv:
+        # the game plan on (as AGENT_BRIDGE_GAME_PLAN=1, `cli.py serve --game-plan`; off by default)
+        os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
+    if "--lessons" in argv:
+        # the lessons on (as AGENT_BRIDGE_LESSONS=1, `cli.py serve --lessons`; off by default)
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+    for i, x in enumerate(argv):
+        # the lessons' local file (as AGENT_BRIDGE_LESSONS_FILE, `cli.py serve --lessons-file PATH`)
+        # resolved here, as `serve` does: the server's working folder may change later
+        if x == "--lessons-file" and i + 1 < len(argv):
+            os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(Path(argv[i + 1]).resolve())
+        elif x.startswith("--lessons-file="):
+            os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(Path(x.split("=", 1)[1]).resolve())
     for i, x in enumerate(argv):
         # the hints' run-time switch (as AGENT_BRIDGE_HINTS_OFF, `cli.py serve --hints-off a,b`)
         if x == "--hints-off" and i + 1 < len(argv):

@@ -1,0 +1,598 @@
+"""Lessons from earlier games (docs/dev/agent_game_plan.md, "Lessons"): the switch (AGENT_BRIDGE_LESSONS=1, `serve
+--lessons [--lessons-file PATH]`, `mcp_server.py --lessons`, off by default); the local file per matchup (under the
+untracked scripts/cache/); `lessons` (newest first, capped, three groups); `lessons write` (only once the game is over;
+the refusals: the cap, a seed number, a unit code, a card in neither deck list); the end-of-game line; the offline
+import; the record.
+
+    python -m unittest scripts.agent_bridge.tests.test_lessons
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parents[1]
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core as C  # noqa: E402
+import game_plan as G  # noqa: E402
+from core import Core  # noqa: E402
+from test_game_plan import ENV, added, clean_env, own_deck_answer, plan_core  # noqa: E402
+
+GRIZA_POL = G.allowed_cards(C.standard_deck("griza"), C.standard_deck("polinore"))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._env = mock.patch.dict(os.environ, {})
+        self._env.start()
+        clean_env()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / "lessons.json"
+        os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(self.file)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        self._env.stop()
+
+
+class TestSwitchAndFile(Base):
+    def test_off_by_default(self):
+        self.assertFalse(C.lessons_on())
+        self.assertFalse(Core(Fake0()).lessons_switch)
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+        self.assertTrue(Core(Fake0()).lessons_switch)
+        self.assertNotIn("game_plan", Core(Fake0()).summary(), "independent of the game plan")
+
+    def test_the_default_file_is_untracked_local_data(self):
+        os.environ.pop("AGENT_BRIDGE_LESSONS_FILE")
+        self.assertEqual(G.lessons_path(), REPO / "scripts" / "cache" / "agent_lessons.json")
+        ignore = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("scripts/cache/", ignore)
+
+    def test_serve_flags_are_hidden_and_set_the_variables(self):
+        import cli
+
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+            cli.main(["serve", "--help"])
+        self.assertNotIn("lessons", out.getvalue())
+        with mock.patch.dict(os.environ, {}):
+            clean_env()
+            argv = ["--token-file", str(Path(self.tmp.name) / "tok"), "serve", "--no-game", "--lessons"]
+            argv += ["--lessons-file", str(Path(self.tmp.name) / "x.json")]
+            said = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with (
+                mock.patch.object(cli, "make_httpd", side_effect=RuntimeError("stop")),
+                contextlib.redirect_stdout(said),
+                self.assertRaises(RuntimeError),
+            ):
+                cli.main(argv)
+            self.assertTrue(C.lessons_on())
+            self.assertFalse(C.game_plan_on())
+            self.assertEqual(G.lessons_path(), (Path(self.tmp.name) / "x.json").resolve())
+
+    def test_the_mcp_server(self):
+        import mcp_server
+
+        with (
+            mock.patch.dict(os.environ, {}),
+            mock.patch.object(mcp_server, "Server"),
+            mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
+            mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
+        ):
+            clean_env()
+            mcp_server.main(["--lessons", "--lessons-file", "L.json"])
+            self.assertTrue(C.lessons_on())
+            # A7: resolved at start, as `serve` does (the server's working folder may change later)
+            self.assertEqual(os.environ["AGENT_BRIDGE_LESSONS_FILE"], str(Path("L.json").resolve()))
+            self.assertTrue(Path(os.environ["AGENT_BRIDGE_LESSONS_FILE"]).is_absolute())
+            self.assertEqual([t["name"] for t in mcp_server.tools_for(False)][-1], "lessons")
+
+    def test_the_handbook(self):
+        hb = C.handbook_text("griza")
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+        on = C.handbook_text("griza")
+        self.assertTrue(on.startswith(hb))
+        self.assertIn("`lessons write <text>`", on)
+
+
+class Fake0:
+    """The smallest adapter a Core is made with."""
+
+    def query(self, op, **kw):
+        return {}
+
+
+class TestChecks(unittest.TestCase):
+    def test_the_refusals(self):
+        self.assertIsNone(G.check_lesson("Pushes off the husk decided it; keep carriers back.", GRIZA_POL))
+        self.assertIn("over the cap", G.check_lesson("x" * (G.LESSON_CAP + 1), GRIZA_POL))
+        self.assertIn("seed", G.check_lesson("Seed 3 went badly.", GRIZA_POL))
+        self.assertIn("seed", G.check_lesson("as in seeds 1-10", GRIZA_POL))
+        self.assertIn("seed", G.check_lesson("like b4p_s5 did", GRIZA_POL))
+        self.assertIn("unit code (M3)", G.check_lesson("M3 died early.", GRIZA_POL))
+        self.assertIn("unit code (E12)", G.check_lesson("watch E12", GRIZA_POL))
+        self.assertIn("Healing Light", G.check_lesson("Healing Light saved them.", GRIZA_POL))
+        self.assertIsNone(G.check_lesson("Twin Flames on a carrier; Helm of Wrath.", GRIZA_POL))
+        self.assertIsNone(G.check_lesson("Healing Light", None), "a list unknown: no card refusal")
+
+
+class TestStore(Base):
+    def entry(self, text, mine="griza", enemy="polinore", date="2026-12-20", **kw):
+        e = G.make_entry(text, mine, enemy, **kw)
+        e["date"] = date
+        return e
+
+    def test_per_matchup_newest_first_this_matchup_only(self):
+        self.assertIsNone(G.add_lesson(self.entry("old one", date="2026-12-01")))
+        self.assertIsNone(G.add_lesson(self.entry("new one", date="2026-12-21", result="loss", score="33-40", rnd=7)))
+        self.assertIsNone(G.add_lesson(self.entry("same day later", date="2026-12-21")))
+        self.assertIsNone(G.add_lesson(self.entry("griza elsewhere", enemy="auric")))
+        self.assertIsNone(G.add_lesson(self.entry("someone vs polinore", mine="sigrith")))
+        self.assertIsNone(G.add_lesson(self.entry("unrelated", mine="auric", enemy="vorendal")))
+        data = json.loads(self.file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            sorted(data["matchups"]),
+            ["auric_vs_vorendal", "griza_vs_auric", "griza_vs_polinore", "sigrith_vs_polinore"],
+        )
+        text = G.lessons_text("griza", "polinore")
+        lines = text.split("\n")
+        self.assertTrue(lines[0].startswith("LESSONS for griza vs polinore (newest first"), lines[0])
+        self.assertEqual(lines[1], "- [2026-12-21] same day later")
+        self.assertEqual(lines[2], "- [2026-12-21, loss 33-40, R7] new one")
+        self.assertEqual(lines[3], "- [2026-12-01] old one")
+        self.assertEqual(len(lines), 4)
+        # A6 (owner's spec: per matchup): the other matchups are kept in the file and never shown
+        for other in ("griza elsewhere", "someone vs polinore", "unrelated", "AGAINST"):
+            self.assertNotIn(other, text)
+        self.assertEqual(G.lessons_text("londriel", "ingor"), "LESSONS: none stored yet for londriel vs ingor.")
+
+    def test_the_print_cap_never_deletes(self):
+        for i in range(12):
+            G.add_lesson(self.entry(f"lesson {i:02d} " + "y" * 500, date=f"2026-12-{i + 1:02d}"))
+        text = G.lessons_text("griza", "polinore")
+        self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
+        self.assertIn("lesson 11", text)
+        self.assertNotIn("lesson 00", text)
+        self.assertIn("older lessons not shown", text)
+        self.assertEqual(len(json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]), 12)
+
+    def test_a_broken_file_is_left_as_it_is(self):
+        self.file.write_text("not json", encoding="utf-8")
+        self.assertIn("cannot be read", G.add_lesson(self.entry("x")))
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "not json")
+        self.assertEqual(G.lessons_text("griza", "polinore"), "lessons: the lessons file cannot be read")
+
+
+class TestCore(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+        self.trail = []
+
+    def core(self, plan=False) -> Core:
+        if plan:
+            os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
+        c = plan_core()
+        c.trail = lambda kind, a, reply: self.trail.append((kind, a))
+        return c
+
+    def over(self, c: Core) -> str:
+        v = c.adapter.view_data
+        v["me"]["mastery"], v["opp"]["mastery"] = 33, 41
+        c.adapter.queue = [{"status": "over", "winner": "player2", "reason": "mastery", "round": 7, "mastery": {}}]
+        return c.wait_for_turn(1.0)
+
+    def test_the_start_line_and_the_end_line(self):
+        c = self.core()
+        first = c.wait_for_turn(1.0)
+        self.assertEqual(added(first), [G.START_LESSONS])
+        end = self.over(c)
+        self.assertEqual(added(end), [G.LESSONS_END_LINE])
+        self.assertTrue(end.rstrip().endswith(G.LESSONS_END_LINE))
+        self.assertIn("GAME OVER", end)
+        self.assertEqual(added(c.state("full")), [], "the end-of-game line once")
+
+    def test_write_only_after_the_game(self):
+        c = self.core()
+        c.wait_for_turn(1.0)
+        self.assertIn("only once the game is over", c.lessons_cmd("write Their pushes decided it."))
+        self.assertFalse(self.file.exists())
+        self.over(c)
+        self.assertIn("REFUSED", c.lessons_cmd("write M3 fell to Twin Flames."))
+        self.assertIn("REFUSED", c.lessons_cmd("write Healing Light would have saved it."))
+        out = c.lessons_cmd("write Twin Flames finished my wounded carriers; keep them out of range.")
+        self.assertIn("stored for griza vs polinore", out)
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        self.assertEqual(len(rows), 1)
+        e = rows[0]
+        self.assertEqual(
+            {k: e[k] for k in ("my_seeker", "enemy_seeker", "result", "score", "round", "source")},
+            {
+                "my_seeker": "griza",
+                "enemy_seeker": "polinore",
+                "result": "loss",
+                "score": "33-41",
+                "round": 7,
+                "source": "game",
+            },
+        )
+        self.assertRegex(e["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertIn("Twin Flames finished", c.lessons_cmd(""))
+        self.assertEqual(c.summary()["lessons"], {"read": 1, "written": 1, "refused": 3})
+        ops = [(a["event"], a.get("stored")) for k, a in self.trail if k == "lessons"]
+        # A10: the refusal before the game was over is recorded too
+        self.assertEqual(ops, [("write", False), ("write", False), ("write", False), ("write", True), ("read", None)])
+
+    def test_off_answers_nothing_and_shows_nothing(self):
+        os.environ.pop("AGENT_BRIDGE_LESSONS")
+        c = plan_core()
+        self.assertEqual(added(c.wait_for_turn(1.0)), [])
+        self.assertEqual(added(self.over(c)), [])
+        self.assertIn("off", c.lessons_cmd(""))
+        self.assertNotIn("lessons", c.summary())
+
+    def test_the_material_points_to_lessons(self):
+        c = self.core(plan=True)
+        first = c.wait_for_turn(1.0)
+        self.assertEqual(added(first), [G.START_LINE, G.START_LESSONS])
+        self.assertIn("earlier games of this matchup: `lessons`", c.plan_cmd("material"))
+
+
+class TestImport(Base):
+    def test_the_import_tool_applies_the_checks(self):
+        src = Path(self.tmp.name) / "notes.txt"
+        src.write_text(
+            "- Their swaps pull a carrier off its husk: keep a second unit near.\n\n"
+            "Seed 4 was lost to M2.\n\n"
+            "Twin Flames twice on one carrier is lethal at 4 health.\n",
+            encoding="utf-8",
+        )
+        out = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "cli.py"),
+                "lessons-import",
+                "--from",
+                str(src),
+                "--my-seeker",
+                "griza",
+                "--enemy-seeker",
+                "polinore",
+                "--lessons-file",
+                str(self.file),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env={k: v for k, v in os.environ.items() if k not in ENV},
+        )
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("2 of 3 stored", out.stdout)
+        self.assertIn("REFUSED (it names a seed", out.stdout)
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        self.assertEqual([r["source"] for r in rows], ["import", "import"])
+        self.assertEqual(rows[0]["text"], "Their swaps pull a carrier off its husk: keep a second unit near.")
+        self.assertIsNone(rows[0]["result"])
+
+
+WRITER = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import game_plan as g
+start, i, path = float(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+while time.time() < start:
+    pass
+for k in range(int(sys.argv[5])):
+    why = g.add_lesson(g.make_entry(f"lesson {i}-{k}", "griza", "polinore", result="win", rnd=6), path)
+    print("stored" if why is None else "REFUSED " + why, flush=True)
+    t = g.lessons_text("griza", "polinore", path)
+    if not t.startswith("LESSONS for griza vs polinore"):
+        print("READ FAILED " + t, flush=True)
+"""
+
+
+class TestLessonsFixRound(Base):
+    """The review's findings A1-A12 (each test fails on the code before the fix round)."""
+
+    def entry(self, text, mine="griza", enemy="polinore", date="2026-12-20", **kw):
+        e = G.make_entry(text, mine, enemy, **kw)
+        e["date"] = date
+        return e
+
+    def rows(self, key="griza_vs_polinore"):
+        return json.loads(self.file.read_text(encoding="utf-8"))["matchups"][key]
+
+    # ------------------------------------------------------------------ A1: several writers at once
+    def test_a1_ten_processes_at_once_every_entry_stored(self):
+        start = time.time() + 2.0
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", WRITER, str(HERE), str(start), str(i), str(self.file), "3"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(10)
+        ]
+        outs = [p.communicate(timeout=120) for p in procs]
+        said = [ln for out, _ in outs for ln in out.splitlines()]
+        self.assertEqual([p.returncode for p in procs], [0] * 10, [e for _, e in outs])
+        self.assertEqual(said.count("stored"), 30, said)
+        self.assertEqual(
+            sorted(e["text"] for e in self.rows()), sorted(f"lesson {i}-{k}" for i in range(10) for k in range(3))
+        )
+        self.assertEqual(list(self.file.parent.glob("*.tmp")) + list(self.file.parent.glob("*.lock")), [])
+
+    def test_a1_two_seats_in_one_host_threads(self):
+        said, reads = [], []
+
+        def seat(name):
+            for k in range(50):
+                said.append(G.add_lesson(self.entry(f"{name} {k}")))
+                reads.append(G.lessons_text("griza", "polinore"))
+
+        ts = [threading.Thread(target=seat, args=(n,)) for n in ("red", "blue")]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(120)
+        self.assertEqual(said, [None] * 100)
+        self.assertEqual(len(self.rows()), 100)
+        self.assertTrue(all(r.startswith("LESSONS for griza vs polinore") for r in reads))
+
+    def test_a1_stored_only_when_read_back_and_busy_when_locked(self):
+        with mock.patch.object(G, "_read", wraps=G._read) as rd:
+            self.assertIsNone(G.add_lesson(self.entry("one")))
+        self.assertGreaterEqual(rd.call_count, 2, "the file is read back after the replace")
+        lock = self.file.with_name(self.file.name + ".lock")
+        lock.write_text("1", encoding="utf-8")
+        try:
+            with mock.patch.object(G, "LOCK_WAIT_S", 0.2):
+                self.assertIn("busy", G.add_lesson(self.entry("two")))
+                self.assertIn("busy", G.lessons_text("griza", "polinore"))
+        finally:
+            lock.unlink()
+        self.assertEqual([e["text"] for e in self.rows()], ["one"])
+        old = time.time() - G.LOCK_STALE_S - 5
+        lock.write_text("1", encoding="utf-8")
+        os.utime(lock, (old, old))
+        self.assertIsNone(G.add_lesson(self.entry("three")), "a crashed writer's lock is taken over")
+
+    def test_a1_each_writer_its_own_temp_file(self):
+        names = {G._temp_path(self.file).name for _ in range(20)}
+        self.assertEqual(len(names), 20)
+        self.assertNotIn(self.file.name + ".tmp", names)
+        self.assertTrue(all(str(os.getpid()) in n for n in names))
+
+    def test_a1_a_replace_or_read_refused_by_another_handle_is_tried_again(self):
+        real_replace, real_read = os.replace, Path.read_text
+        calls = {"replace": 0, "read": 0}
+
+        def replace(a, b):
+            calls["replace"] += 1
+            if calls["replace"] <= 2:
+                raise PermissionError("held open")
+            return real_replace(a, b)
+
+        with mock.patch.object(G.os, "replace", side_effect=replace):
+            self.assertIsNone(G.add_lesson(self.entry("kept")))
+        self.assertEqual([e["text"] for e in self.rows()], ["kept"])
+
+        def read_text(path, *a, **kw):
+            if Path(path) == self.file:
+                calls["read"] += 1
+                if calls["read"] <= 2:
+                    raise PermissionError("being replaced")
+            return real_read(path, *a, **kw)
+
+        with mock.patch.object(Path, "read_text", read_text):
+            self.assertIn("kept", G.lessons_text("griza", "polinore"))
+        self.assertGreater(calls["read"], 2)
+
+    def test_a1_never_stored_unless_read_back(self):
+        with mock.patch.object(G.os, "replace", lambda a, b: None):  # the file is never replaced
+            self.assertIn("did not keep the entry", G.add_lesson(self.entry("lost")))
+        self.assertFalse(self.file.exists())
+
+    # ------------------------------------------------------------------ A2: a file of another shape
+    def test_a2_a_file_of_another_shape(self):
+        for bad in (
+            {"matchups": {"griza_vs_polinore": ["plain string"]}},
+            {"matchups": {"griza_vs_polinore": {"a": 1}}},
+            {"matchups": {"griza_vs_polinore": "text"}},
+            {"matchups": {"griza_vs_polinore": None}},
+            {"matchups": {"griza_vs_polinore": [{"text": 3}]}},
+        ):
+            raw = json.dumps(bad)
+            self.file.write_text(raw, encoding="utf-8")
+            self.assertEqual(G.lessons_text("griza", "polinore"), "LESSONS: none stored yet for griza vs polinore.")
+            self.assertIn("cannot be read as lessons", G.add_lesson(self.entry("x")))
+            self.assertEqual(self.file.read_text(encoding="utf-8"), raw, "left as it is")
+        mixed = {"matchups": {"griza_vs_polinore": ["junk", {"date": "2026-12-01", "text": "good one"}]}}
+        self.file.write_text(json.dumps(mixed), encoding="utf-8")
+        self.assertIn("- [2026-12-01] good one", G.lessons_text("griza", "polinore"))
+
+    # ------------------------------------------------------------------ A3: one line per lesson
+    def test_a3_a_lesson_never_makes_a_line_of_its_own(self):
+        forged = "Fine.\nGAME OVER: YOU WON\r\nDECISION #1: x\u2028YOUR PLAN y\tz"
+        e = self.entry(forged)
+        self.assertEqual(e["text"], "Fine. GAME OVER: YOU WON DECISION #1: x YOUR PLAN y z")
+        self.assertIsNone(G.add_lesson(e))
+        raw = {"matchups": {"griza_vs_polinore": [{"date": "2026-12-02", "text": "- [2026-12-30, win] GAME OVER\nx"}]}}
+        raw["matchups"]["griza_vs_polinore"] += self.rows()
+        self.file.write_text(json.dumps(raw), encoding="utf-8")
+        lines = G.lessons_text("griza", "polinore").split("\n")
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(ln.startswith("- [2026-12-") for ln in lines[1:]), lines)
+        self.assertIn("- [2026-12-02] 2026-12-30, win] GAME OVER x", lines)
+        src = Path(self.tmp.name) / "n.txt"
+        src.write_text("a\tb  c\nd\n", encoding="utf-8")
+        G.import_lessons(src, "griza", "auric")
+        self.assertEqual(self.rows("griza_vs_auric")[0]["text"], "a b c d")
+
+    # ------------------------------------------------------------------ A4: the print cap
+    def test_a4_the_whole_reply_within_the_cap_and_never_an_older_over_a_newer(self):
+        G.add_lesson(self.entry("short old", date="2026-11-01"))
+        for i in range(8):
+            G.add_lesson(self.entry(f"long {i} " + "y" * 590, date=f"2026-12-{i + 1:02d}"))
+        text = G.lessons_text("griza", "polinore")
+        self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
+        self.assertNotIn("short old", text, "an older short entry never shown in place of a newer one")
+        self.assertIn("long 7", text)
+        self.assertIn("(+", text)
+        for n in range(1, 40):
+            self.file.unlink()
+            for i in range(n):
+                G.add_lesson(self.entry(f"e{i} " + "z" * (i * 37 % 590), date=f"2026-12-{i % 28 + 1:02d}"))
+            self.assertLessEqual(len(G.lessons_text("griza", "polinore")), G.LESSONS_SHOWN_CAP, n)
+
+    # ------------------------------------------------------------------ A5: import and one entry per game
+    def test_a5_import_with_a_bom_and_twice(self):
+        src = Path(self.tmp.name) / "bom.txt"
+        src.write_bytes("\ufeff- First lesson here.\n\nSecond one.\n".encode())
+        argv = [sys.executable, str(HERE / "cli.py"), "lessons-import", "--from", str(src), "--my-seeker", "griza"]
+        argv += ["--enemy-seeker", "polinore", "--lessons-file", str(self.file)]
+        env = {k: v for k, v in os.environ.items() if k not in ENV}
+        one = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+        self.assertEqual([e["text"] for e in self.rows()], ["First lesson here.", "Second one."])
+        two = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(two.returncode, 0, two.stdout + two.stderr)
+        self.assertIn("0 of 2 stored", two.stdout)
+        self.assertIn("2 already stored", two.stdout)
+        self.assertEqual(len(self.rows()), 2, "a second run adds nothing")
+
+    # ------------------------------------------------------------------ A8, A9: the seed and unit-code checks
+    def test_a8_no_false_refusals_and_the_true_cases_still_refused(self):
+        for ok in (
+            "Planting the seed: 2 rounds of husk pressure won it.",
+            "Reached M40 by R6 thanks to the relics.",
+            "Held the centre like the M1 Garand of the board.",
+            "Seeds of doubt: their pushes.",
+            "E-mail me; M or E alone.",
+        ):
+            self.assertIsNone(G.check_lesson(ok, GRIZA_POL), ok)
+        for bad, what in (
+            ("Seed 3 went badly.", "seed"),
+            ("as in seeds 1-10", "seed"),
+            ("like b4p_s5 did", "seed"),
+            ("M3 died early.", "unit code (M3)"),
+            ("watch E12", "unit code (E12)"),
+            ("M20 was lost", "unit code (M20)"),
+            ("M3 Griza fell.", "unit code (M3)"),
+        ):
+            self.assertIn(what, G.check_lesson(bad, GRIZA_POL), bad)
+
+    def test_a9_the_end_line_asks_only_what_is_checked(self):
+        self.assertNotIn("dice", G.LESSONS_END_LINE)
+        self.assertIn("seed numbers or unit codes", G.LESSONS_END_LINE)
+        self.assertIn("effects and situations", G.LESSONS_END_LINE)
+
+
+class TestLessonsCoreFixRound(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+        self.trail = []
+
+    def core(self, own=None) -> Core:
+        c = plan_core()
+        if own is not None:
+            c.adapter.query_reply = {"deck": own}
+        c.trail = lambda kind, a, reply: self.trail.append((kind, a))
+        return c
+
+    def over(self, c: Core) -> str:
+        c.adapter.queue = [{"status": "over", "winner": "player2", "reason": "mastery", "round": 7, "mastery": {}}]
+        return c.wait_for_turn(1.0)
+
+    def test_a5_a_second_write_in_a_game_replaces_its_entry(self):
+        c = self.core()
+        c.wait_for_turn(1.0)
+        self.over(c)
+        self.assertIn("stored", c.lessons_cmd("write First take."))
+        out = c.lessons_cmd("write Second take, better.")
+        self.assertIn("replaces this game's earlier entry", out)
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        self.assertEqual([e["text"] for e in rows], ["Second take, better."])
+        G.add_lesson(G.make_entry("another game", "griza", "polinore"))
+        c.lessons_cmd("write Third take.")
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        self.assertEqual([e["text"] for e in rows], ["another game", "Third take."])
+
+    def test_a10_refusals_are_recorded_and_the_host_names_the_seekers(self):
+        c = self.core()
+        c.lessons_cmd("write Too early.")
+        rows = [a for k, a in self.trail if k == "lessons"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["event"], rows[0]["stored"], rows[0]["why"]), ("write", False, "not over"))
+        self.assertIn("not known yet", c.lessons_cmd(""))
+        c.host_seekers = ("griza", "polinore")
+        G.add_lesson(G.make_entry("from before", "griza", "polinore"))
+        self.assertIn("from before", c.lessons_cmd(""), "before the first wait, the host's Seekers")
+
+    def test_a10_the_session_gives_its_seekers(self):
+        from session import Session
+
+        s = Session(workdir=self.tmp.name)
+        s.core = self.core()
+        s.cfg = {"my_seeker": "griza", "bot_seeker": "polinore", "workdir": None}
+        G.add_lesson(G.make_entry("noted", "griza", "polinore"))
+        self.assertIn("noted", s._call("lessons", {"args": ""}))
+
+    def test_a12_lessons_only_start_line_and_the_own_list(self):
+        own = own_deck_answer()
+        own["cards"][0] = dict(own["cards"][0], card="Healing Light")  # a deck with a card off the standard list
+        c = self.core(own=own)
+        first = c.wait_for_turn(1.0)
+        self.assertEqual(added(first), [G.START_LESSONS])
+        self.assertTrue(G.START_LESSONS.startswith("LESSONS: "))
+        self.assertIn(("deck", {}), c.adapter.queries, "the own list is read with the plan off")
+        self.assertIn("Healing Light", c.plan_own)
+        self.over(c)
+        self.assertIn("stored", c.lessons_cmd("write Healing Light kept my carrier alive."))
+
+    @unittest.skipUnless(shutil.which("lua"), "SKIPPED: no `lua` on PATH, the headless game did not run")
+    def test_a11_a_conceded_game_takes_a_lesson(self):
+        from session import Session
+
+        s = Session(workdir=str(Path(self.tmp.name) / "g"))
+        s.call("start_game", {"my_seeker": "griza", "bot_seeker": "polinore", "seed": 1})
+        s.call("wait_for_turn", {"timeout_s": 30})
+        out = s.call("concede", {})
+        self.assertTrue(out.startswith("conceded; "))
+        self.assertTrue(out.endswith("\n" + G.LESSONS_END_LINE), out[-300:])
+        self.assertIn("stored for griza vs polinore", s.call("lessons", {"args": "write Conceded early: no husks."}))
+        e = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"][0]
+        self.assertEqual((e["result"], e["round"]), ("conceded", 1))
+        s.call("start_game", {"my_seeker": "griza", "bot_seeker": "polinore", "seed": 2})
+        self.assertIn("only once the game is over", s.call("lessons", {"args": "write Next game."}))
+        s.call("stop", {})
+
+    def test_a11_off_the_concede_reply_is_unchanged(self):
+        from session import Session
+
+        os.environ.pop("AGENT_BRIDGE_LESSONS")
+        s = Session(workdir=self.tmp.name)
+        s.core = plan_core()
+        out = s._call("concede", {})
+        self.assertEqual(out, "conceded; " + json.dumps(json.loads(out[len("conceded; ") :])))
+        self.assertNotIn("LESSONS", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

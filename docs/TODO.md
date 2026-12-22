@@ -51,6 +51,16 @@ it); the hand and the deck order stay hidden, and the plan is amended as cards a
 baseline of the tuning matchup on the same seeds. Outcomes only, never
 adherence to the plan.
 
+**Showing the planning to the player (owner, 2026-12-22; only if the plan improves the test games).** While the Hard
+opponent writes its game plan the table shows more than "thinking": a short narration of that step. First measure
+how long the planning takes in the test games, and check it against the mod's 90-second idle offer.
+
+**Lessons from earlier games (owner, 2026-12-22).** After a game the Hard opponent writes a few lines on what
+decided it, in general terms (by effect, not by seed or game). They are kept per matchup in a local notes file and
+offered as a lookup (`lessons`) when it writes its plan for the next game of that matchup, the way a player gets
+better at a matchup. Tested as its own arm after the plan-only arm: learned from the baseline games on seeds 1 to
+10, played on seeds 11 to 20 against a fresh baseline on those seeds, so the test is not fitted to its own games.
+
 **Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
 builds the best counter deck to it, stress tests the player's deck against that counter, and proposes improvements
 to the player's deck. All of it rests on the statistics gathered in the per-seeker tuning rounds (the stored games,

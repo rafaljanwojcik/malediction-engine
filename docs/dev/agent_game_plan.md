@@ -1,0 +1,195 @@
+# The agent's game plan and its lessons
+
+Two connector features for the Hard level (the agent playing a seat through the connector). Both are off by
+default. With them off, every reply, the handbook, the summary and the MCP tool list are byte-for-byte what they
+were. The owner's spec is in `docs/TODO.md` ("The agent's own game plan", "Lessons from earlier games").
+
+- **The game plan.** Before it acts, the agent writes its own game plan in three parts. It can read it back and
+  amend it during play.
+- **Lessons.** After a game, the agent writes a few lines on what decided it. They are kept per matchup in a local
+  file, and the agent can read them when it writes its next game plan.
+
+Code: `scripts/agent_bridge/game_plan.py` (the parts, the caps, the refusals, the material's text, the lessons
+file) and `core.py` (the switches, the lines in the replies, the commands, the record); `session.py` (a re-pairing,
+a concede). Tests: `tests/test_game_plan.py`, `tests/test_lessons.py` and `spec/s280_enemy_starting_list_spec.lua`.
+
+## The switches
+
+| feature | env | CLI host | MCP server |
+|---|---|---|---|
+| game plan | `AGENT_BRIDGE_GAME_PLAN=1` | `serve --game-plan` | `mcp_server.py --game-plan` |
+| lessons | `AGENT_BRIDGE_LESSONS=1`, `AGENT_BRIDGE_LESSONS_FILE` | `serve --lessons [--lessons-file PATH]` | `--lessons [--lessons-file PATH]` (the path is made absolute at start, as `serve` does) |
+
+None of the switches is in a help text. While a switch is off:
+- the host refuses its function (`cli.SWITCHED`): `cli.py plan` and `cli.py lessons` reach the server and print
+  `refused: unknown function`. The `plan`, `lessons` and `lessons-import` subcommands are left out of `cli.py`'s
+  usage line, but argparse still lists them in the error for an unknown subcommand (`cli.py bogus`);
+- its MCP tool is not listed;
+- its handbook section is not added;
+- its summary key is absent.
+
+The two switches are independent. Lessons are meant to be used with the game plan.
+
+## The commands (as a pilot types them)
+
+```
+cli.py plan                                  all three parts
+cli.py plan <plan|combos|threats>            one part
+cli.py plan write <plan|combos|threats> <text>   store a part (replaces it)
+cli.py plan amend <part> <text>              add a line marked [R<round>]
+cli.py plan material [mine|enemy|threats|sheet|table]
+cli.py lessons                               notes for this matchup
+cli.py lessons write <text>                  once the game is over, conceded or stopped
+cli.py lessons-import --from <file> --my-seeker X --enemy-seeker Y [--lessons-file PATH]   offline
+```
+
+The MCP tools `plan` and `lessons` take the same words in `args`. The command names stay `plan`; the text the
+agent reads says "game plan", because the connector already calls an act's list of steps "a plan".
+
+The parts:
+- `plan`: the whole game. How it means to win and by which round, terrain and husk placement, the bid and the
+  corner, deployment order, the first rounds, which relics and objectives to go for.
+- `combos`: its own combos and strong plays for this game.
+- `threats`: the weaknesses to guard, both its own deck's and what the enemy can punish.
+
+The connector writes no advice of its own. Beyond naming the parts, the help and the empty `plan` reply name the
+fields of our own sheets (`game_plan.SHEET_SHAPES`: combos as How it wins / plays with Do, Needs, Fails / Watch;
+threats as one line per effect class with its cards). Free text is accepted; nothing is checked.
+
+## What the agent sees
+
+- **The start block** comes at the seat's first decision of the game, while round 1 is in setup. It is one line
+  (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on.
+- **The first act** of the game, while no game plan is written, is stopped once with `game_plan.FIRST_ACT_STOP`.
+  Nothing is sent. Sending the act again goes through. A forced step (`!`, or a dict step with `force: true`) also
+  goes through, but the stop does not suggest it, since `!` also overrides the connector's other stops.
+- **A Core made later in a game** (a connector restart after setup) shows no start block and never stops an act. If
+  no game plan is written, it shows `game_plan.LATE_LINE` once.
+- **The reminder** `your game plan: \`plan\`` comes once a round, at the round's first decision shown. It is shown
+  only while a game plan is written, and first in the round after the one it was first written in.
+- **The end-of-game line** `game_plan.LESSONS_END_LINE` comes in the game-over reply, with the lessons on. A game
+  conceded or stopped before it is over ends its `concede` / `stop` reply with the same line.
+
+Measured over the two recorded games (`tests/fixtures/recorded_prompts.json.xz`):
+- with no game plan written, 175 added characters a game (the start block);
+- with one written at the start, 244 and 336 (the start block plus 23 characters in each later round);
+- that is 0.10% to 0.20% of the replies. `TestMeasured` pins this.
+
+## Caps and refusals
+
+- **A part** holds at most 2,000 characters, amends and their `[R<n>] ` marks included, so all three parts hold
+  about 6,000. A write or amend over the cap is refused with the count, and nothing is stored.
+- **A card in neither deck list** is refused by name.
+  - Names are matched exactly against `data/card_database.json`: case and spelling as printed, a curly apostrophe
+    reads as a straight one, whole words only.
+  - Skill names are taken out first.
+  - A single-word name that is also an ordinary word (`game_plan.COMMON_WORDS`, e.g. Salvage, Unmake) counts only
+    right after a word (a letter, then a space). After the start of the text or a line, a digit, or any mark (`.`,
+    `)`, `#1`, `>`, a dash, a quote, a comma) it is not counted.
+  - An amend reads only its own words, never the lines already stored.
+  - These may always be named: every Seeker and Legacy, relics and terrain.
+  - When a list is not known (an imported enemy deck), nothing is refused.
+  - The refusal says how to get past a false hit: "if you mean the words, write them in lower case".
+- **A lesson** holds at most 600 characters. Its whitespace is made single spaces, so it is always one line. These
+  are refused, with the reason:
+  - a seed: `seed 3`, `seeds 1-10`, a game folder name such as `b4p_s5` (not "the seed: 2 rounds");
+  - a unit code: M or E and 1 to 20 as a whole word (`M3`, `E12`), unless a name that starts no card follows it
+    (`the M1 Garand`);
+  - a card in neither list.
+
+  Dice are not checked. `lessons write` is refused until the game is over, conceded or stopped. A second write in
+  the same game replaces that game's entry.
+
+## The material
+
+`plan material` holds what a player has when they sit down. Before the seat's first decision it says the game has
+not reached it yet, reads nothing and counts nothing.
+- **The seat's own list.** It is the seat's `deck` answer plus its hand, read at its first decision while round 1
+  is in setup, with either switch on. A connector started later in a game shows the Seeker's standard list instead,
+  and says so.
+- **The enemy's starting list, its Seeker and its Legacy.** Each card line has its copies, type, subtypes (Spirit,
+  Spellbound...), rank, cost, a unit's stats and its printed text. A deck card's line is cut at 220 characters
+  (`rules <card>` gives the whole text). The Seekers' and Legacies' lines are never cut.
+- **The enemy's cards by effect.** These are threats.py's classes over the whole starting list. Each class names its
+  cards with their printed copies (`x3`), without their text, which is in the list above. With the lookups on, the
+  header adds that `threats deck` counts what is left.
+- **The seat's Seeker sheet** (`combos.py`). With the lookups on, the material points to `combos` instead of
+  printing the sheet twice. The sheet is not the handbook's Seeker notes (a different text), so it is printed.
+- **The table now**, from the seat's view: round and phase, mastery to win, echo, deck and hand sizes, the
+  initiative, the terrain placed and the husks placed.
+- **A pointer to `lessons`**, with the lessons on.
+
+Not in the material, because the game does not expose it at the first decision: the terrain pieces each side holds
+(only the piece being placed is in that decision's prompt), and the relics.
+
+Measured for Griza against Polinore at the first decision of a headless game: 10,102 characters in all. Each part
+can be asked for alone.
+
+## What the enemy list exposes (hidden information)
+
+Owner's decision, 2026-12-21: players see each other's deck lists before the game.
+
+**What it exposes:** the enemy's starting list. Per card name, sorted by name, it gives the printed copies (`n` of
+the game side's `deck enemy` answer, `AgentView.enemy_deck_list`), plus its Seeker and Legacy.
+
+**What it never exposes:** the order of its deck, which cards are in its hand, a face-down card, or what is left.
+The material and the refusal check read `n` alone, never `left` or the piles.
+
+The tests:
+- `test_game_plan.TestHiddenInformation.test_the_material_reads_the_printed_counts_only`: an answer with every
+  `left`, pile and the row order changed gives the same material and the same refusal set.
+- `test_game_plan.TestHiddenInformation.test_the_enemy_hand_and_deck_order_change_nothing`: a headless game. The
+  enemy's hand card is swapped with a deck card and its deck is reversed in the game's own state. `plan material`
+  is the same before and after. It needs `lua` on PATH; without it the test is skipped and says so.
+- `spec/s280_enemy_starting_list_spec.lua`: with the enemy's hand and deck raising on any read, the rows are one
+  per name, sorted, and the same whatever order the list was recorded in, whatever the hand and deck sizes, and
+  whatever was played since.
+
+An imported enemy deck has no public list (ruling 24). The material then says the list is not known and shows
+its Seeker and Legacy only.
+
+## What is recorded
+
+- **The trail.** Every call is in the trail as before (`agent_trail.jsonl`: kind = the command, `args` as sent,
+  the reply). Besides that, each event writes its own row of kind `plan` or `lessons` whose `args` hold an `event`
+  field: `write`, `amend`, `read`, `material`, `first_act_stop`. Each event row has its round and decision number
+  (the `DECISION #N` the seat reads); a write or amend also has the text and whether it was stored. A `lessons
+  write` row is written for every write, stored or refused (with `why`), including one refused because the game is
+  not over.
+- **`summary.game_plan`**: written (yes or no, at which decision and round), characters per part, writes, amends,
+  reads, material reads, refusals, and whether the first act was stopped.
+- **`summary.lessons`**: reads, writes and refusals.
+
+A re-pairing in the same TTS game carries the game plan and the lessons' state at once
+(`session.carry_numbering`): the new connector shows and keeps the game plan before its first decision too. If its
+first decision comes from another game, it starts a new game plan. A new game starts a new game plan.
+
+## The lessons file
+
+The file is `scripts/cache/agent_lessons.json`, unless `--lessons-file` names another. `scripts/cache/` is
+untracked: this data stays local. In the Claude Desktop bundle that default sits inside the extension's folder,
+which an update of the extension may replace; the bundle keeps its game folders there too, and has no per-user
+data folder. To keep lessons across updates there, name a file outside it with `--lessons-file`.
+
+It is plain JSON, indented: `{"about", "matchups": {"<mine>_vs_<enemy>": [entry]}}`. Each entry has `date`,
+`my_seeker`, `enemy_seeker`, `result`, `score` (yours-theirs), `round`, `text` and `source` (`game` or `import`). A
+`result` is `win`, `loss`, `draw`, `conceded` or `stopped`.
+
+Several connectors may share the file. Every read and write holds a lock file next to it (`<file>.lock`, made with
+`O_EXCL`; a lock older than 60 s is taken over). Each writer writes its own temp file and replaces the file, trying
+again while another process holds it open. A write says "stored" only after the entry is read back from the file.
+A file that cannot be read as lessons, or holds rows of another shape, is never overwritten; on read, rows of
+another shape are skipped.
+
+`lessons` prints this matchup's entries only, newest first. The whole reply is at most 2,500 characters: it stops
+at the first entry that does not fit and counts the older ones left out. They are never deleted from the file.
+
+`lessons-import` reads one lesson per paragraph from a text file (a byte-order mark is allowed). It makes the same
+checks, against the two Seekers' standard lists. A text already stored for the matchup is skipped, so running it
+twice adds nothing. It exits 1 when any lesson was refused.
+
+## Not checked yet in a live game
+
+The mod offers a seat to the built-in bot after 90 seconds idle. The agent's first decision now costs reading
+`plan material` (about 10,000 characters) and three writes before its first act. Whether that fits inside the idle
+offer has not been measured in TTS.
