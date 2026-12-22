@@ -379,3 +379,38 @@ faults of four sets").
 **Records.** `scripts/cache/seeker_runs/londriel/run1_manifest.json`, `.../auric/run1_manifest.json` and
 `.../auric/run2_manifest.json`, with each game's record, brief, server log, summary, pilot transcript and report;
 mined metrics under each Seeker's `metrics/`. All thirty pilots ran on `claude-opus-5-5`.
+
+## The agent's own game plan and lessons, first measurements (2026-12-22)
+
+Matchup: Hard's Griza against the Normal bot's Polinore, ten games an arm, Opus pilots, serve defaults
+unless stated. Records, plans, lessons, transcripts and metrics are kept locally under
+`scripts/cache/seeker_runs/griza/` (`run7_manifest.json`, `run8_manifest.json`, `run9_manifest.json`).
+
+| Seeds | Arm | Wins | Mean lead | Final margin | Own carriers lost | Own Seeker defeats |
+|---|---|---|---|---|---|---|
+| 1-10 | baseline (the fixed build of PR #160) | 2 | -1.5 | -26.1 | 1.9 | 0.8 |
+| 1-10 | game plan | 2 | -6.4 | -18.7 | 1.6 | 0.4 |
+| 11-20 | baseline | 2 | -9.0 | -30.9 | 1.5 | 0.5 |
+| 11-20 | game plan with lessons | 3 | -1.9 | -9.5 | 1.1 | 0.2 |
+
+What these show:
+
+- **The baseline is steady at 2 of 10** on both sets of seeds (and 3 of 10 in the four older runs), but which
+  seeds are won changes from run to run. Compare totals and the lead, never seed by seed.
+- **The plan alone did not help.** Every agent wrote a plan in 9 to 27 seconds, 6 of 10 wrote one part only,
+  none amended it and ten games had one read. Eight of the ten plans said to close the distance fast on a
+  ranged spell deck, which is the line that lost the baseline games. Seeing the enemy's cards by effect is
+  not the same as knowing what works against them.
+- **Lessons moved every outcome measure**, the win count least (one game, within chance at this size). The
+  five lessons were written by an agent from its own twenty after-game reports of seeds 1-10, with no
+  conclusions of ours, imported through the connector's checks, and tested on seeds none of them came from.
+- For that arm the plan step had two changes: the start line asks for all three parts, and the plan is shown
+  once a round instead of only naming the command. All ten then wrote three parts. Still no amends.
+- Lessons are read and not always followed, as the owner's rule intends: two of the seven losses put a relic
+  on Griza with the lesson against it read; one overcorrected and never deployed her.
+- Planning took 25 to 39 seconds from the first call to the first act, inside the mod's 90-second idle offer.
+
+Practices this adds: lessons come from the agent's own reports, never from us; test them on new seeds with
+a fresh baseline on those seeds; each parallel game gets its own copy of the lessons file; write the
+manifest and briefs before any game.
+
