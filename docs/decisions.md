@@ -1738,6 +1738,12 @@ Online play (two human seats; how it works: `docs/dev/online_play.md`; found in 
   They are revealed only when they go public (pile, table, the bid reveal, an accepted spell cast), and stay hidden on
   the way back into a hand. Staged deploy cards and bid cards enter face down. The hide set is not saved; after a
   reload a hidden card may show until it is picked up again.
+- **A bid card let go in the hand takes the bid back (2026-12-22, a player's report of card backs in his own hand).**
+  The bid area's enter event fires while a card is still held, so a card dragged over it during a bid prompt is
+  stored as the bid and a turn face-down is armed for its release. Let go over the hand, it used to be turned
+  face-down there and stayed unreadable to its owner. Now that release cancels the confirm prompt as its Return
+  button does (slot cleared, face up, the bid prompt shown again), and the armed turn never acts on a card that is
+  in a hand. Only the card the confirm prompt is about: another stored bid card is a confirmed bid and is left alone.
 - **The waiting panel is an allowlist and says nothing during a reaction window.** Any line about a reaction tells
   the other seat that a reaction exists. One exception: Andravon's Protection is a legacy, face up from the start, so
   its waiting line is sent. Not to be widened to a reaction that can come from a hand.

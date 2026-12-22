@@ -9086,6 +9086,30 @@ function Bridge._is_stored_bid_card(card_obj)
     return false
 end
 
+---S277: is this card object in either seat's hand right now? Both hands are
+---read (in hot seat one host answers for both seats). Never throws: `Player`
+---is userdata and an unseated colour may have no hand.
+---@param card_obj userdata|nil
+---@return boolean
+function Bridge._card_in_a_hand(card_obj)
+    if not card_obj or not Player then
+        return false
+    end
+    for _, color in ipairs({ "Red", "Blue" }) do
+        local ok, list = pcall(function()
+            return Player[color].getHandObjects()
+        end)
+        if ok and type(list) == "table" then
+            for _, held in ipairs(list) do
+                if held == card_obj then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 ---Retrieve and clear the stored bid card object.
 ---
 ---⚠ The CLEAR is load-bearing, not a tidy-up: it is the whole reason
@@ -9248,6 +9272,13 @@ function Bridge.conceal_bid_card(card_obj)
         pcall(function()
             Wait.condition(function()
                 if gone() or not Bridge._is_stored_bid_card(card_obj) then
+                    return
+                end
+                -- S277: let go over a hand, the card was taken back (main.lua's
+                -- onObjectDrop cancels the confirm). This poll and that event
+                -- race, so the flip itself must not turn a hand card face-down:
+                -- its owner could not read it for the rest of the game.
+                if Bridge._card_in_a_hand(card_obj) then
                     return
                 end
                 flip()

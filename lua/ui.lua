@@ -6341,6 +6341,13 @@ function UI_Decision.is_bid_confirm_active()
     return _bid_confirm ~= nil
 end
 
+---S277: the card object the bid-confirm dialog is about, or nil when the
+---dialog is not up.
+---@return userdata|nil
+function UI_Decision.bid_confirm_card()
+    return _bid_confirm and _bid_confirm.card_obj or nil
+end
+
 ---Resolve the bid-confirm dialog. On "confirm", forwards card_name into the
 ---original bid decision. On anything else, returns the card to hand and
 ---re-shows the original bid prompt.
