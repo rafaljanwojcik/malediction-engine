@@ -453,6 +453,8 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
     it("T6. the clock's takers: Barter nets 0, Rewrite Destiny reorders, Call to Arms takes 1", function()
         local AV = board("player1")
         State.players.player1.hand = { "Barter", "Call to Arms", "Rewrite Destiny" }
+        -- S278 (faults7 #14): Call to Arms takes its item only when an item is in the deck
+        table.insert(State.players.player1.deck, "Horned Helmet")
         local tk = table.concat(AV.draw_effects("player1", true), "|")
         assert.truthy(tk:find("Call to Arms (in your hand)", 1, true), tk)
         -- catches: "search your deck" / "top two cards of your deck" read as a taker

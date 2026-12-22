@@ -17,7 +17,7 @@ Key cards (card text quoted from the data; the card itself is the authority):
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
 - Onslaught (2 AP; Astaris Battlemaster, Twinblades Skirmisher): This unit performs up to three separate melee attacks. When: against one wounded enemy or a relic carrier in base contact: three attacks for 2 AP beat one move + one attack (odds ... with Onslaught).
-- Pray 3 (1 AP; Primal Totem): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Pray (level 3; 1 AP; Primal Totem): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
 - Reforge (2 AP; Auric Evenhand): Choose an item of this unit's rank or lower from your discard pile. Play and equip it to an ally you own within 6 inches without spending echo. Provokes retaliation.
 - Wild Strike (1 AP; Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
@@ -27,6 +27,7 @@ Combos (from the card text; AP / echo costs in brackets):
 - Barter (1) gives nothing unless you return an item in play of the same rank or higher; then the revealed item is equipped free. Call to Arms (2) plays the first item revealed free.
 - Valorous Command (2): an ally attacks for 0 AP, also one that already activated (rules 6.7).
 - Rebounding Throw (2): any ally with an item (Feral Gauntlets, Horned Helmet) throws it at an enemy within 6 inches in line of sight, +2 POW, melee units included; the item comes back to hand, and Hammerhaft draws again when you play it.
+- Deck clock: each Hammerhaft draw and the item Call to Arms finds take a card off your deck: Auric can run short first, and the side short first loses.
 
 ## griza
 
@@ -48,7 +49,7 @@ AP skills in this deck (pilots barely used them; each is an action, compare it w
 
 Combos (from the card text; AP / echo costs in brackets):
 - Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, even at 0 echo, while her health stays above the cost.
-- Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.
+- Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities: the target already in its melee reach by Griza's abilities (not its own Reach); an extra action: the Spirit still activates.
 - Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if the opponent chooses its heal (an opponent chooses its effect).
 - Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.
 - Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge or a shift (a skill of up to 2 AP too); it ends after that action.
@@ -68,8 +69,8 @@ Key cards (card text quoted from the data; the card itself is the authority):
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
 - Battle Cry (1 AP; Spirit Shaman): An ally you own of this unit's rank or lower and within 6 inches performs an attack or a move (once for each ally per activation).
-- Curse 3 (1 AP; Soulwhisperer): For each enemy within 6 inches, their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
-- Heal 2 (1 AP; Spirit Shaman): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
+- Curse (level 3; 1 AP; Soulwhisperer): For each enemy within 6 inches, their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
+- Heal (level 2; 1 AP; Spirit Shaman): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
 - Wild Strike (1 AP; Bloodfrenzy Berserker): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
 Combos (from the card text; AP / echo costs in brackets):
@@ -148,15 +149,14 @@ Key cards (card text quoted from the data; the card itself is the authority):
 - Ark of Lamentation (x1, legacy, cost 20): skills: Warding Insight, Ark's Vision
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
-- Heal 2 (1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
-- Pray 3 (1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Heal (level 2; 1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
+- Pray (level 3; 1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
 
 Combos (from the card text; AP / echo costs in brackets):
 - Look-and-draw engine: Rewrite Destiny (2) looks at the top two cards, so Ark's Vision reveals one: a spell is drawn, anything else stays on top and gives 2 echo. Warding Insight: each spell of yours that prevents or cancels (Neutralizing Ward, Reversion, Resonant Guard) looks at the top card, which triggers Ark's Vision again.
 - Spell Strike (Warden's Lancer, Conclave Artillerist, Virtahn Battlecaster): +1 POW after you played a spell this activation; Liastrum Stride (1) moves the unit without retaliation and turns it on.
 - Resonant Guard (3, swift): prevents and pays echo equal to the spells in your discard; it grows late.
-- Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery: unverified). The engine offers it only at the quiet point right after your unit's defeat, in the same activation (proactive_swift_window): that window always wakes you.
-- Valcarist Priest: Pray (1 AP) up to 3 echo, Heal 2.
+- Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery, gained at the defeat: rules 11). The engine offers it only at the quiet point right after your unit's defeat, in the same activation (proactive_swift_window): that window always wakes you.
 
 ## morrida
 
@@ -172,9 +172,9 @@ Key cards (card text quoted from the data; the card itself is the authority):
 - Sacred Prayerbook (x1, attachment, cost 3): skills: Inspire 2, Pray 4
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
-- Curse 4 (1 AP; Countess Morrida Umberland): For each enemy within 6 inches, their owner loses 1 echo (up to 4 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
+- Curse (level 4; 1 AP; Countess Morrida Umberland): For each enemy within 6 inches, their owner loses 1 echo (up to 4 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
 - Necromancy (2 AP; Countess Morrida Umberland): Choose a basic Fallen unit from your discard pile. Play and deploy it nearby without spending echo. Provokes retaliation. When: to replay a basic Fallen unit for free next to a husk or a fight.
-- Pray 4 (1 AP; Sacred Prayerbook): For each other ally you own within 6 inches, gain 1 echo (up to 4 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Pray (level 4; 1 AP; Sacred Prayerbook): For each other ally you own within 6 inches, gain 1 echo (up to 4 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
 
 Combos (from the card text; AP / echo costs in brackets):
 - Necromancy (Morrida, 2 AP, provokes retaliation): play a basic Fallen unit (Umberland Shade, Stitched Corpse, Deadeye Archer, Dead-at-Arms) from your discard nearby for free; cheap losses come back.
@@ -198,11 +198,11 @@ Key cards (card text quoted from the data; the card itself is the authority):
 - Intemerate Charm (x1, attachment, cost 3): skills: Max Health 5, Disruptor 3
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
-- Demand Spell 2 (1 AP; Helena, Bane of the Striga): This unit performs a melee attack. Before resolving damage, the defender's owner may discard a spell. If they don't, this attack deals 2 extra damage.
-- Discharge Spell 2 (1 AP; Ka'Raa, Eyes of Avakra): You may discard a spell. If you do, this unit performs an attack that deals 2 extra damage.
+- Demand Spell (level 2; 1 AP; Helena, Bane of the Striga): This unit performs a melee attack. Before resolving damage, the defender's owner may discard a spell. If they don't, this attack deals 2 extra damage.
+- Discharge Spell (level 2; 1 AP; Ka'Raa, Eyes of Avakra): You may discard a spell. If you do, this unit performs an attack that deals 2 extra damage.
 - Fervor (1 AP; Knight of the Takras): You may spend up to 1 echo. If you do, this unit performs an attack that deals that much extra damage. When: when spare echo turns the hit into a kill.
 - Rushdown (2 AP; Nar'Tak Bluebane): This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge resolves.
-- Tremor 2 (1 AP; Anga Pummeler): Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches.
+- Tremor (level 2; 1 AP; Anga Pummeler): Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches.
 
 Combos (from the card text; AP / echo costs in brackets):
 - Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two different bearers add up, the Charm on Nar'Tak himself is still 4) raises every spell an opponent plays in the bearer's activation or in the activation of an enemy within 3 inches of it. Then punish the spell still played: Striga Hunter's Spellbreaker (exhaust it: an attack with +1 POW on that enemy, nearby or within RNG 8; a hit cancels the spell, its echo stays spent) and Bloodboil (legacy, once per enemy activation: discard a card, an ally attacks the active enemy in melee).
@@ -247,9 +247,9 @@ Key cards (card text quoted from the data; the card itself is the authority):
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
 - Battle Cry (1 AP; Warfront Commander): An ally you own of this unit's rank or lower and within 6 inches performs an attack or a move (once for each ally per activation).
-- Heal 2 (1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
-- Heal 3 (1 AP; Sigrith Andravos): An ally nearby or within RNG (range stat of the unit) recovers 3 health (once for each ally per activation). Provokes retaliation.
-- Pray 3 (1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Heal (level 2; 1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
+- Heal (level 3; 1 AP; Sigrith Andravos): An ally nearby or within RNG (range stat of the unit) recovers 3 health (once for each ally per activation). Provokes retaliation.
+- Pray (level 3; 1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
 - Smite (2 AP; Sigrith Andravos): This unit performs a melee atack with +2 ACC that deals 5 extra damage. When: instead of a plain melee attack when its +2 ACC / +5 damage turns a likely graze into a kill (compare: odds <unit> <target> with Smite).
 
 Combos (from the card text; AP / echo costs in brackets):
@@ -273,7 +273,7 @@ Key cards (card text quoted from the data; the card itself is the authority):
 - Winged Sandals (x1, attachment, cost 3): skills: Flying, Speed 2
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
-- Pray 3 (1 AP; Primal Totem): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Pray (level 3; 1 AP; Primal Totem): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
 - Wild Strike (1 AP; Bloodfrenzy Berserker, Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
 Combos (from the card text; AP / echo costs in brackets):
@@ -281,7 +281,7 @@ Combos (from the card text; AP / echo costs in brackets):
 - Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.
 - Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: "While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).
 - Consume Carcass (2): after a unit card hit a discard this activation it is Quicken, offered at the quiet point right after (that window wakes you); banish a unit card from any discard to heal 3.
-- Primal Totem: Pray (1 AP) up to 3 echo; Rally: calls reinforcements while engaged. It has no SPD: it never moves, so a way it closes stays closed.
+- Primal Totem: Rally: calls reinforcements while engaged. It has no SPD: it never moves, so a way it closes stays closed.
 
 ## vorendal
 
@@ -297,7 +297,7 @@ Key cards (card text quoted from the data; the card itself is the authority):
 - Shadow Shroud (x2, attachment, cost 2): skills: Ambush
 
 AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):
-- Curse 3 (1 AP; Disciple of Anush-Vah): For each enemy within 6 inches, their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
+- Curse (level 3; 1 AP; Disciple of Anush-Vah): For each enemy within 6 inches, their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
 - Onslaught (2 AP; Vorendal, the Dreadheart): This unit performs up to three separate melee attacks. When: against one wounded enemy or a relic carrier in base contact: three attacks for 2 AP beat one move + one attack (odds ... with Onslaught).
 
 Combos (from the card text; AP / echo costs in brackets):

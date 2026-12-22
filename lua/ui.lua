@@ -1565,7 +1565,7 @@ local ENGINE_XML = [[
     active="false">
     <VerticalLayout padding="14" spacing="8" childForceExpandHeight="false" childAlignment="UpperCenter">
         <Text id="engineAgentPanelTitle"
-            text="Hard: a chat agent plays Blue"
+            text="Hard: Claude plays Blue"
             color="#E8E0D0"
             fontStyle="Bold"
             fontSize="22"
@@ -2363,8 +2363,8 @@ UI_Engine.ABOUT_TEXT = table.concat({
         .. "terrain, husks and relics, tracks mastery and checks for the win. Each choice you need to "
         .. "make appears as a prompt on the HUD.",
     "How to play: hot seat at one computer, or online with two players in the Red and Blue seats.",
-    "Learning against bots: Easy and Normal start a game against a bot; Hard pairs a chat agent, "
-        .. "which plays Blue through the agent bridge in your chat app. You play Red.",
+    "Learning against bots: Easy and Normal start a game against a bot; Hard pairs Claude, "
+        .. "which plays Blue through the connector. You play Red.",
     "Turning it off: switch the rules engine off here at the main menu. With it off, the official "
         .. "mod plays as it always has, with nothing changed. In a game between two players you can also "
         .. "switch to manual play mid-game (the Switch to manual play button by the HUD): the table stays "
@@ -2867,7 +2867,7 @@ function UI_Engine.bot_level_word(seat)
 end
 
 ---S81 (BOT-f): the Blue-seat toggle's label, from the roster. ASCII only.
----S87: a bot seat names its level, Normal included: "Blue: Bot (Hard)".
+---S87: a bot seat names its level, Normal included: "Blue: Bot (Normal)" (level key `hard`).
 ---@return string
 function UI_Engine.bot_toggle_label()
     -- S152 fix round (E5): an agent seat reads "Blue: Agent"; S156 (S-D): with the
@@ -3671,7 +3671,7 @@ function UI_Decision.bot_thinking_text(seat)
         end
         return colour .. " (Agent) is thinking..."
     end
-    -- S87: the level rides in the line: "Blue (Bot, Hard) is thinking...".
+    -- S87: the level rides in the line: "Blue (Bot, Normal) is thinking..." (level key `hard`).
     return colour .. " (Bot, " .. UI_Engine.bot_level_word(seat) .. ") is thinking..."
 end
 

@@ -7,7 +7,7 @@ install"). Routes A and B below are superseded by it.**
 
 ## The question
 
-Today the agent opponent needs Python on the player's PC: Claude starts `scripts/agent_bridge/mcp_server.py`
+Today the Hard opponent (Claude through the connector) needs Python on the player's PC: Claude starts `scripts/agent_bridge/mcp_server.py`
 (stdio MCP, standard library only), and the mod talks to it on `127.0.0.1:8766`. The owner asked how a
 non-technical player who only has the Claude Desktop app could play, and stated his preference:
 nothing installed outside Claude Desktop, and no `.exe`.

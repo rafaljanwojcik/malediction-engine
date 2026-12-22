@@ -220,7 +220,7 @@ The engine (one row does most of it):
 5. **The Terrain bag**: each token's nickname must be a `CARD_DB` terrain row (`Placement.NICKNAME_ALIASES` for a
    mod spelling). Nar'Tak's five are Astarian Pathways; Mad Jonru's five are Deathshroud Mire, the same five tokens
    (texture and scale) as Vorendal's box.
-6. **Bot tables** are per skill and per card, never per seeker (M7's seeker-specific Hard play is keyed on skills
+6. **Bot tables** are per skill and per card, never per seeker (M7's seeker-specific play at code key `hard`, the menu's Normal, is keyed on skills
    and card names), so nothing is added for the seeker as such; the per-card work is in the sections above.
 
 The headless harness (`scripts/bot_match/`):
@@ -397,7 +397,7 @@ listed and accepted). Each flag is read in four places, all needed: `Phases._gra
 `Phases._run_granted_ap_action` (the prompt's context, the refused move and skill answers), the door
 `Actions.execute_granted_ap_action` (before the debit), and the readers of the prompt:
 `UI_Decision._show_action_granted_ap_choose` (no "move" verb), the bot's `_granted_ap_answers_normal` (no move rows;
-the charge at Normal) and the agent's `granted_options` / `AB.grant_check`. A grant cast outside the caster's own activation is
+the charge at code key `normal`) and the agent's `granted_options` / `AB.grant_check`. A grant cast outside the caster's own activation is
 driven at once through `Spells.drive_grant_if_out_of_turn`.
 
 ## Deploying a unit in a defeated unit's place

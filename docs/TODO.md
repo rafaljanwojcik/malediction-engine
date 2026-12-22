@@ -4,6 +4,11 @@ The list of work we have agreed to do, with the detail each item needs. An item 
 item is added when the owner agrees to it. Deliberate choices that must not be "fixed", and known limits, are in
 [decisions.md](decisions.md).
 
+**Level names** (decisions.md, 2026-11-20):
+- **Easy**: the scripted Lua bot, code key `easy`.
+- **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
+- **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
+
 ## Connector (the Hard opponent)
 
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13).** A dedicated guide per
@@ -11,7 +16,7 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
   combos, what to protect, how its legacy changes the turn), given to it for the seeker it plays.
 
 **Per-seeker guides and hints for the Hard opponent (owner, 2026-12-18).** Griza is the pilot seeker; the other
-eleven follow by the same method (community results, then games against the bot's strongest seeker, measured
+eleven follow by the same method (community results, then games against the Normal bot's strongest seeker, measured
 against a baseline on the same seeds). Hints are documented in `docs/dev/agent_hints.md`.
 The method is written down in `docs/dev/seeker_guides_framework.md`; follow it and add to it for each seeker.
 **Final step (owner, 2026-12-19):** when all per-seeker guides have landed, show the result as a minimal data
@@ -22,9 +27,12 @@ against Polinore), run 5 (the faults from those games fixed and the defeat figur
 5's faults fixed and the melee-against-ranged orientation hint, ten games) all showed no practical difference in
 results: 3 wins of 10 on seeds 1 to 10 each time, with seeds 9 and 10 won and seeds 1, 2, 3, 5 and 7 lost in every
 arm. The tables and what the pilots' reports name are in the framework page. The lookups stay off unless switched
-on. **Decided by the owner, 2026-12-21:** the second Seeker is Londriel (worst matchup In'Gor, best Auric by the
-community figures in `docs/dev/seeker_notes/londriel_community.md`); its baselines are recorded after the rulings
-of 2026-12-21 are merged, because the counter window ruling changes her game.
+on. **Tuning matchup (owner, 2026-12-22):** Hard's Griza against the Normal bot's Polinore. Three other
+matchups were recorded and have no room (Londriel against In'Gor 9 of 10, Auric against Vorendal 9, Auric against
+Polinore 8). Next: a fresh ten-game baseline on the build with the pilots' faults fixed (defaults only, nothing of
+what is being tested), then the agent's own game plan as the arm to test. If Griza against Polinore does not
+improve, record Griza against Auric with Hard on both seats. Nothing of this goes to the Workshop before one Seeker
+has improved against its baseline.
 
 **The agent's own game plan (owner's idea, 2026-12-21).** Before the game starts the Hard opponent writes its own
 plan, which it can look up and amend during play, the way a player plans when they sit down and see the matchup:
@@ -39,8 +47,8 @@ gives it the material at the start (its deck with card texts, our written sheet 
 is one, the enemy's likely threats by effect), keeps the plan short (a cap), refuses lines it can prove wrong (a
 card not in the deck), and returns it on request instead of pushing it into every reply. The agent is given the
 enemy's full deck list before the game (owner, 2026-12-21: assume players see each other's lists; he will confirm
-it); the hand and the deck order stay hidden, and the plan is amended as cards are played, discarded and banished. Measured as a third arm
-of the Londriel test on the same seeds: baseline, our written guide, the self-built plan. Outcomes only, never
+it); the hand and the deck order stay hidden, and the plan is amended as cards are played, discarded and banished. Measured against the
+baseline of the tuning matchup on the same seeds. Outcomes only, never
 adherence to the plan.
 
 **Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
@@ -73,11 +81,11 @@ cleave options; husk options marked "not evaluated" inside the listed 14.
 **The standard deck list the agent reads** is the seat's deck as it stood at the start, so a box deck altered by
 hand before the start is shown as altered.
 
-## Bots and the Hard agent
+## Bots and the Hard opponent
 
-- **Bots' side charges.** A Hard against Hard game showed one deployment decision of 9.1 s (`deploy_place`), with
-  no side-landing search in it; cause unknown. The budget of 6 searches can drop a side landing a follower would
-  have had on a crowded board.
+- **Bots' side charges.** A game of the Normal bot against itself (code key `hard` on both seats) showed one
+  deployment decision of 9.1 s (`deploy_place`), with no side-landing search in it; cause unknown. The budget of 6
+  searches can drop a side landing a follower would have had on a crowded board.
 - **Setup play tuning.** The corner pick still sometimes takes a corner with one husk at its edge over one with two
   husks 4-8" out (judged boards P00359-01, -07, -08); Boosting pieces are not part of the terrain value; a board
   the bot reads as near-even gets its cheapest bid (also at a 10" edge).

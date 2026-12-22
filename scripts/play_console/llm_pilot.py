@@ -1,4 +1,4 @@
-"""Let a local Ollama model pilot one seat of a play-console game against the Hard bot.
+"""Let a local Ollama model pilot one seat of a play-console game against the built-in Normal bot (key `hard`).
 
     python scripts/play_console/llm_pilot.py --game q01 --p1 polinore:hard --p2 auric:hard --me player1 --seed 7107
 

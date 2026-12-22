@@ -2473,13 +2473,16 @@ a legal option at once (BOT2-f).
   `deferred_interactions.md` D-24).
 
 **S87–S91 (M4) — difficulty levels.**
+*Names (2026-11-20): in G47, Normal / Hard are the code keys `normal` / `hard`. The menu's Normal runs key `hard`;
+the menu's Hard is Claude through the connector; key `normal` is reached by the harness only.*
 - **Per seat, on `Bot`, never State.** `Bot._levels[pk]` ∈ `Bot.LEVELS` (`easy` / `normal` / `hard`); Normal is stored
   as absence. `Bot.level(pk)` validates on read (garbage → `"normal"`), `Bot.set_level(pk, lvl)` clears the seat for
   Normal or anything unknown, `Bot.level_word(pk)` is the HUD / chat word. Undo and the MG-4 State scan never see it;
   `Bot.start` never resets it.
 - **Chosen at the menu only.** `setupVsBotEasy` / `setupVsBot` / `setupVsBotHard` → `Bot.setup_vs_bot(player, level)`
   sets `player2`'s level BEFORE `Setup.start_standard()`; the plain Clash button (`Bot.on_standard_mode`) clears every
-  seat. No in-game cycle; the HUD toggle only shows the level ("Blue: Bot (Hard)").
+  seat. No in-game cycle; the HUD toggle only shows the level ("Blue: Bot (Normal)" for key `hard`). *S156:
+  `setupVsBot` and `setupVsBotHard` both start key `hard`.*
 - **Saved beside State.** `Bot.save_fields` writes `bot_levels` (non-Normal seats only) only in a vs-Bot game;
   `Bot.after_load` clears every level on every load, then re-applies a vs-Bot save's levels (validated) before the
   roster is re-armed.

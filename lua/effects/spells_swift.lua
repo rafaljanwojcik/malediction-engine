@@ -2229,6 +2229,13 @@ local function _reversion_return(owner, card_name)
         if c == card_name then
             table.remove(p.discard, i)
             table.insert(p.hand, card_name)
+            -- S279 (faults7 #13): the return was silent; words only
+            if printToAll then
+                printToAll(
+                    tostring(card_name) .. " returns to " .. tostring(p.color or owner) .. "'s hand (Reversion)",
+                    { r = 1, g = 0.8, b = 0.4 }
+                )
+            end
             break
         end
     end

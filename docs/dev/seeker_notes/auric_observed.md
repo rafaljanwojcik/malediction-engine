@@ -1,4 +1,6 @@
-# Auric (Hard bot) as observed vs Griza, 20 games (3 Auric wins, 17 Griza wins)
+# Auric (Normal bot, code key `hard`) as observed vs Griza, 20 games (3 Auric wins, 17 Griza wins)
+
+Griza was played by Hard (Claude pilots through the connector).
 
 From run 3 (2026-12-19): ten games without guide or hints, ten with. Scores are from the game records; what
 decided a game is from the pilots' reports, so treat single events as reported, not counted.

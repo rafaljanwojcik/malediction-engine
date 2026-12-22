@@ -14,7 +14,7 @@ Waiting: a seat's wait_for_turn blocks (a condition, not the console) while the 
 routine answers; the dice are the console's).
 
 Timeout: with seat_timeout > 0 a decision left unanswered that long, while its seat is not inside a call, is
-answered by the Hard bot (its first answer for that seat, bridge.lua AB.fallback), counted in the seat's summary
+answered by the built-in bot (its first answer for that seat, bridge.lua AB.fallback), counted in the seat's summary
 and told to the seat in its next reply.
 """
 
@@ -153,7 +153,7 @@ class TwoSeatGame:
                     self.fallback(s)
 
     def fallback(self, seat: str) -> bool:
-        """The Hard bot answers `seat`'s pending decision, unless the seat is inside a call (its pilot is acting)."""
+        """The built-in bot answers `seat`'s pending decision, unless the seat is inside a call (its pilot is acting)."""
         sess = self.sessions.get(seat)
         lock = getattr(sess, "lock", None)
         if lock is not None and not lock.acquire(blocking=False):
@@ -172,7 +172,7 @@ class TwoSeatGame:
                 # M1) no later decision is its re-ask under its number
                 sess.core.taken_elsewhere()
                 sess.core.events.append(
-                    f"TIMEOUT: no answer within {self.seat_timeout:g} s, so the Hard bot answered {ty} for you "
+                    f"TIMEOUT: no answer within {self.seat_timeout:g} s, so the built-in bot answered {ty} for you "
                     f"({r.get('delivered')})"
                 )
                 sess._trail("timeout", {"type": ty, "seconds": self.seat_timeout}, str(r.get("delivered")))

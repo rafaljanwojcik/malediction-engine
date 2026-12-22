@@ -3,7 +3,7 @@
 - TestHiddenInformation: a whole scripted game in process; every reply each seat gets is checked against the other
   seat's secrets at that moment (its hand, read off the console; its face-down bid until both have bid; its
   mulligan choice until both have chosen), the turn hand-over, the reaction windows that wake the seat not active.
-- TestSeatTimeout: a seat whose pilot never answers is answered by the Hard bot after the timeout, counted.
+- TestSeatTimeout: a seat whose pilot never answers is answered by the built-in bot after the timeout, counted.
 - TestServer: `cli.py serve --two-seats` over HTTP: a token reaches its own seat only, and one full game with two
   scripted pilots (each in its own thread) completes end to end.
 
@@ -500,7 +500,7 @@ class TestHiddenCasts(TestHiddenInformation):
 
 
 class TestSeatTimeout(unittest.TestCase):
-    """player2's pilot never calls: after the timeout the Hard bot answers its decisions, and the summary says so."""
+    """player2's pilot never calls: after the timeout the built-in bot answers its decisions, and the summary says so."""
 
     def test_a_stalled_seat_falls_back_to_the_hard_bot(self):
         tmp = tempfile.mkdtemp(prefix="agent_bridge_two_timeout_")

@@ -510,11 +510,13 @@ describe("S190 bridge text faults (Lua)", function()
             assert.truthy(c.text:find("you -10 (42 -> 32, below 40)", 1, true), c.text)
             local t = rc.me.own_loss and rc.me.own_loss.text
             assert.is_string(t)
+            -- S278 (faults7 gap 45): the enemy's total follows
             assert.are.equal(
                 "!!! YOUR 42 IS NOT SAFE: "
                     .. AV.code("C1")
                     .. " carries a relic; its defeat costs you 10 (42 -> 32, "
-                    .. "below 40)",
+                    .. "below 40); the enemy has "
+                    .. tostring(rc.opp.mastery),
                 t
             )
             -- distinct from the enemy-win line

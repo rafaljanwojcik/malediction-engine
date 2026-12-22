@@ -1,4 +1,6 @@
-# Polinore (Hard bot) as observed vs Griza, 20 games (11 Polinore wins, 9 Griza wins)
+# Polinore (Normal bot, code key `hard`) as observed vs Griza, 20 games (11 Polinore wins, 9 Griza wins)
+
+Griza was played by Hard (Claude pilots through the connector); "the agent" below is that Griza.
 
 Folders: b2 = base2_pol_sN, st = strat_pol_sN. Line = line in agent_trail.jsonl. Counts come from the records the agent saw; unit ids are sometimes reused and "carrier" is read from the RELIC tag, so treat small differences as possible. Mastery deltas in a record can mix several events; I say so where it matters.
 

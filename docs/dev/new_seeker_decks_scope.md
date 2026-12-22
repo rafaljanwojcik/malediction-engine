@@ -60,7 +60,7 @@ entries are empty. Rule questions that the text does not settle go to the owner 
 - Card rows and skill definitions (`data/card_database.json`, `data/skill_taxonomy.json`, `scripts/gen_card_db.py`).
 - CardID map rows for both bags (`scripts/build_card_id_map.py`); the Mad Jonru renumbering already exists.
 - Seeker menu: two entries, their legacies (Guise of the Videre, Malwat Cauldron) and terrain.
-- Bots and the Hard opponent: the generic play must not break on the new cards; Hard has per-seeker tuning for ten
+- Bots and the Hard opponent: the generic play must not break on the new cards; the Normal bot (code key `hard`) has per-seeker tuning for ten
   Seekers only; the agent's card texts.
 - Specs per card, live checks per deck, docs, a Workshop release.
 

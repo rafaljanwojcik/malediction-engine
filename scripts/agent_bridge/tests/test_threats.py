@@ -32,7 +32,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 REAL = json.loads(lzma.decompress((FIX / "strategy_real.json.xz").read_bytes()).decode())
 GAMES = HERE.parents[0] / "cache" / "seeker_runs" / "griza" / "games"  # local recorded games (untracked)
 
-# A real recorded state (Griza vs the Hard bot's Auric, seed 1, decision of round 2): the decision, the view the bridge
+# A real recorded state (Griza vs the Normal bot's (key `hard`) Auric, seed 1, decision of round 2): the decision, the view the bridge
 # read (the fields threats.py reads, verbatim) and the game side's own `deck enemy` answer (its text left out).
 AURIC_H3A_S1_151 = json.loads(
     '{"decision":{"type":"action_select_spell_slot_number","unit":"M5","own_activation":true,"status":"decision'
@@ -102,7 +102,7 @@ AURIC_H3A_S1_151 = json.loads(
     'ndard":true}}'
 )
 
-# Three more real recorded states (Griza vs the Hard bot's Polinore), each the decision, the view read after it and the
+# Three more real recorded states (Griza vs the Normal bot's (key `hard`) Polinore), each the decision, the view read after it and the
 # `deck enemy` answer recorded beside it, verbatim (the fields threats.py reads):
 #   h3p_s4_102  a damage_absorb while Liastrum Discharge resolves on M2 (S4: the copy on its way still counted as one to
 #               come); E1 Spellbound Gargoyle carries Trapjaw Chain (B2); enemy echo 0
@@ -1855,7 +1855,7 @@ class TestHiddenInformation(unittest.TestCase):
         "read nothing hidden (docs/dev/agent_lookups.md)",
     )
     def test_the_enemy_hand_and_deck_order_change_nothing(self):
-        """A headless game (Griza against the Hard bot's Polinore, seed 7) at the agent's first activation menu: the
+        """A headless game (Griza against the Normal bot's (key `hard`) Polinore, seed 7) at the agent's first activation menu: the
         enemy's hand and deck order are changed in the game's own state (a hand card swapped with a deck card of
         another name, the deck reversed); the view and `deck enemy` the connector receives, and every lookup answer,
         are the same before and after, while the hidden zones really changed."""

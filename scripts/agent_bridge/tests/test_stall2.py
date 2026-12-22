@@ -248,7 +248,9 @@ class TestWords(unittest.TestCase):
         ):
             self.assertIn(s, head)
         self.assertNotIn("The side that may wait", hb)
-        self.assertLessEqual(len(hb.encode("utf-8")), 28000)
+        self.assertLessEqual(
+            len(hb.encode("utf-8")), 28450
+        )  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
 
 
 if __name__ == "__main__":

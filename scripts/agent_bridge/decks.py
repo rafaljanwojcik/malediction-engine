@@ -104,12 +104,18 @@ COMBOS = {
         "Rebounding Throw (2): any ally with an item (Feral Gauntlets, Horned Helmet) throws it at an enemy within 6 "
         "inches in line of sight, +2 POW, melee units included; the item comes back to hand, and Hammerhaft draws "
         "again when you play it.",
+        # S279 (faults7 gap 32): Hammerhaft's Heritage "Whenever you play an item, you may draw a card"; Call to Arms
+        # reveals until an item and shuffles the rest back (one card off the deck when an item is found)
+        "Deck clock: each Hammerhaft draw and the item Call to Arms finds take a card off your deck: Auric can run "
+        "short first, and the side short first loses.",
     ],
     "griza": [
         "Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, "
         "even at 0 echo, while her health stays above the cost.",
         'Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, '
-        "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities.",
+        "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities: the target "
+        "already in its melee reach by Griza's abilities (not its own Reach); an extra action: the Spirit still "
+        "activates.",
         "Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with "
         "one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if "
         "the opponent chooses its heal (an opponent chooses its effect).",
@@ -200,10 +206,10 @@ COMBOS = {
         "Spell Strike (Warden's Lancer, Conclave Artillerist, Virtahn Battlecaster): +1 POW after you played a spell "
         "this activation; Liastrum Stride (1) moves the unit without retaliation and turns it on.",
         "Resonant Guard (3, swift): prevents and pays echo equal to the spells in your discard; it grows late.",
-        "Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery: "
-        "unverified). The engine offers it only at the quiet point right after your unit's defeat, in the same "
-        "activation (proactive_swift_window): that window always wakes you.",
-        "Valcarist Priest: Pray (1 AP) up to 3 echo, Heal 2.",
+        "Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery, "
+        "gained at the defeat: rules 11). The engine offers it only at the quiet point right after your unit's defeat, "
+        "in the same activation (proactive_swift_window): that window always wakes you.",
+        # S279: "Valcarist Priest: Pray (1 AP) up to 3 echo, Heal 2." dropped: the guide's AP skill lines say both
     ],
     "morrida": [
         "Necromancy (Morrida, 2 AP, provokes retaliation): play a basic Fallen unit (Umberland Shade, Stitched Corpse, "
@@ -283,8 +289,9 @@ COMBOS = {
         '"While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).',
         "Consume Carcass (2): after a unit card hit a discard this activation it is Quicken, offered at the quiet "
         "point right after (that window wakes you); banish a unit card from any discard to heal 3.",
-        "Primal Totem: Pray (1 AP) up to 3 echo; Rally: calls reinforcements while engaged. It has no SPD: it never "
-        "moves, so a way it closes stays closed.",
+        # S279: its "Pray (1 AP) up to 3 echo" dropped: the guide's AP skill line says it
+        "Primal Totem: Rally: calls reinforcements while engaged. It has no SPD: it never moves, so a way it closes "
+        "stays closed.",
     ],
     "vorendal": [
         "Dreadful Command (Heartlock): in any activation of yours, each damage-dealing spell you play lets a "
@@ -518,13 +525,13 @@ def guide(seeker: str, deck: dict) -> str:
         for n, (info, who, lvl) in sorted(ap.items()):
             levels = info.get("levels") or {}
             lv = levels.get(lvl) or next(iter(levels.values()), "")
+            # S279 (faults7 #3): the skill's name as the menu and `skill <name>` read it, its level apart ("Pray
+            # (level 3; 1 AP; ...)", never "Pray 3", which the `skill` step took for the name)
+            base = n.rsplit(" ", 1)[0] if n[-1].isdigit() else n
+            lvl_txt = f"level {lvl}; " if base != n else ""
             lines.append(
-                f"- {n} ({info['ap_cost']} AP; {', '.join(sorted(set(who)))}): {lv.rstrip('.')}."
-                + (
-                    f" When: {AP_WHEN[n.rsplit(' ', 1)[0] if n[-1].isdigit() else n]}."
-                    if (n.rsplit(" ", 1)[0] if n[-1].isdigit() else n) in AP_WHEN
-                    else ""
-                )
+                f"- {base} ({lvl_txt}{info['ap_cost']} AP; {', '.join(sorted(set(who)))}): {lv.rstrip('.')}."
+                + (f" When: {AP_WHEN[base]}." if base in AP_WHEN else "")
                 + (f" Fact: {AP_FACT[n]}." if n in AP_FACT else "")
             )
     if COMBOS.get(seeker):

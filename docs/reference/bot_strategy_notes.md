@@ -1,5 +1,8 @@
 # Bot strategy notes — how strong players play Malediction
 
+> **Names.** Written before 2026-11-20: "Hard" here is the scripted bot with code key `hard` (today's menu Normal) and
+> "Normal" is code key `normal` (off the menu); today's menu Hard is Claude through the connector.
+
 > **What this is.** Web research the owner asked for on 2026-11-04 (Stage 3 M4): *"When making hard mode, explore
 > online Malediction tutorials and recommended strategies, not just handicap normal, so that the Hard bot plays the
 > game well, like a player would."* It was handed to the Hard builder as a binding addendum and **the S89 Hard policy

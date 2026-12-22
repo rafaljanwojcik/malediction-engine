@@ -60,6 +60,15 @@ SUPERSEDED = "SUPERSEDED:"
 # the calls that block on the game (a newer call of the same seat releases them); every other call is read-only
 BLOCKING = ("wait_for_turn", "act")
 
+# the scripted bot's code keys (lua/bot.lua Bot.LEVELS) by the name the game's menu gives them: the key `hard` is the
+# menu's Normal (the menu's Hard is an agent through this connector); `normal` is the scripted level the menu dropped
+BOT_LEVEL_NAMES = {"hard": "Normal", "easy": "Easy", "normal": "old Normal (key normal, not in the menu)"}
+
+
+def bot_level_name(level) -> str:
+    """The menu's name of a scripted bot level key ('hard' -> 'Normal'); an unknown key as it is."""
+    return BOT_LEVEL_NAMES.get(str(level).lower(), str(level))
+
 
 # S183 (battle reports): the agent's one-line reason on `act`, asked for only when the bridge is started with the
 # recording switch (`serve --record-why`, `mcp_server.py --record-why`). It is stored in the seat's own trail and in the
@@ -511,7 +520,8 @@ class Session:
         self.cfg = dict(me=me, my_seeker=my_seeker, bot_seeker=bot_seeker, seed=seed, workdir=str(ad.dir))
         self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
         return (
-            f"game started: you are {me} ({my_seeker}) against the {bot_level} bot ({bot_seeker}), seed {seed}. "
+            f"game started: you are {me} ({my_seeker}) against the {bot_level_name(bot_level)} bot ({bot_seeker}), "
+            f"seed {seed}. "
             "Read handbook() once, then call wait_for_turn."
         )
 

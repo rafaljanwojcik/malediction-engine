@@ -1,6 +1,6 @@
 # Playing Malediction through the agent bridge
 
-You play one seat. The other seat is the player (or the Hard bot in the harness). Talk to the player in the
+You play one seat. The other seat is the player (or the built-in Normal bot in the harness). Talk to the player in the
 chat; the tools only move the pieces. In a live TTS game the player is your opponent: keep your plans to yourself.
 
 ## How to play
@@ -39,7 +39,7 @@ the end score nothing.
 ## Two-agent games
 The other seat is another agent; it gets the same view of you that you get of it (your hand, face-down bids,
 mulligan, standing orders, helper queries and plans stay hidden from it). Use only your own token file. If the host
-set a seat timeout and you do not answer in time, the Hard bot answers that one decision for you (`TIMEOUT: ...`).
+set a seat timeout and you do not answer in time, the built-in bot answers that one decision for you (`TIMEOUT: ...`).
 
 ## The turn loop
 - `wait_for_turn` blocks up to 50 s (60 s in a two-agent game) until you have a decision; `STATUS: waiting`
@@ -65,7 +65,7 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - `ACTIVE M1 ap 2: E1 3.1" attack now (melee), charge, THREATENS-YOU`: what the active unit reaches now and which
   enemies can reach it next activation. The header's `to activate this round: you 3, enemy 2 (E3, E4)` counts the
   units not yet activated; every unit activates once a round (no pass: ending it at once spends its activation,
-  and activating an Overwatch unit ends its Overwatch for the round).
+  and activating an Overwatch unit ends its Overwatch for the round; Decaying 2 kills a unit at 2 hp or less as it activates).
   `runefold <card>` casts any card the runefold pick offers.
 - `act` takes a plan, in order, and may start at the unit selection: `["activate M3", "cast Valorous Command on
   M2", "move toward husk_2", "attack E1", "end"]`. Name things: units by id (`M3`, `E5`), cards and skills by name,
@@ -85,10 +85,12 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   where a later move or shot gives a free hit (not the enemy the next step attacks in melee), when it leaves an engagement
   (each enemy left gets a free hit first), take a route 1.5x the straight line and 2" longer, move half an inch or
   less, cross Hazardous terrain for lethal damage or end in it, take Hazardous damage on the way (once per unit per
-  round, later a line), or land where the summed `EXPOSURE` can defeat the unit (once per unit per round, later a
-  line). A plain move WALKS ROUND Hazardous terrain whenever a route round it fits the move (a charge and a shift keep
+  round, later a line), or land where the summed `EXPOSURE` can defeat the unit and is worse than where it stands
+  (once per unit per round, later a line). A plain move WALKS ROUND Hazardous terrain whenever a route round it fits
+  the move (a charge and a shift keep
   their straight line); one that still takes the damage has no such route or ends on the piece. The engine's move check refuses a move with the reason and the
   nearest legal point. End the step with `!` (`move 3,4!`, `charge E2!`, `3!`) to send it as written.
+- A charge (2 AP): a straight line to an enemy in sight, rim up to 2x SPD + melee reach away; one melee attack.
 - Retaliation (free hits, rules 6.6): a move, charge or ranged attack out of an engagement, and a skill that says
   "Provokes retaliation" (Teleport, Heal, Pray), draw one from every engaged enemy first, EXHAUSTED ones too
   (rulebook p13); a melee attack never provokes. A graze is not a hit (Counterattack, "a hit was scored").
@@ -99,6 +101,8 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
   (`!` places it). A unit deployed within 1" of an enemy is engaged at once (rulebook p9); an Ambush unit may deploy
   wholly inside Concealing terrain (FAQ p18). The initiative player picks who deploys first (`I deploy first`), then the
   first activator (`I go first`): a unit you deploy can be attacked before it acts. `OVERLAPS:` counts listed points whose bases overlap.
+  Items: Deploy phase, on a unit deployed now or an unengaged one. Call to Arms also needs an unengaged bearer;
+  Barter may equip an engaged one.
 - Two-agent games: while your own activation runs, `act` waits through any opponent decision, after the last
   step too. A public window (a retaliation, an absorb, Andravon's Protection) is shown: a decline lets the plan go
   on, any other answer stops it. A hidden window (a swift, any prompt only a held card opens) is never shown, its
@@ -132,7 +136,8 @@ set a seat timeout and you do not answer in time, the Hard bot answers that one 
 - A position or granted-move prompt takes `"at X,Z"`, a bare `"X,Z"` or a listed option; a multi-target prompt
   `"targets E1, E2"` (fewer than the maximum is allowed). `"skill Onslaught on E6"` makes all three attacks at E6
   (`on E6, E7` splits them); `"skill Spirit Master on M5, E6"` and `"skill Sweep on E1, E2"` take two different
-  units. A cast whose grant its target cannot use, whose benefit needs an attack not legal now, or whose area hits
+  units; a two-target card takes both in its order (`"cast Rebounding Throw on M2, E1"`). A cast whose grant its
+  target cannot use, whose benefit needs an attack not legal now, or whose area hits
   your own carrier or Seeker stops with the reason (`!` casts anyway). A COULD line is what a public effect in view
   would allow.
 - A spell or skill aimed at a unit: `"cast <card> on M2"` or `"skill Heal M9"` answers its target prompt; without a

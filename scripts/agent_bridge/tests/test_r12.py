@@ -198,7 +198,7 @@ class TestHiddenWindowsLua(unittest.TestCase):
 
 
 def play(seed: int, decisions: int, pre: str | None = None, **kw) -> list:
-    """One console game against the Hard bot, option 1 at every decision of the seat: the sequence it saw. `pre`: a
+    """One console game against the Normal bot (key `hard`), option 1 at every decision of the seat: the sequence it saw. `pre`: a
     test-only chunk run in the console before the game starts (a machine's speed, simulated)."""
     import tempfile
 

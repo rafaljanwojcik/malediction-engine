@@ -98,7 +98,7 @@ class TestM1DistinctDecisionsNeverShareANumber(unittest.TestCase):
         self.assertEqual(heads(core.wait_for_turn(1))[:1], [(2, "action_choose_action")])
 
     def test_p2_two_seat_timeout_fallback_clears_the_mark(self):
-        # two_seats.py fallback: the Hard bot answered the shown decision for the seat (Core.taken_elsewhere)
+        # two_seats.py fallback: the built-in bot answered the shown decision for the seat (Core.taken_elsewhere)
         ad = Fake([menu(80)], refuse_nothing_next)
         core = Core(ad, two_seat=True)
         core.act_fold_s = 0

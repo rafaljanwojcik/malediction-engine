@@ -211,7 +211,7 @@ def planted(fixtures: list) -> list:
     """Defence in depth: the Lua side already drops these lines before they reach the bridge (no recorded payload
     holds one), so three copies of real payloads carry them, planted, for the core's own filters to drop:
     an opponent's answer to a hand-gated prompt (HIDDEN_OPP_LINE), a line marked private for the OTHER seat
-    (PRIVATE_LINE), and the Hard bot's "planned E2" plan marker in an option label (PLANNED)."""
+    (PRIVATE_LINE), and the built-in bot's "planned E2" plan marker in an option label (PLANNED)."""
     out = []
     base = next((f for f in fixtures if f["type"] == "action_choose_action" and f["decision"].get("options")), None)
     if base is None:

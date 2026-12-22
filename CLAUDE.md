@@ -32,6 +32,9 @@ A fanmade rules engine, bots and a Claude connector for the Malediction mod on T
   state on top. Every pull request updates it: remove what it finished, add what it left undone or found.
 - Read `docs/decisions.md` before changing a rule or a design choice: it holds rulings and deliberate choices
   whose reason is not visible in the code.
+- Level names: menu Easy and Normal are scripted Lua bots (Normal runs code key `hard`); menu Hard is the chat agent
+  through the connector (Claude today). Never call the code-key `hard` bot "Hard" in text a reader takes as current
+  (glossary in `docs/TODO.md`).
 - Keep docs slim: no session diary. What a later reader needs goes into TODO, decisions, or the page it belongs to.
 
 ## Workflow

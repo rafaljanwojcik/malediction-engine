@@ -151,7 +151,7 @@ design and are **not yet audited on a favourable matchup**.
 | pact_line (play) | 0.4 / 0.3 | taken: 2 of 4 / 0 of 3 | a carrier swing of about 20, or a Spirit's free action; missed in 5 of 7; not yet audited on a favourable matchup |
 | heal_burst (play) | 0.2 / 0.2 | taken: 2 of 2 / 0 of 2 | the heal-as-damage finisher; not yet audited on a favourable matchup |
 
-`melee_vs_ranged` (orientation, 2 a game when it applies): run 5, Griza vs the Hard bot's Polinore, ten games: 5 or
+`melee_vs_ranged` (orientation, 2 a game when it applies): run 5, Hard's Griza vs the Normal bot's Polinore, ten games: 5 or
 more melee attacks in rounds 2-3 in 3 of 3 wins and 0 of 7 losses; 5 of 7 losses pulled back more than 3" towards
 their corner in those rounds against 0 of 3 wins; over runs 3-5 (80 games) 5+ early attacks won 10 of 21 against 11 of
 59 otherwise (an association, not proof: falling back does not separate wins from losses outside run 5); units left at

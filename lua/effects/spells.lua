@@ -3132,7 +3132,8 @@ Spells.DEFINITIONS = {
     -- a seat's walk hands the resolver an EMPTY targets array, which is what
     -- makes it ask. They stay declared for their readers: slot 2's
     -- candidate_filter is the one bearer rule (the resolver's picker and the
-    -- Hard bot's plan, bot.lua M7.CAST_PLANS["Call to Arms"], read it), and the
+    -- built-in bot's plan (level key `hard`, the menu's Normal), bot.lua
+    -- M7.CAST_PLANS["Call to Arms"], read it), and the
     -- bot's shape reading (Bot.spell_exclusion) is unchanged. A SCRIPTED caller
     -- that names the mode itself ({ "play", ally } / { "hand" }) is still
     -- honoured as before (the scripted door; every gate re-checked).
@@ -5344,7 +5345,9 @@ local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount,
             local defender = State.units[target_id]
             printToAll(
                 string.format(
-                    "%s absorbs %d damage for %s (Rush of Salvation)",
+                    -- S279 (faults7 #27): words only
+                    "%s absorbs %d damage for %s (Rush of Salvation; the figure before its own "
+                        .. "reductions, such as Resistance)",
                     tostring(absorber.card_name or absorber_id),
                     amount,
                     tostring((defender and defender.card_name) or target_id)
@@ -15632,6 +15635,20 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     -- S138 (owner ruling, round 7 U-13): the resolving spell is not in the
     -- hand -- out of it from here until `post_resolved` puts it on the discard.
     Spells.hold_cast_card(early_tail)
+    -- S278 review L12 (words only): the armed `reversion` records for this card and seat, counted as this cast's
+    -- counter window opens; a cancel names Reversion only when that window armed one more (a second copy cancelled
+    -- by another counter in the same activation does not)
+    local function reversions_of_this_card()
+        local n = 0
+        for _, rec in ipairs(State.activation_spell_effects or {}) do
+            local d = type(rec) == "table" and rec.kind == "reversion" and rec.data or nil
+            if d and d.card_name == card_name and d.owner == player_key then
+                n = n + 1
+            end
+        end
+        return n
+    end
+    local reversions_before = nil
     local function finish(spell_cancelled)
         -- The post-resolve tail (pop ResolutionStack → on_spell_resolved →
         -- discard card → on_card_discarded → caller callback) MUST NOT run while
@@ -15806,8 +15823,18 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
             -- S113: the cast is spent and does nothing -- say so.
             if printToAll then
                 -- S224 fix round (F5): a free cast (Expropriate's replay) spent no echo
-                local spent = ((tonumber(cost) or 0) > 0) and "the card and its echo are spent"
+                local paid = (tonumber(cost) or 0) > 0
+                local spent = paid and "the card and its echo are spent"
                     or "the card is spent; it was played without spending echo"
+                -- S279 (faults7 #13): a Reversion cancel returns the card to its owner's hand at the end of the
+                -- activation (its armed `reversion` record, effects/spells_swift.lua): not spent. Words only.
+                if reversions_before and reversions_of_this_card() > reversions_before then
+                    local seat = State.players[player_key]
+                    spent = (paid and "its echo is spent" or "it was played without spending echo")
+                        .. "; Reversion returns the card to "
+                        .. tostring((seat and seat.color) or player_key)
+                        .. "'s hand at the end of this activation"
+                end
                 printToAll(
                     tostring(card_name) .. " is cancelled -- it does not resolve (" .. spent .. ").",
                     { r = 1, g = 0.8, b = 0.4 }
@@ -15894,6 +15921,7 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     end
 
     local function open_counter_window()
+        reversions_before = reversions_of_this_card()
         if SpellsSwift and SpellsSwift.check_timing_window then
             local counter_ctx = {
                 player_key = player_key,

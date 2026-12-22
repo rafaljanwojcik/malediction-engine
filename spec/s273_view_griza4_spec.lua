@@ -198,9 +198,10 @@ describe("S273 #3: a Reach charge and the claim it denies", function()
         end
     end)
 
-    it("3b. control: a Reach 1 charger (Boneclaw Raider) lands engaged and still denies", function()
+    it("3b. control: a Reach 1 charger (Mashr) lands engaged and still denies", function()
         State.husks.h1 = { husk_id = "h1", position = { 40, 1, 0 }, active = true }
-        card_unit("m", "player1", { 0, 1, 0 }, RAIDER)
+        -- S278 (faults7 #4): no Dash charger (a Dash unit now moves free and attacks twice instead of charging)
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR)
         card_unit("c", "player2", { 5, 1, 0 }, MASHR)
         Engagement.update()
         local AV = view("player1")
@@ -214,7 +215,8 @@ describe("S273 #3: a Reach charge and the claim it denies", function()
         "3c. engaged with one claimer, a charge on the other: the claimer it keeps is read at the door's landing",
         function()
             State.husks.h1 = { husk_id = "h1", position = { 40, 1, 0 }, active = true }
-            card_unit("m", "player1", { 0, 1, 0 }, RAIDER)
+            -- S278 (faults7 #4): no Dash charger (a Dash unit now moves free and attacks twice instead of charging)
+            card_unit("m", "player1", { 0, 1, 0 }, MASHR)
             card_unit("c", "player2", { 3.9, 1, 0.37 }, MASHR)
             card_unit("a", "player2", { 0.975, 1, -1.838 }, MASHR)
             Engagement.update()

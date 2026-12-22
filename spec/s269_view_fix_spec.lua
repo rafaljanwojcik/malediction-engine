@@ -521,6 +521,9 @@ describe("S269 S: Spirit Master against the unit's own attack; Fang of the Damne
         -- Brutal Charge (a Legacy skill: +POW on a charge's attack, Bot.attack_profile's charging read)
         State._legacy_effects.player1 = { "Brutal Charge" }
         activate("a")
+        -- S278 (faults7 #4): the Raider's Dash spent (an open free move now takes a move and two attacks over the
+        -- charge this test reads)
+        State.current_activation.dash_used = true
         local AV = view("player1")
         local p = AV._attack_plan("a", "e")
         assert.are.equal("charge", p.via, "PRECONDITION: the plan is a charge")

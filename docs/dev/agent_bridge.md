@@ -4,6 +4,14 @@ A chat agent (Claude desktop app or Claude Code, through MCP, on the player's ow
 and talks about its moves in its own chat window. Stage 1 (this document's present tense): the headless
 harness, with the play console as the game side. The TTS mod side is planned below and not built.
 
+**Level names** (decisions.md, 2026-11-20):
+- **Easy**: the scripted Lua bot, code key `easy`.
+- **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
+- **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
+
+Sections dated before 2026-11-20 (and the S-D plan's "today's Hard") call the code-key `hard` bot "Hard"; that bot is
+today's Normal. The harness opponent and the stalled-seat fallback are the scripted bot, not the Hard level.
+
 ## Layers
 
 ```
@@ -36,7 +44,7 @@ work, an opponent's answer naming a card in its hand is redacted even when the v
 
 ## Two-agent games (harness)
 
-Both seats piloted, each by its own agent through its own connection; the Hard bot plays no seat. One console game
+Both seats piloted, each by its own agent through its own connection; the scripted bot plays no seat. One console game
 (`console.lua me=both`), `scripts/agent_bridge/two_seats.py` (`TwoSeatGame`, `SeatAdapter`), one `Session` and
 `Core` per seat (`session.py two_seat_sessions`).
 
@@ -75,7 +83,7 @@ python scripts/agent_bridge/cli.py --token-file ~/.malediction_agent_bridge/toke
   except for a reaction window one of its steps opens mid-activation: it waits for the answer and goes on after a
   decline (a cast or any other answer stops it; round 8, `core.py _through_window`).
 - **Seat timeout** (`--seat-timeout S`, default off): a decision left unanswered S seconds while its seat is not
-  inside a call is answered by the Hard bot's first answer for that seat (`AB.fallback`, the record's pilot
+  inside a call is answered by the scripted bot's first answer for that seat (`AB.fallback`, the record's pilot
   `hard_fallback`), counted in the seat's summary (`timeouts`, `timeouts_by_type`) and told in its next reply.
 - **Records.** One game folder: `agent_trail_player1.jsonl` / `agent_trail_player2.jsonl`, `summary_<seat>.json`
   (calls, wake-ups, `waiting_s` blocked on the opponent, `deciding_s` the game waited on the seat, timeouts), the
@@ -704,7 +712,7 @@ click or drop exists, the block calls the handler that click calls; `State.resol
 seat control exists. Every capture is taken full and cropped locally.
 
 ```lua
--- exec 1: the real start, Clash vs Bot at the Hard bot (today's labels). The bot also plays Red's setup
+-- exec 1: the real start, Clash vs Bot at the Normal bot (code key `hard`). The bot also plays Red's setup
 -- (driving_the_game.md 7.bc, "Test shortcut"), so Red reaches its action phase honestly.
 EngineMode.set_enabled(true)
 State.bot_players.player1 = true
@@ -847,7 +855,7 @@ the spirit is defeated once after its action, Blue's activation resumes (`State.
 attacker again, or the turn hands over if that unit died), one `last_wail` only. Seeding is allowed only for the
 Spirit's position (one `Bridge.move_unit`); say so.
 
-The bot side (Hard): the bot's granted charge and shift answers ship OFF (`Bot.TUNE.GRANTED_CHARGE` / `GRANTED_SHIFT`),
+The bot side (code key `hard`, the menu's Normal): the bot's granted charge and shift answers ship OFF (`Bot.TUNE.GRANTED_CHARGE` / `GRANTED_SHIFT`),
 so a Blue bot never charges or shifts through a grant; nothing to check live.
 
 Stated limitations: whether "Charge (n)" and "Shift" beside the prompt text are discoverable; whether a two-target
@@ -1108,7 +1116,7 @@ when the hash seeds happen to agree; the mechanism test turns both red.
 ## Measured (stage 1, headless)
 
 `python scripts/agent_bridge/selftest_game.py` plays a full game through the CLI with a scripted pilot (the
-Hard bot's first option at every decision) and prints the wake-ups, auto-answers and view sizes.
+bot's first listed option at every decision) and prints the wake-ups, auto-answers and view sizes.
 
 Round 3 (seed 3, the scripted option-1 pilot, 252 acts): full view mean 962 / max 1111 tokens, act reply mean
 302 / max 672 (round 2: 911 / 1067 and 229 / 594). The rise is item 10: every reply now lists every unit in one
@@ -2321,7 +2329,7 @@ and the public board only.
 
 Handbook 36355 -> 36289 bytes, DECKS.md 29382 -> 28678 (the AP "When:" notes that only restated the skill text cut:
 Wild Strike, Sweep, Battle Cry, Heal, Teleport, Reforge, Overrun; play-lesson advice lines cut: fliers, Pray, mass
-damage, the Hard bot's feeding, the clump, human-hunting, "aim the Scepter").
+damage, the scripted bot's feeding, the clump, human-hunting, "aim the Scepter").
 
 Selftest (seed 3, one game at a time, the frozen round-15 tree; after: this round's Python dropped in, the same Lua):
 the same game (lost 10-42, R4, 118 calls); act reply mean 314.6 -> 315.8 tokens, max 909 -> 999; full view mean
@@ -3691,7 +3699,7 @@ b4p_s18, b4p_s19, b4p_s10, b4p_s5, b4p_s24 and l4p_s19, in `tests/fixtures/defea
 
 ## Run 5's faults: what the pilots were told wrongly or too late (2026-12-21)
 
-Ten games of Griza against the Hard bot's Polinore (run 5) and the pilots' reports named these; each was traced in
+Ten games of Hard's Griza against the Normal bot's Polinore (run 5) and the pilots' reports named these; each was traced in
 the records before it was changed. The figures' own changes are written where the figures are described (the kill
 plan's turn order, `AB.exposure_stop`, menu EXPOSURE, "Defeat figures" above).
 
@@ -3722,3 +3730,42 @@ plan's turn order, `AB.exposure_stop`, menu EXPOSURE, "Defeat figures" above).
   still a hit); the grazes in the kill % (an exact distribution over the result classes).
 
 The orientation hint `melee_vs_ranged` that came from the same games is in `agent_hints.md`.
+
+## The faults of four sets: Griza run 6, Londriel, Auric twice (2026-12-22)
+
+Forty pilot reports triaged against the game records: 29 faults and 35 gaps fixed, in `lua/agent_view.lua`,
+`core.py`, the handbook and deck guide, and three engine message texts. Nothing changes what the engine does or how
+the scripted bots play. Built by three agents on separate files, reviewed by three others (35 findings, all
+fixed), then checked by a verifier that put each defect back on a copy of the repo.
+
+- **Caldera's Fist.** The prompt says "your legacy" on the seat's own attacks. Its stakes add the Rend due after
+  the hit (`st.rend`, and `st.rend_lethal` when only the Rend makes it lethal; `st.lethal` is the hit alone), and an
+  option that destroys the attacker's only source of Rend or Relentless says so. An unprefixed option is the
+  attacker's item only when the attacker is the prompt seat's own unit.
+- **Dash.** A unit with its free move open is credited with the move and two attacks in reach, kill plans and
+  exposure. The two-leg `move to reach` judges both legs before sending the free one, and the second leg carries
+  the reach target, so the plan no longer spends the free move and then stops.
+- **Stops.** The "ends engaged: free hit" stop is dropped only for the moving unit's own melee attack on that enemy
+  when it keeps the AP for it. A typed point at a granted move gets the same checks as a listed one, without the
+  free-hit stop when the grant forbids retaliation. A cast that names its targets in the step now meets the target
+  row's stops.
+- **Two-target casts.** `cast Rebounding Throw on M2, E1` answers each single-target prompt in order. A prompt that
+  takes several targets at once (Lua marks it `multi`) still gets them together.
+- **Typed forms.** `skill Pray 3` finds Pray. Grant reach rows are labelled `move to reach E1 melee` and are
+  selected by their `reach_target` and `reach_kind` fields.
+- **Figures.** A damage-preventing ward counts against the active enemy's first swing only. Spell Strike is kept
+  for free hits and retaliations in the current activation and left out for a later one. Rend is not claimed on
+  retaliations or free hits. The deck clock says win or lose at 40 and ahead; Call to Arms with no item in the deck
+  takes nothing.
+- **Messages.** A spell cancelled under Reversion says the card returns to its owner's hand. Rush of Salvation's
+  absorb line says the figure is before the absorber's own reductions.
+- **Guides.** The deck guide writes a levelled skill as "Pray (level 3; 1 AP)". The handbook gains one line each on
+  items, the charge, Decaying and the exposure stop; its byte cap is 28,450.
+- **Names.** The start line reads "against the Normal bot"; the connector's own text says "the built-in bot" where
+  it said "the Hard bot".
+- **Not built.** Warding Insight when Ark's Vision draws the card it looked at: the engine places the next top card;
+  the owner has not ruled.
+
+Tests: `spec/s278_view_faults_spec.lua`, `s278_view_gaps_spec.lua`, `s278_view_review_spec.lua`,
+`s279_message_text_spec.lua`; `tests/test_faults7.py`, `test_faults7_review.py`, `test_faults7_docs.py`. The
+recorded goldens were re-recorded (`record_fixtures.py golden`); only the 24 NOT OFFERED lines changed.

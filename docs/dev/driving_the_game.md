@@ -1,5 +1,8 @@
 # Driving the game programmatically
 
+> **Level names.** Bot sections written before 2026-11-20 (S87-S156) use "Normal" / "Hard" for the code keys
+> `normal` / `hard`; today the menu's Normal runs key `hard` and the menu's Hard is Claude through the connector (§7.bf).
+
 **Two audiences, one mechanism.**
 
 1. **Now — live testing.** Set a scenario up by playing the *real* sequence rather than seeding
@@ -2818,7 +2821,7 @@ exits move the real card — and the last card is reachable for every by-name ta
   the `on_move_resolved` payload carry `moved_inches`, `stopped_by`, `stopped_kind`. A blocked-at-0 push
   writes nothing and fires nothing but the prompt still resolves and the attack goes on. The panel paints
   Decline + 1..N regardless (owner's choice) — do not read the button count as the reach.
-  *S93: the engine now CLAMPS any answer to `0..max_inches` for every seat (M6-ctl-3); a Normal / Hard bot picks the
+  *S93: the engine now CLAMPS any answer to `0..max_inches` for every seat (M6-ctl-3); a bot at code key `normal` / `hard` picks the
   distance from this oracle's stop point (§7.bh).*
 - **A model already overlapping the mover is free to be left and a wall to be pushed against:** the
   attacker in base contact is never the blocker of its own knockback; a unit touching a bystander on the far
@@ -3211,7 +3214,7 @@ The register above was the specification for this; `lua/bot.lua` is the first co
 - **Skills (BOT2-e):** `Bot.SKILL_KINDS` (15; *16 with S85's Battle Cry, 19 since S92 — Teleport / Overrun / Relocate, kind `"point"`*) is the included set; `{action="skill", skill_name=<display name>}`.
 - **Compelled slots (BOT2-f):** a slot routed TO the bot by the opponent's cast (Dilemma of Fate, Mind Harvest) is
   answered with a legal option at once — M1's decline annulled the human's Dilemma. *(S276, owner 2026-12-21: a
-  Normal or Hard bot answers a human's or an agent's Dilemma (an agent's seat is a remote seat on the bot
+  bot at code key `normal` or `hard` (the menu's Normal) answers a human's or an agent's Dilemma (an agent's seat is a remote seat on the bot
   roster: `State.is_remote`) with the option that helps the caster less, `Bot.dilemma_order`; Easy and a built-in
   bot's own cast keep the first option.)*
 - **Soak recipe:** pick spell-rich seekers explicitly — `onSeekerRed_morrida(); onSeekerBlue_polinore()` before
@@ -3441,7 +3444,7 @@ The register above was the specification for this; `lua/bot.lua` is the first co
 - **Items at deploy (every level).** `Bot.equip_plan(pk)` lists `{item, target_id, score}`; the bot drops the card
   (`onObjectDrop(nil, card)`), clicks the standee and confirms. Live chat: "player2 equips <item> on <unit>".
   `Bot._answer_counts.m6_equip_<level>`. Hard spends only echo above its cheapest unit card in hand (M6-S4-1).
-- **Push / pull.** Normal / Hard answer `knockback_decision` / `pull_decision` with the whole-inch distance (0..5)
+- **Push / pull.** Code keys `normal` / `hard` answer `knockback_decision` / `pull_decision` with the whole-inch distance (0..5)
   that scores best at `Movement.forced_move_stop`'s stop point (`Bot.M6_FORCED`: husk 10, reach 1, reach-kill 6,
   free an ally 3, ranged left engaged 2). The engine clamps any answer to `0..max_inches` for every seat.
 - **The silent picks** (`Legacies.bot_essence_target`, `SpellsSwift.bot_enforce_discard`, `Events.bot_trigger_order`)
@@ -3464,7 +3467,8 @@ The register above was the specification for this; `lua/bot.lua` is the first co
   ~78.5 %; two 200-game rates differ by noise of ~4 points.
 - **Bot delta:** the register's relic-active, legacy, push-distance, mulligan, initiative-bid and silent-pick gaps are
   closed. Still a gap: Call / Swap Spellbound (excluded); Mind Harvest; Rush of Salvation / Landshift; class (b)
-  attentions; Hard's seeker-specific objective play (Griza / Liena lose most of Hard's games against Normal).
+  attentions; key `hard`'s seeker-specific objective play (Griza / Liena lose most of key `hard`'s games against key
+  `normal`).
 
 ### 7.bi — The move route preview: the drop's answer, before the drop (S97)
 
@@ -3505,7 +3509,7 @@ game_rules.md 6.7; build in `docs/progress/phase_4a.md`). How to drive each from
   re-raised without counting, but the SAME answer refused a fourth time in one grant closes it. A drop while the pick
   is up is snapped back and ignored. A charge through a grant on the ACTIVE unit itself counts as its charge this
   activation (`charged_this_activation`, Frenzied discharged).
-- **Bot delta:** the Hard bot's answers exist (`granted charge <id>` with the engine landing, `granted shift`) but ship
+- **Bot delta:** the bot's answers (code key `hard`, the menu's Normal) exist (`granted charge <id>` with the engine landing, `granted shift`) but ship
   OFF (`Bot.TUNE.GRANTED_CHARGE` / `GRANTED_SHIFT` false, keys `granted_charge` / `granted_shift`): a bot seat never
   sends a granted charge or shift today. The test driver needs nothing the bot lacks: both send the same answer
   tables; only the mode toggles and the drag are seat-only, and the engine never needs them (a `{ action = "charge" }`
