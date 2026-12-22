@@ -2425,9 +2425,11 @@ class Orders:
             if any(c.lower() not in self.swift_never for c in trig):
                 return None
             # round 18c (review16d X1, SEVERE): the Lua `quiet_guard` (this window's stake: a Seeker, relic carrier,
-            # one-defeat unit or sole denier the activating enemy, or an enemy still to act, can attack) wakes the seat
-            # instead of the silent pass, once an activation per card and stake; an explicit decline ('swift X never',
-            # 'decline swifts') still passes, except the guard's carrier / Seeker rule (an order ending in '!' passes)
+            # one-defeat unit or sole denier the activating enemy, or an enemy still to act, has a 10% kill chance on;
+            # S281: a Seeker or carrier hit this enemy activation, or at half health or less and attackable) wakes the
+            # seat instead of the silent pass, once an activation per card and stake; an explicit decline ('swift X
+            # never', 'decline swifts') still passes, except the guard's carrier / Seeker rule (an order ending in '!'
+            # passes)
             qg = d.get("quiet_guard") if isinstance(d.get("quiet_guard"), dict) else None
             if qg and qg.get("units"):
                 open_cards = sorted(
@@ -2898,6 +2900,9 @@ class Core:
         self.walk_hold: dict = {}
         self.walk_played: set = set()
         self.stops_said: set = set()  # round 18 (R2): (round, unit, reason) of a landing stop already made
+        # faults8 gap 1: (round, unit, goal) of a 'move toward' that a stop was shown for (Core._bang_farther)
+        self.move_stop_shown: set = set()
+        self.terrain_rows: list = []  # faults8 F3b: the last full view's terrain rows (terrain does not move)
         self._turn_passed = False  # round 18 (R4): the last act's reply passed the turn
         self.first_strike_seen: tuple | None = None  # round 18: (decision id, the first-strike AT STAKE text)
         self.std_list: str | None = None  # round 18b (P4 / T3): the last `opp.standard_list` seen
@@ -4158,6 +4163,9 @@ class Core:
         """The view as keyed lines (the diff unit)."""
         L: dict = {}
         me, op = v.get("me") or {}, v.get("opp") or {}
+        if isinstance(v.get("terrain"), list) and v["terrain"]:
+            # faults8 F3b: the terrain a full view sends, kept for the no-roll reads (Arcane's channel discount)
+            self.terrain_rows = v["terrain"]
         # S267 (L): the seat's Seeker key (the Lua side's, else from its Seeker card's name), for the handbook
         sk = me.get("seeker_key") or seeker_key(me.get("seeker"))
         if sk:
@@ -4539,6 +4547,8 @@ class Core:
             # round 13 (review10b U15(3)): a side with no distance (no unit on the board yet) is left out, not "?"
             near = [
                 f'{w} {_rim(h.get(k))}"'
+                # faults8 gap 11: the Lua side's reason when the seat's nearest unit there denies nothing
+                + (f" ({h['mine_note']})" if k == "mine_rim" and h.get("mine_note") else "")
                 for w, k in (("you", "mine_rim"), ("enemy", "enemy_rim"))
                 if h.get(k) is not None
             ]
@@ -5883,6 +5893,8 @@ class Core:
         deck = self._no_roll_deck(v)
         if not deck.get("piles"):
             return []
+        if not v.get("terrain") and self.terrain_rows:
+            v = dict(v, terrain=self.terrain_rows)  # faults8 F3b: a partial view carries no terrain
         out = []
         for u in own:
             f = threats.unit_facts(str(u.get("id")), deck, v)
@@ -5890,6 +5902,22 @@ class Core:
             if not f or not nr or f["defences"].get("persist"):
                 continue
             srcs = [s for s in nr.get("lethal") or [] if s.get("amount") is not None]
+            sm = nr.get("sum") if isinstance(nr.get("sum"), dict) else None
+            if not srcs and sm:
+                # faults8 gap 3a: no source alone, but what its discard reaches within its echo and activations left
+                parts = ", ".join(f"{c}{f' x{n}' if n > 1 else ''}" for c, n in sm["parts"])
+                out.append(
+                    (
+                        u,
+                        [
+                            (
+                                f"up to {_num(sm['total'])} damage ({parts} from its discard, its echo {_num(sm['echo'])})",
+                                "",
+                            )
+                        ],
+                    )
+                )
+                continue
             if not srcs:
                 continue
             named: dict = {}
@@ -5911,6 +5939,10 @@ class Core:
 
         sb, ar = list(s.get("saved_by") or []), list(s.get("area_saves") or [])
         more = " (or another save)" if len(sb) + len(ar) > 1 else ""
+        ac = s.get("arcane_only") if isinstance(s.get("arcane_only"), dict) else None
+        if ac and not (sb or ar or s.get("shield_only")):
+            # faults8 F3b: payable only with the Arcane channel discount
+            return f"if cast on Arcane terrain ({ac.get('unit')} can reach {ac.get('terrain')})"
         if sb:
             return f"unless {sb[0].get('unit')} stays within {inch(sb[0].get('range'))}{more}"
         if ar:
@@ -5938,10 +5970,13 @@ class Core:
                 + (f" {cond}" if cond else "")
                 + (f" (+{len(named) - 1} more)" if len(named) > 1 else "")
             )
-            key = (v.get("round"), fact)
+            entry = not self._exposure_text(u)
+            # faults8 F2 (b7p_s6 R5: the tail said on M1's attack line silenced the ", but ..." of the bare "no attack
+            # reaches it" entry that replaced that line): said per form, the tail and the entry apart
+            key = (v.get("round"), fact, entry)
             self._nr_pending[uid] = key
             said = self._nr_said.get(uid) == key
-            if self._exposure_text(u):
+            if not entry:
                 out[uid] = ("" if said else NR_TAIL + fact, False, said)
             else:
                 out[uid] = (f"{uid}: {NR_GONE}" if said else f"{uid}: {NR_GONE}, but {fact}", True, said)
@@ -8321,6 +8356,11 @@ class Core:
                 return None, None, f"no legal move: {q.get('error')}"
             # S256: a planned move out of a husk's 1" stops before it is sent ('!' sends it; the WARNING stays)
             stop = self._stops(q, unit, bool(step.get("force")), extra=self._husk_leave(q))
+            far = self._bang_farther(q, unit, step) if not stop else None
+            if far:
+                return None, None, far
+            if stop and "move_toward" in step:
+                self.move_stop_shown.add((self.round_now, str(unit), str(step["move_toward"])))
             if stop:
                 # round 14 (review11a Y8): the stop is about this step's landing, not where the unit stands now
                 # review11d Q1: the game side's progress facts (nearer the goal or not; a shift instead), when sent
@@ -8348,6 +8388,8 @@ class Core:
                         else stop + f"; {via}"
                     )
                 land = f"this step would land at ({_num(q['x'])},{_num(q['z'])})"
+                if prog and prog in stop:
+                    prog = ""  # faults8 F17b (b7p_s10 s10:1854): the Lua stop already says it
                 if f"ends at ({_num(q['x'])},{_num(q['z'])})" in stop and not prog:
                     # round 18 (R6(d)): the Lua stop already names the landing
                     return None, None, stop
@@ -8755,6 +8797,35 @@ class Core:
             base = base.replace("a prompt the engine raised first", what)
         return base + "; it goes on after that answer"
 
+    def _bang_farther(self, q: dict, unit, step: dict) -> str | None:
+        """Faults8 gap 1 (b7p_s6 CMD 101: 'move toward -11.5,13.5!' written before any stop was shown walked a 1-hp
+        carrier round a 26.4" detour to 16.3" from the goal, 12.4" before): a 'move toward' step with '!' whose landing
+        ends farther from the goal in a straight line (centre to centre: the Lua `goal_now` / `goal_after`) than where
+        the unit stands stops ONCE when no stop was shown for that move this round, with the stops the '!' overrode;
+        the same step sent again goes. None otherwise."""
+        if not (step.get("force") and "move_toward" in step):
+            return None
+        gn, ga = q.get("goal_now"), q.get("goal_after")
+        if not (_number(gn) and _number(ga) and ga > gn + 0.05):
+            return None
+        key = (self.round_now, str(unit), str(step["move_toward"]))
+        if key in self.move_stop_shown:
+            return None
+        self.move_stop_shown.add(key)
+        said = [str(e.get("text") if isinstance(e, dict) else e) for e in q.get("stops") or [] if e]
+        said += [f"{unit} {x}" for x in self._husk_leave(q)]
+        far = f'{_num(ga)}" from the goal in a straight line (now {_num(gn)}")'
+        if not any(far in t for t in said):
+            said.insert(0, f"it ends {far}")
+        return (
+            f"this step would land at ({_num(q['x'])},{_num(q['z'])}): "
+            + "; ".join(said)
+            # fix round (review nit): a stop shown for another form of the same goal (a plain 'move X,Z') does not
+            # count, so the text says what is checked: no stop for THIS 'move toward' this round
+            + " (nothing was sent: no stop was shown for this 'move toward' this round and this move ends farther from"
+            " the goal in a straight line; the same step again sends it)"
+        )
+
     @staticmethod
     def _husk_leave(q: dict) -> list:
         """S256: the 'leaves husk_N's 1"' parts of the Lua landing warning (agent_view.lua, the move facts), as stop
@@ -8774,6 +8845,14 @@ class Core:
         where it ends) stop the plan BEFORE the step is sent, with the facts; '!' at the end of the step overrides.
         The Overwatch reactions at the landing are shown either way. `extra`: more stop texts of the caller's."""
         ow = q.get("overwatch") or []
+        if (self.units_now.get(str(unit)) or {}).get("wail"):
+            # faults8 F7 (b7p_s2 CMD 107: Griza's Last Wail move stopped on leaving husk_5's 1", with the landing's
+            # exposure): a unit acting through its Last Wail is removed right after that action: it denies and claims
+            # nothing at the End Phase and is not there to be attacked, so neither stops it (nor is shown as a risk)
+            extra = None
+            q = {k: x for k, x in q.items() if k not in ("exposed", "exposure")}
+            if isinstance(q.get("stops"), list):
+                q["stops"] = [e for e in q["stops"] if self._stop_kind(e) != "exposure"]
         self._repeat_stops = []
         st = self._stop_texts(q.get("stops"), unit, force)
         rep, self._repeat_stops = self._repeat_stops, []
@@ -10846,7 +10925,7 @@ class Core:
             and ty != "calderas_fist"  # faults7 #44: the Fist's own answer
         ):
             what = (what + "; " if what else "") + "Caldera's Fist may still be used on this attack's damage left"
-        split = self._after_split(ty, unit, hp0, hp1, evs, st, declined) if not settled else ""
+        split = self._after_split(ty, unit, hp0, hp1, evs, st, declined, d_now) if not settled else ""
         if split:
             what = split
         return (
@@ -10878,7 +10957,15 @@ class Core:
     RESULT_WORDS = {"hit": "a hit", "crit_hit": "a critical hit", "graze": "a graze", "crit_graze": "a critical graze"}
 
     def _after_split(
-        self, ty: str, unit: str, hp0, hp1, evs: list | None, st: dict | None = None, declined: bool = False
+        self,
+        ty: str,
+        unit: str,
+        hp0,
+        hp1,
+        evs: list | None,
+        st: dict | None = None,
+        declined: bool = False,
+        d_now: dict | None = None,
     ) -> str:
         """Fix round 4 (h3p_s8 L147: "AFTER YOUR distract ANSWER: M6 hp 5 -> 1 (lost 4)": the distracted hit dealt 1,
         then a Twin Flames cast 3): for a Distract answer, the events' later hits on the unit are said apart from the
@@ -10928,6 +11015,11 @@ class Core:
             md = self.DAMAGE_LINE.match(line)
             if md and md.group(1) == unit:
                 later.append(f"{md.group(2)} to {md.group(3)}")
+        last_attack = max((i for i, t in enumerate(later) if " from a later attack" in t), default=None)
+        if last_attack is not None and self._reaction_pending_on(d_now, unit):
+            # faults8 F25 (b7p_s2 CMD 100: "4 from a later attack (a hit)" whose own distract prompt was open below):
+            # the last attack on the unit is the one the open reaction prompt is about; its damage has not landed
+            later.pop(last_attack)
         if not later:
             return ""
         ar = (st or {}).get("after_reaction") if isinstance((st or {}).get("after_reaction"), dict) else {}
@@ -10959,6 +11051,35 @@ class Core:
                 else "the distracted hit (a critical graze)"
             )
         return f"{first}; then, in these events: " + "; ".join(later)
+
+    # faults8 F25: the reaction prompts raised on an attack before its damage lands; a swift reaction only at that
+    # attack's own pre-damage windows (lua AB.prompt_stakes: `window`, and `attacker` for an attack's damage)
+    PENDING_REACTIONS = ("distract", "damage_absorb")
+    PENDING_SWIFT_WINDOWS = ("hit_scored", "damage_about_to_be_dealt")
+
+    @classmethod
+    def _reaction_pending_on(cls, d_now: dict | None, unit: str) -> bool:
+        """Faults8 F25: the reply's open decision is a reaction prompt on an attack at `unit` (its stakes' unit, or its
+        context's "target <unit>") raised before that attack's damage lands: a distract or damage_absorb prompt, or a
+        swift reaction at the attack's hit_scored / damage_about_to_be_dealt window. Fix round (review): not a swift
+        window after the damage (Retribution's damage_suffered), at a declaration (attack_declared: the NEXT attack,
+        before its roll), nor any prompt on a damage that is no attack's (the stakes name its `source`: a spell)."""
+        if not isinstance(d_now, dict) or d_now.get("status") != "decision":
+            return False
+        ty = str(d_now.get("type") or "")
+        nst = d_now.get("stakes") if isinstance(d_now.get("stakes"), dict) else {}
+        on = str(nst.get("unit") or "") == unit or bool(
+            re.search(rf"\btarget {re.escape(unit)}\b", str(d_now.get("context") or ""))
+        )
+        if not on or nst.get("source"):
+            return False
+        if ty in cls.PENDING_REACTIONS:
+            return True
+        return (
+            ty == "swift_reaction"
+            and str(nst.get("window") or "") in cls.PENDING_SWIFT_WINDOWS
+            and bool(nst.get("attacker"))
+        )
 
     def _own_snapshot(self) -> dict | None:
         """The seat's units (hp, engaged) and the enemy's mastery now, to tell what the enemy did meanwhile."""
@@ -11731,7 +11852,12 @@ class Core:
                 if not isinstance(e, dict) or not e.get("id"):
                     continue
                 s = f'{e["id"]}' + (f" {e['card']}" if e.get("card") else "") + f' {_num(e.get("rng"))}"'
-                if e.get("move_reach") is not None:
+                if e.get("exhausted"):
+                    # faults8 F6 (b7p_s7: "10\" (10\" after one move)" for an activated shooter): no move left
+                    s += " (exhausted: no move this round)"
+                elif e.get("move_reach") is not None and e.get("move_reach") == e.get("rng"):
+                    s += " (no move before its attack this round)"
+                elif e.get("move_reach") is not None:
                     s += f' ({_num(e["move_reach"])}" after one move)'
                 parts.append(s)
             if parts:

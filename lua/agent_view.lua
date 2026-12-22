@@ -2599,6 +2599,14 @@ do
             return v
         end
         local blocked = (not s_ok) and coded(canon(s_v, s_dest)) or nil
+        -- faults8 F16 (b7p_s5: "the straight line is blocked: destination off the battlefield" for the goal (11,14)
+        -- itself, whose base crosses z 15): the straight point IS the goal, and the engine refuses it for the edge
+        local blocked_words = blocked and ("the straight line is blocked: " .. blocked) or nil
+        if blocked and run >= total - 0.01 and tostring(s_v):find("off the battlefield", 1, true) then
+            blocked_words = "the goal point puts the base over the board edge (base "
+                .. AB.num(r1(Movement.base_radius_of(u) or radius(u)))
+                .. '")'
+        end
         local cands = toward_cands(ox, oz, tx, tz, reach, stop, opts.step or 0.5)
         local best, wet, first_why = nil, nil, nil
         for _, q in ipairs(cands) do
@@ -2642,7 +2650,7 @@ do
         -- never a point that ends no nearer the goal than the unit stands now (the core would spend AP on a move away):
         -- say there is none, and why
         if hit.left >= total - 0.05 then
-            local why = blocked and ("the straight line is blocked: " .. blocked)
+            local why = blocked_words
                 or first_why
                 or "every legal point within its move is as far from the goal as it stands, or farther"
             return {
@@ -2661,7 +2669,7 @@ do
         }
         if hit.left > 0.05 then
             if blocked then
-                res.stopped = "the straight line is blocked: " .. blocked
+                res.stopped = blocked_words
             elseif total > reach + 0.05 then
                 res.stopped = (max and max < spd) and "your max" or ("speed " .. r1(spd) .. '"')
             else
@@ -5884,10 +5892,61 @@ do
                 else
                     txt = "its husk: " .. who .. ' reclaims +10 at the end phase (nothing of yours within 1")'
                 end
+                if
+                    #deny == 0
+                    and txt:find("reclaim", 1, true)
+                    and not txt:find("can reclaim its husk this round", 1, true)
+                then
+                    -- faults8 gap 26 (b7p_s3: E1 reclaimed the husk of the Pact-killed carrier E3, 15.7" by path from the
+                    -- last unit of the caster's, for the final 41-33): whether a unit of yours can still deny it
+                    txt = txt .. "; " .. AB.pact_deny_words(tid, pk, aid, s.hr)
+                end
                 parts[#parts + 1] = "with " .. AB.code(aid) .. " sacrificed: " .. txt
             end
         end
         return (#parts > 0) and table.concat(parts, "; ") or nil
+    end
+
+    ---Faults8 gap 26: Pact of Demise on enemy carrier `tid`, ally `aid` of `pk` sacrificed with it: who of `pk`'s other
+    ---units (not in a Last Wail: it is removed before the End Phase) could still stand within 1" of the husk it leaves
+    ---to deny the reclaim, by its moves left (a straight-line bound, as the reclaimers' clause); one clause.
+    function AB.pact_deny_words(tid, pk, aid, hr)
+        local pos = State.units[tid] and State.units[tid].position
+        local oids = {}
+        for oid in pairs(State.units or {}) do
+            oids[#oids + 1] = oid
+        end
+        table.sort(oids)
+        local can, blind = {}, {}
+        local range = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+        for _, oid in ipairs(oids) do
+            local o = State.units[oid]
+            if oid ~= aid and o.owner == pk and o.position and pos and not AB.last_wail_of(oid) then
+                local n, spd = AB.moves_left(oid)
+                local okd, dd = pcall(Movement.rim_distance_position, oid, pos, hr or 0.4)
+                dd = okd and tonumber(dd) or nil
+                -- (called only when none of yours denies it now: a unit within 1" here has no line of effect to it)
+                local near = dd ~= nil and dd <= range + 0.001
+                if n > 0 and dd and dd <= n * (tonumber(spd) or 0) + 1 then
+                    can[#can + 1] = AB.code(oid) .. (near and ' (within 1" now, no line of effect: it must move)' or "")
+                elseif near then
+                    -- fix round (review nit): "none within 1\"" was false for it
+                    blind[#blind + 1] = AB.code(oid)
+                end
+            end
+        end
+        local blind_txt = (#blind > 0)
+                and (table.concat(blind, ", ") .. ' within 1" of it with no line of effect and no move left')
+            or nil
+        if #can == 0 then
+            if blind_txt then
+                return "none of yours can deny it (" .. blind_txt .. ")"
+            end
+            return 'none of yours can deny it (none within 1" of it now, none with moves left that reach it)'
+        end
+        return table.concat(can, ", ")
+            .. ' could still move within 1" of it to deny it (moves left, a straight-line bound)'
+            .. (blind_txt and ("; " .. blind_txt) or "")
     end
 
     ---"a husk at (x,z): a claim there now DENIED by M1 (0.4")" / "NOT denied (nearest M1 1.1" from the husk)".
@@ -6462,6 +6521,7 @@ do
                 local hx, hz = xz(h.position)
                 local x = { id = hid, x = r1(hx), z = r1(hz), mine = {}, theirs = {}, blocked = {}, could = {} }
                 local claim_m, claim_t = {}, {}
+                local near_d, near_id = nil, nil
                 for _, uid in ipairs(ids) do
                     local u = State.units[uid]
                     local d = inches(u.position, h.position)
@@ -6497,9 +6557,40 @@ do
                         end
                         if u.owner == seat then
                             x.mine_rim = (x.mine_rim == nil or d < x.mine_rim) and r1(d) or x.mine_rim
+                            if near_d == nil or d < near_d then
+                                near_d, near_id = d, uid
+                            end
                         else
                             x.enemy_rim = (x.enemy_rim == nil or d < x.enemy_rim) and r1(d) or x.enemy_rim
                         end
+                    end
+                end
+                -- faults8 gap 11 (b7p_s6: "nearest: you 1\"" / "1.1\"" and the enemy claimed both husks): the seat's
+                -- nearest unit at a rim that rounds to 1.0-1.1" which does not stand nearby the husk by the engine's own
+                -- claim check (Movement.is_within_position: within 1" and in line of effect): the hundredths and why
+                if near_id and near_d >= 0.95 and near_d < 1.15 then
+                    local okh, hr = pcall(Endgame.husk_radius, h)
+                    local range = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+                    local function nearby(uid)
+                        return pcall(Movement.is_within_position, uid, h.position, range, (okh and hr) or 0.4)
+                    end
+                    -- fix round (review nit): any other unit of the seat's nearby (within 1" with line of effect)
+                    -- denies it, so the nearest one's note would be false
+                    local other = false
+                    for _, oid in ipairs(ids) do
+                        if oid ~= near_id and State.units[oid].owner == seat then
+                            local oko, wo = nearby(oid)
+                            if oko and wo then
+                                other = true
+                                break
+                            end
+                        end
+                    end
+                    local okw, w = nearby(near_id)
+                    if okw and not w and not other then
+                        x.mine_rim = math.floor(near_d * 1000 + 0.5) / 1000
+                        x.mine_note = (near_d > range + 0.001) and 'not within 1": denies nothing'
+                            or "no line of effect: denies nothing"
                     end
                 end
                 -- who can stop each side's claim this round (AB.husk_deny: an enemy within 1" of the husk, or engaging
@@ -9660,6 +9751,14 @@ do
                 -- acting now reads `active`, not EXH (a refused move does not exhaust it; the activation did)
                 exhausted = u.exhausted == true and not (cur_act and cur_act.unit_id == uid),
                 active = (cur_act and cur_act.unit_id == uid) or nil,
+                -- S281 (faults8 gap 3a fix round): the unit active now has played its channel this activation (a cast
+                -- is public; core.py's no-roll sum counts that unit's channel while false); nil for every other unit
+                channel_played = (function()
+                    if cur_act and cur_act.unit_id == uid then
+                        return cur_act.channel_played == true
+                    end
+                    return nil
+                end)(),
                 engaged = engaged(uid),
                 -- S270: who it is engaged with (Engagement.is_engaged_with), by this seat's codes; nil when none
                 engaged_with = AB.engaged_with(uid, vids),
@@ -15891,12 +15990,33 @@ do
                     end
                 end
                 local echo_now = tonumber((State.players[seat] or {}).echo) or 0
+                local no_tgt = {}
+                for _, c in ipairs(type(AB.cur.no_target) == "table" and AB.cur.no_target or {}) do
+                    no_tgt[c] = true
+                end
                 for _, card in ipairs((State.players[seat] or {}).hand or {}) do
                     local cd = CARD_DB[card]
                     if cd and cd.card_type == "channel" and not offered_c[card] and not seen_c[card] then
                         seen_c[card] = true
                         local okp, price, why = pcall(AB.spell_price, seat, card)
-                        if okp and tonumber(price) and price > echo_now then
+                        -- faults8 item a (griza b9p_s16 R3: a second Dilemma of Fate "costs 3, echo 0" after the
+                        -- first was paid by Soul Sacrifice; the engine refused it for the one channel per activation,
+                        -- rules 7.1, and health could have paid it): the engine's own reason when it is not the echo
+                        local okc, chk = pcall(Spells.can_play_spell, seat, card)
+                        local eng = okc and type(chk) == "table" and not chk.valid and chk.reason or nil
+                        if eng and eng ~= "insufficient echo" then
+                            AB.cur.gated = AB.cur.gated or {}
+                            AB.cur.gated[#AB.cur.gated + 1] = {
+                                label = "cast " .. card,
+                                kind = "spell",
+                                reason = coded(tostring(eng)),
+                            }
+                        elseif
+                            okp
+                            and tonumber(price)
+                            and price > echo_now
+                            and not (okc and type(chk) == "table" and chk.valid)
+                        then
                             AB.cur.gated = AB.cur.gated or {}
                             AB.cur.gated[#AB.cur.gated + 1] = {
                                 label = "cast " .. card,
@@ -15906,6 +16026,15 @@ do
                                     .. (why and (" (" .. why .. ")") or "")
                                     .. ", echo "
                                     .. echo_now,
+                            }
+                        elseif okc and type(chk) == "table" and chk.valid and not no_tgt[card] then
+                            -- fix round (review nit): the engine allows it and this menu still does not offer it (a
+                            -- card with no target now is said by its own NOT OFFERED line, AB.cur.no_target): one line
+                            AB.cur.gated = AB.cur.gated or {}
+                            AB.cur.gated[#AB.cur.gated + 1] = {
+                                label = "cast " .. card,
+                                kind = "spell",
+                                reason = "the engine allows it now, but this menu does not offer it",
                             }
                         end
                     end
@@ -17750,6 +17879,7 @@ do
         local src = AB._hit_src[p.target_id]
         AB._hit_src[p.target_id] = nil
         H.seq = H.seq + 1
+        local act = State.current_activation
         H.list[#H.list + 1] = {
             seq = H.seq,
             uid = p.target_id,
@@ -17758,6 +17888,8 @@ do
             amount = tonumber(p.amount),
             source = src and type(src.source) == "string" and src.source or nil,
             by = src and type(src.unit) == "string" and src.unit or nil,
+            -- S281 (faults8 F4 fix round): the unit whose activation was under way (AB.lost_this_activation)
+            act = type(act) == "table" and type(act.unit_id) == "string" and act.unit_id or nil,
         }
         if #H.list > 64 then
             local keep = {}
@@ -17766,6 +17898,31 @@ do
             end
             H.list = keep
         end
+    end
+
+    ---S281 (faults8 F4 fix round): the health `uid` has lost since the activation under way began: the damage record's
+    ---hits on it taken while that same unit was the active one, this round, in this game (a unit activates once a
+    ---round). 0 with no activation, no record (a record that is nil, a reload: it starts again) or no such hit.
+    function AB.lost_this_activation(uid)
+        local act = State and State.current_activation
+        local aid = type(act) == "table" and act.unit_id or nil
+        local H = type(AB._hits) == "table" and AB._hits or nil
+        if aid == nil or not H or type(H.list) ~= "table" then
+            return 0
+        end
+        local n = 0
+        for _, h in ipairs(H.list) do
+            if
+                type(h) == "table"
+                and h.uid == uid
+                and h.act == aid
+                and h.round == State.round
+                and h.epoch == State._game_epoch
+            then
+                n = n + (tonumber(h.amount) or 0)
+            end
+        end
+        return n
     end
 
     ---S267 (J), S269: seat `pk`'s relic carriers' damage this round in this game, one row per hit, oldest first:
@@ -18266,8 +18423,12 @@ do
     ---Seeker, relic carriers, units whose defeat alone takes the enemy to the win total, and sole deniers
     ---(AB.sole_denier) that the unit activating can attack this activation (an enemy's activation: context.unit_id),
     ---or, in the seat's own activation, any enemy that can still act this round (AB.attack_plan: an exhausted enemy
-    ---not active none). Each attacker with its own kill chance (AB.profile_at, AB.swings_kill). nil when none.
-    ---{ units = { codes }, act = code | nil, carrier_seeker = true | nil, text }.
+    ---not active none). Each attacker with its own kill chance (AB.profile_at, AB.swings_kill); an attack under the
+    ---stop threshold (AB.EXPOSURE_STOP_KILL) holds nothing, except (S281, faults8 F4 and its fix round) for the Seeker
+    ---or a relic carrier: in an enemy's activation when it has lost health since that activation began (any source:
+    ---AB.lost_this_activation; at stake even if the unit activating cannot attack it) or is at half health or less;
+    ---in the seat's own activation when the enemies still to act together reach the threshold (AB.exposure). nil
+    ---when none. { units = { codes }, act = code | nil, carrier_seeker = true | nil, text }.
     AB.QUIET_ONLY = "a swift with no trigger is offered only at quiet points, never inside an attack"
     function AB.quiet_guard(d)
         local ctx = type(d) == "table" and type(d.context) == "table" and d.context or {}
@@ -18316,6 +18477,22 @@ do
             end
             if #tags > 0 then
                 local by = {}
+                -- faults8 F4 (b7p_s7 R8: Griza went 13 -> 0 while each quiet point passed: no single attacker reached
+                -- 10%). In an enemy activation the Seeker or a relic carrier is at stake under the bar too when it has
+                -- lost health since that activation began (any damage, any source: AB.lost_this_activation; the
+                -- handbook's "carrier damage wakes you"), or when it is at half health or less and the unit activating
+                -- can attack it (fix round: "any unit it can attack, at any chance" woke the seat 26-36 times in ten
+                -- recorded games). In the seat's own activation: when the enemies still to act together reach the
+                -- stop threshold this round (AB.exposure's figure)
+                local lost = (key_cs and enemy_act) and AB.lost_this_activation(uid) or 0
+                local any_plan = key_cs
+                    and enemy_act
+                    and (lost > 0 or (tonumber(u.health) or 0) * 2 <= (tonumber(u.max_health) or 0))
+                if key_cs and not enemy_act then
+                    local okx, x = pcall(AB.exposure, uid)
+                    local now = okx and type(x) == "table" and x.now or nil
+                    any_plan = (tonumber(now and now.pkill) or 0) >= (AB.EXPOSURE_STOP_KILL or 0.10)
+                end
                 for _, eid in ipairs(attackers) do
                     local plan = AB.attack_plan(eid, uid)
                     local kill = nil
@@ -18326,9 +18503,9 @@ do
                             kill = okk and tonumber(k) or nil
                         end
                     end
-                    -- (an attack whose kill chance is under the bridge's stop threshold, AB.EXPOSURE_STOP_KILL, holds
-                    -- nothing: the next quiet point comes before the following one)
-                    if plan and (kill == nil or kill >= (AB.EXPOSURE_STOP_KILL or 0.10)) then
+                    -- (otherwise an attack whose kill chance is under the bridge's stop threshold,
+                    -- AB.EXPOSURE_STOP_KILL, holds nothing: the next quiet point comes before the following one)
+                    if plan and (any_plan or kill == nil or kill >= (AB.EXPOSURE_STOP_KILL or 0.10)) then
                         by[#by + 1] = AB.code(eid)
                             .. " "
                             .. tostring(plan.skill or plan.kind)
@@ -18340,7 +18517,7 @@ do
                             .. (kill and string.format(", kill %d%%", AB.pct_n(kill)) or "")
                     end
                 end
-                if #by > 0 then
+                if #by > 0 or lost > 0 then
                     res.units[#res.units + 1] = AB.code(uid)
                     res.carrier_seeker = res.carrier_seeker or (key_cs or nil)
                     parts[#parts + 1] = AB.code(uid)
@@ -18348,8 +18525,13 @@ do
                         .. table.concat(tags, ", ")
                         .. ", hp "
                         .. tostring(u.health)
-                        .. ") can be attacked by "
-                        .. table.concat(by, "; ")
+                        .. ")"
+                        .. ((lost > 0) and (" lost " .. lost .. " health this activation") or "")
+                        .. (
+                            (#by > 0)
+                                and (((lost > 0) and ";" or "") .. " can be attacked by " .. table.concat(by, "; "))
+                            or ""
+                        )
                 end
             end
         end
@@ -21067,6 +21249,22 @@ do
                         .. " (the options list each name once)"
                         .. (ctx.mandatory and "; the card says 'Add one to your hand': no decline" or "")
                 end
+            end
+        elseif ty == "deploy_swap_source" and Phases and Phases.swap_sources_verdict then
+            -- faults8 gap 14 (b7p_s4 s4:2190: 'swap from M1' refused, M1 and M4 left out with no reason): the units
+            -- with an attachment the engine's own verdict leaves out, with its reason (one swap per attachment)
+            local okv, rows = pcall(Phases.swap_sources_verdict, item.pk)
+            local gone, once = {}, false
+            for _, r in ipairs(okv and type(rows) == "table" and rows or {}) do
+                if r.status == "blocked" and not r.no_attachment and State.units[r.unit_id] then
+                    gone[#gone + 1] = AB.code(r.unit_id) .. " (" .. tostring(r.reason) .. ")"
+                    once = once or tostring(r.reason):find("already swapped", 1, true) ~= nil
+                end
+            end
+            if #gone > 0 then
+                out[#out + 1] = "NOT LISTED: "
+                    .. table.concat(gone, "; ")
+                    .. (once and " (rules 4.2: each attachment may be swapped once per deploy phase)" or "")
             end
         elseif ty == "action_select_unit" then
             local fr = {}
@@ -25066,6 +25264,8 @@ do
                         -- round 17 (review14d M2): moves THEN an attack: the attack takes one of the moves' AP
                         -- (AB.moves_left counts the AP and a free move), so one move fewer than it has
                         move_reach = r1(rng + math.max(0, (tonumber(moves) or 0) - 1) * (tonumber(spd) or 0)),
+                        -- faults8 F6 (b7p_s7: "(10\" after one move)" for an activated shooter): core.py's label
+                        exhausted = (e.exhausted and (State.current_activation or {}).unit_id ~= eid) or nil,
                     }
                 end
             end

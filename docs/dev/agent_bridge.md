@@ -3769,3 +3769,94 @@ fixed), then checked by a verifier that put each defect back on a copy of the re
 Tests: `spec/s278_view_faults_spec.lua`, `s278_view_gaps_spec.lua`, `s278_view_review_spec.lua`,
 `s279_message_text_spec.lua`; `tests/test_faults7.py`, `test_faults7_review.py`, `test_faults7_docs.py`. The
 recorded goldens were re-recorded (`record_fixtures.py golden`); only the 24 NOT OFFERED lines changed.
+
+## The faults of the Griza baseline on the fixed build (2026-12-22)
+
+Run 7 (Griza against the Normal bot's Polinore, seeds 1-10) triaged against the game records, and three reports from
+later games checked. Text and plan handling only: nothing changes what the engine does or how the built-in bot plays.
+
+- **F2, the no-roll entry.** Was: a 1-hp carrier's "no roll" tail said on its attack line silenced the bare "M1: no
+  attack reaches it" that replaced that line after a move. Now: the entry keeps ", but Liastrum Discharge (2) could
+  finish it with no roll" (said once per form, round and fact).
+- **F3b, the Arcane discount.** Was: Liastrum Discharge's printed 3 against the enemy's echo 2, so no warning; it was
+  cast for 2 on Starcast Halls. Now: a channel counts 1 cheaper while an enemy unit still to activate can stand on
+  Arcane terrain (the full view's terrain is kept), said as "if cast on Arcane terrain (E4 can reach Starcast
+  Halls)".
+- **F4, the quiet-point guard.** Was: it woke only for an attacker with a 10% kill chance of its own, so Griza went
+  13 -> 0 with Somber Surrender passed. Now, in an enemy activation, the Seeker or a relic carrier is at stake when
+  it has lost health since that activation began (any damage, any source, even from a unit that cannot attack it:
+  the view's damage record now notes the unit whose activation was under way, `AB.lost_this_activation`), or when
+  it is at half health or less and the unit activating can attack it, or at the 10% bar as before. In the seat's
+  own activation: when the enemies still to act together reach 10% this round. The first version woke for any
+  Seeker or carrier the unit activating could attack, at any chance (the review: an estimated 26 to 36 wakes over
+  the ten games, against 2); `s172_round18c_spec.lua`'s full-health Seeker under 10% holds nothing again. It covers
+  b7p_s7 R8 (Griza hit 13 -> 9 -> 6 -> 3) and l9p_s16 (the two Liastrum Discharges hit her in that activation).
+  Re-estimated on the ten games' records (the game record's `uact` and `dmg` rows; reach by a straight-line bound,
+  so an upper bound): 23 wakes, about 13 from the damage rule and 10 from the half-health rule, plus the 10% bar's
+  2. The half-health rule wakes once per enemy activation while the unit stays low (b7p_s3 R6: Griza at 7/14,
+  five activations in a row).
+- **F6, ranged reach.** Was: "10" (10" after one move)" for an activated shooter. Now: "(exhausted: no move this
+  round)", or "(no move before its attack this round)".
+- **F7, Last Wail moves.** Was: a unit acting through its Last Wail was stopped for leaving a husk's 1" and shown its
+  landing exposure. Now: neither, since it is removed right after the action.
+- **F16, the board edge.** Was: "the straight line is blocked: destination off the battlefield" for a goal inside
+  the board. Now: "the goal point puts the base over the board edge (base 1.2")".
+- **F17b, the detour stop.** Was: the progress clause said twice. Now: once.
+- **F25, Distract after-lines.** Was: "4 from a later attack" for the attack whose own reaction prompt was open in
+  the same reply. Now: that attack's damage is not counted until it lands. The open prompt holds the last attack
+  line back only when it is a distract or damage_absorb prompt on that unit, or a swift reaction at an attack's own
+  hit_scored / damage_about_to_be_dealt window on it (the stakes name its attacker), and never when the stakes name
+  a source (a spell's damage). The first version held it back for any `swift_reaction` naming the unit, so damage
+  that had landed was dropped: Retribution's damage_suffered window, an attack_declared window before the next
+  attack's roll, a spell's damage window.
+- **Gap 1, a blind `!`.** Was: a `move toward ...!` sent before any stop was shown walked a 1-hp carrier round a
+  26.4" detour to 16.3" from the goal (12.4" before). Now: such a step stops once when it ends farther from the goal
+  in a straight line, with the stops the `!` overrode; the same step sent again goes. The stop says "no stop was
+  shown for this 'move toward' this round" (it said "written before any stop was shown", false when a stop had been
+  shown for another form of the same goal, a plain `move X,Z`).
+- **Gap 3a, summed no-roll damage.** Was: only one lethal source was named. Now: when none is lethal alone, "up to N
+  damage (Liastrum Discharge x2 from its discard, its echo 8)": the copies its discard reuse reaches, within its echo
+  and one channel per activation it has left (rules 7.1; the unit active now counts while the view says it has
+  played no channel this activation, the new `channel_played` on its row). The Arcane discount counts for at most
+  one channel per enemy unit still to act that can reach Arcane terrain (the first version gave it to every channel
+  once any one unit could: with one piece only E4 reached it said "up to 5" where one copy, 3, is the most). **The
+  recorded case is NOT caught:** b7p_s4 R5's damage came from casts out of the enemy's hand, which is hidden and
+  never summed; at that state the sum gives one discard copy (2, +1 Empower Spell = 3 against her 5) and says
+  nothing. What it does catch: copies the enemy can replay from its discard (Runefold Acquisition) that together,
+  within its echo and its channels left, reach the unit's health.
+- **Gap 11, HUSKS.** Was: "nearest: you 1"" for a unit just outside deny range. Now: "you 1.04" (not within 1":
+  denies nothing)", or "no line of effect: denies nothing"; no note when another unit of the seat's is within 1"
+  with line of effect (it denies).
+- **Gap 14, the swap source list.** Was: units left out with no reason. Now: "NOT LISTED: M1 (already swapped Feral
+  Gauntlets this deploy phase) (rules 4.2: each attachment may be swapped once per deploy phase)".
+- **Gap 26, Pact of Demise.** Was: the target named the enemy's reclaimers only. Now: it adds "none of yours can deny
+  it" or "M2 could still move within 1" of it to deny it"; a unit within 1" with no line of effect is said so ("M3
+  within 1" of it with no line of effect and no move left", or "(within 1" now, no line of effect: it must move)"),
+  never "none within 1"".
+- **Report a (b9p_s16), the second channel.** Was: "cast Dilemma of Fate (costs 3, echo 0)" after the first Dilemma
+  was paid with Soul Sacrifice. The engine refused it for the one channel per activation (rules 7.1; Somber
+  Surrender, a swift, was not cast in that activation). Now: the engine's own reason, "already played a channel this
+  activation". A card the engine allows that the menu still does not offer gets one line ("the engine allows it now,
+  but this menu does not offer it"); one with no target now keeps its own NOT OFFERED line, never an echo price.
+- **Not faults.** Items 9, 10, 12, 13, 15, 17a, 19a, 20, 21, 22, 29, 31, 32, 33, 34, 37, 40, 44 and 45 of the
+  triage (the replies said it, or the rule says so). Item 38: the kill plan's 70% is two units' swings together
+  (M2 8.5 + M3 8.2 mean on hp 16), where GAINS shows each unit alone.
+- **For the owner.** Report c (p8g_s5): the agent's reaction spell killed the attacker in the swift window, and the
+  attack's damage still landed. The FAQ (WILL OF THE FORGE follow-up: an attacking unit that is defeated deals no
+  damage; REBOUNDING THROW: a defeated attacker's attack does not resolve) says it should not. The engine was not
+  changed. Item 41 (Last Wail on Griza herself) is a rules question too.
+
+Tests: `spec/s281_view_faults8_spec.lua` (F4, gap 11 and gap 26 on the recorded positions of b7p_s7 R8, b7p_s6 R4
+and b7p_s3 R7; the header says which cases stand on invented positions); `tests/test_faults8.py` with
+`tests/fixtures/faults8_real.json.xz` (the recorded views, `deck enemy` answers and move replies).
+`s172_round18c_spec.lua`'s X1 case is back to the original (a full-health Seeker under 10% holds nothing).
+
+Fix round (review, same day): F25's swift windows, gap 3a's Arcane count and the active unit's channel, F4 narrowed
+(above), the gap 3a bullet made honest, and the review's test gaps closed: F7's two exposure filters, hand copies
+never summed (the old case could not fail), swifts not discounted by Arcane, Arcane inside the sum, F25's prompt
+type and unit checks, item a's engine-valid guard, gap 26's moves-left and Last Wail exclusions, F6's active unit
+(exhausted by the engine at its activation start, yet with AP left it can still move before its attack: not
+labelled exhausted). The review's mutation list, run again on a copy with its texts moved to the fixed lines, plus
+this round's own: every row red. `HANDBOOK.md`'s quiet-point sentence says the narrowed rule (bytes kept under its
+cap by shortening a few other phrases of that bullet). The recorded goldens were re-recorded after the round and
+came out byte-identical: they replay `wait` replies with a busy game, so none of these paths is reached.

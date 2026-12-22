@@ -152,29 +152,30 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 - Every decision of your seat is yours, with every legal answer. Only dice, drop confirmations, prompts where the
   engine has a single legal answer and prompts whose answer changes nothing are answered for you,
   and quiet points (`swift <card> at quiet points` below).
-- Standing orders (`orders`): a short reaction policy applied without waking you, one per line:
+- Standing orders (`orders`): a short reaction policy applied without waking you:
   `absorb never | always | if prevents defeat | if saves N on cost M`, `absorb with M10` (that absorber
   absorbs), `absorb never except M10`, `andravon never | if prevents defeat | if saves N` (discards your cheapest
   card), `swift <card> vs seeker | carrier | any [M3]` (reaction windows only), `swift <card> if lethal | carrier |
   seeker | dmg>=N` (asks you only when one holds, else declines), `swift <card> when <unit | seeker | carrier | any> activates [and can attack <M3 | seeker | carrier | any>]`
   (activation-start windows such as Dreadheart's Presence), `swift <card> at quiet points` (a quiet point or swift
   step is passed for you unless such an order names a card offered, an event of this activation made one castable
-  (TRIGGERED line), or the unit activating can attack your Seeker, a relic carrier, a unit whose defeat takes the
-  enemy to 40 or a sole denier, or damage with no roll can defeat your Seeker or a carrier this round:
+  (TRIGGERED line), your Seeker or a carrier lost health this activation, the unit activating can attack one at
+  half health or less, or has a 10% kill chance on it, a unit whose defeat takes the enemy to 40 or a sole denier, or
+  damage with no roll can defeat your Seeker or a carrier this round:
   a `QUIET POINT` line, once an activation for those units; `QUIET POINTS` names the cards passed, once a round;
   Somber Surrender, with no trigger, is offered ONLY at quiet points), `reserve N` (echo a swift may not go below),
   `retaliate always | never [M3]`, `push max | none`, `claim first | second`,
-  `legacy <prompt> never | always`, `decline <prompt> always` (any optional prompt by its type, e.g. `decline
+  `legacy <prompt> never | always`, `decline <prompt> always` (any optional prompt by type, e.g. `decline
   necrophage always`), `swift <card> never`, `decline swifts`, `swift <card> only after attacks` / `only when a unit
-  of mine is targeted`, `clear`. Send them as one text (one per line, or separated by `;` or `,`). A new order
-  replaces the active order of the same kind; every reply to `orders` lists the orders active and the windows each
-  covers. A swift window is answered by the orders only when they name every swift offered (or say `decline
+  of mine is targeted`, `clear`. Send them as one text (one per line, `;` or `,`). A new order
+  replaces the active order of the same kind; each `orders` reply lists the active orders and their
+  windows. A swift window is answered by the orders only when they name every swift offered (or say `decline
   swifts`). A prompt no order covers wakes you, and so does a lethal hit that takes either side to 40 or changes who
   leads at 40. The GUARD, for every order: no order declines alone a window where your relic carrier or Seeker is
   hit, targeted or can be attacked by the unit activating, or a lethal hit, and no order absorbs with a carrier, your
   Seeker or a unit the hit leaves at or under the same damage: you are woken with an `ORDER HELD` line. An order
-  ending in `!` answers those too. Common quiet-making orders: `decline soul_tethering always`, `decline
-  everkeep_reliquary always`, `decline spell_immunity always`. No orders: every choice wakes you but the quiet points above.
+  ending in `!` answers those too. Common quiet-making orders: `decline soul_tethering always` (or
+  everkeep_reliquary, spell_immunity). No orders: every choice wakes you but the quiet points above.
 - Every line is an engine check, as a fact; nothing forecasts.
 - Helpers (they compute, you decide): `threats [unit]` (who can attack each unit this round and how, with the odds
   of ONE attack), `odds <attacker> <target> [with <skill>]` (hit / graze / crit, damage, the chance this attack
