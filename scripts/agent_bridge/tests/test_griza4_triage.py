@@ -439,7 +439,9 @@ class TestHandbookLines(unittest.TestCase):
     def test_no_roll_quiet_point_rule(self):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         self.assertIn("damage with no roll can defeat your Seeker or a carrier this round", hb)
-        self.assertLessEqual(len(hb.encode("utf-8")), 28450)  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
+        self.assertLessEqual(
+            len(hb.encode("utf-8")), 28450
+        )  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
 
 
 # the Lua rows (agent_view.lua AB.shot_rows -> AB.gains / AB.best_shots; spec/s273_view_griza4_spec.lua 7b, 11)
@@ -792,7 +794,9 @@ class TestHandbookPlansHidden(unittest.TestCase):
         self.assertIn("keep your plans to yourself", hb.split("## How to play", 1)[0])
         flat = " ".join(hb.lower().split())
         self.assertIn("never reveal your hand, your face-down bids, your mulligan or what you intend to do next", flat)
-        self.assertLessEqual(len(hb.encode("utf-8")), 28450)  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
+        self.assertLessEqual(
+            len(hb.encode("utf-8")), 28450
+        )  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
 
 
 if __name__ == "__main__":
