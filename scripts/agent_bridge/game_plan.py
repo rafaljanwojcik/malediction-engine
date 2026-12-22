@@ -49,12 +49,16 @@ LOCK_STALE_S = 60.0  # a lock file older than this is a crashed writer's: taken 
 
 START_PREFIX = "GAME PLAN: "
 START_LINE = (
-    START_PREFIX + "write your game plan before your first act (setup is part of it): `plan write "
-    "<plan|combos|threats> <text>`; `plan material` gives what a player sees at the table."
+    START_PREFIX
+    + "write your game plan before your first act (setup is part of it), all three parts: "
+    + ", ".join(f"`plan write {p} <text>`" for p in PARTS)
+    + "; `plan material` gives what a player sees at the table."
 )
 # a Core made later in a game (a connector restart): no start block and no stop, this line at most once
 LATE_LINE = START_PREFIX + "no game plan is written (`plan write <plan|combos|threats> <text>`)."
-REMIND_LINE = "your game plan: `plan`"
+# the round block (Plan.shown_text): the whole game plan as `plan` prints it, its head naming the amend command
+SHOWN_HEAD = "YOUR GAME PLAN ("
+SHOWN_AMEND = "amend: `plan amend <part> <text>`"
 FIRST_ACT_STOP = (
     START_PREFIX + "nothing was sent: no game plan is written yet (`plan write <part> <text>`, `plan material`); send "
     "the act again to act without one."
@@ -66,7 +70,8 @@ LESSONS_END_LINE = (
     f"unit codes): `lessons write <text>` (up to {LESSON_CAP} characters; a second write replaces the first)."
 )
 # the lines the switches add to a view reply (tests strip them to compare with the switch off)
-ADDED_PREFIXES = (START_PREFIX, LESSONS_PREFIX, REMIND_LINE)
+# (the round block's head only: its part lines follow it)
+ADDED_PREFIXES = (START_PREFIX, LESSONS_PREFIX, SHOWN_HEAD)
 # the shapes of our own sheets (`combos`, docs/dev/agent_lookups_combos.md; the threats by effect class,
 # docs/dev/agent_lookups.md), named and nothing more: the agent's parts are free text, nothing is checked
 SHEET_SHAPES = (
@@ -201,7 +206,8 @@ class Plan:
         self.written_at: dict | None = None  # {round, decision} of the first write that stored a part
         self.writes = 0
         self.amends = 0
-        self.reads = 0
+        self.reads = 0  # the agent's own `plan` calls
+        self.shown = 0  # the round blocks shown (Plan.shown_text), not reads
         self.material_reads = 0
         self.refused = 0
 
@@ -272,6 +278,12 @@ class Plan:
             out.append(f"{PART_HEADS[p]}: " + (body if body else f"(not written: `plan write {p} <text>`)"))
         return "\n".join(out)
 
+    def shown_text(self) -> str:
+        """The round block: the text `plan` prints (all three parts, amend lines included), its head naming the amend
+        command. Only while something is written (core.py shows it then)."""
+        head, _, rest = self.text().partition("\n")
+        return f"{head[:-2]}; {SHOWN_AMEND}):\n{rest}"
+
     def chars(self) -> dict:
         return {p: len(self.parts.get(p) or "") for p in PARTS}
 
@@ -285,6 +297,7 @@ class Plan:
             "writes": self.writes,
             "amends": self.amends,
             "reads": self.reads,
+            "shown": self.shown,
             "material_reads": self.material_reads,
             "refused": self.refused,
         }

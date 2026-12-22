@@ -1,5 +1,5 @@
 """The agent's own game plan (docs/dev/agent_game_plan.md): the switch (AGENT_BRIDGE_GAME_PLAN=1, `serve --game-plan`,
-`mcp_server.py --game-plan`, off by default); the start block, the first act's one stop, the round reminder; `plan
+`mcp_server.py --game-plan`, off by default); the start block, the first act's one stop, the round block; `plan
 write / amend / material`, the caps and the refusals; the record (trail rows, summary); every existing reply unchanged
 while off; and the enemy's starting list exposing nothing hidden.
 
@@ -445,11 +445,23 @@ class TestWiring(unittest.TestCase):
         c.lookups = True
         self.assertEqual(c.plan_cmd("material sheet"), "YOUR SEEKER'S SHEET: `combos` shows it.")
 
-    def test_the_round_reminder(self):
+    def test_the_start_line_asks_for_all_three_parts(self):
+        self.assertNotIn("\n", G.START_LINE, "one line")
+        self.assertIn("all three parts", G.START_LINE)
+        for p in G.PARTS:
+            self.assertIn(f"`plan write {p} <text>`", G.START_LINE, p)
+        self.assertIn("`plan material`", G.START_LINE)
+        self.assertLess(len(G.START_LINE), 260)
+
+    def test_the_round_block_shows_the_whole_game_plan(self):
+        """Once a round, from the round after the one it was written in, the reply carries the whole stored game plan
+        (the `plan` reply's text, its head naming the amend command); not counted as a read; a `shown` trail row."""
         d, v, de = setup_case()
         c = self.core()
         c.wait_for_turn(1.0)
         c.plan_cmd("write plan Relics.")
+        c.plan_cmd("write combos Somber Surrender twice.")
+        c.plan_cmd("amend threats Their archers.")
 
         def show(rnd, did):
             v2 = copy.deepcopy(v)
@@ -457,12 +469,28 @@ class TestWiring(unittest.TestCase):
             c.adapter.view_data = v2
             dd = dict(d, id=did, round=rnd, type="action_select_unit")
             c.adapter.queue = [dd]
-            return added(c.wait_for_turn(1.0))
+            return c.wait_for_turn(1.0)
 
-        self.assertEqual(show(1, 2), [], "round 1 had the start block")
-        self.assertEqual(show(2, 3), [G.REMIND_LINE])
-        self.assertEqual(show(2, 4), [], "once a round")
-        self.assertEqual(show(3, 5), [G.REMIND_LINE])
+        self.assertNotIn("YOUR GAME PLAN", show(1, 2), "round 1 had the start block")
+        t = show(2, 3)
+        block = c.plan.shown_text()
+        self.assertIn(block, t)
+        self.assertEqual(t.count("YOUR GAME PLAN"), 1)
+        head, *rest = block.split("\n")
+        self.assertTrue(head.startswith("YOUR GAME PLAN (first written at decision #1, R1; 1 amend; "), head)
+        self.assertTrue(head.endswith("; amend: `plan amend <part> <text>`):"), head)
+        self.assertEqual(rest, c.plan.text().split("\n")[1:], "the same text `plan` prints")
+        self.assertEqual(rest, ["PLAN: Relics.", "COMBOS: Somber Surrender twice.", "THREATS: [R1] Their archers."])
+        self.assertNotIn("YOUR GAME PLAN", show(2, 4), "once a round")
+        self.assertNotIn("YOUR GAME PLAN", c.state("full"), "never in another reply")
+        c.plan_cmd("amend plan Go for the left relic.")
+        t3 = show(3, 5)
+        self.assertIn(c.plan.shown_text(), t3)
+        self.assertIn("[R2] Go for the left relic.", t3, "the amend lines too")
+        s = c.summary()["game_plan"]
+        self.assertEqual((s["shown"], s["reads"]), (2, 0), "a showing is not a read")
+        rows = [a for k, a in self.trail if k == "plan" and a.get("event") == "shown"]
+        self.assertEqual(rows, [{"event": "shown", "round": 2}, {"event": "shown", "round": 3}])
 
     def test_no_reminder_without_a_plan(self):
         d, v, de = setup_case()
@@ -689,18 +717,27 @@ class TestFixRound(unittest.TestCase):
             v2["round"], v2["phase"] = rnd, "action"
             c.adapter.view_data = v2
             c.adapter.queue = [dict(d, id=did, round=rnd, type="action_select_unit")]
-            return added(c.wait_for_turn(1.0))
+            return c.wait_for_turn(1.0)
 
-        self.assertEqual(show(3, 2), [])
+        self.assertNotIn("YOUR GAME PLAN", show(3, 2))
         c.act(["1!"])
         self.assertIn("stored", c.plan_cmd("write plan Relics."))
-        self.assertEqual(show(3, 3), [], "not in the round it was first written")
-        self.assertEqual(show(4, 4), [G.REMIND_LINE])
+        self.assertNotIn("YOUR GAME PLAN", show(3, 3), "not in the round it was first written")
+        self.assertIn(c.plan.shown_text(), show(4, 4))
 
     # ------------------------------------------------------------------ D: the text shown
     def test_d1_new_text_says_game_plan(self):
         """The command is `plan`; the feature is "game plan" in every new text (an act's steps are "a plan")."""
-        for t in (G.START_LINE, G.REMIND_LINE, G.FIRST_ACT_STOP, G.LATE_LINE, G.empty_text(), G.help_text(True, False)):
+        p = G.Plan()
+        p.write("plan", "Relics.", 1, 1, None)
+        for t in (
+            G.START_LINE,
+            p.shown_text(),
+            G.FIRST_ACT_STOP,
+            G.LATE_LINE,
+            G.empty_text(),
+            G.help_text(True, False),
+        ):
             body = t[len(G.START_PREFIX) :] if t.startswith(G.START_PREFIX) else t
             self.assertIn("game plan", body.lower(), t)
         self.assertIn("game plan", self._mcp_plan_description())
@@ -871,25 +908,36 @@ class TestHiddenInformation(unittest.TestCase):
 
 
 class TestMeasured(unittest.TestCase):
-    """The reply characters the switch adds over a recorded game: the start block once, and with a plan written at the
-    start, the reminder once a round."""
+    """The reply characters the switch adds over a recorded game: the start block once, and with a game plan written at
+    the start, the whole game plan once in each later round (its own length: at most about 6,000 at the caps)."""
 
     def test_added_characters_over_a_recorded_game(self):
+        text = "Relics first; hold the centre; deploy the fliers late. " * 10  # 550 characters
         with mock.patch.dict(os.environ, {}):
             clean_env()
             seq = max(rf.load()["sequences"], key=lambda s: len(s["steps"]))
             gold = rf.load_golden()["seq:" + f"{seq['game']}-{seq['seat']}"]
             os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
             core = rf.new_core(seq["seat"], seq.get("two_seat", True))
-            core.plan.write("plan", "Relics.", 1, 1, None)
+            core.plan.write("plan", text, 1, 1, None)
             out = []
             for st in seq["steps"]:
                 core.adapter.put(st["decision"], st["view"])
                 out.append(core.wait_for_turn(1.0))
         extra = sum(len(t) - len(g) for t, g in zip(out, gold, strict=True))
         rounds = {st["view"].get("round") for st in seq["steps"]} - {None}
-        self.assertEqual(extra, len(G.START_LINE) + 1 + (len(rounds) - 1) * (len(G.REMIND_LINE) + 1))
-        self.assertLess(extra, 600)
+        block = core.plan.shown_text()
+        self.assertEqual(extra, len(G.START_LINE) + 1 + (len(rounds) - 1) * (len(block) + 1))
+        self.assertEqual(core.plan.summary()["shown"], len(rounds) - 1)
+        self.assertLess(len(block), len(text) + 250, "the game plan's own length and a head")
+
+    def test_the_round_block_at_the_caps(self):
+        p = G.Plan()
+        for part in G.PARTS:
+            self.assertTrue(p.write(part, "x" * G.PART_CAP, 1, 1, None)[0])
+        n = len(p.shown_text())
+        self.assertGreater(n, 3 * G.PART_CAP)
+        self.assertLess(n, 6200, "at most about 6,000 characters a round")
 
 
 if __name__ == "__main__":

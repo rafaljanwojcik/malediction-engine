@@ -59,21 +59,43 @@ threats as one line per effect class with its cards). Free text is accepted; not
 ## What the agent sees
 
 - **The start block** comes at the seat's first decision of the game, while round 1 is in setup. It is one line
-  (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on.
+  (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on. The line asks for all three parts and
+  names the command for each (`plan write plan <text>`, `plan write combos <text>`, `plan write threats <text>`): in
+  the ten test games of 2026-12-22, 6 of 10 agents wrote only the `plan` part.
 - **The first act** of the game, while no game plan is written, is stopped once with `game_plan.FIRST_ACT_STOP`.
   Nothing is sent. Sending the act again goes through. A forced step (`!`, or a dict step with `force: true`) also
   goes through, but the stop does not suggest it, since `!` also overrides the connector's other stops.
 - **A Core made later in a game** (a connector restart after setup) shows no start block and never stops an act. If
   no game plan is written, it shows `game_plan.LATE_LINE` once.
-- **The reminder** `your game plan: \`plan\`` comes once a round, at the round's first decision shown. It is shown
-  only while a game plan is written, and first in the round after the one it was first written in.
+- **The round block** shows the whole stored game plan once a round, at the round's first decision shown: the
+  text `plan` prints (all three parts, the amend lines, a part not written yet named with its command), its head
+  naming the amend command (`Plan.shown_text`). It is shown only while a game plan is written, first in the round
+  after the one it was first written in, never in the start block's round and in no other reply. It replaced a
+  reminder that only named the command (``your game plan: `plan` ``): in the ten test games that reminder led to one
+  read in all ten games, and no agent ever amended. A showing is not a read: `summary.game_plan.shown` counts them
+  apart from `reads` (the agent's own `plan` calls). Example:
+
+  ```
+  YOUR GAME PLAN (first written at decision #3, R1; 1 amend; amend: `plan amend <part> <text>`):
+  PLAN: Win on relics by round 5; terrain on the left; bid low for the second corner.
+  [R2] Their Seeker came out early: hold the centre.
+  COMBOS: Somber Surrender twice on the same unit.
+  THREATS: (not written: `plan write threats <text>`)
+  ```
 - **The end-of-game line** `game_plan.LESSONS_END_LINE` comes in the game-over reply, with the lessons on. A game
   conceded or stopped before it is over ends its `concede` / `stop` reply with the same line.
 
-Measured over the two recorded games (`tests/fixtures/recorded_prompts.json.xz`):
-- with no game plan written, 175 added characters a game (the start block);
-- with one written at the start, 244 and 336 (the start block plus 23 characters in each later round);
-- that is 0.10% to 0.20% of the replies. `TestMeasured` pins this.
+The cost:
+- the start block: 232 added characters a game (the line and its line break);
+- the round block: the game plan's own length plus about 100 characters (its head), once in each round after the
+  one it was written in. At the caps (three parts of 2,000) that is at most about 6,100 characters a round. In the
+  ten test games the plans were 300 to 1,700 characters in all, so about 400 to 1,800 a round;
+- the two recorded games (`tests/fixtures/recorded_prompts.json.xz`) have 8 and 4 rounds: a game plan written at
+  the start is shown 7 and 3 times.
+
+This costs more than the old reminder (23 characters a round) on purpose: a plan nobody reads back cannot guide
+play, and the test games had one read in ten games. `TestMeasured` pins the sum over a recorded game and the bound
+at the caps.
 
 ## Caps and refusals
 
@@ -152,12 +174,14 @@ its Seeker and Legacy only.
 
 - **The trail.** Every call is in the trail as before (`agent_trail.jsonl`: kind = the command, `args` as sent,
   the reply). Besides that, each event writes its own row of kind `plan` or `lessons` whose `args` hold an `event`
-  field: `write`, `amend`, `read`, `material`, `first_act_stop`. Each event row has its round and decision number
-  (the `DECISION #N` the seat reads); a write or amend also has the text and whether it was stored. A `lessons
+  field: `write`, `amend`, `read`, `material`, `first_act_stop`, `shown`. Each event row has its round and decision
+  number (the `DECISION #N` the seat reads), except `shown` (a round block shown), which has its round only and not
+  the text; a write or amend also has the text and whether it was stored. A `lessons
   write` row is written for every write, stored or refused (with `why`), including one refused because the game is
   not over.
 - **`summary.game_plan`**: written (yes or no, at which decision and round), characters per part, writes, amends,
-  reads, material reads, refusals, and whether the first act was stopped.
+  reads (the agent's own `plan` calls), round blocks shown (`shown`), material reads, refusals, and whether the
+  first act was stopped.
 - **`summary.lessons`**: reads, writes and refusals.
 
 A re-pairing in the same TTS game carries the game plan and the lessons' state at once

@@ -5142,9 +5142,9 @@ class Core:
 
     def _plan_lines(self, d: dict, v: dict) -> list[str]:
         """The game plan's and the lessons' lines (docs/dev/agent_game_plan.md; [] while both switches are off): the
-        start block once a game at the seat's first decision (its own starting list read then, in setup); the reminder
-        once a round at the round's first decision shown, only while a plan is written and not in the start block's
-        round; the lessons line once, in the game-over reply."""
+        start block once a game at the seat's first decision (its own starting list read then, in setup); the whole
+        game plan (Plan.shown_text) once a round at the round's first decision shown, only while a plan is written and
+        not in the start block's round; the lessons line once, in the game-over reply."""
         if not (self.plan_switch or self.lessons_switch):
             return []
         gp = _game_plan_module()
@@ -5182,7 +5182,10 @@ class Core:
             and rnd != self.plan_remind_round
         ):
             self.plan_remind_round = rnd
-            return [gp.REMIND_LINE]
+            # the whole game plan (a ten-game test: a reminder naming `plan` was read once in ten games); not a read
+            self.plan.shown += 1
+            self.trail("plan", {"event": "shown", "round": rnd}, "")
+            return self.plan.shown_text().split("\n")
         return []
 
     @staticmethod
