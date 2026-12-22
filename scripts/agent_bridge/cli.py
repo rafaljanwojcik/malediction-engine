@@ -78,7 +78,12 @@ FUNCTIONS = {
     "concede",
     "start_game",
     "pair",  # S-D: a fresh pairing code for the TTS mod
+    # the game plan and the lessons (docs/dev/agent_game_plan.md): accepted only while their switch is on (SWITCHED);
+    # while off they are refused as unknown, as before they existed
+    "plan",
+    "lessons",
 }
+SWITCHED = {"plan": "AGENT_BRIDGE_GAME_PLAN", "lessons": "AGENT_BRIDGE_LESSONS"}
 MAX_BODY = 64 * 1024
 
 
@@ -127,7 +132,7 @@ def check_request(headers, body_bytes: bytes, tokens) -> tuple[int, str, dict | 
     if not isinstance(body, dict):
         return 400, "the body must be a JSON object", None, None
     fn, args = body.get("fn"), body.get("args") or {}
-    if fn not in FUNCTIONS:
+    if fn not in FUNCTIONS or (fn in SWITCHED and os.environ.get(SWITCHED[fn]) != "1"):
         return 400, f"unknown function {str(fn)[:40]!r}", None, None
     if not isinstance(args, dict):
         return 400, "args must be an object", None, None
@@ -167,6 +172,14 @@ def serve(args) -> int:
     if getattr(args, "lookups", False):
         # the lookups ON for this host (core.lookups_on; docs/dev/agent_lookups.md; off by default)
         os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
+    if getattr(args, "game_plan", False):
+        # the game plan ON for this host (core.game_plan_on; docs/dev/agent_game_plan.md; off by default)
+        os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
+    if getattr(args, "lessons", False):
+        # the lessons ON (core.lessons_on; off by default); `--lessons-file` names their local file
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+    if getattr(args, "lessons_file", None):
+        os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(Path(args.lessons_file).resolve())
     two = args.two_seats or args.me == "both"
     if two:
         if args.no_game:
@@ -303,6 +316,29 @@ def clean_steps(steps: list) -> list:
     return out
 
 
+def lessons_import(args) -> int:
+    """`lessons-import --from <file> --my-seeker X --enemy-seeker Y [--lessons-file PATH]`: each paragraph of the file
+    is one lesson, checked as a game's `lessons write` is (the cap, no seed number or unit code, no card in neither
+    Seeker's standard list) and stored under the matchup; a text already stored for the matchup is skipped (a second
+    run adds nothing); prints one line per lesson and exits 1 when any was refused."""
+    import core
+    import game_plan as gp
+
+    own, enemy = core.standard_deck(args.my_seeker), core.standard_deck(args.enemy_seeker)
+    allowed = gp.allowed_cards(own, enemy)
+    path = Path(args.lessons_file) if args.lessons_file else gp.lessons_path()
+    rows = gp.import_lessons(Path(args.src), args.my_seeker, args.enemy_seeker, path, allowed)
+    for text, why in rows:
+        said = "stored: " if why is None else ("skipped (already stored): " if why == gp.ALREADY_STORED else None)
+        print((said or f"REFUSED ({why}): ") + text[:80])
+    skipped = sum(1 for _, w in rows if w == gp.ALREADY_STORED)
+    print(
+        f"{sum(1 for _, w in rows if w is None)} of {len(rows)} stored in {path}"
+        + (f" ({skipped} already stored)" if skipped else "")
+    )
+    return 0 if all(w in (None, gp.ALREADY_STORED) for _, w in rows) else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -349,11 +385,23 @@ def main(argv=None) -> int:
     # the lookups' switch (`threats` by effect class, `combos` sheets, the pointer; the same as AGENT_BRIDGE_LOOKUPS=1;
     # off by default). Not in the help text.
     s.add_argument("--lookups", action="store_true", help=argparse.SUPPRESS)
+    # the game plan's and the lessons' switches (docs/dev/agent_game_plan.md; the same as AGENT_BRIDGE_GAME_PLAN=1,
+    # AGENT_BRIDGE_LESSONS=1, AGENT_BRIDGE_LESSONS_FILE; off by default). Not in the help text.
+    s.add_argument("--game-plan", action="store_true", help=argparse.SUPPRESS)
+    s.add_argument("--lessons", action="store_true", help=argparse.SUPPRESS)
+    s.add_argument("--lessons-file", default=None, help=argparse.SUPPRESS)
     o = sub.add_parser("orders")
     o.add_argument("text", nargs="*")
-    for h in ("threats", "odds", "combos", "husks", "kill-plan"):
+    for h in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):
         hp = sub.add_parser(h)
         hp.add_argument("args", nargs="*")
+    # offline: lesson texts written outside a game added to the lessons file, with the checks a game's
+    # `lessons write` makes (docs/dev/agent_game_plan.md)
+    li = sub.add_parser("lessons-import")
+    li.add_argument("--from", dest="src", required=True, help="a text file: one lesson per paragraph")
+    li.add_argument("--my-seeker", required=True, choices=SEEKERS)
+    li.add_argument("--enemy-seeker", required=True, choices=SEEKERS)
+    li.add_argument("--lessons-file", default=None, help="default scripts/cache/agent_lessons.json")
     w = sub.add_parser("wait")
     # round 18 (R11), S174: the server clamps it (a two-seat game up to 60 s, a single seat 50 s; every reply within 75 s)
     w.add_argument("--timeout", type=float, default=60)
@@ -380,10 +428,14 @@ def main(argv=None) -> int:
     sub.add_parser("stop")
     sub.add_parser("concede")
     sub.add_parser("pair")
+    # the switched commands (plan, lessons, lessons-import) are left out of the usage line, as the switches are
+    sub.metavar = "{" + ",".join(n for n in sub.choices if n not in ("plan", "lessons", "lessons-import")) + "}"
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if args.cmd == "serve":
         return serve(args)
+    if args.cmd == "lessons-import":
+        return lessons_import(args)
     tf = Path(args.token_file)
     if args.cmd == "wait":
         out = call(args.port, "wait_for_turn", {"timeout_s": args.timeout}, tf)
@@ -400,7 +452,7 @@ def main(argv=None) -> int:
         out = call(args.port, "reach", {"unit": args.unit}, tf)
     elif args.cmd == "orders":
         out = call(args.port, "orders", {"text": " ".join(args.text)}, tf)
-    elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan"):
+    elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):
         out = call(args.port, args.cmd.replace("-", "_"), {"args": " ".join(args.args)}, tf)
     elif args.cmd == "rules":
         out = call(args.port, "rules", {"topic": " ".join(args.topic)}, tf)

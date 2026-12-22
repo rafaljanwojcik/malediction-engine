@@ -1218,7 +1218,10 @@ def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> st
     if lookups_on():
         # the lookups' help (docs/dev/agent_lookups.md): only with the switch on, so the handbook is unchanged while off
         hb += lookups_help()
-    return hb
+    # the game plan's and the lessons' help (docs/dev/agent_game_plan.md): "" while both switches are off; joined
+    # with one blank line before it
+    ph = plan_help()
+    return hb.rstrip("\n") + "\n" + ph if ph else hb
 
 
 # ---------------------------------------------------------------------------------------------- the lookups
@@ -1283,6 +1286,33 @@ def _lookup_module(name: str):
 def _combos_module():
     """combos.py (the `combos` sheets), or None."""
     return _lookup_module("combos")
+
+
+# ---------------------------------------------------------------------------------------------- the game plan, lessons
+# docs/dev/agent_game_plan.md. The agent writes its own plan (`plan write / amend`, `plan material`; game_plan.py) and,
+# after a game, a few lines on what decided it (`lessons write`, read back with `lessons`). Two switches, both OFF by
+# default: AGENT_BRIDGE_GAME_PLAN=1 (`serve --game-plan`, `mcp_server.py --game-plan`) and AGENT_BRIDGE_LESSONS=1
+# (`serve --lessons [--lessons-file PATH]`). While both are off nothing of it is read, asked or shown.
+def game_plan_on() -> bool:
+    """The game plan's switch: OFF unless AGENT_BRIDGE_GAME_PLAN=1."""
+    return os.environ.get("AGENT_BRIDGE_GAME_PLAN") == "1"
+
+
+def lessons_on() -> bool:
+    """The lessons' switch: OFF unless AGENT_BRIDGE_LESSONS=1."""
+    return os.environ.get("AGENT_BRIDGE_LESSONS") == "1"
+
+
+def _game_plan_module():
+    """game_plan.py, or None (an install without it answers the commands with "not installed")."""
+    return _lookup_module("game_plan")
+
+
+def plan_help() -> str:
+    """The handbook's game plan / lessons section: "" while both switches are off."""
+    plan, lessons = game_plan_on(), lessons_on()
+    mod = _game_plan_module() if (plan or lessons) else None
+    return mod.help_text(plan, lessons) if mod is not None else ""
 
 
 # ---------------------------------------------------------------------------------------------- the strategy layer
@@ -2933,6 +2963,28 @@ class Core:
         self.lookups_started = False
         self._lookup_bypass = False
         self.view_now: dict | None = None
+        # the game plan and the lessons (game_plan_on / lessons_on; docs/dev/agent_game_plan.md): the switches; the
+        # plan (game_plan.Plan, None while off); the start block shown (and its round); the first act's one stop said;
+        # the round of the last reminder; the seat's own starting list (its `deck` answer and hand at its first
+        # decision in setup); the deck lists read for the material and the refusals; the end-of-game line said; the
+        # lessons' counts
+        self.plan_switch = game_plan_on()
+        self.lessons_switch = lessons_on()
+        self.plan = None
+        self._ensure_plan()
+        self.plan_started = False
+        self.plan_start_round = None
+        self.plan_stop_said = False
+        self.plan_first_stop = False
+        self.plan_remind_round = None
+        self.plan_own: dict | None = None
+        self._plan_lists_cache: dict | None = None
+        self.lessons_said = False
+        self.lessons_calls = {"read": 0, "written": 0, "refused": 0}
+        self.lesson_entry: dict | None = None  # this game's stored lesson (a second write replaces it)
+        self._carry_plan_game = None  # the game id whose plan session.carry_numbering carried over
+        self.host_seekers: tuple | None = None  # (mine, enemy) as the host started the game (session.py sets it)
+        self.ended: dict | None = None  # {"outcome", "round"} of a game conceded or stopped (session.py sets it)
 
     # the fields a new game in the same session keeps (the session's counters, the agent's own policy, the wiring)
     KEEP_ACROSS_GAMES = (
@@ -2959,7 +3011,46 @@ class Core:
         "trigger_failures",
         "view_record",
         "lookups",
+        "plan_switch",
+        "lessons_switch",
     )
+
+    # the game plan's and the lessons' state of one game: a re-pairing in the same game carries it at once
+    # (session.carry_numbering); a first decision from another game resets it (_reset_plan_state)
+    PLAN_STATE = (
+        "plan",
+        "plan_started",
+        "plan_start_round",
+        "plan_stop_said",
+        "plan_first_stop",
+        "plan_remind_round",
+        "plan_own",
+        "_plan_lists_cache",
+        "lessons_said",
+        "lessons_calls",
+        "lesson_entry",
+    )
+
+    def _reset_plan_state(self) -> None:
+        """A fresh plan and lessons state (the switches as they are): the carried state belonged to another game."""
+        self.plan = None
+        self._ensure_plan()
+        self.plan_started = False
+        self.plan_start_round = None
+        self.plan_stop_said = False
+        self.plan_first_stop = False
+        self.plan_remind_round = None
+        self.plan_own = None
+        self._plan_lists_cache = None
+        self.lessons_said = False
+        self.lessons_calls = {"read": 0, "written": 0, "refused": 0}
+        self.lesson_entry = None
+
+    def _ensure_plan(self) -> None:
+        """A fresh plan while the game plan's switch is on and game_plan.py is installed (None otherwise)."""
+        if self.plan_switch and self.plan is None:
+            mod = _game_plan_module()
+            self.plan = mod.Plan() if mod is not None else None
 
     def _new_game(self) -> None:
         """S-D: a decision after this seat's game ended, or from another TTS game id (the player started a new game
@@ -2967,6 +3058,8 @@ class Core:
         keep = {k: getattr(self, k) for k in self.KEEP_ACROSS_GAMES}
         Core.__init__(self, self.adapter)
         self.__dict__.update(keep)
+        self.plan = None
+        self._ensure_plan()  # a new game, a new plan (the switch as the session had it)
         self.orders.quiet_passed = set()
         self.orders.quiet_woken = set()
         self.orders.quiet_risk_woken = {}
@@ -2986,6 +3079,12 @@ class Core:
             self._carry_no = None
             if key is not None and key == gid and self.shown_no is None:
                 self.shown_no = sn
+        if self._carry_plan_game is not None:
+            # session.carry_numbering gave this Core the replaced Core's plan at once: kept in the same TTS game only
+            gid = self._carry_plan_game
+            self._carry_plan_game = None
+            if key is None or key != gid:
+                self._reset_plan_state()
         if self._carry_strat is not None:
             # a re-paired Core of the same TTS game: the round card already shown, the hints' state, caps and counts
             # go on (session.carry_numbering)
@@ -4825,6 +4924,7 @@ class Core:
             (self._strategy_lines(d, v) if self.strategy else [])
             + self._orientation_lines(d, v)
             + self._lookup_start_lines(d, v)
+            + self._plan_lines(d, v)
             + hl
         )
         if sl:
@@ -5039,6 +5139,161 @@ class Core:
             if extra:
                 line += " " + str(extra).strip()
         return [line]
+
+    def _plan_lines(self, d: dict, v: dict) -> list[str]:
+        """The game plan's and the lessons' lines (docs/dev/agent_game_plan.md; [] while both switches are off): the
+        start block once a game at the seat's first decision (its own starting list read then, in setup); the whole
+        game plan (Plan.shown_text) once a round at the round's first decision shown, only while a plan is written and
+        not in the start block's round; the lessons line once, in the game-over reply."""
+        if not (self.plan_switch or self.lessons_switch):
+            return []
+        gp = _game_plan_module()
+        if gp is None:
+            return []
+        if d.get("status") == "over":
+            if self.lessons_switch and not self.lessons_said:
+                self.lessons_said = True
+                return [gp.LESSONS_END_LINE]
+            return []
+        if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        rnd = v.get("round")
+        if not self.plan_started:
+            self.plan_started = True
+            self.plan_start_round = rnd
+            out = []
+            self._capture_own_list(v)
+            if self.plan is not None:
+                if self._in_setup(v):
+                    out.append(gp.START_LINE)
+                else:
+                    # a Core made later in the game (a connector restart): no stop; one line while nothing is written
+                    self.plan_stop_said = True
+                    if not self.plan.written():
+                        out.append(gp.LATE_LINE)
+            if self.lessons_switch:
+                out.append(gp.START_LESSONS)
+            return out
+        if (
+            self.plan is not None
+            and self.plan.written()
+            and isinstance(rnd, int)
+            and rnd != self.plan_start_round
+            and rnd != self.plan_remind_round
+        ):
+            self.plan_remind_round = rnd
+            # the whole game plan (a ten-game test: a reminder naming `plan` was read once in ten games); not a read
+            self.plan.shown += 1
+            self.trail("plan", {"event": "shown", "round": rnd}, "")
+            return self.plan.shown_text().split("\n")
+        return []
+
+    @staticmethod
+    def _in_setup(v: dict) -> bool:
+        """Round 1 is still in setup (nothing played yet): the start block, the first act's stop, the own list."""
+        return v.get("round") == 1 and v.get("phase") in ("setup", "deploy")
+
+    def _capture_own_list(self, v: dict) -> None:
+        """The seat's own starting list {card: copies}: its `deck` answer (the game side's, for this seat only) plus
+        its hand, read at its first decision while round 1 is still in setup (nothing has been played yet), with
+        either switch on (the lessons' card check reads it too). A Core made later in a game reads nothing here (the
+        material then shows the standard list of its Seeker)."""
+        if not self._in_setup(v):
+            return
+        try:
+            q = self.adapter.query("deck")
+        except Exception:  # the plan never breaks a reply: counted, shown nowhere
+            self._trigger_failed("game_plan")
+            return
+        cards = q.get("cards") if isinstance(q, dict) else None
+        if not isinstance(cards, list) or not cards:
+            return
+        own: dict = {}
+        for c in cards:
+            if isinstance(c, dict) and c.get("card") and _number(c.get("n")):
+                own[str(c["card"])] = own.get(str(c["card"]), 0) + int(c["n"])
+        for h in (v.get("me") or {}).get("hand") or []:
+            name = h.get("card") if isinstance(h, dict) else h
+            if name:
+                own[str(name)] = own.get(str(name), 0) + 1
+        self.plan_own = own
+
+    def _plan_where(self) -> dict:
+        """The round and the decision number (as the seat reads it, `DECISION #N`) a plan event belongs to."""
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        sn = self.shown_no
+        return {"round": v.get("round", self.round_now), "decision": sn[1] if sn is not None else None}
+
+    def _plan_lists(self) -> dict:
+        """The two deck lists and the four Seeker and Legacy cards the material and the refusals read: the seat's own
+        starting list (Core._capture_own_list; else its Seeker's standard list, Seeker and Legacy left out); the
+        enemy's STARTING list, the printed copies `n` of the game side's `deck enemy` answer and nothing else of it
+        (never `left`, its piles, its hand or its deck order); None for an imported deck, whose list is not known. Read
+        once a game when the answer holds a list."""
+        if self._plan_lists_cache is not None:
+            return self._plan_lists_cache
+        gp = _game_plan_module()
+        db = gp.db() if gp is not None else {}
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        me, op = v.get("me") or {}, v.get("opp") or {}
+        mk = self.my_seeker or me.get("seeker_key") or seeker_key(me.get("seeker"))
+        own_seeker = me.get("seeker") or next(
+            (c for c, k in SEEKER_CARDS.items() if k == mk and c not in SEEKER_LEGACIES), None
+        )
+        own_legacy = (me.get("legacy") or {}).get("card") if isinstance(me.get("legacy"), dict) else None
+        own, note = self.plan_own, "your starting list"
+        if not own and mk:
+            std = standard_deck(mk) or {}
+            own = {k: n for k, n in std.items() if (db.get(k) or {}).get("card_type") not in ("seeker", "legacy")}
+            note = f"the standard {mk} list: your own starting list was not read"
+        try:
+            q = self.adapter.query("deck", name="enemy")
+        except Exception:  # the plan never breaks a reply: counted
+            self._trigger_failed("game_plan")
+            q = {}
+        enemy = answer_deck(q)
+        why = None
+        if enemy is None:
+            why = str(q.get("why") or "an imported deck's list is hidden") if isinstance(q, dict) else None
+        out = {
+            "own": own or None,
+            "own_note": note,
+            "own_seeker": own_seeker,
+            "own_legacy": own_legacy,
+            "enemy": enemy,
+            "enemy_why": why,
+            "enemy_seeker": q.get("seeker") if isinstance(q, dict) else None,
+            "enemy_legacy": (op.get("legacy") or {}).get("card") if isinstance(op.get("legacy"), dict) else None,
+        }
+        if v and out["own"] and (enemy is not None or (isinstance(q, dict) and q.get("piles"))):
+            # a list, or an answer saying there is none: it does not change. Kept only once the seat's view and its
+            # own list are known (two seats: a call before the seat's first decision caches nothing)
+            self._plan_lists_cache = out
+        return out
+
+    def _plan_allowed(self) -> set | None:
+        """The cards a plan part or a lesson may name (both lists, both Seekers and Legacies; relics and terrain are
+        added by game_plan.foreign_cards); None when a list is not known (nothing is refused then)."""
+        gp = _game_plan_module()
+        L = self._plan_lists()
+        extra = (L["own_seeker"], L["own_legacy"], L["enemy_seeker"], L["enemy_legacy"])
+        return gp.allowed_cards(L["own"], L["enemy"], extra) if gp is not None else None
+
+    def _enemy_key(self) -> str | None:
+        """The enemy's Seeker key: its Legacy card in the view, else its Seeker card from the lists read, else the
+        Seeker the host started the game with."""
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        leg = (v.get("opp") or {}).get("legacy")
+        k = seeker_key(leg.get("card")) if isinstance(leg, dict) else None
+        if not k and self._plan_lists_cache:
+            k = seeker_key(self._plan_lists_cache.get("enemy_seeker"))
+        if not k and self.host_seekers:
+            k = self.host_seekers[1]
+        return k
+
+    def _my_key(self) -> str | None:
+        """The seat's Seeker key: as the view named it, else as the host started the game."""
+        return self.my_seeker or (self.host_seekers[0] if self.host_seekers else None)
 
     def _hint_lines(self, d: dict, v: dict) -> list[str]:
         """The hints for this reply (docs/dev/agent_hints.md). Each hint function returns the facts it sees now as
@@ -9339,6 +9594,18 @@ class Core:
             return "No decision is pending: call wait_for_turn first (CLI: wait)."
         if not isinstance(plan, list):
             plan = [plan]
+        if self.plan is not None and not self.plan_stop_said:
+            # the game plan (switch on): the game's first act while no plan is written is stopped ONCE; a second send
+            # goes through (the agent stays free), and so does a forced step ('!', a dict step's force: true)
+            self.plan_stop_said = True
+            forced = any(
+                (isinstance(s, str) and s.rstrip().endswith("!")) or (isinstance(s, dict) and s.get("force") is True)
+                for s in plan
+            )
+            if not self.plan.written() and not forced:
+                self.plan_first_stop = True
+                self.trail("plan", {"event": "first_act_stop", **self._plan_where()}, "")
+                return _game_plan_module().FIRST_ACT_STOP
         t_act = time.monotonic()
         self.stats["acts"] += 1
         self._pick_card = None
@@ -11569,6 +11836,159 @@ class Core:
         self._count_lookup("threats deck", "answered" if ok else "refused")
         return text
 
+    PLAN_USAGE = (
+        "plan: `plan` (all three parts) | `plan <plan|combos|threats>` | `plan write <plan|combos|threats> <text>` | "
+        "`plan amend <part> <text>` | `plan material [mine|enemy|threats|sheet|table]`"
+    )
+
+    def plan_cmd(self, text: str = "") -> str:
+        """`plan ...` (docs/dev/agent_game_plan.md): read, write, amend, the material. Every write, amend and read goes
+        into the record (a "plan" trail row with an `event`, the round and the decision number) and the summary."""
+        if not self.plan_switch:
+            return "plan: the game plan is off here"
+        gp = _game_plan_module()
+        if gp is None or self.plan is None:
+            return "plan: the game plan is not installed here"
+        t = str(text or "").strip()
+        m = re.match(r"^(\S+)\s*(.*)$", t, re.S)
+        verb, rest = (m.group(1).lower(), m.group(2)) if m else ("", "")
+        where = self._plan_where()
+        if not t or (verb in gp.PARTS and not rest.strip()):
+            part = verb or None
+            self.plan.reads += 1
+            self.trail("plan", {"event": "read", "part": part, **where}, "")
+            return self.plan.text(part)
+        if verb == "material":
+            return self._plan_material(rest.strip().lower() or None)
+        if verb in ("write", "amend"):
+            pm = re.match(r"^(\S+)\s*(.*)$", rest, re.S)
+            part = pm.group(1).lower() if pm else ""
+            body = pm.group(2).strip() if pm else ""
+            if part not in gp.PARTS:
+                return self.PLAN_USAGE
+            allowed = self._plan_allowed() if body else None
+            was_written = self.plan.written()
+            fn = self.plan.write if verb == "write" else self.plan.amend
+            ok, reply = fn(part, body, where["round"], where["decision"], allowed)
+            if ok and not was_written and isinstance(where["round"], int):
+                # first written: the round reminder first comes at the NEXT round's first decision
+                self.plan_remind_round = where["round"]
+            self.trail(
+                "plan",
+                {
+                    "event": verb,
+                    "part": part,
+                    **where,
+                    "text": body,
+                    "stored": ok,
+                    "chars": len(self.plan.parts.get(part) or ""),
+                },
+                "",
+            )
+            return reply
+        return self.PLAN_USAGE
+
+    def _plan_material(self, part: str | None) -> str:
+        """`plan material [part]`: both deck lists with card texts, the enemy's cards by effect (threats.py's classes
+        over its whole starting list, printed copies), the seat's Seeker sheet (combos.py), the table as the seat's
+        view shows it now and, with the lessons on, a pointer to `lessons`. Before the seat's first decision nothing is
+        read and nothing counted."""
+        gp = _game_plan_module()
+        if part not in (None, "mine", "enemy", "threats", "sheet", "table"):
+            return self.PLAN_USAGE
+        if not isinstance(self.view_now, dict) or not self.view_now:
+            return "plan material: the game has not reached your first decision yet (call wait first)"
+        L = self._plan_lists()
+        th = None
+        if part in (None, "threats") and L["enemy"]:
+            threats = _lookup_module("threats")
+            if threats is not None:
+                leg = (self.view_now.get("opp") or {}).get("legacy")
+                try:
+                    th = gp.cards_by_effect(threats, L["enemy"], leg, self.lookups)
+                except Exception:  # the material never breaks: counted, the class lines left out
+                    self._trigger_failed("game_plan")
+        sheet = None
+        if part in (None, "sheet"):
+            mod = _combos_module()
+            try:
+                sheet = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
+            except Exception:  # counted, the sheet left out
+                self._trigger_failed("game_plan")
+            if sheet and self.lookups:
+                # with the lookups on, bare `combos` prints the same sheet: pointed to, not printed twice
+                sheet = "YOUR SEEKER'S SHEET: `combos` shows it."
+        table = gp.table_text(self.view_now) if part in (None, "table") else None
+        self.plan.material_reads += 1
+        self.trail("plan", {"event": "material", "part": part, **self._plan_where()}, "")
+        return gp.material_text(
+            own=L["own"],
+            own_seeker=L["own_seeker"],
+            own_legacy=L["own_legacy"],
+            own_note=L["own_note"],
+            enemy=L["enemy"],
+            enemy_seeker=L["enemy_seeker"],
+            enemy_legacy=L["enemy_legacy"],
+            enemy_why=L["enemy_why"],
+            threats_text=th,
+            sheet=sheet,
+            lessons=self.lessons_switch,
+            part=part,
+            table=table,
+        )
+
+    def lessons_cmd(self, text: str = "") -> str:
+        """`lessons` (this matchup's notes) and `lessons write <text>` (only once the game is over, conceded or
+        stopped: its last reply or later, until the next game starts; a second write in the same game replaces the
+        first). Recorded like the plan: every read and write, refused or stored, is a "lessons" trail row."""
+        if not self.lessons_switch:
+            return "lessons: the lessons are off here"
+        gp = _game_plan_module()
+        if gp is None:
+            return "lessons: not installed here"
+        t = str(text or "").strip()
+        m = re.match(r"^(\S+)\s*(.*)$", t, re.S)
+        verb, rest = (m.group(1).lower(), m.group(2).strip()) if m else ("", "")
+        mine, enemy = self._my_key(), self._enemy_key()
+        where = self._plan_where()
+        if not t:
+            self.lessons_calls["read"] += 1
+            self.trail("lessons", {"event": "read", **where}, "")
+            return gp.lessons_text(mine, enemy, gp.lessons_path())
+        if verb != "write":
+            return "lessons: `lessons` | `lessons write <text>` (after the game)"
+
+        def refused(why: str, reply: str) -> str:
+            self.lessons_calls["refused"] += 1
+            self.trail("lessons", {"event": "write", **where, "text": rest, "stored": False, "why": why}, "")
+            return reply
+
+        over = self.over if isinstance(self.over, dict) else None
+        if over is None and (self.cur or {}).get("status") == "over":
+            over = self._seat_result(self.cur)
+        if over is None and isinstance(self.ended, dict):
+            over = self.ended
+        if over is None:
+            return refused("not over", "lessons write: REFUSED: only once the game is over (its last reply, or later)")
+        if not mine or not enemy:
+            return refused("seekers unknown", "lessons write: REFUSED: the two Seekers are not known here")
+        why = gp.check_lesson(rest, self._plan_allowed())
+        if why is None:
+            score = f"{_num(self.score[0])}-{_num(self.score[1])}" if self.score else None
+            entry = gp.make_entry(
+                rest, mine, enemy, result=over.get("outcome"), score=score, rnd=over.get("round"), source="game"
+            )
+            why = gp.add_lesson(entry, gp.lessons_path(), replace=self.lesson_entry)
+        if why is not None:
+            return refused(why, f"lessons write: REFUSED, nothing stored: {why}")
+        replaced = self.lesson_entry is not None
+        self.lesson_entry = entry
+        self.trail("lessons", {"event": "write", **where, "text": rest, "stored": True, "replaced": replaced}, "")
+        self.lessons_calls["written"] += 1
+        return f"lessons: stored for {mine} vs {enemy} ({len(entry['text'])} of {gp.LESSON_CAP} characters)" + (
+            "; it replaces this game's earlier entry (one entry per game)" if replaced else ""
+        )
+
     KP_FOOTER = re.compile(r"^\s*(?:NOT COUNTED in the cumulative kill:|\(each step by reach's checks)")
 
     def _kill_plan_text(self, text: str) -> str:
@@ -11967,6 +12387,13 @@ class Core:
                 **{f: dict(c) for f, c in self.lookup_calls.items()},
                 "pointer_shown": self.hint_counts.get("threats_lookup", 0),
             },
+            # the game plan and the lessons (docs/dev/agent_game_plan.md): only while their switch is on
+            **(
+                {"game_plan": {**self.plan.summary(), "first_act_stopped": self.plan_first_stop}}
+                if self.plan is not None
+                else {}
+            ),
+            **({"lessons": dict(self.lessons_calls)} if self.lessons_switch else {}),
         }
 
     def _layers(self) -> dict:
