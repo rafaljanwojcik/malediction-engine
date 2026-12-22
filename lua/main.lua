@@ -2627,6 +2627,20 @@ function onObjectDrop(player_color, dropped_obj)
     -- (bot.lua, M6S1 `deliver`: onObjectDrop(nil, card)) while the card is
     -- still listed in its hand -- that is a play, and it must go through.
     if player_color ~= nil and dropped_obj.type == "Card" and _card_is_in_a_hand(dropped_obj) then
+        -- S277: the bid zone's enter event fires while a card is still held, so
+        -- a card dragged over the bid area was stored as the bid, and a flip was
+        -- armed for its release (Bridge.conceal_bid_card). Let go over the hand,
+        -- the bid is taken back: as the confirm prompt's Return button does it
+        -- (slot cleared, face up, the bid prompt shown again). Only the card the
+        -- confirm prompt is about: another stored bid card is a confirmed bid.
+        if
+            UI_Decision
+            and UI_Decision.bid_confirm_card
+            and UI_Decision.bid_confirm_card() == dropped_obj
+            and UI_Decision.resolve_bid_confirm
+        then
+            UI_Decision.resolve_bid_confirm("cancel")
+        end
         _reveal(dropped_obj) -- S193 (2.1): back in a hand
         return
     end
