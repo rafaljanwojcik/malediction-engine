@@ -141,6 +141,8 @@ describe("S172 agent bridge round 18c (Lua)", function()
         assert.is_nil(AV.quiet_guard(window("E")))
     end)
 
+    -- (S281 faults8 F4 fix round: this case is the original again; the Seeker or a carrier that lost health this
+    -- activation, or is at half health or less, is a stake under the bar too: spec/s281_view_faults8_spec.lua)
     it("X1 an attack under the stop threshold (kill < 10%) holds nothing: a full-health Seeker", function()
         base()
         card_unit("G", "player1", { 0, 1, 0 }, GRIZA)

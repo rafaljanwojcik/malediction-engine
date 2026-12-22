@@ -632,7 +632,21 @@ def sources(deck: dict | None, view: dict | None) -> dict:
                 out[key].append(src)
     echo = (view.get("opp") or {}).get("echo")
     hand = (view.get("opp") or {}).get("hand_size")
+    acts = (view.get("opp") or {}).get("to_activate")
+    if not isinstance(acts, int):
+        acts = len([u for u in rows if not u.get("exhausted") and not u.get("active")])
+    # faults8 gap 3a fix round: the enemy unit active now still has its channel when the view says it played none this
+    # activation (lua `channel_played` on the active unit's row; absent: not known, not counted)
+    acts += sum(1 for u in rows if _channel_left(u))
+    arc = arcane_units(view, rows)
     return {
+        # faults8 F3b: an enemy unit still to activate that can stand on Arcane terrain this round (a channel costs 1
+        # less for a caster there: effects/spells.lua Spells.get_echo_cost), or None
+        "arcane": arc[0] if arc else None,
+        # faults8 gap 3a fix round: how many such units (each discounts its own channel, in its own activation)
+        "arcane_n": len(arc),
+        # faults8 gap 3a: the enemy's channels left this round (one per activation, from hand or discard: rules 7.1)
+        "acts": acts,
         "classes": out,
         "amp": amp,
         "known": known,
@@ -642,6 +656,52 @@ def sources(deck: dict | None, view: dict | None) -> dict:
         # the enemy's PUBLIC hand size (never its contents): with 0 in hand nothing is played from hand this round
         "hand": hand if isinstance(hand, int) else None,
     }
+
+
+def _channel_left(u: dict) -> bool:
+    """Faults8 gap 3a fix round: the enemy unit active now, whose row says it has played no channel this activation."""
+    return bool(u.get("active")) and u.get("channel_played") is False
+
+
+def arcane_units(view: dict, rows: list) -> list:
+    """Faults8 F3b (b7p_s4 R2: E4 cast Liastrum Discharge for 2 on Starcast Halls while the reads compared its printed 3
+    with the enemy's echo 2): {unit, terrain} for each enemy unit still to activate (not exhausted; the unit active now
+    only while it has its channel left, `_channel_left`) that stands on an Arcane terrain piece or reaches it with one
+    move (its centre within the piece's radius plus its SPD: a straight-line bound; the view's `terrain` rows, x / z / r
+    / skills), by id. A channel cast by a unit on Arcane terrain costs 1 less (game rules: Arcane;
+    Spells.get_echo_cost): in that unit's own activation, so each such unit discounts at most its own one channel
+    (gap 3a fix round)."""
+    pieces = [
+        t
+        for t in (view or {}).get("terrain") or []
+        if isinstance(t, dict)
+        and "Arcane" in (t.get("skills") or [])
+        and all(_isnum(t.get(k)) for k in ("x", "z", "r"))
+    ]
+    out: list = []
+    if not pieces:
+        return out
+    for u in sorted(rows, key=lambda r: str(r.get("id"))):
+        if u.get("exhausted") or not all(_isnum(u.get(k)) for k in ("x", "z")):
+            continue
+        if u.get("active") and not _channel_left(u):
+            continue
+        spd = u.get("spd") if _isnum(u.get("spd")) else 0
+        for t in pieces:
+            if ((u["x"] - t["x"]) ** 2 + (u["z"] - t["z"]) ** 2) ** 0.5 <= t["r"] + spd:
+                out.append({"unit": str(u.get("id")), "terrain": str(t.get("name") or "Arcane terrain")})
+                break
+    return out
+
+
+def arcane_reach(view: dict, rows: list) -> dict | None:
+    """The first of `arcane_units`, else None."""
+    a = arcane_units(view, rows)
+    return a[0] if a else None
+
+
+def _isnum(v) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool)
 
 
 def copies(s: dict) -> int:
@@ -975,9 +1035,12 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
                 why += " (no non-Seeker unit is legendary)"
             return {"now": False, "why": why}
     echo = sr.get("echo")
+    # faults8 F3b: a channel costs 1 less for a caster on Arcane terrain; an enemy unit still to activate can be there
+    off = 1 if s.get("kind") == "deck" and _db().get(s.get("card"), {}).get("card_type") == "channel" else 0
+    off = off if sr.get("arcane") else 0
 
-    def payable(c) -> bool:
-        return not (isinstance(c, int) and echo is not None and c > echo)
+    def payable(c, cut=off) -> bool:
+        return not (isinstance(c, int) and echo is not None and max(0, c - cut) > echo)
 
     if s["kind"] == "seeker" and not payable(s.get("cost")):
         return {"now": False, "why": f"costs {s.get('cost')}, the enemy has {echo:g} echo"}
@@ -994,8 +1057,10 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
         if not any(payable(c) and not (w == "hand" and hand == 0) for w, c in ways):
             if any(w == "hand" and payable(c) for w, c in ways):
                 return {"now": False, "why": "needs a draw: its hand is empty"}
-            ints = [c for _w, c in ways if isinstance(c, int)]
+            ints = [max(0, c - off) for _w, c in ways if isinstance(c, int)]
             return {"now": False, "why": f"costs {min(ints) if ints else '?'}, the enemy has {echo:g} echo"}
+        if off and not any(payable(c, 0) and not (w == "hand" and hand == 0) for w, c in ways):
+            s["arcane_only"] = sr["arcane"]  # payable only with the Arcane discount (said with the source)
     # a retaliation answers your attack whether the unit is refreshed or exhausted (rules 6.6)
     m = re.search(r"\bWhenever a (hit|graze) is scored against this unit, it may retaliate\b", text)
     if m:
@@ -1126,8 +1191,59 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
                 else:
                     f["short"].append(s)
             _absorbed(f["lethal"], row, view, d, hp)
+            if not f["lethal"]:
+                f["sum"] = no_roll_sum(f["now"], sr, amp, hp)
         out["facts"][key] = f
     return out
+
+
+def no_roll_sum(now: list, sr: dict, amp: int, hp) -> dict | None:
+    """Faults8 gap 3a (b7p_s4 R5, Griza at 5/14: three spell hits of 3 in the round, none lethal alone, no warning): the
+    most damage with no roll the enemy can deal this round from the public sources it has shown and that its hand does
+    not hide: the copies its discard reuse effects reach now (its Legacy's Runefold Acquisition), each at that way's
+    cost, within its echo and one channel per activation it has left (rules 7.1: a channel from the discard spends that
+    activation's channel; a swift has no such limit; the unit active now counts while it has played no channel, the
+    view's `channel_played`). The Arcane discount (1 off a channel) is a caster's standing on the terrain in its own
+    activation: at most one channel per enemy unit still to act that can reach Arcane terrain (`arcane_n`; gap 3a fix
+    round: it was given to every channel once any one unit could). A spell-damage raiser of a unit still to activate
+    (Empower Spell) counts once (it holds during that unit's own activation only). {"total", "parts": [(card, copies)],
+    "echo"} when the total reaches `hp`, else None. An upper bound: the enemy may hold other plans; never a certainty.
+    Its hand is hidden and never summed: damage cast from hand is not caught here."""
+    echo, acts = sr.get("echo"), sr.get("acts")
+    if not (_isnum(hp) and _isnum(echo)):
+        return None
+    arc_n = int(sr.get("arcane_n") or 0)
+    items = []
+    for s in now:
+        if s.get("kind") != "deck" or not s.get("discard") or not _isnum(s.get("effective")):
+            continue
+        cost = s.get("reuse_cost")
+        if not isinstance(cost, int):
+            continue
+        channel = _db().get(s["card"], {}).get("card_type") == "channel"
+        dmg = s["effective"] - (amp if s.get("spell") else 0)
+        if dmg <= 0:
+            continue
+        items += [(s["card"], dmg, cost, channel)] * int(s["discard"])
+    items = items[:10]  # (a few copies: every subset is tried)
+    best, pick = 0, ()
+    for mask in range(1, 1 << len(items)):
+        chosen = [items[i] for i in range(len(items)) if mask >> i & 1]
+        off = min(arc_n, sum(1 for c in chosen if c[3] and c[2] > 0))
+        if sum(c[2] for c in chosen) - off > echo or (isinstance(acts, int) and sum(c[3] for c in chosen) > acts):
+            continue
+        tot = sum(c[1] for c in chosen)
+        if tot > best:
+            best, pick = tot, tuple(chosen)
+    if not pick:
+        return None
+    total = best + (amp if amp else 0)
+    if total < hp:
+        return None
+    parts: dict = {}
+    for c in pick:
+        parts[c[0]] = parts.get(c[0], 0) + 1
+    return {"total": total, "parts": list(parts.items()), "echo": echo}
 
 
 def _absorbed(lethal: list, row: dict, view: dict, d: dict, hp) -> None:

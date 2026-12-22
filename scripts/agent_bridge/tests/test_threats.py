@@ -1796,6 +1796,7 @@ class TestHiddenInformation(unittest.TestCase):
             public_paths(v, "view", public)
             public_paths(deck, "deck", public)
             public_paths(d, "decision", public)
+        public.add("view.terrain")  # S281 (faults8 F3b): the terrain every FULL view carries (the board, public)
         for d, v, deck in cases:
             v, deck, d = copy.deepcopy(v), copy.deepcopy(deck), copy.deepcopy(d)
             for w in WITHHELD:
@@ -1827,6 +1828,7 @@ class TestHiddenInformation(unittest.TestCase):
             public_paths(v, "view", public)
             public_paths(deck, "deck", public)
         public.add("view.opp.discard_reuse")  # the view's ENEMY DISCARD fact (AB.discard_reuse_fact), absent when none
+        public.add("view.terrain")  # S281 (faults8 F3b): the terrain every FULL view carries (the board, public)
         for _d, v, deck in cases:
             v, deck = copy.deepcopy(v), copy.deepcopy(deck)
             v["phase"] = "action"
