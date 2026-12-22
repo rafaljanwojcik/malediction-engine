@@ -963,7 +963,10 @@ describe("S156 M -- menu, words and toggle", function()
             assert.is_function(_G[fn], fn)
         end
         assert.is_nil(UI_Engine.ABOUT_TEXT:find("Easy, Normal and Hard buttons start a game against a bot", 1, true))
-        assert.truthy(UI_Engine.ABOUT_TEXT:find("Hard pairs a chat agent", 1, true))
+        -- S279 (naming): Hard is Claude through the connector
+        assert.truthy(UI_Engine.ABOUT_TEXT:find("Hard pairs Claude, which plays Blue through the connector", 1, true))
+        assert.is_nil(UI_Engine.ABOUT_TEXT:find("chat agent", 1, true))
+        assert.truthy(UI_Engine.get_xml():find('text="Hard: Claude plays Blue"', 1, true))
     end)
 
     it("M2. the words: easy reads Easy, hard reads Normal; the toggle names the agent seat", function()

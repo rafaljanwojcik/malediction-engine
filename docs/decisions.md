@@ -32,7 +32,7 @@ Owner rulings:
   so it is correct on its own. Unchanged: the runner's OWN Phasing still prevents a graze it absorbs; Protection and
   Martyr's Vexillum already absorbed nothing of a graze a Phasing defender prevents (their absorb runs after
   Phasing and finds 0). Spec `spec/s276_rush_phasing_spec.lua`.
-- **The bot's answer to Dilemma of Fate: Normal and Hard pick the option that helps the caster less; Easy keeps the
+- **The bot's answer to Dilemma of Fate: code keys `normal` and `hard` (the menu's Normal runs `hard`) pick the option that helps the caster less; Easy keeps the
   first option (the heal).** Owner, 2026-12-21. Card: "An opponent chooses an effect for you to resolve: - Choose an
   ally. It recovers 8 health. - Choose up to two enemies. Deal 4 damage to each of them." The heal is worth the
   most health the caster can recover on one unit, min(8, missing), plus that unit's kill value (and 100 for a
@@ -551,7 +551,7 @@ Tremor: "Deal 2 damage to each other unit nearby this unit. It pushes those unit
   say): they are measured from where it stood (guarded by T3b).
 - **Through a granted AP action**: Tremor is a 1 AP ability with no target, so a granted action with 1 AP or more
   offers it and it resolves there exactly as in an activation (T6). **The bot does not use a granted Tremor**: its
-  granted-action answers take attack skills only (B2b, Normal and Hard).
+  granted-action answers take attack skills only (B2b, code keys `normal` and `hard`).
 - **The bot's gate** (fix round F1): Tremor is used only when it hits an enemy, would not defeat the bot's own Seeker,
   and its value is positive, each victim priced in mastery terms (`Bot.hazard_value`: a defeat costs the victim's
   whole kill value, a survivor its chip share) after Resistance (none when the Pummeler is Relentless). With nobody
@@ -906,7 +906,7 @@ the resolver in `lua/effects/nartak_spells.lua`; the ban's readers `Spells.spell
   it. The ability ban stays with the chosen unit, so another unit's sub-activation may use its abilities.
   A skill that PLAYS a spell (Spell Recall, `plays_spell`) is not offered to any unit under the ban
   (`APSkills.can_use_skill`, fix round F2); Discharge Spell discards a spell and plays none, so another unit keeps it.
-- **The bot** casts it (Normal and Hard) when the activating enemy has an AP skill to deny, or its owner holds at least
+- **The bot** casts it (code keys `normal` and `hard`) when the activating enemy has an AP skill to deny, or its owner holds at least
   `Bot.SPEAK_MIN_HAND` (2) cards and `Bot.SPEAK_MIN_ECHO` (2) echo. The hand's count is public; its cards are never
   read.
 
@@ -941,10 +941,10 @@ grant's gates in `Phases._run_granted_ap_action` / `Phases._granted_charge_shift
   attack counts for Stone's Dominance. Speak no Evil's ban blocks it.
 - **A granted attack or charge that defeats the active enemy** ends that activation, and the seat is handed off (the
   grant drain's hand-off).
-- **The bot**: the base mode is valued as Valorous Command (an ally that can attack). Quickened (Normal and Hard, key
-  `plan_gaps`), it is cast at the quiet point of an enemy activation when an own ally can attack or charge the active
+- **The bot**: the base mode is valued as Valorous Command (an ally that can attack). Quickened (code keys `normal` and
+  `hard`, key `plan_gaps`), it is cast at the quiet point of an enemy activation when an own ally can attack or charge the active
   enemy with expected damage above 0 (`M7.hates_sake_plan`); the granted prompt's answers are the attack or the charge
-  (the charge at Normal too), never a move. Easy never casts at the quiet point.
+  (the charge at code key `normal` too), never a move. Easy never casts at the quiet point.
 
 Builder's rulings of 2026-12-08, Nar'Tak deck stage 14 (Triumph Over Weakness; the owner may overturn). "Defeat an ally
 you own. You may deploy another unit that costs up to its cost plus 3 in its place without spending echo. The deployed
@@ -989,7 +989,7 @@ Guarded by `spec/s209_triumph_spec.lua` and `spec/s209_last_spells_bot_spec.lua`
   not a discard (S160), and neither is the defeated unit's card or the deployed hand card. A seat with Effigy of Chaos
   (In'Gor's deck) gains 2 echo through Cursed Resolve when the defeat triggers Chaotic Impulse and the revealed card
   is not a spell ("Otherwise, discard it" is an effect's discard): 10 echo, Triumph paid, ends at 9. Correct play.
-- **The bot** (Normal and Hard, key `plan_gaps`; never Easy) casts it only for a DAMAGED (health at most a third of its
+- **The bot** (code keys `normal` and `hard`, key `plan_gaps`; never Easy) casts it only for a DAMAGED (health at most a third of its
   max) or CHEAP (cost at most 2) ally, never its own Seeker (an explicit fence, `PP.is_seeker_unit`, since the engine
   allows it; the agent view says what a Seeker costs: the mastery the opponent gains), never a borrowed unit, never
   when the mastery paid would reach the
@@ -1228,7 +1228,7 @@ ignore it; a reload keeps the loss. Code: `lua/effects/jonru_spells.lua`, `Effec
 - **Catch-up grants that do not stack** (Undying Will's Persist, Umberland Lantern's Flying and Phasing) read the
   unit's own record while it is lobotomized (`EffectRegistry.holds_skill`), so a unit that prints the ability gets
   no second copy; a unit without it gets the grant on its record, which applies after the restore. Judgment.
-- **The bot**: Normal and Hard cast Whispers in reveal mode while the opponent holds a card, else look mode with 2 or
+- **The bot**: code keys `normal` and `hard` cast Whispers in reveal mode while the opponent holds a card, else look mode with 2 or
   more deck cards; they keep their best card, reveal their least valuable, discard the opponent's costliest.
   Lobotomy (rewritten in the fix round): the loss ends with the activation it is cast in, so on an ENEMY's
   activation the bot values what that unit would do in it (`Bot.lobotomy_threat`: AP skills 2, offensive passives
@@ -1330,7 +1330,7 @@ home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s
   Judgment.
 - **A reload mid-defeat** (a defeat trigger's prompt open) finishes the defeats with no new unit and says so; the card
   stays in the deck. Judgment, the Triumph precedent.
-- **The bot**: Normal and Hard answer an enemy spell of printed cost 4 or more (the counters' threshold) with
+- **The bot**: code keys `normal` and `hard` answer an enemy spell of printed cost 4 or more (the counters' threshold) with
   Expropriate after any plain counter, banishing a card with Echoing first, then the cheapest; they replay the spell
   when they would cast it themselves. Mastercraft trades a damaged or cheap first ally and at most one such ally
   within 3" (never the Seeker, never the active unit with AP left) for the costliest unit in the deck that fits, costs
@@ -1584,7 +1584,7 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
   with only the allies that may carry that item (FAQ: not an engaged unit). No legal bearer: the item goes to the
   hand with no question. A cancel no longer undoes the cast (the questions come after it is paid): a declined
   question ends in the hand. A reload with a question open takes the hand branch and shuffles. If the deck changed
-  while a question was open, the reveal runs again. The Hard bot's planned bearer is matched by
+  while a question was open, the reveal runs again. The Normal bot's (code key `hard`) planned bearer is matched by
   `ctx.equip_aid_item` (the one bot.lua change; its play is as before). Spec: `spec/s261_call_to_arms_order_spec.lua`.
 - **Tempest Scepter's path units are attacked nearest first**, ties by unit id (it was table order). The order
   matters since a path attack can draw a lethal answer onto the bearer. Spec: s259 TS8, TS8b, TS9.
@@ -1650,6 +1650,12 @@ Levels and the connector:
 - **Menu levels: Easy = the old Easy; Normal = the bot that used to be called Hard; Hard = the chat agent.** The old
   Normal left the menu ("it was just Hard with fewer options"). Internal keys stay `easy` / `normal` / `hard`, so an
   old Hard save reads "Normal" and an old Normal save loads as the new Normal. Owner, 2026-11-20.
+  **Level names** (decisions.md, 2026-11-20):
+  - **Easy**: the scripted Lua bot, code key `easy`.
+  - **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
+  - **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
+  Bullets on this page that say "Normal and Hard" about what the bot does mean the code keys `normal` and `hard`
+  (every level but Easy, `Bot.tuned`); the menu's Normal runs `hard`.
 - **The agent plays Blue only.** The connector stays in this repo because the bridge reads the engine's own files
   and both sides must be the same version. Owner, 2026-11-19 / 12-02.
 - **No automatic take-over of an agent seat.** After 90 s a popup offers switching Blue to Normal; nothing ever
@@ -1942,12 +1948,12 @@ refused charges a player could make.
   units that are not the active one get at most `Bot.SIDE_AID_BUDGET = 6` full searches per board, then the
   straight-in answer; the active unit's own menu is never capped. (3) The connector's own legality read asks
   the menu without the aid.
-- Measured in plain Lua, seed-7 Hard against Hard game: searches 178 to 113, landings found 39 to 39, at most 6
+- Measured in plain Lua, a seed-7 game of the Normal bot against itself (code key `hard` on both seats): searches 178 to 113, landings found 39 to 39, at most 6
   searches in a decision (was 9). On a crowded board (5 against 5 with 4 behind) one decision makes 9 searches
   (was 12), about 0.025 s, which is about 1.2 to 1.4 s at the game's speed; there the budget drops one side
   landing a follower would have had. In 9 headless Normal games 18 of 86 charges used a side landing.
-- **A unit on its own claim does not leave it by a side charge.** CI caught it: with side landings a Hard bot
-  on its own husk claim charged off it to deny an enemy claim of equal stake, which S109 (BLOCKER 1) forbids for
+- **A unit on its own claim does not leave it by a side charge.** CI caught it: with side landings a bot (code
+  key `hard`, the menu's Normal) on its own husk claim charged off it to deny an enemy claim of equal stake, which S109 (BLOCKER 1) forbids for
   a walk. A side charge that leaves the unit's own claim is now ranked behind every answer that keeps the claim
   and is not a deny answer (under `plan_gaps`, like the S109 rule). The straight-in charge is ranked as before
   S250. s109 BLOCKER 1 and s112 M2 cover it (both red with the rule removed).

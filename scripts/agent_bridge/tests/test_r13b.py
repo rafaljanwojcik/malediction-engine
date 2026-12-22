@@ -421,7 +421,7 @@ class TestOwnRetaliationHiddenWindow(unittest.TestCase):
         self.assertIn("STATUS: waiting", w)
 
     def test_the_bot_opponent_is_unchanged(self):
-        # one seat (the Hard bot opponent): no hidden window to wait through, the next decision is shown at once
+        # one seat (the Normal bot (key `hard`) opponent): no hidden window to wait through, the next decision is shown at once
         sel = prompt(2, "action_select_unit", [{"code": "1", "label": "activate M2 (Knight)", "kind": "activate"}])
         ad = Fake([ret_offer(1), sel])
         ad.view_data = view(units=units(active=None, more_mine=("M2",)))

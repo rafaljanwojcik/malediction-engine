@@ -1690,7 +1690,9 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                         tostring((defender_unit and defender_unit.card_name) or target_id)
                                     local owner = State.players[absorber.owner]
                                     local line = string.format(
-                                        "%s %s absorbs %d damage for %s (Rush of Salvation)",
+                                        -- S279 (faults7 #27): words only
+                                        "%s %s absorbs %d damage for %s (Rush of Salvation; the figure before its own "
+                                            .. "reductions, such as Resistance)",
                                         tostring((owner and owner.color) or absorber.owner),
                                         tostring(absorber.card_name or damage_absorber_id),
                                         absorb,
@@ -2525,7 +2527,9 @@ function Actions.apply_attack_damage(attacker_id, target_id, absorber_id, result
         local owner = State.players[absorber.owner]
         printToAll(
             string.format(
-                "%s %s absorbs %d damage for %s (Rush of Salvation)",
+                -- S279 (faults7 #27): words only
+                "%s %s absorbs %d damage for %s (Rush of Salvation; the figure before its own "
+                    .. "reductions, such as Resistance)",
                 tostring((owner and owner.color) or absorber.owner),
                 tostring(absorber.card_name or absorber_id),
                 result.damage,

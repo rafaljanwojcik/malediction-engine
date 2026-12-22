@@ -240,9 +240,9 @@ describe("S95 about panel", function()
             "mastery",
             "hot seat",
             "Red and Blue",
-            -- S156 (owner decision 7): Easy and Normal are bots, Hard pairs a chat agent
+            -- S156 (owner decision 7): Easy and Normal are bots; S279 (naming): Hard pairs Claude (the connector)
             "Easy and Normal start a game against a bot",
-            "Hard pairs a chat agent",
+            "Hard pairs Claude, which plays Blue through the connector",
             "You play Red",
             "main menu",
             "Allegiance",

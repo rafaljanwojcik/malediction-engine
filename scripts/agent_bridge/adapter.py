@@ -1,6 +1,6 @@
 """Agent bridge, game side: the adapter interface and the play-console implementation.
 
-A GameAdapter is one game with one seat piloted by the agent and the other by the Hard bot. The agent-facing
+A GameAdapter is one game with one seat piloted by the agent and the other by the built-in bot. The agent-facing
 core (core.py) only calls these methods, so an HttpAdapter for the TTS mod (docs/dev/agent_bridge.md) can be
 added without touching it:
 
@@ -147,7 +147,7 @@ class GameAdapter:
 
 
 class ConsoleAdapter(GameAdapter):
-    """Drives scripts/play_console/console.lua (the piloted seat against the Hard bot) through its chunk-file
+    """Drives scripts/play_console/console.lua (the piloted seat against the built-in bot) through its chunk-file
     protocol: each request is a Lua chunk `p(AB.call(<json>))` (scripts/agent_bridge/bridge.lua) whose one
     printed JSON line comes back in <dir>/out/<n>.txt. A request still running when its timeout passes stays in
     flight: the next request waits for it first (the console runs one chunk at a time)."""

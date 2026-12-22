@@ -132,7 +132,7 @@ a live game. Open work is in [docs/TODO.md](docs/TODO.md); deliberate choices th
 
 The play-test records and the learned-policy studies live in a companion repo,
 [malediction-engine-research](https://github.com/rafaljanwojcik/malediction-engine-research): games played against
-the Hard bot with every decision recorded, and what was tried and measured on a learned opponent. Nothing there is
+the scripted bot (code key `hard`, today's Normal) with every decision recorded, and what was tried and measured on a learned opponent. Nothing there is
 needed to build, test or play the engine.
 
 ## Licence

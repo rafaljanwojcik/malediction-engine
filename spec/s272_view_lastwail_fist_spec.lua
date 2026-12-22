@@ -411,7 +411,9 @@ describe("S272 D: husk denial per claimer", function()
 
     it("D1. a charge engages ONE claimer: two charge targets are two alternatives, never 'every claim'", function()
         State.husks.h1 = { husk_id = "h1", position = { 40, 1, 0 }, active = true }
-        card_unit("m", "player1", { 0, 1, 0 }, RAIDER)
+        -- S278 (faults7 #4): a Dash charger (Boneclaw Raider) now moves free and attacks twice instead; a charger
+        -- with no Dash keeps the charge this test reads
+        card_unit("m", "player1", { 0, 1, 0 }, MASHR)
         card_unit("c1", "player2", { 5, 1, 0 }, MASHR)
         card_unit("c2", "player2", { -5, 1, 0 }, MASHR)
         Engagement.update()

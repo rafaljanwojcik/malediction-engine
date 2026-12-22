@@ -5,6 +5,14 @@ pilot Seeker (2026-12-18 to 12-19); every rule here comes from something that we
 The registry, the limits and the tools are described in [agent_hints.md](agent_hints.md); this page is the process
 around them.
 
+**Level names** (decisions.md, 2026-11-20):
+- **Easy**: the scripted Lua bot, code key `easy`.
+- **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
+- **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
+
+In every run on this page the Seeker under test is played by Hard (Claude pilots through the connector) and the
+opponent by the Normal bot (the harness's `bot_level="hard"`).
+
 ## The steps for one Seeker
 
 1. **Community and public data first.** Read the Seeker's page on the stats site (overall win rate, the matchup
@@ -100,8 +108,8 @@ Seeker needs only a `combos` sheet; `threats` reads any deck from printed text.
 - **Blind pilots.** The pilot's brief is the same in every arm and says nothing about guides or hints.
 - **Ten games are noisy.** The spread of the margin was about 27 points; a difference of a few points proves
   nothing either way. Say so in the report.
-- **The opponent is the bot's version of its deck.** It may never play that deck's strongest lines (the Hard bot
-  never cast three of Polinore's cards in twenty games). Community data covers what the bot does not show.
+- **The opponent is the Normal bot's version of its deck.** It may never play that deck's strongest lines (the Normal
+  bot never cast three of Polinore's cards in twenty games). Community data covers what the bot does not show.
 - **Count from the records, by the real wording.** Scores come from the "GAME OVER" line of each record, not from
   pilot reports. A count of how often a line appeared must search for the line's own words: a search for the
   trigger's name once reported "never fired" for a line that appeared in nine of ten games.
@@ -192,7 +200,7 @@ What this run taught:
 
 ### Griza, run 4: the lookups (2026-12-20)
 
-Commit 374e671, against the Hard bot's Polinore, blind Opus pilots, the same brief in both arms. Baseline: the
+Commit 374e671, Hard's Griza against the Normal bot's Polinore, blind Opus pilots, the same brief in both arms. Baseline: the
 defaults (general hints on, lookups off). Lookups: the same plus `--lookups`. Ten seeds first; the stop rule
 fired on one primary metric (risky ends per round, -0.20, about 0.6 standard deviations in the expected
 direction), so fifteen more seeds were played per arm. Paired by seed, lookups minus baseline:
@@ -237,7 +245,7 @@ written before the new seeds were started.
 
 ### Griza, run 5: the faults fixed and the defeat figures (2026-12-21)
 
-One arm, ten games (seeds 1 to 10), Griza against the Hard bot's Polinore on main `213e2e6`: the faults the
+One arm, ten games (seeds 1 to 10), Hard's Griza against the Normal bot's Polinore on main `213e2e6`: the faults the
 recorded games showed are fixed (pull requests #151 and #152) and the view carries the defeat figures (#153; see
 `agent_bridge.md`, "Defeat figures"). Default settings, lookups off, run 4's brief text. Compared with run 4's
 stored baseline arm on the same seeds; the baseline was not played again, so day and pilot sessions differ, and a
@@ -280,7 +288,7 @@ on `claude-opus-5-5`.
 
 ### Griza, run 6: run 5's faults fixed and the melee-against-ranged hint (2026-12-21)
 
-One arm, ten games (seeds 1 to 10), Griza against the Hard bot's Polinore on the content of pull request #156
+One arm, ten games (seeds 1 to 10), Hard's Griza against the Normal bot's Polinore on the content of pull request #156
 (main `5bb06a1`): the faults run 5's games and reports showed are fixed (`agent_bridge.md`, "Run 5's faults") and
 the general orientation hint `melee_vs_ranged` is on (`agent_hints.md`). Default settings, lookups off, run 5's
 brief text. Compared with the stored arms of run 5 and run 4 on the same seeds; neither was played again. The
@@ -337,3 +345,37 @@ under Last Wail (one).
 **Records.** `scripts/cache/seeker_runs/griza/run6_manifest.json` lists every game with its record, brief, server
 log, summary, pilot transcript and report; the mined metrics of the three arms are in `metrics/run6/metrics.json`.
 All ten pilots ran on `claude-opus-5-5`.
+
+### Looking for a second tuning matchup (2026-12-21 and 22)
+
+Three more sets of ten games, each Hard with one Seeker against the Normal bot (code key `hard`), on the build of
+PR #158 with the connector's defaults (general hints on, per-Seeker lines off, lookups off), seeds 1 to 10, one
+blind Opus pilot per game.
+
+| Hard plays | The Normal bot plays | Wins of 10 | Losses |
+|---|---|---|---|
+| Londriel | In'Gor | 9 | seed 8 (36-41) |
+| Auric | Vorendal | 9 | seed 4 (20-44) |
+| Auric | Polinore | 8 | seeds 3 (20-43) and 5 (12-42) |
+
+- **None has room.** Hard beats the Normal bot with almost any Seeker, so a matchup at 8 or 9 of 10 cannot show
+  that a change helps. The Seeker ranking from bot-against-bot games (Auric 23%, Polinore 82%) says how the Normal
+  bot plays each Seeker and does not predict Hard's results.
+- **A five-game probe is not enough to pick a matchup.** Auric against Polinore split 3-2 on seeds 1 to 5 and then
+  won seeds 6 to 10. Probe with ten.
+- **Griza against the Normal bot's Polinore stays the tuning matchup** (3 of 10 in runs 3 to 6, the same seeds
+  lost each time). Owner, 2026-12-22. If it does not improve, the next one is Griza against Auric with Hard on both
+  seats (`serve --two-seats`), recorded fresh.
+- **The baseline never includes what is being tested** (owner, 2026-12-22): it is the fixed build with the
+  defaults, without the planning step or any new guide.
+- Auric against Polinore, mined: mean lead 3.8 mastery, ahead in 51% of rounds, four wins by 7 or less. Both losses
+  had Auric's melee units worn down by ranged fire and no-roll spells, then relic carriers lost.
+
+**What the pilots named.** The 30 reports of these sets and the ten of run 6 were triaged together against the
+records: 29 faults, 35 gaps, one rules question left to the owner (Warding Insight when Ark's Vision draws the card
+it looked at), about 50 misreadings. The faults and gaps are fixed in the same build (see `agent_bridge.md`, "The
+faults of four sets").
+
+**Records.** `scripts/cache/seeker_runs/londriel/run1_manifest.json`, `.../auric/run1_manifest.json` and
+`.../auric/run2_manifest.json`, with each game's record, brief, server log, summary, pilot transcript and report;
+mined metrics under each Seeker's `metrics/`. All thirty pilots ran on `claude-opus-5-5`.

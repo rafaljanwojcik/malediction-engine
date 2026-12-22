@@ -317,7 +317,7 @@ def main(argv=None) -> int:
         "--seat-timeout",
         type=float,
         default=0.0,
-        help="two seats: seconds a decision may wait before the Hard bot answers it (0: off)",
+        help="two seats: seconds a decision may wait before the built-in bot answers it (0: off)",
     )
     s.add_argument("--pilot1", default="agent", help="two seats: player1's pilot name in the records")
     s.add_argument("--pilot2", default="agent", help="two seats: player2's pilot name in the records")

@@ -29,7 +29,7 @@ MODERN = ("2026-07-28",)
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "malediction-agent-bridge", "title": "Malediction agent bridge", "version": "0.1.0"}
 INSTRUCTIONS = (
-    "You play one seat of a Malediction game against the player (or the Hard bot in the harness). Read the "
+    "You play one seat of a Malediction game against the player (or the built-in Normal bot in the harness). Read the "
     "handbook once. Then loop: wait_for_turn (it blocks up to 50 s; call it again while it says waiting), decide, "
     'act with a whole activation\'s plan (e.g. ["cast Valorous Command on M2", "move 3.5,-2", "attack E1", '
     '"end"]). act stops early and tells you why when something needs a new choice. At the start, ask the player '

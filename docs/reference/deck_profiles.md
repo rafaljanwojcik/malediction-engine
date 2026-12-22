@@ -87,7 +87,7 @@ Axes are a first guess. Candidates the owner named: tempo, control, hexing, arca
 
 ## 3. Measured
 
-| Seeker | Humans, competitive: win rate (meta share) | Our Hard bot's seat: win rate |
+| Seeker | Humans, competitive: win rate (meta share) | Our bot's seat, code key `hard` (today's Normal): win rate |
 |---|---|---|
 | Thundersteps | 54 % (12 %) | 61 % |
 | In'Gor | 54 % (9 %) | 61 % |

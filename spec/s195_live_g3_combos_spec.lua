@@ -107,7 +107,11 @@ describe("S195 live_g3 (Lua view): combos and Rebounding Throw", function()
             State._legacy_effects = { player2 = { "Will of the Forge" } }
             assert.is_true(AV.has_legacy("player2", "Hammerhaft's Heritage"), "fixture: the legacy carries the skill")
             local t = info()
-            assert.truthy(t:find("after this deploy step ends (after 'done')", 1, true), t)
+            -- S278 (faults7 gap 39): "or at once when nothing is left to equip" added
+            assert.truthy(
+                t:find("after this deploy step ends (after 'done', or at once when nothing is left to equip)", 1, true),
+                t
+            )
             assert.is_nil(
                 tostring(AV.prompt_info({ pk = "player1", kind = "decision" }, d, {}, {}) or ""):find("Hammerhaft"),
                 "the other seat's prompt: its own legacy only"

@@ -500,7 +500,7 @@ gets its own notice (`flow.lua` `_settle_cast_attack_roll`: the die context carr
 ctx has `defender_id`), and `NartakSpells.striga_x(defender_id)` counts the defender owner's channel and swift
 cards. Both target any ally (Rites of Might's filter). Ritual is a channel-dispatched swift (Brutal Outburst's route)
 arming three `damage_and_buff` records named after the spell. Bot: the three are in `Bot.SPELL_EXCLUDED` and cast on
-plans (`PP.warana_plan`, `PP.striga_plan`, `PP.ritual_plan`, key "plan_gaps", Normal and Hard); Warana is Harvest
+plans (`PP.warana_plan`, `PP.striga_plan`, `PP.ritual_plan`, key "plan_gaps", code keys `normal` and `hard`); Warana is Harvest
 fodder in `M5.optional_discard` unless its own plan is live. Agent: Break's X per attackable enemy is the cast step's
 note (`AB.striga_note`).
 

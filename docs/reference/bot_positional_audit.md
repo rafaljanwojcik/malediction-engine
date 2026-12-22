@@ -1,5 +1,8 @@
 # Code audit: lua/bot.lua against the 26 rules of positional_play_principles.md (Hard; Normal where it differs)
 
+> **Names.** Written before 2026-11-20: "Hard" here is the scripted bot with code key `hard` (today's menu Normal) and
+> "Normal" is code key `normal` (off the menu); today's menu Hard is Claude through the connector.
+
 Read-only audit, 2026-11-14. Line numbers are lua/bot.lua as it stands at commit 98e1964.
 Verdicts: NONE / PARTIAL / EXISTS. Tally: **NONE 12, PARTIAL 13, EXISTS 1.**
 

@@ -66,7 +66,8 @@ class TestA3InvalidMoveStops(unittest.TestCase):
         out = c.act(["-1.2,0.8"])
         self.assertEqual(ad.answers, [])
         self.assertIn("is not legal", out)
-        self.assertIn(("check_move", {"unit": "M2", "target": [-1.2, 0.8], "granted": True}), ad.queries)
+        # faults7 #21: the typed move's own check (_hazard_check) asks it, `name` (the next step's melee target) beside
+        self.assertIn(("check_move", {"unit": "M2", "target": [-1.2, 0.8], "name": None, "granted": True}), ad.queries)
         # a check that judged the unit's own SPD (no `granted` in the reply) never stops a grant
         c, ad = core_at(dict(g), check_move=self.INVALID)
         c.act(["-1.2,0.8"])

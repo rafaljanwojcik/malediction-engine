@@ -13,8 +13,9 @@ engine off. The two standee-script changes are not.
 
 - **The main menu.** Your six buttons are unchanged. Under them is one row: **"Rules engine: OFF"** and an
   **About** button. Clicking the switch turns it ON, and an extra row appears: *Clash vs Bot (you are Red): Easy /
-  Normal / Hard*. Easy and Normal start a game against a bot; Hard pairs a chat agent, which plays Blue through the
-  agent bridge in the player's chat app (the player types the 6-digit code the agent shows).
+  Normal / Hard*. The About text: "Easy and Normal start a game against a bot; Hard pairs Claude, which plays Blue
+  through the connector. You play Red." Hard's panel ("Hard: Claude plays Blue") asks the player to start the agent
+  bridge in their chat app and type the code it shows.
 - **Engine OFF.** Every button runs your code, untouched: Intro, Precon, Clash, Allegiance, Nemesis, Dominion, End
   Round, Play Again, Deck Importer, tooltips, dialog boxes.
 - **Engine ON, Clash.** The engine runs the whole game:

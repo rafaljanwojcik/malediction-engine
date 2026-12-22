@@ -16,7 +16,8 @@ python scripts/play_console/c.py <dir> "go() show(true) map()"
 
 Both seats are bot seats mechanically; the piloted seat's decisions are handed to you instead of `Bot.tick`.
 `ans()` lists the bot's own ranked answers for the pending decision (label + value), so the console also shows what
-Hard WOULD do from your seat. Every opponent action is logged as `[OPP] <decision> -> <label> <value> (act=<unit>
+the bot at your seat's level WOULD do from your seat (`:hard` above is the code key of the menu's Normal; with no
+level a seat runs key `normal`, the old Normal). Every opponent action is logged as `[OPP] <decision> -> <label> <value> (act=<unit>
 @(x,z) hp)`.
 
 | Call | Does |
@@ -76,7 +77,7 @@ and test data for a later learned policy (`docs/progress/backlog.md` item 2). Th
 | `n`, `seed`, `p1`, `p2`, `me` | row number and the game's arguments |
 | `item_kind`, `stage`, `decision` | what was asked: the decision's `type`, `unit_id`, `options`, `context` |
 | `position` | `round`, `phase`, `initiative`, `active_unit`, `ap`; `units` (id, owner, card, x, z, hp, max_hp, exhausted, engaged, seeker, attachments, stats); `husks`; `players` (mastery, echo, hand / deck / discard sizes, seeker, legacy; `hand` by name for the piloted seat only) |
-| `bot_answers` | the Hard policy's ranked answers for this decision (label, value, point), at most 40 |
+| `bot_answers` | the bot's ranked answers at the seat's level for this decision (label, value, point), at most 40 |
 | `bot_rank_of_answer` | the rank of the given answer in that list; 0 = not one of the bot's answers |
 | `answer` | the answer given (label, value, point) |
 

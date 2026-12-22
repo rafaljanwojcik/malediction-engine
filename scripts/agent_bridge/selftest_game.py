@@ -1,5 +1,5 @@
 """Agent bridge end-to-end check: one full console game played through the CLI by a scripted pilot that always
-takes the Hard bot's first option (option 1; the next one after a refusal).
+takes the built-in bot's first option (option 1; the next one after a refusal).
 
     python scripts/agent_bridge/selftest_game.py [--seed 3] [--port 8766] [--max-calls 4000]
 

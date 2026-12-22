@@ -4,7 +4,7 @@
 > this seems to me like common sense and knowledge for anyone who played games similar to this"*; research "strategies
 > for optimal play in positioning games, like chess, Go, and more modern games with hidden information". This file is
 > that research plus plain reasoning, written as rules a bot can be checked against. It extends
-> `bot_strategy_notes.md` (the Malediction-specific notes Hard was built on). Sources at the end; where a rule is my
+> `bot_strategy_notes.md` (the Malediction-specific notes the code-key `hard` bot, today's Normal, was built on). Sources at the end; where a rule is my
 > own reasoning from the rules of the game it says so. **Each rule ends with a check** -- a question the bot's code
 > either answers or does not.
 

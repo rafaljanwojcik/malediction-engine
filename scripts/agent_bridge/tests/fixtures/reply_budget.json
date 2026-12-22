@@ -225,13 +225,13 @@
  },
  "sequences": {
   "v43-player2": {
-   "chars": 358618,
+   "chars": 358691,
    "measured": {
-    "chars": 326016,
-    "per_step": 1987.9,
+    "chars": 326082,
+    "per_step": 1988.3,
     "steps": 164
    },
-   "per_step": 2186.7
+   "per_step": 2187.1
   },
   "v44-player1": {
    "chars": 133276,

@@ -416,7 +416,7 @@ class TestNotFinishedNamesTheDecision(unittest.TestCase):
 class TestHandbook(unittest.TestCase):
     def test_smaller_and_says_the_new_reply_shape(self):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
-        self.assertLessEqual(len(hb.encode("utf-8")), 28000)
+        self.assertLessEqual(len(hb.encode("utf-8")), 28450)  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
         for s in ("WAITED", "DEFERRED", "`state brief` shows", "is shown the first time"):
             self.assertIn(s, hb)
 

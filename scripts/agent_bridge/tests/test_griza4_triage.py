@@ -424,7 +424,7 @@ class TestSwiftOrderNotes(unittest.TestCase):
 
 
 class TestHandbookLines(unittest.TestCase):
-    """Items 15, 19 and 12: the handbook's words (its 28,000-byte limit is pinned in test_eff / test_stall2)."""
+    """Items 15, 19 and 12: the handbook's words (its 28,450-byte limit is pinned in test_eff / test_stall2)."""
 
     def test_reapers_edge_still_scores(self):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
@@ -439,7 +439,7 @@ class TestHandbookLines(unittest.TestCase):
     def test_no_roll_quiet_point_rule(self):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         self.assertIn("damage with no roll can defeat your Seeker or a carrier this round", hb)
-        self.assertLessEqual(len(hb.encode("utf-8")), 28000)
+        self.assertLessEqual(len(hb.encode("utf-8")), 28450)  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
 
 
 # the Lua rows (agent_view.lua AB.shot_rows -> AB.gains / AB.best_shots; spec/s273_view_griza4_spec.lua 7b, 11)
@@ -792,7 +792,7 @@ class TestHandbookPlansHidden(unittest.TestCase):
         self.assertIn("keep your plans to yourself", hb.split("## How to play", 1)[0])
         flat = " ".join(hb.lower().split())
         self.assertIn("never reveal your hand, your face-down bids, your mulligan or what you intend to do next", flat)
-        self.assertLessEqual(len(hb.encode("utf-8")), 28000)
+        self.assertLessEqual(len(hb.encode("utf-8")), 28450)  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts
 
 
 if __name__ == "__main__":

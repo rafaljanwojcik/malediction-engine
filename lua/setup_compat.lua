@@ -50,15 +50,15 @@ end
 ---S156 (stage 2 S-D, owner decision 7): the menu's Normal is the bot that was
 ---Hard, so this global (still called by scripts and old drivers; the menu
 ---button now calls setupVsBotHard) starts level `hard` too: no global a script
----or a player can reach starts the dropped level. The Hard button pairs an
----agent (setupVsAgent, lua/agent_link.lua).
+---or a player can reach starts the dropped level. The Hard button pairs
+---Claude through the connector (setupVsAgent, lua/agent_link.lua).
 function setupVsBot(player)
     Bot.setup_vs_bot(player, "hard")
 end
 
----S87 (M4): the Easy and Hard start buttons beside Normal (setupVsBot). The
----level is chosen here only; there is no in-game change. S156: the menu's
----Normal button calls setupVsBotHard (level key `hard`, shown "Normal").
+---S87 (M4): the start globals beside setupVsBot: setupVsBotEasy (Easy) and
+---setupVsBotHard, the menu's Normal button since S156 (level key `hard`,
+---shown "Normal"). The level is chosen here only; there is no in-game change.
 function setupVsBotEasy(player)
     Bot.setup_vs_bot(player, "easy")
 end

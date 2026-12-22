@@ -7,7 +7,7 @@ All statistics were read on 2026-12-21 from public pages of maledictionstats.app
 - **Londriel is not a pure single-faction deck in competitive play.** Her Seeker card is Conclave of the Spheres, but every tournament list I read runs a large block of Order of the Shattered Throne cards (Valcarist Priest x3 in all of them, Brighthold Custodian, Truestone Exemplar, Herald of Salvation, Ward of Valcaris, Shield of Andravos). Our DECKS.md key cards mix both too (Priest), so this is consistent, but "Conclave deck" would be an incomplete description.
 - **The standard deck's key-card list differs from what wins** (Warden's Lancer x3 and Liastrum Stride x3 appear in none of the seven tournament lists I read). See the discrepancies section.
 - The deck is a **control / ward deck, not a ranged-damage deck.** DECKS.md's tag line ("good at ranged units, boosting attacks") describes the card pool by tags; the winning lists and the publisher's overview both describe defence, counter-spells, healing and echo.
-- Our Hard-bot seat rate for Londriel (50%) is close to the site figure (52% over 286 games). No gap to explain.
+- Our scripted bot's seat rate (code key `hard`, today's Normal; `deck_profiles.md`) for Londriel (50%) is close to the site figure (52% over 286 games). No gap to explain.
 - Not in the brief but worth knowing: the stats site's own writers treated Londriel as a September flop that recovered in October (32% to 57-61%), so a "she is weak" prior from older material is out of date.
 
 ## (a) STATISTICS (source: https://www.maledictionstats.app/seekers/londriel, /decks?seeker=londriel, read 2026-12-21)
@@ -20,9 +20,9 @@ Matchups (Londriel's win rate, games). The page shows them as "best" and "worst"
 A win rate at n=20-40 carries roughly 8-11 points of standard error, so every gap in this table between 43% and 59% is within noise except as a direction: she is near 50% against everything common and the tails are small samples. Thundersteps (49 games, 51%) is the best-measured matchup.
 
 **Best and worst among Seekers in our mod, with games:**
-- BEST: Auric 59% over 22 games (next: Polinore 57% over 21). Both samples are thin; Auric is also the weakest Seeker in the Hard-bot figures (23%) and 42% on the stats site, so the direction is plausible but not firm.
+- BEST: Auric 59% over 22 games (next: Polinore 57% over 21). Both samples are thin; Auric is also the weakest Seeker in the scripted bot's figures (23%) and 42% on the stats site, so the direction is plausible but not firm.
 - WORST: In'Gor 43% over 37 games (next: Vorendal 46% over 39, Sigrith 48% over 33). Three-way tie within noise; In'Gor is the lowest and has the larger sample.
-- Context from the Hard bot: In'Gor 61% and Sigrith 71% as seat win rates are consistent with Londriel being at or below 50% against them; Vorendal at 47% is middling.
+- Context from the scripted bot's seat rates: In'Gor 61% and Sigrith 71% as seat win rates are consistent with Londriel being at or below 50% against them; Vorendal at 47% is middling.
 
 Terrain: Starcast Halls 57% (174 games); Astarian Pathways 55% (20); Noxious Fleshgardens 44% (36); Deathshroud Mire 40% (5, too few). Starcast Halls vs Fleshgardens is a 13-point gap on 174 vs 36 games, borderline.
 

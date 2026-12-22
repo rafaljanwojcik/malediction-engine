@@ -994,8 +994,8 @@ do
     end
 
     ---"Blue (Bot)" -- the label every bot chat line uses. S87: the HUD thinking
-    ---line and the Blue toggle name the level instead ("Blue (Bot, Hard) is
-    ---thinking...", "Blue: Bot (Hard)"); chat lines and the seat badge
+    ---line and the Blue toggle name the level instead ("Blue (Bot, Normal) is
+    ---thinking...", "Blue: Bot (Normal)" for level key `hard`); chat lines and the seat badge
     ---deliberately keep the bare "(Bot)".
     ---@param pk string
     ---@return string
