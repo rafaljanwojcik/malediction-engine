@@ -16,6 +16,54 @@ a charge or shift as "an action that costs up to 2 AP", charge range and shift t
 and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulings the FAQ overrode, owner calls of
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
+December 2026 FAQ, batch 1 (2026-12-23, S288; the entries whose answer is unambiguous; FAQ text in
+`docs/reference/faq_december2026.md`; spec `spec/s288_december_faq_spec.lua`). Only each entry's literal case:
+- **ANDRAVON + Frailty (p19).** "Q: If an ally you own with the Frailty 2 ability would suffer 3 damage (before
+  applying Frailty), would using Andravon's Protection trigger Divine Retribution? A: Yes. Follow-up Question: If the
+  damage is fully prevented, does the unit still suffer the extra damage from Frailty? A: No." Frailty records its
+  extra (`payload.frailty_extra`); Andravon's Protection, draining after it, prevents up to 3 of the damage before
+  Frailty and on a full prevention removes the extra too (`Legacies._andravon_figures`). Was: 3 of the 5 prevented,
+  2 dealt, no Divine Retribution.
+- **TRAMPLE THROUGH (p32).** "... do I consider the entire base of the shifting unit rather than only the traced LoS?
+  A: Yes." `Spells.trample_victims` uses Overrun's swept-base test (centre within both radii of the segment), nearest
+  first; was: centre within 0.5" of the line. The scripted bot's copy (`P.trample_passed`) now calls it.
+- **EMPOWER SPELL (p36) / WITCHCRAFT (p42).** "Q: Does this ability increase the damage dealt by spells that make a
+  unit perform an attack (such as Valorous Command)? A: No." Trial of Stone's two swings and Rebounding Throw's throw
+  carry `spell_attack` (their damage stays `source = "spell"` for its other readers); both handlers skip it. Was:
+  raised.
+- **ARK OF LAMENTATION + RUSH OF SALVATION (p52).** "Q: Does Warding Insight trigger when I play Rush of Salvation to
+  have another unit absorb damage from an attack? A: No." `rush_absorb` left `_PREVENTION_EFFECTS`.
+- **ENTRAP THE MIND + RING OF TIME (p44).** "Q: While controlling an enemy through Entrap the Mind, can I use Spell
+  Recall from a Ring of Time equipped to that enemy? A: Yes." Entrap's grant carries `entrap = true`;
+  `APSkills.grant_refusal` lets the discard-spell picker through for that grant only, and the granted loop runs the
+  action menu's own Spell Recall picker with a granted door (the pick spends the grant's 2 AP). Every other picker
+  ability, and Spell Recall in every other grant (Last Wail, Adrenaline Rush), stays refused.
+- **KNOCKBACK + SWARM (p51).** "... pushes the defender out of engagement with all other allies before dealing
+  damage, does the attacker still gain the [POW] bonus from Swarm? A: No." After the push the Swarm modifier is read
+  again and what it lost comes off the damage about to be dealt (`EffectRegistry._knockback_swarm_recheck`), with a
+  log line. Only Swarm; no other conditional POW is re-read.
+- **MYSTIC REVERBERATION + CRACKLING TRAP (p49).** "Q: If I play this spell while a unit with the Mystic
+  Reverberation ability (such as Kar-Mamok) is exhausted, can I deal damage to another unit within 6"? A: No."
+  Crackling Trap's class is "refused" (was "aoe"). Corpse Explosion, Heartstab Blast and Nature's Wrath keep "aoe":
+  the entry gives no reason that would reach them (left for the owner).
+- **TEMPEST SCEPTER + RECOIL (p50).** "Q: Does each individual ranged attack performed through Tempest Scepter
+  trigger Recoil? A: Yes." The path drain applies the bearer's Recoil after each path attack's outcome, before the
+  path unit's Counterattack / Riposte (`Templates.tempest_recoil_then`); a Recoil that defeats the bearer ends the
+  path. Trial of Stone, Rebounding Throw, Divine Retribution's attack and retaliations still trigger no Recoil.
+- **PULL + COUNTERATTACK (p52).** "Q: If an enemy with Counterattack is pulled into engagement with the attacker by
+  the attack that scored a hit against it, can that enemy retaliate through Counterattack? A: Yes." A Counterattack
+  defender out of reach at the hit, whose attacker has Pull, is offered its retaliation inside the Pull's own
+  continuation, right after the pull (`Templates.pull_may_bring_in`, `Templates.pull_counterattacks_then`;
+  `Combat.resolve_retaliation`'s resolution-time reach check decides). Order: a defender already in reach is
+  unchanged (its retaliation stays a section 14.4 trigger ordered with the Pull by initiative); the pulled one never
+  enters that choice, it always follows the Pull, so the initiative player cannot order it before the pull.
+- **Errata texts (pp4-8).** Price of Devotion (December), Disembody, Entrap the Mind, Enforce Balance and Heartstab
+  Blast now read as the errata cards in `data/card_database.json` (then `lua/cards.lua` by `scripts/gen_card_db.py`);
+  behaviour already followed them. Entrap the Mind's load-time text replacement (S121) is gone, the data carries it.
+- **Pins, no code change:** push / pull never provokes retaliation and Flying passes no obstacle when pushed or
+  pulled (p14); no item play / equip and no attachment swap in the action phase without an effect (p14); exhausting
+  through an ability is not activating, and an exhausted unit can perform a granted extra action (p11).
+
 Owner rulings:
 - **An attacker defeated before its attack's damage is dealt deals no damage, on every path.** Owner, 2026-12-23.
   July 2026 FAQ, WILL OF THE FORGE: "Follow-up Question: If this unit is attacking, since it was defeated, does it

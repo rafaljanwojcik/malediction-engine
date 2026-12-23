@@ -1509,6 +1509,45 @@ local function _create_hit_and_run_defeat_handler(effect)
     end
 end
 
+---Recoil-style self damage on `bid` (the async arm): the 4-arg apply_damage, then its defeat, then `done` once.
+---Self-inflicted; the opponent scores through the mastery rule. `done` is threaded through the defeat so a
+---Death-Throes self-kill's area damage resolves before the caller goes on.
+---@param bid string the unit that suffers it
+---@param dmg number
+---@param skill_name string|nil
+---@param done fun()
+function Templates.self_damage_then(bid, dmg, skill_name, done)
+    if not State.units[bid] then
+        done()
+        return
+    end
+    Combat.apply_damage(bid, dmg, { skill_name = skill_name }, function()
+        if State.units[bid] and Combat.check_defeat(bid) then
+            Combat.process_defeat(bid, nil, done)
+        else
+            done()
+        end
+    end)
+end
+
+---S288 (December 2026 FAQ p50, TEMPEST SCEPTER + RECOIL): "Q: Does each individual ranged attack performed through
+---Tempest Scepter trigger Recoil? A: Yes." A Tempest Scepter path attack fires no on_attack_resolved (it would
+---re-trigger the Scepter), so the bearer's Recoil ("Whenever this unit resolves an attack, it suffers 1 damage",
+---the template's `damage`) is applied here, by the path drain, after that path attack's outcome. Only the Scepter's
+---extra attacks call this: Trial of Stone, Rebounding Throw, Divine Retribution's attack and retaliations are
+---unchanged (not named by the entry).
+---@param attacker_id string the Scepter's bearer
+---@param done fun()
+function Templates.tempest_recoil_then(attacker_id, done)
+    local lvl = State.units[attacker_id] and EffectRegistry and EffectRegistry.has_skill(attacker_id, "Recoil")
+    if not lvl then
+        done()
+        return
+    end
+    local def = Templates.DEFINITIONS and Templates.DEFINITIONS["Recoil"]
+    Templates.self_damage_then(attacker_id, (def and def.damage) or 1, "Recoil", done)
+end
+
 ---Create an on-attack-resolved handler.
 ---@param effect table Effect entry
 ---@param def table Definition entry
@@ -1776,6 +1815,12 @@ local function _create_on_attack_resolved_handler(effect, def)
                 if Templates.retaliation_reaches(effect.unit_id, data.attacker_id) then
                     data.retaliators = data.retaliators or {}
                     table.insert(data.retaliators, effect.unit_id)
+                elseif Templates.pull_may_bring_in(effect, data) then
+                    -- S288 (December 2026 FAQ p52, PULL + COUNTERATTACK): out of reach at the hit, but this
+                    -- attack's Pull may bring it in: the Pull's own continuation offers the retaliation once the
+                    -- pull is made (Templates.pull_counterattacks_then; Combat.resolve_retaliation re-checks reach).
+                    data.pull_counterattackers = data.pull_counterattackers or {}
+                    table.insert(data.pull_counterattackers, effect.unit_id)
                 end
             end
         elseif def.effect == "self_damage" then
@@ -1788,16 +1833,7 @@ local function _create_on_attack_resolved_handler(effect, def)
             local bid = effect.unit_id
             if data.continuations then
                 table.insert(data.continuations, function(done)
-                    Combat.apply_damage(bid, dmg, { skill_name = effect.skill_name }, function()
-                        if State.units[bid] and Combat.check_defeat(bid) then
-                            -- self-inflicted; opponent scores via mastery rule.
-                            -- Thread done so a Death-Throes self-kill's AoE
-                            -- resolves before the attack drain advances.
-                            Combat.process_defeat(bid, nil, done)
-                        else
-                            done()
-                        end
-                    end)
+                    Templates.self_damage_then(bid, dmg, effect.skill_name, done)
                 end)
             else
                 Combat.apply_damage(bid, dmg, { skill_name = effect.skill_name })
@@ -4642,6 +4678,63 @@ local function _do_pull_prompt(effect, target_id, on_done)
     })
 end
 
+---S288 (December 2026 FAQ p52, PULL + COUNTERATTACK): "Q: If an enemy with Counterattack is pulled into engagement
+---with the attacker by the attack that scored a hit against it, can that enemy retaliate through Counterattack? A:
+---Yes." Is `effect` (a Counterattack on the DEFENDER of this on_attack_resolved fire) out of reach now but on the
+---receiving end of this very attack's Pull -- a ranged hit by a Pull bearer, the defender not defeated? Only
+---Counterattack: Riposte answers a graze, and a graze pulls nothing.
+---@param effect table the Counterattack effect entry
+---@param data table the on_attack_resolved payload
+---@return boolean
+function Templates.pull_may_bring_in(effect, data)
+    if effect.skill_name ~= "Counterattack" or data.retaliation then
+        return false
+    end
+    if data.attack_type ~= "ranged" or data.target_id ~= effect.unit_id then
+        return false
+    end
+    local rt = data.result and data.result.result_type
+    if rt ~= "hit" and rt ~= "crit_hit" then
+        return false
+    end
+    local gone = data.defender_defeated
+    if gone == nil then
+        gone = data.defeated
+    end
+    if gone then
+        return false
+    end
+    return (EffectRegistry and EffectRegistry.has_skill(data.attacker_id, "Pull")) and true or false
+end
+
+---S288: after the Pull of this attack is made (or declined), each Counterattack defender that was out of reach at
+---the hit (`data.pull_counterattackers`, Templates.pull_may_bring_in) is offered its retaliation -- the usual
+---Combat.resolve_retaliation, whose resolution-time reach check is the test: pulled into reach, it may retaliate;
+---left out of reach (a short or declined pull, a Heavy defender), nothing. `done` runs once.
+---@param data table the on_attack_resolved payload
+---@param done fun()
+function Templates.pull_counterattacks_then(data, done)
+    local ids = type(data.pull_counterattackers) == "table" and data.pull_counterattackers or {}
+    data.pull_counterattackers = nil
+    local function step(i)
+        if i > #ids or not State.units[data.attacker_id] then
+            done()
+            return
+        end
+        if not State.units[ids[i]] then
+            step(i + 1)
+            return
+        end
+        if Engagement and Engagement.update then
+            Engagement.update()
+        end
+        Combat.resolve_retaliation(ids[i], data.attacker_id, function()
+            step(i + 1)
+        end, "retaliation")
+    end
+    step(1)
+end
+
 ---Create a Pull handler: on ranged hit by bearer, prompt to pull target up to N inches.
 ---@param effect table
 ---@return function
@@ -4688,12 +4781,17 @@ local function _create_pull_handler(effect)
         -- callback (which sets the next-action pending_decision). Mirrors
         -- the Tempest Scepter pattern in legacies.lua. When fired directly
         -- (test harness without a continuations table), prompt inline.
+        -- S288: the Counterattack this pull may bring into reach answers after it (Templates.pull_counterattacks_then).
         if data.continuations then
             table.insert(data.continuations, function(done)
-                _do_pull_prompt(effect, data.target_id, done)
+                _do_pull_prompt(effect, data.target_id, function()
+                    Templates.pull_counterattacks_then(data, done)
+                end)
             end)
         else
-            _do_pull_prompt(effect, data.target_id, function() end)
+            _do_pull_prompt(effect, data.target_id, function()
+                Templates.pull_counterattacks_then(data, function() end)
+            end)
         end
     end
 end
@@ -4907,6 +5005,12 @@ local function _create_empower_damage_handler(effect)
         if payload.source ~= "spell" then
             return
         end
+        -- S288 (December 2026 FAQ p36, EMPOWER SPELL): "Does this ability increase the damage dealt by spells that
+        -- make a unit perform an attack (such as Valorous Command)? A: No." Trial of Stone's swings and Rebounding
+        -- Throw's throw are attacks the spell makes a unit perform (Combat.apply_damage `spell_attack`).
+        if payload.spell_attack then
+            return
+        end
         if not State.current_activation or State.current_activation.unit_id ~= effect.unit_id then
             return
         end
@@ -4952,6 +5056,10 @@ end
 local function _create_witchcraft_handler(effect)
     return function(payload)
         if payload.source ~= "spell" then
+            return
+        end
+        -- S288 (December 2026 FAQ p42, WITCHCRAFT): no extra damage on an attack a spell makes a unit perform.
+        if payload.spell_attack then
             return
         end
         if not State.current_activation or State.current_activation.unit_id ~= effect.unit_id then

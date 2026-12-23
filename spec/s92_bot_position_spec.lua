@@ -1312,8 +1312,11 @@ describe("S92 fix round -- Trample Through (W13, W3), fallbacks (W11), counters"
     end)
 
     -- The bot's pass-over prediction against the resolver's real damage, a
-    -- bystander 0.45 and 0.62 inches off the line (the resolver's margin: 0.5).
-    for _, off in ipairs({ 0.45, 0.62 }) do
+    -- bystander 1.2 and 1.7 inches off the line. AMENDED S288 (December 2026
+    -- FAQ p32, TRAMPLE THROUGH: the whole base of the shifting unit counts):
+    -- the resolver's test is the swept base (both 0.75in radii: 1.5in), no
+    -- longer a 0.5in centre margin, so the offsets moved from 0.45 / 0.62.
+    for _, off in ipairs({ 1.2, 1.7 }) do
         it("the trample prediction is the resolver's (bystander " .. off .. " off the line)", function()
             card_unit("me", "player2", { 0, 1, 0 }, RAIDER)
             card_unit("foe", "player1", { 4, 1, 0 }, RAIDER, 3)
@@ -1330,7 +1333,7 @@ describe("S92 fix round -- Trample Through (W13, W3), fallbacks (W11), counters"
                 return State.current_activation.spell_played
             end)
             assert.are.equal(predicted, State.units.by.health < 12, "prediction vs resolver")
-            assert.are.equal(off < 0.5, predicted)
+            assert.are.equal(off < 1.5, predicted)
         end)
     end
 

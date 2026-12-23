@@ -3851,6 +3851,12 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
             if not P._skill_needs_target(skill_def) then
                 return true
             end
+            -- S288: Spell Recall in an Entrap the Mind grant (grant_refusal let it through): its targets are a
+            -- spell and a discard owner (plus the recalled spell's own answers), not units; the resolver checks
+            -- them (the card in that discard, its rank, not reaction-only), as on the action menu's door.
+            if skill_def.target_filter == "discard_spell" then
+                return true
+            end
             if not (P._get_valid_skill_targets and P._skill_answer_refusal) then
                 callback({ valid = false, reason = skill_label .. ": target check unavailable" })
                 return false

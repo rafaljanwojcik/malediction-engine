@@ -1271,6 +1271,8 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             return
         end
         -- The amount carries the skill's extra damage; the result keeps its own.
+        -- S288: `amount` is read back from the pre-damage event (Knockback + Swarm: a push out of engagement
+        -- takes Swarm's +POW off).
         Actions.apply_attack_damage(attacker_id, target_id, absorber_id, { damage = amount }, {
             source = "attack",
             source_unit_id = attacker_id,
@@ -1284,7 +1286,7 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
     -- Knockback ("whenever this unit scores a hit, it may push the defender"),
     -- which a skill attack's hit never offered before.
     if Actions and Actions.fire_pre_damage then
-        Actions.fire_pre_damage({
+        local pre = {
             attacker_id = attacker_id,
             target_id = target_id,
             -- S261: the attack's type (Combat.resolve_attack's result has no `attack_type`: this was always nil)
@@ -1294,7 +1296,11 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             -- are added to `amount`, not to result.damage): Knockback's prompt reads it as its pending damage
             damage = amount,
             continuations = {},
-        }, apply)
+        }
+        Actions.fire_pre_damage(pre, function()
+            amount = tonumber(pre.damage) or amount
+            apply()
+        end)
     else
         apply()
     end
@@ -5085,7 +5091,12 @@ function APSkills.grant_refusal(def, ap_budget, grant)
     if (def.ap_cost or 0) > (ap_budget or 0) then
         return "over budget"
     end
-    if def.target_filter ~= nil and _GRANT_EXOTIC_TARGET[def.target_filter] then
+    -- S288 (December 2026 FAQ p44, ENTRAP THE MIND + RING OF TIME): "Q: While controlling an enemy through Entrap
+    -- the Mind, can I use Spell Recall from a Ring of Time equipped to that enemy? A: Yes." An Entrap grant
+    -- (`grant.entrap`) runs the discard-spell picker (Phases._run_granted_ap_action); every other picker, and the
+    -- discard-spell picker in every other grant, stays out.
+    local entrap_recall = type(grant) == "table" and grant.entrap == true and def.target_filter == "discard_spell"
+    if def.target_filter ~= nil and _GRANT_EXOTIC_TARGET[def.target_filter] and not entrap_recall then
         return "needs a picker, not available inside a granted action"
     end
     -- S76 Q1 (ruling GR-a): a multi-slot walk (Fervor, Soul Tithe) is a

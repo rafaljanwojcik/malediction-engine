@@ -1925,6 +1925,9 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
             source = context.source,
             source_unit_id = context.source_unit_id,
             source_context = context.source_context,
+            -- S288: an attack a spell makes a unit perform (Trial of Stone, Rebounding Throw): Empower Spell and
+            -- Witchcraft add nothing to it (December 2026 FAQ p36 / p42).
+            spell_attack = context.spell_attack == true or nil,
             continuations = async_ok and {} or nil,
             relentless = relentless or nil, -- S198
             -- the unit whose Relentless it is, for Combat.relentless_lost (owner's ruling 2026-12-10)

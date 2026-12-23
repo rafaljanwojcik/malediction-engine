@@ -868,9 +868,11 @@ describe("S168 agent bridge round 17 (Lua view facts)", function()
         end
         assert.truthy(over, AV.json(opts))
         assert.truthy(over.text:find("passes over: " .. AV.code("S") .. " 3", 1, true), AV.json(over))
-        -- no legal point past it: said
+        -- no legal point past it: said. AMENDED S288 (December 2026 FAQ p32, TRAMPLE THROUGH: the whole base of the
+        -- shifting unit counts): a point more than 2in off the line still sweeps S's base (radii 0.75 + 0.75), so
+        -- the legal points are now kept more than 4in off it (was 2in, under the old 0.5in centre-line test).
         d.context.check = function(p)
-            return math.abs(p[3]) > 2
+            return math.abs(p[3]) > 4
         end
         opts = AV.options({ pk = "player1", kind = "decision", decision = d })
         assert.truthy(opts[1].text and opts[1].text:find("NO legal point within its SPD", 1, true), AV.json(opts[1]))

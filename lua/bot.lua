@@ -19508,28 +19508,15 @@ do
     end
 
     ---The units Trample Through's resolver would trample on the line
-    ---origin -> dest: centre within 0.5" (TTS) of the segment, projection
-    ---0..1 -- effects/spells.lua _resolvers.trample_through, read for read.
+    ---origin -> dest: the resolver's own enumeration (Spells.trample_victims).
+    ---S288 (December 2026 FAQ p32): the whole base of the shifting ally counts,
+    ---so the bot reads the engine's swept-base test instead of keeping its own
+    ---copy of the old centre-line one (a rule change: the bot's count follows).
     function P.trample_passed(ally_id, origin, dest)
-        local ox, _, oz = _xz(origin)
-        local tx, _, tz = _xz(dest)
-        local dx, dz = tx - ox, tz - oz
-        local len = math.sqrt(dx * dx + dz * dz)
         local out = {}
-        if len <= 0.001 then
-            return out
-        end
-        local margin = Movement.to_tts(0.5)
-        for id, u in pairs(State.units) do
-            if id ~= ally_id and u.position then
-                local ux, _, uz = _xz(u.position)
-                local t = ((ux - ox) * dx + (uz - oz) * dz) / (len * len)
-                if t >= 0 and t <= 1 then
-                    local px, pz = ux - (ox + t * dx), uz - (oz + t * dz)
-                    if math.sqrt(px * px + pz * pz) <= margin then
-                        table.insert(out, id)
-                    end
-                end
+        if Spells and Spells.trample_victims then
+            for _, id in ipairs(Spells.trample_victims(ally_id, origin, dest)) do
+                table.insert(out, id)
             end
         end
         table.sort(out)

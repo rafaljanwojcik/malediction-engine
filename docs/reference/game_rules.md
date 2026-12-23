@@ -36,7 +36,7 @@ Create effects that can override core rules. Have cost, rank, faction sigils, an
 
 ### 2.4 Attachment Cards
 Equipped by units. A unit gains all abilities/effects from its equipped attachments. Two subtypes:
-- **Items**: Played from hand during Deploy phase. Cost echo.
+- **Items**: Played from hand during Deploy phase. Cost echo. Not in the action phase, not even on a unit deployed then, and no attachment swap in the action phase, unless an effect allows it (December 2026 FAQ p14, DEPLOY: "A: No, unless an effect allows you to do so."). Pinned: spec/s288_december_faq_spec.lua D1-D2.
 - **Relics**: Special game objectives. NOT in player decks. Come from the shared 15-card Relic deck. Have no cost or rank.
 
 **Attachment limits per unit**: maximum 1 Item + 1 Relic.
@@ -199,6 +199,7 @@ Examples: SPD "–" → cannot move; RNG "–" → cannot make ranged attacks ev
 - One **Channel spell** may be played per activation (does not cost AP). Can be played before first action, between actions, or after last action — but NOT during an action's resolution and NOT before "whenever you activate this unit" triggers resolve. (FAQ)
 - When finished, declare end of activation. Unspent AP is lost.
 - Exhausted units refresh during the next Refresh phase.
+- Exhausting a unit through an ability or effect (Distract, Catalyst, Overwatch, Unleash) is not activating it, and an exhausted unit can perform an extra action a spell or ability grants (December 2026 FAQ p11, ACTIVATION). Pinned: spec/s288_december_faq_spec.lua X1-X2.
 
 **FAQ**: You cannot play a Channel spell before selecting which unit activates. You cannot exhaust an already exhausted unit.
 
@@ -547,8 +548,8 @@ If triggered abilities/effects occur simultaneously:
 
 ### 14.5 Forced Movement
 Effects that force a unit to move:
-- Do NOT provoke retaliation.
-- Still respect obstacles.
+- Do NOT provoke retaliation (December 2026 FAQ p14, FORCED MOVEMENT: "Does pushing or pulling a unit provoke retaliation from enemies engaged with that unit? A: No.").
+- Still respect obstacles; Flying does not let a pushed or pulled unit pass over them (December 2026 FAQ p14 / FLYING p36: "A: No."). Pinned: spec/s288_december_faq_spec.lua F1-F3.
 
 **Push/Pull**: Traced along a straight line through both units' centers. If the pushed/pulled unit contacts any obstacle → movement stops immediately.
 
@@ -570,12 +571,12 @@ These are common abilities with critical FAQ-confirmed rulings:
 - **Battle Cry**: Free attack granted cannot be an ability-attack (like Wild Strike). Must be a standard attack.
 - **Cleave**: Free melee attack on defeating an enemy must happen **immediately** — not deferred.
 - **Clumsy**: Cannot equip attachments by any means (including spells). Still contests husks.
-- **Counterattack**: Retaliation on being hit. Does NOT trigger if the unit is defeated by the hit. DOES trigger if damage was prevented/absorbed. Hit by a ranged attack → cannot retaliate against a different enemy (FAQ p26). Retaliation is a melee attack (July 2026, RB p13 / p27): the attacker must be within the defender's melee reach (1", Reach N → N") and in LoE; the January "ranged defender uses its rng" clause has no July source.
+- **Counterattack**: Retaliation on being hit. Does NOT trigger if the unit is defeated by the hit. DOES trigger if damage was prevented/absorbed. A defender pulled into engagement by the attack that hit it may retaliate (December 2026 FAQ p52, PULL + COUNTERATTACK: "A: Yes."). Engine (S288): out of reach at the hit, it is offered its retaliation right after that attack's Pull, inside the Pull's trigger (resolution-time reach check: a short or declined pull gives nothing); a defender already in reach is unchanged (a section 14.4 trigger ordered with the Pull). Hit by a ranged attack → cannot retaliate against a different enemy (FAQ p26). Retaliation is a melee attack (July 2026, RB p13 / p27): the attacker must be within the defender's melee reach (1", Reach N → N") and in LoE; the January "ranged defender uses its rng" clause has no July source.
 - **Flying**: Can move over obstacles and other models. Still needs LoS for charges. Cannot end charge behind the target by flying over them. CAN fly over other enemies during a charge.
 - **Hit and Run**: Free move on defeating an enemy. Triggers even outside own activation. Triggers from passive abilities (like Dire). Engine (S130): offered at once after an attack's defeat, one move per defeat, between Onslaught attacks (FAQ p34); not yet from a non-attack defeat (Dire) nor ordered against Cleave.
 - **Spirit Master** (July 2026 FAQ p31): the attacking Spirit gains the abilities granted by the MASTER's attachments ("A: Yes"), not those of its own attachments ("A: No"); a Counterattack / Riposte retaliates against the Spirit; Power +1 counts once (FAQ p32).
 - **Barter** (card text; July 2026 FAQ p16): returning an item is the caster's choice -- any non-relic item the caster owns in play, of the same rank or higher; only if one is returned is the revealed item equipped (free) to an owned ally; if none is returned the revealed item is reshuffled into the deck. (S31's automatic swap is overridden, S130.)
-- **Knockback**: Push triggers BEFORE damage is dealt.
+- **Knockback**: Push triggers BEFORE damage is dealt. A push that takes the defender out of engagement with the attacker's other allies before the damage loses Swarm's POW bonus (December 2026 FAQ p51, KNOCKBACK + SWARM: "A: No."; engine S288: only Swarm is read again after the push).
 - **Necromancy**: NOT a reinforcement deployment. Can deploy near an engaged unit. Cannot equip attachments to the deployed unit.
 - **Onslaught**: 3 melee attacks. Can target same or different enemies. Can interleave with Hit and Run moves.
 - **Persist**: Exhaust to survive lethal damage. Cannot exhaust an already exhausted unit. Does NOT work against non-damage defeat effects.
@@ -595,6 +596,13 @@ These are common abilities with critical FAQ-confirmed rulings:
 - **Spell Immunity + Brewing Fate / Disembody** (July 2026 FAQ): "Can Brewing Fate modify an attack performed by a unit with Spell Immunity? A: No, unless the unit with Spell Immunity allows it." / "If an enemy with the Spell Immunity ability scores a hit against an ally, can I play the Disembody spell to make that hit become a graze? A: No, unless the unit with Spell Immunity allows it." Engine (S133): the attacker of these three swifts is asked through the `spell_immunity` prompt. Owner ruling (2026-12-16): an immune attacker is asked even when its own seat plays Brewing Fate or Fortune's Favor on its roll; Warana and Break the Striga ask an immune defender about their extra damage, as Rites of Might does.
 - **Spell Immunity + Corpse Explosion**: If the chosen unit ignores the spell, neither the AoE damage nor the defeat occurs. If it accepts the spell, it cannot selectively ignore just the defeat.
 - **Shifting Winds + Tempest Scepter**: LoS for Tempest Scepter's chain effect is traced from the ORIGINAL target (before redirect), not from the new target.
+- **Tempest Scepter + Recoil** (December 2026 FAQ p50): "Does each individual ranged attack performed through Tempest Scepter trigger Recoil? A: Yes." Engine (S288): each path attack applies the bearer's Recoil after its outcome, before the path unit's Counterattack / Riposte answer. Only the Scepter's extra attacks: Trial of Stone, Rebounding Throw, Divine Retribution's attack and retaliations do not trigger Recoil.
+- **Trample Through** (December 2026 FAQ p32): the units passed over are found with the whole base of the shifting ally ("A: Yes"): every unit whose base its base crosses (Overrun's swept-base test), nearest first.
+- **Empower Spell / Witchcraft** (December 2026 FAQ p36 / p42): no extra damage on spells that make a unit perform an attack (Valorous Command; in the engine also Trial of Stone's two swings and Rebounding Throw's throw), nor on spells that increase an attack's damage (Rites of Might).
+- **Andravon's Protection + Frailty** (December 2026 FAQ p19): the prevention is judged on the damage before Frailty; when it prevents all of it, Frailty adds nothing and Divine Retribution triggers (3 damage, Frailty 2: all prevented). 5 damage with Frailty 2: 3 prevented, the 2 left take Frailty's 2.
+- **Ark of Lamentation + Rush of Salvation** (December 2026 FAQ p52): Warding Insight does NOT trigger from Rush of Salvation's absorb.
+- **Entrap the Mind + Ring of Time** (December 2026 FAQ p44): Spell Recall from the controlled enemy's Ring of Time may be used within Entrap's 2 AP (engine S288: the only picker ability a grant offers, and only Entrap's grant).
+- **Mystic Reverberation + Crackling Trap** (December 2026 FAQ p49): an exhausted Kar-Mamok struck by Crackling Trap cannot repeat it on another unit. Engine (S288): Crackling Trap only; Corpse Explosion, Heartstab Blast and Nature's Wrath still reverberate (not named by the entry).
 - **Protection + Persist**: Cannot absorb more damage than current health. Persist does not extend absorption capacity.
 - **Protection + Resistance**: If absorber has Resistance, it reduces absorbed damage. If original target has Resistance, that does NOT reduce the absorbed amount.
 

@@ -4694,6 +4694,11 @@ Spells._effect_builders["apply_frailty"] = function(rec)
             return
         end
         payload.amount = payload.amount + d.frailty_level
+        -- S288 (December 2026 FAQ p19, ANDRAVON): the extra is recorded, so a prevention that drains after this
+        -- pipeline (Andravon's Protection's continuation) judges the damage "before applying Frailty" and, when it
+        -- prevents all of it, takes the extra away too ("If the damage is fully prevented, does the unit still
+        -- suffer the extra damage from Frailty? A: No.").
+        payload.frailty_extra = (payload.frailty_extra or 0) + d.frailty_level
     end, {
         source_id = rec.sid,
         priority = 4, -- after prevention, before floor
@@ -5509,9 +5514,22 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
     -- S284: `attack_swing` -- each swing is an attack, so a swinger defeated
     -- before its damage is dealt deals none (Combat.attacker_fallen).
-    local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id, attack_swing = true }
-    local defender_ctx =
-        { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id, attack_swing = true }
+    -- S288: `spell_attack` -- an attack the spell makes a unit perform, not the spell's own damage (December 2026
+    -- FAQ p36 EMPOWER SPELL / p42 WITCHCRAFT: no extra damage on it).
+    local ally_ctx = {
+        source = _spell_ctx.source,
+        tally = ally_tally,
+        source_unit_id = ally_id,
+        attack_swing = true,
+        spell_attack = true,
+    }
+    local defender_ctx = {
+        source = _spell_ctx.source,
+        tally = defender_tally,
+        source_unit_id = defender_id,
+        attack_swing = true,
+        spell_attack = true,
+    }
     -- The two swings' results (nil for a swing that never rolled).
     local result1 = nil
     local result2 = nil
@@ -5836,10 +5854,12 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
             -- REBOUNDING THROW: "can I destroy the item with the Caldera's Fist
             -- ability? A: Yes."). Still `source = "spell"`: no other reader of
             -- attack damage changes.
+            -- S288: `spell_attack` (December 2026 FAQ p36 EMPOWER SPELL / p42 WITCHCRAFT), as Trial of Stone's swings.
             local throw_ctx = {
                 source = _spell_ctx.source,
                 source_unit_id = ally_id,
                 source_context = { rebounding_throw = true, attack = result, attack_type = "ranged" },
+                spell_attack = true,
             }
             _spell_attack_damage(
                 ally_id,
@@ -6054,39 +6074,47 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
     return true
 end
 
----S166 G2 (review13c): the units Trample Through's shift from `origin` to `dest` passes over -- every unit but the
----ally whose centre projects onto the segment within half an inch of the line (the resolver's own enumeration, in
----the State.units pairs order the damage sequence uses). Pure: no state is read but positions.
+---S166 G2 (review13c): the units Trample Through's shift from `origin` to `dest` passes over (the resolver's own
+---enumeration). S288 (December 2026 FAQ p32, TRAMPLE THROUGH: "When determining which units are passed over during
+---the shift granted by Trample Through, do I consider the entire base of the shifting unit rather than only the
+---traced LoS? A: Yes."): every unit but the ally whose base the shifting ally's base crosses on the way -- its centre
+---closer to the origin-destination segment than the two radii added (Overrun's swept-base test, skills.lua
+---_overrun_passed) -- nearest along the path first. Before S288 only a centre within half an inch of the line
+---counted. Pure: no state is read but positions and base radii.
 ---@param ally_id string
 ---@param origin table position
 ---@param dest table position
 ---@return string[]
 function Spells.trample_victims(ally_id, origin, dest)
-    -- Find units on the line between origin and dest (perpendicular distance <= margin)
     local ox, oz = origin[1] or origin.x, origin[3] or origin.z
     local dx_val, dz_val = (dest[1] or dest.x) - ox, (dest[3] or dest.z) - oz
     local line_len = math.sqrt(dx_val * dx_val + dz_val * dz_val)
 
-    local trampled = {}
+    local found = {}
     if line_len > 0.001 then
-        local margin = Movement.to_tts(0.5) -- half base width margin
+        local a = { ox, 0, oz }
+        local b = { ox + dx_val, 0, oz + dz_val }
+        local radius = Movement.base_radius_of(ally_id)
         for uid, u in pairs(State.units) do
-            if uid ~= ally_id then
-                local ux, uz = u.position[1] or u.position.x, u.position[3] or u.position.z
-                -- Project unit onto line, check perpendicular distance
-                local t = ((ux - ox) * dx_val + (uz - oz) * dz_val) / (line_len * line_len)
-                if t >= 0 and t <= 1 then
-                    local proj_x = ox + t * dx_val
-                    local proj_z = oz + t * dz_val
-                    local perp_dx = ux - proj_x
-                    local perp_dz = uz - proj_z
-                    local perp_dist = math.sqrt(perp_dx * perp_dx + perp_dz * perp_dz)
-                    if perp_dist <= margin then
-                        table.insert(trampled, uid)
-                    end
+            if uid ~= ally_id and u.position then
+                local reach = radius + Movement.base_radius_of(u) - 0.001
+                if Movement.segment_point_distance_inches(a, b, u.position) < reach then
+                    local ux, uz = u.position[1] or u.position.x, u.position[3] or u.position.z
+                    local t = ((ux - ox) * dx_val + (uz - oz) * dz_val) / (line_len * line_len)
+                    table.insert(found, { id = uid, along = t })
                 end
             end
         end
+    end
+    table.sort(found, function(p, q)
+        if p.along ~= q.along then
+            return p.along < q.along
+        end
+        return p.id < q.id
+    end)
+    local trampled = {}
+    for i, p in ipairs(found) do
+        trampled[i] = p.id
     end
     return trampled
 end
@@ -12603,13 +12631,16 @@ end
 
 ---Push a freshly claimed standee's activation tint into line with the engine.
 ---
----A spell summon enters play exhausted by default (`_deploy_unit` sets
----`exhausted = opts.exhausted ~= false`), and every other exhaust path pairs
----that flag with HudCompat.set_activated — Actions.begin_activation does it,
----Combat.process_defeat clears it. Without this the raised model renders READY
----while the engine holds exhausted = true: the player clicks it to activate,
----is refused, and nothing on the table explains why. It self-corrects only at
----the end-of-round refresh.
+---A spell summon enters play REFRESHED unless something says otherwise
+---(`_deploy_unit` sets `exhausted = (opts.exhausted == true) or
+---Bridge.deploys_exhausted(card_name)`: a card that says "exhausted", such as
+---Mind Harvest, or a unit printed Drained; December 2026 FAQ p14, DEPLOY:
+---units deployed by abilities or spells enter refreshed unless specified).
+---Every other exhaust path pairs the flag with HudCompat.set_activated —
+---Actions.begin_activation does it, Combat.process_defeat clears it. Without
+---this an exhausted summon's raised model renders READY while the engine holds
+---exhausted = true: the player clicks it to activate, is refused, and nothing
+---on the table explains why. It self-corrects only at the end-of-round refresh.
 ---
 ---Twin of the identically-named file-local in skills.lua. It is a TABLE
 ---function here on purpose: the build concatenates every module into one

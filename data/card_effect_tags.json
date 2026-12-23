@@ -603,7 +603,7 @@
     "free_move"
    ],
    "why": {
-    "defence_buff": "treat that hit as a graze",
+    "defence_buff": "that hit becomes a graze",
     "free_move": "that ally may perform a move without provoking retaliation"
    }
   },
@@ -692,7 +692,7 @@
     "card_advantage"
    ],
    "why": {
-    "card_advantage": "An opponent must discard one card at a time"
+    "card_advantage": "An opponent that has more cards in hand than you must discard one card at a time"
    }
   },
   "Entrap the Mind": {
@@ -915,7 +915,7 @@
    ],
    "why": {
     "damage_direct": "Deal 3 damage",
-    "damage_area": "all units nearby that ally",
+    "damage_area": "all other units nearby that ally",
     "reposition_enemy": "Push damaged units 2 inches away from it"
    }
   },

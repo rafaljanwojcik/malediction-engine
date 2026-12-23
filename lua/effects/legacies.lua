@@ -2356,7 +2356,8 @@ local _PREVENTION_EFFECTS = {
     resonant_guard = true,
     floor_health = true,
     redirect_ranged = true,
-    rush_absorb = true,
+    -- S288: NOT rush_absorb. December 2026 FAQ p52, ARK OF LAMENTATION + RUSH OF SALVATION: "Q: Does Warding Insight
+    -- trigger when I play Rush of Salvation to have another unit absorb damage from an attack? A: No."
     price_of_devotion = true,
     -- S224 fix round (F1): Expropriate cancels the spell it answers -- only "if you do" (a card banished): its
     -- resolver marks the window's context, read by the handler below
@@ -2586,6 +2587,29 @@ end
 --    min(3, amount). A 1/2/3 sub-pick would need a second decision type for
 --    a choice that is only ever relevant when the player wants to leave an
 --    ally on low HP on purpose.
+---S288 (December 2026 FAQ p19, ANDRAVON): "Q: If an ally you own with the Frailty 2 ability would suffer 3 damage
+---(before applying Frailty), would using Andravon's Protection trigger Divine Retribution? A: Yes. Follow-up
+---Question: If the damage is fully prevented, does the unit still suffer the extra damage from Frailty? A: No."
+---Frailty adds its extra in the synchronous pipeline (priority 4) and records it as `payload.frailty_extra`; this
+---prevention drains afterwards, so it judges the damage before Frailty: up to 3 of that, and a full prevention
+---takes Frailty's extra away with it (nothing dealt, so Divine Retribution's full-prevention test holds).
+---@param payload table the on_damage_about_to_be_dealt payload
+---@return number base the damage before Frailty
+---@return number prevented what Andravon's Protection prevents (up to 3 of `base`)
+---@return number removed what the discard takes off the payload (the Frailty extra too on a full prevention)
+---@return number extra Frailty's extra on this damage
+function Legacies._andravon_figures(payload)
+    local now = math.max(0, tonumber(payload.amount) or 0)
+    local extra = math.max(0, math.min(now, tonumber(payload.frailty_extra) or 0))
+    local base = now - extra
+    local prevented = math.min(3, base)
+    local removed = prevented
+    if prevented >= base then
+        removed = now
+    end
+    return base, prevented, removed, extra
+end
+
 function Legacies._register_andravons_protection(player_key)
     Events.on("on_damage_about_to_be_dealt", function(payload)
         if not payload.continuations then
@@ -2687,7 +2711,8 @@ function Legacies._register_andravons_protection(player_key)
                 context = {
                     target_id = payload.target_id,
                     damage = payload.amount,
-                    prevent = math.min(3, payload.amount),
+                    -- S288: what the discard takes off (Frailty's extra too on a full prevention)
+                    prevent = select(3, Legacies._andravon_figures(payload)),
                     -- Live alias of the hand, so the card-pick panel renders
                     -- what the player actually holds at click time without
                     -- the UI having to reach back into State.
@@ -2704,7 +2729,7 @@ function Legacies._register_andravons_protection(player_key)
                         return false
                     end
                     entry.context.damage = payload.amount
-                    entry.context.prevent = math.min(3, payload.amount)
+                    entry.context.prevent = select(3, Legacies._andravon_figures(payload))
                     entry.context.hand = fresh
                     if not waiting_told then
                         waiting_told = true
@@ -2722,9 +2747,14 @@ function Legacies._register_andravons_protection(player_key)
                             -- Recomputed rather than reusing the value shown:
                             -- the prompt and the answer are separated by a
                             -- real player click.
-                            local before = payload.amount
-                            local prevented = math.min(3, before)
-                            payload.amount = math.max(0, before - prevented)
+                            -- S288: judged on the damage before Frailty (Legacies._andravon_figures).
+                            local before, prevented, removed, extra = Legacies._andravon_figures(payload)
+                            payload.amount = math.max(0, (tonumber(payload.amount) or 0) - removed)
+                            local frailty_note = ""
+                            if extra > 0 then
+                                frailty_note = (payload.amount <= 0) and " (fully prevented: Frailty adds no damage)"
+                                    or (" (Frailty adds " .. tostring(extra) .. ")")
+                            end
                             if rawget(_G, "Cues") and Cues.legacy_used then
                                 pcall(Cues.legacy_used, player_key, "Andravon's Protection")
                             end -- S264
@@ -2736,7 +2766,8 @@ function Legacies._register_andravons_protection(player_key)
                                     "Andravon's Protection prevented "
                                         .. tostring(prevented)
                                         .. " of "
-                                        .. tostring(before),
+                                        .. tostring(before)
+                                        .. frailty_note,
                                     { r = 0.75, g = 0.85, b = 1 }
                                 )
                             end
@@ -2750,6 +2781,7 @@ function Legacies._register_andravons_protection(player_key)
                                         .. tostring(before)
                                         .. " damage to "
                                         .. GameLog.unit_name(payload.target_id)
+                                        .. frailty_note
                                 )
                             end
                             -- S42 Task B (B1): physical mirror. Phases._discard_from_hand
@@ -7581,14 +7613,25 @@ function Legacies._register_tempest_scepter(player_key)
                                         -- Counterattack / Riposte answers this attack (an
                                         -- enemy within its melee reach), before the next path
                                         -- attack rolls.
-                                        local function outcome_then_next()
-                                            Combat.fire_attack_outcome(attacker_id, tid, "ranged", result, false)
+                                        local function answer_then_next()
                                             if Templates and Templates.answer_card_attack then
                                                 Templates.answer_card_attack(attacker_id, tid, result, function()
                                                     resolve_next(index + 1)
                                                 end)
                                             else
                                                 resolve_next(index + 1)
+                                            end
+                                        end
+                                        local function outcome_then_next()
+                                            Combat.fire_attack_outcome(attacker_id, tid, "ranged", result, false)
+                                            -- S288 (December 2026 FAQ p50, TEMPEST SCEPTER + RECOIL): each path
+                                            -- attack triggers the bearer's Recoil, after its outcome and before the
+                                            -- path unit's Counterattack / Riposte answer. A Recoil that defeats the
+                                            -- bearer ends the path (resolve_next's "attacker gone" skip).
+                                            if Templates and Templates.tempest_recoil_then then
+                                                Templates.tempest_recoil_then(attacker_id, answer_then_next)
+                                            else
+                                                answer_then_next()
                                             end
                                         end
                                         if State.units[tid] and Combat.check_defeat(tid) then
@@ -8073,25 +8116,17 @@ function Legacies._last_wail_run(player_key, spirit_id, card_name)
 end
 Legacies._handlers["Last Wail"] = Legacies._register_last_wail
 
--- S121: THE JULY 2026 ERRATUM TEXT. lua/cards.lua is generated from
--- data/card_database.json (which still carries the pre-erratum text below), so
--- the printed text is replaced here, at load. July 2026 FAQ p5 Errata ENTRAP
--- THE MIND: "Clarified that the spell does not create a separate activation."
--- and the errata card image; the FAQ says (p3) "Any card or effect stated in
--- the errata replaces all previous versions of their corresponding
--- cards/abilities/effects/rules."
+-- S121: THE JULY 2026 ERRATUM TEXT (July 2026 FAQ p5 Errata ENTRAP THE MIND:
+-- "Clarified that the spell does not create a separate activation.", carried in
+-- December). Until S288 data/card_database.json held the pre-erratum text and
+-- this file replaced CARD_DB's at load; since S288 the data itself carries the
+-- erratum (lua/cards.lua is generated from it), so nothing is replaced here and
+-- the constant only names the text (spec/s121_july_rules_spec.lua).
 Legacies.ENTRAP_THE_MIND_ERRATUM_TEXT = "Choose a non-Seeker enemy to control. You may have that unit use up to "
-    .. "2AP to perform actions or use its abilities as if it were its own activation and it is an ally while "
+    .. "2 AP to perform actions or use its abilities as if it were its own activation and it is an ally while "
     .. "using its actions and abilities. Then, return that unit to its owner's control."
-if CARD_DB and CARD_DB["Entrap the Mind"] then
-    CARD_DB["Entrap the Mind"].ability_text = Legacies.ENTRAP_THE_MIND_ERRATUM_TEXT
-end
 
--- 23. Entrap the Mind: "Pause the current activation and choose a non-Seeker
---     enemy to control. It can use up to 2 AP to perform actions or use its
---     abilities as if it were its own activation. Treat it as an ally while
---     using its actions and abilities. To resume the current activation,
---     return it to its owner's control." Channel spell; resolver dispatched
+-- 23. Entrap the Mind (errata text above). Channel spell; resolver dispatched
 --     from Spells._resolvers["entrap_the_mind"] (spells.lua:2581).
 --
 --     S24 Stage 8 -- REBUILT ONTO THE SHARED GRANTED-AP MACHINERY. The old
@@ -8243,6 +8278,9 @@ function Legacies.resolve_entrap_the_mind(player_key, target_id, on_done)
         ap_balance = true,
         allow_charge = true,
         allow_shift = true,
+        -- S288 (December 2026 FAQ p44, ENTRAP THE MIND + RING OF TIME): Spell Recall from the controlled enemy's
+        -- Ring of Time may be used within the 2 AP (APSkills.grant_refusal reads this flag).
+        entrap = true,
     }
 
     target.owner = player_key

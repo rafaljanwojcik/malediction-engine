@@ -6073,7 +6073,16 @@ end
 ---@param uid string
 ---@param skill_name string
 ---@param _def table Skill definition (unused; kept for signature parity)
-function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
+function Phases._prompt_skill_discard_spell(uid, skill_name, _def, door)
+    -- S288: `door` (optional) -- the granted-AP door (Entrap the Mind + Ring of Time, December 2026 FAQ p44):
+    -- `door.on_pick(targets)` instead of Phases._action_skill, `door.on_cancel()` instead of the action menu.
+    local function back()
+        if door then
+            door.on_cancel()
+        else
+            Phases._prompt_action()
+        end
+    end
     local unit = State.units[uid]
     local owner = unit and unit.owner or State.active_player
     local valid_spells = _valid_discard_spells(owner)
@@ -6082,7 +6091,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
         if printToAll then
             printToAll("No recallable spells in discard for " .. skill_name .. ".", REFUSAL_AMBER)
         end
-        Phases._prompt_action()
+        back()
         return
     end
 
@@ -6105,7 +6114,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                 if choice == "cancel" or not choice or (type(choice) == "table" and choice.choice == "cancel") then
                     Phases._action_mode = nil
                     Phases._pending_discard_spell_skill = nil
-                    Phases._prompt_action()
+                    back()
                     return
                 end
                 if type(choice) == "table" and choice.choice then
@@ -6151,7 +6160,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                         end
                         Phases._action_mode = nil
                         Phases._pending_discard_spell_skill = nil
-                        Phases._prompt_action()
+                        back()
                         return
                     end
                     if entry.has_target then
@@ -6159,7 +6168,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                         -- state stays set; _prompt_recall_spell_target takes
                         -- ownership and clears them when the target picker
                         -- resolves (or cancels).
-                        Phases._prompt_recall_spell_target(uid, skill_name, spell_name, entry.from_player)
+                        Phases._prompt_recall_spell_target(uid, skill_name, spell_name, entry.from_player, door)
                         return
                     end
                     -- No-target spell. Clear mode then resolve. Targets
@@ -6168,12 +6177,16 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                     -- the spell from the bearer's perspective.
                     Phases._action_mode = nil
                     Phases._pending_discard_spell_skill = nil
-                    Phases._action_skill(uid, skill_name, { spell_name, entry.from_player })
+                    if door then
+                        door.on_pick({ spell_name, entry.from_player })
+                    else
+                        Phases._action_skill(uid, skill_name, { spell_name, entry.from_player })
+                    end
                     return
                 end
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
             end,
         })
     end
@@ -6203,7 +6216,22 @@ end
 ---@param skill_name string e.g. "Spell Recall"
 ---@param spell_name string Recalled spell whose target picker we're opening
 ---@param from_player string Discard owner the spell came from
-function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player)
+function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player, door)
+    -- S288: `door` as in Phases._prompt_skill_discard_spell (the granted-AP door).
+    local function back()
+        if door then
+            door.on_cancel()
+        else
+            Phases._prompt_action()
+        end
+    end
+    local function go(targets)
+        if door then
+            door.on_pick(targets)
+        else
+            Phases._action_skill(uid, skill_name, targets)
+        end
+    end
     -- S50 W14: the sugar-path picker below re-raises THIS function through
     -- _bounded_reraise -- noted at the TOP, before the early returns. (The
     -- slots path's own raise, Phases._prompt_spell_target, notes itself too.)
@@ -6219,7 +6247,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
         -- target shape. Defensive: bail back to the action prompt.
         Phases._action_mode = nil
         Phases._pending_discard_spell_skill = nil
-        Phases._prompt_action()
+        back()
         return
     end
 
@@ -6286,15 +6314,15 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
                         printToAll("Nothing to target for recalled " .. tostring(spell_name) .. ".", REFUSAL_AMBER)
                     end
                     release_picker_mode()
-                    Phases._prompt_action()
+                    back()
                     return
                 end
                 release_picker_mode()
-                Phases._action_skill(uid, skill_name, { spell_name, from_player, answers })
+                go({ spell_name, from_player, answers })
             end,
             on_cancel = function()
                 release_picker_mode()
-                Phases._prompt_action()
+                back()
             end,
             -- ⚠️ DELIBERATELY REDUNDANT, AND DELIBERATELY UNFENCED. Measured by
             -- the S30 independent verifier: deleting this key changes nothing
@@ -6315,7 +6343,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             -- code; it is a pinned contract, not an accident.
             on_refused = function()
                 release_picker_mode()
-                Phases._prompt_action()
+                back()
             end,
         })
         return
@@ -6342,7 +6370,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             printToAll("Could not compute targets for recalled " .. spell_name .. ".", REFUSAL_AMBER)
         end
         release_picker_mode()
-        Phases._prompt_action()
+        back()
         return
     end
     if #valid_targets == 0 then
@@ -6353,7 +6381,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             )
         end
         -- Re-open the discard picker.
-        Phases._prompt_skill_discard_spell(uid, skill_name)
+        Phases._prompt_skill_discard_spell(uid, skill_name, nil, door)
         return
     end
 
@@ -6386,7 +6414,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
         -- recovers routes their next drag into a sub-flow that no longer exists.
         on_refused = function()
             release_picker_mode()
-            Phases._prompt_action()
+            back()
         end,
         context = {
             card_name = spell_name,
@@ -6408,7 +6436,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             if choice == "cancel" then
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
                 return
             end
             -- S29: this used to read choice.targets[1] and DISCARD the tail,
@@ -6434,7 +6462,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             }, choice)
             if why then
                 if _bounded_reraise("action_select_spell_target", choice, _safe_scalar(spell_name) .. ": " .. why) then
-                    Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player)
+                    Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player, door)
                     return
                 end
                 if printToAll then
@@ -6452,12 +6480,12 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             if not picked or not picked[1] then
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
                 return
             end
             Phases._action_mode = nil
             Phases._pending_discard_spell_skill = nil
-            Phases._action_skill(uid, skill_name, { spell_name, from_player, picked })
+            go({ spell_name, from_player, picked })
         end,
     })
 end
@@ -13451,6 +13479,35 @@ function Phases._run_granted_ap_action(entry, continue)
                         -- (Stage 3 bot's) signal. _safe_scalar: a bot composes
                         -- skill_name, and a stale handle NREs through pcall.
                         refuse_answer(choice, _safe_scalar(choice.skill_name), why)
+                        return
+                    end
+                    if def.target_filter == "discard_spell" then
+                        -- S288 (December 2026 FAQ p44, ENTRAP THE MIND + RING OF TIME): Spell Recall inside an
+                        -- Entrap the Mind grant (APSkills.grant_refusal lets it through for that grant only). The
+                        -- action menu's own discard-spell picker, with the granted door: the pick spends the
+                        -- grant's AP through Actions.execute_granted_ap_action, a cancel re-raises this prompt.
+                        local skill_name = choice.skill_name
+                        Phases._prompt_skill_discard_spell(uid, skill_name, def, {
+                            on_pick = function(picked)
+                                Phases._action_mode = nil
+                                Actions.execute_granted_ap_action(
+                                    uid,
+                                    "skill",
+                                    { skill_name = skill_name, targets = picked },
+                                    function(result)
+                                        if type(result) == "table" and result.valid == false then
+                                            _print_door_refusal("action_granted_ap_choose", skill_name, result)
+                                        end
+                                        step()
+                                    end
+                                )
+                            end,
+                            on_cancel = function()
+                                Phases._action_mode = nil
+                                Phases._pending_discard_spell_skill = nil
+                                step()
+                            end,
+                        })
                         return
                     end
                     if Phases._skill_needs_target(def) then
