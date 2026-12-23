@@ -3860,3 +3860,47 @@ labelled exhausted). The review's mutation list, run again on a copy with its te
 this round's own: every row red. `HANDBOOK.md`'s quiet-point sentence says the narrowed rule (bytes kept under its
 cap by shortening a few other phrases of that bullet). The recorded goldens were re-recorded after the round and
 came out byte-identical: they replay `wait` replies with a busy game, so none of these paths is reached.
+
+## The husk forecast counts units that can still move in (2026-12-23)
+
+What was wrong: the RACE line's "after those claims: N" counted only the units that can claim a husk now. The units
+the HUSKS line lists as "in claim range after moves" entered no total. In three recorded games of the Griza run 10
+the enemy moved a second unit to a husk in the same round and claimed twice: forecast 31, End Phase 41 (game over);
+forecast 36, End Phase 56 (a denier fell first, then two claims); forecast 20, End Phase 30. The line also printed
+one unit against two husks under "+10 each" ("husk_1 by E4; husk_5 by E4"), though a claim equips the relic and a
+relic carrier cannot claim, so one unit claims one husk; the line contradicted its own total.
+
+What the line shows now:
+
+- A unit that is the only claimer now of two or more husks is said once: "husk_1 or husk_5 by E4 (one claim)".
+  Every other shape keeps its wording.
+- After "after those claims: N, needs M": "; if units in claim range after moves also claim: up to N2" (for your
+  side "if your units ..."), printed on its own when no claim is open now. It is shown only when the units in claim
+  range after moves add a claim to the claimers now (a deniable claimer now counts on both sides of that
+  comparison), and never at setup, in the End Phase or once the game is over (the view's phases `setup`,
+  `end_phase`, `game_over`; `deploy`, `refresh` and `action` show it).
+- " (40 or more: the game can end this End Phase)" follows when N2 is 40 or more and strictly above the other side's
+  total now (its total as the "after those claims" figure bases it, pending defeats counted). It is never compared
+  with the other side's own optimistic figure, so both sides can carry it at once: either could end the game.
+- The figure is the side's total plus 10 for each claim in the largest matching of units to open husks, one unit per
+  husk, over the claimers now and the units in claim range after moves, every open husk counted (one with no claimer
+  now, one deniable now). It is an upper bound: it ignores denial and what the unit's owner chooses to do. Pending
+  defeats (a Last Wail) are counted as the "after those claims" figure counts them.
+- Left out of it: a unit with no moves left whose only refusal is no line of effect to the husk (it cannot claim
+  whatever happens), and, on your own side only, your units at a husk that an enemy unit stands within 1" of now
+  (the HUSKS line names that denier). The enemy's side stays a full upper bound. The HUSKS line's "in claim range
+  after moves" list is unchanged.
+- The last-round claims note ("the most you can claim: ..., the enemy: ...") counts the units in claim range after
+  moves at a husk that also has a claimer now, from the same lists, so it agrees with RACE (b10p_s28: the enemy 2,
+  not 1). It still leaves out a claim now that can be denied, as it did before.
+
+On the three recorded boards: enemy up to 41 with the 40 warning; up to 30; up to 46 (two open husks, so at most two
+claims; the 56 came from the denier's defeat first, which this figure does not forecast). On the third board your own
+side shows no figure: your only unit that could reach a husk would reach husk_6, where the enemy's unit stands now.
+
+`lua/agent_view.lua`: `husks()` adds `could_mine` / `could_theirs` (the mixed `could` stays); `AB.race` adds
+`after_moves = { mastery, need, claims }` per side. `scripts/agent_bridge/core.py`: `_race_line` renders both and
+`_hint_last_round_claims` reads the same lists. The STATS "only denier" text (`AB.sole_denier`) is a separate Lua
+helper and keeps its wording. Tests: `spec/s282_race_after_moves_spec.lua` (the three boards rebuilt from the
+recorded positions, terrain left out; the header says what else differs) and
+`scripts/agent_bridge/tests/test_race_after_moves.py` (the recorded race fields).

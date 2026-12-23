@@ -4037,7 +4037,7 @@ class Core:
         the reach check says can attack each this round. The game is won at the end of the End Phase by both totals
         (40 or more and strictly ahead)."""
 
-        def side(name: str, foe: str, r: dict, m0) -> str:
+        def side(name: str, foe: str, r: dict, m0, o_tot) -> str:
             m = r.get("mastery", m0) or 0
             need = r.get("need", max(0, win - m))
             s = f"{name} {_num(m)}/{win}, " + (f"needs {_num(need)}" if need > 0 else f"at {win} or more")
@@ -4057,11 +4057,29 @@ class Core:
                     out.append(x)
                 return out
 
-            claims = [
-                f"{c.get('husk')} by {_join(c.get('by') or [])}"
-                + (f" (deniable by {_join(deniers(c))})" if deniers(c) else "")
-                for c in r.get("claims") or []
-            ]
+            def deny_tail(c: dict) -> str:
+                return f" (deniable by {_join(deniers(c))})" if deniers(c) else ""
+
+            # 2026-12-23 (race triage, b10p_s28: "husk_1 by E4; husk_5 by E4" under "+10 each"): a unit that is the
+            # only claimer now of two or more husks is said once, at its first husk ("husk_1 or husk_5 by E4 (one
+            # claim)"): a claim equips the relic and a relic carrier cannot claim, so one unit claims one husk
+            cl = [c for c in r.get("claims") or [] if isinstance(c, dict)]
+            sole: dict = {}
+            for c in cl:
+                by = c.get("by") if isinstance(c.get("by"), list) else []
+                if len(by) == 1:
+                    sole.setdefault(str(by[0]), []).append(c)
+            claims = []
+            for c in cl:
+                by = c.get("by") if isinstance(c.get("by"), list) else []
+                grp = sole.get(str(by[0])) if len(by) == 1 else None
+                if grp and len(grp) > 1:
+                    if c is grp[0]:
+                        claims.append(
+                            " or ".join(f"{g.get('husk')}{deny_tail(g)}" for g in grp) + f" by {by[0]} (one claim)"
+                        )
+                    continue
+                claims.append(f"{c.get('husk')} by {_join(c.get('by') or [])}" + deny_tail(c))
             if claims:
                 s += "; end-phase claims as things stand (+10 each): " + "; ".join(claims)  # S181 item 8
             ac = r.get("after_claims")
@@ -4079,6 +4097,21 @@ class Core:
                 s += f"; after those claims: {_num(ac['mastery'])}" + (
                     f", needs {_num(an)}" if isinstance(an, int | float) and an > 0 else f", at {win} or more"
                 )
+            # 2026-12-23 (race triage: b10p_s28 forecast 31, the End Phase 41): the Lua `after_moves`, the total if the
+            # units in claim range after moves (the HUSKS line's) claim too, one unit per husk, any denial ignored (an
+            # upper bound); said only above the figure before it, with the win total when that is then strictly above
+            # the other side's total now (fix round item 2: its total as the Lua side bases `after_claims`, pending
+            # defeats counted; never its own optimistic figure, so both sides can carry the warning)
+            am = r.get("after_moves")
+            amm = am.get("mastery") if isinstance(am, dict) else None
+            base = ac["mastery"] if isinstance(ac, dict) and _number(ac.get("mastery")) else m
+            if _number(amm) and amm > base:
+                s += (
+                    f"; if {'your ' if name == 'you' else ''}units in claim range after moves also claim: "
+                    f"up to {_num(amm)}"
+                )
+                if amm >= win and _number(o_tot) and amm > o_tot:
+                    s += f" ({_num(win)} or more: the game can end this End Phase)"
             # round 12e: the other side's relic carriers as the Lua side words them (AB.race `carriers[].text`); a
             # carrier there is not listed again among the defeats
             cs = [c for c in (r.get("carriers") or []) if isinstance(c, dict) and c.get("text")]
@@ -4144,9 +4177,9 @@ class Core:
         risk = f" | {sr['text']}" if isinstance(sr, dict) and sr.get("text") else ""  # round 15 (B15): own Seeker
         return (
             "RACE (facts; a carrier's owner also loses 10; decided by both totals at the end of the End Phase): "
-            + side("you", "enemy", rc["me"], me.get("mastery"))
+            + side("you", "enemy", rc["me"], me.get("mastery"), rc["opp"].get("mastery", op.get("mastery")))
             + " | "
-            + side("enemy", "your", rc["opp"], op.get("mastery"))
+            + side("enemy", "your", rc["opp"], op.get("mastery"), rc["me"].get("mastery", me.get("mastery")))
             + risk
         )
 
@@ -5726,10 +5759,18 @@ class Core:
         for h in v.get("husks") or []:
             if not isinstance(h, dict) or h.get("used") or not h.get("id"):
                 continue
-            for side, pre in (("me", "M"), ("opp", "E")):
-                could = [str(x) for x in h.get("could") or [] if str(x).startswith(pre)]
-                if could and str(h["id"]) not in reach[side]:
-                    reach[side][str(h["id"])] = [f"{', '.join(could)} after moves"]
+            for side, pre, key in (("me", "M", "could_mine"), ("opp", "E", "could_theirs")):
+                # 2026-12-23 fix round (item 3: "the enemy: 1" beside RACE's "up to 41"): the units in claim range
+                # after moves count at a husk that has a claimer now too, as the RACE after-moves figure counts them;
+                # the Lua side's own-side list (`could_mine` / `could_theirs`) when the view carries it
+                src = (
+                    h.get(key)
+                    if isinstance(h.get(key), list)
+                    else [x for x in h.get("could") or [] if str(x)[:1] == pre]
+                )
+                could = [str(x) for x in src]
+                if could:
+                    reach[side].setdefault(str(h["id"]), []).append(f"{', '.join(could)} after moves")
                     units[side].setdefault(str(h["id"]), []).extend(could)
         me, op = v.get("me") or {}, v.get("opp") or {}
         m, o = me.get("mastery"), op.get("mastery")

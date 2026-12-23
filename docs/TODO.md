@@ -51,9 +51,12 @@ it); the hand and the deck order stay hidden, and the plan is amended as cards a
 baseline of the tuning matchup on the same seeds. Outcomes only, never
 adherence to the plan.
 
-**Showing the planning to the player (owner, 2026-12-22; only if the plan improves the test games).** While the Hard
-opponent writes its game plan the table shows more than "thinking": a short narration of that step. First measure
-how long the planning takes in the test games, and check it against the mod's 90-second idle offer.
+**Showing the planning to the player (owner, 2026-12-22; required before the game plan is released, owner
+2026-12-23).** While the Hard opponent writes its game plan the table itself (not only the chat window) shows what
+the player is waiting for, in place of the plain "is thinking" line: each step as it happens (reading both decks,
+recalling earlier games of this matchup, writing the plan), never the plan's content. Measured: the step takes 22 to
+32 seconds, once per game, so the first move comes about 35 seconds in against 13 without a plan; inside the mod's
+90-second idle offer.
 
 **Lessons from earlier games (owner, 2026-12-22).** After a game the Hard opponent writes a few lines on what
 decided it, in general terms (by effect, not by seed or game). They are kept per matchup in a local notes file and
