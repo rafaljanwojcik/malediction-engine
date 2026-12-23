@@ -414,3 +414,38 @@ Practices this adds: lessons come from the agent's own reports, never from us; t
 a fresh baseline on those seeds; each parallel game gets its own copy of the lessons file; write the
 manifest and briefs before any game.
 
+### Second and third rounds: seeds 21-30, before and after the husk forecast fix (2026-12-22 and 23)
+
+Same matchup and method (`run10_manifest.json`, `run11_manifest.json`). Run 10 is on the build with the
+view faults of the run 7 baseline fixed (PR #162); run 11 adds the husk forecast fix (PR #163) and changes
+nothing else. Both lessons arms read the same six lessons.
+
+| Run | Arm | Wins | Mean lead | Final margin | Rounds ahead | Own carriers lost |
+|---|---|---|---|---|---|---|
+| 10 | baseline | 0 | -12.5 | -32.9 | 6% | 1.1 |
+| 10 | game plan with lessons | 3 | -3.6 | -14.1 | 25% | 1.1 |
+| 11 | baseline | 2 | -5.4 | -23.1 | 30% | 1.5 |
+| 11 | game plan with lessons | 4 | -1.5 | -8.8 | 39% | 0.9 |
+
+What these show:
+
+- **Three rounds, one direction.** Plan with lessons won 3, 3 and 4 of 10; the baseline 2, 0 and 2. Together
+  10 of 30 against 4 of 30 (Fisher, one-sided, 0.06). The final margin is the stronger measure: over the
+  first two rounds, paired by seed, +20.1 points a game (18 of 20 seeds better, sign-flip p 0.003); in the
+  third round alone +14.3 (5 of 10 seeds better, p 0.22). Ten games an arm cannot confirm a gain of this
+  size; twenty can.
+- **The view fixes alone did not lift the baseline** (run 10: 0 of 10). Fixing what the agent is shown is
+  needed for the record to be trusted, but it is not what wins games here.
+- **The husk forecast fix:** both arms had a better margin after it on the same seeds (baseline -32.9 to
+  -23.1, lessons -14.1 to -8.8). The baseline has moved between 0 and 2 wins with no change at all, so ten
+  games do not separate this from run-to-run noise. The new clause was shown in every game.
+- **The lessons were consolidated before the second round.** Fifteen notes no longer fit the 2,500
+  characters the agent is shown, so an agent rewrote them into six (2,437 characters), by effect, with both
+  sides kept where the notes disagreed; they were imported through the connector's checks. The connector
+  has no consolidate step of its own yet.
+- **Planning takes 22 to 32 seconds**, once per game; the first move comes about 35 seconds in against 13
+  without a plan.
+- **What still loses:** low-health relic carriers and Griza herself to damage spells that need no roll and
+  reach any range, cast twice a round. The lessons say so and carrier losses did not fall until run 11.
+  It remains a losing matchup at 30 to 40%.
+

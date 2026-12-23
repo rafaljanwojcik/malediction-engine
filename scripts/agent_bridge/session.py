@@ -65,6 +65,65 @@ BLOCKING = ("wait_for_turn", "act")
 BOT_LEVEL_NAMES = {"hard": "Normal", "easy": "Easy", "normal": "old Normal (key normal, not in the menu)"}
 
 
+ACTIVITY_BY_FN = {
+    "act": "move",
+    "odds": "attack",
+    "kill_plan": "attack",
+    "threats": "threats",
+    "reach": "distances",
+    "husks": "husks",
+    "combos": "card",
+    "handbook": "rules",
+}
+
+
+def _is_card_name(topic: str) -> bool:
+    """Does `rules <topic>` read a card's text (core.Core.rules' name paths: the exact name in any case, or the start of
+    exactly one name, apostrophes optional)?"""
+    from core import known_names, names_starting
+
+    t = topic.strip().lower()
+    if not t:
+        return False
+    if any(n.lower() == t for n in known_names()):
+        return True
+    # (names_starting also matches a name typed without its apostrophes: every such name is the start of itself alone)
+    return len([n for n in names_starting(topic) if n.lower() != t]) == 1
+
+
+def activity_of(fn: str, args) -> str | None:
+    """(2026-12-23) the activity key (http_adapter.ACTIVITY_KEYS) a command of the agent sets as it arrives, for the
+    table's narration; None: it sets none (a wait sets "board" after it, when it handed a decision: Session)."""
+    args = args if isinstance(args, dict) else {}
+    try:
+        if fn in ACTIVITY_BY_FN:
+            return ACTIVITY_BY_FN[fn]
+        if fn == "state":
+            return "decks" if str(args.get("detail") or "full").startswith("deck") else "board"
+        if fn == "rules":
+            topic = args.get("topic")
+            return "card" if isinstance(topic, str) and _is_card_name(topic) else "rules"
+        text = args.get("args")
+        t = text.strip() if isinstance(text, str) else ""
+        m = re.match(r"^(\S+)\s*(.*)$", t, re.S)
+        verb, rest = (m.group(1).lower(), m.group(2).strip()) if m else ("", "")
+        if fn == "lessons":
+            return None if verb == "write" else "lessons"
+        if fn == "plan":
+            if not verb:
+                return "plan_read"
+            if verb == "material":
+                return "decks"
+            if verb in ("write", "amend"):
+                return "plan_write" if rest else None
+            gp = _game_plan_module()
+            parts = gp.PARTS if gp is not None else ("plan", "combos", "threats")
+            return "plan_read" if verb in parts and not rest else None
+    except Exception:  # the narration never breaks a call
+        return None
+    return None
+
+
 def bot_level_name(level) -> str:
     """The menu's name of a scripted bot level key ('hard' -> 'Normal'); an unknown key as it is."""
     return BOT_LEVEL_NAMES.get(str(level).lower(), str(level))
@@ -488,6 +547,7 @@ class Session:
         self.owed: list[_Job] = []
         self.interrupt = threading.Event()
         self.ended_core: Core | None = None  # a game conceded or stopped: still takes `lessons write`
+        self._plan_told = None  # (2026-12-23) the plan whose completion the table was told of (once per plan)
 
     def _trail(self, kind: str, args, reply: str) -> None:
         """Every agent-facing request and reply, as sent and as shown, in <game folder>/agent_trail.jsonl (a
@@ -774,6 +834,42 @@ class Session:
             with contextlib.suppress(AttributeError, TypeError):
                 ad.interrupt = self.interrupt
 
+    def _narrate(self, key: str | None, **kw) -> None:
+        """(2026-12-23) the table's narration: the agent's activity key to the TTS mod's adapter (HttpAdapter.
+        note_activity; another adapter has none). Never breaks a call."""
+        ad = getattr(self.core, "adapter", None) if self.core is not None else None
+        fn = getattr(ad, "note_activity", None)
+        if key and callable(fn):
+            with contextlib.suppress(Exception):
+                fn(key, **kw)
+
+    def _narrate_after(self, fn: str, args, handed0) -> None:
+        """(2026-12-23) after a call: a wait or an act that handed the agent a decision is "board"; `plan material` is
+        followed by "plan_write" (the agent composes its plan next; the table shows "decks" first); a plan whose three
+        parts are all written is told to the table once (per plan: a new game's plan may tell it again)."""
+        core = self.core
+        ad = getattr(core, "adapter", None) if core is not None else None
+        try:
+            if fn in ("wait_for_turn", "act") and handed0 is not None and getattr(ad, "handed", None) != handed0:
+                self._narrate("board")
+            if fn == "plan" and activity_of(fn, args) == "decks":
+                self._narrate("plan_write", after_told=True)
+            if fn == "plan":
+                plan = getattr(core, "plan", None)
+                gp = _game_plan_module()
+                note = getattr(ad, "note_plan_done", None)
+                if (
+                    plan is not None
+                    and gp is not None
+                    and callable(note)
+                    and plan is not self._plan_told
+                    and all((getattr(plan, "parts", None) or {}).get(p) for p in gp.PARTS)
+                ):
+                    self._plan_told = plan
+                    note()
+        except Exception:  # the narration never breaks a call
+            pass
+
     def _locked_call(self, fn: str, args: dict, t_wall: float | None = None) -> str:
         with self.lock:
             self._bound_core()
@@ -781,8 +877,11 @@ class Session:
             mk = self.markers
             if mk is not None:
                 mk.begin(fn, args, t_wall if t_wall is not None else time.time())
+            self._narrate(activity_of(fn, args))
+            handed0 = getattr(getattr(self.core, "adapter", None), "handed", None)
             try:
                 out = self._call(fn, args)
+                self._narrate_after(fn, args, handed0)
             except BaseException:
                 if mk is not None:
                     with contextlib.suppress(Exception):

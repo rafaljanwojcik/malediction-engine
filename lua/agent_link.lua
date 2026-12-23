@@ -30,6 +30,32 @@ do
     AL.STUCK_S = 90
     ---The pump's period: the thinking line and the popup are repainted at most this often.
     AL.PUMP_S = 1
+    ---(2026-12-23) The table narrates what the agent is doing: the words for each activity key a poll reply carries
+    ---(scripts/agent_bridge/http_adapter.py ACTIVITY_KEYS), on the thinking line as "Blue (Agent) <words>... 0:12".
+    ---Edit the words here; a key not in this table reads the plain "is thinking..." line.
+    AL.NARRATION = {
+        decks = "is studying both decks",
+        lessons = "is recalling earlier games of this matchup",
+        plan_write = "is writing its game plan",
+        plan_read = "is going back to its game plan",
+        board = "is reading the board",
+        attack = "is weighing an attack",
+        threats = "is checking what you can do to it",
+        distances = "is measuring distances",
+        husks = "is looking at the husks",
+        card = "is reading a card",
+        rules = "is checking the rules",
+        move = "is making its move",
+    }
+    ---Seconds an activity is shown after the agent's command set it (the median gap between its commands is about
+    ---6.5 s, p90 12 s); and the least seconds a line stays up.
+    AL.NARRATION_FRESH_S = 12
+    AL.NARRATION_MIN_S = 2
+    ---"is writing its game plan" stays until another key replaces it, plan_done arrives, or this many seconds pass
+    ---(composing the plan takes 10 to 20 s with no command in between).
+    AL.NARRATION_STICKY_S = 90
+    ---The games whose "has its game plan" chat line was said ({ [game_id] = true }): kept across a link's reset
+    AL.plan_told = {}
     ---Back-off after a failed request, by consecutive failure.
     AL.BACKOFF_S = { 1, 2, 4, 8, 15, 30 }
     ---Consecutive failures before a paired link reads "lost".
@@ -105,6 +131,11 @@ do
         -- base / base_id: the wait at the agent's last answer to item base_id (the clock restarts there)
         AL.popup = { shown = false, mode = nil, id = nil, next_at = AL.STUCK_S, base = 0, base_id = nil }
         AL.painted = nil
+        -- (2026-12-23) the narration: the agent's activity ({ key, t = when it was set, on AL._narr_clock }), the
+        -- line shown (its key, false for the plain line, nil before any) and since when
+        AL.activity = nil
+        AL.narr_shown = nil
+        AL.narr_since = 0
         AL.panel_open = false
         AL.hello_busy = false
         AL.ages = {}
@@ -1010,6 +1041,7 @@ do
             if type(r.agent_seen_s) == "number" then
                 AL.agent_seen_s = r.agent_seen_s
             end
+            AL._note_narration(r)
             local pgen = AL.gen
             if r.kind == "answer" then
                 -- (live_setup_g1, fault 1) received: the next poll says so. A copy of an answer already received
@@ -3176,7 +3208,69 @@ do
         if w >= AL.STUCK_S then
             return colour .. " (Agent): no " .. (AL._refused() and "accepted " or "") .. "answer for " .. AL.clock(w)
         end
+        -- (2026-12-23) what the agent is doing, when the connector said so lately (AL.NARRATION)
+        local words = AL._narration(AL._narr_clock())
+        if words then
+            return colour .. " (Agent) " .. words .. "... " .. AL.clock(w)
+        end
         return colour .. " (Agent) is thinking... " .. AL.clock(w)
+    end
+
+    ---(2026-12-23) The narration's clock (seconds; TTS's os.time is fractional). 0 where os is missing.
+    ---@return number
+    function AL._narr_clock()
+        if os and os.time then
+            return tonumber(os.time()) or 0
+        end
+        return 0
+    end
+
+    ---(2026-12-23) A poll reply's narration: `activity` {key, age_s} (the agent's last command as one fixed key; its
+    ---age when the reply was built) and `plan_done` (all three parts of its plan written). Anything else is ignored.
+    ---@param r table
+    function AL._note_narration(r)
+        local a = r.activity
+        if type(a) == "table" and type(a.key) == "string" and type(a.age_s) == "number" then
+            AL.activity = { key = a.key, t = AL._narr_clock() - math.max(0, a.age_s) }
+        end
+        if r.plan_done == true then
+            -- the plan is written: "is writing its game plan" ends
+            if AL.activity ~= nil and AL.activity.key == "plan_write" then
+                AL.activity = nil
+            end
+            AL._on_plan_done()
+        end
+    end
+
+    ---(2026-12-23) The agent has its game plan: one chat line, once a game (AL.plan_told outlives a link's reset).
+    function AL._on_plan_done()
+        local gid = AL.game_id or ""
+        if AL.plan_told[gid] then
+            return
+        end
+        AL.plan_told[gid] = true
+        local colour = (State and State.players and State.players[AL.SEAT] and State.players[AL.SEAT].color) or "Blue"
+        AL._say(colour .. " (Agent) has its game plan.")
+    end
+
+    ---(2026-12-23) The narration's words at time `now`, or nil (the plain line): the agent's activity while it is
+    ---fresh (AL.NARRATION_FRESH_S; plan_write AL.NARRATION_STICKY_S) and its key is known. A line once shown stays
+    ---AL.NARRATION_MIN_S (the plain line too); meanwhile only the latest activity waits (it is read again when the
+    ---time is up).
+    ---@param now number
+    ---@return string|nil
+    function AL._narration(now)
+        local a = AL.activity
+        local want = false
+        local limit = (a ~= nil and a.key == "plan_write") and AL.NARRATION_STICKY_S or AL.NARRATION_FRESH_S
+        if a ~= nil and AL.NARRATION[a.key] and now - a.t < limit then
+            want = a.key
+        end
+        if AL.narr_shown == nil or (want ~= AL.narr_shown and now - AL.narr_since >= AL.NARRATION_MIN_S) then
+            AL.narr_shown = want
+            AL.narr_since = now
+        end
+        return AL.narr_shown and AL.NARRATION[AL.narr_shown] or nil
     end
 
     ---Has the engine refused an answer to the decision in front of the agent?
