@@ -13,6 +13,9 @@ view(), query(), stop(). The mod feeds it:
                             | {kind: "idle", agent_seen_s} | {kind: "bye", reason}
                         `got` (live_setup_g1): the seq of the last answer a poll reply brought the mod on this link (0:
                         none). An answer served to an earlier poll whose seq is not `got` was lost and is served again.
+                        (2026-12-23) Every reply but a bye may carry `activity` {key, age_s} (one of ACTIVITY_KEYS, the
+                        agent's last command, for the table's narration) and `plan_done` (once); a held poll ends early
+                        (idle) for a new activity, at most once per ACTIVITY_GAP_S.
     POST /delivered     {game_id, id, ok, reason}   -> {ok}   (Bot.remote_answer's verdict on an answer)
     POST /query_result  {game_id, qid, result}      -> {ok}
     POST /bye           {game_id, reason: "switched" | "over" | "cancel", waited_s, result} -> {ok}
@@ -81,6 +84,27 @@ WAITED_NOTICE_S = 90.0
 # agent out and not confirmed, TTS is busy with it: twice as long.
 MOD_GONE_S = 180.0
 GAME_ID = re.compile(r"^[A-Za-z0-9]{4,40}$")
+# (2026-12-23) the table narrates what the agent is doing (docs/dev/agent_bridge.md "The table narrates what the agent
+# is doing"): the activity keys a poll reply may carry (lua/agent_link.lua AL.NARRATION holds the words). A key is one
+# of these fixed words, never game content: no unit, target, card name or text leaves the connector through it.
+ACTIVITY_KEYS = frozenset(
+    {
+        "decks",
+        "lessons",
+        "plan_write",
+        "plan_read",
+        "board",
+        "attack",
+        "threats",
+        "distances",
+        "husks",
+        "card",
+        "rules",
+        "move",
+    }
+)
+# a held poll returns early for a new activity at most once per this many seconds
+ACTIVITY_GAP_S = 1.0
 NO_TOKEN_ROUTES = ("/pair", "/pair_request")
 ROUTES = (
     "/pair",
@@ -241,6 +265,16 @@ class HttpAdapter(GameAdapter):
         # S256: the note of each decision the built-in bot took, {(epoch, id, gen): text}; an answer's error drops it
         self.bot_notes: dict = {}
         self.agent_seen: float | None = None
+        # (2026-12-23) the table's narration: the agent's activity (key, clock when set), a serial bumped by each one
+        # and the serial a poll reply last carried; the monotonic time of the last poll that returned early for one
+        # (ACTIVITY_GAP_S); "the agent has its plan" owed to the next poll reply; the decisions handed to the agent
+        self.activity: tuple | None = None
+        self.activity_next: str | None = None  # a key set once a reply has told the current one (note_activity)
+        self.activity_seq = 0
+        self.activity_told = 0
+        self.activity_early_at = -1e9
+        self.plan_done_owed = False
+        self.handed = 0
         self.mod_seen: float | None = None
         self.last_code_at = -1e9
         self.waited_told: set = set()
@@ -527,6 +561,9 @@ class HttpAdapter(GameAdapter):
                     self.notes.append(f"game {gid}, which had ended, was loaded again from a save")
                 self.over, self.switched, self.ended_id = None, None, None
                 self.cur, self.cur_events = None, []
+                # (2026-12-23) the narration of the old game is not this one's
+                self.activity, self.activity_next, self.plan_done_owed = None, None, False
+                self.activity_told = self.activity_seq
             # whatever was on its way to the old connection is stale: answers are refused by the engine anyway,
             # a query is told the mod reconnected
             for item in list(self.outbox):
@@ -968,10 +1005,21 @@ class HttpAdapter(GameAdapter):
                 a["resent"] = a.get("resent", 0) + 1
                 self.outbox.appendleft(a["item"])
                 self._rec("resent", seq=a["seq"], id=a["item"].get("id"), gen=a["item"].get("gen"), t=time.time())
+            early = False
             while not self.outbox and not self.stopped:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break
+                if self._narration_news():
+                    # (2026-12-23) a new activity of the agent (or its plan done): this poll ends now, an idle reply
+                    # like a hold's end, so the table follows within about a second -- never sooner than ACTIVITY_GAP_S
+                    # after the last poll that ended early
+                    gap = self.activity_early_at + ACTIVITY_GAP_S - time.monotonic()
+                    if gap <= 0:
+                        early = True
+                        break
+                    self.cv.wait(min(left, gap))
+                    continue
                 self.cv.wait(min(left, 1.0))
             wbs, self.wb_out = self.wb_out, []
             if self.outbox:
@@ -981,14 +1029,81 @@ class HttpAdapter(GameAdapter):
                 if wbs:
                     # S178 phase I: the mirror's write-backs, applied by the mod before the item
                     item = dict(item, writebacks=wbs)
+                narr = self._narration_fields()
+                if narr:
+                    # a copy: the outbox item itself (the answer kept for a re-send) is never changed
+                    item = dict(item, **narr)
                 return 200, item
             if self.stopped:
                 return 200, {"kind": "bye", "reason": "the bridge stopped"}
+            if early:
+                self.activity_early_at = time.monotonic()
             seen = None if self.agent_seen is None else int(self.clock() - self.agent_seen)
             reply = {"kind": "idle", "agent_seen_s": seen}
             if wbs:
                 reply["writebacks"] = wbs
+            reply.update(self._narration_fields())
             return 200, reply
+
+    def _agent_turn(self) -> bool:
+        """(under cv; 2026-12-23) is it the agent's turn: a decision of its seat open (cur_open: posted, not answered),
+        or its answer on its way to the game (_in_flight)? The narration is kept and sent only then."""
+        return self.cur_open or self._in_flight()
+
+    def _narration_news(self) -> bool:
+        """(under cv; 2026-12-23) is there narration no poll reply has carried yet: a new activity on the agent's turn,
+        the plan done?"""
+        return (self.activity_seq != self.activity_told and self._agent_turn()) or self.plan_done_owed
+
+    def _narration_fields(self) -> dict:
+        """(under cv; 2026-12-23) what a poll reply carries for the table's narration: the agent's activity key and its
+        age in seconds (only the fixed key, never game content), and `plan_done` once. {} with neither."""
+        out: dict = {}
+        if not self._agent_turn():
+            # the agent's turn is over: its last activity is not carried into the next one
+            self.activity, self.activity_next = None, None
+        if self.activity is not None:
+            key, at = self.activity
+            out["activity"] = {"key": key, "age_s": round(max(0.0, float(self.clock() - at)), 1)}
+            self.activity_told = self.activity_seq
+            if self.activity_next is not None:
+                # the key waiting for this one to be told (plan material: decks, then plan_write) follows it
+                self.activity = (self.activity_next, self.clock())
+                self.activity_next = None
+                self.activity_seq += 1
+        if self.plan_done_owed:
+            out["plan_done"] = True
+            self.plan_done_owed = False
+        return out
+
+    def note_activity(self, key, after_told: bool = False) -> None:
+        """(2026-12-23) a command of the agent arrived: what it is doing now, as one of ACTIVITY_KEYS (anything else is
+        dropped), kept only on the agent's turn (_agent_turn: a lookup on the player's turn is not narrated). A held
+        poll is woken (_r_poll returns it early). `after_told`: while the current key is not yet in a reply, this one
+        waits for it (the table shows both); a newer key replaces a waiting one."""
+        if not isinstance(key, str) or key not in ACTIVITY_KEYS:
+            return
+        with self.cv:
+            if not self._agent_turn():
+                return
+            if after_told and self.activity is not None and self.activity_seq != self.activity_told:
+                self.activity_next = key
+                return
+            self.activity = (key, self.clock())
+            self.activity_next = None
+            self.activity_seq += 1
+            self.cv.notify_all()
+
+    def note_plan_done(self) -> None:
+        """(2026-12-23) all three parts of the agent's plan are written: the next poll reply says so, once."""
+        with self.cv:
+            self.plan_done_owed = True
+            # the plan is written: "is writing its game plan" ends (the mod drops it on plan_done too)
+            if self.activity is not None and self.activity[0] == "plan_write":
+                self.activity = None
+            if self.activity_next == "plan_write":
+                self.activity_next = None
+            self.cv.notify_all()
 
     def _refusal_told(self, d: dict) -> bool:
         """(under cv; round 6 part three, P1) is decision body `d` a refusal the agent was already told by a /delivered
@@ -1140,6 +1255,7 @@ class HttpAdapter(GameAdapter):
         # fix round B4/B6: what the agent was handed (an answer must be to exactly this); a new link since the last
         # decision handed out: the agent side shows this one in full (unit codes may have been renumbered)
         self.served = (did, d.get("gen"), self.link_epoch)
+        self.handed += 1  # (2026-12-23) a wait that handed a decision: the table reads "is reading the board"
         if self.epoch_served is not None and self.epoch_served != self.link_epoch and callable(self.on_relink):
             with contextlib.suppress(Exception):  # the agent side's hook never breaks a decision
                 self.on_relink()

@@ -3904,3 +3904,61 @@ side shows no figure: your only unit that could reach a husk would reach husk_6,
 helper and keeps its wording. Tests: `spec/s282_race_after_moves_spec.lua` (the three boards rebuilt from the
 recorded positions, terrain left out; the header says what else differs) and
 `scripts/agent_bridge/tests/test_race_after_moves.py` (the recorded race fields).
+
+## The table narrates what the agent is doing (2026-12-23)
+
+While the Hard opponent decides, the thinking line on the table says what it is doing, in place of the plain
+"Blue (Agent) is thinking... 0:12": for example "Blue (Agent) is weighing an attack... 0:12".
+
+**The planning step** at the start of a game reads, in the order measured on 8 recorded games: "is checking its notes
+from earlier games" (`lessons`, about 5 to 7 s in; true also when the matchup has no notes yet), "is studying both decks" (`plan material`, about 7 to 10 s in,
+shown at least 2 s), then "is writing its game plan" from the moment the material is read until the plan is stored
+(all three `plan write` calls come together, about 20 to 26 s in), then one chat line "Blue (Agent) has its game
+plan." and the line goes on to the next activity (or the plain line).
+
+- **The connector** keeps one activity key, set as each command of the agent arrives (`session.activity_of`, called
+  from `Session._locked_call`, the one path of the CLI and MCP calls), with the time it was set:
+
+  | key | set by |
+  |---|---|
+  | `decks` | `plan material`, `deck` (`state` detail `deck` / `deck enemy`) |
+  | `lessons` | `lessons` (a read) |
+  | `plan_write` | `plan write`, `plan amend`; and when a `plan material` call returns (after `decks` has gone out in a reply) |
+  | `plan_read` | `plan`, `plan <part>` |
+  | `board` | `state`; a `wait` or an `act` whose call handed the agent a decision (set after it returns) |
+  | `attack` | `odds`, `kill-plan` |
+  | `threats` | `threats` |
+  | `distances` | `reach` |
+  | `husks` | `husks` |
+  | `card` | `rules <card, skill or relic name>` (the card text lookup), `combos` |
+  | `rules` | `rules <anything else>`, `handbook` |
+  | `move` | `act` |
+
+  Any other command sets none. The key is kept and sent only on the agent's turn: a decision of its seat open (the
+  adapter's `cur_open`) or its answer on its way (`_in_flight`); a lookup on the player's turn sets nothing, and the
+  last key is dropped when the turn ends. Every `/poll` reply but a bye then carries `activity` {key, age_s}, and
+  `plan_done: true` once, in the first reply after all three plan parts are written (once per plan: a new game's plan
+  may say it again; it also ends `plan_write`). A held poll returns early, as an idle reply, when a new activity is
+  set, at most once a second (`ACTIVITY_GAP_S`); it leaves the loop only while nothing is queued, so an answer or a
+  query is never lost or sent twice, and the `got` re-send, the write-backs and `moved_on` work as before. A post of
+  another Lua VM and a link before pairing get none of it; a new game starts without the old activity.
+- **The mod**: the words live in one table, `AL.NARRATION` in `lua/agent_link.lua`; edit them there.
+
+Three limits:
+
+1. **No game content.** The key is one of the twelve fixed words (`ACTIVITY_KEYS` in `http_adapter.py`; anything else
+   is dropped): never a unit, a target, a card name or any text.
+2. **Two seconds.** An activity is shown for 12 seconds after it was set (the age the connector sent plus the time
+   since the reply arrived; over 1,313 recorded calls the median gap between the agent's commands is 6.5 s, p90 12 s).
+   "is writing its game plan" stays until another key replaces it, `plan_done` arrives, or 90 seconds pass
+   (`AL.NARRATION_STICKY_S`). A line, once shown, stays at least 2 seconds before another replaces it, and only the
+   latest waiting activity follows it.
+3. **The plain line is the fallback.** No fresh activity, an unknown key, an older connector (no `activity`) or an
+   older mod (it ignores the field) all give the plain "is thinking..." line. The not-paired, bridge-lost, no-answer
+   and game-over lines keep their priority, and the clock counts the whole wait as before.
+
+The "has its game plan." line is sent at most once: the flag goes out in one poll reply, and a reply lost on the
+network is not sent again. The mod's memory of it (`AL.plan_told`, by game id) is not saved with the game; after a
+load the connector does not send it again for the same plan, so the line does not repeat.
+
+Tests: `spec/s283_agent_narration_spec.lua`, `scripts/agent_bridge/tests/test_narration.py`.
