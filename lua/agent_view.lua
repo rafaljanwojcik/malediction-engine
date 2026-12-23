@@ -28591,6 +28591,9 @@ do
             .. table.concat(parts, "; ")
     end
 
+    AB.NOT_STARTED = "the game has not reached your first decision yet (call wait first)"
+    AB.HELPER_OPS = { kill_plan = true, odds = true, threats = true, combos = true, husks = true }
+
     function AB.query(req)
         if req.op == "deck" and (req.side == "enemy" or req.name == "enemy" or req.unit == "enemy") then
             return AB.enemy_deck_list()
@@ -28615,6 +28618,12 @@ do
                     .. " cards; sorted by name, the order is hidden from you as well): "
                     .. ((#parts > 0) and table.concat(parts, ", ") or "empty"),
             }
+        end
+        if AB.HELPER_OPS[req.op] and (type(State.units) ~= "table" or type(State.players) ~= "table") then
+            -- the console makes the game's coroutine at once but starts it (State.init: units, players) only at the
+            -- first decision asked for: a helper called before that has no state to read (it raised "attempt to
+            -- index a nil value (field 'units')" from AB.uid_of)
+            return { error = AB.NOT_STARTED }
         end
         if req.op == "kill_plan" then
             -- round 15 (review12d D16): `kill_plan all`: per enemy unit one line, the plan's own figure (or why none

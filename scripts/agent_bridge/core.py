@@ -1201,7 +1201,11 @@ SEEKER_LEGACIES = {
 SEEKER_ALIASES = _seeker_aliases()
 
 
-def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> str:
+def handbook_text(
+    seeker: str | None = None, strategy: bool | None = None, plan: bool | None = None, lessons: bool | None = None
+) -> str:
+    """The handbook for a Seeker. `plan` / `lessons` (None: the host's switches, game_plan_on / lessons_on) are one
+    seat's own switches in a two-agent game with per-seat switches (seat_handbook_kw)."""
     hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
     decks = HERE / "DECKS.md"
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
@@ -1220,8 +1224,16 @@ def handbook_text(seeker: str | None = None, strategy: bool | None = None) -> st
         hb += lookups_help()
     # the game plan's and the lessons' help (docs/dev/agent_game_plan.md): "" while both switches are off; joined
     # with one blank line before it
-    ph = plan_help()
+    ph = plan_help(plan, lessons)
     return hb.rstrip("\n") + "\n" + ph if ph else hb
+
+
+def seat_handbook_kw(core) -> dict:
+    """The handbook's switches for one seat: {} (the host's switches, as before) unless the seat's Core was given its
+    own (Core.set_seat_switches: `serve --two-seats --game-plan-seat / --lessons-seat`), then that seat's."""
+    if core is None or not getattr(core, "seat_switched", False):
+        return {}
+    return {"plan": bool(core.plan_switch), "lessons": bool(core.lessons_switch)}
 
 
 # ---------------------------------------------------------------------------------------------- the lookups
@@ -1308,9 +1320,10 @@ def _game_plan_module():
     return _lookup_module("game_plan")
 
 
-def plan_help() -> str:
-    """The handbook's game plan / lessons section: "" while both switches are off."""
-    plan, lessons = game_plan_on(), lessons_on()
+def plan_help(plan: bool | None = None, lessons: bool | None = None) -> str:
+    """The handbook's game plan / lessons section: "" while both switches are off (None: the host's switch)."""
+    plan = game_plan_on() if plan is None else plan
+    lessons = lessons_on() if lessons is None else lessons
     mod = _game_plan_module() if (plan or lessons) else None
     return mod.help_text(plan, lessons) if mod is not None else ""
 
@@ -2975,6 +2988,9 @@ class Core:
         # lessons' counts
         self.plan_switch = game_plan_on()
         self.lessons_switch = lessons_on()
+        # the switches were set for this seat alone (set_seat_switches; a two-agent host's --game-plan-seat /
+        # --lessons-seat): the handbook then reads them, not the host's (seat_handbook_kw)
+        self.seat_switched = False
         self.plan = None
         self._ensure_plan()
         self.plan_started = False
@@ -3024,6 +3040,7 @@ class Core:
         "lookups",
         "plan_switch",
         "lessons_switch",
+        "seat_switched",
     )
 
     # the game plan's and the lessons' state of one game: a re-pairing in the same game carries it at once
@@ -3064,6 +3081,15 @@ class Core:
         self.lessons_asked = False
         self.lessons_ask_rows = None
         self.lessons_consolidated = False
+
+    def set_seat_switches(self, plan: bool, lessons: bool) -> None:
+        """This seat's own game plan and lessons switches (a two-agent host with --game-plan-seat / --lessons-seat;
+        docs/dev/agent_game_plan.md, "Per-seat switches"), set before its first decision: a seat with both off reads
+        what a host without the switches gives (no start block, the commands refused, no handbook section)."""
+        self.plan_switch, self.lessons_switch = bool(plan), bool(lessons)
+        self.seat_switched = True
+        self.plan = None
+        self._ensure_plan()
 
     def _ensure_plan(self) -> None:
         """A fresh plan while the game plan's switch is on and game_plan.py is installed (None otherwise)."""
@@ -12647,7 +12673,7 @@ class Core:
         return text
 
     def handbook(self, seeker: str | None = None) -> str:
-        return handbook_text(seeker)
+        return handbook_text(seeker, **seat_handbook_kw(self))
 
     def summary(self) -> dict:
         def mean(xs):

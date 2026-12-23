@@ -941,10 +941,14 @@ class Session:
                     raise ValueError(f"start_game: argument {str(k)[:40]!r} is not allowed or has a bad value")
             return self.start_game(**args)
         if fn == "handbook":
-            from core import handbook_text
+            from core import handbook_text, seat_handbook_kw
 
             self._note_seeker()
-            text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"))
+            # a two-agent host with per-seat switches: this seat's own game plan / lessons section ({} otherwise)
+            # (after a stop or concede there is no Core: the switches kept on the session by apply_seat_switches)
+            c = self.core if self.core is not None else self.ended_core
+            kw = seat_handbook_kw(c) if c is not None else dict(getattr(self, "seat_kw", None) or {})
+            text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"), **kw)
             return with_why(text) if self.record_why else text
         if fn == "rules":
             from core import rules_text

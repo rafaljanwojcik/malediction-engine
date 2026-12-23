@@ -57,6 +57,7 @@ from session import (  # noqa: E402
     Session,
     two_seat_sessions,
 )
+from two_seats import SEAT_CHOICES, apply_seat_switches, seat_switches, switches_line  # noqa: E402
 
 DEFAULT_PORT = 8765
 TOKEN_FILE = Path(os.environ.get("AGENT_BRIDGE_TOKEN_FILE") or (Path.home() / ".malediction_agent_bridge" / "token"))
@@ -84,6 +85,8 @@ FUNCTIONS = {
     "lessons",
 }
 SWITCHED = {"plan": "AGENT_BRIDGE_GAME_PLAN", "lessons": "AGENT_BRIDGE_LESSONS"}
+# a two-agent host's per-seat switches (two_seats.seat_switches): the key each switched function reads
+SEAT_SWITCH_KEY = {"plan": "game_plan", "lessons": "lessons"}
 MAX_BODY = 64 * 1024
 
 
@@ -110,9 +113,21 @@ def token_seat(auth: str, tokens: dict) -> tuple[bool, str | None]:
     return hit, seat
 
 
-def check_request(headers, body_bytes: bytes, tokens) -> tuple[int, str, dict | None, str | None]:
+def switched_on(fn: str, seat: str | None, switches: dict | None) -> bool:
+    """Whether a switched function (SWITCHED) is on for this request: the seat's own switch when the host has
+    per-seat switches (`serve --two-seats --game-plan-seat / --lessons-seat`), else the host's variable."""
+    if switches is not None and seat in switches:
+        return bool(switches[seat].get(SEAT_SWITCH_KEY[fn]))
+    return os.environ.get(SWITCHED[fn]) == "1"
+
+
+def check_request(
+    headers, body_bytes: bytes, tokens, switches: dict | None = None
+) -> tuple[int, str, dict | None, str | None]:
     """(status, error, body, seat) for one request: 200, the parsed body and the token's seat when it may run.
-    `tokens` is one token (the single-seat host) or {seat: token} (a two-agent host)."""
+    `tokens` is one token (the single-seat host) or {seat: token} (a two-agent host); `switches` the two-agent host's
+    per-seat switches (None: the host-wide ones). A function switched off for the seat is refused as unknown, the same
+    reply as a host without the switch."""
     if isinstance(tokens, str):
         tokens = {None: tokens}
     ok, seat = token_seat(headers.get("Authorization") or "", tokens)
@@ -132,7 +147,7 @@ def check_request(headers, body_bytes: bytes, tokens) -> tuple[int, str, dict | 
     if not isinstance(body, dict):
         return 400, "the body must be a JSON object", None, None
     fn, args = body.get("fn"), body.get("args") or {}
-    if fn not in FUNCTIONS or (fn in SWITCHED and os.environ.get(SWITCHED[fn]) != "1"):
+    if fn not in FUNCTIONS or (fn in SWITCHED and not switched_on(fn, seat, switches)):
         return 400, f"unknown function {str(fn)[:40]!r}", None, None
     if not isinstance(args, dict):
         return 400, "args must be an object", None, None
@@ -172,15 +187,32 @@ def serve(args) -> int:
     if getattr(args, "lookups", False):
         # the lookups ON for this host (core.lookups_on; docs/dev/agent_lookups.md; off by default)
         os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
-    if getattr(args, "game_plan", False):
-        # the game plan ON for this host (core.game_plan_on; docs/dev/agent_game_plan.md; off by default)
-        os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
-    if getattr(args, "lessons", False):
-        # the lessons ON (core.lessons_on; off by default); `--lessons-file` names their local file
-        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+    two = args.two_seats or args.me == "both"
+    try:
+        # a two-agent host's per-seat switches (docs/dev/agent_game_plan.md, "Per-seat switches"); None: host-wide
+        switches = seat_switches(
+            two,
+            bool(getattr(args, "game_plan", False)),
+            bool(getattr(args, "lessons", False)),
+            getattr(args, "game_plan_seat", None),
+            getattr(args, "lessons_seat", None),
+        )
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    if switches is not None:
+        # each seat's Core gets its own switches (apply_seat_switches); the host-wide variables stay off, so nothing
+        # read from them turns a seat's game plan or lessons on
+        os.environ.pop("AGENT_BRIDGE_GAME_PLAN", None)
+        os.environ.pop("AGENT_BRIDGE_LESSONS", None)
+    else:
+        if getattr(args, "game_plan", False):
+            # the game plan ON for this host (core.game_plan_on; docs/dev/agent_game_plan.md; off by default)
+            os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
+        if getattr(args, "lessons", False):
+            # the lessons ON (core.lessons_on; off by default); `--lessons-file` names their local file
+            os.environ["AGENT_BRIDGE_LESSONS"] = "1"
     if getattr(args, "lessons_file", None):
         os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(Path(args.lessons_file).resolve())
-    two = args.two_seats or args.me == "both"
     if two:
         if args.no_game:
             raise SystemExit("--two-seats starts its game: --no-game does not apply")
@@ -197,11 +229,14 @@ def serve(args) -> int:
         if args.call_s is not None:
             for sess in sessions.values():
                 sess.call_bound_s = float(args.call_s)
+        if switches is not None:
+            apply_seat_switches(game, sessions, switches)
         print(
             f"two-agent game started: player1 ({args.p1_seeker or args.my_seeker}) against player2 "
             f"({args.p2_seeker or args.bot_seeker}), seed {args.seed}, seat timeout "
             f"{(str(args.seat_timeout) + ' s') if args.seat_timeout else 'off'}; game folder {game.dir}; token files "
-            + ", ".join(str(seat_token_file(Path(args.token_file), s)) for s in ("player1", "player2")),
+            + ", ".join(str(seat_token_file(Path(args.token_file), s)) for s in ("player1", "player2"))
+            + (f"; {switches_line(switches)}" if switches is not None else ""),
             flush=True,
         )
     else:
@@ -242,7 +277,7 @@ def serve(args) -> int:
             if n > MAX_BODY:
                 self.reply(413, "body too large")
                 return
-            code, err, body, seat = check_request(self.headers, self.rfile.read(n), tokens)
+            code, err, body, seat = check_request(self.headers, self.rfile.read(n), tokens, switches)
             if code != 200:
                 self.reply(code, "refused: " + err)
                 return
@@ -390,6 +425,12 @@ def main(argv=None) -> int:
     s.add_argument("--game-plan", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--lessons", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--lessons-file", default=None, help=argparse.SUPPRESS)
+    # two seats: which seat has the game plan / the lessons (docs/dev/agent_game_plan.md, "Per-seat switches"):
+    # p1, p2, both or none. Default: as --game-plan / --lessons say for both seats (today's host-wide switches); with
+    # --game-plan-seat, --lessons-seat defaults to the plan's seats when --lessons is given. Lessons go only to a seat
+    # with the game plan. The seat without them reads what a host without the switches gives. Not in the help text.
+    s.add_argument("--game-plan-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    s.add_argument("--lessons-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
     o = sub.add_parser("orders")
     o.add_argument("text", nargs="*")
     for h in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):

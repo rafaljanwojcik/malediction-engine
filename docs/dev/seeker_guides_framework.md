@@ -155,6 +155,52 @@ Rules:
 - **Tracked docs carry the tables and the lessons; the cache carries the raw games.** Nothing with a local path or
   a user name goes into a tracked file.
 
+### How to run a plan-against-no-plan pairing
+
+Two agents play each other (`serve --two-seats`), one seat with the game plan (and, if wanted, the lessons) and the
+other without (`--game-plan-seat`, `--lessons-seat`; `agent_game_plan.md`, "Per-seat switches"). The seat without
+the plan reads what a host without the switches gives, so both pilots get the same brief.
+
+`scripts/agent_bridge/eval_pairs.py` prints the launch plan; it starts no game. The evaluation plays 12 games per
+ring pairing and 10 per mirror:
+
+```
+python scripts/agent_bridge/eval_pairs.py all <the 12 Seekers in ring order> --ring-games 12 --mirror-games 10 \
+    --token-dir DIR --workdir-base DIR [--lessons --lessons-dir DIR]
+python scripts/agent_bridge/eval_pairs.py ring <the 12 Seekers in ring order> --games 12 --token-dir DIR --workdir-base DIR
+python scripts/agent_bridge/eval_pairs.py mirrors --games 10 --index-base 144 --pairing-base 12 --token-dir DIR --workdir-base DIR
+python scripts/agent_bridge/eval_pairs.py pairs griza:polinore --games 12 --token-dir DIR --workdir-base DIR
+    common: [--seed 1] [--port-base 9900] [--json]
+```
+
+For each game it gives the seed, the two Seekers, which seat has the plan and the exact `cli.py` argument list, in a
+fixed order (pairing by pairing, the two games of a pair together).
+- **Pairs on one seed.** The games of a pairing come in pairs with the same seed and seats, differing only in which
+  seat has the plan, so they compare seed by seed. Every second pair swaps the seats.
+- **The balance.** Any even number of games works. The plan's header says, per pairing, who holds the plan from
+  which seat how often: with 10, `a: p1 x3, p2 x2; b: p1 x2, p2 x3`; with 12 (a multiple of 4) each Seeker holds it
+  three times from each seat. In a mirror each seat holds it in half the games.
+- **Seeds.** Pair k of pairing i plays seed `seed + 100 * i + k`, so no two pairings share a seed.
+- **`all`** gives the ring, then the 12 mirrors, numbered on. Two separate invocations of one run take
+  `--index-base` (games planned so far) and `--pairing-base` (pairings so far), as the `mirrors` line above does after
+  a 12-game ring (144 games, 12 pairings).
+- **Per game:** its own port (`--port-base` plus its index; default 9900, never 8765, 8766 or 9800), token file and
+  game folder. `--token-dir` and `--workdir-base` are required.
+- **Lessons.** `--lessons` gives them to the seat with the plan, and every game of the run shares one file,
+  `<lessons-dir>/lessons.json` (`--lessons-dir` is required with it). The file is locked on every read and write and
+  keeps its notes per pairing, so sharing it is safe, and it is how a later game reads an earlier game's note. With
+  the lessons carried over, the order matters: a note reaches only the games started after the game that wrote it
+  ended. Start the games in the listed order; the plan prints a NOTE saying so.
+- **No seat timeout.** With `--seat-timeout`, a pilot's thinking time between calls counts against it, and planning
+  takes about 25 seconds: leave the timeout off (as `eval_pairs` does) or set it well above that.
+
+To mine a two-agent game, `mine_games.py <folder>` reads each seat apart (or `--seat player1|player2`): that seat's
+requests, answers and trail, with its `game_plan` and `lessons` switches in the output; `--by plan` groups the games
+by plan seat against control.
+
+Attribute each result from the record, not from the launch command: the first row of each seat's trail and each
+seat's `summary_<seat>.json` hold `seat_switches`, and the host's console prints them at the start.
+
 ## Results
 
 | Seeker | Matchup | Arm | Wins | Mean lead through the game | Rounds ahead | Mean final margin | Mean rounds |
