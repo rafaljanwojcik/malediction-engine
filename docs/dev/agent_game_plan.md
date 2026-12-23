@@ -11,7 +11,7 @@ were. The owner's spec is in `docs/TODO.md` ("The agent's own game plan", "Lesso
 
 Code: `scripts/agent_bridge/game_plan.py` (the parts, the caps, the refusals, the material's text, the lessons
 file) and `core.py` (the switches, the lines in the replies, the commands, the record); `session.py` (a re-pairing,
-a concede). Tests: `tests/test_game_plan.py`, `tests/test_lessons.py` and `spec/s280_enemy_starting_list_spec.lua`.
+a concede). Tests: `tests/test_game_plan.py`, `tests/test_lessons.py`, `tests/test_lessons_decks.py` and `spec/s280_enemy_starting_list_spec.lua`.
 
 ## The switches
 
@@ -40,6 +40,7 @@ cli.py plan amend <part> <text>              add a line marked [R<round>]
 cli.py plan material [mine|enemy|threats|sheet|table]
 cli.py lessons                               notes for this matchup
 cli.py lessons write <text>                  once the game is over, conceded or stopped
+cli.py lessons consolidate "<text>"          once a game, when a write's reply asks (one note per line)
 cli.py lessons-import --from <file> --my-seeker X --enemy-seeker Y [--lessons-file PATH]   offline
 ```
 
@@ -91,7 +92,10 @@ The cost:
   one it was written in. At the caps (three parts of 2,000) that is at most about 6,100 characters a round. In the
   ten test games the plans were 300 to 1,700 characters in all, so about 400 to 1,800 a round;
 - the two recorded games (`tests/fixtures/recorded_prompts.json.xz`) have 8 and 4 rounds: a game plan written at
-  the start is shown 7 and 3 times.
+  the start is shown 7 and 3 times;
+- the consolidation's ask (lessons on, at most once a game, in the reply to a `lessons write` after the game): its
+  head (about 750 characters) and at most 15 note lines of at most 700 characters each, so at most 11,500 characters
+  (`game_plan.ASK_MAX_CHARS`; 15 notes of 600 characters measure 10,607).
 
 This costs more than the old reminder (23 characters a round) on purpose: a plan nobody reads back cannot guide
 play, and the test games had one read in ten games. `TestMeasured` pins the sum over a recorded game and the bound
@@ -120,7 +124,7 @@ at the caps.
   - a card in neither list.
 
   Dice are not checked. `lessons write` is refused until the game is over, conceded or stopped. A second write in
-  the same game replaces that game's entry.
+  the same game replaces that game's entry; after a consolidation in the same game a write is refused.
 
 ## The material
 
@@ -182,7 +186,13 @@ its Seeker and Legacy only.
 - **`summary.game_plan`**: written (yes or no, at which decision and round), characters per part, writes, amends,
   reads (the agent's own `plan` calls), round blocks shown (`shown`), material reads, refusals, and whether the
   first act was stopped.
-- **`summary.lessons`**: reads, writes and refusals.
+- **`summary.lessons`**: reads, writes, refusals and consolidations.
+- **The lessons rows** hold enough to rebuild what was shown: a `read` row has this game's two fingerprints
+  (`my_deck`, `enemy_deck`), the shown notes' places in the matchup's stored list by group (`same`, `other`), how
+  many were left out (`left`) and how many are stored (`in_file`). A `write` row has the two fingerprints and
+  `asked` (with `ask_notes`, the number of notes the ask showed, and `ask_left`, the older ones it left for a later
+  consolidation). A refused write after a consolidation has `why` `consolidated`. A `consolidate` row has the text, whether it was
+  stored (or `why` not), the number of notes and the replaced notes (`date`, `text`).
 
 A re-pairing in the same TTS game carries the game plan and the lessons' state at once
 (`session.carry_numbering`): the new connector shows and keeps the game plan before its first decision too. If its
@@ -195,9 +205,12 @@ untracked: this data stays local. In the Claude Desktop bundle that default sits
 which an update of the extension may replace; the bundle keeps its game folders there too, and has no per-user
 data folder. To keep lessons across updates there, name a file outside it with `--lessons-file`.
 
-It is plain JSON, indented: `{"about", "matchups": {"<mine>_vs_<enemy>": [entry]}}`. Each entry has `date`,
-`my_seeker`, `enemy_seeker`, `result`, `score` (yours-theirs), `round`, `text` and `source` (`game` or `import`). A
-`result` is `win`, `loss`, `draw`, `conceded` or `stopped`.
+It is plain JSON, indented: `{"about", "matchups": {"<mine>_vs_<enemy>": [entry]}, "archive": [entry]}`. Each
+entry has `date`, `my_seeker`, `enemy_seeker`, `result`, `score` (yours-theirs), `round`, `text`, `source` (`game`,
+`import` or `consolidated`) and the two decks' fingerprints `my_deck` and `enemy_deck` (below). A `result` is `win`,
+`loss`, `draw`, `conceded` or `stopped`. Files written before the fingerprints have no deck fields; they load and
+show as they are, each note marked "(deck not recorded)". The `archive` (written by the first consolidation) holds
+the notes a consolidation replaced, each with `archived` (the day) and `matchup`.
 
 Several connectors may share the file. Every read and write holds a lock file next to it (`<file>.lock`, made with
 `O_EXCL`; a lock older than 60 s is taken over). Each writer writes its own temp file and replaces the file, trying
@@ -205,12 +218,106 @@ again while another process holds it open. A write says "stored" only after the 
 A file that cannot be read as lessons, or holds rows of another shape, is never overwritten; on read, rows of
 another shape are skipped.
 
-`lessons` prints this matchup's entries only, newest first. The whole reply is at most 2,500 characters: it stops
-at the first entry that does not fit and counts the older ones left out. They are never deleted from the file.
+`lessons` prints this matchup's entries only, in the order of the next section. The whole reply is at most 2,500
+characters. When every note fits, all are shown and no room is held for a footer. Otherwise it stops at the first
+entry that does not fit (room for the footer held) and ends with `(+k lessons not shown: the cap is 2,500
+characters)`: not "older", since the groups can put a newer note of another deck after older ones. Notes left out
+are never deleted from the file.
 
 `lessons-import` reads one lesson per paragraph from a text file (a byte-order mark is allowed). It makes the same
-checks, against the two Seekers' standard lists. A text already stored for the matchup is skipped, so running it
-twice adds nothing. It exits 1 when any lesson was refused.
+checks, against the two Seekers' standard lists. A text already stored for the matchup, or archived from it by a
+consolidation, is skipped, so running it twice adds nothing and a merged note never comes back. It exits 1 when any lesson was refused. Imported notes record no decks (both fields `null`):
+they are shown "(deck not recorded)".
+
+## Decks and consolidation
+
+**What is stored.** Each new note records a fingerprint of both decks of its game: `{"hash", "cards"}`, the first
+10 hex digits of the SHA-256 of the list's lines `name<TAB>copies` sorted by name, and the number of cards. The
+order of the deck changes nothing; the Seeker and Legacy cards are left out (a standard list holds them, the game
+keeps them apart). Nothing else is new in an entry.
+- `my_deck`: the seat's own starting list as the material reads it (its `deck` answer plus its hand at its first
+  decision), only when it was read before any card left the deck and hand: in the setup stage (placement, the
+  mulligans, the bid), or in deploy before the seat has deployed a unit. A list read later (a connector started
+  after the seat deployed reads 29 of 30) is not the starting list, and a connector started after round 1 only
+  guesses the Seeker's standard list: both are `null`. No card count is assumed (decks need not be 30 cards).
+- `enemy_deck`: the enemy's public starting list (the printed copies of the `deck enemy` answer). It is `null`
+  whenever the game side gives no public list: an imported deck (ruling 24) and a Seeker with no standard list. The
+  fingerprint says no more than the list the agent already has.
+- A list with a count that is not a whole number gives no fingerprint; a stored fingerprint whose `cards` is not a
+  whole number reads as not recorded.
+- The game is asked for the enemy list once a game (the answer is kept); a `lessons` read before the seat's first
+  decision, or after a concede or stop when nothing was kept, does not ask the game at all.
+
+**The two groups, in a fixed order.** `lessons` shows the notes of the same two Seekers only (another pair's notes
+are never shown), newest first inside each group, within the same 2,500 characters:
+1. the notes of the same two decks as this game's (both known, on both sides, and equal);
+2. every other note of the matchup, each line marked:
+   - `(another deck: weigh it against the cards in play)` when a side known in both differs;
+   - `(deck not recorded)` when the note lacks a side;
+   - `(this game's deck is not known: weigh it against the cards in play)` when the note has both and this game
+     lacks one.
+
+The head line says how many of each are shown, e.g. `LESSONS for griza vs polinore (2 with these two decks, then
+3 with another or unrecorded deck; newest first in each; ...)`. There is no query and no search command: the
+connector picks, in this order. The owner does not want the notes to grow into a search database; a fixed order
+keeps every game's reading the same and the cap keeps it short.
+
+**Consolidation.** The cap shows the first notes in this order and leaves the rest out, so a matchup's notes could
+outgrow what is shown. A consolidation never mixes decks. The notes it may merge (`game_plan.in_ask`) are those
+that, on each side, record no deck or this game's deck: this game's group 1, and notes with a deck not recorded
+(where the other side, if recorded, is this game's). A note recorded with another deck is never asked about and
+never replaced. When this game's own or enemy deck is not known there is no group 1, and only notes that record
+nothing on that side can be merged.
+
+When a stored `lessons write` leaves those notes, shown alone as `lessons` would show them, over the cap, its reply
+adds, once a game, an ask (`game_plan.ask_text`). It shows the newest 15 of them (`ASK_SHOW_MAX`), each line at most
+700 characters, and says how many older ones stay for a later game's consolidation:
+
+```
+LESSONS: this matchup's notes no longer fit in what `lessons` shows (2,500 characters; the last in this order are
+left out). Rewrite them once, now: `lessons consolidate <text>`, at most 6 notes, one per line, each by effect and
+situation; where notes disagree, keep both sides; never name a seed or a game. Each note up to 600 characters, all
+of them together within what `lessons` shows. They replace the notes below, which are kept in the file's archive
+(never shown); notes of another deck are not among them and stay. If you do not, nothing breaks: the last in this
+order stay unshown. K older notes of these decks stay for a later consolidation. The N newest notes of <mine> vs
+<enemy> with these decks or none recorded, newest first:
+- [date, result, round] (mark) text
+...
+```
+
+(the head is one line in the reply; wrapped here; the "K older notes" sentence only when K > 0).
+`lessons consolidate <text>` takes one note per line (a leading `- `, `* `, `1.` or `1)` is dropped). It is
+refused, and nothing changes, when:
+- the game is not over (as `lessons write`), or the two Seekers are not known;
+- no write's reply asked for it in this game;
+- a consolidation was already stored in this game (once a game; a refused one does not count);
+- there is no note, or more than 6;
+- a note fails a written note's checks (`check_lesson`: 600 characters, a seed or game folder name, a unit code, a
+  card in neither list), said with its number (`note 2: ...`); a note over 600 characters is also told that
+  `lessons consolidate` takes one note per line (a whole consolidation typed on one line reads as one note);
+- all of them would not fit in what `lessons` shows, each line counted with the longest mark;
+- the notes the ask showed are no longer all in the file (another connector consolidated or replaced them).
+
+Six notes: about 350 characters each fill the 2,500 a reply shows, which is room for the point, its situation and
+the other side where notes disagree. Six notes that pass the check, while they are the matchup's only notes, are shown
+whole in any later game whatever its decks: the check counts the longest mark, and no footer room is held when
+everything fits.
+
+Once stored, the notes the ask showed are replaced by the new ones (`source` `consolidated`, today's date, no
+result, score or round): one stored copy per shown row, so of two identical notes of which one was shown, one
+stays. Each side's deck is kept only when every replaced note recorded the same one, else `null`; with the notes
+that can be merged, that is this game's deck or `null`. The new notes are stored so that `lessons` shows them in
+the agent's order. The replaced notes are appended to `archive`, never shown and never deleted. Every other note
+is kept as it is: another deck's, an older one the ask did not show, one another connector added after the ask. If
+the agent does not consolidate, nothing breaks: the last notes in the order are simply not shown.
+
+A `lessons write` after the consolidation, in the same game, is refused: this game's note is among the merged ones,
+and a new write would bring it back as a second copy.
+
+**Several connectors.** A consolidation holds the same lock as a write, writes its own temp file, replaces the file
+and says "consolidated" only after the new notes and the archive are read back. It replaces only the notes its ask
+showed, and only while all of them are still there; two connectors consolidating the same notes at once store one
+consolidation, and the other is refused.
 
 ## Not checked yet in a live game
 

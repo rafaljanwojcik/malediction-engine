@@ -5507,8 +5507,11 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- S198: each swing is the swinging unit's damage (`source_unit_id`), so a
     -- Relentless swinger's damage is not reduced (Combat.is_relentless).
     -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
-    local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id }
-    local defender_ctx = { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id }
+    -- S284: `attack_swing` -- each swing is an attack, so a swinger defeated
+    -- before its damage is dealt deals none (Combat.attacker_fallen).
+    local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id, attack_swing = true }
+    local defender_ctx =
+        { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id, attack_swing = true }
     -- The two swings' results (nil for a swing that never rolled).
     local result1 = nil
     local result2 = nil

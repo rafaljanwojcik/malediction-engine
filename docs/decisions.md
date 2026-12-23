@@ -17,6 +17,39 @@ and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulin
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
 Owner rulings:
+- **An attacker defeated before its attack's damage is dealt deals no damage, on every path.** Owner, 2026-12-23.
+  July 2026 FAQ, WILL OF THE FORGE: "Follow-up Question: If this unit is attacking, since it was defeated, does it
+  deal damage? A: No."; REBOUNDING THROW: "Q: If a unit performing an attack as the result of this spell is defeated
+  before resolving that attack (such as by suffering retaliation), can I still return the item to my hand? A: No.";
+  WILL OF THE FORGE + REBOUNDING THROW: "If I do destroy the item, does it return to my hand? A: No." Until now only
+  the Caldera's Fist path applied it; an attacker defeated in a reaction window of its own attack (Echo of Sarstan
+  revealing Somber Surrender, whose heal fed Essence Burst onto the attacker) still dealt its damage. Now an
+  attack's damage whose attacker is defeated (0 health, or its defeat under way) or no longer on the battlefield
+  when the damage would be dealt is not dealt, and `on_damage_prevented` does not fire; the log says why. Judged at
+  three points of `Combat.apply_damage` (`Combat.attacker_fallen`): at entry (no damage window is offered and no
+  prevention pipeline runs), after the `damage_about_to_be_dealt` window (no pipeline runs), and after the
+  pipeline's drain (the pipeline has run; the health write and its windows do not). A ward cast in that window for
+  that damage -- Ward of Valcaris, Shield of Andravos, Resonant Guard, each "Prevent up to N damage that would be
+  dealt to an ally from a single source" -- is spent with it (`Combat._drop_window_wards`); Diehard ("During this
+  activation, that ally's health cannot be reduced below 1") is not tied to one damage and stays. It covers every
+  attack: the attack action, free and granted attacks, retaliations and free hits, skill attacks, Fang, Overwatch,
+  Divine Retribution's attack, the Tempest Scepter path attacks, Rebounding Throw and each Trial of Stone swing (a
+  swinger defeated first deals 0 to the comparison). Bombardment's splash ("On a hit, it deals 3 damage to each
+  other unit within 3 inches of the defender") is that attack's damage and is not dealt either: the fallen branch
+  marks the attack's result (`attacker_fell`) and the splash reads it. A Spirit that falls with Last Wail acts at 1
+  health (or its own health, defeated standing) and its Last Wail attack deals damage; the attack it was making
+  when it fell deals none. A thrower or swinger that fell first is not recorded as having struck its target
+  (`requested_damage`, Mystic Reverberation). Unchanged: an attacker defeated AFTER its damage (a Counterattack,
+  Retribution); Rend and Devastate (bearer skills on `on_attack_resolved`, deregistered when the fallen attacker is
+  removed -- on every path the spec drives it is removed before that fire; they read no `attacker_fell`); Thunderous
+  Devastation's push and the Tempest Scepter legacy (both skip an attacker no longer in `State.units`); the AP
+  spent, the attack counting as made, the attack's `on_attack_resolved` / `on_attack_outcome` fires. Open for the
+  owner: whether the attack's other effects (Knockback's push before damage, the hit-window results) should also
+  stop; whether Bombardment's splash should also stop when the attacker falls AFTER the defender's damage but
+  before the splash (today it lands); whether a ward cast against a Relentless damage that is then not dealt is
+  spent (today: spent, though a ward is not spent on Relentless damage that is dealt); the `ally_lethal_damage`
+  window is not re-judged (no card in it can defeat an attacker). Spec
+  `spec/s284_defeated_attacker_no_damage_spec.lua`.
 - **Rush of Salvation against a Phasing defender: Phasing prevents the graze first, the runner absorbs nothing.**
   Owner, 2026-12-21. Rush of Salvation: "As an opponent declares an attack against an ally, another ally may
   perform a move with twice its SPD as long as it finishes that action nearby the defender. If it does, it absorbs

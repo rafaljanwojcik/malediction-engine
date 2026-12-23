@@ -1888,6 +1888,24 @@ _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callb
         kind = "Bombardment attack",
         after_damage = function(result, tid, absorbed_by)
             local rt = result.result_type
+            -- S284 fix round (owner's decision 2026-12-23; July 2026 FAQ, WILL OF
+            -- THE FORGE: an attacking unit that "was defeated" does not "deal
+            -- damage"): "On a hit, IT deals 3 damage to each other unit" -- the
+            -- splash is this attack's damage, dealt by the attacker. An attacker
+            -- that fell before the attack's damage (Combat.apply_damage marks the
+            -- result) deals no splash either.
+            if result.attacker_fell and (rt == "hit" or rt == "crit_hit") then
+                local line = "Bombardment: "
+                    .. tostring(unit and unit.card_name or unit_id)
+                    .. " fell before its attack's damage was dealt: no splash damage"
+                if printToAll then
+                    printToAll(line, { r = 0.85, g = 0.85, b = 0.85 })
+                end
+                if GameLog and GameLog.note then
+                    GameLog.note(line)
+                end
+                return
+            end
             if (rt == "hit" or rt == "crit_hit") and State.units[tid] then
                 for uid in pairs(State.units) do
                     -- S259 (owner, 2026-12-17): the Rush of Salvation runner that

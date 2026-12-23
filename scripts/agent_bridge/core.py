@@ -2983,10 +2983,16 @@ class Core:
         self.plan_first_stop = False
         self.plan_remind_round = None
         self.plan_own: dict | None = None
+        self.plan_own_full = False  # plan_own read before any card left the deck and hand (the lessons' fingerprint)
         self._plan_lists_cache: dict | None = None
         self.lessons_said = False
-        self.lessons_calls = {"read": 0, "written": 0, "refused": 0}
+        self.lessons_calls = {"read": 0, "written": 0, "refused": 0, "consolidated": 0}
         self.lesson_entry: dict | None = None  # this game's stored lesson (a second write replaces it)
+        # the consolidation's ask said this game, the notes it showed (what `lessons consolidate` replaces), and the
+        # one consolidation of the game done (docs/dev/agent_game_plan.md, "Decks and consolidation")
+        self.lessons_asked = False
+        self.lessons_ask_rows: list | None = None
+        self.lessons_consolidated = False
         self._carry_plan_game = None  # the game id whose plan session.carry_numbering carried over
         self.host_seekers: tuple | None = None  # (mine, enemy) as the host started the game (session.py sets it)
         self.ended: dict | None = None  # {"outcome", "round"} of a game conceded or stopped (session.py sets it)
@@ -3030,10 +3036,14 @@ class Core:
         "plan_first_stop",
         "plan_remind_round",
         "plan_own",
+        "plan_own_full",
         "_plan_lists_cache",
         "lessons_said",
         "lessons_calls",
         "lesson_entry",
+        "lessons_asked",
+        "lessons_ask_rows",
+        "lessons_consolidated",
     )
 
     def _reset_plan_state(self) -> None:
@@ -3046,10 +3056,14 @@ class Core:
         self.plan_first_stop = False
         self.plan_remind_round = None
         self.plan_own = None
+        self.plan_own_full = False
         self._plan_lists_cache = None
         self.lessons_said = False
-        self.lessons_calls = {"read": 0, "written": 0, "refused": 0}
+        self.lessons_calls = {"read": 0, "written": 0, "refused": 0, "consolidated": 0}
         self.lesson_entry = None
+        self.lessons_asked = False
+        self.lessons_ask_rows = None
+        self.lessons_consolidated = False
 
     def _ensure_plan(self) -> None:
         """A fresh plan while the game plan's switch is on and game_plan.py is installed (None otherwise)."""
@@ -5260,6 +5274,10 @@ class Core:
             if name:
                 own[str(name)] = own.get(str(name), 0) + 1
         self.plan_own = own
+        # the whole starting list only while no card has left the deck and hand: the setup stage (placement, the
+        # mulligans, the bid), or deploy before this seat has deployed a unit (a deployed unit left the hand)
+        deployed = [u for u in self._own_units(v) if not u.get("seeker") and self._owned(u)]
+        self.plan_own_full = v.get("phase") == "setup" or (v.get("phase") == "deploy" and not deployed)
 
     def _plan_where(self) -> dict:
         """The round and the decision number (as the seat reads it, `DECISION #N`) a plan event belongs to."""
@@ -12104,10 +12122,39 @@ class Core:
             table=table,
         )
 
+    def _lesson_decks(self) -> tuple:
+        """This game's two decks' fingerprints (game_plan.deck_fingerprint): the seat's own starting list only when it
+        was read whole (Core._capture_own_list's plan_own_full; a list read after a card left, or the standard list a
+        later connector falls back to, is not recorded); the enemy's public starting list (None when the game side
+        gives none: an imported deck, a Seeker with no standard list). The game is asked through _plan_lists, which
+        keeps the answer for the game; never before the seat's first decision, nor after a concede or stop when
+        nothing was kept (the game side may be gone)."""
+        gp = _game_plan_module()
+        own = gp.deck_fingerprint(self.plan_own) if self.plan_own and self.plan_own_full else None
+        if self._plan_lists_cache is None and (not self.view_now or self.ended is not None):
+            return own, None
+        return own, gp.deck_fingerprint(self._plan_lists()["enemy"])
+
+    LESSONS_USAGE = (
+        "lessons: `lessons` | `lessons write <text>` (after the game) | `lessons consolidate <text>` (when asked)"
+    )
+
+    def _game_over_for_lessons(self) -> dict | None:
+        """{"outcome", "round"} once the game is over, conceded or stopped (its last reply or later), else None."""
+        over = self.over if isinstance(self.over, dict) else None
+        if over is None and (self.cur or {}).get("status") == "over":
+            over = self._seat_result(self.cur)
+        if over is None and isinstance(self.ended, dict):
+            over = self.ended
+        return over
+
     def lessons_cmd(self, text: str = "") -> str:
-        """`lessons` (this matchup's notes) and `lessons write <text>` (only once the game is over, conceded or
-        stopped: its last reply or later, until the next game starts; a second write in the same game replaces the
-        first). Recorded like the plan: every read and write, refused or stored, is a "lessons" trail row."""
+        """`lessons` (this matchup's notes: those of this game's two decks first, then the rest, each marked),
+        `lessons write <text>` (only once the game is over, conceded or stopped: its last reply or later, until the
+        next game starts; a second write in the same game replaces the first; when the matchup's notes then outgrow
+        what `lessons` shows, the reply asks once for a consolidation) and `lessons consolidate <text>` (once a game,
+        after that ask). Recorded like the plan: every read, write and consolidation, refused or stored, is a
+        "lessons" trail row with what was shown or replaced."""
         if not self.lessons_switch:
             return "lessons: the lessons are off here"
         gp = _game_plan_module()
@@ -12119,41 +12166,122 @@ class Core:
         mine, enemy = self._my_key(), self._enemy_key()
         where = self._plan_where()
         if not t:
+            my_fp, en_fp = self._lesson_decks()
+            reply, info = gp.lessons_view(mine, enemy, gp.lessons_path(), my_fp, en_fp)
             self.lessons_calls["read"] += 1
-            self.trail("lessons", {"event": "read", **where}, "")
-            return gp.lessons_text(mine, enemy, gp.lessons_path())
-        if verb != "write":
-            return "lessons: `lessons` | `lessons write <text>` (after the game)"
+            self.trail("lessons", {"event": "read", **where, "my_deck": my_fp, "enemy_deck": en_fp, **(info or {})}, "")
+            return reply
+        if verb not in ("write", "consolidate"):
+            return self.LESSONS_USAGE
 
         def refused(why: str, reply: str) -> str:
             self.lessons_calls["refused"] += 1
-            self.trail("lessons", {"event": "write", **where, "text": rest, "stored": False, "why": why}, "")
+            self.trail("lessons", {"event": verb, **where, "text": rest, "stored": False, "why": why}, "")
             return reply
 
-        over = self.over if isinstance(self.over, dict) else None
-        if over is None and (self.cur or {}).get("status") == "over":
-            over = self._seat_result(self.cur)
-        if over is None and isinstance(self.ended, dict):
-            over = self.ended
+        over = self._game_over_for_lessons()
         if over is None:
-            return refused("not over", "lessons write: REFUSED: only once the game is over (its last reply, or later)")
+            return refused(
+                "not over", f"lessons {verb}: REFUSED: only once the game is over (its last reply, or later)"
+            )
         if not mine or not enemy:
-            return refused("seekers unknown", "lessons write: REFUSED: the two Seekers are not known here")
+            return refused("seekers unknown", f"lessons {verb}: REFUSED: the two Seekers are not known here")
+        if verb == "consolidate":
+            return self._lessons_consolidate(gp, mine, enemy, rest, where, refused)
+        if self.lessons_consolidated:
+            # this game's note is among the merged ones: a later write would bring it back as a second copy
+            return refused(
+                "consolidated",
+                "lessons write: REFUSED: this game's notes are consolidated already; nothing more is written this game",
+            )
+        my_fp, en_fp = self._lesson_decks()
         why = gp.check_lesson(rest, self._plan_allowed())
         if why is None:
             score = f"{_num(self.score[0])}-{_num(self.score[1])}" if self.score else None
             entry = gp.make_entry(
-                rest, mine, enemy, result=over.get("outcome"), score=score, rnd=over.get("round"), source="game"
+                rest,
+                mine,
+                enemy,
+                result=over.get("outcome"),
+                score=score,
+                rnd=over.get("round"),
+                source="game",
+                my_deck=my_fp,
+                enemy_deck=en_fp,
             )
             why = gp.add_lesson(entry, gp.lessons_path(), replace=self.lesson_entry)
         if why is not None:
             return refused(why, f"lessons write: REFUSED, nothing stored: {why}")
-        replaced = self.lesson_entry is not None
+        old = self.lesson_entry
+        replaced = old is not None
         self.lesson_entry = entry
-        self.trail("lessons", {"event": "write", **where, "text": rest, "stored": True, "replaced": replaced}, "")
+        if self.lessons_ask_rows is not None and old in self.lessons_ask_rows:
+            # the notes the ask showed: this game's entry is now the new one
+            self.lessons_ask_rows = [entry if r == old else r for r in self.lessons_ask_rows]
+        ask, ask_left = "", 0
+        if not self.lessons_asked:
+            rows, _ = gp.matchup_rows(mine, enemy, gp.lessons_path())
+            if rows is not None and gp.ask_needed(mine, enemy, rows, my_fp, en_fp):
+                ask, self.lessons_ask_rows, ask_left = gp.ask_text(mine, enemy, rows, my_fp, en_fp)
+                self.lessons_asked = True
+        self.trail(
+            "lessons",
+            {
+                "event": "write",
+                **where,
+                "text": rest,
+                "stored": True,
+                "replaced": replaced,
+                "my_deck": my_fp,
+                "enemy_deck": en_fp,
+                "asked": bool(ask),
+                **({"ask_notes": len(self.lessons_ask_rows or []), "ask_left": ask_left} if ask else {}),
+            },
+            "",
+        )
         self.lessons_calls["written"] += 1
-        return f"lessons: stored for {mine} vs {enemy} ({len(entry['text'])} of {gp.LESSON_CAP} characters)" + (
+        reply = f"lessons: stored for {mine} vs {enemy} ({len(entry['text'])} of {gp.LESSON_CAP} characters)" + (
             "; it replaces this game's earlier entry (one entry per game)" if replaced else ""
+        )
+        return reply + ("\n" + ask if ask else "")
+
+    def _lessons_consolidate(self, gp, mine: str, enemy: str, rest: str, where: dict, refused) -> str:
+        """`lessons consolidate <text>`: once a game, after a write's reply asked for it; every note passes a written
+        note's checks, all of them fit what `lessons` shows; they replace the notes the ask showed (archived in the
+        file)."""
+        if self.lessons_consolidated:
+            return refused("once a game", "lessons consolidate: REFUSED: once a game, and it is done")
+        if self.lessons_ask_rows is None:
+            return refused(
+                "not asked",
+                "lessons consolidate: REFUSED: only when a `lessons write` reply asks for it (this matchup's notes "
+                "outgrew what `lessons` shows)",
+            )
+        notes = gp.split_consolidated(rest)
+        why = gp.check_consolidated(notes, self._plan_allowed(), mine, enemy)
+        if why is None:
+            why = gp.consolidate_lessons(mine, enemy, notes, self.lessons_ask_rows, gp.lessons_path())
+        if why is not None:
+            return refused(why, f"lessons consolidate: REFUSED, nothing changed: {why}")
+        replaced = list(self.lessons_ask_rows)
+        self.lessons_consolidated = True
+        self.lessons_ask_rows = None
+        self.lessons_calls["consolidated"] += 1
+        self.trail(
+            "lessons",
+            {
+                "event": "consolidate",
+                **where,
+                "text": rest,
+                "stored": True,
+                "notes": len(notes),
+                "replaced": [{"date": r.get("date"), "text": r.get("text")} for r in replaced],
+            },
+            "",
+        )
+        return (
+            f"lessons: consolidated {mine} vs {enemy} into {len(notes)} note{'s' if len(notes) != 1 else ''}; "
+            f"{len(replaced)} notes archived in the file (never shown)"
         )
 
     KP_FOOTER = re.compile(r"^\s*(?:NOT COUNTED in the cumulative kill:|\(each step by reach's checks)")

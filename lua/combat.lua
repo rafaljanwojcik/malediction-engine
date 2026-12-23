@@ -29,6 +29,11 @@ Combat._heart_asking = {}
 Combat._pre_defeat_asking = {}
 Combat._before_defeat_done = {}
 
+---S284: unit id -> card name of a unit removed by its defeat (process_defeat),
+---so the line for an attack whose attacker fell can name it and say "defeated".
+---Not saved: after a reload the line falls back to "no longer on the battlefield".
+Combat._defeated_card = {}
+
 ---S266: "before removing it from the battlefield" -- the one door for an effect
 ---that acts when a unit IS DEFEATED but before anything of the defeat happens
 ---(Last Wail: legacies.lua). Fires `on_before_defeat` with a continuations
@@ -1643,6 +1648,127 @@ function Combat.relentless_lost(payload, after_fn)
     return true
 end
 
+-- =========================================================
+-- S284: a defeated attacker deals no damage (owner's decision 2026-12-23)
+-- =========================================================
+-- July 2026 FAQ, WILL OF THE FORGE: "Follow-up Question: If this unit is
+-- attacking, since it was defeated, does it deal damage? A: No." REBOUNDING
+-- THROW: a thrower "defeated before resolving that attack (such as by suffering
+-- retaliation)" does not get its item back. Until S284 only the Caldera's Fist
+-- path applied it; an attacker defeated in a reaction window of its own attack
+-- (a swift's damage, Essence Burst off a heal) still dealt its damage. The rule
+-- lives here, at the damage site every attack path reaches: an attack's damage
+-- whose attacker is defeated, or no longer on the battlefield, at the point the
+-- damage would be dealt deals none.
+
+---The attacker whose ATTACK this damage is, or nil: an apply naming the attack
+---(`source_context.attack`, every attack path's own damage, a Rush of Salvation
+---absorber's share included; Rebounding Throw's throw) or a Trial of Stone swing
+---(`attack_swing`). A rider of an attack (Rend, Devastate: `dealt_for` without
+---either) and every other effect's damage name no attack and are not judged.
+---@param context table|nil the apply_damage context
+---@return string|nil
+function Combat.attack_damage_attacker(context)
+    if type(context) ~= "table" then
+        return nil
+    end
+    local sc = context.source_context
+    if (type(sc) == "table" and type(sc.attack) == "table") or context.attack_swing == true then
+        return context.source_unit_id
+    end
+    return nil
+end
+
+---S284: true (and how) when this damage is an attack's and its attacker is
+---defeated -- at 0 health, or its defeat under way -- or off the battlefield.
+---A Spirit acting through Last Wail stands at 1 health (or its own health when
+---defeated standing), so its OWN attack is judged alive; the attack it was
+---making when it fell is not.
+---@param context table|nil
+---@return boolean fallen
+---@return string|nil how "defeated"|"removed"
+function Combat.attacker_fallen(context)
+    local aid = Combat.attack_damage_attacker(context)
+    if aid == nil then
+        return false, nil
+    end
+    local u = State.units[aid]
+    if not u then
+        return true, (Combat._defeated_card and Combat._defeated_card[aid]) and "defeated" or "removed"
+    end
+    if (tonumber(u.health) or 1) <= 0 or u._defeating then
+        return true, "defeated"
+    end
+    return false, nil
+end
+
+---S284 fix round: the sids of the activation spell effects armed now.
+---@return table<string, boolean>
+function Combat._armed_effect_sids()
+    local set = {}
+    for _, rec in ipairs(State.activation_spell_effects or {}) do
+        if type(rec) == "table" and rec.sid ~= nil then
+            set[rec.sid] = true
+        end
+    end
+    return set
+end
+
+---S284 fix round: the one-shot wards a seat cast on `target_id` while the
+---`damage_about_to_be_dealt` window of a damage that is now not dealt was open
+---(not in `before`): dropped, handler and record. Their cards prevent damage
+---"that would be dealt to an ally from a single source" -- that damage.
+---@param target_id string
+---@param before table<string, boolean>|nil
+function Combat._drop_window_wards(target_id, before)
+    if type(before) ~= "table" or not (Spells and Spells.drop_activation_effect) then
+        return
+    end
+    local drop = {}
+    for _, rec in ipairs(State.activation_spell_effects or {}) do
+        if
+            type(rec) == "table"
+            and (rec.kind == "prevent_damage" or rec.kind == "resonant_guard")
+            and type(rec.data) == "table"
+            and rec.data.target_id == target_id
+            and not before[rec.sid]
+        then
+            drop[#drop + 1] = rec.sid
+        end
+    end
+    for _, sid in ipairs(drop) do
+        Spells.drop_activation_effect(sid)
+    end
+end
+
+---S284: the chat and game-log line for an attack whose attacker fell first.
+---@param context table
+---@param target_id string
+---@param how string|nil
+---@param attacker_card string|nil the attacker's card, read while it stood
+local function _say_attacker_fallen(context, target_id, how, attacker_card)
+    local aid = context.source_unit_id
+    local u = aid and State.units[aid]
+    local who = (u and u.card_name)
+        or attacker_card
+        or (aid and Combat._defeated_card and Combat._defeated_card[aid])
+        or "The attacker"
+    local tu = State.units[target_id]
+    local target = (tu and tu.card_name) or tostring(target_id)
+    local line = string.format(
+        "%s %s before its attack's damage was dealt: the attack deals no damage to %s",
+        tostring(who),
+        how == "removed" and "is no longer on the battlefield" or "was defeated",
+        target
+    )
+    if printToAll then
+        printToAll(line, { r = 0.85, g = 0.85, b = 0.85 })
+    end
+    if GameLog and GameLog.note then
+        GameLog.note(line)
+    end
+end
+
 ---Apply damage to a unit, sync with TTS model HUD.
 ---Fires on_damage_about_to_be_dealt pipeline (priority 2 prevention) before applying.
 ---
@@ -1702,6 +1828,45 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     -- window, prevention, absorb or Shielded touches it -- so a victim whose
     -- hit was mitigated to 0 is still known to have been in the spell, at the
     -- spell's own number. `damage` (below, at the write) stays what landed.
+    -- S284 fix round: recorded only once the entry check below has passed -- a
+    -- thrower (Rebounding Throw) or swinger (Trial of Stone) that fell before its
+    -- damage asked for nothing, so its target is not "in the spell".
+
+    -- S284: an attack's damage, judged at each point it could still be dealt --
+    -- here (the attacker fell in an earlier window of its attack: the declared,
+    -- roll or hit window, the pre-damage step), after the
+    -- `damage_about_to_be_dealt` window below, and after the pipeline's drain
+    -- (Caldera's Fist's [HP] item, an absorb prompt). A fallen attacker's damage
+    -- is not dealt, not prevented: no window is offered for it and
+    -- `on_damage_prevented` does not fire. The caller's tail runs as for any
+    -- damage that is over.
+    local fallen_aid = Combat.attack_damage_attacker(context)
+    local fallen_au = fallen_aid and State.units[fallen_aid]
+    local attacker_card = fallen_au and fallen_au.card_name or nil
+    -- a unit standing on this id is not the one remembered as defeated
+    if fallen_au and Combat._defeated_card then
+        Combat._defeated_card[fallen_aid] = nil
+    end
+    local function _fallen_stop()
+        local fallen, how = Combat.attacker_fallen(context)
+        if not fallen then
+            return false
+        end
+        -- S284 fix round: marked on the attack's result, for the riders the attack
+        -- deals after its damage step (Bombardment's splash, effects/skills.lua).
+        local sc = context.source_context
+        if type(sc) == "table" and type(sc.attack) == "table" then
+            sc.attack.attacker_fell = true
+        end
+        _say_attacker_fallen(context, target_id, how, attacker_card)
+        if on_complete then
+            on_complete()
+        end
+        return true
+    end
+    if _fallen_stop() then
+        return
+    end
     if context.source == "spell" then
         Combat._record_spell_effect(target_id, "requested_damage", amount)
     end
@@ -1723,11 +1888,28 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     -- it -- it bounds the blast radius of the one failure mode that promise
     -- cannot see.
     local pipeline_ran = false
+    local wards_before = nil
     local function _after_pre_window()
         if pipeline_ran then
             return
         end
         pipeline_ran = true
+
+        -- S284: the attacker fell in the `damage_about_to_be_dealt` window (a
+        -- swift's damage, Essence Burst off a heal it cast).
+        -- S284 fix round: a ward cast in THIS window for this damage -- Ward of
+        -- Valcaris, Shield of Andravos, Resonant Guard: "Prevent up to N damage
+        -- that would be dealt to an ally from a single source" -- answered the
+        -- damage that is now not dealt, so it is spent with it. Left armed, its
+        -- one-shot handler would eat the unit's NEXT damage, from another source.
+        -- Diehard ("During this activation, that ally's health cannot be reduced
+        -- below 1") is not tied to one damage and stays.
+        if Combat.attacker_fallen(context) then
+            Combat._drop_window_wards(target_id, wards_before)
+        end
+        if _fallen_stop() then
+            return
+        end
 
         -- Phase 2D-2: fire prevention pipeline (Resistance, Shielded, etc.)
         -- Phase 2H-37+ (Vexillum): `continuations` carries async sub-flows that need to
@@ -1764,6 +1946,13 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                 return
             end
             applied = true
+            -- S284: the attacker fell during the drain -- Caldera's Fist
+            -- destroying its [HP] item (July 2026 FAQ, WILL OF THE FORGE: "If
+            -- this unit is attacking, since it was defeated, does it deal
+            -- damage? A: No."), or a prompt a continuation raised.
+            if _fallen_stop() then
+                return
+            end
             amount = math.max(0, payload.amount)
 
             -- S126: a caller's damage TALLY (`context.tally`, a table) -- what this
@@ -2241,6 +2430,9 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
     -- function already carries the same exposure (effects/spells.lua's counter
     -- window, effects/legacies.lua); converting the raiser is a change to all
     -- eleven windows at once and does not belong in this task.
+    -- S284 fix round: the activation effects armed before the window opens, so
+    -- check B can tell the wards cast in it (Combat._drop_window_wards).
+    wards_before = Combat._armed_effect_sids()
     if SpellsSwift and SpellsSwift.check_timing_window then
         local pre_window_context = {
             target_id = target_id,
@@ -3691,6 +3883,9 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
 
         -- Remove from State.units
         State.units[unit_id] = nil
+        -- S284: remembered for the line an attack it was making prints when its
+        -- damage is not dealt (Combat.apply_damage); wording only, not saved.
+        Combat._defeated_card[unit_id] = unit.card_name or tostring(unit_id)
 
         -- Clean up event handlers. S145: July 2026 rulebook p16, a removed
         -- model's "abilities cease to be in effect". Events.off matches an
@@ -4585,4 +4780,6 @@ function Combat.reset()
     -- S266: an on_before_defeat drain in flight belongs to one scenario.
     Combat._pre_defeat_asking = {}
     Combat._before_defeat_done = {}
+    -- S284: the defeated units' card names (the fallen-attacker line's wording).
+    Combat._defeated_card = {}
 end

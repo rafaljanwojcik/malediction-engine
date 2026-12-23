@@ -82,6 +82,7 @@ class TestActivityOf(unittest.TestCase):
             ("concede", {}),
             ("start_game", {}),
             ("lessons", {"args": "write the flank held"}),
+            ("lessons", {"args": "consolidate keep carriers healthy"}),
             ("plan", {"args": "frobnicate the plan"}),
             ("plan", {"args": "write"}),
             ("plan", {"args": "combos extra"}),

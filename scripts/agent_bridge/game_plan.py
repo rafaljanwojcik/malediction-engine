@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import random
@@ -334,7 +335,9 @@ def help_text(plan: bool, lessons: bool) -> str:
             "\n## Lessons from earlier games\n"
             "- `lessons`: notes from earlier games of this matchup. After the game (or a concede), `lessons write "
             f"<text>` stores a few lines on what decided it, by effects and situations (up to {LESSON_CAP} "
-            "characters; no seed numbers or unit codes; a second write in the same game replaces the first).\n"
+            "characters; no seed numbers or unit codes; a second write in the same game replaces the first). Notes of "
+            "your two decks come first; a note from another deck is marked. When the notes outgrow what `lessons` "
+            "shows, the write's reply asks once for `lessons consolidate <text>` (a few notes, one per line).\n"
         )
     return out
 
@@ -561,6 +564,82 @@ def matchup_key(mine: str, enemy: str) -> str:
     return f"{mine}_vs_{enemy}"
 
 
+# ---------------------------------------------------------------------------------------------- the decks of a note
+# Each note records a short fingerprint of both decks of its game ({"hash", "cards"}, or None when that list was not
+# known: an imported enemy deck, a connector started after setup, a note from before decks were recorded or imported).
+# `lessons` then shows the notes of the same two Seekers in a fixed order, no query of any kind (the owner: it must not
+# grow into a search database): first those of the same two decks, then the rest, each of those marked.
+FP_HEX = 10  # hex digits of the fingerprint's hash (sha256 of the sorted "name<TAB>copies" lines)
+MARK_OTHER = "(another deck: weigh it against the cards in play)"
+MARK_UNRECORDED = "(deck not recorded)"
+MARK_NOW_UNKNOWN = "(this game's deck is not known: weigh it against the cards in play)"
+
+
+def deck_fingerprint(cards: dict | None) -> dict | None:
+    """A deck list {card: copies} as {"hash": 10 hex digits, "cards": copies in all}: the same whatever the order; the
+    Seeker and Legacy cards are left out (a standard list holds them, the game keeps them apart from the deck). None
+    for no list, and for a list with a count that is not a whole number (a bool, a float, a text)."""
+    if not isinstance(cards, dict) or any(type(n) is not int for n in cards.values()):
+        return None
+    known = db()
+    rows = sorted(
+        (str(k), n)
+        for k, n in cards.items()
+        if n > 0 and (known.get(str(k)) or {}).get("card_type") not in ("seeker", "legacy")
+    )
+    if not rows:
+        return None
+    blob = "\n".join(f"{k}\t{n}" for k, n in rows).encode("utf-8")
+    return {"hash": hashlib.sha256(blob).hexdigest()[:FP_HEX], "cards": sum(n for _, n in rows)}
+
+
+def _deck(e: dict, side: str) -> dict | None:
+    """An entry's fingerprint of one side ("my_deck" / "enemy_deck"), or None when it has none of the right shape."""
+    d = e.get(side) if isinstance(e, dict) else None
+    if isinstance(d, dict) and isinstance(d.get("hash"), str) and type(d.get("cards")) is int:
+        return {"hash": d["hash"], "cards": d["cards"]}
+    return None
+
+
+def deck_group(e: dict, my_deck: dict | None, enemy_deck: dict | None) -> tuple[int, str | None]:
+    """(1, None) for a note of the same two decks as this game's (both known on both sides and equal); else (2, its
+    mark): another deck when a side known on both differs, else not recorded when the note lacks a side, else this
+    game's deck not known."""
+    now = (deck_fingerprint_shape(my_deck), deck_fingerprint_shape(enemy_deck))
+    then = (_deck(e, "my_deck"), _deck(e, "enemy_deck"))
+    if all(now) and now == then:
+        return 1, None
+    if any(a is not None and b is not None and a != b for a, b in zip(now, then, strict=True)):
+        return 2, MARK_OTHER
+    if not all(then):
+        return 2, MARK_UNRECORDED
+    return 2, MARK_NOW_UNKNOWN
+
+
+def in_ask(e: dict, my_deck: dict | None, enemy_deck: dict | None) -> bool:
+    """A note a consolidation may merge (it never mixes decks): on each side the note records no deck, or this game's
+    deck (known). So: this game's group 1, and the notes with a side not recorded where the other side, if recorded,
+    is this game's. A note recorded with another deck, or with a deck where this game's is not known, is never in."""
+    now = (deck_fingerprint_shape(my_deck), deck_fingerprint_shape(enemy_deck))
+    then = (_deck(e, "my_deck"), _deck(e, "enemy_deck"))
+    return all(t is None or t == n for n, t in zip(now, then, strict=True))  # t == n: n is known
+
+
+def deck_fingerprint_shape(d) -> dict | None:
+    """A fingerprint as given (this game's), checked like a stored one."""
+    return _deck({"x": d}, "x")
+
+
+def shared_decks(rows: list) -> tuple[dict | None, dict | None]:
+    """Each side's fingerprint when every one of `rows` recorded the same one on that side, else None for that side
+    (a consolidated note keeps a deck only when all the notes it merges shared it)."""
+    out = []
+    for side in ("my_deck", "enemy_deck"):
+        ds = [_deck(e, side) for e in rows]
+        out.append(ds[0] if ds and all(d == ds[0] for d in ds) else None)
+    return out[0], out[1]
+
+
 # ---------------------------------------------------------------------------------------------- the lessons file
 # Several connectors (two seats in one host, or several hosts) may read and write one file at once: every read and
 # write holds a lock file (<file>.lock, made with O_EXCL: the same on Windows and macOS) and each writer writes its own
@@ -644,11 +723,28 @@ def _read(p: Path) -> dict:
 
 
 def _shape_ok(data: dict) -> bool:
-    """Every matchup a list of entries, every entry an object with a text: the file can be written back."""
-    return all(
-        isinstance(rows, list) and all(isinstance(e, dict) and isinstance(e.get("text"), str) for e in rows)
-        for rows in (data.get("matchups") or {}).values()
+    """Every matchup a list of entries, every entry an object with a text, and the archive (when there is one) a list
+    of objects: the file can be written back."""
+    arch = data.get("archive", [])
+    return (
+        isinstance(arch, list)
+        and all(isinstance(a, dict) for a in arch)
+        and all(
+            isinstance(rows, list) and all(isinstance(e, dict) and isinstance(e.get("text"), str) for e in rows)
+            for rows in (data.get("matchups") or {}).values()
+        )
     )
+
+
+def _write_back(p: Path, data: dict) -> None:
+    """The whole file written to this writer's own temp file, then put in place (held by the caller's lock)."""
+    tmp = _temp_path(p)
+    try:
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        _retry(lambda: os.replace(tmp, p))
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 def load_lessons(path: Path | None = None) -> dict:
@@ -667,7 +763,8 @@ def load_lessons(path: Path | None = None) -> dict:
 
 FILE_ABOUT = (
     "The agent's lessons per matchup (docs/dev/agent_game_plan.md). Local data: never in the repository. Each entry: "
-    "date, seekers, result, score, round, text, source."
+    "date, seekers, result, score, round, text, source, and the two decks' fingerprints (my_deck, enemy_deck: a hash "
+    "and the card count, or null when not known). archive: notes replaced by a consolidation, never shown."
 )
 
 
@@ -686,13 +783,7 @@ def add_lesson(entry: dict, path: Path | None = None, replace: dict | None = Non
             if replace is not None and replace in rows:
                 rows.remove(replace)
             rows.append(entry)
-            tmp = _temp_path(p)
-            try:
-                tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-                _retry(lambda: os.replace(tmp, p))
-            finally:
-                with contextlib.suppress(OSError):
-                    tmp.unlink()
+            _write_back(p, data)
             back = _read(p)
             if entry not in (back.get("matchups") or {}).get(key, []):
                 return "the lessons file did not keep the entry; nothing stored"
@@ -703,7 +794,20 @@ def add_lesson(entry: dict, path: Path | None = None, replace: dict | None = Non
     return None
 
 
-def make_entry(text: str, mine: str, enemy: str, *, result=None, score=None, rnd=None, source="game") -> dict:
+def make_entry(
+    text: str,
+    mine: str,
+    enemy: str,
+    *,
+    result=None,
+    score=None,
+    rnd=None,
+    source="game",
+    my_deck: dict | None = None,
+    enemy_deck: dict | None = None,
+) -> dict:
+    """One note as stored; `my_deck` / `enemy_deck`: the two decks' fingerprints (deck_fingerprint), None when not
+    known (always both keys in a new note; a note of an older file has neither and reads as not recorded)."""
     return {
         "date": datetime.date.today().isoformat(),
         "my_seeker": mine,
@@ -713,10 +817,12 @@ def make_entry(text: str, mine: str, enemy: str, *, result=None, score=None, rnd
         "round": rnd,
         "text": clean_text(text),
         "source": source,
+        "my_deck": deck_fingerprint_shape(my_deck),
+        "enemy_deck": deck_fingerprint_shape(enemy_deck),
     }
 
 
-def _entry_line(e: dict) -> str:
+def _entry_line(e: dict, mark: str | None = None) -> str:
     head = [str(e.get("date") or "?")]
     if e.get("result"):
         head.append(str(e["result"]) + (f" {e['score']}" if e.get("score") else ""))
@@ -724,42 +830,236 @@ def _entry_line(e: dict) -> str:
         head.append(f"R{e['round']}")
     # one line whatever the file holds; a text starting like a line of its own ("- [", "[") loses those marks
     text = re.sub(r"^[\s\-\[\]*>#]+", "", clean_text(e.get("text")))
-    return clean_text(f"- [{', '.join(head)}] {text}")
+    return clean_text(f"- [{', '.join(head)}] " + (f"{mark} " if mark else "") + text)
 
 
-def lessons_text(mine: str | None, enemy: str | None, path: Path | None = None) -> str:
-    """`lessons`: this matchup's lessons, newest first; the whole reply at most LESSONS_SHOWN_CAP characters: it stops
-    at the first entry that does not fit, and counts the older ones left out (never deleted from the file)."""
-    if not mine or not enemy:
-        return "lessons: the two Seekers are not known yet; call wait first"
+def _valid_rows(rows) -> list[tuple[int, dict]]:
+    """(index in the stored list, entry) of every entry of the right shape (rows of another shape are skipped)."""
+    if not isinstance(rows, list):
+        return []
+    return [(i, e) for i, e in enumerate(rows) if isinstance(e, dict) and isinstance(e.get("text"), str)]
+
+
+def _newest_first(pairs: list) -> list:
+    """By date, and within a date the later entry in the file first."""
+    return sorted(pairs, key=lambda ie: (str(ie[1].get("date") or ""), ie[0]), reverse=True)
+
+
+def _lessons_head(mine: str, enemy: str, same: int, other: int) -> str:
+    return (
+        f"LESSONS for {mine} vs {enemy} ({same} with these two decks, then {other} with another or unrecorded deck; "
+        "newest first in each; notes from earlier games, to weigh, not orders):"
+    )
+
+
+def _lessons_footer(k: int) -> str:
+    # not "older": the groups put a newer note of another deck after an older one of these decks
+    return f"(+{k} lesson{'s' if k != 1 else ''} not shown: the cap is {LESSONS_SHOWN_CAP:,} characters)"
+
+
+def render_lessons(
+    mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None
+) -> tuple[str, dict]:
+    """`lessons` over one matchup's stored rows, in the fixed order: the notes of this game's two decks, newest first,
+    then every other (another deck, or one not recorded: each line marked), newest first; the whole reply at most
+    LESSONS_SHOWN_CAP characters: it stops at the first entry that does not fit and counts those left out (never
+    deleted from the file). (text, {"same": [index], "other": [index], "left", "in_file"}): the indices are the shown
+    entries' places in the stored list, for the record. Room for the footer is held only when something is left out."""
+    pairs = _valid_rows(rows)
+    info: dict = {"same": [], "other": [], "left": 0, "in_file": len(pairs)}
+    if not pairs:
+        return f"LESSONS: none stored yet for {mine} vs {enemy}.", info
+    groups: dict = {1: [], 2: []}
+    for i, e in _newest_first(pairs):
+        g, mark = deck_group(e, my_deck, enemy_deck)
+        groups[g].append((g, i, _entry_line(e, mark)))
+    order = groups[1] + groups[2]
+    # room for the footer is held only when something is left out: notes that fit whole are shown whole
+    whole = len(_lessons_head(mine, enemy, len(groups[1]), len(groups[2]))) + sum(1 + len(ln) for _, _, ln in order)
+    reserve = 0 if whole <= LESSONS_SHOWN_CAP else len(_lessons_footer(len(order))) + 1
+    lines: list = []
+    size = 0
+    for g, i, ln in order:
+        a, b = len(info["same"]) + (g == 1), len(info["other"]) + (g == 2)
+        if len(_lessons_head(mine, enemy, a, b)) + size + 1 + len(ln) + reserve > LESSONS_SHOWN_CAP:
+            break
+        lines.append(ln)
+        size += 1 + len(ln)
+        info["same" if g == 1 else "other"].append(i)
+    info["left"] = len(order) - len(lines)
+    out = [_lessons_head(mine, enemy, len(info["same"]), len(info["other"])), *lines]
+    if info["left"]:
+        out.append(_lessons_footer(info["left"]))
+    return "\n".join(out), info
+
+
+def matchup_rows(mine: str, enemy: str, path: Path | None = None) -> tuple[list | None, str | None]:
+    """(the matchup's stored rows, None) or (None, the reply when the file is busy or broken)."""
     data = load_lessons(path)
     if data.get("busy"):
-        return "lessons: the lessons file is busy (another connector is writing it); try again"
+        return None, "lessons: the lessons file is busy (another connector is writing it); try again"
     if data.get("broken"):
-        return "lessons: the lessons file cannot be read"
+        return None, "lessons: the lessons file cannot be read"
     rows = (data.get("matchups") or {}).get(matchup_key(mine, enemy))
-    rows = [e for e in rows if isinstance(e, dict) and isinstance(e.get("text"), str)] if isinstance(rows, list) else []
-    if not rows:
-        return f"LESSONS: none stored yet for {mine} vs {enemy}."
-    head = f"LESSONS for {mine} vs {enemy} (newest first; notes from earlier games, to weigh, not orders):"
-    # newest first: by date, and within a date the later entry first
-    order = [e for _, e in sorted(enumerate(rows), key=lambda ie: (str(ie[1].get("date") or ""), ie[0]), reverse=True)]
+    return (rows if isinstance(rows, list) else []), None
 
-    def footer(k: int) -> str:
-        return f"(+{k} older lesson{'s' if k != 1 else ''} not shown: the cap is {LESSONS_SHOWN_CAP:,} characters)"
 
-    reserve = len(footer(len(order))) + 1
-    out, size = [head], len(head)
-    for e in order:
-        ln = _entry_line(e)
-        if size + 1 + len(ln) + reserve > LESSONS_SHOWN_CAP:
-            break
-        out.append(ln)
-        size += 1 + len(ln)
-    left = len(order) - (len(out) - 1)
-    if left:
-        out.append(footer(left))
-    return "\n".join(out)
+def lessons_view(
+    mine: str | None,
+    enemy: str | None,
+    path: Path | None = None,
+    my_deck: dict | None = None,
+    enemy_deck: dict | None = None,
+) -> tuple[str, dict | None]:
+    """`lessons` (render_lessons over the file's rows of this matchup only; another Seeker pair's notes are never
+    shown, nor the archive): (text, what was shown, or None when nothing was read)."""
+    if not mine or not enemy:
+        return "lessons: the two Seekers are not known yet; call wait first", None
+    rows, why = matchup_rows(mine, enemy, path)
+    if rows is None:
+        return str(why), None
+    return render_lessons(mine, enemy, rows, my_deck, enemy_deck)
+
+
+def lessons_text(
+    mine: str | None,
+    enemy: str | None,
+    path: Path | None = None,
+    my_deck: dict | None = None,
+    enemy_deck: dict | None = None,
+) -> str:
+    """`lessons`: lessons_view's text."""
+    return lessons_view(mine, enemy, path, my_deck, enemy_deck)[0]
+
+
+# ---------------------------------------------------------------------------------------------- consolidation
+# A consolidation never mixes decks. The notes it may merge (in_ask): this game's two decks, and notes with a deck not
+# recorded. When a `lessons write` leaves those notes over what `lessons` shows, its reply asks once for `lessons
+# consolidate <text>`, showing the newest ASK_SHOW_MAX of them: at most CONSOLIDATE_MAX notes, one per line, each
+# passing a written note's checks, together fitting what `lessons` shows. They replace the notes the ask showed; those
+# go to the file's "archive" (never shown, never deleted); every other note (another deck's, an older one the ask did
+# not show, one another connector added since) is kept.
+CONSOLIDATE_MAX = 6  # notes a consolidation holds (six of about 350 characters fill the shown cap)
+ASK_SHOW_MAX = 15  # notes one ask shows (and a consolidation replaces); older ones wait for a later game's ask
+ASK_LINE_MAX = 700  # one note's line in the ask at most (a stored note is at most 600 characters plus its head)
+ASK_MAX_CHARS = 11_500  # the whole ask at most: its head and ASK_SHOW_MAX lines of ASK_LINE_MAX
+CONSOLIDATE_ASK_HEAD = "LESSONS: this matchup's notes no longer fit in what `lessons` shows"
+
+
+def _ask_rows(rows, my_deck: dict | None, enemy_deck: dict | None) -> list:
+    """The stored rows a consolidation may merge (in_ask), as (index, entry), newest first."""
+    return [(i, e) for i, e in _newest_first(_valid_rows(rows)) if in_ask(e, my_deck, enemy_deck)]
+
+
+def ask_needed(mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None) -> bool:
+    """The notes a consolidation may merge (in_ask), shown as `lessons` would show them alone, leave some out."""
+    mergeable = [e for _, e in _ask_rows(rows, my_deck, enemy_deck)]
+    return render_lessons(mine, enemy, mergeable, my_deck, enemy_deck)[1]["left"] > 0
+
+
+def ask_text(mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None) -> tuple:
+    """The ask added to the write's reply: (text, the entries it shows: the newest ASK_SHOW_MAX of the notes a
+    consolidation may merge, each with its deck mark; how many older ones it leaves for a later consolidation)."""
+    pairs = _ask_rows(rows, my_deck, enemy_deck)
+    shown, left = pairs[:ASK_SHOW_MAX], max(0, len(pairs) - ASK_SHOW_MAX)
+    lines = [_entry_line(e, deck_group(e, my_deck, enemy_deck)[1]) for _, e in shown]
+    lines = [ln if len(ln) <= ASK_LINE_MAX else ln[: ASK_LINE_MAX - 3] + "..." for ln in lines]
+    head = (
+        f"{CONSOLIDATE_ASK_HEAD} ({LESSONS_SHOWN_CAP:,} characters; the last in this order are left out). Rewrite "
+        f"them once, now: `lessons consolidate <text>`, at most {CONSOLIDATE_MAX} notes, one per line, each by effect "
+        "and situation; where notes disagree, keep both sides; never name a seed or a game. Each note up to "
+        f"{LESSON_CAP} characters, all of them together within what `lessons` shows. They replace the notes below, "
+        "which are kept in the file's archive (never shown); notes of another deck are not among them and stay. If "
+        "you do not, nothing breaks: the last in this order stay unshown. "
+        + (
+            f"{left} older note{'s' if left != 1 else ''} of these decks stay for a later consolidation. "
+            if left
+            else ""
+        )
+        + f"The {len(lines)} newest notes of {mine} vs {enemy} with these decks or none recorded, newest first:"
+    )
+    return "\n".join([head, *lines]), [e for _, e in shown], left
+
+
+def split_consolidated(text: str) -> list[str]:
+    """The notes of a `lessons consolidate` text: one per line; a leading "- ", "* ", "1." or "1)" is dropped, empty
+    lines skipped."""
+    out = []
+    for ln in str(text or "").splitlines():
+        t = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", ln)
+        t = clean_text(t)
+        if t:
+            out.append(t)
+    return out
+
+
+def check_consolidated(notes: list, allowed: set | None, mine: str, enemy: str) -> str | None:
+    """Why a consolidation is refused, or None: no note, more than CONSOLIDATE_MAX, a note a `lessons write` would
+    refuse (check_lesson), or all of them not fitting what `lessons` shows (each line counted with the longest deck
+    mark, so they fit whatever this game's decks)."""
+    if not notes:
+        return "no text (`lessons consolidate <text>`: one note per line)"
+    if len(notes) > CONSOLIDATE_MAX:
+        return f"{len(notes)} notes: at most {CONSOLIDATE_MAX}, one per line"
+    for k, t in enumerate(notes, 1):
+        why = check_lesson(t, allowed)
+        if why:
+            # a whole consolidation typed on one line reads as one note over the cap
+            return f"note {k}: {why}" + (
+                "; `lessons consolidate` takes one note per line" if "over the cap" in why else ""
+            )
+    mark = max((MARK_OTHER, MARK_UNRECORDED, MARK_NOW_UNKNOWN), key=len)
+    entries = [make_entry(t, mine, enemy, source="consolidated") for t in notes]
+    need = len(_lessons_head(mine, enemy, 0, len(notes))) + sum(1 + len(_entry_line(e, mark)) for e in entries)
+    if need > LESSONS_SHOWN_CAP:
+        return (
+            f"together they take {need:,} characters as `lessons` shows them, more than its {LESSONS_SHOWN_CAP:,}: "
+            "does not fit (write them shorter)"
+        )
+    return None
+
+
+def consolidate_lessons(mine: str, enemy: str, texts: list, replace: list, path: Path | None = None) -> str | None:
+    """Replaces `replace` (the notes the ask showed) among the matchup's notes with `texts` (source "consolidated",
+    dated today, each side's deck kept only when every replaced note recorded the same one); the replaced notes are
+    appended to the file's "archive" with the day and the matchup. A note not in `replace` (another connector's, added
+    since) is kept. Refused, nothing changed, when a note of `replace` is no longer there (another connector
+    consolidated or replaced it meanwhile). None when stored and read back, else why not. Under the file's lock, as
+    add_lesson."""
+    p = Path(path) if path else lessons_path()
+    key = matchup_key(mine, enemy)
+    today = datetime.date.today().isoformat()
+    try:
+        with _file_lock(p):
+            data = _read(p)
+            if data.get("broken") or not _shape_ok(data):
+                return f"the lessons file {p.name} cannot be read as lessons; it is left as it is"
+            rows = data["matchups"].get(key) or []
+            kept = list(rows)
+            for r in replace:  # one stored copy per shown row: two identical notes shown once replace one of them
+                if r not in kept:
+                    return "the notes changed since they were shown (another connector consolidated or replaced them)"
+                kept.remove(r)
+            my_deck, enemy_deck = shared_decks(replace)
+            # stored last line first: within one day the later entry is shown first, so they read in the agent's order
+            new = [
+                make_entry(t, mine, enemy, source="consolidated", my_deck=my_deck, enemy_deck=enemy_deck)
+                for t in reversed(texts)
+            ]
+            data["about"] = FILE_ABOUT
+            data["matchups"][key] = kept + new
+            archive = data.setdefault("archive", [])
+            archive.extend({**r, "archived": today, "matchup": key} for r in replace)
+            _write_back(p, data)
+            back = _read(p)
+            live = (back.get("matchups") or {}).get(key) or []
+            if not all(e in live for e in new) or len(back.get("archive") or []) != len(archive):
+                return "the lessons file did not keep the consolidation; nothing stored"
+    except LessonsBusy:
+        return "the lessons file is busy (another connector is writing it); nothing stored, try again"
+    except OSError as e:
+        return f"the lessons file cannot be written ({type(e).__name__})"
+    return None
 
 
 def split_lessons(text: str) -> list[str]:
@@ -778,12 +1078,15 @@ ALREADY_STORED = "already stored for this matchup"
 
 def import_lessons(src: Path, mine: str, enemy: str, path: Path | None = None, allowed: set | None = None) -> list:
     """Adds the lesson texts of file `src` under the matchup, each with the same checks a game's `lessons write`
-    makes; a text already stored for the matchup is skipped (a second run adds nothing): [(text, None when stored,
-    else why not)]."""
+    makes; a text already stored for the matchup, or archived from it by a consolidation, is skipped (a second run adds
+    nothing, and a merged note never comes back): [(text, None when stored, else why not)]."""
     rows = []
+    key = matchup_key(mine, enemy)
+    data = load_lessons(path)
+    archived = [a for a in data.get("archive") or [] if isinstance(a, dict) and a.get("matchup") == key]
     stored = {
         clean_text(e.get("text"))
-        for e in (load_lessons(path).get("matchups") or {}).get(matchup_key(mine, enemy)) or []
+        for e in [*((data.get("matchups") or {}).get(key) or []), *archived]
         if isinstance(e, dict)
     }
     for t in split_lessons(Path(src).read_text(encoding="utf-8-sig")):
