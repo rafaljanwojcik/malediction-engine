@@ -6519,9 +6519,44 @@ do
         for hid, h in pairs(State.husks or {}) do
             if h.active ~= false and h.position then
                 local hx, hz = xz(h.position)
-                local x = { id = hid, x = r1(hx), z = r1(hz), mine = {}, theirs = {}, blocked = {}, could = {} }
+                -- 2026-12-23 (race triage): `could` split by owner too (`could_mine` / `could_theirs`, codes), for
+                -- AB.race's after-moves figure; `could` stays the mixed list core.py's HUSKS line reads
+                local x = {
+                    id = hid,
+                    x = r1(hx),
+                    z = r1(hz),
+                    mine = {},
+                    theirs = {},
+                    blocked = {},
+                    could = {},
+                    could_mine = {},
+                    could_theirs = {},
+                }
                 local claim_m, claim_t = {}, {}
                 local near_d, near_id = nil, nil
+                -- 2026-12-23 fix round (item 5): a unit of the other side nearby the husk NOW (the engine's claim
+                -- check 5: within 1" with line of effect): the seat's own units are left out of `could_mine` there
+                local foe_near = false
+                do
+                    local okr0, hrr = pcall(Endgame.husk_radius, h)
+                    local range0 = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+                    for _, oid in ipairs(ids) do
+                        local o = State.units[oid]
+                        if o and o.owner ~= seat and o.position and (o.health == nil or o.health > 0) then
+                            local okn, wn = pcall(
+                                Movement.is_within_position,
+                                oid,
+                                h.position,
+                                range0,
+                                (okr0 and tonumber(hrr)) or 0.4
+                            )
+                            if okn and wn then
+                                foe_near = true
+                                break
+                            end
+                        end
+                    end
+                end
                 for _, uid in ipairs(ids) do
                     local u = State.units[uid]
                     local d = inches(u.position, h.position)
@@ -6545,6 +6580,16 @@ do
                         if not can and hr0.could then
                             table.insert((u.owner == seat) and claim_m or claim_t, uid)
                             x.could[#x.could + 1] = AB.code(uid)
+                            -- the split lists (AB.race's after-moves figure) leave out a unit that cannot claim
+                            -- whatever happens (fix round item 4: no moves left and refused only for line of effect)
+                            -- and, on the seat's own side, a unit at a husk an enemy is nearby now (item 5: the
+                            -- enemy's side stays a full upper bound)
+                            local stuck = hr0.no_loe and (tonumber(hr0.moves) or 0) <= 0
+                            if not stuck and u.owner ~= seat then
+                                x.could_theirs[#x.could_theirs + 1] = AB.code(uid)
+                            elseif not stuck and not foe_near then
+                                x.could_mine[#x.could_mine + 1] = AB.code(uid)
+                            end
                             -- round 12c (review9b N2): in range now, refused only by the other side's units
                             local hb = (d <= 1.0) and AB.held_back(uid, hid) or nil
                             if hb then
@@ -6915,6 +6960,40 @@ do
             if open_claims > 0 then
                 local m2 = m + 10 * open_claims
                 r.after_claims = { mastery = m2, need = math.max(0, target - m2), claims = open_claims }
+            end
+            -- 2026-12-23 (race triage, b10p_s28 / s29 / s24: forecast 31 / 20 / 36, the End Phase 41 / 30 / 56): the
+            -- total if this side's units in claim range after moves (husks() `could_mine` / `could_theirs`) claim too,
+            -- with its claimers now, over every open husk (one with no claimer now, one deniable now too), each unit
+            -- once (AB.claim_match: a claim equips the relic; a carrier is never listed, AB.claim_barrier). An upper
+            -- bound: it ignores denial and what the owner chooses.
+            local mv_list = {}
+            for _, h in ipairs(hv or {}) do
+                if not h.used then
+                    local by, seen = {}, {}
+                    for _, lst in ipairs({
+                        (mine and h.mine or h.theirs) or {},
+                        (mine and h.could_mine or h.could_theirs) or {},
+                    }) do
+                        for _, c in ipairs(lst) do
+                            if not seen[c] then
+                                seen[c] = true
+                                by[#by + 1] = c
+                            end
+                        end
+                    end
+                    if #by > 0 then
+                        mv_list[#mv_list + 1] = { husk = h.id, by = by }
+                    end
+                end
+            end
+            -- fix round (item 1): only when the movers add a claim to the claimers now (deniable ones counted in both);
+            -- (item 4) never at setup or in the End Phase (or once the game is over): the round's moves are made
+            local mv_claims = AB.claim_match(mv_list)
+            local now_claims = AB.claim_match(r.claims)
+            local ph = State.current_phase
+            if mv_claims > now_claims and ph ~= "setup" and ph ~= "end_phase" and ph ~= "game_over" then
+                local m3 = m + 10 * mv_claims
+                r.after_moves = { mastery = m3, need = math.max(0, target - m3), claims = mv_claims }
             end
             local need_for = r.after_claims and r.after_claims.need or r.need
             local need_claims = need_for
