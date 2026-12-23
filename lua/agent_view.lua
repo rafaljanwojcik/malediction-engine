@@ -16757,6 +16757,7 @@ do
         deploy_place = PUB,
         setup_bid_choice = PUB,
         setup_ready = PUB,
+        agent_plan = PUB, -- 2026-12-23: the planning step's one answer starts the game (no choice in it)
         die_roll = PUB,
         setup_bid_tiebreak_roll = PUB,
         -- keep or redraw is seen at the table (ruling 29: one placeholder until the reader answers); no card is named
@@ -32967,6 +32968,7 @@ do
         die_roll = true,
         setup_bid_tiebreak_roll = true,
         setup_ready = true,
+        agent_plan = true,
         relentless_surge = true,
         deploy_place = true,
         deploy_select = true,

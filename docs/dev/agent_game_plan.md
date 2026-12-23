@@ -59,7 +59,10 @@ threats as one line per effect class with its cards). Free text is accepted; not
 
 ## What the agent sees
 
-- **The start block** comes at the seat's first decision of the game, while round 1 is in setup. It is one line
+- **In a TTS game the agent plans before anyone plays** (2026-12-23, below: "When the agent plans"). Its first
+  decision is the table's planning step, `agent_plan`, which shows `game_plan.step_line` in place of the start block.
+- **The start block** comes at the seat's first decision of the game, while round 1 is in setup (a headless game,
+  or a TTS game whose connector started late). It is one line
   (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on. The line asks for all three parts and
   names the command for each (`plan write plan <text>`, `plan write combos <text>`, `plan write threats <text>`): in
   the ten test games of 2026-12-22, 6 of 10 agents wrote only the `plan` part.
@@ -100,6 +103,23 @@ The cost:
 This costs more than the old reminder (23 characters a round) on purpose: a plan nobody reads back cannot guide
 play, and the test games had one read in ten games. `TestMeasured` pins the sum over a recorded game and the bound
 at the caps.
+
+## When the agent plans
+
+Owner, 2026-12-23: the terrain placement prompt should not show up while the agent writes its plan; the game should
+go into the agent's planning at once, with "Agent is preparing its game plan, please wait" above the narration for
+the whole of it.
+
+- **A TTS game.** With the game plan on, the connector's hello says `game_plan: true` and the mod opens the game with
+  the planning step: after Start the Game, before the terrain-order roll, one decision of the agent's seat
+  (`agent_plan`). The table waits. The agent reads `lessons`, `plan material` and writes the three parts; when the
+  third is stored the connector tells the table (`plan_done`) and the game starts by itself, so the agent calls
+  `wait` next. `plan skip` starts the game without a plan; an `act` on the step sends nothing. The step's text, its
+  ends and the popup are in `docs/dev/agent_bridge.md` ("The planning step").
+- **A headless game** (the play console, `serve --two-seats`) has no table: no step, and the agent plans at its first
+  decision as before (the start block and the first act's one stop).
+- The material read at the step is the same as at a first decision in setup: the hand is empty before the mulligan,
+  so the own starting list is the `deck` answer alone, and it is the whole list (`plan_own_full`).
 
 ## Caps and refusals
 
@@ -321,6 +341,6 @@ consolidation, and the other is refused.
 
 ## Not checked yet in a live game
 
-The mod offers a seat to the built-in bot after 90 seconds idle. The agent's first decision now costs reading
-`plan material` (about 10,000 characters) and three writes before its first act. Whether that fits inside the idle
-offer has not been measured in TTS.
+The mod offers a seat to the built-in bot after 90 seconds idle, the planning step included. The agent's planning
+costs reading `plan material` (about 10,000 characters) and three writes, measured at 22 to 32 s in recorded games;
+the planning step itself has not been driven in TTS yet.

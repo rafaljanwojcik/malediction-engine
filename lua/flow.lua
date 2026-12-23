@@ -42,8 +42,8 @@ Flow._record = nil
 -- demand_confession_answer, demand_confession_discard, triumvirate_refresh,
 -- choice_of_malady + S79 proactive_swift_window, enforce_balance_discard
 -- + S135 arks_vision + S151 action_granted_charge_pick + S200 ability_choice
--- + S204 optional_discard: 98).
--- C 6 / A 16 / A* 19 / B 57.
+-- + S204 optional_discard: 98; + 2026-12-23 agent_plan: 99).
+-- C 7 / A 16 / A* 19 / B 57.
 --   A   re-raise the same step from State through its owner's entry.
 --   A*  re-raise the PARENT step, as a cancel would; nothing was spent yet.
 --   B   the prompt was mid-resolution; its continuation was a closure. Decline
@@ -55,8 +55,12 @@ Flow._record = nil
 
 ---@type table<string, string>
 Flow.CLASS = {
-    -- C (6)
+    -- C (7)
     setup_ready = "C",
+    -- 2026-12-23: the agent's planning step (agent_link.lua AL.begin_planning),
+    -- raised by Phases.start_game before placement; a reload re-raises
+    -- setup_ready, whose Start runs Phases.start_game again.
+    agent_plan = "C",
     setup_bid_tiebreak_roll = "C", -- raised as `type = ROLL_DECISION_TYPE` (bidding.lua)
     mulligan = "C",
     setup_bid = "C",

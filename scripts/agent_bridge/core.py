@@ -753,7 +753,8 @@ def prompt_key(d: dict) -> str:
 
 
 # S205 fix round (review F1): prompt keys the bridge never answers by itself (the agent always decides)
-NEVER_AUTO = ("demand_spell",)
+# (2026-12-23) agent_plan: the table's planning step (game_plan.STEP_TYPE): one option, never answered for the agent
+NEVER_AUTO = ("demand_spell", "agent_plan")
 
 
 def swift_trigger(o: dict, d: dict | None = None) -> str | None:
@@ -2994,6 +2995,7 @@ class Core:
         self.lessons_ask_rows: list | None = None
         self.lessons_consolidated = False
         self._carry_plan_game = None  # the game id whose plan session.carry_numbering carried over
+        self._plan_skip = False  # (2026-12-23) `plan skip` is answering the table's planning step
         self.host_seekers: tuple | None = None  # (mine, enemy) as the host started the game (session.py sets it)
         self.ended: dict | None = None  # {"outcome", "round"} of a game conceded or stopped (session.py sets it)
 
@@ -5215,6 +5217,16 @@ class Core:
         if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
             return []
         rnd = v.get("round")
+        if self.plan is not None and prompt_key(d) == gp.STEP_TYPE:
+            # (2026-12-23) the table's planning step: its line each time it is shown (the start block's place)
+            out = [gp.STEP_DONE_LINE if self.plan.complete() else gp.step_line(self.lessons_switch)]
+            if not self.plan_started:
+                self.plan_started = True
+                self.plan_start_round = rnd
+                self._capture_own_list(v)
+                if self.lessons_switch:
+                    out.append(gp.START_LESSONS)
+            return out
         if not self.plan_started:
             self.plan_started = True
             self.plan_start_round = rnd
@@ -7336,6 +7348,10 @@ class Core:
         ):
             # round 13 (review10a/b: 16 and 15 waits re-printed a decision already shown): nothing changed since
             self.cur = d
+            gp = _game_plan_module()
+            if self.plan is not None and gp is not None and prompt_key(d) == gp.STEP_TYPE:
+                # (2026-12-23 fix round) the table's planning step is answered by planning, never by an act
+                return gp.STEP_DONE_LINE if self.plan.complete() else gp.step_line(self.lessons_switch)
             return (
                 f"DECISION #{self._shown_no(d)} {d.get('type')} is the one your last reply showed, unchanged ('state brief' "
                 "shows it again); answer it with act"
@@ -9732,6 +9748,16 @@ class Core:
             return "No decision is pending: call wait_for_turn first (CLI: wait)."
         if not isinstance(plan, list):
             plan = [plan]
+        if (
+            self.plan is not None
+            and prompt_key(self.cur) == _game_plan_module().STEP_TYPE
+            and not getattr(self, "_plan_skip", False)
+        ):
+            # (2026-12-23) the table's planning step: no act answers it (the game starts once the plan is stored, or on
+            # `plan skip`); nothing is sent
+            gp = _game_plan_module()
+            self.trail("plan", {"event": "step_act_stop", **self._plan_where()}, "")
+            return gp.STEP_DONE_LINE if self.plan.complete() else gp.STEP_ACT_STOP
         if self.plan is not None and not self.plan_stop_said:
             # the game plan (switch on): the game's first act while no plan is written is stopped ONCE; a second send
             # goes through (the agent stays free), and so does a forced step ('!', a dict step's force: true)
@@ -12023,7 +12049,8 @@ class Core:
 
     PLAN_USAGE = (
         "plan: `plan` (all three parts) | `plan <plan|combos|threats>` | `plan write <plan|combos|threats> <text>` | "
-        "`plan amend <part> <text>` | `plan material [mine|enemy|threats|sheet|table]`"
+        "`plan amend <part> <text>` | `plan material [mine|enemy|threats|sheet|table]` | `plan skip` (the table's "
+        "planning step only)"
     )
 
     def plan_cmd(self, text: str = "") -> str:
@@ -12045,6 +12072,8 @@ class Core:
             return self.plan.text(part)
         if verb == "material":
             return self._plan_material(rest.strip().lower() or None)
+        if verb == "skip" and not rest.strip():
+            return self._plan_skip_step()
         if verb in ("write", "amend"):
             pm = re.match(r"^(\S+)\s*(.*)$", rest, re.S)
             part = pm.group(1).lower() if pm else ""
@@ -12072,6 +12101,26 @@ class Core:
             )
             return reply
         return self.PLAN_USAGE
+
+    def _plan_skip_step(self) -> str:
+        """(2026-12-23) `plan skip`: the table's planning step answered with its one option (the game starts without
+        a game plan, or with the parts written so far); the reply is the act's (the next decision)."""
+        gp = _game_plan_module()
+        d = self.cur
+        if not (isinstance(d, dict) and d.get("status") == "decision" and prompt_key(d) == gp.STEP_TYPE):
+            return gp.STEP_NONE
+        if self.plan.complete():
+            return gp.STEP_DONE_LINE  # the table was told: the step ends there
+        opts = d.get("options") or []
+        code = str(opts[0].get("code")) if opts and isinstance(opts[0], dict) else "1"
+        self.trail("plan", {"event": "skip", **self._plan_where()}, "")
+        # the game's first act is this answer: the first act's one stop (FIRST_ACT_STOP) is not said for it
+        self.plan_stop_said = True
+        self._plan_skip = True
+        try:
+            return self.act([code])
+        finally:
+            self._plan_skip = False
 
     def _plan_material(self, part: str | None) -> str:
         """`plan material [part]`: both deck lists with card texts, the enemy's cards by effect (threats.py's classes

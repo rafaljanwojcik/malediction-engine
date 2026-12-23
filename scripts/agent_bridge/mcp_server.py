@@ -264,7 +264,8 @@ PLAN_TOOL = {
     "description": "No args: your game plan's three parts. args 'material': both deck lists with card texts (the "
     "enemy's starting list is public), the enemy's cards by effect, your Seeker's sheet, the table now ('material "
     "mine|enemy|threats|sheet|table' for one). 'write <plan|combos|threats> <text>' stores a part (replacing it); "
-    "'amend <part> <text>' adds a line; '<part>' shows one.",
+    "'amend <part> <text>' adds a line; '<part>' shows one. 'skip' (only while the game waits for your plan at its "
+    "start) starts the game without one.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 LESSONS_TOOL = {

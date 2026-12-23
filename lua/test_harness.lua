@@ -17045,6 +17045,7 @@ if Phases and Events and State then
             -- S37_RENDERABLE_TYPES_BEGIN -- pinned by spec/s37_render_coverage_spec.lua
             local S37_RENDERABLE_TYPES = {
                 "setup_ready",
+                "agent_plan",
                 "mulligan",
                 "setup_bid",
                 "setup_bid_choice",

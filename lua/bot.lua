@@ -13667,6 +13667,11 @@ do
     Bot.GENERIC = {
         -- C (setup)
         setup_ready = { "start_game" },
+        -- 2026-12-23: the agent's planning step (agent_link.lua): reached after
+        -- "Switch to Normal" took the seat over, and when the mirror cannot
+        -- build the step (the built-in bot takes a decision the bridge could
+        -- not build); its one answer starts the game
+        agent_plan = { "start" },
         mulligan = { "keep" },
         setup_bid_choice = { "deployment_zone", "initiative" },
         -- A
