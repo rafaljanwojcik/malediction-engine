@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from adapter import ConsoleAdapter
-from core import Core, _game_plan_module
+from core import Core, _game_plan_module, prompt_key
 
 SEEKERS = (
     "auric",
@@ -114,6 +114,8 @@ def activity_of(fn: str, args) -> str | None:
                 return "plan_read"
             if verb == "material":
                 return "decks"
+            if verb == "skip" and not rest:
+                return "move"  # (2026-12-23) it answers the table's planning step: the game starts
             if verb in ("write", "amend"):
                 return "plan_write" if rest else None
             gp = _game_plan_module()
@@ -646,6 +648,8 @@ class Session:
         ad.start()
         self.core = Core(ad)
         carry_numbering(old_core, self.core)
+        # (2026-12-23) the game plan's switch, told to the mod in every hello: on, a game opens with the planning step
+        ad.plan_on = getattr(self.core, "plan", None) is not None
         if self.markers is not None:
             self.markers.close()
         # S183: the adapter's observations of each decision (capture, answer, ack, settle) as markers; a seat other
@@ -854,21 +858,28 @@ class Session:
                 self._narrate("board")
             if fn == "plan" and activity_of(fn, args) == "decks":
                 self._narrate("plan_write", after_told=True)
-            if fn == "plan":
-                plan = getattr(core, "plan", None)
-                gp = _game_plan_module()
-                note = getattr(ad, "note_plan_done", None)
-                if (
-                    plan is not None
-                    and gp is not None
-                    and callable(note)
-                    and plan is not self._plan_told
-                    and all((getattr(plan, "parts", None) or {}).get(p) for p in gp.PARTS)
-                ):
-                    self._plan_told = plan
-                    note()
+            plan = getattr(core, "plan", None)
+            gp = _game_plan_module()
+            note = getattr(ad, "note_plan_done", None)
+            complete = getattr(plan, "complete", None)
+            done = gp is not None and callable(note) and callable(complete) and complete() is True
+            if fn == "plan" and done and plan is not self._plan_told:
+                self._plan_told = plan
+                note()
+            elif done and fn in ("wait_for_turn", "act") and self._step_open(ad, gp):
+                # (2026-12-23) the table's planning step handed to an agent whose plan is already stored (a connector
+                # started again, a reload): the table is told again, so the step ends. Only while the step is the open
+                # decision (a wait that handed it leaves it open): a plain wait after it says nothing again
+                note()
         except Exception:  # the narration never breaks a call
             pass
+
+    @staticmethod
+    def _step_open(ad, gp) -> bool:
+        """(2026-12-23 fix round) is the planning step the adapter's open decision (just handed by this wait or act,
+        or still open)? A plain wait after the step was closed is not."""
+        cur = getattr(ad, "cur", None)
+        return isinstance(cur, dict) and prompt_key(cur) == gp.STEP_TYPE and getattr(ad, "cur_open", False) is True
 
     def _locked_call(self, fn: str, args: dict, t_wall: float | None = None) -> str:
         with self.lock:
@@ -941,10 +952,14 @@ class Session:
                     raise ValueError(f"start_game: argument {str(k)[:40]!r} is not allowed or has a bad value")
             return self.start_game(**args)
         if fn == "handbook":
-            from core import handbook_text
+            from core import handbook_text, seat_handbook_kw
 
             self._note_seeker()
-            text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"))
+            # a two-agent host with per-seat switches: this seat's own game plan / lessons section ({} otherwise)
+            # (after a stop or concede there is no Core: the switches kept on the session by apply_seat_switches)
+            c = self.core if self.core is not None else getattr(self, "ended_core", None)
+            kw = seat_handbook_kw(c) if c is not None else dict(getattr(self, "seat_kw", None) or {})
+            text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"), **kw)
             return with_why(text) if self.record_why else text
         if fn == "rules":
             from core import rules_text

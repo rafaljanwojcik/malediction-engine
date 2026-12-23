@@ -11,7 +11,9 @@ were. The owner's spec is in `docs/TODO.md` ("The agent's own game plan", "Lesso
 
 Code: `scripts/agent_bridge/game_plan.py` (the parts, the caps, the refusals, the material's text, the lessons
 file) and `core.py` (the switches, the lines in the replies, the commands, the record); `session.py` (a re-pairing,
-a concede). Tests: `tests/test_game_plan.py`, `tests/test_lessons.py`, `tests/test_lessons_decks.py` and `spec/s280_enemy_starting_list_spec.lua`.
+a concede); `two_seats.py` and `cli.py` (the per-seat switches of a two-agent game). Tests: `tests/test_game_plan.py`,
+`tests/test_lessons.py`, `tests/test_lessons_decks.py`, `tests/test_seat_plan.py` and
+`spec/s280_enemy_starting_list_spec.lua`.
 
 ## The switches
 
@@ -29,6 +31,56 @@ None of the switches is in a help text. While a switch is off:
 - its summary key is absent.
 
 The two switches are independent. Lessons are meant to be used with the game plan.
+
+### Per-seat switches (two-agent games)
+
+The switches above are host-wide. An evaluation needs one seat with the game plan and one without, so a two-agent
+host takes them per seat:
+
+```
+cli.py serve --two-seats --game-plan-seat {p1,p2,both,none} [--lessons-seat {p1,p2,both,none}] [--lessons-file PATH]
+```
+
+- **Default: as before.** With neither option, `--game-plan` / `--lessons` turn the feature on for both seats, and
+  nothing is recorded differently.
+- `--game-plan-seat` turns the game plan on for the seats it names; `--game-plan` is not needed. Without it, the
+  plan's seats are both with `--game-plan`, else none.
+- `--lessons-seat` turns the lessons on for the seats it names. Without it, the lessons go to the plan's seats when
+  `--lessons` is given, else to none. Lessons only go to a seat with the game plan: `--lessons-seat p2
+  --game-plan-seat p1` stops the host with `--lessons-seat p2: player2 has no game plan (--game-plan-seat p1);
+  lessons go only to a seat with the game plan`.
+- `--me both` also counts as two seats (it is the same as `--two-seats`).
+- Either option without `--two-seats` (or `--me both`) stops the host with `--game-plan-seat and --lessons-seat are for a two-agent
+  game: add --two-seats`. Neither option is in a help text.
+
+**The seat without the game plan reads exactly what a host without the switches gives:** no start block, `plan` and
+`lessons` refused as `refused: unknown function 'plan'`, no handbook section, no `game_plan` or `lessons` key in its
+summary. `tests/test_seat_plan.py` plays the same seed on two real hosts, one with `--game-plan-seat p1` and one
+without, and compares player2's replies byte for byte. A two-agent host has no MCP tool list: it is reached through
+`cli.py` only, one token per seat.
+
+How it works: the per-seat options leave the host-wide variables (`AGENT_BRIDGE_GAME_PLAN`, `AGENT_BRIDGE_LESSONS`)
+off, even when they were set outside. Each seat's Core is given its own switches before its first call
+(`Core.set_seat_switches`, from `two_seats.apply_seat_switches`). The host refuses `plan` / `lessons` by the token's
+seat (`cli.switched_on`), and the handbook reads the seat's switches (`core.seat_handbook_kw`).
+
+**What is recorded.** Nothing a seat reads says which seat has what, not even its own summary reply. The record
+does:
+- the first row of each seat's trail (`agent_trail_<seat>.jsonl`), kind `seat_switches`, with `args`
+  `{"seat_switches": {"player1": {"game_plan": true, "lessons": true}, "player2": {"game_plan": false, "lessons":
+  false}}}`;
+- each seat's summary file (`summary_<seat>.json`, written when the seat stops or concedes), with the same
+  `seat_switches` field beside the summary the seat was sent;
+- the host's start line in its console: `...; seat switches: player1 game plan + lessons, player2 none`.
+
+A seat that has stopped or conceded keeps its own handbook section (the switches are also kept on its session, since
+its Core is gone). `mine_games.py` reads a two-agent folder per seat and reports its switches (see
+`seeker_guides_framework.md`, "How to run a plan-against-no-plan pairing").
+
+**Lessons in a two-agent game.** The seat with the lessons writes its note under its own pairing key,
+`<my seeker>_vs_<enemy seeker>`, as in a game against the bot. A mirror is stored as e.g. `griza_vs_griza`, with
+both decks' fingerprints recorded (each side's list is known). If both seats of one game have the lessons and share
+a file, both notes go under the same key; give parallel games their own `--lessons-file`.
 
 ## The commands (as a pilot types them)
 
@@ -59,7 +111,10 @@ threats as one line per effect class with its cards). Free text is accepted; not
 
 ## What the agent sees
 
-- **The start block** comes at the seat's first decision of the game, while round 1 is in setup. It is one line
+- **In a TTS game the agent plans before anyone plays** (2026-12-23, below: "When the agent plans"). Its first
+  decision is the table's planning step, `agent_plan`, which shows `game_plan.step_line` in place of the start block.
+- **The start block** comes at the seat's first decision of the game, while round 1 is in setup (a headless game,
+  or a TTS game whose connector started late). It is one line
   (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on. The line asks for all three parts and
   names the command for each (`plan write plan <text>`, `plan write combos <text>`, `plan write threats <text>`): in
   the ten test games of 2026-12-22, 6 of 10 agents wrote only the `plan` part.
@@ -100,6 +155,23 @@ The cost:
 This costs more than the old reminder (23 characters a round) on purpose: a plan nobody reads back cannot guide
 play, and the test games had one read in ten games. `TestMeasured` pins the sum over a recorded game and the bound
 at the caps.
+
+## When the agent plans
+
+Owner, 2026-12-23: the terrain placement prompt should not show up while the agent writes its plan; the game should
+go into the agent's planning at once, with "Agent is preparing its game plan, please wait" above the narration for
+the whole of it.
+
+- **A TTS game.** With the game plan on, the connector's hello says `game_plan: true` and the mod opens the game with
+  the planning step: after Start the Game, before the terrain-order roll, one decision of the agent's seat
+  (`agent_plan`). The table waits. The agent reads `lessons`, `plan material` and writes the three parts; when the
+  third is stored the connector tells the table (`plan_done`) and the game starts by itself, so the agent calls
+  `wait` next. `plan skip` starts the game without a plan; an `act` on the step sends nothing. The step's text, its
+  ends and the popup are in `docs/dev/agent_bridge.md` ("The planning step").
+- **A headless game** (the play console, `serve --two-seats`) has no table: no step, and the agent plans at its first
+  decision as before (the start block and the first act's one stop).
+- The material read at the step is the same as at a first decision in setup: the hand is empty before the mulligan,
+  so the own starting list is the `deck` answer alone, and it is the whole list (`plan_own_full`).
 
 ## Caps and refusals
 
@@ -321,6 +393,6 @@ consolidation, and the other is refused.
 
 ## Not checked yet in a live game
 
-The mod offers a seat to the built-in bot after 90 seconds idle. The agent's first decision now costs reading
-`plan material` (about 10,000 characters) and three writes before its first act. Whether that fits inside the idle
-offer has not been measured in TTS.
+The mod offers a seat to the built-in bot after 90 seconds idle, the planning step included. The agent's planning
+costs reading `plan material` (about 10,000 characters) and three writes, measured at 22 to 32 s in recorded games;
+the planning step itself has not been driven in TTS yet.

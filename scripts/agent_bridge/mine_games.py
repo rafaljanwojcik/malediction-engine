@@ -2,13 +2,19 @@
 reconcile with the final score, own losses and their circumstances, per-situation rows, mechanical misplays and
 resource use. Read-only: it never touches the game.
 
-    python scripts/agent_bridge/mine_games.py <game folder or packed record> [...] [--json out.json] [--by set]
-        [--summary summary.md] [--pack out.json.xz]
+    python scripts/agent_bridge/mine_games.py <game folder or packed record> [...] [--json out.json] [--by set|plan]
+        [--seat player1|player2] [--summary summary.md] [--pack out.json.xz]
 
 A game folder is a headless console game's record (start_game's workdir): req/<n>.json (each request the bridge sent
 the game side) and out/<n>.txt (its answer: the decisions, the answers, the engine's events, the structured views),
 agent_trail.jsonl (the pilot's calls and the text replies it read) and decisions.jsonl (the seats). A packed record
 (--pack) holds the same, trimmed to what this tool reads, in one xz-compressed JSON file (the test fixtures).
+
+A two-agent game's folder (`serve --two-seats`: agent_trail_player1.jsonl and agent_trail_player2.jsonl) is mined
+once per seat, or for the seat `--seat player1|player2` names: that seat's requests and answers, its own trail, the
+seat taken from that trail. Each such game carries `seat`, `game_plan` and `lessons` (the seat's switches from the
+trail's `seat_switches` row; None when the host recorded none) and the game's seed; `--by plan` groups the games by
+plan seat against control (`plan`, `control`, `unrecorded`).
 
 Every metric, the record field it reads and its blind spots: docs/dev/game_metrics.md. A metric the record cannot
 give is reported as None ("not available"), never guessed.
@@ -81,14 +87,50 @@ def _trim_answer(op: str, r: dict, a) -> tuple:
     return (op, r, {})
 
 
-def load(path: str | Path) -> dict:
-    """A record: {name, entries: [(op, request, answer)], trail: [{kind, args, reply}], seats: (mine, enemy)}."""
+SEATS = ("player1", "player2")
+
+
+def two_seat_folder(path: str | Path) -> bool:
+    """A two-agent game's folder (`serve --two-seats`): one trail per seat, agent_trail_player1.jsonl and _player2."""
+    p = Path(path)
+    return p.is_dir() and (p / "agent_trail_player1.jsonl").exists()
+
+
+def _read_trail(tf: Path) -> list:
+    trail = []
+    if tf.exists():
+        for line in tf.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            row = {"kind": o.get("kind"), "args": o.get("args"), "reply": str(o.get("reply") or "")}
+            if o.get("seat"):
+                row["seat"] = o.get("seat")
+            trail.append(row)
+    return trail
+
+
+def load(path: str | Path, seat: str | None = None) -> dict:
+    """A record: {name, entries: [(op, request, answer)], trail: [{kind, args, reply}], seats: (mine, enemy, seat)}.
+
+    A two-agent game's folder (two_seat_folder) is read for ONE seat (`seat`, required there): that seat's requests
+    and answers only, its own trail (agent_trail_<seat>.jsonl), the seat taken from that trail (decisions.jsonl names
+    whichever seat decided first), and its game plan / lessons switches from the trail's `seat_switches` row (None
+    when the host recorded none: host-wide switches)."""
     p = Path(path)
     if p.is_file():
         raw = lzma.decompress(p.read_bytes()) if p.suffix == ".xz" else p.read_bytes()
         rec = json.loads(raw.decode("utf-8"))
         rec["entries"] = [tuple(e) for e in rec["entries"]]
         return rec
+    two = two_seat_folder(p)
+    if seat is not None and seat not in SEATS:
+        raise ValueError(f"--seat takes player1 or player2, not {seat!r}")
+    if two and seat is None:
+        raise ValueError(f"{p.name} is a two-agent game: name the seat (--seat player1 or player2)")
+    if not two and seat is not None:
+        raise ValueError(f"{p.name} is not a two-agent game (no agent_trail_player1.jsonl): --seat does not apply")
     entries = []
     for req in sorted((p / "req").glob("*.json"), key=_num_key):
         ans = p / "out" / f"{req.stem}.txt"
@@ -97,27 +139,48 @@ def load(path: str | Path) -> dict:
             a = json.loads(ans.read_text(encoding="utf-8")) if ans.exists() else None
         except ValueError:
             continue
+        if two and r.get("seat") != seat:
+            continue  # the other seat's request: its own view, decisions and answers
         entries.append(_trim_answer(r.get("op"), r, a))
-    trail = []
-    tf = p / "agent_trail.jsonl"
-    if tf.exists():
-        for line in tf.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                o = json.loads(line)
-            except ValueError:
-                continue
-            trail.append({"kind": o.get("kind"), "args": o.get("args"), "reply": str(o.get("reply") or "")})
+    trail = _read_trail(p / (f"agent_trail_{seat}.jsonl" if two else "agent_trail.jsonl"))
     seats = (None, None, RED)
+    row = None
     df = p / "decisions.jsonl"
     if df.exists():
         try:
             row = json.loads(df.read_text(encoding="utf-8").split("\n", 1)[0])
             me = row.get("me") or RED
+            if two:
+                # the seat is the trail's own (every row names it), never decisions.jsonl's first decider
+                me = next((t["seat"] for t in trail if t.get("seat")), seat)
             p1, p2 = str(row.get("p1") or "").split(":")[0], str(row.get("p2") or "").split(":")[0]
             seats = (p1, p2, me) if me == "player1" else (p2, p1, me)
         except ValueError:
-            pass
-    return {"name": p.name, "entries": entries, "trail": trail, "seats": list(seats)}
+            row = None
+    rec = {"name": p.name, "entries": entries, "trail": trail, "seats": list(seats)}
+    if two:
+        sw = next(
+            (
+                ((t.get("args") or {}).get("seat_switches") or {}).get(seats[2])
+                for t in trail
+                if t.get("kind") == "seat_switches"
+            ),
+            None,
+        )
+        rec["two_seat"] = {
+            "seat": seats[2],
+            "game_plan": sw.get("game_plan") if isinstance(sw, dict) else None,
+            "lessons": sw.get("lessons") if isinstance(sw, dict) else None,
+            "seed": row.get("seed") if isinstance(row, dict) else None,
+        }
+    return rec
+
+
+def records(path: str | Path, seat: str | None = None) -> list:
+    """The records of one folder or packed file: a two-agent game's folder gives one per seat (or the seat named)."""
+    if seat is None and two_seat_folder(path):
+        return [load(path, s) for s in SEATS]
+    return [load(path, seat)]
 
 
 def pack(rec: dict, out: Path) -> None:
@@ -1360,6 +1423,15 @@ def mine(rec_or_path) -> dict:
         "last_round_husks": lr,
         "resources": res,
     }
+    ts = rec.get("two_seat")
+    if isinstance(ts, dict):
+        # a two-agent game, mined for one seat: which seat, its switches (None: not recorded), the game's seed
+        out["game"] = f"{g.name}/{ts.get('seat')}"
+        out["seat"] = ts.get("seat")
+        out["game_plan"] = ts.get("game_plan")
+        out["lessons"] = ts.get("lessons")
+        if ts.get("seed") is not None:
+            out["seed"] = ts.get("seed")
     out["scalars"] = scalars(out)
     return out
 
@@ -1452,10 +1524,16 @@ def _mean_sd(xs: list) -> tuple:
     return statistics.mean(xs), (statistics.stdev(xs) if len(xs) > 1 else 0.0), len(xs)
 
 
-def by_set(games: list) -> dict:
+def plan_group(g: dict) -> str:
+    """`--by plan`: "plan" (the seat had the game plan), "control" (it had not), "unrecorded" (no per-seat record)."""
+    gp = g.get("game_plan")
+    return "unrecorded" if gp is None else ("plan" if gp else "control")
+
+
+def by_set(games: list, key=None) -> dict:
     sets: dict = collections.defaultdict(list)
     for g in games:
-        sets[g["set"]].append(g)
+        sets[key(g) if key else g["set"]].append(g)
     out = {}
     for s, gs in sorted(sets.items()):
         keys = list(gs[0]["scalars"])
@@ -1602,14 +1680,25 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folders", nargs="+")
     ap.add_argument("--json", default=None)
-    ap.add_argument("--by", default=None, choices=["set"])
+    ap.add_argument("--by", default=None, choices=["set", "plan"], help="plan: the seats with the game plan vs without")
+    ap.add_argument(
+        "--seat",
+        default=None,
+        choices=SEATS,
+        help="a two-agent game's folder: mine this seat only (default: each seat of it, one game each)",
+    )
     ap.add_argument("--summary", default=None)
     ap.add_argument("--pack", default=None, help="write the one record given as a packed fixture (.json.xz)")
     a = ap.parse_args(argv)
-    if a.pack:
-        pack(load(a.folders[0]), Path(a.pack))
-        return 0
-    games = [mine(f) for f in a.folders]
+    try:
+        if a.pack:
+            pack(load(a.folders[0], a.seat), Path(a.pack))
+            return 0
+        recs = [r for f in a.folders for r in records(f, a.seat)]
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    games = [mine(r) for r in recs]
     for g in games:
         s = g["scalars"]
         rec = "reconciles" if g["ledger"].get("reconciles") else f"DOES NOT RECONCILE {g['ledger'].get('check')}"
@@ -1618,9 +1707,10 @@ def main(argv=None) -> int:
             f" R{s['rounds']} lead {s['mean_lead']} | ledger {rec} | losses {s['own_losses']}"
         )
     out: dict = {"games": games}
-    if a.by == "set":
-        out["by_set"] = by_set(games)
-        for st, row in out["by_set"].items():
+    if a.by in ("set", "plan"):
+        name = "by_set" if a.by == "set" else "by_plan"
+        out[name] = by_set(games, plan_group if a.by == "plan" else None)
+        for st, row in out[name].items():
             print(st, {k: (round(v["mean"], 2) if v["mean"] is not None else None) for k, v in row.items()})
     if a.summary:
         md, verdict = summary_md(games)

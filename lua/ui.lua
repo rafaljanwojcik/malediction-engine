@@ -1838,6 +1838,17 @@ local function _setup_hint()
         if direct then
             return direct
         end
+        -- 2026-12-23: the agent's planning step names itself, never terrain.
+        local link = rawget(_G, "AgentLink")
+        if
+            pending.type == "agent_plan"
+            and State.is_remote
+            and State.is_remote(pending.player_key)
+            and type(link) == "table"
+            and link.planning_heading
+        then
+            return link.planning_heading(pending.player_key)
+        end
         if pending.type == "setup_bid_tiebreak_roll" then
             local label = pending.context and pending.context.label
             if label == "TERRAIN ORDER" then
@@ -2891,6 +2902,8 @@ end
 -- moving to the other seat mid-activation would tell the table that seat was
 -- asked something. An allowlist, so a new reaction type is safe by default.
 UI_Engine.TURN_OWNER_TYPES = {
+    -- 2026-12-23: the agent's planning step (its seat's, like the mulligan)
+    agent_plan = true,
     mulligan = true,
     setup_bid = true,
     setup_bid_choice = true,
@@ -4506,6 +4519,8 @@ function UI_Decision.show(d)
     local handler
     if d.type == "setup_ready" then
         handler = UI_Decision._show_setup_ready
+    elseif d.type == "agent_plan" then
+        handler = UI_Decision._show_agent_plan
     elseif d.type == "mulligan" then
         handler = UI_Decision._show_mulligan
     elseif d.type == "setup_bid" then
@@ -6716,12 +6731,34 @@ end
 ---surface removes it. The label itself stays "Start the Game" because
 ---phases.lua's and setup.lua's retry messages both quote that exact string.
 function UI_Decision._show_setup_ready(_d)
+    -- 2026-12-23: in an agent game whose connector has the game plan on, Start opens the agent's planning step
+    -- first (AgentLink.planning_wanted); every other game reads as before
+    local link = rawget(_G, "AgentLink")
+    if type(link) == "table" and link.planning_wanted and link.planning_wanted() then
+        local p2 = State.players and State.players.player2
+        _show_hud_prompt(
+            "SETUP READY — Decks loaded. Start the Game: "
+                .. ((p2 and p2.color) or "Blue")
+                .. " (Agent) prepares its game plan first, then you roll for terrain order.",
+            "Start the Game",
+            nil
+        )
+        return
+    end
     _show_hud_prompt(
         "SETUP READY — Decks loaded. Start the Game (this HUD button) rolls for terrain order, then "
             .. "terrain and husk placement. Mulligan and the setup bid come after.",
         "Start the Game",
         nil
     )
+end
+
+---2026-12-23: the agent's planning step (agent_link.lua AL.begin_planning). The
+---seat is the agent's, so _show_hud_prompt paints its line (the heading over the
+---narration, AgentLink.thinking_text) and no button; the human has nothing to
+---click until the step ends.
+function UI_Decision._show_agent_plan(d)
+    _show_hud_prompt(UI_Decision.bot_thinking_text(d.player_key), nil, nil)
 end
 
 function UI_Decision._show_mulligan(d)
