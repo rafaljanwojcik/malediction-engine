@@ -267,7 +267,7 @@ describe("S283 -- the table narrates what the agent is doing", function()
     it("N1. the words live in one table, one line per key", function()
         local want = {
             decks = "is studying both decks",
-            lessons = "is recalling earlier games of this matchup",
+            lessons = "is checking its notes from earlier games",
             plan_write = "is writing its game plan",
             plan_read = "is going back to its game plan",
             board = "is reading the board",

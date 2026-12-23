@@ -3910,8 +3910,8 @@ recorded positions, terrain left out; the header says what else differs) and
 While the Hard opponent decides, the thinking line on the table says what it is doing, in place of the plain
 "Blue (Agent) is thinking... 0:12": for example "Blue (Agent) is weighing an attack... 0:12".
 
-**The planning step** at the start of a game reads, in the order measured on 8 recorded games: "is recalling earlier
-games of this matchup" (`lessons`, about 5 to 7 s in), "is studying both decks" (`plan material`, about 7 to 10 s in,
+**The planning step** at the start of a game reads, in the order measured on 8 recorded games: "is checking its notes
+from earlier games" (`lessons`, about 5 to 7 s in; true also when the matchup has no notes yet), "is studying both decks" (`plan material`, about 7 to 10 s in,
 shown at least 2 s), then "is writing its game plan" from the moment the material is read until the plan is stored
 (all three `plan write` calls come together, about 20 to 26 s in), then one chat line "Blue (Agent) has its game
 plan." and the line goes on to the next activity (or the plain line).

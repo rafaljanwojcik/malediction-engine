@@ -35,7 +35,7 @@ do
     ---Edit the words here; a key not in this table reads the plain "is thinking..." line.
     AL.NARRATION = {
         decks = "is studying both decks",
-        lessons = "is recalling earlier games of this matchup",
+        lessons = "is checking its notes from earlier games",
         plan_write = "is writing its game plan",
         plan_read = "is going back to its game plan",
         board = "is reading the board",
