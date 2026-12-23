@@ -228,6 +228,13 @@ Movement rules:
 6. Deal damage. Check for defeat.
 7. Declare end of attack.
 
+**An attacker defeated before its attack's damage is dealt deals no damage** (July 2026 FAQ, WILL OF THE FORGE:
+"If this unit is attacking, since it was defeated, does it deal damage? A: No."; REBOUNDING THROW: a thrower
+"defeated before resolving that attack (such as by suffering retaliation)" does not get its item back). Owner,
+2026-12-23: this holds for every attack (retaliations, free, granted, skill and spell attacks included), whatever
+defeated or removed the attacker between its declaration and step 6 (a reaction swift, Essence Burst, Caldera's
+Fist). Engine: `Combat.attacker_fallen` in `Combat.apply_damage`; `docs/decisions.md`.
+
 #### Melee Attack
 - Target must be **nearby (within 1")** and have **Line of Effect (LoE)**.
 - Does NOT require Line of Sight (LoS) — only LoE. (FAQ)

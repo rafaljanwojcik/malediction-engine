@@ -108,7 +108,7 @@ def activity_of(fn: str, args) -> str | None:
         m = re.match(r"^(\S+)\s*(.*)$", t, re.S)
         verb, rest = (m.group(1).lower(), m.group(2).strip()) if m else ("", "")
         if fn == "lessons":
-            return None if verb == "write" else "lessons"
+            return None if verb in ("write", "consolidate") else "lessons"
         if fn == "plan":
             if not verb:
                 return "plan_read"

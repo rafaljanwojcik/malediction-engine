@@ -3271,7 +3271,12 @@ function Legacies._register_calderas_fist(player_key)
                     -- attacking, since it was defeated, does it deal damage? A:
                     -- No." The bearer is defeated here (no killer: nobody dealt it
                     -- damage) and the attack deals nothing -- nor does an attack
-                    -- on a defender that is now gone.
+                    -- on a defender that is now gone (the zero below covers that
+                    -- case). S284: for a fallen ATTACKER the rule is now the one
+                    -- Combat.apply_damage applies to every attack after this drain
+                    -- (Combat.attacker_fallen, owner's decision 2026-12-23), which
+                    -- reads before this zero: the damage is not dealt, rather than
+                    -- prevented, as on every other path an attacker falls first.
                     local bearer_now = State.units[pick.unit_id]
                     if bearer_now and (bearer_now.health or 1) <= 0 then
                         payload.amount = 0

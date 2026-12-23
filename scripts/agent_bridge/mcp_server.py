@@ -270,9 +270,10 @@ PLAN_TOOL = {
 LESSONS_TOOL = {
     "name": "lessons",
     "title": "Lessons from earlier games",
-    "description": "No args: notes from earlier games of this matchup. args 'write <text>' (only after the game is "
-    "over or conceded): a few lines on what decided this game, by effects and situations; a second write replaces "
-    "the first.",
+    "description": "No args: notes from earlier games of this matchup (your two decks first; another deck's notes "
+    "marked). args 'write <text>' (only after the game is over or conceded): a few lines on what decided this game, "
+    "by effects and situations; a second write replaces the first. 'consolidate <text>' (only when a write's reply "
+    "asks): the matchup's notes rewritten as a few, one per line.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 

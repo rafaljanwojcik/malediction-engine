@@ -3844,7 +3844,8 @@ later games checked. Text and plan handling only: nothing changes what the engin
 - **For the owner.** Report c (p8g_s5): the agent's reaction spell killed the attacker in the swift window, and the
   attack's damage still landed. The FAQ (WILL OF THE FORGE follow-up: an attacking unit that is defeated deals no
   damage; REBOUNDING THROW: a defeated attacker's attack does not resolve) says it should not. The engine was not
-  changed. Item 41 (Last Wail on Griza herself) is a rules question too.
+  changed then; S284 (owner, 2026-12-23) changed it: such an attack now deals no damage (`Combat.attacker_fallen`,
+  `docs/decisions.md`). Item 41 (Last Wail on Griza herself) is a rules question too.
 
 Tests: `spec/s281_view_faults8_spec.lua` (F4, gap 11 and gap 26 on the recorded positions of b7p_s7 R8, b7p_s6 R4
 and b7p_s3 R7; the header says which cases stand on invented positions); `tests/test_faults8.py` with

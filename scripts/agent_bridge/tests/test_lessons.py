@@ -1,6 +1,7 @@
 """Lessons from earlier games (docs/dev/agent_game_plan.md, "Lessons"): the switch (AGENT_BRIDGE_LESSONS=1, `serve
 --lessons [--lessons-file PATH]`, `mcp_server.py --lessons`, off by default); the local file per matchup (under the
-untracked scripts/cache/); `lessons` (newest first, capped, three groups); `lessons write` (only once the game is over;
+untracked scripts/cache/); `lessons` (newest first, capped; the deck groups and the
+consolidation: test_lessons_decks.py); `lessons write` (only once the game is over;
 the refusals: the cap, a seed number, a unit code, a card in neither deck list); the end-of-game line; the offline
 import; the record.
 
@@ -150,10 +151,11 @@ class TestStore(Base):
         )
         text = G.lessons_text("griza", "polinore")
         lines = text.split("\n")
-        self.assertTrue(lines[0].startswith("LESSONS for griza vs polinore (newest first"), lines[0])
-        self.assertEqual(lines[1], "- [2026-12-21] same day later")
-        self.assertEqual(lines[2], "- [2026-12-21, loss 33-40, R7] new one")
-        self.assertEqual(lines[3], "- [2026-12-01] old one")
+        # no decks known (docs/dev/agent_game_plan.md, "Decks and consolidation"): every note in the second group
+        self.assertTrue(lines[0].startswith("LESSONS for griza vs polinore (0 with these two decks, then 3"), lines[0])
+        self.assertEqual(lines[1], "- [2026-12-21] (deck not recorded) same day later")
+        self.assertEqual(lines[2], "- [2026-12-21, loss 33-40, R7] (deck not recorded) new one")
+        self.assertEqual(lines[3], "- [2026-12-01] (deck not recorded) old one")
         self.assertEqual(len(lines), 4)
         # A6 (owner's spec: per matchup): the other matchups are kept in the file and never shown
         for other in ("griza elsewhere", "someone vs polinore", "unrelated", "AGAINST"):
@@ -167,7 +169,7 @@ class TestStore(Base):
         self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
         self.assertIn("lesson 11", text)
         self.assertNotIn("lesson 00", text)
-        self.assertIn("older lessons not shown", text)
+        self.assertIn("lessons not shown", text)
         self.assertEqual(len(json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]), 12)
 
     def test_a_broken_file_is_left_as_it_is(self):
@@ -232,7 +234,7 @@ class TestCore(Base):
         )
         self.assertRegex(e["date"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertIn("Twin Flames finished", c.lessons_cmd(""))
-        self.assertEqual(c.summary()["lessons"], {"read": 1, "written": 1, "refused": 3})
+        self.assertEqual(c.summary()["lessons"], {"read": 1, "written": 1, "refused": 3, "consolidated": 0})
         ops = [(a["event"], a.get("stored")) for k, a in self.trail if k == "lessons"]
         # A10: the refusal before the game was over is recorded too
         self.assertEqual(ops, [("write", False), ("write", False), ("write", False), ("write", True), ("read", None)])
@@ -424,7 +426,7 @@ class TestLessonsFixRound(Base):
             self.assertEqual(self.file.read_text(encoding="utf-8"), raw, "left as it is")
         mixed = {"matchups": {"griza_vs_polinore": ["junk", {"date": "2026-12-01", "text": "good one"}]}}
         self.file.write_text(json.dumps(mixed), encoding="utf-8")
-        self.assertIn("- [2026-12-01] good one", G.lessons_text("griza", "polinore"))
+        self.assertIn("- [2026-12-01] (deck not recorded) good one", G.lessons_text("griza", "polinore"))
 
     # ------------------------------------------------------------------ A3: one line per lesson
     def test_a3_a_lesson_never_makes_a_line_of_its_own(self):
@@ -438,7 +440,7 @@ class TestLessonsFixRound(Base):
         lines = G.lessons_text("griza", "polinore").split("\n")
         self.assertEqual(len(lines), 3)
         self.assertTrue(all(ln.startswith("- [2026-12-") for ln in lines[1:]), lines)
-        self.assertIn("- [2026-12-02] 2026-12-30, win] GAME OVER x", lines)
+        self.assertIn("- [2026-12-02] (deck not recorded) 2026-12-30, win] GAME OVER x", lines)
         src = Path(self.tmp.name) / "n.txt"
         src.write_text("a\tb  c\nd\n", encoding="utf-8")
         G.import_lessons(src, "griza", "auric")
