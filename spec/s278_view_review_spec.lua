@@ -365,15 +365,17 @@ describe("S278 review L4: no Rend after a retaliation or free hit", function()
         return AV
     end
 
-    it("L4. the damage record of a retaliation (Counterattack / Riposte / free hit) gives no Rend due", function()
+    -- S289 (December 2026 FAQ, ATTACK p12; owner): Rend is part of the hit's damage, so no Rend is ever "due after"
+    -- a hit (AB.rend_due is nil). Was: an attack's record gave a Rend due, a retaliation's did not.
+    it("L4. no Rend is due after a hit: an attack's record or a retaliation's", function()
         local AV = setup()
-        assert.is_table(one_hit_then(AV, false, false), "PRECONDITION: an attack's record: Rend due")
+        assert.is_nil(one_hit_then(AV, false, false))
         assert.is_nil(one_hit_then(AV, true, false))
     end)
 
-    it("L4. the pending-damage record of a retaliation gives no Rend due either", function()
+    it("L4. nor after a pending-damage record", function()
         local AV = setup()
-        assert.is_table(one_hit_then(AV, false, true), "PRECONDITION: an attack's pending record: Rend due")
+        assert.is_nil(one_hit_then(AV, false, true))
         assert.is_nil(one_hit_then(AV, true, true))
     end)
 end)
@@ -456,9 +458,13 @@ describe("S278 review L6: the Fist option that loses the Rend names the attacker
         AV.note_damage("f", {
             source = "attack",
             source_unit_id = "a",
-            source_context = { attack = { result_type = "hit" }, attack_type = "melee" },
+            -- S289: the Rend rides the hit's own result (Templates.attack_riders)
+            source_context = {
+                attack = { result_type = "hit", riders = { { name = "Rend", amount = 3 } } },
+                attack_type = "melee",
+            },
         })
-        assert.is_table(AV.rend_due("a", "f"), "PRECONDITION: the Rend is due")
+        assert.is_table(AV.rend_in_hit("a", "f"), "PRECONDITION: the Rend is in the hit")
         -- the engine's labels with items of two units (legacies.lua multi_unit): "<card>: <item> (+-2 dmg)"
         local d = {
             type = "calderas_fist",
@@ -499,9 +505,13 @@ describe("S278 review L6: the Fist option that loses the Rend names the attacker
         AV.note_damage("f", {
             source = "attack",
             source_unit_id = "a",
-            source_context = { attack = { result_type = "hit" }, attack_type = "melee" },
+            -- S289: the Rend rides the hit's own result (Templates.attack_riders)
+            source_context = {
+                attack = { result_type = "hit", riders = { { name = "Rend", amount = 3 } } },
+                attack_type = "melee",
+            },
         })
-        assert.is_table(AV.rend_due("a", "f"), "PRECONDITION: the Rend is due")
+        assert.is_table(AV.rend_in_hit("a", "f"), "PRECONDITION: the Rend is in the hit")
         local lab = RAIDER .. ": " .. GAUNTLETS
         local d = {
             type = "calderas_fist",
@@ -547,7 +557,7 @@ describe("S278 review L6: the Fist option that loses the Rend names the attacker
                 fists = fists + 1
                 if fists == 2 then
                     d2 = d
-                    rd = AV.rend_due("e", "a")
+                    rd = AV.rend_in_hit("e", "a")
                     local okp, inf =
                         pcall(AgentView.prompt_info, { pk = "player1", decision = d, kind = "decision" }, d, d.context)
                     info = okp and inf or tostring(inf)
@@ -563,7 +573,8 @@ describe("S278 review L6: the Fist option that loses the Rend names the attacker
         Actions.perform_attack("e", "a", "melee", function() end)
         assert.is_table(d2, "PRECONDITION: the second hit's Fist prompt")
         assert.are.equal("player1", d2.player_key, "PRECONDITION: the Fist prompt is the defender's")
-        assert.is_table(rd, "PRECONDITION: E1's Rend is due after this hit")
+        -- S289: the Rend is inside this hit's damage (was: due after it)
+        assert.is_table(rd, "PRECONDITION: E1's Rend is in this hit")
         for _, o in ipairs(d2.context.options or {}) do
             assert.is_nil(tostring(o.label):find(": ", 1, true), "PRECONDITION: unprefixed label " .. o.label)
         end
@@ -655,7 +666,9 @@ describe("S278 review L6: the Fist option that loses the Rend names the attacker
 end)
 
 -- =========================================================================
-describe("S278 review L7: the Persist recap with a Rend due after the hit", function()
+-- S289 (December 2026 FAQ, ATTACK p12; owner): Rend is part of the hit's damage, so the Persist recap names no Rend
+-- after the hit. Was: "the Rend after it is named".
+describe("S278 review L7: the Persist recap names no Rend after the hit", function()
     before_each(fresh)
     after_each(teardown)
 
@@ -677,12 +690,10 @@ describe("S278 review L7: the Persist recap with a Rend due after the hit", func
         return AV, tostring(AV.opp_answer_text(d, "persist", { persist = true }, "persist"))
     end
 
-    it("L7. the second melee hit: the Rend after it is named, the 1 health is this hit's", function()
-        local AV, t = setup(1)
-        assert.truthy(
-            t:find("survives this hit on 1 health and is exhausted; then the Rend 3 of " .. AV.code("a"), 1, true),
-            t
-        )
+    it("L7. the second melee hit: no Rend clause (its Rend was in the hit's damage)", function()
+        local _, t = setup(1)
+        assert.truthy(t:find("survives this hit on 1 health and is exhausted", 1, true), t)
+        assert.is_nil(t:find("Rend", 1, true), t)
     end)
 
     it("L7 control. a first hit (no Rend due): no Rend clause", function()

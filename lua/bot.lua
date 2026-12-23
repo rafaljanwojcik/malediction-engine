@@ -1613,9 +1613,9 @@ do
     --   p5 an armed floor_health (Diehard): health cannot fall below floor.
     --   Devastate (crit hit) and Rend (the attacker's SECOND melee hit on
     --   this target this activation -- that hit only, not the third or a
-    --   later one: Actions.melee_hits_by == 1 before the swing) are separate
-    --   apply_damage instances AFTER the attack: each is mitigated on its own
-    --   (never by Phasing -- they carry no attack result).
+    --   later one: Actions.melee_hits_by == 1 before the swing) are part of
+    --   the attack's damage (S289, December 2026 FAQ ATTACK p12): added to
+    --   the swing before its reductions, one instance.
     -- NOT modelled (interactive or chosen at the table): Protection, Distract,
     -- Persist, Martyr's Vexillum, Andravon's Protection, Caldera's Fist, a
     -- swift the defender might still cast, Price of Devotion; Thunderous
@@ -1922,19 +1922,18 @@ do
         local cap = dfn.floor and math.max(0, hp - dfn.floor) or nil
 
         ---The damage of one swing of class `cls`, with `prevent` still armed.
+        ---S289 (December 2026 FAQ, ATTACK p12; owner): Devastate and Rend are part of the attack's damage
+        ---(Templates.attack_riders): added to the swing before its reductions, one instance.
         local function swing(cls, prevent)
             local result = (cls == "crit_graze" and cs) and "graze" or cls
-            local main, used = _mitigate(raw[cls], result, dfn, prevent)
-            local left = used and 0 or prevent
-            local total = main
+            local amount = raw[cls]
             if cls == "crit_hit" and devastate > 0 then
-                local x, u = _mitigate(devastate, nil, dfn, left)
-                total, left = total + x, u and 0 or left
+                amount = amount + devastate
             end
             if rend > 0 and (cls == "hit" or cls == "crit_hit") then
-                local x = _mitigate(rend, nil, dfn, left)
-                total = total + x
+                amount = amount + rend
             end
+            local total = _mitigate(amount, result, dfn, prevent)
             return total
         end
 

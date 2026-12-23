@@ -5491,9 +5491,9 @@ end
 
 ---Is there ROOM for `unit_id`'s base at `dest`? §14.5 Place / Swap: "use the
 ---model's centremost point; if no room for the base, the owner places it at
----the nearest valid point" -- here the owner re-picks (S62, owner's choice),
----so this is a strict predicate with a reason, in the wording of the move
----predicates. Three clauses, in order: the base fully on the battlefield
+---the nearest valid point" -- a strict predicate with a reason, in the
+---wording of the move predicates (a swap searches the nearest point that
+---passes it: Movement.nearest_place_point, S289). Three clauses, in order: the base fully on the battlefield
 ---(Movement.base_in_bounds), no model or husk under it
 ---(Movement.position_blocked_by_model, the mover and `opts.exclude` skipped),
 ---no tall or short region under it (Terrain.circle_overlaps_region). A
@@ -5539,34 +5539,112 @@ function Movement.place_point_ok(unit_id, dest, opts)
     return true, nil
 end
 
----§14.5 Swap (S62, CA-17): room for EACH base at the other's point -- `unit_a`
----at `unit_b`'s position and `unit_b` at `unit_a`'s, each judged with BOTH
----swappers excluded (they vacate), through place_point_ok's three clauses.
----The one read of Amblis Transposition (filter + resolver, via
----Spells._amblis_fit_ok) and Swap Spellbound (filter + resolver). Refused,
----not searched: the owner re-picks (S62 owner's choice).
+---S289 (December 2026 FAQ p18, AMBLIS TRANSPOSITION): how far the nearest fitting point is searched, in inches: rings
+---around the point every FINE step up to FINE_TO, then every COARSE step up to MAX. A point is found to within one
+---step of the true nearest (FINE near the point, which is where a swap's crowded spot almost always clears).
+Movement.NEAREST_FIT = { FINE = 0.05, FINE_TO = 3, COARSE = 0.25, MAX = 12 }
+
+---S289 (December 2026 FAQ p18): the nearest point to `pos` where `unit_id`'s base fits (Movement.place_point_ok's three
+---clauses: on the battlefield, no model or husk under it, no tall or short region), searched in rings of growing
+---radius (Movement.NEAREST_FIT); `pos` itself when it fits. `opts.exclude` skips ids (as place_point_ok),
+---`opts.radius` overrides the base, `opts.blockers` = `{ { pos, radius } }` are bases not yet written to State (the
+---other swapper's landing point). nil when no point within NEAREST_FIT.MAX fits. Pure read.
+---@param unit_id string
+---@param pos table {x,y,z} or {x=,y=,z=}
+---@param opts table|nil { exclude = { [id] = true }, radius = inches, blockers = { { pos = p, radius = r } } }
+---@return table|nil point {x, y, z}
+---@return number|nil inches how far it is from `pos`
+function Movement.nearest_place_point(unit_id, pos, opts)
+    opts = opts or {}
+    if type(pos) ~= "table" then
+        return nil, nil
+    end
+    local x, y, z = _get_xyz(pos)
+    if type(x) ~= "number" or type(z) ~= "number" then
+        return nil, nil
+    end
+    local r = opts.radius or Movement.base_radius_of(State.units[unit_id] or unit_id)
+    local place_opts = { radius = r, exclude = opts.exclude }
+    local function fits(p)
+        if not Movement.place_point_ok(unit_id, p, place_opts) then
+            return false
+        end
+        for _, bl in ipairs(opts.blockers or {}) do
+            local bx, _, bz = _get_xyz(bl.pos)
+            local dx, dz = p[1] - bx, p[3] - bz
+            if math.sqrt(dx * dx + dz * dz) < Movement.to_tts(r + (bl.radius or 0)) then
+                return false
+            end
+        end
+        return true
+    end
+    local here = { x, y, z }
+    if fits(here) then
+        return here, 0
+    end
+    local nf = Movement.NEAREST_FIT
+    local d = nf.FINE
+    while d <= nf.MAX + 1e-9 do
+        local step = (d <= nf.FINE_TO + 1e-9) and nf.FINE or nf.COARSE
+        local n = math.max(16, math.ceil(2 * math.pi * d / step))
+        local t = Movement.to_tts(d)
+        for k = 0, n - 1 do
+            local a = 2 * math.pi * k / n
+            local p = { x + t * math.cos(a), y, z + t * math.sin(a) }
+            if fits(p) then
+                return p, d
+            end
+        end
+        d = d + step
+    end
+    return nil, nil
+end
+
+---§14.5 Swap (S62, CA-17; S289): where each swapper lands. `unit_a` goes to `unit_b`'s position and `unit_b`
+---to `unit_a`'s, each judged with BOTH swappers excluded (they vacate), through place_point_ok's three clauses.
+---S289 (December 2026 FAQ p18, AMBLIS TRANSPOSITION: "If a unit cannot fit in the position it would occupy ... must
+---its owner place it in the nearest possible position where its base can fit? A: Yes."; owner: the engine computes
+---the point, and Swap Spellbound the same): a base that does not fit there lands at the nearest point where it does
+---(Movement.nearest_place_point); `unit_a`'s point is settled first and `unit_b`'s keeps clear of it. Was (S62, owner's
+---choice): refused, not searched. Refused only when a unit is gone or no point within NEAREST_FIT.MAX fits.
 ---@param unit_a string
 ---@param unit_b string
----@return boolean ok
----@return string|nil why "<a> would not fit at <b>'s position (<reason>)"
-function Movement.swap_fit_ok(unit_a, unit_b)
+---@return table|nil dest_a
+---@return table|nil dest_b
+---@return string|nil why when refused
+function Movement.swap_points(unit_a, unit_b)
     local a, b = State.units[unit_a], State.units[unit_b]
     if not a or not b or not a.position or not b.position then
-        return false, "one of the two units is no longer on the battlefield"
+        return nil, nil, "one of the two units is no longer on the battlefield"
     end
     local both = { [unit_a] = true, [unit_b] = true }
     local function label(u, id)
         return tostring(u.card_name or id)
     end
-    local ok, why = Movement.place_point_ok(unit_a, b.position, { exclude = both })
-    if not ok then
-        return false,
-            label(a, unit_a) .. " would not fit at " .. label(b, unit_b) .. "'s position (" .. tostring(why) .. ")"
+    local dest_a = Movement.nearest_place_point(unit_a, b.position, { exclude = both })
+    if not dest_a then
+        return nil, nil, label(a, unit_a) .. " has no room near " .. label(b, unit_b) .. "'s position"
     end
-    ok, why = Movement.place_point_ok(unit_b, a.position, { exclude = both })
-    if not ok then
-        return false,
-            label(b, unit_b) .. " would not fit at " .. label(a, unit_a) .. "'s position (" .. tostring(why) .. ")"
+    local dest_b = Movement.nearest_place_point(unit_b, a.position, {
+        exclude = both,
+        blockers = { { pos = dest_a, radius = Movement.base_radius_of(a) } },
+    })
+    if not dest_b then
+        return nil, nil, label(b, unit_b) .. " has no room near " .. label(a, unit_a) .. "'s position"
+    end
+    return dest_a, dest_b, nil
+end
+
+---Can `unit_a` and `unit_b` swap (Movement.swap_points finds both landing points)? The read of Amblis Transposition's
+---slot 2 filter (via Spells._amblis_fit_ok) and Swap Spellbound's target filter.
+---@param unit_a string
+---@param unit_b string
+---@return boolean ok
+---@return string|nil why
+function Movement.swap_fit_ok(unit_a, unit_b)
+    local dest_a, _, why = Movement.swap_points(unit_a, unit_b)
+    if not dest_a then
+        return false, why
     end
     return true, nil
 end

@@ -208,17 +208,16 @@ Templates.DEFINITIONS = {
         trigger = "hit_deals_damage",
         effect = "recover_health",
     },
+    -- S289 (December 2026 FAQ, ATTACK p12: "Is extra damage added directly to an attack considered part of that
+    -- attack's damage? A: Yes."; owner: Devastate and Rend are): the extra damage is folded into the attack's own
+    -- damage at its damage site (Templates.attack_riders), not dealt after it as a second damage. Nothing registers.
     ["Devastate"] = {
-        type = "on_attack_resolved",
+        type = "attack_rider",
         perspective = "attacker",
-        trigger = "critical_hit",
-        effect = "bonus_damage",
     },
     ["Rend"] = {
-        type = "on_attack_resolved",
+        type = "attack_rider",
         perspective = "attacker",
-        trigger = "second_melee_hit",
-        effect = "bonus_damage",
     },
     ["Counterattack"] = {
         type = "on_attack_resolved",
@@ -1162,6 +1161,87 @@ local function _create_on_defeat_handler(effect, def)
     end
 end
 
+---S289 (December 2026 FAQ, ATTACK p12: "Is extra damage added directly to an attack considered part of that attack's
+---damage? A: Yes."; owner: Devastate and Rend are part of the attack's damage -- a defeated attacker's is not dealt,
+---Resistance / Shielded reduce the total once, one instance for wards and Protection). The extra damage of the attack
+---`result` of `attacker_id` on `target_id`, read at its damage site, once the result is final (after the hit window's
+---conversions: Disembody, Distract, Thunderous Devastation): Devastate N on a critical hit ("This unit deals N extra
+---damage on critical hits"); Rend N on the attacker's SECOND melee hit on that enemy this activation ("Whenever this
+---unit scores a second melee hit against the same enemy during an activation, it deals N extra damage" -- the hit
+---counter, Actions.melee_hits_by, still reads the hits before this one: it counts a hit after its damage; once per
+---attacker and enemy per activation, `rend_paid`). Read by the attack paths that paid them before S289 (they fired
+---`on_attack_resolved`): the attack action, the free and granted attacks, Fang of the Damned and the skill attacks;
+---not by a retaliation, Divine Retribution's attack, a Tempest Scepter path attack or a spell's attack. Returns the
+---extra the FIRST time it is read for `result` (the caller adds it to the damage), 0 after; `result.rider_damage` keeps
+---it and `result.riders` names the parts, for the logs. Says one line per rider.
+---@param attacker_id string
+---@param target_id string
+---@param attack_type string
+---@param result table the resolve_attack result
+---@return number extra
+function Templates.attack_riders(attacker_id, target_id, attack_type, result)
+    if type(result) ~= "table" or result._riders_read then
+        return 0
+    end
+    result._riders_read = true
+    -- (an attacker already defeated deals none of this attack's damage -- Combat.attacker_fallen -- so says nothing)
+    local au = State.units[attacker_id]
+    if not au or (tonumber(au.health) or 1) <= 0 or au._defeating then
+        return 0
+    end
+    local extra = 0
+    local parts = {}
+    local rt = result.result_type
+    local function lvl(name)
+        local v = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(attacker_id, name)
+        return tonumber(v) or 0
+    end
+    local dv = (rt == "crit_hit") and lvl("Devastate") or 0
+    if dv > 0 then
+        extra = extra + dv
+        parts[#parts + 1] = { name = "Devastate", amount = dv }
+    end
+    local ca = State.current_activation
+    local rd = (attack_type == "melee" and (rt == "hit" or rt == "crit_hit") and ca) and lvl("Rend") or 0
+    if rd > 0 then
+        local hits = 0
+        if Actions and Actions.melee_hits_by then
+            hits = tonumber(Actions.melee_hits_by(attacker_id, target_id)) or 0
+        elseif ca.melee_hits then
+            hits = tonumber(ca.melee_hits[target_id]) or 0
+        end
+        ca.rend_paid = ca.rend_paid or {}
+        local paid = ca.rend_paid[attacker_id] or {}
+        if hits == 1 and not paid[target_id] then
+            ca.rend_paid[attacker_id] = paid
+            paid[target_id] = true
+            extra = extra + rd
+            parts[#parts + 1] = { name = "Rend", amount = rd }
+        end
+    end
+    if extra <= 0 then
+        return 0
+    end
+    result.rider_damage = extra
+    result.riders = parts
+    local u = State.units[attacker_id]
+    for _, p in ipairs(parts) do
+        local line = string.format(
+            "%s's %s adds %d damage to the attack.",
+            tostring(u and u.card_name or attacker_id),
+            p.name,
+            p.amount
+        )
+        if printToAll then
+            printToAll(line, { r = 1, g = 0.85, b = 0.6 })
+        end
+        if GameLog and GameLog.note then
+            pcall(GameLog.note, line)
+        end
+    end
+    return extra
+end
+
 ---S213 Echoing: seat `pk` gains `n` echo because `card` was `how` ("defeated" or "banished").
 ---@param pk string
 ---@param n integer
@@ -1278,55 +1358,6 @@ local _attack_trigger_checks = {
         end
         local rt = data.result and data.result.result_type
         return (rt == "hit" or rt == "crit_hit") and data.result.damage > 0
-    end,
-
-    critical_hit = function(data, effect)
-        if data.attacker_id ~= effect.unit_id then
-            return false
-        end
-        return data.result and data.result.is_critical and data.result.result_type == "crit_hit"
-    end,
-
-    second_melee_hit = function(data, effect)
-        if data.attacker_id ~= effect.unit_id then
-            return false
-        end
-        if data.attack_type ~= "melee" then
-            return false
-        end
-        local rt = data.result and data.result.result_type
-        if rt ~= "hit" and rt ~= "crit_hit" then
-            return false
-        end
-        -- The counter is incremented before on_attack_resolved fires
-        -- (Actions.note_hit). S71: read PER ATTACKER -- the activated unit's
-        -- hits live in melee_hits[target], anyone else's (a granted ally,
-        -- Spirit Master's proxy) in melee_hits_by[attacker][target], so a
-        -- granted ally's first hit is never the activated unit's second.
-        local ca = State.current_activation
-        if not ca or not ca.melee_hits then
-            return false
-        end
-        local hits = ca.melee_hits[data.target_id] or 0
-        if Actions and Actions.melee_hits_by then
-            hits = Actions.melee_hits_by(data.attacker_id, data.target_id)
-        end
-        -- S200 fix round (F1, builder's ruling, docs/decisions.md): "scores a SECOND melee hit" is the
-        -- second hit only -- one bonus per attacker per enemy per activation, never the third or later.
-        -- The latch (`rend_paid[attacker][target]`, on the activation record, so it ends with it) makes a
-        -- re-fire of on_attack_resolved for the same hit -- the counter still reads 2 -- pay nothing again.
-        -- Only the live (is_primary) Rend reaches this check, so two Rend copies pay once, at the highest.
-        if hits ~= 2 then
-            return false
-        end
-        ca.rend_paid = ca.rend_paid or {}
-        local paid = ca.rend_paid[data.attacker_id] or {}
-        ca.rend_paid[data.attacker_id] = paid
-        if paid[data.target_id] then
-            return false
-        end
-        paid[data.target_id] = true
-        return true
     end,
 
     hit_against = function(data, effect)
@@ -1681,111 +1712,6 @@ local function _create_on_attack_resolved_handler(effect, def)
                 end)
             else
                 Combat.recover_health(bid, lvl)
-            end
-        elseif def.effect == "bonus_damage" then
-            -- NOT the `bonus_damage` virtual stat Combat.resolve_attack reads (S53,
-            -- Rites of Might): same name, separate post-hit apply_damage instance.
-            -- Apply bonus damage to the defender (if it still exists). Defer through
-            -- the attack's continuations queue (drained in actions.lua before the
-            -- attack callback) so the defender's Persist / Protection can fire — the
-            -- defender is the non-active unit here, so its reactive skills are
-            -- reachable. Fall back to a bare apply when no continuations table is
-            -- present (a test harness or a spec firing the event directly -- since
-            -- S71 every production emitter seeds the table, Bombardment included).
-            local tid = data.target_id
-            local lvl = effect.level
-            local killer = effect.unit_id
-            -- S55 / R-S55-1d (session reading of R-S55-1, owner to confirm): a
-            -- Rush of Salvation absorber "absorbs the damage that would be dealt
-            -- to the defender", and this extra damage IS that -- the attack's
-            -- base damage already went to it, and Rites of Might's bonus (folded
-            -- into result.damage) did too, so Devastate / Rend follow the same
-            -- route rather than splitting one hit's damage across two units.
-            -- Same up-to-current-health split with overflow to the defender
-            -- (R-S55-1a), same no-re-absorb marker (§514). An absorber already
-            -- gone (it died to the base damage) leaves the whole figure on the
-            -- defender. The trigger itself (Rend's melee_hits) stays keyed to
-            -- the defender -- that is the ruling.
-            local absorber_id = data.damage_absorber_id
-            local absorber = absorber_id and State.units[absorber_id]
-            -- S198: a Relentless bearer's extra damage "cannot be ... absorbed": no Rush absorber.
-            if absorber and Combat.is_relentless(killer, tid) then
-                absorber = nil
-            end
-            -- S198 (builder's ruling 5): the extra damage is dealt BY the bearer ("it deals N extra
-            -- damage"), so it carries the bearer as its source (Relentless reads it). No `source`:
-            -- the attack-only readers (Caldera's Fist, the damage_suffered window, Divine
-            -- Retribution) keep seeing this apply exactly as before.
-            -- S207: `dealt_for` books this extra damage to the attack it rides
-            -- (Stone's Dominance reads the attack's dealt total, Combat.attack_dealt).
-            -- S272 (triage #2): `skill_name` names the rider (Rend, Devastate) for the
-            -- logs that say a damage's cause (GameLog.cause; the agent's damage line),
-            -- as the heal path does. Still no `source`.
-            local bonus_ctx = { source_unit_id = killer, dealt_for = data.result, skill_name = effect.skill_name }
-            if absorber and tid and State.units[tid] then
-                -- S126: July 2026 FAQ p22, RUSH OF SALVATION: "can the unit
-                -- absorb more damage than its health? A: Yes." -- the whole extra
-                -- damage goes to the absorber, nothing overflows.
-                local absorb = lvl
-                local overflow = 0
-                local ctx = {
-                    source = "attack",
-                    source_unit_id = killer,
-                    source_context = { absorbed = true, absorbed_for = tid },
-                    dealt_for = data.result,
-                }
-                local function on_defender(done)
-                    if overflow > 0 and State.units[tid] then
-                        Combat.apply_damage(tid, overflow, ctx, function()
-                            if State.units[tid] and Combat.check_defeat(tid) then
-                                Combat.process_defeat(tid, killer, done)
-                            else
-                                done()
-                            end
-                        end)
-                    else
-                        done()
-                    end
-                end
-                if data.continuations then
-                    table.insert(data.continuations, function(done)
-                        Combat.apply_damage(absorber_id, absorb, ctx, function()
-                            if State.units[absorber_id] and Combat.check_defeat(absorber_id) then
-                                Combat.process_defeat(absorber_id, killer, function()
-                                    on_defender(done)
-                                end)
-                            else
-                                on_defender(done)
-                            end
-                        end)
-                    end)
-                else
-                    Combat.apply_damage(absorber_id, absorb, ctx)
-                    if State.units[absorber_id] and Combat.check_defeat(absorber_id) then
-                        Combat.process_defeat(absorber_id, killer)
-                    end
-                    on_defender(function() end)
-                end
-            elseif tid and State.units[tid] then
-                if data.continuations then
-                    table.insert(data.continuations, function(done)
-                        Combat.apply_damage(tid, lvl, bonus_ctx, function()
-                            if State.units[tid] and Combat.check_defeat(tid) then
-                                -- Thread done through the defeat: a Death-Throes
-                                -- target opening a neighbor's Persist resolves
-                                -- before the attack drain advances.
-                                Combat.process_defeat(tid, killer, done)
-                            else
-                                done()
-                            end
-                        end)
-                    end)
-                else
-                    Combat.apply_damage(tid, lvl, bonus_ctx)
-                    if State.units[tid] and Combat.check_defeat(tid) then
-                        Combat.process_defeat(tid, killer)
-                    end
-                end
             end
         elseif def.effect == "retaliate" then
             -- Defender retaliates against attacker. Events.fire is sync
@@ -5305,6 +5231,9 @@ function Templates.register_effect(effect)
             owner = effect.owner,
             priority = 3,
         })
+    elseif def.type == "attack_rider" then
+        -- S289: Devastate / Rend -- read at the attack's damage site (Templates.attack_riders); nothing to register.
+        return
     elseif def.type == "on_attack_resolved" then
         local handler = _create_on_attack_resolved_handler(effect, def)
         on("on_attack_resolved", handler, {

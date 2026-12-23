@@ -10029,6 +10029,10 @@ function UI_Decision._show_swift_reaction(d)
     elseif window_type == "attack_declared" then
         local attacker, target, kind = _attack_window_actors(trigger)
         trigger_label = attacker .. " declares a " .. kind .. " on " .. target
+        -- S289 (December 2026 FAQ p30): a redirected attack's new target
+        if trigger.redirected then
+            trigger_label = attacker .. "'s " .. kind .. " is redirected onto " .. target
+        end
     elseif window_type == "after_attack_roll" then
         -- The die is the whole subject of this window -- Fortune's Favor
         -- replaces it and Brewing Fate shifts what it needs to beat -- so it
@@ -10117,6 +10121,16 @@ function UI_Decision._show_proactive_swift_window(d)
     elseif ctx.step == "necromancy" then
         -- S141 (FAQ p36): between Necromancy's pick and its deploy.
         when = "before " .. who .. "'s Necromancy deploys " .. tostring(ctx.card_name or "its unit")
+    elseif ctx.step == "enemy_channel" then
+        -- S289 (December 2026 FAQ p25, For Hate's Sake): before the enemy channel resolves.
+        when = "before " .. tostring(ctx.card_name or "the enemy channel") .. " resolves"
+    elseif ctx.step == "charge_declared" then
+        -- S289 (same page): a charge is declared, before its move.
+        when = "as "
+            .. who
+            .. " declares a charge on "
+            .. (_unit_label(ctx.target_id) or "its target")
+            .. ", before it moves"
     end
     _show_hud_prompt(
         "SWIFT SPELL — "

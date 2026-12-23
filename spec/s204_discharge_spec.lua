@@ -163,6 +163,12 @@ local function door(skill_name)
     State.active_player = "player1"
     Engagement.update()
     Phases._action_activate("player1", "kr")
+    -- S289 (December 2026 FAQ p51): the active seat is offered its proactive swifts (Drown in Oblivion) at the
+    -- activation start; passed here.
+    local d0 = State.pending_decision
+    if d0 and d0.type == "proactive_swift_window" and d0.context and d0.context.step == "activation_start" then
+        State.resolve_decision({})
+    end
     assert.are.equal("action_choose_action", pending_type())
     local offered = false
     for _, s in ipairs(State.pending_decision.context.available_skills or {}) do

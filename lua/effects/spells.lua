@@ -1713,10 +1713,10 @@ Spells.DEFINITIONS = {
                     if not Movement.is_within_distance(anchor, unit_id, 10) then
                         return false
                     end
-                    -- S62 (CA-17), §14.5 Swap: room for EACH base at the
-                    -- other's point (a wide base cannot take a narrow one's
-                    -- spot at the edge, against a block or beside a model).
-                    -- The resolver makes the same read and says why.
+                    -- S62 (CA-17), §14.5 Swap; S289 (December 2026 FAQ p18):
+                    -- a base that does not fit at the other's point lands at
+                    -- the nearest point it fits; refused only when there is
+                    -- none (Movement.swap_points). The resolver reads the same.
                     return (Spells._amblis_fit_ok(anchor, unit_id))
                 end,
             },
@@ -5945,19 +5945,47 @@ _resolvers["telekinesis"] = function(_def, targets, player_key, resolver_done)
 end
 
 ---S62 (CA-17) -- §14.5 Swap: "use the model's centremost point; if no room for
----the base, the owner places it at the nearest valid point". Here the swap is
----REFUSED instead (owner's choice: the seat re-picks). Room for `unit_a`'s
----base at `unit_b`'s point and for `unit_b`'s at `unit_a`'s, each judged with
----BOTH swappers excluded (they vacate) -- Movement.place_point_ok's three
----clauses. The one read of slot 2's candidate_filter and the resolver.
+---the base, the owner places it at the nearest valid point". S289 (December
+---2026 FAQ p18, owner: the engine computes that point): true when both swappers
+---have a landing point (Movement.swap_points). The read of slot 2's
+---candidate_filter; the resolver reads Movement.swap_points itself.
 ---@param unit_a string
 ---@param unit_b string
 ---@return boolean ok
----@return string|nil why "<a> would not fit at <b>'s position (<reason>)"
+---@return string|nil why
 function Spells._amblis_fit_ok(unit_a, unit_b)
     -- Movement.swap_fit_ok is the one Swap read (S62 review, lens B: Swap
     -- Spellbound is the same §14.5 Swap and reads it too).
     return Movement.swap_fit_ok(unit_a, unit_b)
+end
+
+---S289 (December 2026 FAQ p18): the chat line for a swapper that did not fit at the other's point and landed at the
+---nearest point its base fits; nothing when it landed on the point.
+---@param source string the card or skill
+---@param uid string
+---@param wanted table the other swapper's position
+---@param dest table where it lands
+function Spells._note_swap_shift(source, uid, wanted, dest)
+    local wx, _, wz = Movement.xyz(wanted)
+    local dx, _, dz = Movement.xyz(dest)
+    if not (wx and dx) then
+        return
+    end
+    local off = Movement.from_tts(math.sqrt((wx - dx) ^ 2 + (wz - dz) ^ 2))
+    if off < 0.001 or not printToAll then
+        return
+    end
+    local u = State.units[uid]
+    printToAll(
+        string.format(
+            "%s: %s does not fit at the other unit's position -- placed at the nearest point its base fits "
+                .. '(%.1f" away).',
+            source,
+            tostring(u and u.card_name or uid),
+            off
+        ),
+        { r = 0.85, g = 0.85, b = 0.85 }
+    )
 end
 
 ---S205 fix round (review F2): the reason a seat hears for an enemy Heavy unit
@@ -6021,11 +6049,11 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
         return
     end
 
-    -- S62 (CA-17), §14.5 Swap: each base needs room at the other's point.
-    -- Mirrors slot 2's candidate_filter (which refused the seat before the
-    -- echo); a scripted pair lands here and is told why.
-    local fit, why = Spells._amblis_fit_ok(unit_a, unit_b)
-    if not fit then
+    -- S62 (CA-17), §14.5 Swap; S289 (December 2026 FAQ p18): each unit lands at
+    -- the other's point, or at the nearest point its base fits
+    -- (Movement.swap_points). Refused only when no such point exists.
+    local dest_a, dest_b, why = Movement.swap_points(unit_a, unit_b)
+    if not dest_a then
         if printToAll then
             printToAll("Amblis Transposition: " .. tostring(why), _REFUSE_COLOR)
         end
@@ -6040,17 +6068,19 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
 
     local pos_a = State.units[unit_a].position
     local pos_b = State.units[unit_b].position
+    Spells._note_swap_shift("Amblis Transposition", unit_a, pos_b, dest_a)
+    Spells._note_swap_shift("Amblis Transposition", unit_b, pos_a, dest_b)
 
-    State.units[unit_a].position = pos_b
-    State.units[unit_b].position = pos_a
+    State.units[unit_a].position = dest_a
+    State.units[unit_b].position = dest_b
 
     local obj_a = getObjectFromGUID(State.units[unit_a].guid)
     if obj_a then
-        obj_a.setPositionSmooth(pos_b)
+        obj_a.setPositionSmooth(dest_a)
     end
     local obj_b = getObjectFromGUID(State.units[unit_b].guid)
     if obj_b then
-        obj_b.setPositionSmooth(pos_a)
+        obj_b.setPositionSmooth(dest_b)
     end
 
     if Engagement and Engagement.update then
@@ -6065,7 +6095,7 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
     -- `conts`, drained before the spell's tail, so that defeat (Last Wail's
     -- offer included) completes first; async (true) only when queued.
     local conts = {}
-    Movement.fire_swap_moves(unit_a, pos_a, pos_b, unit_b, pos_b, pos_a, conts)
+    Movement.fire_swap_moves(unit_a, pos_a, dest_a, unit_b, pos_b, dest_b, conts)
     if #conts == 0 or not resolver_done then
         Events.drain_continuations(conts, nil, "on_move_resolved")
         return
@@ -13450,36 +13480,6 @@ local function _copy_targets(t)
 end
 Spells._copy_targets = _copy_targets
 
----What a card-name entry reads as in Spells.public_targets.
-Spells.HIDDEN_CARD = "(a card)"
-
----S224 second fix pass (F-A): the PUBLIC copy of a cast's flat target list, for the context the counters' window
----(`spell_play`) carries. That context becomes the `trigger_context` of the OTHER seat's decisions (its
----swift_reaction, the slot prompts of its reply) and the `trigger` of a reply's resolution frame, and both reach
----that seat's view whole (AgentSnapshot ships a seat's own decision and the stack). A card name in the list is a card
----picked out of a pile -- a deck (Mastercraft, Convoke, Barter, Rippling Potential, Body Harvest), a hand (Triumph
----Over Weakness, Dimension Breach, Decree of Valcaris, Answer the Call, Deadly Bargain, Chaotic Bargain), a peek
----(Hunter's Sense, Choice of Brutality) -- and may be hidden, so every card name is replaced by Spells.HIDDEN_CARD,
----a discard pick (public) too: no reader of the window reads one (the spell's own name is the context's
----`card_name`), and telling the piles apart would need the slot walk over a list whose unit slots have variable
----length. Unit ids, mode words, positions and numbers stay, at their indices. A copy: the cast keeps its own list.
----@param targets table|nil
----@return table
-function Spells.public_targets(targets)
-    local out = {}
-    if type(targets) ~= "table" then
-        return out
-    end
-    for k, v in pairs(targets) do
-        if type(v) == "string" and not (State.units and State.units[v]) and CARD_DB and CARD_DB[v] ~= nil then
-            out[k] = Spells.HIDDEN_CARD
-        else
-            out[k] = v
-        end
-    end
-    return out
-end
-
 -- =========================================================
 -- The open cast tails (S73 fix round: the reload hole)
 -- =========================================================
@@ -15923,6 +15923,28 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         Spells.gate_channel_immunity(def, card_name, targets, dispatch, resolver_done)
     end
 
+    -- S289 (December 2026 FAQ p25, FOR HATE'S SAKE: "Can I play and resolve For
+    -- Hate's Sake before resolving the enemy Channel spell that triggered it?
+    -- A: Yes."): an uncancelled CHANNEL, past its counter window, offers the
+    -- caster's opponent the `enemy_channel` step (SpellsSwift.STEP_SWIFTS: For
+    -- Hate's Sake only, while its Quicken holds) before it resolves. Nothing is
+    -- offered (and the resolution goes on at once) for anything else.
+    local function resolve_after_step()
+        if card.card_type ~= "channel" or not (SpellsSwift and SpellsSwift.offer_step_swifts) then
+            finish(false)
+            return
+        end
+        SpellsSwift.offer_step_swifts({
+            step = "enemy_channel",
+            seats = { (player_key == "player1") and "player2" or "player1" },
+            names = SpellsSwift.STEP_SWIFTS.enemy_channel,
+            context = { card_name = card_name, caster = player_key },
+            while_spell_resolves = true,
+        }, function()
+            finish(false)
+        end)
+    end
+
     local function counter_done(counter_result)
         if fired then
             return
@@ -15945,13 +15967,17 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                         card_type = card.card_type,
                         targets = targets,
                     })
-                    finish(false)
+                    resolve_after_step()
                 end)
             then
                 return
             end
         end
-        finish(cancelled)
+        if cancelled then
+            finish(true)
+            return
+        end
+        resolve_after_step()
     end
 
     local function open_counter_window()
@@ -15961,8 +15987,9 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 player_key = player_key,
                 card_name = card_name,
                 card_type = card.card_type,
-                -- S224 F-A: the other seat's decisions carry this context; no hidden card rides it.
-                targets = Spells.public_targets(targets),
+                -- S289 (December 2026 FAQ pp27-29, owner's ruling): no targets. "Can I play this spell after my
+                -- opponent has declared the target for an effect of a spell? No." The counter window is about the
+                -- spell, not its targets; nothing in it may read them (the bots, the agent's view, the prompt).
             }
             if callback then
                 SpellsSwift.check_timing_window("spell_play", counter_ctx, counter_done)

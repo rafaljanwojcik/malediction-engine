@@ -1658,6 +1658,10 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                     return
                                 end
                                 damage_applied = true
+                                -- S289 (December 2026 FAQ, ATTACK p12): Devastate / Rend are part of
+                                -- this attack's damage (Templates.attack_riders).
+                                result.damage = (result.damage or 0)
+                                    + Templates.attack_riders(attacker_id, target_id, attack_type, result)
                                 local absorber = damage_absorber_id and State.units[damage_absorber_id]
                                 -- S198: a Relentless attacker's damage "cannot be ... absorbed".
                                 if absorber and Combat.is_relentless(attacker_id, target_id) then
@@ -1969,15 +1973,10 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
     end
 
     local declared_ran = false
-    local function _after_attack_declared(attack_ctx)
-        if declared_ran then
-            return
-        end
-        declared_ran = true
-
-        if attack_ctx and attack_ctx.new_target_id and State.units[attack_ctx.new_target_id] then
+    local function _after_redirects(attack_ctx, final_target)
+        if final_target and State.units[final_target] then
             redirected_from = target_id
-            target_id = attack_ctx.new_target_id
+            target_id = final_target
         end
 
         -- S55 / R-S55-1c: the absorb is for THE defender the ally ran to. It is
@@ -2014,6 +2013,22 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
             return
         end
         _attack_after_declared()
+    end
+    local function _after_attack_declared(attack_ctx)
+        if declared_ran then
+            return
+        end
+        declared_ran = true
+        -- S289 (December 2026 FAQ p30): a redirect's declaration opens the window
+        -- again for the new target (Actions.follow_redirects); the attack goes on
+        -- against the last one.
+        if not attack_ctx then
+            _after_redirects(nil, nil)
+            return
+        end
+        Actions.follow_redirects(attack_ctx, async_ok and true or false, function(final_target)
+            _after_redirects(attack_ctx, final_target)
+        end)
     end
 
     if SpellsSwift and SpellsSwift.check_timing_window then
@@ -2286,7 +2301,10 @@ function Actions.open_attack_window(window_type, ctx, on_done)
     -- declared window. The controller counts: Entrap the Mind's unit "is an
     -- ally while using its actions and abilities" (`owner` is the controller).
     -- The roll and hit windows stay open (Brewing Fate, Disembody: "an ally").
-    if window_type == "attack_declared" and type(ctx) == "table" then
+    -- S289 (December 2026 FAQ p30): a REDIRECTED declaration (`ctx.redirected`) is
+    -- answered by the new target's owner whoever it is -- the declaration was made
+    -- by the seat that played Shifting Winds (Actions.follow_redirects).
+    if window_type == "attack_declared" and type(ctx) == "table" and not ctx.redirected then
         local a = State.units[ctx.attacker_id]
         local t = State.units[ctx.target_id]
         if a and t and a.owner ~= nil and a.owner == t.owner then
@@ -2372,6 +2390,57 @@ local function _attack_window(window_type, ctx, on_done)
     go()
 end
 
+---S289 (December 2026 FAQ p30, SHIFTING WINDS: "After a ranged attack is
+---redirected through Shifting Winds, can I play another Shifting Winds in
+---response to the declaration of the attack's new target? A: Yes."; owner: the
+---new target's owner may play it, measured from the new target, the card's
+---normal condition). After an `attack_declared` window whose answer redirected
+---the attack (`ctx.new_target_id`), the declaration of the new target opens the
+---window again for it (`redirected = true`: the new target's owner answers, the
+---same-owner gate does not apply, and only Shifting Winds is offered --
+---SpellsSwift.check_timing_window), again after each further redirect.
+---`on_done(target_id)`: the attack's final target (`ctx.new_target_id`'s when no
+---redirect landed, nil when none). With `async` false the windows are opened
+---synchronously (the sync attack path), and `on_done` runs before the return.
+---@param ctx table the first window's context
+---@param async boolean
+---@param on_done fun(target_id: string|nil)
+function Actions.follow_redirects(ctx, async, on_done)
+    local first = ctx and ctx.new_target_id
+    if not (first and State.units[first]) then
+        on_done(nil)
+        return
+    end
+    local seen = { [ctx.target_id or ""] = true }
+    local function step(cur)
+        seen[cur] = true
+        local rctx = {
+            attacker_id = ctx.attacker_id,
+            target_id = cur,
+            attack_type = ctx.attack_type,
+            redirected = true,
+        }
+        local function after()
+            local nxt = rctx.new_target_id
+            if nxt and State.units[nxt] and not seen[nxt] then
+                step(nxt)
+                return
+            end
+            -- (a redirect back onto a unit this attack already named ends the chain there)
+            on_done((nxt and State.units[nxt]) and nxt or cur)
+        end
+        if async then
+            _attack_window("attack_declared", rctx, after)
+        else
+            if SpellsSwift and SpellsSwift.check_timing_window then
+                Actions.open_attack_window("attack_declared", rctx)
+            end
+            after()
+        end
+    end
+    step(first)
+end
+
 ---The `attack_declared` window. `on_done(target_id, absorber_id)`: the
 ---defender after a Shifting Winds redirect (July 2026 FAQ p23: the new target
 ---need not be in range or LoS; the attack goes on against it), and a Rush of
@@ -2383,10 +2452,21 @@ end
 function Actions.attack_declared_then(attacker_id, target_id, attack_type, on_done)
     local ctx = { attacker_id = attacker_id, target_id = target_id, attack_type = attack_type }
     _attack_window("attack_declared", ctx, function()
-        local tid = target_id
-        if ctx.new_target_id and State.units[ctx.new_target_id] then
-            tid = ctx.new_target_id
-        end
+        -- S289: a redirect's declaration opens the window again (Actions.follow_redirects)
+        Actions.follow_redirects(ctx, true, function(redirected)
+            Actions._attack_declared_settle(ctx, target_id, redirected, on_done)
+        end)
+    end)
+end
+
+---S289: the end of Actions.attack_declared_then, after the redirects (if any) were answered.
+---@param ctx table the first window's context
+---@param target_id string the declared target
+---@param redirected string|nil the final target of the redirects
+---@param on_done fun(target_id: string, absorber_id: string|nil)
+function Actions._attack_declared_settle(ctx, target_id, redirected, on_done)
+    do
+        local tid = redirected or target_id
         local absorber = nil
         if ctx.damage_absorber_id and State.units[ctx.damage_absorber_id] then
             if ctx.absorb_for_id == tid then
@@ -2399,7 +2479,7 @@ function Actions.attack_declared_then(attacker_id, target_id, attack_type, on_do
             end
         end
         on_done(tid, absorber)
-    end)
+    end
 end
 
 ---The `after_attack_roll` window. `on_done(die_value, acc_bonus)`: Fortune's
@@ -2877,6 +2957,9 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                         -- Protection (:868) early-return — no reactive save could ever fire
                         -- against a free attack. S160: a Rush of Salvation absorber
                         -- takes the damage (Actions.apply_attack_damage).
+                        -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
+                        result.damage = (result.damage or 0)
+                            + Templates.attack_riders(unit_id, target_id, attack_type, result)
                         Actions.apply_attack_damage(unit_id, target_id, k.absorber_id, result, {
                             source = "attack",
                             source_unit_id = unit_id,
@@ -3379,6 +3462,9 @@ local function _granted_action_attack_declared(unit_id, target_id, attack_type, 
                             end
 
                             -- S160: a Rush of Salvation absorber takes the damage.
+                            -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
+                            result.damage = (result.damage or 0)
+                                + Templates.attack_riders(unit_id, target_id, attack_type, result)
                             Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                 source = "attack",
                                 source_unit_id = unit_id,
@@ -3610,6 +3696,29 @@ function Actions._granted_charge(unit_id, target_id, destination, refund, callba
     if act_now and act_now.unit_id == unit_id then
         act_now.charged_this_activation = true
     end
+    -- S289 (December 2026 FAQ p25): the granted charge is declared; For Hate's
+    -- Sake may answer it, and a charge it makes impossible ends without being
+    -- performed (the grant stays spent, as for a charger a free hit stops).
+    Phases.charge_declared_window(unit_id, target_id, land, function(outcome, arg)
+        if outcome == "dead" then
+            finish({ valid = true, cancelled = true, reason = "charger defeated" })
+            return
+        end
+        if outcome == "impossible" then
+            finish({ valid = true, cancelled = true, reason = "charge impossible: " .. tostring(arg) })
+            return
+        end
+        Actions._granted_charge_run(unit_id, target_id, arg, finish)
+    end)
+end
+
+---S289: the granted charge's run (split out of Actions._granted_charge so the
+---`charge_declared` step can sit between the declaration and the run).
+---@param unit_id string
+---@param target_id string
+---@param land table Phases._charge_landing's valid result
+---@param finish function the charge's one-shot terminal
+function Actions._granted_charge_run(unit_id, target_id, land, finish)
     Phases._charge_run(unit_id, target_id, land.dest, {
         -- Not the activation's own action: the nested-safe yield that owns its
         -- hand-off (the reactive charge's; Phases._charge_run), and the
@@ -4498,6 +4607,9 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                 -- damage (a Rush of Salvation absorber takes it).
                                 Actions.hit_scored_then(unit_id, target_id, attack_type, result, nil, function()
                                     _fire_pre_damage(pre_event, function()
+                                        -- S289: Devastate / Rend are part of the attack's damage.
+                                        result.damage = (result.damage or 0)
+                                            + Templates.attack_riders(unit_id, target_id, attack_type, result)
                                         Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                             source = "attack",
                                             source_unit_id = unit_id,

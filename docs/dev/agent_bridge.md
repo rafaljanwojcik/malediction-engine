@@ -3963,3 +3963,20 @@ network is not sent again. The mod's memory of it (`AL.plan_told`, by game id) i
 load the connector does not send it again for the same plan, so the line does not repeat.
 
 Tests: `spec/s283_agent_narration_spec.lua`, `scripts/agent_bridge/tests/test_narration.py`.
+
+## December 2026 FAQ, batch 2: view text (S289)
+
+What the agent's view says differently (`lua/agent_view.lua`; rulings in `docs/decisions.md`):
+
+- **A counter window** (`swift_reaction`, window `spell_play`): "THE ENEMY IS CASTING <spell> (<type>, <cost>); its
+  targets are chosen after this window" -- the window carries no targets (FAQ pp27-29).
+- **Last Wail**: the DEFEATED trait and the `last_wail` prompt say a retaliation never defeats the Spirit again: "a
+  free hit BEFORE its action ... leaves it at 1 health and it finishes the action and its attack"; a free hit on a
+  Spirit acting through Last Wail is never LETHAL in an attack's answers (FAQ p26).
+- **Rend**: no Rend is "due after" a hit any more (`AB.rend_due` is nil); a Rend is inside the second hit's damage
+  (`AB.rend_in_hit`, from the attack result's `riders`), the defence model reduces it with the hit, and a Caldera's
+  Fist option on the only Rend item says "the Rend N in this hit's damage is lost with it" (ATTACK p12).
+- **A redirected attack**: the declared window's state reads "REDIRECTED onto this target by Shifting Winds ... a
+  Shifting Winds of yours may redirect it again, 6 inches from this target" (FAQ p30).
+- **Two new swift steps**: "the enemy's channel is paid and past its counter window, before it resolves" and "an enemy
+  declared a charge, before it moves; a charge you make impossible ends" (For Hate's Sake, FAQ p25).

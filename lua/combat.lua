@@ -1680,13 +1680,17 @@ function Combat.attack_damage_attacker(context)
 end
 
 ---S284: true (and how) when this damage is an attack's and its attacker is
----defeated -- at 0 health, or its defeat under way -- or off the battlefield.
----A Spirit acting through Last Wail stands at 1 health (or its own health when
----defeated standing), so its OWN attack is judged alive; the attack it was
----making when it fell is not.
+---defeated -- at 0 health, or its defeat under way, or off the battlefield
+---through its defeat. A Spirit acting through Last Wail stands at 1 health (or
+---its own health when defeated standing), so its OWN attack is judged alive;
+---the attack it was making when it fell is not.
+---S289 (owner 2026-12-23; the ATTACK p12 entry says "defeated"; ECHO OF SARSTAN
+---p24: moving the enemy out of range does not stop the damage): an attacker
+---removed WITHOUT being defeated (returned to hand) still deals its attack's
+---damage. Was (S284): "removed" -- nothing dealt.
 ---@param context table|nil
 ---@return boolean fallen
----@return string|nil how "defeated"|"removed"
+---@return string|nil how "defeated"
 function Combat.attacker_fallen(context)
     local aid = Combat.attack_damage_attacker(context)
     if aid == nil then
@@ -1694,7 +1698,10 @@ function Combat.attacker_fallen(context)
     end
     local u = State.units[aid]
     if not u then
-        return true, (Combat._defeated_card and Combat._defeated_card[aid]) and "defeated" or "removed"
+        if Combat._defeated_card and Combat._defeated_card[aid] then
+            return true, "defeated"
+        end
+        return false, nil
     end
     if (tonumber(u.health) or 1) <= 0 or u._defeating then
         return true, "defeated"
@@ -1744,9 +1751,8 @@ end
 ---S284: the chat and game-log line for an attack whose attacker fell first.
 ---@param context table
 ---@param target_id string
----@param how string|nil
 ---@param attacker_card string|nil the attacker's card, read while it stood
-local function _say_attacker_fallen(context, target_id, how, attacker_card)
+local function _say_attacker_fallen(context, target_id, attacker_card)
     local aid = context.source_unit_id
     local u = aid and State.units[aid]
     local who = (u and u.card_name)
@@ -1756,9 +1762,8 @@ local function _say_attacker_fallen(context, target_id, how, attacker_card)
     local tu = State.units[target_id]
     local target = (tu and tu.card_name) or tostring(target_id)
     local line = string.format(
-        "%s %s before its attack's damage was dealt: the attack deals no damage to %s",
+        "%s was defeated before its attack's damage was dealt: the attack deals no damage to %s",
         tostring(who),
-        how == "removed" and "is no longer on the battlefield" or "was defeated",
         target
     )
     if printToAll then
@@ -1848,17 +1853,11 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
         Combat._defeated_card[fallen_aid] = nil
     end
     local function _fallen_stop()
-        local fallen, how = Combat.attacker_fallen(context)
+        local fallen = Combat.attacker_fallen(context)
         if not fallen then
             return false
         end
-        -- S284 fix round: marked on the attack's result, for the riders the attack
-        -- deals after its damage step (Bombardment's splash, effects/skills.lua).
-        local sc = context.source_context
-        if type(sc) == "table" and type(sc.attack) == "table" then
-            sc.attack.attacker_fell = true
-        end
-        _say_attacker_fallen(context, target_id, how, attacker_card)
+        _say_attacker_fallen(context, target_id, attacker_card)
         if on_complete then
             on_complete()
         end

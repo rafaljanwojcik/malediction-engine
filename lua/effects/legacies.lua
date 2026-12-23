@@ -2905,7 +2905,14 @@ function Legacies._attack_damage_now(attacker_id, target_id, result, attack_type
     else
         base = Config.CRIT_GRAZE_DAMAGE
     end
-    return base + st("bonus_damage")
+    -- S289 (December 2026 FAQ, ATTACK p12): the Devastate / Rend the attack carries (Templates.attack_riders) are part
+    -- of its damage, at the level the attacker has NOW: an item that gave one and is destroyed takes it off too.
+    local riders = 0
+    for _, part in ipairs(type(result.riders) == "table" and result.riders or {}) do
+        local lv = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(attacker_id, part.name)
+        riders = riders + math.min(tonumber(part.amount) or 0, tonumber(lv) or 0)
+    end
+    return base + st("bonus_damage") + riders
 end
 
 function Legacies._register_calderas_fist(player_key)
@@ -8029,12 +8036,46 @@ function Legacies._last_wail_run(player_key, spirit_id, card_name)
                 })
                 local entry = State.current_activation.granted_actions[#State.current_activation.granted_actions]
 
+                -- S289 (December 2026 FAQ p26, IHRENIV: "Can a unit perform a move
+                -- or charge that provokes retaliation while resolving Last Wail? A:
+                -- Yes. Follow-up Question: Does damage suffered from retaliation
+                -- while a unit is resolving Last Wail cause that unit to be defeated
+                -- a second time? A: No."; owner: the action continues -- the Spirit
+                -- finishes its move or charge and its attack). While the action
+                -- lasts, retaliation damage (free hits, Counterattack, Riposte:
+                -- `source_context.retaliation`) cannot take the Spirit below 1
+                -- health, so it is not defeated again and its own attack is judged
+                -- alive (Combat.attacker_fallen). Diehard's floor, priority 5.
+                local floor_sid = "legacy:last_wail_floor:" .. tostring(spirit_id)
+                Events.on("on_damage_about_to_be_dealt", function(payload)
+                    local sc = payload and payload.source_context
+                    if payload.target_id ~= spirit_id or not (type(sc) == "table" and sc.retaliation) then
+                        return
+                    end
+                    local su = State.units[spirit_id]
+                    if not su then
+                        return
+                    end
+                    local most = math.max(0, (tonumber(su.health) or 0) - 1)
+                    if (tonumber(payload.amount) or 0) > most then
+                        payload.amount = most
+                        local line = "Last Wail: "
+                            .. tostring(card_name)
+                            .. " is not defeated again by the retaliation; its action goes on"
+                        if printToAll then
+                            printToAll(line, { r = 0.8, g = 0.8, b = 1 })
+                        end
+                        glog(line)
+                    end
+                end, { source_id = floor_sid, priority = 5 })
+
                 local finished = false
                 local function finish()
                     if finished then
                         return
                     end
                     finished = true
+                    Events.off(floor_sid)
 
                     -- Actions.end_sub_activation() early-returns false
                     -- (doing NOTHING) when Actions._saved_activation is

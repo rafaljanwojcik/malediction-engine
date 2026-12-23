@@ -211,18 +211,18 @@ describe("S278 faults 1-2: Caldera's Fist on the seat's own attack, and Rend aft
         assert.is_nil(n:find("the enemy's legacy", 1, true), n)
     end)
 
+    -- S289 (December 2026 FAQ, ATTACK p12; owner): Rend is part of the second hit's damage. Was: "counts the Rend
+    -- after it" (a `then Rend 3` note, `rend_lethal`).
     it(
-        "F2. the second melee hit's prompt counts the Rend after it: LETHAL, and the Fist on the Rend item loses it",
+        "F2. the second melee hit's prompt counts the Rend in its damage: LETHAL; the Fist on the Rend item loses it",
         function()
-            -- hp 9: the first hit 4 -> 5; this hit 4 leaves 1; Rend 3 after it kills; the Fist on the Gauntlets (+2)
-            -- would also kill but takes the Rend with the item
+            -- hp 9: the first hit 4 -> 5; this hit 4 + Rend 3 = 7 kills; the Fist on the Gauntlets (+2) would also
+            -- kill but takes the Rend with the item
             local st, info, d2 = second_hit_fist(9)
             local n = tostring(st.attacks_note)
-            assert.truthy(n:find("then Rend 3", 1, true), n)
-            -- review L11: `lethal` is the hit's own (hp 5, damage 4: not lethal); the Rend's kill is `rend_lethal`
-            assert.is_falsy(st.lethal, n)
-            assert.is_true(st.rend_lethal, n)
-            assert.are.equal(3, st.rend)
+            assert.is_nil(n:find("then Rend", 1, true), n)
+            assert.are.equal(7, tonumber(st.damage), n)
+            assert.is_true(st.lethal, n)
             local it = type(info) == "table" and table.concat(info, " | ") or tostring(info)
             assert.truthy(it:find("only source of Rend", 1, true), it .. " // " .. tostring(d2 and d2.type))
         end

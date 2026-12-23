@@ -443,3 +443,21 @@ initiative going to the player who did *not* take the zone.
 
 **Do not "fix" one table to match the other.** They are in different coordinate spaces; aligning
 them on paper would break the behaviour that currently works.
+
+## 6. Reaction points added by the December 2026 FAQ, batch 2 (S289)
+
+Owner's rulings of 2026-12-23 (`docs/decisions.md`, "December 2026 FAQ, batch 2"). Each is a
+`proactive_swift_window` step (`SpellsSwift.STEP_SWIFTS`; Flow class B; a bot seat is never asked) or a window
+reopened:
+
+- **`enemy_channel`** (For Hate's Sake only, while quickened): a channel's cast is payment -> `on_spell_played` ->
+  Spellbreaker -> the `spell_play` counter window (its context carries no targets now) -> **the caster's opponent
+  may cast For Hate's Sake** -> the held slots -> Spell Immunity -> the resolver.
+- **`charge_declared`** (For Hate's Sake only): a charge (the activation's, or a granted one) is declared and its AP
+  spent -> **the charger's opponent may cast For Hate's Sake** -> the charge is checked again (a charger gone is
+  handed off; an impossible charge ends without being performed) -> the free hits -> the move -> the attack.
+- **The redirected declaration**: after a Shifting Winds redirect, `attack_declared` opens again for the new target
+  (`redirected = true`; its owner answers; Shifting Winds only), again after each further redirect
+  (`Actions.follow_redirects`).
+- **`activation_start`**: the active seat is now offered every proactive swift it can cast (was Brutal Outburst
+  only), before `on_activation_start` (Regeneration); the other seat still Brutal Outburst.

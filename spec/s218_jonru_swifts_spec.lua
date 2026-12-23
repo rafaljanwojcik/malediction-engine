@@ -854,7 +854,7 @@ describe("S218 FA -- no card name rides the counters' window (channel and proact
         assert(ok, err)
         assert.are.equal(1, #seen, chat())
         assert.are.equal(HARVEST, seen[1].card_name)
-        assert.are.same({ Spells.HIDDEN_CARD, Spells.HIDDEN_CARD }, seen[1].targets)
+        assert.is_nil(seen[1].targets, "S289 (December 2026 FAQ pp27-29): no targets in the counter window")
         assert.are.equal(1, count(State.players.player2.hand, PROWLER), "the find still reaches the resolution")
     end)
 
@@ -900,7 +900,7 @@ describe("S218 FA -- no card name rides the counters' window (channel and proact
         assert(ok, err)
         assert.are.equal(1, #seen, chat())
         assert.are.equal("Death Undone", seen[1].card_name)
-        assert.are.same({ Spells.HIDDEN_CARD }, seen[1].targets)
+        assert.is_nil(seen[1].targets, "S289 (December 2026 FAQ pp27-29): no targets in the counter window")
         assert.are.equal(1, count(State.players.player2.hand, RAIDER), "the resolver still had its card: " .. chat())
     end)
 end)

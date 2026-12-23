@@ -3271,15 +3271,13 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
-                    targets = Spells.public_targets(targets),
+                    -- S289 (December 2026 FAQ pp27-29): no targets in the counter window (Spells.play_spell).
                 }, once(after_counter))
             else
                 local counter_result = SpellsSwift.check_timing_window("spell_play", {
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    targets = Spells.public_targets(targets),
                 })
                 after_counter(counter_result)
             end
@@ -3844,6 +3842,9 @@ local function _check_timing_window_once(window_type, context, on_done)
                 and def.timing.window == window_type
                 and (not any_seat_pass or def.timing.any_seat == true)
                 and not (seized and def.timing.any_seat == true)
+                -- S289 (December 2026 FAQ p30): a redirected declaration
+                -- (Actions.follow_redirects) offers Shifting Winds only.
+                and not (type(context) == "table" and context.redirected and def.effect ~= "redirect_ranged")
             then
                 -- Check filter if present.
                 --
@@ -4988,8 +4989,7 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
         player_key = player_key,
         card_name = card_name,
         card_type = card.card_type,
-        -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
-        targets = Spells.public_targets(targets),
+        -- S289 (December 2026 FAQ pp27-29): no targets in the counter window (Spells.play_spell).
     }
 
     -- S276 (owner ruling 2026-12-21): after the reactions and the counter
@@ -5518,6 +5518,12 @@ SpellsSwift.ACTIVATION_START_SWIFTS = { ["Brutal Outburst"] = true }
 ---Actions' activation commit (async arm) after the two activation-start
 ---reaction windows and before `on_activation_start` fires. A bot seat is not
 ---asked here (no chooser hook for this step). `on_done` runs EXACTLY once.
+---S289 (December 2026 FAQ p51, SOUL SACRIFICE + REGENERATION: "When a unit with
+---Soul Sacrifice and Regeneration is activated, can I use Soul Sacrifice to
+---play a Swift spell before resolving Regeneration? A: Yes."; owner: offer ALL
+---of the active player's proactive swifts): the ACTIVE seat is offered every
+---proactive swift it could cast now (SpellsSwift.proactive_window_swifts); the
+---other seat keeps ACTIVATION_START_SWIFTS (Brutal Outburst).
 ---@param active_pk string
 ---@param unit_id string the activating unit
 ---@param on_done fun()
@@ -5530,6 +5536,13 @@ function SpellsSwift.offer_activation_start_swifts(active_pk, unit_id, on_done)
         step = "activation_start",
         seats = { active_pk, (active_pk == "player1") and "player2" or "player1" },
         names = SpellsSwift.ACTIVATION_START_SWIFTS,
+        -- S289: the active seat, every proactive swift (`true`: no name filter)
+        names_for = function(seat)
+            if seat == active_pk then
+                return true
+            end
+            return SpellsSwift.ACTIVATION_START_SWIFTS
+        end,
         unit_id = unit_id,
         activation_unit_id = unit_id,
     }, on_done)
@@ -5558,6 +5571,16 @@ end
 ---    and having Necromancy bring nothing to the battlefield? A: Yes." Offered
 ---    to the Necromancy user's opponent between the pick and the deploy
 ---    (effects/skills.lua necromancy resolver), while its Quicken holds.
+---  * enemy_channel -- S289, December 2026 FAQ p25, FOR HATE'S SAKE: "Can I
+---    play and resolve For Hate's Sake before resolving the enemy Channel spell
+---    that triggered it? A: Yes." Offered to the caster's opponent after an
+---    enemy channel's counter window, before the channel resolves
+---    (Spells.play_spell's channel door), while its Quicken holds.
+---  * charge_declared -- S289, same page: "If an enemy declares a charge and For
+---    Hate's Sake makes that charge impossible to perform, does the enemy's
+---    charge end without being performed? A: Yes." Offered to the charger's
+---    opponent once a charge is declared, before its free hits and its move
+---    (Phases.charge_declared_window); the charge is then checked again.
 ---Narrow by design: each FAQ answer names one card, and the engine's
 ---quiet-point door (R-28 / R-9) keeps every other proactive swift out of a
 ---declared-but-unresolved step.
@@ -5566,6 +5589,8 @@ SpellsSwift.STEP_SWIFTS = {
     after_attack_roll = { ["Brutal Outburst"] = true },
     martyrs_blessing = { ["Brutal Outburst"] = true },
     necromancy = { ["Consume Carcass"] = true },
+    enemy_channel = { ["For Hate's Sake"] = true },
+    charge_declared = { ["For Hate's Sake"] = true },
 }
 
 ---S133 / S141: offer `spec.names` (a set) to each seat of `spec.seats` in turn
@@ -5579,7 +5604,8 @@ SpellsSwift.STEP_SWIFTS = {
 ---with no activation (or, given `spec.activation_unit_id`, another unit's), a
 ---decided game, or inside a reaction window / a resolving spell (R-9: no swift
 ---is cast inside another one's resolution here). `on_done` runs EXACTLY once.
----`spec` = { step, seats (string[]), names (set), unit_id?, activation_unit_id?,
+---`spec` = { step, seats (string[]), names (set), names_for? (S289: fun(seat) ->
+---a set, or `true` for every castable proactive swift), unit_id?, activation_unit_id?,
 ---context? (extra plain fields for the decision context),
 ---while_spell_resolves? (S146 R2: the offer opens inside a resolving spell too;
 ---the reaction-window half of R-9 still holds) }.
@@ -5633,8 +5659,12 @@ function SpellsSwift.offer_step_swifts(spec, on_done)
             return
         end
         local available = {}
+        local names = spec.names
+        if spec.names_for then
+            names = spec.names_for(seat)
+        end
         for _, name in ipairs(SpellsSwift.proactive_window_swifts(seat)) do
-            if spec.names and spec.names[name] then
+            if names == true or (type(names) == "table" and names[name]) then
                 table.insert(available, name)
             end
         end

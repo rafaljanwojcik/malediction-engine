@@ -154,6 +154,12 @@ local function cast(pk, name, targets)
     Spells.play_spell(pk, name, targets, function(r)
         got[#got + 1] = r
     end)
+    -- S289 (December 2026 FAQ p25): an enemy channel now offers For Hate's Sake before it resolves (the
+    -- `enemy_channel` step); these examples are about the quiet point, so the offer is passed.
+    local d = State.pending_decision
+    if d and d.type == "proactive_swift_window" and d.context and d.context.step == "enemy_channel" then
+        State.resolve_decision({})
+    end
     return got
 end
 

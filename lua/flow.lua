@@ -258,6 +258,9 @@ Flow.STEP_CLASS = {
     after_attack_roll = "B",
     martyrs_blessing = "B",
     necromancy = "B",
+    -- S289 (December 2026 FAQ p25, For Hate's Sake): before an enemy channel resolves; at a charge's declaration
+    enemy_channel = "B",
+    charge_declared = "B",
 }
 
 ---The census class of a decision: its type's, refined by a step-class.
