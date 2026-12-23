@@ -11,7 +11,9 @@ were. The owner's spec is in `docs/TODO.md` ("The agent's own game plan", "Lesso
 
 Code: `scripts/agent_bridge/game_plan.py` (the parts, the caps, the refusals, the material's text, the lessons
 file) and `core.py` (the switches, the lines in the replies, the commands, the record); `session.py` (a re-pairing,
-a concede). Tests: `tests/test_game_plan.py`, `tests/test_lessons.py`, `tests/test_lessons_decks.py` and `spec/s280_enemy_starting_list_spec.lua`.
+a concede); `two_seats.py` and `cli.py` (the per-seat switches of a two-agent game). Tests: `tests/test_game_plan.py`,
+`tests/test_lessons.py`, `tests/test_lessons_decks.py`, `tests/test_seat_plan.py` and
+`spec/s280_enemy_starting_list_spec.lua`.
 
 ## The switches
 
@@ -29,6 +31,56 @@ None of the switches is in a help text. While a switch is off:
 - its summary key is absent.
 
 The two switches are independent. Lessons are meant to be used with the game plan.
+
+### Per-seat switches (two-agent games)
+
+The switches above are host-wide. An evaluation needs one seat with the game plan and one without, so a two-agent
+host takes them per seat:
+
+```
+cli.py serve --two-seats --game-plan-seat {p1,p2,both,none} [--lessons-seat {p1,p2,both,none}] [--lessons-file PATH]
+```
+
+- **Default: as before.** With neither option, `--game-plan` / `--lessons` turn the feature on for both seats, and
+  nothing is recorded differently.
+- `--game-plan-seat` turns the game plan on for the seats it names; `--game-plan` is not needed. Without it, the
+  plan's seats are both with `--game-plan`, else none.
+- `--lessons-seat` turns the lessons on for the seats it names. Without it, the lessons go to the plan's seats when
+  `--lessons` is given, else to none. Lessons only go to a seat with the game plan: `--lessons-seat p2
+  --game-plan-seat p1` stops the host with `--lessons-seat p2: player2 has no game plan (--game-plan-seat p1);
+  lessons go only to a seat with the game plan`.
+- `--me both` also counts as two seats (it is the same as `--two-seats`).
+- Either option without `--two-seats` (or `--me both`) stops the host with `--game-plan-seat and --lessons-seat are for a two-agent
+  game: add --two-seats`. Neither option is in a help text.
+
+**The seat without the game plan reads exactly what a host without the switches gives:** no start block, `plan` and
+`lessons` refused as `refused: unknown function 'plan'`, no handbook section, no `game_plan` or `lessons` key in its
+summary. `tests/test_seat_plan.py` plays the same seed on two real hosts, one with `--game-plan-seat p1` and one
+without, and compares player2's replies byte for byte. A two-agent host has no MCP tool list: it is reached through
+`cli.py` only, one token per seat.
+
+How it works: the per-seat options leave the host-wide variables (`AGENT_BRIDGE_GAME_PLAN`, `AGENT_BRIDGE_LESSONS`)
+off, even when they were set outside. Each seat's Core is given its own switches before its first call
+(`Core.set_seat_switches`, from `two_seats.apply_seat_switches`). The host refuses `plan` / `lessons` by the token's
+seat (`cli.switched_on`), and the handbook reads the seat's switches (`core.seat_handbook_kw`).
+
+**What is recorded.** Nothing a seat reads says which seat has what, not even its own summary reply. The record
+does:
+- the first row of each seat's trail (`agent_trail_<seat>.jsonl`), kind `seat_switches`, with `args`
+  `{"seat_switches": {"player1": {"game_plan": true, "lessons": true}, "player2": {"game_plan": false, "lessons":
+  false}}}`;
+- each seat's summary file (`summary_<seat>.json`, written when the seat stops or concedes), with the same
+  `seat_switches` field beside the summary the seat was sent;
+- the host's start line in its console: `...; seat switches: player1 game plan + lessons, player2 none`.
+
+A seat that has stopped or conceded keeps its own handbook section (the switches are also kept on its session, since
+its Core is gone). `mine_games.py` reads a two-agent folder per seat and reports its switches (see
+`seeker_guides_framework.md`, "How to run a plan-against-no-plan pairing").
+
+**Lessons in a two-agent game.** The seat with the lessons writes its note under its own pairing key,
+`<my seeker>_vs_<enemy seeker>`, as in a game against the bot. A mirror is stored as e.g. `griza_vs_griza`, with
+both decks' fingerprints recorded (each side's list is known). If both seats of one game have the lessons and share
+a file, both notes go under the same key; give parallel games their own `--lessons-file`.
 
 ## The commands (as a pilot types them)
 
