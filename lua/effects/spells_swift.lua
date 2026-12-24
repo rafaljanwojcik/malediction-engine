@@ -5571,6 +5571,108 @@ end
 ---@type table<string, boolean>
 SpellsSwift.ACTIVATION_START_SWIFTS = { ["Brutal Outburst"] = true }
 
+---S289 fix round: would the `on_activation_start` handler `h` act on `unit_id`'s activation (the gate its body runs
+---first)? Read for the sources whose gate is known; every other handler counts as acting (never skip wrongly).
+---Inline flags and latches (Dash / Single Minded's set_flag, an aura's AP cap, Runefold Acquisition's mark, Stone's
+---Dominance's latch) carry no order stake (S71: they stay inline, never a queued trigger) and do not count.
+---@param h table an Events handler entry
+---@param unit_id string
+---@param unit table
+---@return boolean
+local function _activation_start_handler_acts(h, unit_id, unit)
+    local sid = h.source_id
+    if type(sid) ~= "string" then
+        return true
+    end
+    -- the observers (the game log, the agent's journal) act on nothing
+    if
+        (GameLog and sid == GameLog.SOURCE)
+        or (AgentView and AgentView.JOURNAL_SOURCE and sid == AgentView.JOURNAL_SOURCE)
+    then
+        return false
+    end
+    local eff = EffectRegistry and EffectRegistry._effects and EffectRegistry._effects[sid]
+    local def = eff and Templates and Templates.DEFINITIONS and Templates.DEFINITIONS[eff.skill_name]
+    if type(def) == "table" then
+        local lvl = tonumber(eff.level) or 0
+        if def.type == "on_activate" then
+            return eff.unit_id == unit_id
+                and lvl > 0
+                and (def.effect == "recover_health" or def.effect == "self_damage")
+        elseif def.type == "on_activate_aura" then
+            if def.effect == "cap_ap" or lvl <= 0 then
+                return false
+            end
+            if not Templates.on_activate_aura_reaches then
+                return true
+            end
+            local ok, reaches = pcall(Templates.on_activate_aura_reaches, eff, def, unit_id)
+            return (not ok) or reaches == true
+        elseif def.type == "unleash" then
+            local bearer = State.units[eff.unit_id]
+            return eff.unit_id ~= unit_id and bearer ~= nil and bearer.owner == unit.owner
+        elseif def.type == "command_beast" or def.type == "stance" then
+            return eff.unit_id == unit_id
+        end
+        return true
+    end
+    local function seat_of(prefix)
+        if sid:sub(1, #prefix) == prefix then
+            return sid:sub(#prefix + 1)
+        end
+        return nil
+    end
+    if seat_of("legacy:runefold_acquisition_start:") or h.description == "Stone's Dominance (latch)" then
+        return false
+    end
+    local pk = seat_of("legacy:relentless_surge:")
+    if pk then
+        local p = State.players[pk]
+        return unit.owner == pk and p ~= nil and #(p.hand or {}) > 0
+    end
+    pk = seat_of("legacy:soul_tethering:")
+    if pk then
+        return unit.owner == pk
+    end
+    pk = seat_of("skill:Necrophage:")
+    if pk then
+        return unit.owner == pk and EffectRegistry.has_skill(unit_id, "Necrophage") and true or false
+    end
+    local guid = sid:match("^terrain:(.+):hazardous_activate$")
+    if guid and Terrain and Terrain.is_on_terrain then
+        for _, entry in ipairs(State.terrain_pieces or {}) do
+            if type(entry) == "table" and entry.guid == guid then
+                local ok, on = pcall(Terrain.is_on_terrain, unit_id, entry)
+                if ok and not on then
+                    return false
+                end
+                return not EffectRegistry.has_skill(unit_id, "Flying")
+            end
+        end
+        return true
+    end
+    return true
+end
+
+---S289 fix round (review item 4): will at least one activation-start effect apply when `unit_id` activates now -- the
+---unit's own (Regeneration, Decaying), another unit's (Noxious Fumes, Dire, Bestow Regeneration, Unleash), a legacy's
+---(Relentless Surge, Soul Tethering), terrain's (Hazardous)? Walks the `on_activation_start` handlers; one whose gate
+---is not known counts (SpellsSwift's offer is then raised: never skipped wrongly). Pure read.
+---@param unit_id string
+---@return boolean
+function SpellsSwift.activation_start_effects_apply(unit_id)
+    local unit = State.units[unit_id]
+    if not unit then
+        return false
+    end
+    for _, h in ipairs((Events._handlers and Events._handlers["on_activation_start"]) or {}) do
+        if _activation_start_handler_acts(h, unit_id, unit) then
+            return true
+        end
+    end
+    return false
+end
+
 ---S133: offer `SpellsSwift.ACTIVATION_START_SWIFTS` to each HUMAN seat holding
 ---a castable one -- the ACTIVE seat first, then the other -- through the
 ---existing `proactive_swift_window` decision (context.step =
@@ -5584,6 +5686,10 @@ SpellsSwift.ACTIVATION_START_SWIFTS = { ["Brutal Outburst"] = true }
 ---of the active player's proactive swifts): the ACTIVE seat is offered every
 ---proactive swift it could cast now (SpellsSwift.proactive_window_swifts); the
 ---other seat keeps ACTIVATION_START_SWIFTS (Brutal Outburst).
+---S289 fix round (review item 4): the active seat is offered only when at least
+---one activation-start effect will apply to this activation
+---(SpellsSwift.activation_start_effects_apply); with none the order cannot
+---matter, and the same swifts are castable from the action menu a moment later.
 ---@param active_pk string
 ---@param unit_id string the activating unit
 ---@param on_done fun()
@@ -5592,14 +5698,16 @@ function SpellsSwift.offer_activation_start_swifts(active_pk, unit_id, on_done)
         on_done()
         return
     end
+    local applies = SpellsSwift.activation_start_effects_apply(unit_id)
     SpellsSwift.offer_step_swifts({
         step = "activation_start",
         seats = { active_pk, (active_pk == "player1") and "player2" or "player1" },
         names = SpellsSwift.ACTIVATION_START_SWIFTS,
-        -- S289: the active seat, every proactive swift (`true`: no name filter)
+        -- S289: the active seat, every proactive swift (`true`: no name filter) -- when an activation-start effect
+        -- applies; else nothing (the seat is skipped)
         names_for = function(seat)
             if seat == active_pk then
-                return true
+                return applies and true or {}
             end
             return SpellsSwift.ACTIVATION_START_SWIFTS
         end,

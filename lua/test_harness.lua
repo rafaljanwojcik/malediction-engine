@@ -1345,6 +1345,7 @@ if Phases and Events and State then
         )
 
         -- 6) On-attack bonus damage (Devastate) triggers the defender's Persist.
+        -- S289: Devastate is part of the crit's damage (one instance of 7 + 3).
         TestRunner.register(
             "bonus_damage.persist",
             persist_env(function(ctx)
@@ -1364,7 +1365,7 @@ if Phases and Events and State then
                     owner = "player2",
                     position = { 0.5, 1, 0 },
                     max_health = 20,
-                    health = 9, -- survives the 7 crit, but +3 Devastate would defeat
+                    health = 9, -- the crit's 7 + Devastate's 3, one damage, would defeat
                     stats = { acc = 0, pow = "0/0", rng = 0, spd = 4, def = 3, hp = 20 },
                     skills = { { name = "Persist", level = 1 } },
                 })
@@ -2193,11 +2194,13 @@ if Phases and Events and State then
         )
 
         -- =======================================================
-        -- S66 / G3: concurrent triggers (game_rules.md section 14.4). A crit
-        -- by a Devastate attacker on a Counterattack defender queues two
-        -- owned triggers on one on_attack_resolved; the INITIATIVE seat is
-        -- asked which side resolves first, and "the attacker's side" lets
-        -- Devastate kill the defender before it can swing.
+        -- S66 / G3, rewritten S289 (December 2026 FAQ, ATTACK p12; owner):
+        -- Devastate is part of the attack's damage (Templates.attack_riders),
+        -- no longer an on_attack_resolved trigger ordered against
+        -- Counterattack. A crit by a Devastate 3 attacker on a 13-health
+        -- Counterattack defender: no side prompt, the crit with Devastate's
+        -- 3 kills the defender, no retaliation. Was: the initiative seat was
+        -- asked which side resolves first.
         -- =======================================================
         TestRunner.register(
             "s66.devastate_vs_counterattack",
@@ -2225,10 +2228,10 @@ if Phases and Events and State then
                 Actions.begin_activation(t)
                 Combat._die_override = 20
                 Combat._die_override_persist = true
-                local side = nil -- explicit: MoonSharp bare locals
+                local sides = 0
                 State._decision_auto_resolver = function(entry)
                     if entry.type == "concurrent_trigger_side" then
-                        side = entry
+                        sides = sides + 1
                         return "player1"
                     end
                     return {}
@@ -2240,20 +2243,13 @@ if Phases and Events and State then
                 Combat._die_override = nil
                 Combat._die_override_persist = false
                 ctx.assert_eq(called, 1, "the attack callback ran once")
-                ctx.assert_true(side ~= nil, "the side prompt was raised")
-                ctx.assert_eq(side and side.player_key, "player1", "asked of the initiative seat")
-                ctx.assert_eq(
-                    side and side.context.sides[1].labels[1],
-                    "Devastate — Test Unit",
-                    "the attacker's trigger"
-                )
-                ctx.assert_eq(side and side.context.sides[2].labels[1], "Counterattack — Test Unit", "the defender's")
-                ctx.assert_true(State.units[a] == nil, "Devastate resolved first and killed the defender")
+                ctx.assert_eq(sides, 0, "no side prompt: Devastate rides the crit")
+                ctx.assert_true(State.units[a] == nil, "the crit with Devastate's 3 killed the defender")
                 ctx.assert_eq(State.units[t] and State.units[t].health, 20, "no retaliation reached the attacker")
             end),
             {
                 tags = { "s66", "combat" },
-                description = "S66 G3: the initiative seat orders Devastate vs Counterattack",
+                description = "S66 G3 / S289: Devastate rides the crit; no order asked against Counterattack",
             }
         )
 

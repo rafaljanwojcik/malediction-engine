@@ -1238,6 +1238,16 @@ _skill_resolvers["spell_focus"] = function(_def, _unit_id, _level, _targets, cal
     callback({ valid = true })
 end
 
+---S289: an attack's Devastate / Rend (Templates.attack_riders), or 0 when Templates is not loaded (a spec that loads
+---part of the engine).
+---@return number extra
+local function _attack_riders(attacker_id, target_id, attack_type, result)
+    if Templates and Templates.attack_riders then
+        return Templates.attack_riders(attacker_id, target_id, attack_type, result)
+    end
+    return 0
+end
+
 ---Apply skill-attack damage through the full combat damage pipeline (so
 ---on_damage_about_to_be_dealt reactions — Distract, Protection, Resistance,
 ---Vexillum — fire on skill hits exactly as on a basic attack) and commit the
@@ -1274,7 +1284,7 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
         -- S288: `amount` is read back from the pre-damage event (Knockback + Swarm: a push out of engagement
         -- takes Swarm's +POW off).
         -- S289 (December 2026 FAQ, ATTACK p12): Devastate / Rend are part of the attack's damage.
-        amount = (amount or 0) + Templates.attack_riders(attacker_id, target_id, attack_type, result)
+        amount = (amount or 0) + _attack_riders(attacker_id, target_id, attack_type, result)
         Actions.apply_attack_damage(attacker_id, target_id, absorber_id, { damage = amount }, {
             source = "attack",
             source_unit_id = attacker_id,

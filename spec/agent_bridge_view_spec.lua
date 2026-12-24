@@ -2429,10 +2429,10 @@ describe("agent bridge: the seat's view", function()
                     window_type = "spell_play",
                     trigger_context = { card_name = "Twin Flames", player_key = "player2" },
                 }, {})
-                -- S289 (December 2026 FAQ pp27-29): the counter window comes before the spell's targets
+                -- S289 (December 2026 FAQ pp27-29): the counter window carries no declared targets
                 assert.truthy(
                     info:find(
-                        "THE ENEMY IS CASTING Twin Flames (channel, 2); its targets are chosen after this window",
+                        "THE ENEMY IS CASTING Twin Flames (channel, 2); its targets are not shown in this window",
                         1,
                         true
                     ),

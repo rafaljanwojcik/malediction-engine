@@ -5539,16 +5539,23 @@ function Movement.place_point_ok(unit_id, dest, opts)
     return true, nil
 end
 
----S289 (December 2026 FAQ p18, AMBLIS TRANSPOSITION): how far the nearest fitting point is searched, in inches: rings
----around the point every FINE step up to FINE_TO, then every COARSE step up to MAX. A point is found to within one
----step of the true nearest (FINE near the point, which is where a swap's crowded spot almost always clears).
-Movement.NEAREST_FIT = { FINE = 0.05, FINE_TO = 3, COARSE = 0.25, MAX = 12 }
+---S289 (December 2026 FAQ p18, AMBLIS TRANSPOSITION): how the nearest fitting point is searched, in inches
+---(Movement.nearest_place_point). Fix round (review item 5): a coarse pass of rings every COARSE inches out to MAX (and
+---a last ring at MAX), the points on a ring COARSE apart; then a fine pass only around the first ring that has a
+---fitting point. The worst case (nothing fits) is 1201 fit tests; it was 18,277 with fine rings every 0.05in to 3in.
+Movement.NEAREST_FIT = { FINE = 0.05, COARSE = 0.65, MAX = 12 }
 
 ---S289 (December 2026 FAQ p18): the nearest point to `pos` where `unit_id`'s base fits (Movement.place_point_ok's three
----clauses: on the battlefield, no model or husk under it, no tall or short region), searched in rings of growing
----radius (Movement.NEAREST_FIT); `pos` itself when it fits. `opts.exclude` skips ids (as place_point_ok),
----`opts.radius` overrides the base, `opts.blockers` = `{ { pos, radius } }` are bases not yet written to State (the
----other swapper's landing point). nil when no point within NEAREST_FIT.MAX fits. Pure read.
+---clauses: on the battlefield, no model or husk under it, no tall or short region), `pos` itself when it fits.
+---`opts.exclude` skips ids (as place_point_ok), `opts.radius` overrides the base, `opts.blockers` =
+---`{ { pos, radius } }` are bases not yet written to State (the other swapper's landing point). nil when no point
+---within NEAREST_FIT.MAX fits. Pure read, deterministic (a fixed order of tests; the first best point wins a tie).
+---Fix round (review item 5): coarse rings (NEAREST_FIT.COARSE apart, every COARSE along a ring) out to MAX until a ring
+---has a fitting point; then, between the ring before it and it, each fitting point's ray is halved to below FINE where
+---it could beat the best so far by FINE; last, the arc of fitting angles around the best ray at that distance is
+---measured and the ray through its middle halved again (the nearest point of a smooth edge lies mid-arc). Every
+---point returned passed the fit test; a free region narrower than COARSE can be missed, as a free region narrower
+---than a ring's step could before.
 ---@param unit_id string
 ---@param pos table {x,y,z} or {x=,y=,z=}
 ---@param opts table|nil { exclude = { [id] = true }, radius = inches, blockers = { { pos = p, radius = r } } }
@@ -5583,21 +5590,102 @@ function Movement.nearest_place_point(unit_id, pos, opts)
         return here, 0
     end
     local nf = Movement.NEAREST_FIT
-    local d = nf.FINE
-    while d <= nf.MAX + 1e-9 do
-        local step = (d <= nf.FINE_TO + 1e-9) and nf.FINE or nf.COARSE
-        local n = math.max(16, math.ceil(2 * math.pi * d / step))
+    local function at(a, d)
         local t = Movement.to_tts(d)
-        for k = 0, n - 1 do
-            local a = 2 * math.pi * k / n
-            local p = { x + t * math.cos(a), y, z + t * math.sin(a) }
+        return { x + t * math.cos(a), y, z + t * math.sin(a) }
+    end
+    -- the coarse pass: the first ring with a fitting point (all of that ring's fitting angles)
+    local radii = {}
+    for k = 1, math.floor(nf.MAX / nf.COARSE + 1e-9) do
+        radii[#radii + 1] = k * nf.COARSE
+    end
+    if #radii == 0 or radii[#radii] < nf.MAX - 1e-9 then
+        radii[#radii + 1] = nf.MAX
+    end
+    local ring_d, ring_n, inner, hits = nil, nil, 0, {}
+    for k, d in ipairs(radii) do
+        local n = math.max(8, math.ceil(2 * math.pi * d / nf.COARSE))
+        for i = 0, n - 1 do
+            local a = 2 * math.pi * i / n
+            local p = at(a, d)
             if fits(p) then
-                return p, d
+                hits[#hits + 1] = { a = a, p = p }
             end
         end
-        d = d + step
+        if #hits > 0 then
+            ring_d, ring_n, inner = d, n, (k > 1) and radii[k - 1] or 0
+            break
+        end
     end
-    return nil, nil
+    if not ring_d then
+        return nil, nil
+    end
+    local best_a, best_d, best_p = nil, nil, nil
+    ---Along angle `a`: halve [lo, hi] (hi fits, lo taken as not fitting) down to below FINE; keep a better point.
+    local function halve(a, lo, hi, hi_p)
+        while hi - lo > nf.FINE * 0.5 do
+            local mid = (lo + hi) * 0.5
+            local p = at(a, mid)
+            if fits(p) then
+                hi, hi_p = mid, p
+            else
+                lo = mid
+            end
+        end
+        if best_d == nil or hi < best_d - 1e-9 then
+            best_a, best_d, best_p = a, hi, hi_p
+        end
+    end
+    -- the fine pass, along the fitting rays: only where a point FINE closer than the best so far fits
+    for _, h in ipairs(hits) do
+        if best_d == nil then
+            halve(h.a, inner, ring_d, h.p)
+        else
+            local probe = best_d - nf.FINE
+            if probe > inner then
+                local p = at(h.a, probe)
+                if fits(p) then
+                    halve(h.a, inner, probe, p)
+                end
+            end
+        end
+    end
+    -- the arc of fitting angles at the best distance around the best ray: its ends (out in half-steps of the ring's
+    -- spacing, at most four, then halved), and the ray through its middle halved again
+    local d0, a0 = best_d, best_a
+    local span = 2 * math.pi / ring_n
+    local function arc_end(sign)
+        local ok_a, bad_a = a0, nil
+        for j = 1, 4 do
+            local a = a0 + sign * j * span * 0.5
+            if fits(at(a, d0)) then
+                ok_a = a
+            else
+                bad_a = a
+                break
+            end
+        end
+        if not bad_a then
+            return ok_a
+        end
+        for _ = 1, 6 do
+            local mid = (ok_a + bad_a) * 0.5
+            if fits(at(mid, d0)) then
+                ok_a = mid
+            else
+                bad_a = mid
+            end
+        end
+        return ok_a
+    end
+    local mid_a = (arc_end(-1) + arc_end(1)) * 0.5
+    local mp = at(mid_a, d0)
+    if fits(mp) then
+        -- (the halving starts at d0, so the middle ray's point is never farther than the best so far)
+        best_d = nil
+        halve(mid_a, inner, d0, mp)
+    end
+    return best_p, best_d
 end
 
 ---§14.5 Swap (S62, CA-17; S289): where each swapper lands. `unit_a` goes to `unit_b`'s position and `unit_b`

@@ -438,13 +438,7 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
     -- table, exactly as Combat.apply_damage does: fire_ordered is then a plain
     -- Events.fire and every handler acts inline, as before.
     local function _fire_activation_start()
-        local payload = { unit_id = unit_id, continuations = async_ok and {} or nil }
-        Events.fire_ordered("on_activation_start", payload)
-        if payload.continuations then
-            Events.drain_continuations(payload.continuations, on_windows_closed, "on_activation_start")
-            return
-        end
-        on_windows_closed()
+        Actions._fire_activation_start(unit_id, async_ok, on_windows_closed)
     end
 
     if SpellsSwift and SpellsSwift.check_timing_window then
@@ -455,20 +449,10 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
                     -- activation-start triggers (FAQ BRUTAL OUTBURST: "Can you
                     -- play this spell before resolving effects that trigger
                     -- when you activate a unit (such as the Regeneration
-                    -- ability)? A: Yes.").
-                    if not SpellsSwift.offer_activation_start_swifts then
-                        _fire_activation_start()
-                        return
-                    end
-                    SpellsSwift.offer_activation_start_swifts(unit.owner, unit_id, function()
-                        -- An Outburst that defeated the activating unit: no
-                        -- trigger of a removed unit fires.
-                        if not State.units[unit_id] then
-                            on_windows_closed()
-                            return
-                        end
-                        _fire_activation_start()
-                    end)
+                    -- ability)? A: Yes."). S289 fix round: the offer and the
+                    -- fire are one step (Actions._activation_start_step), which
+                    -- a reload at the offer re-enters.
+                    Actions._activation_start_step(unit_id, on_windows_closed)
                 end)
             end)
             return
@@ -478,6 +462,55 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
     end
 
     _fire_activation_start()
+end
+
+---The `on_activation_start` fire of an activation (the one fire site; S71: ordered, and drained on the async arm).
+---@param unit_id string
+---@param async_ok boolean seed a continuations table and drain it (else every handler acts inline)
+---@param on_windows_closed fun() runs once the triggers resolved
+function Actions._fire_activation_start(unit_id, async_ok, on_windows_closed)
+    local payload = { unit_id = unit_id, continuations = async_ok and {} or nil }
+    Events.fire_ordered("on_activation_start", payload)
+    if payload.continuations then
+        Events.drain_continuations(payload.continuations, on_windows_closed, "on_activation_start")
+        return
+    end
+    on_windows_closed()
+end
+
+---S289 fix round (review item 4): the activation-start step of the async arm -- the activation-start swift offer
+---(SpellsSwift.offer_activation_start_swifts), then `on_activation_start`, ordered and drained, then `on_done`.
+---`State.current_activation.start_triggers_pending` marks the step until the fire: the offer is a Flow class A
+---prompt, so a save and reload at it re-enters here (Flow.reenter_from_state) and the triggers (Regeneration,
+---Decaying, ...) fire exactly once -- the flag is cleared at the fire, so a reload later in the drain fires nothing
+---again. An offer whose cast removed the activating unit fires no trigger of it.
+---@param unit_id string the activating unit
+---@param on_done fun()
+function Actions._activation_start_step(unit_id, on_done)
+    local function mark(v)
+        local act = State.current_activation
+        if act and act.unit_id == unit_id then
+            act.start_triggers_pending = v
+        end
+    end
+    local function fire()
+        mark(nil)
+        Actions._fire_activation_start(unit_id, true, on_done)
+    end
+    local unit = State.units[unit_id]
+    if not (unit and SpellsSwift and SpellsSwift.offer_activation_start_swifts) then
+        fire()
+        return
+    end
+    mark(true)
+    SpellsSwift.offer_activation_start_swifts(unit.owner, unit_id, function()
+        if not State.units[unit_id] then
+            mark(nil)
+            on_done()
+            return
+        end
+        fire()
+    end)
 end
 
 ---Is `unit_id` currently compelled by Frenzied to charge before doing
@@ -683,6 +716,16 @@ end
 -- Attack orchestration
 -- =========================================================
 
+---S289: an attack's Devastate / Rend (Templates.attack_riders), or 0 when Templates is not loaded (a spec that loads
+---part of the engine).
+---@return number extra
+local function _attack_riders(attacker_id, target_id, attack_type, result)
+    if Templates and Templates.attack_riders then
+        return Templates.attack_riders(attacker_id, target_id, attack_type, result)
+    end
+    return 0
+end
+
 ---Fire `on_attack_hit_pre_damage` for an attack event and drain any
 ---continuations subscribers attach to it before applying damage. Used by
 ---all attack paths (main, granted, fang) so a Knockback push can resolve
@@ -735,7 +778,9 @@ Actions.fire_pre_damage = _fire_pre_damage
 ---kept: `melee_hits[target]` (Rend's "second melee hit") on a melee hit, and
 ---`hits_scored_against[target]` (Liastrum Discharge) on any hit. A graze, a
 ---crit graze, or no live activation (or a missing table) counts nothing.
----Call it BEFORE the on_attack_resolved fire: Rend reads the counter there.
+---Call it AFTER the hit's damage: Rend (Templates.attack_riders, at the damage
+---site since S289) reads the hits BEFORE this one, so the hit it pays on is the
+---second.
 ---
 ---Rend reads "THIS unit scores a second melee hit", so the melee count is PER
 ---ATTACKER: the activated unit's hits keep the historical `melee_hits[target]`
@@ -829,8 +874,8 @@ end
 
 ---The `opts` for an ordered on_attack_resolved fire: a captured
 ---retaliator becomes a thunk that swings at the attacker -- unless the attacker
----is already gone (its own Recoil, or Devastate ordered first, can kill it
----before a merged retaliation's turn), in which case it just advances. The
+---is already gone (its own Recoil ordered first can kill it before a merged
+---retaliation's turn), in which case it just advances. The
 ---perform_attack / Fang thunk.
 ---@param attacker_id string
 ---@return table
@@ -1380,8 +1425,9 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                     -- to resolve asynchronously (Counterattack, Riposte) append
                                     -- their retaliator unit_id to `retaliators`, and we drain that
                                     -- list below before calling the attack's callback. Since S66
-                                    -- the owned triggers that matter for order (Devastate / Rend /
-                                    -- Recoil / Pull / the on-defeat legacies) QUEUE onto
+                                    -- the owned triggers that matter for order (Recoil / Pull /
+                                    -- the on-defeat legacies; S289: Devastate / Rend are part of
+                                    -- the attack's damage, no longer triggers here) QUEUE onto
                                     -- `continuations` too, and since S71 so does Energy Drain (a
                                     -- heal); only Cleave / Hit and Run (a flag, no order stake)
                                     -- still act inline during the fire.
@@ -1429,8 +1475,8 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                         continuations = {},
                                     }
                                     -- S66 (G3, section 14.4): the ORDERED fire. With two or
-                                    -- more owned triggers (the attacker's Devastate / Rend /
-                                    -- Recoil / Pull, the defender's Counterattack / Riposte,
+                                    -- more owned triggers (the attacker's Recoil / Pull, the
+                                    -- defender's Counterattack / Riposte,
                                     -- a legacy) the initiative seat chooses which side
                                     -- resolves first and each seat orders its own; the
                                     -- captured retaliators then run in that order as
@@ -1661,7 +1707,7 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 -- S289 (December 2026 FAQ, ATTACK p12): Devastate / Rend are part of
                                 -- this attack's damage (Templates.attack_riders).
                                 result.damage = (result.damage or 0)
-                                    + Templates.attack_riders(attacker_id, target_id, attack_type, result)
+                                    + _attack_riders(attacker_id, target_id, attack_type, result)
                                 local absorber = damage_absorber_id and State.units[damage_absorber_id]
                                 -- S198: a Relentless attacker's damage "cannot be ... absorbed".
                                 if absorber and Combat.is_relentless(attacker_id, target_id) then
@@ -2843,8 +2889,8 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                 -- nothing defers.
                 local function _after_defeat(defeated)
                     -- `continuations` carries async on_attack_resolved sub-flows
-                    -- (Tempest Scepter's per-path die rolls, Pull's prompt, Devastate /
-                    -- Rend / Recoil's pipeline damage), drained before the caller's
+                    -- (Tempest Scepter's per-path die rolls, Pull's prompt, Recoil's
+                    -- pipeline damage), drained before the caller's
                     -- callback exactly as Actions.perform_attack does (:762, :794-812).
                     -- Without the table every deferred subscriber takes its inline
                     -- fallback, which raises a prompt one statement before the callback
@@ -2958,8 +3004,7 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                         -- against a free attack. S160: a Rush of Salvation absorber
                         -- takes the damage (Actions.apply_attack_damage).
                         -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
-                        result.damage = (result.damage or 0)
-                            + Templates.attack_riders(unit_id, target_id, attack_type, result)
+                        result.damage = (result.damage or 0) + _attack_riders(unit_id, target_id, attack_type, result)
                         Actions.apply_attack_damage(unit_id, target_id, k.absorber_id, result, {
                             source = "attack",
                             source_unit_id = unit_id,
@@ -3464,7 +3509,7 @@ local function _granted_action_attack_declared(unit_id, target_id, attack_type, 
                             -- S160: a Rush of Salvation absorber takes the damage.
                             -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
                             result.damage = (result.damage or 0)
-                                + Templates.attack_riders(unit_id, target_id, attack_type, result)
+                                + _attack_riders(unit_id, target_id, attack_type, result)
                             Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                 source = "attack",
                                 source_unit_id = unit_id,
@@ -4526,8 +4571,8 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                     -- advance-on-failure drain: it pcalls each entry and, on
                                     -- failure, calls resolve_continuations(index + 1, after_fn)
                                     -- again. A continuation that chains forward INLINE (calls
-                                    -- done() immediately, as Tempest Scepter / Pull / Devastate /
-                                    -- Rend / Recoil all do) therefore runs this terminal from
+                                    -- done() immediately, as Tempest Scepter / Pull / Recoil
+                                    -- all do) therefore runs this terminal from
                                     -- inside that pcall -- so a throw anywhere downstream of
                                     -- callback() (UI_Engine.update, Phases._prompt_action,
                                     -- Phases._action_after_activation) is swallowed and the drain
@@ -4609,7 +4654,7 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                     _fire_pre_damage(pre_event, function()
                                         -- S289: Devastate / Rend are part of the attack's damage.
                                         result.damage = (result.damage or 0)
-                                            + Templates.attack_riders(unit_id, target_id, attack_type, result)
+                                            + _attack_riders(unit_id, target_id, attack_type, result)
                                         Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                             source = "attack",
                                             source_unit_id = unit_id,

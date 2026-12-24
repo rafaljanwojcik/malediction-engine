@@ -636,6 +636,65 @@ local function _create_on_activate_handler(effect, def)
     end
 end
 
+---S289 fix round: does the on-activate aura `effect` (definition `def`) reach `unit_id` activating now -- both units
+---on the battlefield, the target filter, engaged (with the source's LoE) or in range, and for Bestow Regeneration the
+---winning bestower? The gate of the aura's handler, read alone by SpellsSwift.activation_start_effects_apply.
+---@param effect table
+---@param def table
+---@param unit_id string the activating unit
+---@return boolean
+function Templates.on_activate_aura_reaches(effect, def, unit_id)
+    -- unit_id is the unit that just activated
+    -- effect.unit_id is the aura source
+    local activating = State.units[unit_id]
+    local source = State.units[effect.unit_id]
+    if not activating or not source then
+        return false
+    end
+
+    -- Check target filter
+    if not Templates._target_matches(unit_id, effect.unit_id, def.target) then
+        return false
+    end
+
+    -- Check proximity: engaged or range-based
+    if def.check == "engaged" then
+        if not Engagement.is_engaged_with(unit_id, effect.unit_id) then
+            return false
+        end
+        -- S64 (G32): §8 says abilities require LoE. Since S123 engagement
+        -- itself carries LoE (Movement.is_nearby, symmetric), so a solid
+        -- wall already breaks the pair; this one-way trace (from the AURA
+        -- SOURCE's centre) is kept as the ability's own LoE term. A corner
+        -- or a thin pillar does not block (LoE to ANY point of the
+        -- activating unit's base). Guarded: templates_spec loads Movement
+        -- partially.
+        if Movement.has_loe_to_base then
+            local loe = Movement.has_loe_to_base(
+                source.position,
+                activating.position,
+                Movement.base_radius_of(activating),
+                { source.guid, activating.guid }
+            )
+            if not loe.clear then
+                return false
+            end
+        end
+    else
+        if not Movement.is_within(effect.unit_id, unit_id, def.range) then
+            return false
+        end
+    end
+
+    if effect.skill_name == "Bestow Regeneration" then
+        local _, _, bestower = _regeneration_winner(unit_id)
+        if bestower ~= effect.unit_id then
+            return false
+        end
+    end
+    return true
+end
+
 ---Create an on-activate aura handler (affects activating unit if near source).
 ---@param effect table Effect entry
 ---@param def table Definition entry
@@ -644,60 +703,19 @@ local function _create_on_activate_aura_handler(effect, def)
     return function(data)
         -- data.unit_id is the unit that just activated
         -- effect.unit_id is the aura source
+        if not Templates.on_activate_aura_reaches(effect, def, data.unit_id) then
+            return
+        end
         local activating = State.units[data.unit_id]
-        local source = State.units[effect.unit_id]
-        if not activating or not source then
-            return
-        end
 
-        -- Check target filter
-        if not Templates._target_matches(data.unit_id, effect.unit_id, def.target) then
-            return
-        end
-
-        -- Check proximity: engaged or range-based
-        if def.check == "engaged" then
-            if not Engagement.is_engaged_with(data.unit_id, effect.unit_id) then
-                return
-            end
-            -- S64 (G32): §8 says abilities require LoE. Since S123 engagement
-            -- itself carries LoE (Movement.is_nearby, symmetric), so a solid
-            -- wall already breaks the pair; this one-way trace (from the AURA
-            -- SOURCE's centre) is kept as the ability's own LoE term. A corner
-            -- or a thin pillar does not block (LoE to ANY point of the
-            -- activating unit's base). Guarded: templates_spec loads Movement
-            -- partially.
-            if Movement.has_loe_to_base then
-                local loe = Movement.has_loe_to_base(
-                    source.position,
-                    activating.position,
-                    Movement.base_radius_of(activating),
-                    { source.guid, activating.guid }
-                )
-                if not loe.clear then
-                    return
-                end
-            end
-        else
-            if not Movement.is_within(effect.unit_id, data.unit_id, def.range) then
-                return
-            end
-        end
-
-        -- Apply effect. S71 (register D-22): every gate above ran at FIRE
-        -- time; with a continuations table the heal / the damage QUEUE as one
-        -- thunk so Events.fire_ordered can offer their order (two Noxious
-        -- Fumes emitters apply per emitter -- G34 -- and each is its own
-        -- trigger). The killer stays the aura source; the damage context
-        -- stays nil. A level-0 effect queues nothing (see the self handler).
-        -- cap_ap stays inline: a flag-like clamp with no order stake.
-        if effect.skill_name == "Bestow Regeneration" then
-            local _, _, bestower = _regeneration_winner(data.unit_id)
-            if bestower ~= effect.unit_id then
-                return
-            end
-        end
-
+        -- Apply effect. S71 (register D-22): every gate ran at FIRE time
+        -- (Templates.on_activate_aura_reaches); with a continuations table the
+        -- heal / the damage QUEUE as one thunk so Events.fire_ordered can offer
+        -- their order (two Noxious Fumes emitters apply per emitter -- G34 --
+        -- and each is its own trigger). The killer stays the aura source; the
+        -- damage context stays nil. A level-0 effect queues nothing (see the
+        -- self handler). cap_ap stays inline: a flag-like clamp with no order
+        -- stake.
         local tid = data.unit_id
         local src = effect.unit_id
         local amt = effect.level
@@ -1184,15 +1202,29 @@ function Templates.attack_riders(attacker_id, target_id, attack_type, result)
         return 0
     end
     result._riders_read = true
-    -- (an attacker already defeated deals none of this attack's damage -- Combat.attacker_fallen -- so says nothing)
+    -- (an attacker already defeated deals none of this attack's damage -- Combat.attacker_fallen -- so says nothing;
+    -- S289 fix round: one removed WITHOUT being defeated still deals its attack's damage, these riders included)
     local au = State.units[attacker_id]
-    if not au or (tonumber(au.health) or 1) <= 0 or au._defeating then
+    if au then
+        if (tonumber(au.health) or 1) <= 0 or au._defeating then
+            return 0
+        end
+    elseif not (Combat and Combat._defeated_card) or Combat._defeated_card[attacker_id] then
         return 0
     end
     local extra = 0
     local parts = {}
     local rt = result.result_type
+    -- the levels Combat.resolve_attack read with the attack's other numbers (`rider_levels`); a result built
+    -- elsewhere reads the attacker's now
+    local levels = result.rider_levels
     local function lvl(name)
+        if type(levels) == "table" then
+            return tonumber(levels[name]) or 0
+        end
+        if not au then
+            return 0
+        end
         local v = EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(attacker_id, name)
         return tonumber(v) or 0
     end

@@ -77,15 +77,18 @@ December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the o
   pay -> open the counter window (no targets in its context) -> choose targets -> resolve; a spell with no legal
   target is still never paid for. **Built in part:** the `spell_play` window's context carries no targets on any
   door (channel, proactive swift, reactive swift); `Spells.public_targets` is gone; the agent's swift prompt says
-  "its targets are chosen after this window". No reader decided on the targets (the bots' counter choice reads the
+  "its targets are not shown in this window" (they are still chosen before the payment; the window's context does
+  not carry them). No reader decided on the targets (the bots' counter choice reads the
   spell's cost and name only; the HUD names caster and spell), so the scripted bots' play is unchanged. **Not built,
   waiting for the owner:** moving the target walk after the counter window (see "Open" below).
 - **AMBLIS TRANSPOSITION (p18).** "Q: If a unit cannot fit in the position it would occupy after resolving Amblis
   Transposition, must its owner place it in the nearest possible position where its base can fit? A: Yes." Owner: the
   engine computes the nearest fitting point; Swap Spellbound changes the same way. `Movement.swap_points` /
-  `Movement.nearest_place_point` (rings every 0.05" to 3", then 0.25" to 12"; the first unit's point is settled
-  first, the second keeps clear of it); a chat line names a unit placed off the other's spot. Refused only when no
-  point within 12" fits. Overrules the S62 owner choice "refused, not searched".
+  `Movement.nearest_place_point` (fix round 2: coarse rings 0.65" apart out to 12", then a fine pass around the first
+  ring that fits -- the nearest point to within 0.05" -- at most about 1,300 fit tests where it was 18,277; a free
+  region narrower than 0.65" can be missed; the first unit's point is settled first, the second keeps clear of it); a
+  chat line names a unit placed off the other's spot. Refused only when no point within 12" fits. Overrules the S62
+  owner choice "refused, not searched".
 - **FOR HATE'S SAKE (p25).** "Q: If an enemy declares a charge and For Hate's Sake makes that charge impossible to
   perform, does the enemy's charge end without being performed? A: Yes." / "Q: Can I play and resolve For Hate's Sake
   before resolving the enemy Channel spell that triggered it? A: Yes." Owner: build both, for For Hate's Sake only.
@@ -124,7 +127,9 @@ December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the o
   attack."; they left `on_attack_resolved` and its section 14.4 order. Followed: a Rush absorber takes them with the
   attack; Caldera's Fist's destroyed-item recount takes off a Rend / Devastate the item gave
   (`Legacies._attack_damage_now`); Stone's Dominance counts them as before; the bot's attack model and the agent's
-  defence model reduce them with the hit, once.
+  defence model reduce them with the hit, once. Fix round 2: the levels are read with the attack's other numbers
+  (`Combat.resolve_attack`, `result.rider_levels`), so an attacker removed (not defeated) in its hit window deals them
+  with its attack (rulings 7 and 9 together); a defeated one deals neither.
 - **BOMBARDMENT's splash.** GUISE OF THE VIDERE p26: "Do effects or abilities that deal flat damage to a target apply to
   determine Stone's Dominance's effect (such as Bombardment)? A: No." Owner: the splash is NOT the attack's damage: it
   lands even when the attacker was defeated before the attack's damage. Reverts the S284 fix round's "no splash"
@@ -163,7 +168,14 @@ December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the o
   Soul Sacrifice to play a Swift spell before resolving Regeneration? A: Yes." Owner: at activation start, before the
   activation-start triggers (Regeneration), offer ALL of the active player's proactive swifts, not only Brutal
   Outburst. `SpellsSwift.offer_activation_start_swifts`: the active seat is offered every proactive swift it could
-  cast; the other seat keeps Brutal Outburst only. A bot seat is not asked (as before).
+  cast; the other seat keeps Brutal Outburst only. A bot seat is not asked (as before). Fix round 2: the active seat
+  is offered only when at least one activation-start effect will apply to that activation
+  (`SpellsSwift.activation_start_effects_apply`: the unit's own Regeneration / Decaying, another unit's Noxious Fumes
+  / Dire / Bestow Regeneration / Unleash, Relentless Surge, Soul Tethering, Necrophage, Hazardous terrain; a source
+  whose gate is not known counts; inline flags such as Dash do not), as the order cannot matter otherwise (the same
+  swifts are castable from the action menu); this also drops the S133 Brutal Outburst offer to the active seat when
+  nothing triggers. A save and reload at the offer re-enters the step (`current_activation.start_triggers_pending`),
+  and the triggers fire exactly once (they were lost before).
 - **STORM'S EYE (p31).** The July answer ("the 3" move cannot be increased") is not printed in December (a layout
   slip). Owner: keep the 3" cap. No code change.
 - **Channels from another zone (EXTRA CHANNELS p14).** "Does playing a channel spell from a zone other than my hand
@@ -178,6 +190,13 @@ December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the o
   invalid targets"?); and the bots and the agent, which send their targets with the cast in one request. (2) TEMPEST
   SCEPTER: a bearer defeated AFTER its main attack (the declared target's Counterattack, Retribution): the main attack
   happened, but with the declared target first the extras would be a defeated unit's; today none are made.
+  (3) FOR HATE'S SAKE: a charge it makes impossible keeps its 2 AP spent and `charged_this_activation` (Frenzied is
+  discharged) -- builder's choice. (4) SHIFTING WINDS: a redirect back onto a unit the attack already named ends the
+  chain there (no further window) -- builder's choice. (5) The swap's nearest points: `unit_a` gets its nearest point
+  first and `unit_b` keeps clear of it (not a joint nearest pair) -- builder's choice. (6) The `enemy_channel` step is
+  offered inside a nested cast too (`while_spell_resolves = true`: a channel cast while another spell resolves) --
+  builder's choice. (7) DEVASTATE: not paid on a retaliation's critical hit nor on Divine Retribution's attack (it
+  was not paid there before the ruling either, before or after the hit) -- unchanged, to confirm.
 
 Owner rulings:
 - **An attacker defeated before its attack's damage is dealt deals no damage, on every path.** Owner, 2026-12-23.

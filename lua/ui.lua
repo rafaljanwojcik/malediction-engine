@@ -9405,15 +9405,13 @@ function UI_Decision._show_defeat_effect_order(d)
     local mine_pk = d.player_key or State.initiative or "player1"
     local other_pk = mine_pk == "player1" and "player2" or "player1"
     DECISION_BTN_CHOICES.defeat_effect_order = { mine_pk, other_pk }
-    local unit = ctx.card_name and (" (" .. tostring(ctx.card_name) .. ")") or ""
+    -- S290 fix round: within the panel's ~100 characters (measured live, S66): the two effects and the choice
     _show_hud_prompt(
-        "ORDER — one defeat"
-            .. unit
-            .. " triggers your "
+        "ORDER — which resolves first: your "
             .. tostring(ctx.own_effect or "effect")
-            .. " and the opponent's "
+            .. " or the opponent's "
             .. tostring(ctx.other_effect or "effect")
-            .. ". You hold the initiative: which resolves first?",
+            .. "?",
         "Mine first",
         "Theirs first"
     )

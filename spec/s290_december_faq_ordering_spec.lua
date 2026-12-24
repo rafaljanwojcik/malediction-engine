@@ -584,6 +584,30 @@ describe("S290 the defeat_effect_order prompt", function()
         assert.are.same({ "player1", "player2" }, picked)
     end)
 
+    it("P1b. the HUD text fits the panel (about 100 characters) for both pairs of effects", function()
+        for _, pair in ipairs({ { "Back for More", "Death Throes" }, { "Liastrum Transmuter", "Last Wail" } }) do
+            local shown = {}
+            stub(UI, "setAttribute", function(_id, _attr, val)
+                if type(val) == "string" and val:find("ORDER", 1, true) then
+                    shown[#shown + 1] = val
+                end
+            end)
+            local d = decision()
+            d.context.own_effect, d.context.other_effect = pair[1], pair[2]
+            d.callback = function() end
+            State.pending_decision = d
+            UI_Decision.show(d)
+            local text = shown[#shown]
+            assert.is_string(text)
+            -- characters, not bytes (the dash is three bytes)
+            local chars = #(text:gsub("[\128-\191]", ""))
+            assert.is_true(chars <= 100, chars .. ": " .. text)
+            assert.is_truthy(text:find(pair[1], 1, true), text)
+            assert.is_truthy(text:find(pair[2], 1, true), text)
+            assert.is_truthy(text:find("first", 1, true), text)
+        end
+    end)
+
     it("P2. listed as a generic reaction wait for the other seat, and as a hand-gated prompt for the agent", function()
         assert.is_true(UI_Decision.WAITING_GENERIC.defeat_effect_order == true)
         dofile("lua/agent_view.lua")
@@ -607,5 +631,45 @@ describe("S290 the defeat_effect_order prompt", function()
         assert.are.same({ "player1", "player2" }, sends, text)
         assert.is_truthy(text:find("Back for More", 1, true), text)
         assert.is_truthy(text:find("Death Throes", 1, true), text)
+    end)
+end)
+
+describe("S290 fix round: the agent's Andravon's Protection text under Frailty", function()
+    -- The HUD prompt and the outcome line say "prevent 3 of 3 ... (fully prevented: Frailty adds no damage)" (the
+    -- damage before Frailty and what is prevented of it: Legacies._andravon_figures); the agent's text says the same.
+    local CARD = "Healing Light"
+    local function rows(ctx)
+        dofile("lua/agent_view.lua")
+        local d = { type = "andravons_protection", player_key = "player1", context = ctx }
+        local text = ""
+        for _, o in ipairs(AgentView.options({ pk = "player1", kind = "decision", decision = d })) do
+            text = text .. "\n" .. tostring(o.label)
+        end
+        return text
+    end
+
+    it("A1. a full prevention under Frailty 2: 'prevent 3 of 3 (fully prevented ...)', never 'prevent 5'", function()
+        local ctx = { damage = 5, prevent = 5, base = 3, prevented = 3, frailty_extra = 2, hand = { CARD } }
+        local text = rows(ctx)
+        assert.is_truthy(text:find("to prevent 3 of 3 (fully prevented: Frailty adds no damage)", 1, true), text)
+        assert.is_falsy(text:find("prevent 5", 1, true), text)
+        local paid = AgentView.andravon_paid_text(ctx, { card_name = CARD })
+        assert.is_truthy(paid:find("prevents 3 of 3 damage (fully prevented: Frailty adds no damage)", 1, true), paid)
+    end)
+
+    it("A2. a partial prevention under Frailty: 'prevent 3 of 4 (Frailty adds 2)'", function()
+        local ctx = { damage = 6, prevent = 3, base = 4, prevented = 3, frailty_extra = 2, hand = { CARD } }
+        assert.is_truthy(rows(ctx):find("to prevent 3 of 4 (Frailty adds 2)", 1, true))
+        local paid = AgentView.andravon_paid_text(ctx, { card_name = CARD })
+        assert.is_truthy(paid:find("prevents 3 of 4 damage (Frailty adds 2)", 1, true), paid)
+    end)
+
+    it("A3. control: no Frailty -- the text as before", function()
+        local ctx = { damage = 4, prevent = 3, base = 4, prevented = 3, frailty_extra = 0, hand = { CARD } }
+        local text = rows(ctx)
+        assert.is_truthy(text:find("to prevent 3\n", 1, true) or text:find("to prevent 3$"), text)
+        assert.is_truthy(
+            AgentView.andravon_paid_text(ctx, { card_name = CARD }):find("prevents 3 of 4 damage  [", 1, true)
+        )
     end)
 end)

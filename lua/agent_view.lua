@@ -4339,19 +4339,11 @@ do
         return out
     end
 
-    ---S278 (faults7 #2): the Rend paid AFTER the damage of the attack in flight of `att` on `tgt`. S289 (December 2026
-    ---FAQ, ATTACK p12; owner: Devastate and Rend are part of the attack's damage): none ever is -- the Rend of a second
-    ---melee hit is inside that hit's damage (effects/templates.lua Templates.attack_riders, the attack result's
-    ---`riders`), so the damage a prompt shows already counts it. Kept nil so its readers (the Persist line, a hit's
-    ---stakes, Caldera's Fist) count no Rend twice. The Rend in the hit: AB.rend_in_hit.
-    ---@return nil
-    function AB.rend_due(_att, _tgt)
-        return nil
-    end
-
-    ---S289: the Rend inside the damage of the attack in flight of `att` on `tgt` (the damage's own record, AB._dsrc:
-    ---its attack result's `riders`, Templates.attack_riders). { level, net } (net = level: it is reduced with the hit)
-    ---or nil.
+    ---S289: no Rend is paid AFTER a hit's damage any more (December 2026 FAQ, ATTACK p12; owner: Devastate and
+    ---Rend are part of the attack's damage); S278's AB.rend_due (the Rend due after the hit) and its readers
+    ---(the Persist line, a hit's stakes, the Fist's note) are gone (fix round). The Rend inside the damage of the
+    ---attack in flight of `att` on `tgt` (the damage's own record, AB._dsrc: its attack result's `riders`,
+    ---Templates.attack_riders). { level, net } (net = level: it is reduced with the hit) or nil.
     function AB.rend_in_hit(att, tgt)
         local rec = type(AB._dsrc) == "table" and AB._dsrc[tgt] or nil
         local atk = rec and rec.unit == att and type(rec.attack) == "table" and rec.attack or nil
@@ -11611,11 +11603,17 @@ do
         local ctx = d.context or {}
         local out = {}
         local seen = {}
+        -- S290 fix round: under Frailty, the figures the HUD prompt and the outcome line say (AB.andravon_figures)
+        local what = tostring(ctx.prevent)
+        local fig = AB.andravon_figures(ctx)
+        if fig and fig.extra > 0 then
+            what = fig.prevented .. " of " .. fig.base .. fig.note
+        end
         for _, c in ipairs(type(ctx.hand) == "table" and ctx.hand or hand_of(d.player_key)) do
             if not seen[c] then
                 seen[c] = true
                 out[#out + 1] = {
-                    label = "discard " .. c .. " (" .. cost_of(c) .. ") to prevent " .. tostring(ctx.prevent),
+                    label = "discard " .. c .. " (" .. cost_of(c) .. ") to prevent " .. what,
                     send = { card_name = c },
                     kind = "discard",
                     card = c,
@@ -11853,7 +11851,12 @@ do
                     -- S235: Swap Spellbound ignores obstacles (`range_ignores_loe`), so this arm is for none today
                     why = "no line of effect (the engine's range check needs it)"
                 elseif Movement.swap_fit_ok and not Movement.swap_fit_ok(uid, tid) then
-                    why = "no room to swap"
+                    -- S289 (December 2026 FAQ p18): a base that does not fit lands at the nearest point that does;
+                    -- refused only when no point within 12 inches fits (Movement.swap_points)
+                    why = string.format(
+                        'no room to swap (no point within %g" fits)',
+                        (Movement.NEAREST_FIT and Movement.NEAREST_FIT.MAX) or 12
+                    )
                 else
                     why = "the engine's target check refuses it"
                 end
@@ -16925,6 +16928,12 @@ do
         end
         local dmg = tonumber(ctx.damage) or 0
         local prev = math.min(3, tonumber(ctx.prevent) or dmg)
+        local note = ""
+        -- S290 fix round: under Frailty, the figures the HUD prompt and the outcome line say
+        local fig = AB.andravon_figures(ctx)
+        if fig and fig.extra > 0 then
+            dmg, prev, note = fig.base, fig.prevented, fig.note
+        end
         local tid = ctx.target_id
         return "discards "
             .. card
@@ -16933,8 +16942,28 @@ do
             .. " of "
             .. dmg
             .. " damage"
+            .. note
             .. ((type(tid) == "string" and State.units[tid]) and (" to " .. unit_mark(tid)) or "")
             .. "  [revealed]"
+    end
+
+    ---S290 fix round: an Andravon's Protection prompt's figures (its context's `base` = the damage before Frailty,
+    ---`prevented` = what is prevented of it, `frailty_extra` = Frailty's extra: Legacies._andravon_figures) and the
+    ---note the HUD prompt and the outcome line add -- " (fully prevented: Frailty adds no damage)" or " (Frailty adds
+    ---N)" -- or nil when the context does not carry them.
+    ---@return table|nil { base, prevented, extra, note }
+    function AB.andravon_figures(ctx)
+        local base, prevented = tonumber(ctx and ctx.base), tonumber(ctx and ctx.prevented)
+        if not (base and prevented) then
+            return nil
+        end
+        local extra = tonumber(ctx.frailty_extra) or 0
+        local note = ""
+        if extra > 0 then
+            note = (prevented >= base) and " (fully prevented: Frailty adds no damage)"
+                or (" (Frailty adds " .. tostring(extra) .. ")")
+        end
+        return { base = base, prevented = prevented, extra = extra, note = note }
     end
 
     ---Round 13 (review10a N5 / B2, N21 (8)): a used Caldera's Fist is public: "you may destroy an item equipped to it.
@@ -17171,25 +17200,7 @@ do
             if type(t) == "string" and State.units[t] then
                 local who = AB.code(t) .. " (" .. tostring(State.units[t].card_name) .. ")"
                 if type(value) == "table" and value.persist then
-                    -- review L7: a Rend due after this hit (AB.rend_due, the hit's own damage record) is its own
-                    -- damage, and Persist cannot exhaust an exhausted unit (game_rules.md Persist)
-                    local ds = type(AB._dsrc) == "table" and AB._dsrc[t] or nil
-                    local pd = type(AB._pending_dmg) == "table" and AB._pending_dmg[t] or nil
-                    local att = (type(ds) == "table" and ds.unit) or (type(pd) == "table" and pd.attacker) or nil
-                    local okr, rd = false, nil
-                    if type(att) == "string" and State.units[att] then
-                        okr, rd = pcall(AB.rend_due, att, t)
-                    end
-                    local rend = (okr and type(rd) == "table" and (tonumber(rd.net) or 0) > 0) and rd or nil
-                    local tail = ""
-                    if rend then
-                        tail = "; then the Rend "
-                            .. rend.net
-                            .. " of "
-                            .. AB.code(att)
-                            .. " (its own damage, after the hit) defeats it: Persist cannot exhaust an exhausted unit"
-                    end
-                    return who .. " uses Persist: it survives this hit on 1 health and is exhausted" .. tail
+                    return who .. " uses Persist: it survives this hit on 1 health and is exhausted"
                 end
                 return who .. " does not use Persist"
             end
@@ -19000,35 +19011,6 @@ do
             local fb = (fist_n > 0) and AB.fist_attack_best(att, tgt, amount) or nil
             return fb and fb.after or nil, fb
         end
-        -- S278 (faults7 #2, p2p_s6 #46): the Rend this melee hit pays after its damage (its own damage), counted in
-        -- the stakes: the hit's prompt said "damage 3 (LETHAL if Caldera's Fist is used)" while 3 + Rend 3 killed
-        local rend = nil
-        if att and State.units[att] and not st.post_damage and tonumber(st.damage) then
-            local okr, r = pcall(AB.rend_due, att, tgt)
-            rend = okr and type(r) == "table" and r.net > 0 and r or nil
-        end
-        if rend then
-            local hp = tonumber(State.units[tgt].health) or 0
-            local base = tonumber(st.damage) or 0
-            local after = math.max(0, hp - base - rend.net)
-            -- review L11: `lethal` stays the hit's own (the "damage N (LETHAL)" reading); `rend` (number: the Rend's
-            -- damage after the target's reductions) and `rend_lethal` (true when this hit plus the Rend defeat the
-            -- target and the hit alone does not, else nil) carry the Rend
-            st.rend = rend.net
-            if hp > 0 and after <= 0 and not st.lethal then
-                st.rend_lethal = true
-            end
-            notes[#notes + 1] = "then Rend "
-                .. rend.net
-                .. ((rend.net ~= rend.level) and (" (" .. rend.level .. " before its reductions)") or "")
-                .. " (dealt after this hit, as its own damage): "
-                .. AB.code(tgt)
-                .. " hp "
-                .. hp
-                .. " -> "
-                .. after
-                .. ((after <= 0 and hp > 0) and " (LETHAL with the Rend)" or "")
-        end
         if fist_n > 0 then
             local base = tonumber(st.damage)
             local hp = tonumber(State.units[tgt].health) or 0
@@ -19037,18 +19019,8 @@ do
             if base and base > 0 then
                 local fa, fb = fist_up(base)
                 fa = fa or (base + 2)
-                -- S278: the Rend still comes after the Fist's hit, unless the item destroyed is its only source
-                local rend_kept = 0
-                local rend_lost = nil
-                if rend then
-                    local srcs = AB.rend_sources(att)
-                    if fb and fb.item and #srcs == 1 and srcs[1] == fb.item then
-                        rend_lost = fb.item
-                    else
-                        rend_kept = rend.net
-                    end
-                end
-                local after = math.max(0, hp - fa - rend_kept)
+                -- (S289 fix round: no Rend after the Fist's hit any more -- a Rend is inside the hit's damage)
+                local after = math.max(0, hp - fa)
                 st.fist_lethal = (after <= 0 and hp > 0) or nil
                 tail = ": "
                     .. AB.code(tgt)
@@ -19056,10 +19028,8 @@ do
                     .. hp
                     .. " -> "
                     .. after
-                    .. ((rend_kept > 0) and " (with the Rend)" or "")
                     .. (st.fist_lethal and " (LETHAL with it)" or "")
                     .. ((fb and fb.words) and (" (" .. fb.words .. ")") or "")
-                    .. (rend_lost and ("; destroying " .. rend_lost .. " loses the Rend (its only source)") or "")
             end
             -- S278 (faults7 #1, 18 reports): the note is built for the ATTACKER's side's legacy; the attacker may be
             -- the seat's own unit
@@ -21232,10 +21202,10 @@ do
                         tg[#tg + 1] = AB.code(tid)
                     end
                 end
-                -- S289 (December 2026 FAQ pp27-29): a counter window opens before the spell's targets are chosen
+                -- S289 (December 2026 FAQ pp27-29): a counter window's context carries no declared targets
                 local on_what = (#tg > 0) and (" on " .. table.concat(tg, ", ")) or ""
                 if ctx.window_type == "spell_play" then
-                    on_what = "; its targets are chosen after this window"
+                    on_what = "; its targets are not shown in this window"
                 end
                 out[#out + 1] = who
                     .. " "

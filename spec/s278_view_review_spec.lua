@@ -328,29 +328,6 @@ describe("S278 review L4: no Rend after a retaliation or free hit", function()
     before_each(fresh)
     after_each(teardown)
 
-    ---The active Raider (Rend 3 from Feral Gauntlets) has made one melee hit on `e`; then a damage to `e` by it
-    ---with combat.lua's own retaliation context (source_context.retaliation, attack_type melee) or an attack's.
-    local function one_hit_then(AV, retaliation, via_pipeline)
-        local ctx = {
-            source = "attack",
-            source_unit_id = "a",
-            source_context = {
-                attack_result = "hit",
-                attack = { result_type = "hit", attack_type = "melee" },
-                attack_type = "melee",
-                retaliation = retaliation or nil,
-            },
-        }
-        AV._dsrc.e = nil
-        if via_pipeline then
-            Combat.apply_damage("e", 1, ctx)
-            AV._dsrc.e = nil
-        else
-            AV.note_damage("e", ctx)
-        end
-        return AV.rend_due("a", "e")
-    end
-
     local function setup()
         card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
         equip("a", GAUNTLETS)
@@ -366,18 +343,17 @@ describe("S278 review L4: no Rend after a retaliation or free hit", function()
     end
 
     -- S289 (December 2026 FAQ, ATTACK p12; owner): Rend is part of the hit's damage, so no Rend is ever "due after"
-    -- a hit (AB.rend_due is nil). Was: an attack's record gave a Rend due, a retaliation's did not.
-    it("L4. no Rend is due after a hit: an attack's record or a retaliation's", function()
-        local AV = setup()
-        assert.is_nil(one_hit_then(AV, false, false))
-        assert.is_nil(one_hit_then(AV, true, false))
-    end)
-
-    it("L4. nor after a pending-damage record", function()
-        local AV = setup()
-        assert.is_nil(one_hit_then(AV, false, true))
-        assert.is_nil(one_hit_then(AV, true, true))
-    end)
+    -- a hit. Was: an attack's record gave a Rend due, a retaliation's did not; then (S289) AB.rend_due returned nil
+    -- always; the fix round removed it and its readers (the Persist line, a hit's stakes).
+    it(
+        "L4. no Rend is due after a hit: the reader is gone; the Rend in a hit is read from the hit (rend_in_hit)",
+        function()
+            local AV = setup()
+            assert.is_nil(AV.rend_due)
+            assert.is_function(AV.rend_in_hit)
+            assert.is_nil(AV.rend_in_hit("a", "e"), "no attack in flight")
+        end
+    )
 end)
 
 -- =========================================================================

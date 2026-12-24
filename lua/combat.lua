@@ -31,7 +31,10 @@ Combat._before_defeat_done = {}
 
 ---S284: unit id -> card name of a unit removed by its defeat (process_defeat),
 ---so the line for an attack whose attacker fell can name it and say "defeated".
----Not saved: after a reload the line falls back to "no longer on the battlefield".
+---S289: also what tells an attacker removed by its defeat (its attack's damage,
+---Devastate / Rend included, is not dealt: Combat.attacker_fallen,
+---Templates.attack_riders) from one removed without a defeat (dealt). Not saved:
+---after a reload an attacker missing from it counts as removed, not defeated.
 Combat._defeated_card = {}
 
 ---S266: "before removing it from the battlefield" -- the one door for an effect
@@ -607,9 +610,10 @@ end
 ---
 ---SCOPE: `result.bonus_damage` is only this `on_compute_stat` channel (Rites of
 ---Might today). Smite's +5 is applied by its own resolver (effects/skills.lua)
----after classification, outside this channel; and the templates.lua
----`effect = "bonus_damage"` (Devastate / Rend) is a separate post-hit
----`apply_damage` instance that merely shares the name.
+---after classification, outside this channel; and Devastate / Rend (the
+---templates.lua `effect = "bonus_damage"` definitions, which merely share the
+---name) are added to the attack's damage at its damage site
+---(Templates.attack_riders, S289), from the levels read here (`rider_levels`).
 ---
 ---🔴 THIS IS NOT A PURE FUNCTION, AND THE HEADER ABOVE USED TO SAY IT WAS.
 ---That sentence -- "Attack resolution (pure function — no side effects)" -- is
@@ -723,6 +727,13 @@ function Combat.resolve_attack(attacker_id, target_id, attack_type, die_value, o
         is_critical = is_critical,
         bonus_damage = bonus_damage,
     }
+    -- S289 fix round: the attacker's Devastate / Rend levels, read here with the attack's other numbers and carried
+    -- in the result, so an attacker removed (not defeated) in its hit window still deals them
+    -- (Templates.attack_riders). Only when it has one: other results keep their shape.
+    local rider_levels = Combat.rider_levels(attacker_id)
+    if rider_levels then
+        scored.rider_levels = rider_levels
+    end
     -- S193 (item 6.13): every real attack's roll is a game-log line (a skill
     -- attack, a retaliation and a spell's attack fire no on_attack_result);
     -- a preview never is.
@@ -730,6 +741,22 @@ function Combat.resolve_attack(attacker_id, target_id, attack_type, die_value, o
         pcall(GameLog.attack, attacker_id, target_id, attack_type, scored, opts)
     end
     return scored
+end
+
+---S289 fix round: `unit_id`'s Devastate and Rend levels now, { Devastate = n, Rend = n }, or nil when it has
+---neither (or the skill registry is not loaded).
+---@param unit_id string
+---@return table|nil
+function Combat.rider_levels(unit_id)
+    if not (EffectRegistry and EffectRegistry.has_skill) then
+        return nil
+    end
+    local dv = tonumber(EffectRegistry.has_skill(unit_id, "Devastate")) or 0
+    local rd = tonumber(EffectRegistry.has_skill(unit_id, "Rend")) or 0
+    if dv <= 0 and rd <= 0 then
+        return nil
+    end
+    return { Devastate = dv, Rend = rd }
 end
 
 ---Evaluate an attack WITHOUT spending anything — the entry point a bot's
@@ -823,8 +850,8 @@ end
 -- added up on the attack's result table, per unit the attack was aimed at (an
 -- absorber's share is booked to the unit it absorbed for), from every apply that
 -- names the attack: `context.source_context.attack` (every attack path's own
--- damage), or `context.dealt_for` where the apply is a rider of the attack that
--- carries no attack context (Rend and Devastate's extra damage, each Trial of
+-- damage, Devastate / Rend included since S289: Templates.attack_riders), or
+-- `context.dealt_for` where the apply carries no attack context (each Trial of
 -- Stone swing). A separate effect (a splash, Death Throes, a second attack) names
 -- no attack and is not counted.
 
@@ -1658,14 +1685,16 @@ end
 -- path applied it; an attacker defeated in a reaction window of its own attack
 -- (a swift's damage, Essence Burst off a heal) still dealt its damage. The rule
 -- lives here, at the damage site every attack path reaches: an attack's damage
--- whose attacker is defeated, or no longer on the battlefield, at the point the
--- damage would be dealt deals none.
+-- whose attacker is defeated at the point the damage would be dealt deals none.
+-- S289 (owner 2026-12-23): one removed WITHOUT being defeated (returned to hand)
+-- still deals it (Combat.attacker_fallen).
 
 ---The attacker whose ATTACK this damage is, or nil: an apply naming the attack
 ---(`source_context.attack`, every attack path's own damage, a Rush of Salvation
 ---absorber's share included; Rebounding Throw's throw) or a Trial of Stone swing
----(`attack_swing`). A rider of an attack (Rend, Devastate: `dealt_for` without
----either) and every other effect's damage name no attack and are not judged.
+---(`attack_swing`). Every other effect's damage names no attack and is not
+---judged. (S289: Devastate / Rend are inside the attack's own apply,
+---Templates.attack_riders, and judged with it.)
 ---@param context table|nil the apply_damage context
 ---@return string|nil
 function Combat.attack_damage_attacker(context)

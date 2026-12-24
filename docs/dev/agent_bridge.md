@@ -3969,11 +3969,12 @@ Tests: `spec/s283_agent_narration_spec.lua`, `scripts/agent_bridge/tests/test_na
 What the agent's view says differently (`lua/agent_view.lua`; rulings in `docs/decisions.md`):
 
 - **A counter window** (`swift_reaction`, window `spell_play`): "THE ENEMY IS CASTING <spell> (<type>, <cost>); its
-  targets are chosen after this window" -- the window carries no targets (FAQ pp27-29).
+  targets are not shown in this window" -- the window's context carries no targets (FAQ pp27-29); they are still
+  chosen before the payment.
 - **Last Wail**: the DEFEATED trait and the `last_wail` prompt say a retaliation never defeats the Spirit again: "a
   free hit BEFORE its action ... leaves it at 1 health and it finishes the action and its attack"; a free hit on a
   Spirit acting through Last Wail is never LETHAL in an attack's answers (FAQ p26).
-- **Rend**: no Rend is "due after" a hit any more (`AB.rend_due` is nil); a Rend is inside the second hit's damage
+- **Rend**: no Rend is "due after" a hit any more (`AB.rend_due` and its readers are gone); a Rend is inside the second hit's damage
   (`AB.rend_in_hit`, from the attack result's `riders`), the defence model reduces it with the hit, and a Caldera's
   Fist option on the only Rend item says "the Rend N in this hit's damage is lost with it" (ATTACK p12).
 - **A redirected attack**: the declared window's state reads "REDIRECTED onto this target by Shifting Winds ... a

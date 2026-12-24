@@ -276,6 +276,74 @@ describe(
             )
         end)
 
+        -- Fix round (review item 5): the search's cost and reach. The fit test is stubbed with a known free region
+        -- around the origin (distance from `pos` alone), so the true nearest point is known exactly.
+        local function fit_where(pred)
+            local calls = { n = 0 }
+            stub(Movement, "place_point_ok", function(_uid, p)
+                calls.n = calls.n + 1
+                local px0, _, pz0 = Movement.xyz(p)
+                return pred(math.sqrt(px0 * px0 + pz0 * pz0) / Movement.to_tts(1), px0, pz0), nil
+            end)
+            return calls
+        end
+
+        it("AM6. nothing fits within 12in: refused, in at most 1500 fit tests", function()
+            card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+            local calls = fit_where(function()
+                return false
+            end)
+            local p = Movement.nearest_place_point("a", { 0, 1, 0 })
+            assert.is_nil(p)
+            assert.is_true(calls.n <= 1500, "fit tests: " .. calls.n)
+        end)
+
+        it("AM7. refused only when nothing within 12in fits: a free band at 10.5-11.2in is found", function()
+            card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+            local calls = fit_where(function(d)
+                return d >= 10.5 and d <= 11.2
+            end)
+            local p, dist = Movement.nearest_place_point("a", { 0, 1, 0 })
+            assert.is_table(p, "found")
+            assert.is_true(dist >= 10.5 - 1e-9 and dist <= 10.5 + Movement.NEAREST_FIT.FINE, "at " .. tostring(dist))
+            assert.is_true(calls.n <= 1500, "fit tests: " .. calls.n)
+        end)
+
+        it("AM7b. a free band just inside 12in (11.75-12in) is found too, within the bound", function()
+            card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+            local calls = fit_where(function(d)
+                return d >= 11.75 and d <= 12.0 + 1e-6
+            end)
+            local p, dist = Movement.nearest_place_point("a", { 0, 1, 0 })
+            assert.is_table(p, "found")
+            assert.is_true(dist <= 11.75 + Movement.NEAREST_FIT.FINE, "at " .. tostring(dist))
+            assert.is_true(calls.n <= 1500, "fit tests: " .. calls.n)
+        end)
+
+        it("AM8. a free sector beyond 7.3in (one side only) is found within the fine step", function()
+            card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+            fit_where(function(d, px0, pz0)
+                return d >= 7.3 and px0 < 0 and math.abs(pz0) < 0.4 * math.abs(px0)
+            end)
+            local p, dist = Movement.nearest_place_point("a", { 0, 1, 0 })
+            assert.is_table(p, "found")
+            assert.is_true(dist <= 7.3 + Movement.NEAREST_FIT.FINE, "at " .. tostring(dist))
+        end)
+
+        it(
+            "AM9. a free region from 0.37in: the nearest point within the fine step; the same point each time",
+            function()
+                card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+                fit_where(function(d)
+                    return d >= 0.37
+                end)
+                local p1, d1 = Movement.nearest_place_point("a", { 0, 1, 0 })
+                local p2 = Movement.nearest_place_point("a", { 0, 1, 0 })
+                assert.is_true(d1 >= 0.37 - 1e-9 and d1 <= 0.37 + Movement.NEAREST_FIT.FINE, "at " .. tostring(d1))
+                assert.are.same(p1, p2)
+            end
+        )
+
         it("AM3. control: a pair that fits both ways swaps exactly", function()
             card_unit("caster", "player1", { -5, 1, -5 }, SCHOLAR)
             card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
@@ -454,6 +522,22 @@ describe(
             declare_charge()
             assert.is_nil(State.pending_decision, chat())
             assert.is_true(State.units.t.health < 12, "the charge was performed: " .. chat())
+        end)
+
+        it("H8. a granted charge is declared too: Blue is offered For Hate's Sake before it is performed", function()
+            charge_board()
+            local res
+            Actions._granted_charge("a", "t", { 4.4, 1, 0 }, function() end, function(r)
+                res = r
+            end)
+            local d = pending()
+            assert.are.equal("proactive_swift_window", d.type, chat())
+            assert.are.equal("charge_declared", d.context and d.context.step)
+            assert.are.equal("player2", d.player_key)
+            assert.are.same({ 0, 1, 0 }, State.units.a.position, "the charger has not moved")
+            assert.is_nil(res)
+            State.resolve_decision({})
+            assert.is_true(State.units.t.health < 12, "a pass: the granted charge is performed: " .. chat())
         end)
     end
 )
@@ -814,6 +898,74 @@ describe("S289 item 9 -- an attacker returned to hand before its damage: the dam
         assert.are.equal(12, State.units.d.health, chat())
         assert.is_true(said_line("was defeated before its attack's damage was dealt"), chat())
     end)
+
+    -- Ruling 9 x ruling 7: Devastate / Rend are part of the attack's damage, so a removed attacker deals them too.
+    local ROGARTH = "Rogarth, the Breaker" -- Devastate 2; POW 6/2
+    local function applies_on(tid)
+        local out = {}
+        local real = Combat.apply_damage
+        stub(Combat, "apply_damage", function(t, amount, ctx, done)
+            if t == tid then
+                out[#out + 1] = amount
+            end
+            return real(t, amount, ctx, done)
+        end)
+        return out
+    end
+
+    it("RM3. Rogarth removed (not defeated) in its crit's hit window: one damage of 6 + 2 + Devastate 2", function()
+        Combat._die_override = 20
+        card_unit("x", "player1", { 0, 1, 0 }, ROGARTH)
+        card_unit("d", "player2", { 1.6, 1, 0 }, "Armored Revenant")
+        activate("x")
+        Events.on("on_attack_hit_pre_damage", function(p)
+            if p.attacker_id == "x" then
+                State.units.x = nil
+            end
+        end, { source_id = "spec:s289:rm3" })
+        local applies = applies_on("d")
+        attack("x", "d")
+        assert.are.same({ 10 }, applies, chat())
+        assert.is_true(said_line("Devastate adds 2 damage to the attack"), chat())
+    end)
+
+    it("RM4. Anga Ravager removed in its second melee hit's window: the hit carries Rend 4 (4, then 8)", function()
+        card_unit("x", "player1", { 0, 1, 0 }, "Anga Ravager")
+        card_unit("d", "player2", { 1.6, 1, 0 }, "Armored Revenant", 20)
+        State.units.d.max_health = 20
+        activate("x")
+        State._decision_auto_resolver = function(pd)
+            if pd.type == "retaliation_offer" then
+                return { retaliate = false }
+            end
+            return nil
+        end
+        local applies = applies_on("d")
+        attack("x", "d")
+        Events.on("on_attack_hit_pre_damage", function(p)
+            if p.attacker_id == "x" then
+                State.units.x = nil
+            end
+        end, { source_id = "spec:s289:rm4" })
+        attack("x", "d")
+        assert.are.same({ 4, 8 }, applies, chat())
+    end)
+
+    it("RM5. control: Rogarth DEFEATED and removed in its hit window deals neither the crit nor Devastate", function()
+        Combat._die_override = 20
+        card_unit("x", "player1", { 0, 1, 0 }, ROGARTH)
+        card_unit("d", "player2", { 1.6, 1, 0 }, "Armored Revenant")
+        activate("x")
+        Events.on("on_attack_hit_pre_damage", function(p)
+            if p.attacker_id == "x" then
+                Combat._defeated_card.x = ROGARTH
+                State.units.x = nil
+            end
+        end, { source_id = "spec:s289:rm5" })
+        attack("x", "d")
+        assert.are.equal(12, State.units.d.health, chat())
+        assert.is_false(said_line("Devastate adds"), chat())
+    end)
 end)
 
 -- =====================================================================================================================
@@ -839,15 +991,13 @@ describe("S289 item 11 -- the activation-start step offers ALL the active player
         end
     end
 
-    it("SS1. the active seat is offered Somber Surrender before the activation-start triggers", function()
-        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+    local MUQ = "Muq'Tovor, Bodybreaker" -- Regeneration 3; HP 18
+
+    it("SS1. a unit with Regeneration: the active seat is offered Somber Surrender before Regeneration", function()
+        card_unit("a", "player1", { 0, 1, 0 }, MUQ, 10)
         card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
         card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
         State.players.player1.hand = { "Somber Surrender" }
-        local started = false
-        Events.on("on_activation_start", function()
-            started = true
-        end, { source_id = "spec:s289:ss" })
         start("a")
         local d = State.pending_decision
         assert.is_table(d, chat())
@@ -855,9 +1005,134 @@ describe("S289 item 11 -- the activation-start step offers ALL the active player
         assert.are.equal("activation_start", d.context.step)
         assert.are.equal("player1", d.player_key)
         assert.are.same({ "Somber Surrender" }, d.context.available_swifts)
-        assert.is_false(started, "before the activation-start triggers")
+        assert.are.equal(10, State.units.a.health, "before Regeneration")
         State.resolve_decision({})
-        assert.is_true(started)
+        assert.are.equal(13, State.units.a.health, "then Regeneration 3")
+    end)
+
+    it("SS3. no activation-start effect applies: no prompt (the swift stays castable from the menu)", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
+        card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
+        State.players.player1.hand = { "Somber Surrender" }
+        local done = start("a")
+        assert.is_nil(State.pending_decision, chat())
+        assert.is_true(done())
+        assert.is_true(Spells.can_play_spell("player1", "Somber Surrender").valid, "castable now")
+    end)
+
+    it("SS4. the agent's (remote) seat: no prompt without an effect, a prompt with Regeneration", function()
+        State.bot_players = { player1 = true }
+        State.remote_players = { player1 = true }
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("m", "player1", { 8, 1, 0 }, MUQ, 10)
+        card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
+        card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
+        State.players.player1.hand = { "Somber Surrender" }
+        local done = start("a")
+        assert.is_nil(State.pending_decision, chat())
+        assert.is_true(done())
+        Actions.end_activation()
+        State.current_activation = nil
+        start("m")
+        local d = State.pending_decision
+        assert.is_table(d, chat())
+        assert.are.equal("activation_start", d.context.step)
+        assert.are.equal("player1", d.player_key)
+    end)
+
+    it("SS5. another source's effect counts: an enemy's Noxious Fumes in range of the activating unit", function()
+        card_unit("a", "player1", { 0, 1, 0 }, RAIDER)
+        card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
+        card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
+        card_unit("f", "player2", { 2, 1, 0 }, RAIDER)
+        State.units.f.skills = { { name = "Noxious Fumes", level = 1 } }
+        EffectRegistry.register_unit_skills("f")
+        State.players.player1.hand = { "Somber Surrender" }
+        start("a")
+        local d = State.pending_decision
+        assert.is_table(d, chat())
+        assert.are.equal("activation_start", d.context.step)
+    end)
+
+    it("SS6. the enemy's Noxious Fumes out of range, and Dash (an inline flag): no prompt", function()
+        card_unit("a", "player1", { 0, 1, 0 }, "Rogarth, the Breaker")
+        card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
+        card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
+        State.units.e.skills = { { name = "Noxious Fumes", level = 1 } }
+        EffectRegistry.register_unit_skills("e")
+        State.players.player1.hand = { "Somber Surrender" }
+        local done = start("a")
+        assert.is_nil(State.pending_decision, chat())
+        assert.is_true(done())
+        assert.is_true(State.current_activation.dash_available, "fixture: Dash's flag went up")
+    end)
+
+    describe("reload at the activation-start offer", function()
+        local store
+        local function deep(v)
+            if type(v) ~= "table" then
+                return v
+            end
+            local out = {}
+            for k, x in pairs(v) do
+                out[k] = deep(x)
+            end
+            return out
+        end
+        before_each(function()
+            store = {}
+            local n = 0
+            stub(_G.JSON, "encode", function(v)
+                n = n + 1
+                store["S289RLJSON#" .. n] = deep(v)
+                return "S289RLJSON#" .. n
+            end)
+            stub(_G.JSON, "decode", function(s)
+                return deep(store[s])
+            end)
+        end)
+        local function reload()
+            local blob = onSave()
+            Flow._record = nil
+            Events.restore(PRISTINE_EVENTS)
+            EffectRegistry.reset()
+            State.init()
+            onLoad(blob)
+        end
+
+        it("RL1. a save and reload at the offer: Regeneration still resolves, exactly once", function()
+            -- the real action menu (the file stubs it)
+            for _, sv in ipairs(saved) do
+                if sv.tbl == Phases and sv.key == "_prompt_action" then
+                    Phases._prompt_action = sv.val
+                end
+            end
+            card_unit("a", "player1", { 0, 1, 0 }, MUQ, 10)
+            card_unit("b", "player1", { 4, 1, 0 }, RAIDER, 6)
+            card_unit("e", "player2", { 0, 1, 20 }, RAIDER)
+            State.players.player1.hand = { "Somber Surrender" }
+            start("a")
+            assert.are.equal("activation_start", State.pending_decision and State.pending_decision.context.step)
+            reload()
+            -- the offer is raised again (or the menu, once the triggers resolved): pass whatever offer is up
+            local guard = 0
+            while State.pending_decision and State.pending_decision.type == "proactive_swift_window" and guard < 3 do
+                guard = guard + 1
+                State.resolve_decision({})
+            end
+            assert.are.equal(13, State.units.a.health, "Regeneration 3 resolved once: " .. chat())
+            assert.are.equal("action_choose_action", State.pending_decision and State.pending_decision.type)
+            -- a second reload at the menu fires nothing again (and offers nothing again)
+            reload()
+            local offers = 0
+            while State.pending_decision and State.pending_decision.type == "proactive_swift_window" and offers < 3 do
+                offers = offers + 1
+                State.resolve_decision({})
+            end
+            assert.are.equal(0, offers, "no activation-start offer after the triggers fired")
+            assert.are.equal(13, State.units.a.health, "not twice")
+        end)
     end)
 
     it("SS2. scope: the other seat is still offered Brutal Outburst only", function()
@@ -869,4 +1144,190 @@ describe("S289 item 11 -- the activation-start step offers ALL the active player
         assert.is_nil(State.pending_decision, chat())
         assert.is_true(done())
     end)
+end)
+
+-- =====================================================================================================================
+-- Fix round 2: mechanisms of batch 2 whose mutation stayed green (review item 6)
+-- =====================================================================================================================
+describe("S289 fix round -- cover for the batch's mechanisms", function()
+    local ROGARTH = "Rogarth, the Breaker" -- Devastate 2; POW 6/2; HP 16
+    local GREED = "Tragedy of Greed"
+    local function applies_on(tid)
+        local out = {}
+        local real = Combat.apply_damage
+        stub(Combat, "apply_damage", function(t, amount, ctx, done)
+            if t == tid then
+                out[#out + 1] = amount
+            end
+            return real(t, amount, ctx, done)
+        end)
+        return out
+    end
+    local function no_retaliation()
+        State._decision_auto_resolver = function(pd)
+            if pd.type == "retaliation_offer" then
+                return { retaliate = false }
+            end
+            return nil
+        end
+    end
+
+    it("F-R5. Rend pays on a second MELEE hit only: a ranged hit after one melee hit carries no Rend", function()
+        -- a ranged unit with Feral Gauntlets (Rend 3): one melee hit, then a ranged hit on the same enemy
+        card_unit("x", "player1", { 0, 1, 0 }, "Akhenzan Shieldmage")
+        assert.is_true(
+            EffectRegistry.equip_attachment("x", "Feral Gauntlets") ~= false,
+            "fixture: Rend 3 from the item"
+        )
+        card_unit("d", "player2", { 1.6, 1, 0 }, MASHR, 20)
+        State.units.d.max_health = 20
+        activate("x")
+        no_retaliation()
+        local applies = applies_on("d")
+        attack("x", "d")
+        assert.are.equal(1, Actions.melee_hits_by("x", "d"), "fixture: one melee hit: " .. chat())
+        local res
+        Actions._resolve_free_attack("x", "d", "ranged", nil, function(r)
+            res = r
+        end)
+        assert.is_true(res and res.valid, "fixture: the ranged hit resolves: " .. tostring(res and res.reason))
+        assert.are.equal(2, #applies, chat())
+        assert.are.equal(applies[1], applies[2], "the ranged hit has no Rend: " .. chat())
+        assert.is_false(said_line("Rend adds"), chat())
+    end)
+
+    it("F-P3. Fang of the Damned's free attack carries Devastate: Rogarth's crit deals 6 + 2 + 2 in one", function()
+        Combat._die_override = 20
+        card_unit("x", "player1", { 0, 1, 0 }, ROGARTH)
+        card_unit("d", "player2", { 1.6, 1, 0 }, "Armored Revenant", 20)
+        State.units.d.max_health = 20
+        assert.is_true(EffectRegistry.equip_attachment("x", "Fang of the Damned") ~= false, "fixture: Fang equipped")
+        activate("x")
+        no_retaliation()
+        local applies = applies_on("d")
+        local res
+        Actions.use_fang("x", "d", "melee", function(r)
+            res = r
+        end)
+        assert.is_true(res and res.valid, chat())
+        assert.are.same({ 10 }, applies, chat())
+        assert.is_true(said_line("Devastate adds 2 damage to the attack"), chat())
+    end)
+
+    -- Blue's Mashr "wa" (active) beside Red's Tragedy of Greed "sp" (2 health). Red holds Last Wail. The probe fires
+    -- the damage window directly while the Spirit's Last Wail action is offered, and again after it ended.
+    local function probe_amount(target, amount, retaliation)
+        local payload = {
+            target_id = target,
+            amount = amount,
+            source_context = retaliation and { retaliation = true } or { source = "spell" },
+        }
+        Events.fire("on_damage_about_to_be_dealt", payload)
+        return payload.amount
+    end
+
+    it("F-L2/L3. the Last Wail floor meets retaliation damage only, and is gone once the action ends", function()
+        Legacies.register("player1", "Last Wail")
+        card_unit("wa", "player2", { 0, 1, 0 }, MASHR)
+        card_unit("sp", "player1", { 1.6, 1, 0 }, GREED, 2)
+        activate("wa")
+        local during_ret, during_other
+        State._decision_auto_resolver = function(d)
+            if d.type == "last_wail" then
+                return { last_wail = true }
+            end
+            if d.type == "action_granted_ap_choose" then
+                during_ret = probe_amount("sp", 5, true)
+                during_other = probe_amount("sp", 5, false)
+                return { skip = true }
+            end
+            return nil
+        end
+        Actions.perform_attack("wa", "sp", "melee", function() end)
+        assert.are.equal(0, during_ret, "the floor: retaliation damage stops at 1 health: " .. chat())
+        assert.are.equal(5, during_other, "L2: another damage is not floored")
+        assert.is_nil(State.units.sp, "fixture: the Spirit was removed after its action: " .. chat())
+        -- a new unit under the same id (ids are reused): no floor left behind
+        card_unit("sp", "player1", { 1.6, 1, 0 }, GREED, 2)
+        assert.are.equal(5, probe_amount("sp", 5, true), "L3: the floor was removed when the action ended")
+    end)
+
+    it("F-W4. a redirect back onto a unit the attack already named opens no further window (no loop)", function()
+        card_unit("A", "player1", { 0, 1, 0 }, "Akhenzan Shieldmage")
+        card_unit("D", "player2", { 5, 1, 0 }, RAIDER)
+        card_unit("C", "player1", { 5, 1, 4 }, RAIDER)
+        local opened = {}
+        stub(Actions, "open_attack_window", function(_w, ctx, cb)
+            opened[#opened + 1] = ctx.target_id
+            if #opened < 6 then
+                ctx.new_target_id = (ctx.target_id == "C") and "D" or "C"
+            end
+            if cb then
+                cb()
+            end
+        end)
+        local final
+        Actions.follow_redirects(
+            { attacker_id = "A", target_id = "D", attack_type = "ranged", new_target_id = "C" },
+            true,
+            function(t)
+                final = t
+            end
+        )
+        assert.are.same({ "C" }, opened)
+        assert.are.equal("D", final)
+    end)
+
+    it("F-W5. the synchronous path opens the redirected declaration's window too", function()
+        card_unit("A", "player1", { 0, 1, 0 }, "Akhenzan Shieldmage")
+        card_unit("D", "player2", { 5, 1, 0 }, RAIDER)
+        card_unit("C", "player1", { 5, 1, 4 }, RAIDER)
+        card_unit("E", "player2", { 8, 1, 4 }, RAIDER)
+        local opened = {}
+        stub(Actions, "open_attack_window", function(_w, ctx, cb)
+            opened[#opened + 1] = ctx.target_id
+            assert.is_true(ctx.redirected)
+            if ctx.target_id == "C" then
+                ctx.new_target_id = "E"
+            end
+            if cb then
+                cb()
+            end
+        end)
+        local final
+        Actions.follow_redirects(
+            { attacker_id = "A", target_id = "D", attack_type = "ranged", new_target_id = "C" },
+            false,
+            function(t)
+                final = t
+            end
+        )
+        assert.are.same({ "C", "E" }, opened)
+        assert.are.equal("E", final)
+    end)
+end)
+
+-- =====================================================================================================================
+-- Fix round 2: the in-TTS harness scenarios the batch touched still pass (review item 1), run headless here
+-- =====================================================================================================================
+describe("S289 fix round -- the in-TTS harness scenarios the batch touched", function()
+    for _, name in ipairs({
+        "s66.devastate_vs_counterattack",
+        "bonus_damage.persist",
+        "splash.persist",
+    }) do
+        it("TH " .. name, function()
+            require("test_harness")
+            local res = TestRunner.run(name)
+            local row = res and res.results and res.results[1] or {}
+            local bad = {}
+            for _, a in ipairs(row.assertions or {}) do
+                if not a.passed then
+                    bad[#bad + 1] = tostring(a.label)
+                end
+            end
+            assert.is_nil(row.error, tostring(row.error))
+            assert.is_true(row.passed == true, name .. " failed: " .. table.concat(bad, "; "))
+        end)
+    end
 end)

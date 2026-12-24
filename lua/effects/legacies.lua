@@ -8283,8 +8283,9 @@ Legacies._handlers["Last Wail"] = Legacies._register_last_wail
 -- this file replaced CARD_DB's at load; since S288 the data itself carries the
 -- erratum (lua/cards.lua is generated from it), so nothing is replaced here and
 -- the constant only names the text (spec/s121_july_rules_spec.lua).
+-- (December 2026 card text, as printed: "2AP"; the stored text follows it, s288)
 Legacies.ENTRAP_THE_MIND_ERRATUM_TEXT = "Choose a non-Seeker enemy to control. You may have that unit use up to "
-    .. "2 AP to perform actions or use its abilities as if it were its own activation and it is an ally while "
+    .. "2AP to perform actions or use its abilities as if it were its own activation and it is an ally while "
     .. "using its actions and abilities. Then, return that unit to its owner's control."
 
 -- 23. Entrap the Mind (errata text above). Channel spell; resolver dispatched
@@ -8900,8 +8901,9 @@ function Legacies._register_stones_dominance(player_key)
     -- Events.on does not dedupe by source_id: a second registration (a reload
     -- path, a re-register) replaces the first.
     Events.off(sid)
-    -- Priority 4: after the attack's own priority-3 triggers, so Rend's extra
-    -- damage (a priority-3 continuation) is booked before the count is read.
+    -- Priority 4: after the attack's own priority-3 triggers, so their damage is
+    -- booked before the count is read (S289: Rend's extra damage is inside the
+    -- attack's own apply, Templates.attack_riders, booked with it).
     Events.on("on_attack_outcome", function(data)
         if type(data) ~= "table" then
             return

@@ -935,7 +935,13 @@ function Flow.reenter_from_state(record)
         if act then
             local au = State.units[act.unit_id]
             local owner = (au and au.owner) or State.active_player
-            if act.free_melee_attack then
+            if act.start_triggers_pending and au and Actions and Actions._activation_start_step then
+                -- S289 fix round: saved at the activation-start offer, before the activation-start triggers fired:
+                -- the step again (the offer, then the triggers, once), then the activation goes on.
+                Actions._activation_start_step(act.unit_id, function()
+                    _resume_activation(owner)
+                end)
+            elseif act.free_melee_attack then
                 -- R5: whatever the record (a B prompt lost mid-attack, none at
                 -- all). The flag is written only for the active unit
                 -- (templates.lua), and left to the menu it would be granted by
