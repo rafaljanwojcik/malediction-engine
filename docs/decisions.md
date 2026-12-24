@@ -2669,11 +2669,26 @@ finishes; "Does that mean I can then place it at the bottom of the deck afterwar
   nothing left to place ...").
 - When the revealed card is not drawn (not a spell: +2 echo, it stays on top), the player still places that card top
   or bottom, as before (the FAQ's follow-up).
-- The same reading for Death's Whisper (In'Gor and Epitaph Librarian: "look at the top card of your deck. You may
-  place it on the bottom of your deck."), the same "place it" wording.
-- Not changed (worded otherwise): Molech's Augury ("reveal the top card of your deck. If it is a spell, draw that card.
-  Otherwise, you may place it on top of the deck or discard it."), Chaotic Impulse ("reveal the top card ... If it is a
-  spell, you may play it. Otherwise, discard it."), and the spells that look at several cards (Rewrite Destiny,
-  Hunter's Sense, Choice of Brutality, Whispers from the Epitaph): after Ark's Vision draws, these still act on the
-  new top card. Whether they should is a question for the owner.
+- Open for the owner: Death's Whisper (In'Gor and Epitaph Librarian: "look at the top card of your deck. You may place
+  it on the bottom of your deck."). The ruling named Warding Insight only, and the FAQ's ARK OF LAMENTATION entries
+  (July p16 and December) say only this: "Do you reveal cards for Ark's Vision before or after you finish resolving the
+  effect that triggered it? A: Before." (December: "Does Ark's Vision resolve before the effect that triggered it has
+  finished resolving?? A: Yes."); "Follow-up question: Does that mean I can then place it at the bottom of the deck
+  afterward? A: Yes."; "If a spell I play prevents/cancels/redirects damage from an attack, do I look at the top card of
+  my deck because of the Warding Insight ability? A: Yes."; "Can I reveal a card from the top of my deck that had
+  already been previously revealed? A: Yes." None names Death's Whisper. So the engine keeps its behaviour before this
+  ruling: after Ark's Vision draws the card looked at, Death's Whisper shows the new top card. Whether it should stop
+  there, as Warding Insight now does, is a question for the owner.
+- Open for the owner: a Warding Insight prompt held in the queue re-reads the top card when it comes back (the
+  `revalidate` of an entry raised over and re-shown: s286 W5). After a reveal that was not drawn, a top card changed
+  meanwhile is the card then offered, not the card looked at. Unchanged; whether it should is a question for the owner.
+- Not changed: Molech's Augury ("reveal the top card of your deck. If it is a spell, draw that card. Otherwise, you may
+  place it on top of the deck or discard it.") and Chaotic Impulse ("reveal the top card ... If it is a spell, you may
+  play it. Otherwise, discard it."): after Ark's Vision draws, they go on to the new top card. Whether they should is a
+  question for the owner.
+- Not changed either, and already stopping: the spells that look at several cards (Rewrite Destiny, Hunter's Sense,
+  Choice of Brutality, Whispers from the Epitaph) never act on the new top card after Ark's Vision draws. They act on
+  the looked-at cards that are left, and stop when the one card looked at was the one drawn
+  (`Spells._rewrite_destiny_after_look`, `Spells._hunters_sense_after_look`, `Spells._choice_of_brutality_after_look`
+  in `lua/effects/spells.lua`; Whispers from the Epitaph's look in `lua/effects/jonru_spells.lua`).
 - `lua/effects/legacies.lua` (`Legacies._look_drawn_by_arks_vision`), `spec/s286_warding_insight_after_arks_vision_spec.lua`.

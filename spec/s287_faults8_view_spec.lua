@@ -528,10 +528,9 @@ describe("S287 items 1 and 15: terrain words and Spell Recall's row", function()
             local rp = AV.reach_point("m", "e")
             assert.is_string(rp.error, AV.json(rp))
             assert.truthy(rp.error:find("overlaps the short block @(", 1, true), rp.error)
-            assert.truthy(
-                rp.error:find("of Astarian Pathways (only its tall and short blocks are obstacles", 1, true),
-                rp.error
-            )
+            -- (fix round, amended on purpose: each of these pieces' block is its whole footprint, so no "not the
+            -- whole piece" tail)
+            assert.is_nil(rp.error:find("not the whole piece", 1, true), rp.error)
             assert.truthy(
                 rp.error:find("the nearest legal point toward " .. AV.code("e") .. " within this move", 1, true),
                 rp.error

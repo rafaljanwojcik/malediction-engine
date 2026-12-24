@@ -742,11 +742,10 @@ describe("S135 W -- every look emitter WAITS for the reveal, then re-peeks the r
         assert.is_false(finished)
         State.resolve_decision({ card_name = "1" })
         assert.are.same({ WARD }, State.players.player1.hand)
-        -- owner ruling 2026-12-23 (spec/s286_warding_insight_after_arks_vision_spec.lua): the card looked at was
-        -- drawn, so "place it" has nothing to place: no second look at PRIEST (amended on purpose: this used to show
-        -- the new top)
-        assert.is_nil(State.pending_decision, "no deaths_whisper prompt for the next card")
-        assert.are.same({ PRIEST, "C3" }, State.players.player1.deck)
+        assert.are.equal("deaths_whisper", pending_type(), "the emitter continued after the answer")
+        assert.are.equal(PRIEST, State.pending_decision.context.card, "and shows the REAL new top")
+        assert.is_false(finished)
+        State.resolve_decision({ place = "top" })
         assert.is_true(finished)
     end)
 

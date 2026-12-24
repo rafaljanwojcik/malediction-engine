@@ -9,9 +9,10 @@
 --
 --   Ruling: when Ark's Vision DRAWS the card looked at, Warding Insight stops there ("place it" is the card looked
 --   at, now in hand): no second look at the next card, the deck order untouched, a log line says why. A revealed card
---   that is NOT drawn (not a spell) is still placed top or bottom as before. Death's Whisper ("look at the top card of
---   your deck. You may place it on the bottom of your deck.") has the same "place it" wording and reads the same.
---   Molech's Augury and Chaotic Impulse (reveal, then draw / play / discard) are worded otherwise: unchanged.
+--   that is NOT drawn (not a spell) is still placed top or bottom as before. The ruling names Warding Insight only:
+--   Death's Whisper ("look at the top card of your deck. You may place it on the bottom of your deck.") keeps its
+--   behaviour (it shows the new top card after a draw; an open question for the owner, docs/decisions.md), and so do
+--   Molech's Augury and Chaotic Impulse (reveal, then draw / play / discard).
 
 require("config")
 require("cards")
@@ -268,7 +269,7 @@ describe("S286 Warding Insight after Ark's Vision", function()
     )
 end)
 
-describe("S286 Death's Whisper (the same 'place it' wording)", function()
+describe("S286 Death's Whisper: not part of the ruling, unchanged (open for the owner)", function()
     local function unit(id, owner, pos, skills)
         State.add_test_unit({ unit_id = id, owner = owner, card_name = RAIDER, position = pos, skills = skills or {} })
     end
@@ -282,7 +283,7 @@ describe("S286 Death's Whisper (the same 'place it' wording)", function()
         Events.fire_async("on_unit_defeated", { unit_id = "dead", owner = "player2", card_name = RAIDER }, done)
     end
 
-    it("D1. drawn: no deaths_whisper prompt, the deck order untouched, a log line", function()
+    it("D1. drawn: as before this ruling, the deaths_whisper prompt shows the new top card", function()
         deck({ WARD, PRIEST, "C3" })
         local finished = false
         defeat(function()
@@ -291,10 +292,13 @@ describe("S286 Death's Whisper (the same 'place it' wording)", function()
         assert.are.equal("arks_vision", pending_type())
         State.resolve_decision({ card_name = "1" })
         assert.are.same({ WARD }, State.players.player1.hand)
-        assert.is_nil(State.pending_decision)
+        assert.are.equal("deaths_whisper", pending_type(), "Death's Whisper still goes on to the next card")
+        assert.are.equal(PRIEST, State.pending_decision.context.card, "the new top card")
+        assert.is_false(finished)
+        assert.is_false(said_has("Ark's Vision drew"), table.concat(said, " | "))
+        State.resolve_decision({ place = "top" })
         assert.are.same({ PRIEST, "C3" }, State.players.player1.deck)
         assert.is_true(finished)
-        assert.is_true(said_has("[Death's Whisper] Ark's Vision drew"), table.concat(said, " | "))
     end)
 
     it("D2. not drawn: the revealed card is offered as before", function()
@@ -308,6 +312,31 @@ describe("S286 Death's Whisper (the same 'place it' wording)", function()
         assert.are.equal(PRIEST, State.pending_decision.context.card)
         State.resolve_decision({ place = "top" })
         assert.is_true(finished)
+    end)
+end)
+
+describe("S286 the gate itself: only the card looked at, drawn from the top", function()
+    -- (review G2 / G3) every caller today looks at one card, so Ark's Vision's index is 1 and its name the card
+    -- looked at whenever it draws (Legacies._arks_vision_offer takes the card only from the looked-at position); the
+    -- gate's own terms are pinned here
+    it("G1. a draw of the card looked at, from the top: the effect stops", function()
+        local av = { arks_vision = { index = 1, name = WARD, drawn = true } }
+        assert.is_true(Legacies._look_drawn_by_arks_vision("Warding Insight", "player1", WARD, av))
+    end)
+
+    it("G2. a draw from another position (index 2) is not the card looked at", function()
+        local av = { arks_vision = { index = 2, name = WARD, drawn = true } }
+        assert.is_false(Legacies._look_drawn_by_arks_vision("Warding Insight", "player1", WARD, av))
+    end)
+
+    it("G3. a draw of another card is not the card looked at", function()
+        local av = { arks_vision = { index = 1, name = PRIEST, drawn = true } }
+        assert.is_false(Legacies._look_drawn_by_arks_vision("Warding Insight", "player1", WARD, av))
+    end)
+
+    it("G4. a reveal that is not drawn does not stop it", function()
+        local av = { arks_vision = { index = 1, name = PRIEST, drawn = false } }
+        assert.is_false(Legacies._look_drawn_by_arks_vision("Warding Insight", "player1", PRIEST, av))
     end)
 end)
 

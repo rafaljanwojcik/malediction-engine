@@ -150,43 +150,41 @@ def lua_ap_costs(path: Path | None = None) -> dict:
 
 AP_COSTS = lua_ap_costs()
 _QUIET_ONLY: dict | None = None
-LUA_SPELL_ENTRY = re.compile(r'^(?:    |Spells\.DEFINITIONS)\[\s*"([^"]+)"\s*\]\s*=\s*\{')
+# fix round (review of item 9: a regex over lua/effects/*.lua missed the three swifts defined as
+# `Spells.DEFINITIONS[JonruSpells.X] = {`): the list is the Lua side's own table, pinned against the engine
+
+
+def lua_quiet_swifts(path: Path | None = None) -> set[str] | None:
+    """The card names of lua/agent_view.lua's AB.QUIET_SWIFTS table (the swifts SpellsSwift.is_reaction_only calls
+    false: no timing.window, or a proactive one; spec/s291_faults9_review_spec.lua compares the table with the
+    engine), read as lua_hand_gated reads AB.HAND_GATED; None when the file or the table is not there."""
+    try:
+        src = (path or LUA_VIEW).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    names: set[str] = set()
+    lines = src.splitlines()
+    for i, ln in enumerate(lines):
+        if not re.match(r"^\s*AB\.QUIET_SWIFTS\s*=\s*\{", ln):
+            continue
+        for body in lines[i + 1 :]:
+            code = body.split("--", 1)[0]
+            names.update(re.findall(r'\[\s*"([^"]+)"\s*\]\s*=\s*true\b', code))
+            if "}" in code:
+                break
+    return names or None
 
 
 def quiet_only_swift(name: str) -> str | None:
-    """Faults of runs 10-11 (item 9): the card's engine name when the engine's own definition (Spells.DEFINITIONS in
-    lua/effects/*.lua) makes it a swift with no reaction window: no `timing`, or `timing.window = "any_time"`. Such a
-    swift is never offered inside an attack's reaction window (spells_swift.lua offers a window only the cards whose
-    timing.window is that window's), only at quiet points. None when it has a window, is no swift, or is not found
-    (then nothing is judged). `name` in any case."""
+    """Faults of runs 10-11 (item 9): the card's engine name when the engine makes it a swift with no reaction window
+    (lua/agent_view.lua AB.QUIET_SWIFTS, pinned against SpellsSwift.is_reaction_only). Such a swift is never offered
+    inside an attack's reaction window (spells_swift.lua offers a window only the cards whose timing.window is that
+    window's), only at quiet points. None when it has a window, is no swift, or the table is not found (then nothing
+    is judged). `name` in any case."""
     global _QUIET_ONLY
     if _QUIET_ONLY is None:
-        _QUIET_ONLY = {}
-        for path in sorted((ROOT / "lua" / "effects").glob("*.lua")):
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except OSError:
-                continue
-            for i, ln in enumerate(lines):
-                m = LUA_SPELL_ENTRY.match(ln)
-                if not m:
-                    continue
-                depth, n = 0, 0
-                for b in lines[i:]:
-                    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', b.split("--", 1)[0])
-                    n += 1
-                    depth += code.count("{") - code.count("}")
-                    if depth <= 0:
-                        break
-                text = "\n".join(x.split("--", 1)[0] for x in lines[i : i + n])
-                st = re.search(r'\bspell_type\s*=\s*"(\w+)"', text)
-                if not st or st.group(1) != "swift":
-                    continue
-                win = re.search(r'\btiming\s*=\s*\{\s*window\s*=\s*"(\w+)"', text)
-                quiet = re.search(r"\btiming\s*=", text) is None or bool(win and win.group(1) == "any_time")
-                _QUIET_ONLY.setdefault(m.group(1).lower(), (m.group(1), quiet))
-    hit = _QUIET_ONLY.get(str(name or "").strip().lower())
-    return hit[0] if hit and hit[1] else None
+        _QUIET_ONLY = {n.lower(): n for n in lua_quiet_swifts() or ()}
+    return _QUIET_ONLY.get(str(name or "").strip().lower())
 
 
 # the Lua table is the source; the constant keeps the filter working where the Lua file is not beside this one (a
@@ -2875,6 +2873,8 @@ class Core:
         self.sizes: dict = {"full": [], "update": [], "act": []}
         self.events: list[str] = []
         self.events_all: list = []  # faults of runs 10-11 (5a): the last shown EVENTS block whole ('state events')
+        # faults of runs 10-11 (5a): every card of this seat's units seen this game (an event names a unit by card)
+        self.own_cards_seen: set = set()
         self.over: dict | None = None
         self.link_epoch: int | None = None  # the mod adapter's hello counter at the last decision (None: console)
         self.reconnect_note = False  # the next view says the game reconnected
@@ -4781,7 +4781,7 @@ class Core:
         # the last view's units (round 10: a reaction's outcome is read from them)
         self.units_now = {u["id"]: u for u in v.get("units") or [] if u.get("id")}
         # faults of runs 10-11 (5a): every card of this seat's units seen this game (an event names a unit by card)
-        self.__dict__.setdefault("own_cards_seen", set()).update(
+        self.own_cards_seen.update(
             str(u.get("card")) for u in self.units_now.values() if u.get("mine") and u.get("card")
         )
         self._dmg_seen = {}  # Griza run 4 (item 5): the damage seen since this view (Core._rolled_damage)
@@ -6861,33 +6861,47 @@ class Core:
         )
 
     EVENT_CAP = 25
-    # faults of runs 10-11 (5a, 13): the lines kept first when a reply's events are more than EVENT_CAP
-    KEY_EVENT = re.compile(
-        r"\b[Mm]\d+\b|\bdefeat|\bremoved\b|\bclaim|\brelic\b|\bmastery\b|\bLast Wail\b|\bhusk_\d", re.I
+    # faults of runs 10-11 (5a, 13) and its fix round (review: every key line was kept, so 70 lines, 60 of them naming
+    # M1, showed 61): past EVENT_CAP lines, the lines kept first, by rank (Core._event_rank)
+    KEY_EVENT = re.compile(r"\bdefeat|\bremoved\b|\bclaim|\brelic\b|\bmastery\b|\bLast Wail\b|\bhusk_\d", re.I)
+    OWN_UNIT = re.compile(r"\b[Mm]\d+\b")
+    EVENT_RANKS = (
+        "defeats, claims, relics and mastery",
+        "your bridge notes '(...)'",
+        "your units' and your own lines",
+        "the others",
     )
 
-    def _key_event(self, s: str) -> bool:
-        """Faults of runs 10-11 (5a, 13): an event line about this seat's own units (by id, or by card in a roll or
-        cast line), a defeat, a claim, a relic or a mastery change, or this seat's own action. An enemy answer line
-        ("[OPP] ...") only for a claim, a relic or a defeat (its attack and move lines repeat the roll lines)."""
+    def _event_rank(self, s: str) -> int:
+        """Faults of runs 10-11 (5a, 13) and its fix round: the rank of an event line when they are cut (0 kept first):
+        0 a defeat, a claim, a relic or a mastery change (an enemy answer line "[OPP] ..." only for those: its attack
+        and move lines repeat the roll lines); 1 this seat's own bridge note "(...)" ("(place at 3,4)", "(move to reach
+        ...: ... AP)"); 2 a line about this seat's own units (by id, or by card in a roll or cast line) or this seat's
+        own action; 3 any other."""
         if s.startswith("[OPP]"):
-            return bool(re.search(r"\b(?:claim|relic|defeat)", s, re.I))
+            return 0 if re.search(r"\b(?:claim|relic|defeat)", s, re.I) else 3
+        if s.startswith("("):
+            return 1
         if self.KEY_EVENT.search(s):
-            return True
+            return 0
+        if self.OWN_UNIT.search(s):
+            return 2
         if self.seat in SEAT_WORDS and re.match(rf"^(?:\[\w+\] )?{SEAT_WORDS[self.seat][0]}\b", s):
-            return True
-        return any(
+            return 2
+        if any(
             f"vs {c} " in s or f"vs {c}." in s or f" on {c}." in s or f"free-hits {c} " in s
-            for c in self.__dict__.get("own_cards_seen") or ()
-        )
+            for c in self.own_cards_seen
+        ):
+            return 2
+        return 3
 
     def _event_lines(self, d: dict | None = None) -> list:
         """The events of this reply; a bridge fact line "(...)" said twice in one reply is said once (round 16,
         review13b F16: "(place at ...)" twice, the place check and the step both made it). Faults of runs 10-11 (5a,
-        13: the last 25 only, the answered attack's roll and two defeats cut with no mark): past EVENT_CAP lines, the
-        key lines (Core._key_event) are all kept and the other lines fill up to the cap from the latest; what is left
-        out is counted on a first line, and 'state events' lists them all (Core.events_all). `d`: the decision shown
-        below, for the terrain skip line (A3)."""
+        13: the last 25 only, the answered attack's roll and two defeats cut with no mark) and its fix round (the cap
+        was no cap: every key line was kept): past EVENT_CAP lines, EVENT_CAP are kept, by rank (Core._event_rank) and
+        within a rank the latest first, shown in their order; what is left out is counted on a first line, and 'state
+        events' lists them all (Core.events_all). `d`: the decision shown below, for the terrain skip line (A3)."""
         out, seen = [], set()
         for e in self.events:
             s = str(e)
@@ -6898,14 +6912,18 @@ class Core:
         self.events_all = list(out)
         if len(out) <= self.EVENT_CAP:
             return out
-        key = [i for i, e in enumerate(out) if self._key_event(str(e))]
-        room = max(0, self.EVENT_CAP - len(key))
-        rest = [i for i, e in enumerate(out) if i not in set(key)]
-        keep = set(key) | set(rest[len(rest) - room :] if room else [])
+        ranks = [self._event_rank(str(e)) for e in out]
+        keep: set = set()
+        for rank in range(len(self.EVENT_RANKS)):
+            for i in range(len(out) - 1, -1, -1):
+                if len(keep) >= self.EVENT_CAP:
+                    break
+                if ranks[i] == rank:
+                    keep.add(i)
         cut = len(out) - len(keep)
         return [
-            f"({cut} of these {len(out)} event lines not shown (the enemy's answer lines first; your units', the "
-            "defeats', claims' and mastery lines are all kept): 'state events' lists them all)"
+            f"({cut} of these {len(out)} event lines not shown ({len(keep)} kept, chosen in this order, the latest "
+            f"first within each: {'; '.join(self.EVENT_RANKS)}): 'state events' lists them all)"
         ] + [e for i, e in enumerate(out) if i in keep]
 
     SKIP_ASK = "answer 'skip terrain' to confirm, or place a piece to continue"
