@@ -29,10 +29,71 @@ from pathlib import Path
 from adapter import SAFE_STR, BadValue, ConsoleAdapter, GameAdapter
 
 SEATS = ("player1", "player2")
+# `serve --two-seats --game-plan-seat / --lessons-seat` (docs/dev/agent_game_plan.md, "Per-seat switches")
+SEAT_CHOICES = ("p1", "p2", "both", "none")
+_SEATS_OF = {"p1": ("player1",), "p2": ("player2",), "both": SEATS, "none": ()}
 
 
 def other(seat: str) -> str:
     return "player2" if seat == "player1" else "player1"
+
+
+def seat_switches(
+    two: bool,
+    game_plan: bool = False,
+    lessons: bool = False,
+    plan_seat: str | None = None,
+    lessons_seat: str | None = None,
+) -> dict | None:
+    """Per-seat game plan / lessons switches of a two-agent host: None when neither --game-plan-seat nor
+    --lessons-seat is given (the host-wide switches, as before); else {seat: {"game_plan": bool, "lessons": bool}}.
+    --game-plan-seat defaults to both with --game-plan, else none; --lessons-seat defaults to the plan's seats with
+    --lessons, else none. Lessons go only to a seat with the game plan. Raises ValueError with a plain message."""
+    if plan_seat is None and lessons_seat is None:
+        return None
+    if not two:
+        raise ValueError("--game-plan-seat and --lessons-seat are for a two-agent game: add --two-seats")
+    for opt, v in (("--game-plan-seat", plan_seat), ("--lessons-seat", lessons_seat)):
+        if v is not None and v not in SEAT_CHOICES:
+            raise ValueError(f"{opt} takes one of {', '.join(SEAT_CHOICES)}, not {v!r}")
+    plan = set(_SEATS_OF[plan_seat if plan_seat is not None else ("both" if game_plan else "none")])
+    if lessons_seat is None:
+        less = set(plan) if lessons else set()
+    else:
+        less = set(_SEATS_OF[lessons_seat])
+        bare = sorted(less - plan)
+        if bare:
+            raise ValueError(
+                f"--lessons-seat {lessons_seat}: {' and '.join(bare)} {'has' if len(bare) == 1 else 'have'} no game "
+                f"plan (--game-plan-seat {plan_seat if plan_seat is not None else ('both' if game_plan else 'none')}); "
+                "lessons go only to a seat with the game plan"
+            )
+    return {s: {"game_plan": s in plan, "lessons": s in less} for s in SEATS}
+
+
+def switches_line(switches: dict) -> str:
+    """The host's line on which seat has what (its console log): 'seat switches: player1 game plan + lessons,
+    player2 none'."""
+
+    def one(s: str) -> str:
+        on = [n for n, k in (("game plan", "game_plan"), ("lessons", "lessons")) if switches[s].get(k)]
+        return f"{s} {' + '.join(on) if on else 'none'}"
+
+    return "seat switches: " + ", ".join(one(s) for s in SEATS)
+
+
+def apply_seat_switches(game: TwoSeatGame, sessions: dict, switches: dict) -> None:
+    """Gives each seat's Core its own switches (before any call) and records them: the first row of each seat's
+    trail (kind `seat_switches`) and each seat's summary file (TwoSeatGame.leave). Nothing a seat reads changes."""
+    import core as C
+
+    game.seat_switches = {s: dict(switches[s]) for s in SEATS}
+    for s in SEATS:
+        sess = sessions[s]
+        sess.core.set_seat_switches(switches[s]["game_plan"], switches[s]["lessons"])
+        # the handbook's switches once the seat has stopped or conceded (its Core is gone: session.py `handbook`)
+        sess.seat_kw = C.seat_handbook_kw(sess.core)
+        sess._trail("seat_switches", {"seat_switches": game.seat_switches}, "")
 
 
 def result_line(over: dict | None) -> str:
@@ -91,6 +152,9 @@ class TwoSeatGame:
         self.over: dict | None = None  # the game-over record a seat's summary carried (result_line)
         self.stopped = False
         self._dog: threading.Thread | None = None
+        # per-seat game plan / lessons switches (apply_seat_switches), written into each seat's summary file; None:
+        # the host-wide switches, and the file as before
+        self.seat_switches: dict | None = None
 
     # ------------------------------------------------------------------ the console
     def start(self) -> None:
@@ -202,6 +266,9 @@ class TwoSeatGame:
     def leave(self, seat: str, summary: dict | None = None) -> None:
         """A seat is done (stop / concede): its summary is written; the console stops once both seats have left."""
         if summary is not None:
+            if self.seat_switches is not None:
+                # the record only (the seat's reply was sent before): which seat had the game plan and the lessons
+                summary = {**summary, "seat_switches": self.seat_switches}
             try:
                 with open(Path(self.dir) / f"summary_{seat}.json", "w", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(summary, ensure_ascii=False, indent=1) + "\n")

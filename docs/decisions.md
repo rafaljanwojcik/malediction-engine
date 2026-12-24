@@ -1822,6 +1822,14 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
 ## Design calls
 
 At the table:
+- **An agent game opens with the agent's planning step** (2026-12-23). Owner: "The terrain placement prompt should not
+  show up if we're waiting for the agent to write the plan, it should go into agent planning its move immediately.
+  It should also say above a general 'Agent is preparing its game plan, please wait' or something like that, during
+  entire planning phase." With the connector's game plan on, Start the Game raises one decision of the agent's seat
+  (`agent_plan`) before the terrain-order roll; the prompt bar reads "Blue (Agent) is preparing its game plan, please
+  wait" over the narration line. It ends when the plan is stored, on `plan skip`, or on Switch to Normal (the 90 s
+  popup); a connector without the plan, or an older one, starts the game as before. A reload drops the step (Start
+  the Game again raises it only once paired again). `docs/dev/agent_bridge.md` "The planning step".
 - **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
   or ability that granted it stays used (discarded, echo paid). A move that something answered (a free hit, an
   Overwatch, a Hazardous tick, a later action) stays final, as for the basic move; a granted move the engine refused

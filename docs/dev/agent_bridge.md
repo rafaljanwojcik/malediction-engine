@@ -3911,7 +3911,7 @@ recorded positions, terrain left out; the header says what else differs) and
 While the Hard opponent decides, the thinking line on the table says what it is doing, in place of the plain
 "Blue (Agent) is thinking... 0:12": for example "Blue (Agent) is weighing an attack... 0:12".
 
-**The planning step** at the start of a game reads, in the order measured on 8 recorded games: "is checking its notes
+**Planning** at the start of a game (in a TTS game with the plan on: under the planning step's heading, below) reads, in the order measured on 8 recorded games: "is checking its notes
 from earlier games" (`lessons`, about 5 to 7 s in; true also when the matchup has no notes yet), "is studying both decks" (`plan material`, about 7 to 10 s in,
 shown at least 2 s), then "is writing its game plan" from the moment the material is read until the plan is stored
 (all three `plan write` calls come together, about 20 to 26 s in), then one chat line "Blue (Agent) has its game
@@ -3993,3 +3993,88 @@ What the agent's view says differently (`lua/agent_view.lua`; rulings in `docs/d
 - **Trample Through**: the "NO legal point ... passes over" note names the resolver's swept-base test (a unit counts
   when the shifting base crosses any part of its base), no longer a 0.5" line (batch 1, FAQ p32).
 
+### The planning step (2026-12-23)
+
+Owner, 2026-12-23: "The terrain placement prompt should not show up if we're waiting for the agent to write the
+plan, it should go into agent planning its move immediately. It should also say above a general 'Agent is preparing
+its game plan, please wait' or something like that, during entire planning phase."
+
+With the connector's game plan on, the agent plans in a step of its own at the start of the game, before anyone's
+first prompt. Until it ends the human has nothing to answer.
+
+- **When.** After Start the Game (`setup_ready`), when both decks are loaded: `Phases.start_game` asks
+  `AgentLink.begin_planning` just before it enters placement (the terrain-order roll). The step is one decision of
+  the agent's seat, type `agent_plan` (`AL.PLAN_STEP`); its continuation enters placement. A reload re-raises Start
+  the Game as before (Flow class C), and the step is not saved.
+- **Only when the connector has the plan on.** Every `/hello` reply of a connector with the plan on says
+  `game_plan: true` (`HttpAdapter.plan_on`, set by `Session.start_mod_game` from the Core's switch). With the plan
+  off, or an older connector that says nothing (any value but `true` counts as off), no step is raised and the game
+  starts exactly as before. No step either when the link is not paired at Start, when the seat is no longer the
+  agent's, or when this game's "has its game plan" line was already said (`AL.plan_told`).
+- **What the player sees.** The prompt bar shows two lines:
+
+  ```
+  Blue (Agent) is preparing its game plan, please wait
+  checking its notes from earlier games... 0:06
+  ```
+
+  The second line is the agent's usual line without the seat and without the leading "is" (owner, 2026-12-23: under
+  the heading "is ..." read as a broken sentence): the narration with the clock, or "thinking... 0:03", "the agent
+  bridge is not answering (0:40)", "no answer for 1:30") without the seat named again. The HUD hint line shows the
+  heading alone (never "is placing terrain"; after Switch to Normal it no longer names the agent). The turn strip reads
+  Blue's turn (`agent_plan` is in `UI_Engine.TURN_OWNER_TYPES`, as the mulligan). No button. Before it, the human's
+  Start the Game prompt says so when Start will raise the step (`AgentLink.planning_wanted`): "SETUP READY — Decks
+  loaded. Start the Game: Blue (Agent) prepares its game plan first, then you roll for terrain order." (short enough
+  for the bar's two lines: the first wording was cut off in the live check; unchanged in every other game). The bar is global XmlUI with no seat restriction
+  (`visibility` ""), so in an online game every seat sees the same two lines. After the step the agent's turns read
+  the one-line narration again.
+- **What the agent sees.** Its first decision is `agent_plan`, handed by `wait_for_turn` like any decision (the CLI
+  pilot and the MCP tools alike; `wait_for_turn` keeps its meaning). Each time it is shown it carries
+  `game_plan.step_line`:
+
+  ```
+  GAME PLAN: the game waits for your game plan: nobody plays until it is stored. Read `lessons`, then `plan
+  material`, then write all three parts: `plan write plan <text>`, `plan write combos <text>`, `plan write threats
+  <text>`; the game starts once the third is stored (then call wait). `plan skip` starts it without a game plan.
+  ```
+
+  (one line; "`lessons`, then" only with the lessons on). A second `wait` while the step is open replies with that
+  line alone (never "answer it with act"), or the stored line below once the plan is stored. `plan skip` outside
+  the step replies "plan skip: no planning step is open now (there is one only at the start of a TTS game, before
+  anyone's first prompt)."; `plan` usage lists `plan skip`. Its one option is never answered for the agent
+  (`core.NEVER_AUTO`; the mod sends it unmarked, and a body marked `forced` would not be answered either). An `act` on it sends nothing and replies
+  `game_plan.STEP_ACT_STOP` ("GAME PLAN: nothing was sent: the game starts once your game plan is stored (all three
+  parts, `plan write <part> <text>`) or skipped (`plan skip`); then call wait."). `plan skip` answers the step with
+  its option (an act: the reply is the next decision); it does not count as the game's first act stop. With the plan
+  stored, both reply `game_plan.STEP_DONE_LINE` ("GAME PLAN: your game plan is stored: the game starts now; call
+  wait.").
+- **How it ends.**
+  1. The third part stored: `Session._narrate_after` calls `HttpAdapter.note_plan_done` as before. It also closes the
+     step on the connector's side (the agent's next wait waits for its next decision) and remembers the game whose
+     plan is stored. The next poll reply carries `plan_done`; the mod says "Blue (Agent) has its game plan." once
+     and answers the step ("start"), and placement begins. While the step is up, each `/poll` says `planning: true`;
+     a connector with this game's plan stored says `plan_done` again, so a lost reply does not leave the step up. A
+     step sent again after the plan is stored (a re-send, a re-pairing) is not opened for the agent; `plan_done` is
+     said again. A step handed to a Core whose plan is already complete (a connector started again) tells the table
+     again too, only for the wait or act that handed it or while it is the open decision: a plain wait later says
+     nothing (it would wake the mod's held poll each time).
+  2. `plan skip`: the agent's answer, delivered as any answer.
+  3. No `plan_done` for 90 s: the "Keep waiting / Switch to Normal" popup, with its own first sentence ("Blue
+     (Agent) is still preparing its game plan (1:30).", then the usual two choices). "Keep waiting"
+     offers it again 90 s later; "Switch to Normal" hands the seat to the Normal bot, whose answer to `agent_plan` is
+     "start" (`Bot.GENERIC`), and the game goes on.
+  4. A lost link: the existing handling (the second line says the bridge is not answering; the popup at 90 s). A
+     refused token forgets the connector's switch (`AL.plan_on`); a re-pairing whose hello says the plan is off ends
+     the step at once and the game starts (the agent plays from its first real decision).
+  5. The mirror cannot build the step: the built-in bot takes it, as any decision the bridge could not build, and
+     the game starts without a plan.
+
+  Left as is: a reply that carries both `plan_done` and the agent's `plan skip` answer ends the step on `plan_done`
+  and the answer is then refused as no longer pending (rare; the game starts either way). A reload after the step,
+  with Start pressed before pairing again, starts the game without the step; the agent's Core keeps its plan.
+- **Headless games and `--two-seats`.** There is no table and no `AgentLink` link in a headless game (the play
+  console, `serve --two-seats`): `begin_planning` raises nothing, and recorded games are byte-identical. There each
+  seat plans at its first decision as before. The mod has one agent seat (`AL.SEAT`), so a TTS game with two agent
+  seats does not exist yet; the connector side keys on the decision type alone and needs no change for a second seat.
+
+Tests: `spec/s285_agent_planning_step_spec.lua`, `scripts/agent_bridge/tests/test_planning_step.py`.

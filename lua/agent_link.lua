@@ -56,6 +56,11 @@ do
     AL.NARRATION_STICKY_S = 90
     ---The games whose "has its game plan" chat line was said ({ [game_id] = true }): kept across a link's reset
     AL.plan_told = {}
+    ---(2026-12-23) The planning step (docs/dev/agent_bridge.md "The planning step"): the decision type it is raised as,
+    ---owned by the agent's seat, before anyone's first prompt; and the fixed heading the prompt bar shows above the
+    ---narration for as long as it is up.
+    AL.PLAN_STEP = "agent_plan"
+    AL.PLAN_HEADING = "is preparing its game plan, please wait"
     ---Back-off after a failed request, by consecutive failure.
     AL.BACKOFF_S = { 1, 2, 4, 8, 15, 30 }
     ---Consecutive failures before a paired link reads "lost".
@@ -136,6 +141,9 @@ do
         AL.activity = nil
         AL.narr_shown = nil
         AL.narr_since = 0
+        -- (2026-12-23) the connector's game plan switch, as its hello said (`game_plan`): on, the game opens with the
+        -- planning step (AL.begin_planning); an older connector says nothing and counts as off
+        AL.plan_on = false
         AL.panel_open = false
         AL.hello_busy = false
         AL.ages = {}
@@ -852,6 +860,8 @@ do
         -- round 12d (verifier c): the hello 409 count starts again with the next pairing
         AL.conflicts = 0
         AL.post_busy, AL.poll_busy, AL.polling, AL.hello_done, AL.hello_busy = false, false, false, false, false
+        -- (2026-12-23 fix round) the switch is the connector's: unknown until the next hello says it again
+        AL.plan_on = false
         if Bot and Bot.set_remote_sink and AL._sink_installed then
             Bot.set_remote_sink(nil)
             AL._sink_installed = false
@@ -968,7 +978,12 @@ do
         AL.ages.poll = 0
         AL.stats.polls = AL.stats.polls + 1
         local st = Bot and Bot.remote_status and Bot.remote_status() or {}
-        AL._request("/poll", { game_id = AL.game_id, last_id = st.id, got = AL.got_seq or 0 }, function(status, r)
+        -- (2026-12-23) `planning`: the planning step is up; a connector that has the plan stored says plan_done again
+        local body = { game_id = AL.game_id, last_id = st.id, got = AL.got_seq or 0 }
+        if AL.planning_open() then
+            body.planning = true
+        end
+        AL._request("/poll", body, function(status, r)
             if type(r) == "string" then
                 -- (round 4, F-C) a big reply: decoded over frames, then read as any reply (the lane stays busy)
                 local gen0 = AL.gen
@@ -2765,6 +2780,13 @@ do
                 and stamp ~= ""
                 and r.mirror.stamp == stamp
             AL.mirror_slow_ok = type(r.mirror) == "table" and r.mirror.slow_ok == true
+            -- (2026-12-23) the connector's game plan switch: the planning step opens the game only when it is on
+            AL.plan_on = r.game_plan == true
+            if not AL.plan_on and AL.planning_open() then
+                -- (fix round) re-paired with a connector whose game plan is off, the step up: nobody would end it, so
+                -- it ends here and the game starts (the agent plays from its first real decision)
+                AL._end_planning()
+            end
             -- (the decision the bridge holds stays: write-backs a resumed link still owes for it apply; the item is
             -- sent again anyway, under a new capture serial)
             AL.mirror_terrain, AL.mirror_fails = nil, 0
@@ -3198,6 +3220,35 @@ do
             return nil
         end
         local colour = (State.players and State.players[seat] and State.players[seat].color) or "Blue"
+        local text = AL._status_line(colour)
+        if seat == AL.SEAT and AL.planning_open() then
+            -- (2026-12-23) the planning step: the fixed heading, and under it the line without the seat named again
+            -- and without the leading "is" (owner, 2026-12-23: under the heading it reads as a second sentence):
+            -- "checking its notes from earlier games... 0:06", "thinking... 0:03"
+            local rest = text
+            local pre = colour .. " (Agent)"
+            if rest:sub(1, #pre) == pre then
+                rest = rest:sub(#pre + 1):gsub("^:?%s*", "")
+            end
+            rest = rest:gsub("^is%s+", "")
+            return AL.planning_heading(seat) .. "\n" .. rest
+        end
+        return text
+    end
+
+    ---(2026-12-23) The planning step's heading: "Blue (Agent) is preparing its game plan, please wait".
+    ---@param seat string|nil
+    ---@return string
+    function AL.planning_heading(seat)
+        seat = seat or AL.SEAT
+        local colour = (State and State.players and State.players[seat] and State.players[seat].color) or "Blue"
+        return colour .. " (Agent) " .. AL.PLAN_HEADING
+    end
+
+    ---The agent seat's one-line status (AL.thinking_text without the planning step's heading).
+    ---@param colour string
+    ---@return string
+    function AL._status_line(colour)
         if not AL.paired() then
             return colour .. " (Agent): waiting for pairing"
         end
@@ -3239,6 +3290,73 @@ do
                 AL.activity = nil
             end
             AL._on_plan_done()
+            -- the plan is stored: the planning step ends and the game starts
+            AL._end_planning()
+        end
+    end
+
+    -- ---------------------------------------------------------------------
+    -- (2026-12-23) The planning step (owner: "The terrain placement prompt should not show up if we're waiting for
+    -- the agent to write the plan ... It should also say above a general 'Agent is preparing its game plan, please
+    -- wait' ... during entire planning phase."). Phases.start_game asks AL.begin_planning before it enters placement:
+    -- with the connector's game plan on, the agent's seat gets one decision of its own, AL.PLAN_STEP, and nobody
+    -- else's prompt comes before it ends. It ends when the plan is stored (plan_done), when the agent answers it
+    -- (`plan skip`), or when the seat is switched to Normal (the built-in bot answers it). The step is the pending
+    -- decision itself: nothing of it is saved, and a reload re-raises Start the Game (Flow class C).
+    -- ---------------------------------------------------------------------
+
+    ---Is the planning step up (the agent seat's AL.PLAN_STEP decision pending)?
+    ---@return boolean
+    function AL.planning_open()
+        local d = State and State.pending_decision
+        return type(d) == "table" and d.type == AL.PLAN_STEP and d.player_key == AL.SEAT
+    end
+
+    ---Phases.start_game, before it enters placement: raise the planning step when this link can use it (paired, the
+    ---hello said the connector's game plan is on, the seat is the agent's, and this game's plan is not told stored
+    ---yet). `cont` (the game's start) runs when the step ends. False: no step, the caller starts the game now.
+    ---@param cont function
+    ---@return boolean raised
+    function AL.begin_planning(cont)
+        if type(cont) ~= "function" or not State or State.pending_decision ~= nil then
+            return false
+        end
+        if not AL.planning_wanted() then
+            return false
+        end
+        -- the type is AL.PLAN_STEP, written as a literal: spec/s68's census reads raise sites for one
+        State.set_pending_decision({
+            type = "agent_plan",
+            player_key = AL.SEAT,
+            context = {},
+            callback = function()
+                cont()
+            end,
+        })
+        -- the hint line names the step (ui.lua _setup_hint)
+        if UI_Engine and UI_Engine.update then
+            pcall(UI_Engine.update)
+        end
+        return true
+    end
+
+    ---Would Start the Game open the planning step now: paired, the hello said the connector's game plan is on, the
+    ---seat is the agent's, and this game's plan is not told stored yet? (Also read by the SETUP READY prompt.)
+    ---@return boolean
+    function AL.planning_wanted()
+        if not (AL.plan_on and AL.hello_done and AL.paired()) then
+            return false
+        end
+        if not (State and State.is_remote and State.is_remote(AL.SEAT)) or AL.plan_told[AL.game_id or ""] then
+            return false
+        end
+        return true
+    end
+
+    ---The plan is stored: the planning step, if it is up, is answered for the seat (its one answer, "start").
+    function AL._end_planning()
+        if AL.planning_open() and Bot and Bot._resolve then
+            pcall(Bot._resolve, "start")
         end
     end
 
@@ -3298,6 +3416,10 @@ do
         local first
         if not AL.paired() then
             first = "The agent is not paired (no answer for " .. AL.clock(w) .. ")."
+        elseif AL.planning_open() then
+            -- (2026-12-23 fix round) the planning step: its own words, the same two buttons
+            local colour = (State.players and State.players[AL.SEAT] and State.players[AL.SEAT].color) or "Blue"
+            first = colour .. " (Agent) is still preparing its game plan (" .. AL.clock(w) .. ")."
         elseif type(AL.agent_seen_s) == "number" and AL.agent_seen_s >= AL.STUCK_S then
             first = "The agent has not called for " .. AL.clock(AL.agent_seen_s) .. "."
         elseif AL._refused() then

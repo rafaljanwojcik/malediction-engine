@@ -830,16 +830,28 @@ function Phases.start_game()
         _run_hand_and_bid()
         return
     end
-    if Placement and Placement.activate then
-        -- Asynchronous: activate prompts both players for the D2 terrain-order
-        -- roll and then waits on physical drags, so this returns with placement
-        -- still in flight. _run_hand_and_bid is the on_complete continuation.
-        Placement.activate({ on_complete = _run_hand_and_bid })
-    else
-        -- Placement-less build (several specs, and any load order where the
-        -- module is absent): behave exactly as before the reorder.
-        _run_hand_and_bid()
+    local function _enter_placement()
+        if Placement and Placement.activate then
+            -- Asynchronous: activate prompts both players for the D2 terrain-order
+            -- roll and then waits on physical drags, so this returns with placement
+            -- still in flight. _run_hand_and_bid is the on_complete continuation.
+            Placement.activate({ on_complete = _run_hand_and_bid })
+        else
+            -- Placement-less build (several specs, and any load order where the
+            -- module is absent): behave exactly as before the reorder.
+            _run_hand_and_bid()
+        end
     end
+    -- 2026-12-23 (owner): an agent game whose connector has the game plan on
+    -- opens with the agent's planning step, before anyone's first prompt (the
+    -- terrain-order roll). AgentLink raises it and enters placement when it
+    -- ends; with no link, no plan or no pairing it raises nothing and the game
+    -- starts here exactly as before (docs/architecture/game_sequence.md).
+    local link = rawget(_G, "AgentLink")
+    if type(link) == "table" and link.begin_planning and link.begin_planning(_enter_placement) then
+        return
+    end
+    _enter_placement()
 end
 
 ---Advance to the next phase in sequence.

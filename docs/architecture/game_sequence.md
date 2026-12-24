@@ -35,6 +35,7 @@ expecting the mulligan first, get a d20 prompt, and report the engine as broken.
 | 6 | HUD **"Start the Game"** prompt — *a different button* | `setup_ready` | `Setup.commit_start_game` | click |
 | 7 | **Physical deck scan** — walks `getAllObjects()`, rebuilds both logical decks by z-sign; prints `[Setup] Deck scan: player1=N, player2=M` (`Setup.populate_decks_from_table`) | — | automatic | — |
 | 8 | Bid zones spawned; hot-seat recomputed | — | automatic | — |
+| 8b | **The agent's planning step** (2026-12-23): only in an agent game whose connector has the game plan on (its hello's `game_plan`). The agent's seat plans; nobody else's prompt comes before it ends (plan stored, `plan skip`, or Switch to Normal). Otherwise skipped, and step 9 follows at once | `agent_plan` (Blue, the agent's) | the connector's `plan_done` (`AgentLink._end_planning`), or the agent's answer | — |
 | 9 | **Terrain-order roll-off (D2)** — player 1 rolls, then player 2; recursive on tie | `setup_bid_tiebreak_roll`, with `context.label = "TERRAIN ORDER"` | **physical d20** | **roll** |
 | 10 | **Terrain placement** — alternating, ≤4 each, largest-unplaced-first | *(no decision — see §3)* | **drag pieces**, or both press "Skip rest" | **drag** |
 | 11 | **Husk placement** — 4 total, mandatory, no skip | *(no decision — see §3)* | **drag husks** | **drag** |

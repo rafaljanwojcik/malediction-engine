@@ -476,7 +476,7 @@ describe("S68 G36 -- mid-game reload recovery", function()
 
     -- =====================================================================
     describe("A. the census fence", function()
-        it("A1. finds enough raise sites for the scan to mean anything, and CLASS has 99 valid rows", function()
+        it("A1. finds enough raise sites for the scan to mean anything, and CLASS has 100 valid rows", function()
             local raised = scan_raised_types()
             assert.is_true(#sorted_keys(raised) >= 70, "only " .. #sorted_keys(raised) .. " types -- broken scan")
             -- S72: 76 -> 78 (essence_burst, soul_sacrifice -- both B).
@@ -495,7 +495,8 @@ describe("S68 G36 -- mid-game reload recovery", function()
             -- S200: 96 -> 97 (ability_choice -- B, as command_beast).
             -- S204: 97 -> 98 (optional_discard -- B, as catalyst).
             -- S290: 98 -> 99 (defeat_effect_order -- B, as concurrent_trigger_side).
-            assert.are.equal(99, #sorted_keys(Flow.CLASS))
+            -- 2026-12-23: 99 -> 100 (agent_plan -- C, the agent's planning step).
+            assert.are.equal(100, #sorted_keys(Flow.CLASS))
             for t, cls in pairs(Flow.CLASS) do
                 assert.is_true(
                     cls == "A" or cls == "A*" or cls == "B" or cls == "C",

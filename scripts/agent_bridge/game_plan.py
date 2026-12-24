@@ -64,6 +64,36 @@ FIRST_ACT_STOP = (
     START_PREFIX + "nothing was sent: no game plan is written yet (`plan write <part> <text>`, `plan material`); send "
     "the act again to act without one."
 )
+# (2026-12-23) the planning step (docs/dev/agent_game_plan.md "When the agent plans"): with the game plan on, a TTS
+# game opens with one decision of the agent's seat of this type, before anyone's first prompt; the table waits while
+# the agent plans. It ends when the third part is stored (the connector tells the table), or on `plan skip`.
+STEP_TYPE = "agent_plan"
+
+
+def step_line(lessons: bool) -> str:
+    """What the planning step's decision says, each time it is shown."""
+    first = "`lessons`, then `plan material`" if lessons else "`plan material`"
+    return (
+        START_PREFIX
+        + "the game waits for your game plan: nobody plays until it is stored. Read "
+        + first
+        + ", then write all three parts: "
+        + ", ".join(f"`plan write {p} <text>`" for p in PARTS)
+        + "; the game starts once the third is stored (then call wait). `plan skip` starts it without a game plan."
+    )
+
+
+# an act sent while the planning step is up: nothing is sent
+STEP_ACT_STOP = (
+    START_PREFIX + "nothing was sent: the game starts once your game plan is stored (all three parts, `plan write "
+    "<part> <text>`) or skipped (`plan skip`); then call wait."
+)
+# the planning step shown again while the game plan is already stored (a reconnect): the table is told again
+STEP_DONE_LINE = START_PREFIX + "your game plan is stored: the game starts now; call wait."
+STEP_NONE = (
+    "plan skip: no planning step is open now (there is one only at the start of a TTS game, before anyone's first "
+    "prompt)."
+)
 LESSONS_PREFIX = "LESSONS: "
 START_LESSONS = LESSONS_PREFIX + "`lessons` lists notes from earlier games of this matchup."
 LESSONS_END_LINE = (
@@ -215,6 +245,10 @@ class Plan:
     def written(self) -> bool:
         return any(self.parts.values())
 
+    def complete(self) -> bool:
+        """(2026-12-23) all three parts written: the table's planning step ends."""
+        return all(self.parts.get(p) for p in PARTS)
+
     def _check(self, label: str, part: str, new: str, own: str, allowed: set | None) -> str | None:
         """Why `new` (the part as it would be stored) is refused, or None. Only `own` (the agent's own words of this
         call, before any "[R<n>] " mark) is read for card names: what is stored already passed."""
@@ -329,6 +363,9 @@ def help_text(plan: bool, lessons: bool) -> str:
             "- `plan material`: both deck lists with card texts (the enemy's starting list is public: never its order "
             "or hand), the enemy's cards by effect, your Seeker's sheet when there is one, and the table as the game "
             "shows it now; `plan material mine|enemy|threats|sheet|table` gives one part.\n"
+            "- In a TTS game the table waits for your plan at the start: your first decision is `agent_plan`, and "
+            "nobody plays until all three parts are stored (the game then starts by itself: call wait). An act there "
+            "sends nothing; `plan skip` starts the game without a plan.\n"
         )
     if lessons:
         out += (

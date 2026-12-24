@@ -105,6 +105,9 @@ ACTIVITY_KEYS = frozenset(
 )
 # a held poll returns early for a new activity at most once per this many seconds
 ACTIVITY_GAP_S = 1.0
+# (2026-12-23) the table's planning step (lua/agent_link.lua AL.PLAN_STEP; game_plan.STEP_TYPE): a decision of the
+# agent's seat raised before anyone's first prompt when the hello said `game_plan`; the mod ends it on plan_done
+PLAN_STEP = "agent_plan"
 NO_TOKEN_ROUTES = ("/pair", "/pair_request")
 ROUTES = (
     "/pair",
@@ -274,6 +277,10 @@ class HttpAdapter(GameAdapter):
         self.activity_told = 0
         self.activity_early_at = -1e9
         self.plan_done_owed = False
+        # (2026-12-23) the planning step: the game plan's switch (Session.start_mod_game sets it; the hello tells the
+        # mod), and the game whose plan is stored (all three parts): its step is closed and plan_done said again
+        self.plan_on = False
+        self.plan_stored_game: str | None = None
         self.handed = 0
         self.mod_seen: float | None = None
         self.last_code_at = -1e9
@@ -601,6 +608,10 @@ class HttpAdapter(GameAdapter):
                 "answers are acknowledged by decision only (update the mod for the answer numbers)"
             )
         reply = {"ok": True, "agent": "connected" if seen else "none", "resumed": resumed}
+        if self.plan_on:
+            # (2026-12-23) the game plan is on: the mod opens the game with the planning step (an older connector says
+            # nothing, which the mod reads as off)
+            reply["game_plan"] = True
         # S178 phase I: snapshots only from a mod whose code is ours (its build's stamp), with a mirror to load them.
         # (connector setup) with a resolver, "ours" is the code of the player's installed mod or of this repository,
         # whichever is the game's (`res`, resolved above)
@@ -928,6 +939,12 @@ class HttpAdapter(GameAdapter):
         """(under cv)"""
         if d.get("status") != "decision" or not isinstance(d.get("id"), int) or not isinstance(d.get("options"), list):
             return 400, {"error": "a decision has status, id and options"}
+        if d.get("type") == PLAN_STEP and self._plan_stored():
+            # (2026-12-23) the planning step (re-)sent while this game's plan is stored (a re-send, a re-pairing): never
+            # opened for the agent; the next poll reply says plan_done again and the mod ends the step
+            self.plan_done_owed = True
+            self.cv.notify_all()
+            return 200, {"ok": True}
         ev = list(d.pop("events", None) or [])
         a = self.ans
         told = self._refusal_told(d)
@@ -990,6 +1007,10 @@ class HttpAdapter(GameAdapter):
             # copy it already has (AL._poll_reply_in). A mod that names nothing (older) is never re-sent to, and a
             # mod that is merely silent is never read as having lost it.
             got = self._int(body.get("got"))
+            if body.get("planning") is True and self._plan_stored():
+                # (2026-12-23) the mod's planning step is still up while this game's plan is stored (the reply that
+                # said plan_done was lost): said again
+                self.plan_done_owed = True
             a = self.ans
             if (
                 a is not None
@@ -1094,10 +1115,20 @@ class HttpAdapter(GameAdapter):
             self.activity_seq += 1
             self.cv.notify_all()
 
+    def _plan_stored(self) -> bool:
+        """(under cv; 2026-12-23) is the game plan of the connected game stored (all three parts)?"""
+        return self.plan_stored_game is not None and self.plan_stored_game == self.game_id
+
     def note_plan_done(self) -> None:
-        """(2026-12-23) all three parts of the agent's plan are written: the next poll reply says so, once."""
+        """(2026-12-23) all three parts of the agent's plan are written: the next poll reply says so, once. The table's
+        planning step, when it is the decision open, is closed here (the mod ends it on plan_done): the agent's next
+        wait waits for its next decision."""
         with self.cv:
             self.plan_done_owed = True
+            if self.game_id is not None:
+                self.plan_stored_game = self.game_id
+            if self.cur_open and isinstance(self.cur, dict) and self.cur.get("type") == PLAN_STEP:
+                self.cur_open = False
             # the plan is written: "is writing its game plan" ends (the mod drops it on plan_done too)
             if self.activity is not None and self.activity[0] == "plan_write":
                 self.activity = None
