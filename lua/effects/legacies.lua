@@ -79,6 +79,34 @@ local function gseat(pk)
     end
     return tostring(pk)
 end
+
+---Owner ruling 2026-12-23 (Warding Insight after Ark's Vision drew the card): a look-then-"place it" effect (Warding
+---Insight: "look at the top card of your deck. Place it on the top or bottom of your deck."; Death's Whisper: "look at
+---the top card of your deck. You may place it on the bottom of your deck.") whose looked-at card Ark's Vision revealed
+---and DREW (its on_cards_peeked `payload.arks_vision.drawn`, final once the take reported) stops there: "it" is the
+---card looked at, now in hand; no second look at the next card. A card revealed and not drawn (not a spell: +2 echo,
+---left on top) is still placed as before. True (and says so in the log) when the effect stops.
+---@param name string the effect's name, for the log line
+---@param player_key string
+---@param looked string|nil the card looked at (deck[1] when the look was fired)
+---@param payload table|nil the on_cards_peeked payload
+---@return boolean
+function Legacies._look_drawn_by_arks_vision(name, player_key, looked, payload)
+    local av = type(payload) == "table" and payload.arks_vision or nil
+    if not (type(av) == "table" and av.drawn and av.index == 1 and looked ~= nil and av.name == looked) then
+        return false
+    end
+    local line = name
+        .. ": "
+        .. gseat(player_key)
+        .. " looked at the top card and Ark's Vision drew it; nothing left to place (the card looked at is in hand,"
+        .. " no second look)"
+    glog(line)
+    if printToAll then
+        printToAll("[" .. name .. "] Ark's Vision drew the card looked at: nothing to place.", { 0.8, 0.8, 1 })
+    end
+    return true
+end
 local function gunit(uid)
     if GameLog and GameLog.unit_name then
         return GameLog.unit_name(uid)
@@ -2087,7 +2115,13 @@ function Legacies._register_deaths_whisper(player_key)
             -- actually being shown. S135: through fire_cards_peeked -- the
             -- reveal is answered before this prompt (FAQ p16), and the card
             -- shown is re-read after it.
-            Legacies.fire_cards_peeked(player_key, top, "deaths_whisper", function()
+            Legacies.fire_cards_peeked(player_key, top, "deaths_whisper", function(payload)
+                -- Owner ruling 2026-12-23 (Warding Insight's, the same "place it" wording): the card looked at was
+                -- drawn by Ark's Vision -- nothing to place, no second look
+                if Legacies._look_drawn_by_arks_vision("Death's Whisper", player_key, top[1], payload) then
+                    done_once()
+                    return
+                end
                 local shown_now = Phases._peek_top(player_key, 1)
                 if #shown_now == 0 then
                     done_once()
@@ -4034,6 +4068,11 @@ Legacies._handlers["Dreadful Command"] = Legacies._register_dreadful_command
 --     The callback then refuses to rotate anything unless the current top
 --     card IS the card the player was shown.
 --
+--     Owner ruling 2026-12-23 (docs/decisions.md): when Ark's Vision DRAWS
+--     the card looked at, Warding Insight stops there -- "place it" is the
+--     card looked at, now in hand; layer (2) no longer shows the NEXT card.
+--     A revealed card that is not drawn (not a spell) is placed as before.
+--
 --     Also added: the `data.cancelled` gate (a countered prevention spell
 --     used to still trigger the peek), and the physical mirror. The mirror
 --     is not optional — Death's Whisper's finding 6 ruling (legacies.lua
@@ -4085,7 +4124,13 @@ function Legacies._register_warding_insight(player_key)
             -- Fire peek event for Ark's Vision, now that the prompt is
             -- actually being raised. S135: the reveal is answered first
             -- (Legacies.fire_cards_peeked); the rest runs after it.
-            Legacies.fire_cards_peeked(player_key, top, "warding_insight", function()
+            Legacies.fire_cards_peeked(player_key, top, "warding_insight", function(payload)
+                -- Owner ruling 2026-12-23: Ark's Vision DREW the card looked at -- "place it" has nothing left to
+                -- place; no second look at the next card (Legacies._look_drawn_by_arks_vision).
+                if Legacies._look_drawn_by_arks_vision("Warding Insight", player_key, top[1], payload) then
+                    finish()
+                    return
+                end
                 -- Ark's Vision may have taken the card we just looked at. Re-read
                 -- before showing it.
                 local after = Phases._peek_top(player_key, 1)

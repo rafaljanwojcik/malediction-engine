@@ -108,7 +108,12 @@ describe("S194 live_setup_g1 (Lua view)", function()
         region_rect("ap", "Astarian Pathways", -1, -14, 1, 14, "short")
         local AV = av("player2")
         local rp = AV.reach_point("M3", "E5")
-        assert.are.equal("destination overlaps obstacle Astarian Pathways", rp.error)
+        -- faults of runs 10-11 (item 1; amended on purpose): the block is named, not the whole piece
+        assert.are.equal(
+            "destination overlaps the short block @(0,0) r14 of Astarian Pathways (only its tall and short blocks are "
+                .. "obstacles, not the whole piece)",
+            rp.error
+        )
     end)
 
     it("F4a. a husk two moves away is reachable when the first move ends on a Boosting piece", function()

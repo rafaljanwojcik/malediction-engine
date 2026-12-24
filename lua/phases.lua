@@ -6073,6 +6073,8 @@ local function _valid_discard_spells(_unused_bearer_owner)
     gather("player2")
     return result
 end
+-- faults of runs 10-11 (item 15): the same list, read by the agent view (AB: Spell Recall's menu row says how many)
+Phases._valid_discard_spells = _valid_discard_spells
 
 ---Prompt the player to pick a spell from their discard for a
 ---discard_spell-filter skill (e.g. Spell Recall). Lists recallable

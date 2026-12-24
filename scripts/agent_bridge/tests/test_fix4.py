@@ -283,10 +283,11 @@ class TestOrdersIfLethalAtDeclaration(unittest.TestCase):
         out = o.set("swift Rush of Salvation if carrier | seeker")
         self.assertNotIn("REFUSED", out)
         self.assertEqual(o.swift_if["rush of salvation"], [("carrier",), ("seeker",)])
-        # a card whose window knows the damage keeps 'if lethal'
+        # a card whose window knows the damage keeps 'if lethal' (faults of runs 10-11, item 9: Somber Surrender was
+        # the example here, but it has no reaction window at all: tests/test_faults9.py)
         o = C.Orders()
-        self.assertNotIn("REFUSED", o.set("swift Somber Surrender if lethal"))
-        self.assertIn("somber surrender", o.swift_if)
+        self.assertNotIn("REFUSED", o.set("swift Ward of Valcaris if lethal"))
+        self.assertIn("ward of valcaris", o.swift_if)
 
 
 class TestNamedDoNotStep(unittest.TestCase):

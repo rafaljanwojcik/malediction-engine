@@ -2466,3 +2466,26 @@ centre more than 0.5" past the mat edge is ignored on purpose, yet the piece can
   stands until the owner's 2026-12-21 decision is confirmed for imported decks); a card name is refused only on an
   exact printed name, and a single-word name that is also a common word (Unmake, Barter ...) never at a sentence
   start; lessons live in one local JSON file grouped by matchup (docs/dev/agent_game_plan.md).
+
+## Warding Insight after Ark's Vision drew the card: it stops there (2026-12-23)
+
+The texts (Ark of Lamentation): Warding Insight, "Whenever a spell you play prevents, cancels, or redirects an effect,
+look at the top card of your deck. Place it on the top or bottom of your deck." Ark's Vision, "Whenever you look at one
+or more cards from the top of your deck, you may reveal one of them. If it is a spell, draw that card. Otherwise, place
+it on top of your deck and gain 2 echo." FAQ (ARK OF LAMENTATION): the reveal comes "Before" the triggering effect
+finishes; "Does that mean I can then place it at the bottom of the deck afterward? A: Yes."
+
+- Owner's ruling (2026-12-23, yes): when Ark's Vision DRAWS the card Warding Insight looked at, Warding Insight stops:
+  "place it" is the card looked at, now in hand; there is no second look at the next card. The engine used to re-peek
+  and offer the next card. A log line says why ("Warding Insight: ... looked at the top card and Ark's Vision drew it;
+  nothing left to place ...").
+- When the revealed card is not drawn (not a spell: +2 echo, it stays on top), the player still places that card top
+  or bottom, as before (the FAQ's follow-up).
+- The same reading for Death's Whisper (In'Gor and Epitaph Librarian: "look at the top card of your deck. You may
+  place it on the bottom of your deck."), the same "place it" wording.
+- Not changed (worded otherwise): Molech's Augury ("reveal the top card of your deck. If it is a spell, draw that card.
+  Otherwise, you may place it on top of the deck or discard it."), Chaotic Impulse ("reveal the top card ... If it is a
+  spell, you may play it. Otherwise, discard it."), and the spells that look at several cards (Rewrite Destiny,
+  Hunter's Sense, Choice of Brutality, Whispers from the Epitaph): after Ark's Vision draws, these still act on the
+  new top card. Whether they should is a question for the owner.
+- `lua/effects/legacies.lua` (`Legacies._look_drawn_by_arks_vision`), `spec/s286_warding_insight_after_arks_vision_spec.lua`.
