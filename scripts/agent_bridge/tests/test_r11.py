@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli  # noqa: E402
+import core as _C  # noqa: E402
 from core import Core, handbook_text  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 
@@ -174,7 +175,13 @@ class TestPlaceCardAtPoint(unittest.TestCase):
         self.assertEqual(ad.answers, [])
 
     def test_the_handbook_names_the_forms(self):
-        hb = handbook_text()
+        hb = (
+            handbook_text()
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
         self.assertIn('"place <card> X,Z"', hb)
         self.assertIn('"place <card>@(X,Z)"', hb)
 

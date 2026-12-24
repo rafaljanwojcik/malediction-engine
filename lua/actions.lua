@@ -513,6 +513,45 @@ function Actions._activation_start_step(unit_id, on_done)
     end)
 end
 
+---S292 fix round (ring E1): the line every door prints when it refuses an
+---attack under Dreadheart's Presence. Same words as Phases.CANNOT_ATTACK_REASON.
+Actions.CANNOT_ATTACK_REASON = "Dreadheart's Presence: this unit cannot attack this activation"
+
+---S292 fix round (ring E1): Dreadheart's Presence -- "Choose an enemy that is
+---being activated. During this activation that enemy cannot perform attacks."
+---True when `unit_id` is the unit of the live activation and that activation
+---carries `cannot_attack`. A Last Wail action in the unit's own activation
+---carries the flag too (Actions.share_with_outer). Read by the granted-attack
+---doors, the granted prompts, the spell slots whose chosen ally performs an
+---attack, retaliation and free hits (Combat.resolve_retaliation), the free
+---attacks (Actions._resolve_free_attack) and Divine Retribution's offer (owner
+---answer C, 2026-12-24).
+---S292 second fix round (review C1): while ANOTHER unit's Last Wail action is
+---current (Actions.begin_sub_activation: S276, "an action, not an activation",
+---so it happens DURING the banned unit's activation), the banned activation is
+---the one the sub-activation saved (Actions._saved_activation), and the ban
+---follows it. It ends with that activation (the flag is on its record) and is
+---never read from a saved record once no sub-activation is current.
+---@param unit_id string|nil
+---@return boolean
+function Actions.attack_banned(unit_id)
+    if unit_id == nil then
+        return false
+    end
+    local act = State.current_activation
+    if type(act) ~= "table" then
+        return false
+    end
+    if act.cannot_attack and act.unit_id == unit_id then
+        return true
+    end
+    local outer = act.is_sub_activation and Actions._saved_activation or nil
+    if type(outer) == "table" and outer.cannot_attack and outer.unit_id == unit_id then
+        return true
+    end
+    return false
+end
+
 ---Is `unit_id` currently compelled by Frenzied to charge before doing
 ---anything else this activation? The single source of truth for the
 ---compulsion: used both to block other AP actions (proactively, in the Phases
@@ -534,6 +573,13 @@ function Actions.frenzied_charge_required(unit_id)
         return false
     end
     if not act.frenzied_must_charge or act.charged_this_activation then
+        return false
+    end
+    -- S292 (ring C4): Frenzied's "must charge an enemy IF ABLE" -- under
+    -- Dreadheart's Presence ("cannot perform attacks") no charge can be made
+    -- (Phases.action_gate_refusal refuses it), so nothing compels one; without
+    -- this the unit could neither charge nor end its activation.
+    if act.cannot_attack then
         return false
     end
     local charge_cost = Config.AP_COST_CHARGE or 2
@@ -724,6 +770,23 @@ local function _attack_riders(attacker_id, target_id, attack_type, result)
         return Templates.attack_riders(attacker_id, target_id, attack_type, result)
     end
     return 0
+end
+
+---S292 second fix round (review A2): the figure a Rush of Salvation absorber's line names. When Distract converted
+---the hit before Knockback's push (`attack._distract_pre.converted_by`, Templates.distract_before_push), the
+---converting carrier's damage-step continuation turns the absorbed damage into the critical graze, so the line names
+---that figure (Templates.distract_damage), not the scored one. Otherwise `damage`.
+---@param attack table|nil the attack's resolve_attack result
+---@param damage number the figure the absorber is dealt
+---@return number
+function Actions.absorb_figure(attack, damage)
+    local pre = type(attack) == "table" and attack._distract_pre or nil
+    if type(pre) == "table" and pre.converted_by and (tonumber(damage) or 0) > 0 then
+        if Templates and Templates.distract_damage then
+            return Templates.distract_damage(attack)
+        end
+    end
+    return damage
 end
 
 ---Fire `on_attack_hit_pre_damage` for an attack event and drain any
@@ -1745,7 +1808,7 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                             .. "reductions, such as Resistance)",
                                         tostring((owner and owner.color) or absorber.owner),
                                         tostring(absorber.card_name or damage_absorber_id),
-                                        absorb,
+                                        Actions.absorb_figure(result, absorb),
                                         defender_card
                                     )
                                     if overflow > 0 then
@@ -1922,6 +1985,18 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                 names = SpellsSwift.STEP_SWIFTS.after_attack_roll,
                                 unit_id = attacker_id,
                                 activation_unit_id = attacker_id,
+                                -- S292 fix round (A30): the known roll (die_value, roll_total,
+                                -- target_def, roll_result), additive; the HUD reads none of it.
+                                context = (function()
+                                    local c = { target_id = target_id }
+                                    Combat.add_roll_facts(
+                                        attacker_id,
+                                        target_id,
+                                        { attack_type = attack_type, die_value = die_value },
+                                        c
+                                    )
+                                    return c
+                                end)(),
                             }, _score_roll)
                             return
                         end
@@ -2572,7 +2647,7 @@ function Actions.roll_windows_then(attacker_id, target_id, attack_type, kind, on
             end
             Combat.after_roll_offer(attacker_id, target_id, kind, function()
                 on_roll(die, acc_bonus)
-            end, gone)
+            end, gone, { attack_type = attack_type, die_value = die, acc_bonus = acc_bonus })
         end)
     end
 end
@@ -2658,7 +2733,7 @@ function Actions.apply_attack_damage(attacker_id, target_id, absorber_id, result
                     .. "reductions, such as Resistance)",
                 tostring((owner and owner.color) or absorber.owner),
                 tostring(absorber.card_name or absorber_id),
-                result.damage,
+                Actions.absorb_figure(ctx and ctx.source_context and ctx.source_context.attack, result.damage),
                 tostring((defender and defender.card_name) or target_id)
             ),
             { r = 0.6, g = 0.85, b = 1 }
@@ -2755,6 +2830,16 @@ end
 function Actions._resolve_free_attack(unit_id, target_id, attack_type, opts, callback)
     callback = callback or function() end
     local roll_opts = (opts and opts.roll) or {}
+
+    -- S292 fix round (ring C, owner 2026-12-24: "follow the texts"): Dreadheart's
+    -- Presence -- the banned unit performs no attack of any kind this activation:
+    -- a Cleave attack, a reactive charge's attack, an Overwatch shot, any free
+    -- attack. The backstop for every free attack (their offers do not reach it
+    -- in play); refused before the die, nothing spent here.
+    if Actions.attack_banned(unit_id) then
+        callback({ valid = false, reason = Actions.CANNOT_ATTACK_REASON })
+        return
+    end
 
     -- Validate attack
     local validation
@@ -2909,6 +2994,10 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                         attack_type = attack_type,
                         result = result,
                         granted = true,
+                        -- S292 fix round (ring D): the free attack's kind (`opts.source`:
+                        -- "reactive_charge", "cleave_retaliation", ...), so the Cleave
+                        -- trigger leaves alone the two that drive their own Cleave.
+                        free_source = (type(opts) == "table" and type(opts.source) == "string") and opts.source or nil,
                         continuations = {},
                     }
                     Actions.stamp_defeat_fields(attack_event, defeated, defeated.absorbed_by)
@@ -3098,6 +3187,15 @@ end
 ---default.
 function Actions.execute_granted_attack(unit_id, target_id, attack_type, callback, opts)
     callback = callback or function() end
+
+    -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active
+    -- unit's own granted attack (Valorous Command, For Hate's Sake cast on it)
+    -- is refused HERE, before the grant is consumed. The granted prompts never
+    -- offer it (Phases._prompt_granted_attack / _prompt_granted_choice skip).
+    if Actions.attack_banned(unit_id) then
+        callback({ valid = false, reason = Actions.CANNOT_ATTACK_REASON })
+        return
+    end
 
     -- S50 W9 (2): validate BEFORE the grant is consumed. The shared core below
     -- validates too, but only after consume_granted_action had already burned
@@ -3920,6 +4018,25 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
     -- the flag, Single Minded, SPD) or their answer is malformed, and they
     -- cost their 2 AP against the shared budget gate below -- so Entrap the
     -- Mind's balance holds one only as its first action.
+    -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active unit
+    -- (or its own Last Wail action, which carries the flag) performs no attack
+    -- through a granted AP action: no attack, no charge (its attack half), no
+    -- skill in which it performs an attack (APSkills.SELF_ATTACK_EFFECTS).
+    -- Refused before the debit; the granted prompt does not offer them.
+    if Actions.attack_banned(unit_id) then
+        local banned_skill = false
+        if sub_action == "skill" then
+            local sdef = APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[params.skill_name]
+            banned_skill = type(sdef) == "table"
+                and APSkills.SELF_ATTACK_EFFECTS ~= nil
+                and APSkills.SELF_ATTACK_EFFECTS[sdef.effect] == true
+        end
+        if sub_action == "attack" or sub_action == "charge" or banned_skill then
+            callback({ valid = false, reason = Actions.CANNOT_ATTACK_REASON })
+            return
+        end
+    end
+
     local cost
     local skill_targets = params.targets
     local skill_target_check = nil
@@ -4316,6 +4433,13 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
     end
     if State.current_activation.fang_used then
         callback({ valid = false, reason = "Fang already used this activation" })
+        return
+    end
+    -- S292 (ring C4): Dreadheart's Presence -- the Fang's free attack is an
+    -- attack. Refused before the 3 self-damage. Read through Actions.attack_banned (the other doors' rule: it holds
+    -- inside the unit's own Last Wail action from the saved activation too).
+    if Actions.attack_banned(unit_id) then
+        callback({ valid = false, reason = Actions.CANNOT_ATTACK_REASON })
         return
     end
     -- Fang of the Damned is a relic NAME, not a skill — walk attachments
@@ -4945,6 +5069,7 @@ end
 ---  * `skill_usage` only when `outer` is the SAME unit's activation (the Spirit dying in its own activation:
 ---    S276 fix round, B-4). It is keyed by skill name only and belongs to the acting unit, so for another unit's
 ---    activation sharing it would let that unit's Curse or Pray use up the Spirit's own once-per-activation skill.
+---  * Dreadheart's Presence's `cannot_attack`, copied under the same SAME-unit condition (S292 fix round, E1).
 ---Also called by State.pop_undo: an Undo inside the Last Wail action restores `sub` as a copy (S276 fix round,
 ---B-2). Without an outer activation (a Last Wail outside any activation) nothing is shared.
 ---@param sub table the sub-activation record
@@ -4960,6 +5085,13 @@ function Actions.share_with_outer(sub, outer)
     if outer.unit_id ~= nil and outer.unit_id == sub.unit_id then
         outer.skill_usage = outer.skill_usage or {}
         sub.skill_usage = outer.skill_usage
+        -- S292 fix round (ring E1): Dreadheart's Presence -- "During this
+        -- activation that enemy cannot perform attacks." The Spirit's Last
+        -- Wail action in its OWN activation happens during that activation
+        -- (S276: an action, not an activation), so the ban holds there too.
+        if outer.cannot_attack then
+            sub.cannot_attack = true
+        end
     end
 end
 

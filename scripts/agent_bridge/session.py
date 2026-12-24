@@ -959,6 +959,8 @@ class Session:
             # (after a stop or concede there is no Core: the switches kept on the session by apply_seat_switches)
             c = self.core if self.core is not None else getattr(self, "ended_core", None)
             kw = seat_handbook_kw(c) if c is not None else dict(getattr(self, "seat_kw", None) or {})
+            if getattr(self, "game", None) is not None:
+                kw.setdefault("live", False)  # S292 (H1): a two-agent game is headless, also after a stop
             text = handbook_text(args.get("seeker") or self.cfg.get("my_seeker"), **kw)
             return with_why(text) if self.record_why else text
         if fn == "rules":

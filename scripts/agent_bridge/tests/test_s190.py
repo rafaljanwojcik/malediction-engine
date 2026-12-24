@@ -43,7 +43,8 @@ class TestItem1PlayLineFromTheClock(unittest.TestCase):
         c.wait_for_turn(1)
         play = c._play_text(ad.view_data)
         self.assertNotIn("You lose", play)
-        self.assertIn("Do not sit on your lead", play)
+        # S292 (G22, owner's ruling 2026-12-24): the opponent short first, the seat level: hold and deny, never "press it"
+        self.assertIn("denying the enemy's claims wins at the R14 Refresh", play)
 
 
 class TestItem3NearestPointAsChecked(unittest.TestCase):

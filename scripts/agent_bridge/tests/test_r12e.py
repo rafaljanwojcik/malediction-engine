@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core import OPP_DECLINED, Core, seat_events  # noqa: E402
+from core import NOT_TOGETHER, OPP_DECLINED, Core, seat_events  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 
 CARRIER_E3 = (
@@ -303,7 +303,8 @@ class TestDeployExcludes(unittest.TestCase):
         line = next(ln for ln in out.split("\n") if ln.startswith("NOT TOGETHER"))
         self.assertTrue(line.startswith("NOT TOGETHER (bases overlap): 1 with 4,16,20; 2 with 16,18,20; 3 with "), line)
         self.assertLessEqual(len(line), 340, line)
-        self.assertEqual(out.count("NOT TOGETHER"), 1)
+        # one LISTING line (its prefix); the deploy help shown at the first deploy prompt names `NOT TOGETHER` too
+        self.assertEqual(out.count(NOT_TOGETHER), 1)
         # every pair it names is a real pair, named once; the cut ones counted
         import re
 
@@ -327,7 +328,10 @@ class TestDeployExcludes(unittest.TestCase):
     def test_no_line_without_excludes(self):
         ad = Fake([prompt(1, "deploy_place", [{"code": "1", "label": "place Boar", "kind": "place", "x": 5, "z": 5,
                                                 "excludes": []}])])  # fmt: skip
-        self.assertNotIn("NOT TOGETHER", Core(ad).wait_for_turn(1))
+        out = Core(ad).wait_for_turn(1)
+        # no listing line (its prefix); the first-time deploy help may name `NOT TOGETHER` to explain the line
+        self.assertNotIn(NOT_TOGETHER, out)
+        self.assertNotIn("NOT TOGETHER (", out)
 
 
 class TestGatedEnd(unittest.TestCase):

@@ -163,10 +163,12 @@ class TestSwitch(unittest.TestCase):
         lookups help after it while on."""
         import mcp_server
 
-        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        raw = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        hb = C._drop_live_only(raw, True)  # S292 (H1): the live-only marker lines are never served
+        self.assertNotIn(C.LIVE_ONLY, hb)
         with mock.patch.dict(os.environ, {}):
             clean_env()
-            self.assertEqual(mcp_server.handbook_file_text(hb), hb)
+            self.assertEqual(mcp_server.handbook_file_text(raw), hb)
             os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
             self.assertEqual(mcp_server.handbook_file_text(hb), hb + C.lookups_help())
 

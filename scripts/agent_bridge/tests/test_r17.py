@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core as _C  # noqa: E402
 from core import PROMPT_HELP, Core, Orders, scrub, stake_damage, stake_lethal  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 
@@ -400,7 +401,10 @@ class TestL10PlaceNear(unittest.TestCase):
         d = prompt(1, "deploy_place", [{"code": "1", "label": "place", "kind": "place", "x": 1.0, "z": 1.0}])
         c, ad = core_at(d, place_near={"x": 3.0, "z": 3.0, "closes_in": ["M1", "M2"]})
         out = c.act(["place near M1"])
-        self.assertIn("closes in your M1, M2 (no legal move once placed there)", out)
+        self.assertIn(  # S292 (B15): the fact holds while the unit stands there
+            "closes in your M1, M2 (no legal move while this unit stands there; activate this unit first to free them)",
+            out,
+        )
         self.assertEqual(ad.answers, [])
         c.act(["place near M1!"])
         self.assertEqual(ad.answers[0][2], {"staged_idx": 1, "position": [3.0, 3.0]})
@@ -678,7 +682,14 @@ class TestWordsAndEfficiency(unittest.TestCase):
         self.assertEqual(scrub("E3 -> M4, E3 -> M1"), "E3 -> M4, E3 -> M1")  # short lists stay
 
     def test_handbook_facts(self):
-        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        hb = (
+            (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
+
         for fact in (
             "block paths and line of sight",
             "alone cannot draw at a Refresh\n  LOSES, whatever the mastery",

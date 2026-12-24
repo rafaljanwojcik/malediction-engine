@@ -4695,6 +4695,11 @@ describe("Phase 2E-1", function()
     --   Uncaged Experiment   unit / basic / faction NULL / subtypes {Beast, Spellbound}
     --   Disgraced Kinship    unit / basic / Legion / subtypes {Fallen}  <- not Spellbound
     describe("Call Spellbound", function()
+        -- S292 (ring F28, owner 2026-12-24): playing the card costs its echo; the seat can pay.
+        before_each(function()
+            State.players.player1.echo = 20
+        end)
+
         ---Record Bridge mirror calls instead of reaching the live table. In
         ---busted Bridge._resolve_deck finds no deck object, so the REAL
         ---take_deck_card_to_hand reports failure and the resolver's repair path

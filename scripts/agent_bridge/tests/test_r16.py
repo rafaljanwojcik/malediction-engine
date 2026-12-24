@@ -12,6 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core as _C  # noqa: E402
 from cli import clean_steps  # noqa: E402
 from core import PROMPT_HELP, Core, Orders, clean_nudge, rules_text, seat_events  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
@@ -651,6 +652,14 @@ class TestHandbookAndDecks(unittest.TestCase):
         # old slack of 569 bytes. Mad Jonru stage 13 (2026-12-09): the twelfth guide (jonru, every card of the deck,
         # 5696 bytes) took it to 38956; the same slack.
         self.assertLessEqual(len(dk.encode("utf-8")), 39557)  # S288: +32 for the December 2026 errata card texts
+        # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
+        hb = (
+            hb
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )
         for s in (
             "`wait_for_turn` is `wait`",
             "Entrap the",

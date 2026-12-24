@@ -308,8 +308,9 @@ def tools_for(record_why: bool) -> list:
 def handbook_file_text(text: str) -> str:
     """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended, and the game
     plan's and the lessons' section while their switch is on (the same as core.handbook_text)."""
-    from core import lookups_help, lookups_on, plan_help
+    from core import _drop_live_only, lookups_help, lookups_on, plan_help
 
+    text = _drop_live_only(text, True)  # S292 (H1): the live-only marker lines are never served
     text = text + lookups_help() if lookups_on() else text
     ph = plan_help()
     return text.rstrip("\n") + "\n" + ph if ph else text

@@ -201,7 +201,8 @@ class TestSwitch(unittest.TestCase):
         raw = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         self.assertIn("## Your game plan", mcp_server.handbook_file_text(raw))
         clean_env()
-        self.assertEqual(mcp_server.handbook_file_text(raw), raw)
+        # S292 (H1): the live-only marker lines are never served
+        self.assertEqual(mcp_server.handbook_file_text(raw), C._drop_live_only(raw, True))
 
 
 class TestOff(unittest.TestCase):

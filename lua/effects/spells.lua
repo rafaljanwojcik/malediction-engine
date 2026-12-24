@@ -517,6 +517,22 @@ local function _hand_unit_reserve(targets)
     return 0
 end
 
+---S292 fix round (ring E1): a def's `refuse_targets` for the spells whose chosen
+---ally (targets[1]) performs an attack (Valorous Command, Trial of Stone,
+---Rebounding Throw, For Hate's Sake): the active unit under Dreadheart's
+---Presence ("cannot perform attacks") is refused before the cast is paid, on the
+---scripted door too (the picker already leaves it out: requires_attack_target /
+---the slot's candidate_filter).
+---@param targets table|nil
+---@return string|nil
+function Spells.refuse_banned_attacker(targets)
+    local uid = type(targets) == "table" and targets[1] or nil
+    if type(uid) == "string" and Actions and Actions.attack_banned and Actions.attack_banned(uid) then
+        return Actions.CANNOT_ATTACK_REASON
+    end
+    return nil
+end
+
 Spells.DEFINITIONS = {
     -- ===== Direct Damage (Channel) =====
     ["Twin Flames"] = {
@@ -583,6 +599,9 @@ Spells.DEFINITIONS = {
         echo_cost = 2,
         effect = "grant_attack",
         target_filter = "allies",
+        refuse_targets = function(targets)
+            return Spells.refuse_banned_attacker(targets)
+        end,
         -- Only offer allies that can actually attack (engaged for melee, or an
         -- enemy in ranged range) — otherwise the grant auto-skips on drain and
         -- the spell is wasted. Gated in Phases._get_valid_spell_targets.
@@ -868,6 +887,39 @@ Spells.DEFINITIONS = {
                 return true
             end,
         },
+        -- S292 (ring A23): "choose ANOTHER ally within 6 inches to be defeated"
+        -- -- not offered when slot 2 would open empty. The offer check
+        -- (SpellsSwift.is_reaction_live, which reads this field) probes slot 1
+        -- only, so the card was offered, answered, and then refused with "No
+        -- valid targets" while the ally died. Asked with slot 2's OWN filter and
+        -- predicate, answers[1] = the dying ally (slot 1's only candidate), so the
+        -- offer and the walk agree. Kept out of `timing.filter`: that filter is
+        -- the lethal-blow question and its readers expect only that.
+        offer_check = function(ctx)
+            if type(ctx) ~= "table" or ctx.target_id == nil then
+                return true
+            end
+            local u = State.units and State.units[ctx.target_id]
+            if not (u and Phases and Phases._get_valid_spell_targets) then
+                return true
+            end
+            local def = Spells.DEFINITIONS["Price of Devotion"]
+            local slot2 = def and def.target_slots and def.target_slots[2]
+            if not (slot2 and slot2.candidate_filter) then
+                return true
+            end
+            local pk = u.owner
+            local ok_probe, found = pcall(Phases._get_valid_spell_targets, pk, {
+                target_filter = slot2.filter,
+                candidate_filter = function(uid)
+                    return slot2.candidate_filter(uid, { ctx.target_id }, nil, pk, ctx)
+                end,
+            }, ctx, { any = true })
+            if ok_probe and type(found) == "table" and #found == 0 then
+                return false
+            end
+            return true
+        end,
         target_slots = {
             {
                 kind = "unit",
@@ -1451,6 +1503,10 @@ Spells.DEFINITIONS = {
         spell_type = "channel",
         echo_cost = 2,
         effect = "trial_of_stone",
+        -- S292 fix round (ring E1): Dreadheart's Presence, before payment.
+        refuse_targets = function(targets)
+            return Spells.refuse_banned_attacker(targets)
+        end,
         -- S31 Stage B: the slot-1 sugar, kept for the readers that never see
         -- target_slots (Phases._valid_discard_spells' has_target, the Spell
         -- Recall listing). The walk reads target_slots and never this.
@@ -1460,6 +1516,14 @@ Spells.DEFINITIONS = {
                 kind = "unit",
                 filter = "allies",
                 prompt = "Trial of Stone -- which ally attacks?",
+                -- S292 fix round (ring E1): "An ally performs a melee attack" --
+                -- not the active unit under Dreadheart's Presence ("cannot
+                -- perform attacks"). The card says nothing of an ally that
+                -- cannot attack, so it is not a legal performer: refused at the
+                -- walk, before the cast is paid.
+                candidate_filter = function(unit_id)
+                    return not (Actions and Actions.attack_banned and Actions.attack_banned(unit_id))
+                end,
             },
             {
                 kind = "unit",
@@ -1494,6 +1558,10 @@ Spells.DEFINITIONS = {
         spell_type = "channel",
         echo_cost = 2,
         effect = "rebounding_throw",
+        -- S292 fix round (ring E1): Dreadheart's Presence, before payment.
+        refuse_targets = function(targets)
+            return Spells.refuse_banned_attacker(targets)
+        end,
         -- S31 Stage B: slot-1 sugar. See Trial of Stone above.
         --
         -- ⚠️ `allies` IS LOAD-BEARING TWICE. Besides being the printed rule, it
@@ -1521,7 +1589,13 @@ Spells.DEFINITIONS = {
                 -- clicks spent, nothing cast, and indistinguishable from a bug.
                 -- Same non-relic test the item branch applies, so the two
                 -- cannot disagree.
+                -- S292 fix round (ring E1): and not the active unit under
+                -- Dreadheart's Presence ("cannot perform attacks"; the card is
+                -- silent on a thrower that cannot attack): not a legal thrower.
                 candidate_filter = function(unit_id)
+                    if Actions and Actions.attack_banned and Actions.attack_banned(unit_id) then
+                        return false
+                    end
                     return _has_non_relic_item(unit_id)
                 end,
             },
@@ -3644,6 +3718,34 @@ local function _disruptor_words(list)
     return table.concat(parts, " + ")
 end
 
+---S292 (ring F23): what a Runefold Acquisition cast paid at its own door
+---(normal cost + 1, Legacies._runefold_commit), which then runs the cast free.
+---Set just before that nested Spells.play_spell, taken (and cleared) at its
+---payment by `take_runefold_paid`, cleared by the door's tail either way.
+---@type table|nil { player_key, card_name, amount }
+Spells._runefold_paid = nil
+
+---@param player_key string
+---@param card_name string
+---@param amount number
+function Spells.mark_runefold_paid(player_key, card_name, amount)
+    Spells._runefold_paid = { player_key = player_key, card_name = card_name, amount = tonumber(amount) or 0 }
+end
+
+---The echo the Runefold door paid for THIS cast (`player_key` playing
+---`card_name`), once; nil when this cast is not a Runefold one.
+---@param player_key string
+---@param card_name string
+---@return number|nil
+function Spells.take_runefold_paid(player_key, card_name)
+    local m = Spells._runefold_paid
+    if type(m) ~= "table" or m.player_key ~= player_key or m.card_name ~= card_name then
+        return nil
+    end
+    Spells._runefold_paid = nil
+    return m.amount
+end
+
 ---S199 fix round (F8): why a spell `player_key` plays now costs more, for a
 ---human: "price 5: 2 + 3 from Disruptor on Boneclaw Raider" when the price is
 ---the printed cost plus the surcharge, "price 4, including 3 from Disruptor on
@@ -5371,12 +5473,137 @@ local function _spell_attack_damage(attacker_id, target_id, absorber_id, amount,
         c,
         wrap(function()
             if State.units[hit_id] and Combat.check_defeat(hit_id) then
-                Combat.process_defeat(hit_id, attacker_id, wrap(on_done))
+                -- S292 second fix round (review D2): whether the unit this damage defeated stood nearby the attacker
+                -- (Cleave's "defeats a nearby enemy"), measured before process_defeat removes the body -- as
+                -- Actions.perform_attack measures its `defeated_nearby`. Handed to `on_done`.
+                local nearby = State.units[attacker_id] ~= nil
+                        and Movement
+                        and Movement.is_within
+                        and Movement.is_within(attacker_id, hit_id, Config.ENGAGEMENT_RANGE)
+                    or false
+                Combat.process_defeat(
+                    hit_id,
+                    attacker_id,
+                    wrap(function()
+                        on_done(nearby == true)
+                    end)
+                )
             else
-                on_done()
+                on_done(false)
             end
         end)
     )
+end
+
+---S292 second fix round (review D2; owner answer D, 2026-12-24: Cleave fires on a kill by any melee attack, whatever
+---granted it, except Divine Retribution's attack). Cleave: "Whenever this unit defeats a nearby enemy with a melee
+---attack, it may perform a free melee attack." A Trial of Stone swing ("An ally performs a melee attack. Then the
+---defender performs a melee attack against that ally") that defeated a nearby enemy gives its Cleave bearer the free
+---attack, immediately (July 2026 FAQ p27), once per kill. The swing fires no on_attack_resolved, so no other Cleave
+---path sees it. The ACTIVE unit's Cleave goes through its own drain, as the on_attack_resolved trigger drives it
+---(Phases._drain_cleave_attacks: its free attack's kill chains there, once); any other bearer through the drain a
+---non-active kill uses (Phases._drain_retaliation_cleave, labelled "Cleave", not "(retaliation)"). Not for Rebounding
+---Throw: its attack is a ranged attack (card text). No other after-attack effect is fired for a spell-made attack.
+---@param swinger_id string the unit that made the swing
+---@param killed_nearby boolean the swing's damage defeated a unit nearby the swinger
+---@param after fun()
+local function _spell_swing_cleave(swinger_id, killed_nearby, after)
+    if
+        not killed_nearby
+        or not State.units[swinger_id]
+        or not (EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(swinger_id, "Cleave"))
+        or not Phases
+    then
+        after()
+        return
+    end
+    local act = State.current_activation
+    if act and act.unit_id == swinger_id and Phases._drain_cleave_attacks then
+        act.free_melee_attack = true
+        local was_charging = act.is_charging
+        act.is_charging = false
+        Phases._drain_cleave_attacks(swinger_id, function()
+            if State.current_activation == act then
+                act.is_charging = was_charging
+            end
+            after()
+        end, { in_drain = true })
+        return
+    end
+    if Phases._drain_retaliation_cleave then
+        Phases._drain_retaliation_cleave(swinger_id, after, { not_retaliation = true })
+        return
+    end
+    after()
+end
+
+---S292 third fix round (owner ruling 2026-12-24: the order follows the FAQ). After a Trial of Stone swing, the
+---attacked unit's Counterattack / Riposte answer ("Whenever a hit is scored against this unit, it may retaliate after
+---the damage resolves") and the swinger's Cleave ("Whenever this unit defeats a nearby enemy with a melee attack")
+---are triggered by the same swing, so they are simultaneous: July 2026 FAQ p35, CLEAVE + PROTECTION + COUNTERATTACK
+---("... therefore triggering both Cleave and Counterattack, which of these abilities resolve first? A: The player with
+---initiative chooses."); December 2026 FAQ, CLEAVE ("can I choose to resolve Cleave as the last effect? A: Yes.").
+---Both held: the existing section 14.4 order (Events._choose_concurrent_order, the `concurrent_trigger_side` prompt at
+---the initiative seat; a bot or a refused prompt keeps the initiative side first). The swing back is NOT among them:
+---the card sequences it ("Then the defender performs a melee attack against that ally"), so it runs in `after`, once
+---both have resolved. One or none held: the answer, then Cleave (either may be a no-op), as before.
+---@param swinger_id string the unit that made the swing
+---@param target_id string the unit the swing was made against
+---@param res table|nil the swing's result
+---@param killed_nearby boolean the swing's damage defeated a unit nearby the swinger
+---@param after fun()
+local function _swing_answer_and_cleave(swinger_id, target_id, res, killed_nearby, after)
+    local function answer(done)
+        if Templates and Templates.answer_card_attack then
+            Templates.answer_card_attack(swinger_id, target_id, res, done)
+        else
+            done()
+        end
+    end
+    local function cleave(done)
+        _spell_swing_cleave(swinger_id, killed_nearby, done)
+    end
+    local swinger = State.units[swinger_id]
+    local target = State.units[target_id]
+    local answer_name = killed_nearby
+        and swinger
+        and target
+        and EffectRegistry
+        and EffectRegistry.has_skill
+        and EffectRegistry.has_skill(swinger_id, "Cleave")
+        and Templates
+        and Templates.card_attack_answer
+        and Templates.card_attack_answer(swinger_id, target_id, res)
+    if not answer_name or not (Events and Events._choose_concurrent_order and Events.drain_continuations) then
+        answer(function()
+            cleave(after)
+        end)
+        return
+    end
+    -- The labels as Events.fire_ordered writes them: the skill, " — ", the bearer's card name.
+    local triggers = {
+        {
+            key = "k1",
+            owner = target.owner,
+            source_id = target_id,
+            label = answer_name .. " — " .. tostring(target.card_name or target_id),
+            description = answer_name,
+            unit_id = target_id,
+            items = { answer },
+        },
+        {
+            key = "k2",
+            owner = swinger.owner,
+            source_id = swinger_id,
+            label = "Cleave — " .. tostring(swinger.card_name or swinger_id),
+            description = "Cleave",
+            unit_id = swinger_id,
+            items = { cleave },
+        },
+    }
+    Events._choose_concurrent_order("on_attack_resolved", triggers, function(items)
+        Events.drain_continuations(items, after, "Trial of Stone trigger")
+    end)
 end
 
 ---S260: a guard for the continuations of a spell that builds its own attacks (Trial of Stone, Rebounding Throw).
@@ -5522,6 +5749,8 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
         source_unit_id = ally_id,
         attack_swing = true,
         spell_attack = true,
+        -- S292 third fix round: a Protection absorber the swing defeated nearby the swinger (Cleave)
+        swing_note = {},
     }
     local defender_ctx = {
         source = _spell_ctx.source,
@@ -5529,6 +5758,7 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
         source_unit_id = defender_id,
         attack_swing = true,
         spell_attack = true,
+        swing_note = {},
     }
     -- The two swings' results (nil for a swing that never rolled).
     local result1 = nil
@@ -5592,22 +5822,18 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- (Templates.answer_card_attack). Order: the ally's attack, its
     -- answer, the defender's attack (if both still stand), its answer,
     -- then the comparison. The answers' damage is not either attack's,
-    -- so it stays out of the comparison (open for the owner).
-    local function answer_then(a_id, d_id, res, after)
-        if Templates and Templates.answer_card_attack then
-            Templates.answer_card_attack(a_id, d_id, res, after)
-        else
-            after()
-        end
-    end
+    -- so it stays out of the comparison (open for the owner). The answer runs in _swing_answer_and_cleave.
 
     -- The defender's swing back has landed: apply it to the ally (or a Rush
     -- absorber) with its own killer credit. The on_complete lets a deferred
     -- Persist prompt resolve before the chain advances.
     local function damage_ally(amount, absorber_id)
         -- S261: not guarded itself -- it runs inside the damage's wrapped step (_spell_attack_damage's `wrap`)
-        local function answered()
-            answer_then(defender_id, ally_id, result2, do_draws)
+        -- S292 second fix round (review D2): a swing back that defeated a nearby enemy gives the defender's Cleave.
+        -- S292 third fix round: the ally's answer and that Cleave are ordered by the initiative seat (14.4).
+        local function answered(killed_nearby)
+            local nearby = killed_nearby or defender_ctx.swing_note.absorber_fell_nearby == true
+            _swing_answer_and_cleave(defender_id, ally_id, result2, nearby, do_draws)
         end
         if State.units[ally_id] then
             _spell_attack_damage(defender_id, ally_id, absorber_id, amount, defender_ctx, answered, guard)
@@ -5662,8 +5888,15 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- The ally's hit lands first, with the ally's killer credit.
     -- S146 R3: then the defender's answer, then its swing back.
     -- S261: not guarded itself -- it runs inside the damage's wrapped step (_spell_attack_damage's `wrap`)
-    local function answered_then_swing()
-        answer_then(ally_id, defender_id, result1, defender_swing)
+    -- S292 second fix round (review D2): an ally's swing that defeated a nearby enemy gives its Cleave, before the
+    -- swing back (which a defeated defender never makes).
+    -- S292 third fix round (owner ruling 2026-12-24): the defender's answer and the ally's Cleave are triggered by the
+    -- same swing; the initiative seat orders them (14.4). The swing back is the card's next step, after both.
+    -- S292 third fix round (FAQ p35 CLEAVE + PROTECTION): a Protection absorber the swing defeated nearby the swinger
+    -- counts too (`swing_note`, written by the absorb through Templates.absorber_fell_nearby, the attack path's rule).
+    local function answered_then_swing(killed_nearby)
+        local nearby = killed_nearby or ally_ctx.swing_note.absorber_fell_nearby == true
+        _swing_answer_and_cleave(ally_id, defender_id, result1, nearby, defender_swing)
     end
     _spell_attack(ally_id, defender_id, "melee", "Trial of Stone attack", {
         reason = "trial_of_stone",
@@ -12287,7 +12520,39 @@ Spells._effect_builders["thunderous_devastation"] = function(rec)
         end
         local defender_id = push_armed.defender
         push_armed = nil
-        local max_push = data.result and data.result.damage or 0 -- R3.3: final damage
+        -- R3.3: X = the attack's final result.damage. That rule is unchanged for
+        -- an attack Distract did not touch.
+        local max_push = data.result and data.result.damage or 0
+        -- S292 (owner ruling 2026-12-24, CD.md D3): "X is equal to the damage
+        -- dealt by that attack" -- after Distract turned the hit into a critical
+        -- graze, X is the damage that attack actually dealt to the defender
+        -- (`dealt_to`, booked by Combat.note_attack_dealt after reductions and
+        -- preventions: a fully warded graze books 0, so no push), not the scored
+        -- damage Distract replaced (`result.damage` is left as scored,
+        -- templates.lua Distract). Only when nothing was booked for the defender
+        -- is the critical graze's own figure used (Templates.distract_damage).
+        -- S292 fix round (ring E3): `dealt` is nil, never false, when nothing was
+        -- booked, so that fallback runs (it used to be skipped and X was 0).
+        --
+        -- Owner ruling 2026-12-24 (second answer, review E3b): X is ALWAYS the
+        -- damage the attack actually dealt, Distract or not -- a hit a Ward fully
+        -- prevented pushes 0, one Resistance cut pushes by what landed. `dealt_to`
+        -- counts the share an absorber took for the defender too (it is keyed by
+        -- the unit the damage was meant for): that is damage dealt by the attack.
+        -- Nothing booked (a caller that never reached the damage step): the
+        -- scored damage as before, or the critical graze's figure when distracted.
+        if data.result then
+            local dealt = nil
+            if type(data.result.dealt_to) == "table" then
+                dealt = tonumber(data.result.dealt_to[defender_id])
+            end
+            if dealt == nil and data.result.distracted then
+                dealt = Templates and Templates.distract_damage and Templates.distract_damage(data.result) or 0
+            end
+            if dealt ~= nil then
+                max_push = dealt
+            end
+        end
         local attacker = State.units[target_id]
         if max_push <= 0 or not attacker or not State.units[defender_id] then
             return -- nothing to push, or the defender did not survive the attack
@@ -15608,6 +15873,10 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     -- S199 fix round (F8): why the price paid was raised (nil without Disruptor),
     -- read now, at payment; the cast line says it when the spell resolves.
     local cost_note = Spells.disruptor_note(player_key, card_name, cost)
+    -- S292 (ring F23): a Runefold Acquisition cast is priced 0 here (the door
+    -- charged cost + 1 itself, Legacies._runefold_commit); what it paid, for
+    -- the cancel line below. Taken at payment, this cast's own.
+    local runefold_paid = Spells.take_runefold_paid(player_key, card_name)
 
     -- S273: a cast whose walk is held in front of a committing slot
     -- (Phases.slot_commits_cast). S276 (owner ruling 2026-12-21): the counter
@@ -15860,11 +16129,19 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 local paid = (tonumber(cost) or 0) > 0
                 local spent = paid and "the card and its echo are spent"
                     or "the card is spent; it was played without spending echo"
+                -- S292 (ring F23): a Runefold cast paid at its own door (cost + 1),
+                -- so its price here is 0 but its echo IS spent.
+                local rf_echo = "its echo is spent"
+                if runefold_paid and runefold_paid > 0 then
+                    paid = true
+                    rf_echo = "its " .. tostring(runefold_paid) .. " echo (paid through Runefold Acquisition) is spent"
+                    spent = "the card goes back to the discard pile, not banished; " .. rf_echo
+                end
                 -- S279 (faults7 #13): a Reversion cancel returns the card to its owner's hand at the end of the
                 -- activation (its armed `reversion` record, effects/spells_swift.lua): not spent. Words only.
                 if reversions_before and reversions_of_this_card() > reversions_before then
                     local seat = State.players[player_key]
-                    spent = (paid and "its echo is spent" or "it was played without spending echo")
+                    spent = (paid and rf_echo or "it was played without spending echo")
                         .. "; Reversion returns the card to "
                         .. tostring((seat and seat.color) or player_key)
                         .. "'s hand at the end of this activation"
@@ -17368,6 +17645,8 @@ function Spells.reset()
     Spells._activation_effects = {}
     -- S73 fix round: no cast is mid-tail after a reset.
     Spells._open_tails = {}
+    -- S292 (ring F23): no Runefold door is mid-cast after a reset.
+    Spells._runefold_paid = nil
     -- S204 fix round (F2): no door commit is armed after a reset.
     Spells._door_commits = {}
     -- S117: no Gift of Flesh drain is open after a reset.

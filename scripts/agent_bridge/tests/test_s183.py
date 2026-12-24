@@ -312,8 +312,13 @@ class TestWhy(unittest.TestCase):
         self.assertNotIn("why", next(t for t in mcp_server.TOOLS if t["name"] == "act")["inputSchema"]["properties"])
         others = [t for t in recd if t["name"] != "act"]
         self.assertEqual(others, [t for t in mcp_server.TOOLS if t["name"] != "act"])
-        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        raw = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        # S292 (H1): the live-only marker lines are never served (an MCP game is live: its sections stay); the file
+        # with those lines taken out is what the switch-off reply must equal, word for word
+        hb = "\n".join(ln for ln in raw.split("\n") if ln.strip() != "<!-- live-only -->")
+        self.assertIn("<!-- live-only -->", raw, "the file still marks its live-only sections")
         res = self.mcp(False, "resources/read", {"uri": "malediction://handbook"})["contents"][0]["text"]
+        self.assertNotIn("<!-- live-only -->", res)
         self.assertEqual(res, hb)
         res = self.mcp(True, "resources/read", {"uri": "malediction://handbook"})["contents"][0]["text"]
         self.assertEqual(res, with_why(hb))

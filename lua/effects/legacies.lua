@@ -3565,8 +3565,12 @@ end
 
 function Legacies._register_divine_retribution(player_key)
     Events.on("on_damage_prevented", function(data)
-        -- Only attack damage
-        if data.source ~= "attack" then
+        -- Only attack damage. S292 (owner ruling 2026-12-24, F.md F3a: "any
+        -- attack is an attack regardless if it's granted"): an attack a spell
+        -- makes a unit perform -- Rebounding Throw's throw, a Trial of Stone
+        -- swing -- deals `source = "spell"` damage marked `spell_attack`; it is
+        -- answered too. A spell's own damage (no `spell_attack`) is not.
+        if data.source ~= "attack" and not (data.source == "spell" and data.spell_attack) then
             return
         end
         -- S125 (FAQ July 2026 ANDRAVON): "Divine Retribution only triggers if
@@ -3594,6 +3598,20 @@ function Legacies._register_divine_retribution(player_key)
         -- above (target.owner == player_key); it must also still be standing
         -- and able to make the attack the card grants it.
         local retaliator_id = data.target_id
+        -- S292 fix round (ring C, owner 2026-12-24: "follow the texts"):
+        -- Dreadheart's Presence -- the banned unit "cannot perform attacks"
+        -- this activation, so Divine Retribution's attack is not offered.
+        if Actions and Actions.attack_banned and Actions.attack_banned(retaliator_id) then
+            if printToAll then
+                printToAll(
+                    "Divine Retribution: "
+                        .. tostring(target.card_name or retaliator_id)
+                        .. " cannot attack this activation (Dreadheart's Presence) -- no attack.",
+                    { r = 1, g = 0.8, b = 0.6 }
+                )
+            end
+            return
+        end
 
         ---Legality of the free attack, re-evaluated rather than snapshotted:
         ---with rescue_on_clobber this entry can sit in the queue across other
@@ -5309,11 +5327,17 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
     -- Harvest's discards) are made when the nested cast is PAID -- before it
     -- resolves, never on a refusal (every path below disarms).
     local disarm = Spells.commit_at_payment(player_key, card_name, catalyst_commit)
+    -- S292 (ring F23): what this door charged, so a cancel line says the echo
+    -- WAS spent (the nested cast itself is priced 0). Taken at its payment.
+    if Spells.mark_runefold_paid then
+        Spells.mark_runefold_paid(player_key, card_name, cost)
+    end
     local ok_cast, cast_err = pcall(Spells.play_spell, player_key, card_name, targets or {}, function(result)
         if tail_ran then
             return
         end
         tail_ran = true
+        Spells._runefold_paid = nil
         local unspent = disarm()
         _hand_back_free_flag()
 
@@ -5372,6 +5396,7 @@ function Legacies._runefold_commit(player_key, card_name, targets, on_complete, 
 
     if not ok_cast then
         printToAll("[Engine] Runefold cast failed: " .. tostring(cast_err), "Orange")
+        Spells._runefold_paid = nil
         if not tail_ran then
             tail_ran = true
             disarm()
@@ -7253,25 +7278,21 @@ function Legacies._register_martyrs_vexillum(player_key)
                         break
                     end
                 end
-                if has_vex then
-                    local bearer = u
+                -- No exhausted guard: Vexillum's absorb is a passive relic
+                -- trigger, not a reaction tied to the bearer's action economy.
+                --
+                -- "allies within 3 inches" is rim-to-rim (G6). The old
+                -- `Movement.distance(bearer.position, target.position) > 3` was
+                -- centre-to-centre, so it under-reached by the two base radii;
+                -- it also compared a TTS-unit distance against a raw inch count
+                -- with no Movement.to_tts conversion, which only happens to
+                -- agree while SCALE_FACTOR is 1.
+                --
+                -- S292 (CD.md, faults no pilot reported): a bearer at 0 health
+                -- or beyond 3" is SKIPPED; it used to `return`, ending the whole
+                -- handler, so a second bearer later in the walk was never asked.
+                if has_vex and u.health > 0 and Movement.is_within(uid, payload.target_id, 3) then
                     local bearer_id = uid
-                    if bearer.health <= 0 then
-                        return
-                    end
-                    -- No exhausted guard: Vexillum's absorb is a passive
-                    -- relic trigger, not a reaction tied to the bearer's
-                    -- action economy.
-                    --
-                    -- "allies within 3 inches" is rim-to-rim (G6). The old
-                    -- `Movement.distance(bearer.position, target.position) > 3`
-                    -- was centre-to-centre, so it under-reached by the two
-                    -- base radii; it also compared a TTS-unit distance against
-                    -- a raw inch count with no Movement.to_tts conversion,
-                    -- which only happens to agree while SCALE_FACTOR is 1.
-                    if not Movement.is_within(bearer_id, payload.target_id, 3) then
-                        return
-                    end
                     table.insert(payload.continuations, function(done)
                         local finish = _one_shot(done)
 
@@ -7409,6 +7430,19 @@ function Legacies._register_martyrs_vexillum(player_key)
                                 -- (relic dropped as a husk, mastery paid) BEFORE
                                 -- the overflow lands -- the Protection skill's
                                 -- shared path, Combat.settle_absorber_defeat.
+                                -- Owner ruling 2026-12-24: a bearer that dies absorbing counts for Cleave
+                                -- as a Protection absorber does (FAQ p35 CLEAVE + PROTECTION: nearby the
+                                -- attacker gives it, not nearby gives none), measured before the body
+                                -- leaves; the same flags the Protection handler writes (effects/templates.lua).
+                                local psc = payload.source_context
+                                if Templates and Templates.absorber_fell_nearby(payload, bearer_id) then
+                                    if payload.source == "attack" and type(psc) == "table" then
+                                        psc.protection_defeated_nearby = true
+                                    end
+                                    if type(payload.swing_note) == "table" then
+                                        payload.swing_note.absorber_fell_nearby = true
+                                    end
+                                end
                                 local sok, serr =
                                     pcall(Combat.settle_absorber_defeat, bearer_id, payload.source_unit_id, finish)
                                 if not sok then

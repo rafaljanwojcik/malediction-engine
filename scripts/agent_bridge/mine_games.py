@@ -193,6 +193,8 @@ ACT_RE = re.compile(r"^activate (M\d+)\b")
 DEF_RE = re.compile(r"defeat: (you|enemy) \+(\d+)(?:, (you|enemy) -(\d+))?")
 KILL_RE = re.compile(r"together kill (\d+)%")
 CLAIM_RE = re.compile(r"^(Red|Blue)(?: \((?:you|enemy)\))? claims (.+?) with (.+?): \+(\d+) Mastery")
+# S292: a claim event's side and the total it names ("... +10 Mastery (now 30)")
+CLAIM_NOW_RE = re.compile(r"^(Red|Blue)(?: \((?:you|enemy)\))? claims .+?: \+\d+ Mastery \(now (-?\d+)\)")
 CAST_RE = re.compile(
     r"^\[(spell|swift)\] (Red|Blue)(?: \((?:you|enemy)\))? casts (.+?)(?: \((?:channel|swift)\))?(?: on |$)"
 )
@@ -290,9 +292,12 @@ class Game:
                 v = a["view"]
                 rnd = v.get("round") or rnd
                 self.items.append({"k": "V", "v": v, "round": rnd, "phase": v.get("phase")})
+            elif op == "decision" and a.get("events") and a.get("status") != "decision":
+                # S292 (EH, 005 p2 / 000 p2 / 002 p1: the winner's final claims booked as `other` in the loser's
+                # ledger): the game-over decision (status "over") carries the last events; no D item for it
+                self._add_events(a.get("events"), a.get("round") or rnd)
             elif op == "decision" and a.get("status") == "decision":
-                for e in a.get("events") or []:
-                    self.items.append({"k": "E", "text": str(e), "round": a.get("round") or rnd})
+                self._add_events(a.get("events"), a.get("round") or rnd)
                 cur = a
                 rnd = a.get("round") or rnd
                 self.items.append({"k": "D", "d": a, "round": rnd})
@@ -326,6 +331,28 @@ class Game:
         self.views = [i for i, it in enumerate(self.items) if it["k"] == "V"]
         self.over = self._game_over()
         self.original_husks = self._original_husks()
+
+    def _add_events(self, events, rnd) -> None:
+        """A decision's events, in order. S292 (EH, 012 p2: the other seat's end-phase claim reached this seat with its
+        next decision, requested after a view that already showed the claim): a claim event that comes right after a
+        view (only events between them) whose mastery for that side already holds its "(now N)" is that view's past,
+        so it goes before the view."""
+        for e in events or []:
+            s = str(e)
+            item = {"k": "E", "text": s, "round": rnd}
+            m = CLAIM_NOW_RE.match(s)
+            k = len(self.items) - 1
+            while k >= 0 and self.items[k]["k"] == "E":
+                k -= 1
+            if m and k >= 0 and self.items[k]["k"] == "V":
+                v = self.items[k]["v"]
+                side = _side_of(m.group(1), self.mine_seat)
+                now = ((v.get(side) or {}) if isinstance(v, dict) else {}).get("mastery")
+                if isinstance(now, int | float) and now >= int(m.group(2)):
+                    item["round"] = self.items[k]["round"]
+                    self.items.insert(k, item)
+                    continue
+            self.items.append(item)
 
     # ---- basic facts
 

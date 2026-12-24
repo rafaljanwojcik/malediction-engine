@@ -214,7 +214,8 @@ describe("S278 gaps: prompts and lines", function()
         local AV = view("player1")
         local d = { type = "persist", unit_id = "e", player_key = "player2", context = { target_id = "e", amount = 4 } }
         local t = AV.opp_answer_text(d, "persist", { persist = true }, "persist")
-        assert.truthy(tostring(t):find(AV.code("e") .. " (Dead-at-Arms) uses Persist", 1, true), tostring(t))
+        -- S292: the unit is a seat-neutral mark, so each seat reads its own id.
+        assert.truthy(tostring(t):find("\1e\1 (Dead-at-Arms) uses Persist", 1, true), tostring(t))
     end)
 
     it("G43. a free-hit offer says it is a free hit", function()

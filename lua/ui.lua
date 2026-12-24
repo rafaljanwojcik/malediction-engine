@@ -5939,8 +5939,10 @@ local DECISION_BTN_CHOICES = {
     -- deploy_place: btn1 emits "done" — emergency exit when standees can't be
     -- bound. Force-finishes placement; S103: an unplaced staged card goes back
     -- to the hand (a Seeker to its zone) with its echo refunded
-    -- (Phases._deploy_player_done -> Bridge.unstage_unit). The HUD renders no
-    -- button for it; the bot's fallback answer is this "done".
+    -- (Bridge.unstage_unit), then the item-equip step opens (S292 ring F22:
+    -- Phases._prompt_deploy_equip, which hands off by itself when nothing can be
+    -- equipped or swapped). The HUD renders no button for it; the bot's
+    -- fallback answer is this "done".
     deploy_place = { "done" },
     -- Phase 2H-45 deploy item-equip sub-phase. deploy_equip_select btn1 =
     -- "done" hands off to the next player; the actual equip flow comes from
@@ -7296,9 +7298,16 @@ function UI_Decision._show_action_choose_action(d)
     elseif ctx.speak_no_evil then
         sm_prefix = "[SPEAK NO EVIL — no spells this activation] | " .. sm_prefix
     end
+    -- S292 (ring C4): Dreadheart's Presence -- no attack and no charge this activation.
+    if ctx.cannot_attack then
+        sm_prefix = "[DREADHEART'S PRESENCE — this unit cannot attack this activation] | " .. sm_prefix
+    end
     -- S208 fix round (F5): under the ban no spell can be played, so the hint does not offer the cast
     local hint = ctx.speak_no_evil and "Drop unit=Move, Click target=Attack"
         or "Drop unit=Move, Click target=Attack, Drop spell=Cast"
+    if ctx.cannot_attack then
+        hint = ctx.speak_no_evil and "Drop unit=Move" or "Drop unit=Move, Drop spell=Cast"
+    end
     local text = sm_prefix .. mode_prefix .. hint
     -- Show "Undo Last" only when an undo snapshot is available — saves the
     -- player a click in the common case where there's nothing to revert.
@@ -7340,6 +7349,10 @@ function UI_Decision._show_action_choose_action(d)
         if ctx.sm_choice == "move" then
             can_charge = false
         end
+    end
+    -- S292 (ring C4): Dreadheart's Presence -- a charge is refused at its door.
+    if ctx.cannot_attack then
+        can_charge = false
     end
     UI.setAttribute("enginePromptModeCharge", "active", can_charge and "true" or "false")
     UI.setAttribute("enginePromptModeShift", "active", can_shift and "true" or "false")
@@ -7927,6 +7940,11 @@ function UI_Decision._show_action_select_skill_call_spellbound_mode(d)
     local ctx = d.context or {}
     local card_name = ctx.card_name or "?"
     local deploy_label = ctx.deployable and "Deploy" or nil
+    -- S292 (ring F28): playing it costs its echo.
+    local cost = tonumber(ctx.deploy_cost)
+    if deploy_label and cost and cost > 0 then
+        deploy_label = "Deploy (" .. tostring(cost) .. " echo)"
+    end
     _show_hud_prompt(
         "CALL SPELLBOUND — " .. card_name .. ': deploy it within 6", or reveal it and add it to hand?',
         deploy_label,

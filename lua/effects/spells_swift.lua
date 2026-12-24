@@ -3586,6 +3586,18 @@ function SpellsSwift.is_reaction_live(card_name, window_type, context, responder
         return false
     end
 
+    -- S292 (ring A23): a def's own `offer_check(context, responder)` -- the
+    -- question the slot-1 probe below cannot ask, because a later required slot
+    -- depends on slot 1's answer (Price of Devotion's "another ally within 6
+    -- inches" of the dying ally). Only Price of Devotion carries one; every
+    -- other card is unchanged. A check that throws falls open, as the probes do.
+    if type(def.offer_check) == "function" then
+        local ok_check, live = pcall(def.offer_check, context, responder)
+        if ok_check and live == false then
+            return false
+        end
+    end
+
     -- 1. The window fills this card's target in itself.
     local _, arm = _default_reaction_targets(window_type, context, def)
     if arm ~= nil then

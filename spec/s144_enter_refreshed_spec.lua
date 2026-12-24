@@ -298,6 +298,7 @@ describe("S144 Q3 -- units put into play outside the deploy phase (U-11, RB p10)
         card_unit("n", "player1", { 0, 1, 0 }, NARIEV)
         activate("n")
         State.players.player1.deck = { SPELLBOUND, DEAD }
+        State.players.player1.echo = 20 -- S292 (ring F28): playing the card costs its echo
         drive()
         local before = ids()
         local res = nil

@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli  # noqa: E402
+import core as _C  # noqa: E402
 from core import Core, Orders, handbook_text, rules_text, seat_events  # noqa: E402
 from test_core import VIEW, Fake, menu, prompt  # noqa: E402
 from test_r13 import two_seat, units, view  # noqa: E402
@@ -515,7 +516,14 @@ class TestLuaFields(unittest.TestCase):
 
 class TestDocs(unittest.TestCase):
     def test_handbook_facts_not_advice(self):
-        hb = handbook_text()
+        hb = (
+            handbook_text()
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
+
         self.assertNotIn("bid your cheapest card", hb)
         for s in ("EVERY bid card is", "so also at 0 AP", "`move ... [0AP]`", "Persist", "`end all except M1`",
                   "ORDER HELD", "returns to your Seeker zone"):  # fmt: skip

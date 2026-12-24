@@ -438,7 +438,8 @@ class TestHandbookLines(unittest.TestCase):
 
     def test_no_roll_quiet_point_rule(self):
         hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
-        self.assertIn("damage with no roll can defeat your Seeker or a carrier this round", hb)
+        # S292 (H1): the order forms (quiet points included) moved to the first `orders` reply
+        self.assertIn("damage with no roll can defeat your Seeker or a carrier this round", C.HELP_ORDERS)
         self.assertLessEqual(
             len(hb.encode("utf-8")), 28450
         )  # S279 (faults7 group 3): 28000 -> 28450 for six one-line facts

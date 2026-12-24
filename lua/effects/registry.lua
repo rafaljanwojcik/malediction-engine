@@ -3391,49 +3391,83 @@ function EffectRegistry._register_knockback_generic()
                 done()
                 return
             end
-            if UI_Decision and UI_Decision.show_knockback_prompt then
-                UI_Decision.show_knockback_prompt({
-                    attacker_id = data.attacker_id,
-                    target_id = data.target_id,
-                    max_inches = n,
-                    -- S93 (M6): the hit this push precedes, for the bot's kill read
-                    -- S260 (fault 1): the emitter's landing figure when it sends one (a skill attack's extra)
-                    pending_damage = tonumber(data.damage) or data.result.damage,
-                    pending_result = rt,
-                    on_resolve = function(distance)
-                        -- S268: the push's on_move_resolved carries a queue
-                        -- drained BEFORE done(), so a Hazardous tick that kills
-                        -- the defender (Last Wail's offer included) completes
-                        -- before the attack goes on to its damage.
-                        local conts = {}
-                        if distance and distance > 0 and State.units[data.target_id] then
-                            local swarm0 = EffectRegistry._swarm_pow_now(data)
-                            Movement.force_push(
-                                data.target_id,
-                                attacker_pos,
-                                distance,
-                                { by = by, continuations = conts }
-                            )
-                            EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
-                        end
-                        Events.drain_continuations(conts, done, "on_move_resolved")
-                    end,
-                })
-            else
-                -- No UI bound (unit tests with State._decision_auto_resolver
-                -- set to nil): fall back to applying the full push so the
-                -- engine behaves predictably without a UI layer.
-                local conts = {}
-                local swarm0 = EffectRegistry._swarm_pow_now(data)
-                Movement.force_push(data.target_id, attacker_pos, n, { by = by, continuations = conts })
-                EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
-                Events.drain_continuations(conts, done, "on_move_resolved")
+            -- S292 fix round (ring A, owner 2026-12-24): Distract ("Whenever a hit would be scored ... that hit
+            -- becomes a critical graze instead") is asked BEFORE the push, and the final result counts: a hit
+            -- Distract turned into a critical graze is no hit, so Knockback ("Whenever this unit scores a hit")
+            -- does not push. The answer is carried into the damage step (Templates.distract_before_push), so the
+            -- carrier is asked once. The push still comes before the damage (FAQ KNOCKBACK).
+            local function offer_push()
+                EffectRegistry._knockback_offer(data, n, attacker_pos, by, done)
             end
+            if Templates and Templates.distract_before_push then
+                Templates.distract_before_push(data, function(converted)
+                    if converted then
+                        if printToAll then
+                            local d_now = State.units[data.target_id]
+                            printToAll(
+                                "Knockback: Distract turned the hit on "
+                                    .. tostring((d_now and d_now.card_name) or data.target_id)
+                                    .. " into a critical graze, so there is no push.",
+                                { r = 0.8, g = 0.85, b = 1 }
+                            )
+                        end
+                        done()
+                        return
+                    end
+                    offer_push()
+                end)
+                return
+            end
+            offer_push()
         end)
     end, {
         source_id = "skill:Knockback:generic",
         priority = 3,
     })
+end
+
+---S292 fix round (ring A): Knockback's push prompt (or, with no UI bound, the full push), then `done`. Moved
+---verbatim out of the on_attack_hit_pre_damage continuation so Distract can be asked first.
+---@param data table the on_attack_hit_pre_damage event
+---@param n number the Knockback distance
+---@param attacker_pos table
+---@param by string the pushing seat
+---@param done function
+function EffectRegistry._knockback_offer(data, n, attacker_pos, by, done)
+    local rt = data.result and data.result.result_type
+    if UI_Decision and UI_Decision.show_knockback_prompt then
+        UI_Decision.show_knockback_prompt({
+            attacker_id = data.attacker_id,
+            target_id = data.target_id,
+            max_inches = n,
+            -- S93 (M6): the hit this push precedes, for the bot's kill read
+            -- S260 (fault 1): the emitter's landing figure when it sends one (a skill attack's extra)
+            pending_damage = tonumber(data.damage) or data.result.damage,
+            pending_result = rt,
+            on_resolve = function(distance)
+                -- S268: the push's on_move_resolved carries a queue
+                -- drained BEFORE done(), so a Hazardous tick that kills
+                -- the defender (Last Wail's offer included) completes
+                -- before the attack goes on to its damage.
+                local conts = {}
+                if distance and distance > 0 and State.units[data.target_id] then
+                    local swarm0 = EffectRegistry._swarm_pow_now(data)
+                    Movement.force_push(data.target_id, attacker_pos, distance, { by = by, continuations = conts })
+                    EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
+                end
+                Events.drain_continuations(conts, done, "on_move_resolved")
+            end,
+        })
+    else
+        -- No UI bound (unit tests with State._decision_auto_resolver
+        -- set to nil): fall back to applying the full push so the
+        -- engine behaves predictably without a UI layer.
+        local conts = {}
+        local swarm0 = EffectRegistry._swarm_pow_now(data)
+        Movement.force_push(data.target_id, attacker_pos, n, { by = by, continuations = conts })
+        EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
+        Events.drain_continuations(conts, done, "on_move_resolved")
+    end
 end
 
 -- =========================================================

@@ -106,7 +106,14 @@ function ActiveRelics.get_available(unit_id)
     -- Fang of the Damned: melee + ranged variants. Suppress entirely when
     -- bearer health is at or below the 3 self-damage cost — using it would
     -- defeat the bearer (and the engine refuses anyway for the same reason).
-    if _has_attachment(unit, "Fang of the Damned") and not act.fang_used and (unit.health or 0) > 3 then
+    -- S292 (ring C4): not under Dreadheart's Presence ("cannot perform
+    -- attacks"): the Fang's use IS an attack (Actions.use_fang refuses it).
+    if
+        _has_attachment(unit, "Fang of the Damned")
+        and not act.fang_used
+        and not (Actions and Actions.attack_banned and Actions.attack_banned(unit_id))
+        and (unit.health or 0) > 3
+    then
         local has_melee, has_ranged = _fang_target_availability(unit_id)
         if has_melee then
             table.insert(result, {

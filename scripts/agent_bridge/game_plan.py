@@ -218,7 +218,23 @@ def foreign_cards(text: str, allowed: set | None) -> list[str]:
     if allowed is None:
         return []
     ok = set(allowed) | shared_cards()
-    return [n for n in card_names_in(text) if n not in ok]
+    # S292 (H3, 011_p2 "triggers Retribution" = Divine Retribution, 123_p2 "via Salvage" = Salvage the Flesh): a
+    # single-word card that is also an ordinary word, written as the short name of a skill either seat holds (the first
+    # or last word of that skill's name), is that skill
+    short = held_skill_words(set(allowed))
+    return [n for n in card_names_in(text) if n not in ok and not (n in COMMON_WORDS and n in short)]
+
+
+def held_skill_words(cards: set) -> set:
+    """S292 (H3): the first and last words of every skill of several words the given cards print (data/card_database.json
+    skills): the short names a skill goes by ("Retribution" for Divine Retribution)."""
+    out: set = set()
+    for n in cards:
+        for s in (db().get(n) or {}).get("skills") or []:
+            w = str(s.get("name") if isinstance(s, dict) else s).split()
+            if len(w) > 1:
+                out |= {w[0], w[-1]}
+    return out
 
 
 def allowed_cards(own: dict | None, enemy: dict | None, extra=()) -> set | None:
@@ -374,7 +390,8 @@ def help_text(plan: bool, lessons: bool) -> str:
             f"<text>` stores a few lines on what decided it, by effects and situations (up to {LESSON_CAP} "
             "characters; no seed numbers or unit codes; a second write in the same game replaces the first). Notes of "
             "your two decks come first; a note from another deck is marked. When the notes outgrow what `lessons` "
-            "shows, the write's reply asks once for `lessons consolidate <text>` (a few notes, one per line).\n"
+            "shows, the write's reply asks once for `lessons consolidate <text>` (a few notes, one per line). A relic a "
+            "note names comes from the shared relic deck: either side may claim it.\n"
         )
     return out
 
@@ -492,7 +509,13 @@ def material_text(
     if part in (None, "threats") and threats_text:
         out.append(str(threats_text))
     if part in (None, "sheet"):
-        out.append(sheet if sheet else "YOUR SEEKER'S SHEET: none written for it.")
+        # S292 (G11: "none written" read as "no per-Seeker material"): the deck guide is in the handbook
+        out.append(
+            sheet
+            if sheet
+            else "YOUR SEEKER'S SHEET: no combos sheet for this Seeker yet; its deck guide is in `handbook` (the "
+            "Seeker's section)."
+        )
     if part in (None, "table") and table:
         out.append(table)
     if part is None:

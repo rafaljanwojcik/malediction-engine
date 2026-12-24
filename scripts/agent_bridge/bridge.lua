@@ -65,12 +65,20 @@ end
 -- Game.resolve_deck): its printed list is public; found by the seat's Seeker card
 AB.standard_deck = function(pk)
     local sc = (State.players[pk] or {}).seeker_card
+    -- S292 (G56: the boxes are named "Countess Morrida" and "Liena, Who Dreams", their Seeker cards "Countess Morrida
+    -- Umberland" and "Kar-Mamok", so those two lists read "imported, hidden"): the box whose resolved deck's Seeker is
+    -- the seat's Seeker card, keys in order
+    local keys = {}
     for key, d in pairs(Game.DECKS or {}) do
-        if type(d) == "table" and d.name == sc then
-            local ok, r = pcall(Game.resolve_deck, key)
-            if ok and type(r) == "table" and type(r.deck) == "table" then
-                return r.deck, key
-            end
+        if type(d) == "table" then
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local ok, r = pcall(Game.resolve_deck, key)
+        if ok and type(r) == "table" and type(r.deck) == "table" and (r.seeker == sc or Game.DECKS[key].name == sc) then
+            return r.deck, key
         end
     end
     return nil, "its Seeker (" .. tostring(sc) .. ") is not one of the standard boxes"

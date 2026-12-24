@@ -287,6 +287,26 @@ APSkills.DEFINITIONS = {
     },
 }
 
+---S292 (ring C4): the AP skills in which the USING unit performs an attack or a
+---charge (card text: "This unit performs ... attack", Rushdown "performs a
+---charge"), refused under Dreadheart's Presence (APSkills.can_use_skill).
+---Spirit Master ("Another Spirit ally ... performs a melee attack") is not here.
+---@type table<string, boolean>
+APSkills.SELF_ATTACK_EFFECTS = {
+    wild_strike = true,
+    smite = true,
+    onslaught = true,
+    sweep = true,
+    overwhelm = true,
+    bombardment = true,
+    focused_blast = true,
+    discharge_spell = true,
+    demand_spell = true,
+    fervor = true,
+    feign_opening = true,
+    rushdown = true,
+}
+
 ---S201: did a charge's attack `result` earn a charge skill's extra attack?
 ---Rushdown: "If it scores a hit" -- a hit or a critical hit; a graze, a
 ---critical graze (a Disembody-converted hit reads "graze"), a refused or a
@@ -372,6 +392,13 @@ function APSkills.can_use_skill(unit_id, skill_name)
     -- spell and plays none: it stays usable for a unit that is not the chosen enemy.
     if def.plays_spell and Spells and Spells.spell_ban and Spells.spell_ban() then
         return { valid = false, reason = Spells.SPEAK_NO_EVIL_REASON }
+    end
+    -- S292 (ring C4): Dreadheart's Presence -- "During this activation that
+    -- enemy cannot perform attacks." A skill in which THIS unit performs an
+    -- attack (or a charge) is refused and not offered. Spirit Master is not
+    -- one: another Spirit ally makes its attack. Read through Actions.attack_banned (the other doors' rule).
+    if Actions.attack_banned(unit_id) and APSkills.SELF_ATTACK_EFFECTS[def.effect] then
+        return { valid = false, reason = Actions.CANNOT_ATTACK_REASON }
     end
 
     -- Must have enough AP
@@ -3560,6 +3587,33 @@ _skill_resolvers["call_spellbound"] = function(_def, unit_id, _level, targets, c
         return
     end
 
+    -- S292 (ring F28): "You may PLAY it and deploy it within 6 inches" -- to
+    -- play a card is to pay its echo (docs/decisions.md, Deadly Bargain: free
+    -- cards say "without spending echo"; "play" charges, as on Answer the
+    -- Call). The deploy branch used to charge nothing. The mode prompt offers
+    -- Deploy only when the seat can pay; if it no longer can (echo lost to a
+    -- provoked free hit's Mockery, say), the card's own "Otherwise, reveal it
+    -- and add it to your hand" applies.
+    local deploy_cost = card.echo_cost or 0
+    if action == "deploy" then
+        local echo = (State.players[unit.owner] and State.players[unit.owner].echo) or 0
+        if echo < deploy_cost then
+            if printToAll then
+                printToAll(
+                    "[Call Spellbound] "
+                        .. tostring(card_name)
+                        .. " costs "
+                        .. tostring(deploy_cost)
+                        .. " echo and only "
+                        .. tostring(echo)
+                        .. " remains: it is revealed and added to the hand instead.",
+                    { 1, 0.7, 0.4 }
+                )
+            end
+            action = "hand"
+        end
+    end
+
     -- Everything fallible runs BEFORE the card leaves the deck (same
     -- rollback-hole reasoning as Necromancy above): the summoned entry is
     -- built first, so _remove_from_deck and the State.units write are the last
@@ -3590,6 +3644,11 @@ _skill_resolvers["call_spellbound"] = function(_def, unit_id, _level, targets, c
     end
 
     if action == "deploy" then
+        -- S292 (ring F28): the card's echo, paid as it is played (affordability
+        -- checked above, before anything moved).
+        if deploy_cost > 0 then
+            Actions.deduct_echo(unit.owner, deploy_cost)
+        end
         State.units[new_id] = entry
         EffectRegistry.register_unit_skills(new_id)
         -- Body and card, both bound before the event fires — see the Necromancy
@@ -5258,8 +5317,15 @@ function APSkills.get_grantable_skills(unit_id, ap_budget, grant)
     if Spells and Spells.action_abilities_banned and Spells.action_abilities_banned(unit_id) then
         return result
     end
+    -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active unit
+    -- (or its own Last Wail action) is offered no skill in which it performs an
+    -- attack (Actions.execute_granted_ap_action refuses one too).
+    local banned = Actions and Actions.attack_banned and Actions.attack_banned(unit_id)
     for skill_name, def in pairs(APSkills.DEFINITIONS) do
         local level = EffectRegistry.has_skill(unit_id, skill_name)
+        if banned and APSkills.SELF_ATTACK_EFFECTS[def.effect] then
+            level = nil
+        end
         if level and APSkills.grant_refusal(def, ap_budget, grant) == nil then
             table.insert(result, {
                 skill_name = skill_name,
